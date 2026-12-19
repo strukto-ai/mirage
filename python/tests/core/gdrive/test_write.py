@@ -82,6 +82,53 @@ async def test_write_missing_parent_raises(google_account):
         )
 
 
+MIB = 1024 * 1024
+
+
+# Past 4 MiB a Drive upload is resumable. The fake keeps the session's
+# bytes between its PUTs and answers 308 until they reach the total; the
+# last PUT makes the file, or changes it when the session was opened on
+# one.
+@pytest.mark.asyncio
+async def test_a_write_past_4_mib_lands_through_a_resumable_session(
+    google_account,
+):
+    accessor = google_account.drive_accessor()
+    made = b"x" * (8 * MIB) + b"abcdefg"
+    await google_account.run.record_requests()
+    await call(write, readdir, accessor, spec("/big.bin"), made)
+    item = await google_account.find("big.bin")
+    assert await google_account.content(item["id"]) == made
+    changed = b"y" * (5 * MIB)
+    await call(write, readdir, accessor, spec("/big.bin"), changed)
+    assert await google_account.content(item["id"]) == changed
+    assert len(await google_account.items()) == 1
+    puts = [
+        len(await google_account.asked("PUT", route))
+        for route in (UPLOAD, UPLOAD_FILE)
+    ]
+    assert puts == [2, 1]
+
+
+# A loaded world may hold resumable sessions of its own; a new session
+# takes an id none of them has and leaves theirs as they were.
+@pytest.mark.asyncio
+async def test_a_resumable_upload_skips_the_ids_a_loaded_world_holds(
+    google_account,
+):
+    held = [f"upload{n:04d}" for n in range(1, 10)]
+    await google_account.run.add_rows(
+        {"driveUploads": [{"id": upload} for upload in held]}
+    )
+    data = b"x" * (5 * MIB)
+    accessor = google_account.drive_accessor()
+    await call(write, readdir, accessor, spec("/a"), data)
+    item = await google_account.find("a")
+    assert await google_account.content(item["id"]) == data
+    rows = await google_account.run.rows("driveUploads")
+    assert sorted(row["id"] for row in rows) == held
+
+
 @pytest.mark.asyncio
 async def test_write_to_folder_raises(google_account):
     await google_account.folder("d")

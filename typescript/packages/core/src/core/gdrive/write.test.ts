@@ -40,6 +40,7 @@ import { readdir } from './readdir.ts'
 import { write } from './write.ts'
 
 const ENC = new TextEncoder()
+const MIB = 1024 * 1024
 const DOC_MIME = 'application/vnd.google-apps.document'
 const HELLO_MD5 = md5Hex(ENC.encode('hello'))
 
@@ -97,6 +98,26 @@ describe('gdrive write', () => {
     expect(await account.items()).toHaveLength(1)
   })
 
+  // Past 4 MiB a Drive upload is resumable. The fake keeps the session's
+  // bytes between its PUTs and answers 308 until they reach the total; the
+  // last PUT makes the file, or changes it when the session was opened on
+  // one.
+  it('lands a write past 4 MiB through a resumable session', async () => {
+    const made = `${'x'.repeat(8 * MIB)}abcdefg`
+    await account.run.recordRequests()
+    await written('/big.bin', made)
+    const item = await account.find('big.bin')
+    expect((await account.content(item?.id ?? '')) === made).toBe(true)
+    const changed = 'y'.repeat(5 * MIB)
+    await written('/big.bin', changed)
+    expect((await account.content(item?.id ?? '')) === changed).toBe(true)
+    expect(await account.items()).toHaveLength(1)
+    const puts = [UPLOAD, UPLOAD_FILE].map(
+      async (route) => (await account.asked('PUT', route)).length,
+    )
+    expect(await Promise.all(puts)).toEqual([2, 1])
+  })
+
   it('changes the older file of a shared name by its listed name', async () => {
     const old = await account.upload('a.txt', 'old')
     const made = await account.upload('a.txt', 'new')
@@ -115,6 +136,19 @@ describe('gdrive write', () => {
   ])('types an upload of %s by its extension', async (name, mime) => {
     await written(`/${name}`, 'x')
     expect((await account.find(name))?.mimeType).toBe(mime)
+  })
+
+  // A loaded world may hold resumable sessions of its own; a new session
+  // takes an id none of them has and leaves theirs as they were.
+  it('opens a resumable session under an id a loaded world does not hold', async () => {
+    const held = Array.from({ length: 9 }, (_, n) => `upload${String(n + 1).padStart(4, '0')}`)
+    await account.run.addRows({ driveUploads: held.map((id) => ({ id })) })
+    const data = 'x'.repeat(5 * MIB)
+    await written('/a', data)
+    const item = await account.find('a')
+    expect((await account.content(item?.id ?? '')) === data).toBe(true)
+    const rows = await account.run.rows<{ id: string }>('driveUploads')
+    expect(rows.map((row) => row.id).sort()).toEqual(held)
   })
 
   it('missing parent raises ENOENT', async () => {

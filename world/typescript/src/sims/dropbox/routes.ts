@@ -19,13 +19,17 @@ import {
   addFolder,
   changesSince,
   copyTree,
+  dropSession,
+  growSession,
   itemAt,
   listChildren,
   maxItemSeq,
+  openSession,
   putFile,
   remove,
   saveCursor,
   scopedItems,
+  sessionOf,
   takeCursor,
 } from './store.ts'
 import {
@@ -60,35 +64,33 @@ function num(v: JsonValue | undefined, fallback: number): number {
   return typeof v === 'number' ? v : fallback
 }
 
-// The vendor takes the path in a header on its content endpoints, not in the
-// body, because the body IS the file.
-function argPath(ctx: Ctx): string {
+// The vendor takes its arguments in a header on its content endpoints, not in
+// the body, because the body IS the file.
+function apiArg(ctx: Ctx): Record<string, JsonValue> {
   const raw = ctx.headers['dropbox-api-arg']
   const one = Array.isArray(raw) ? raw[0] : raw
-  if (one === undefined) return ''
-  return str(obj(JSON.parse(one) as JsonValue).path)
+  return one === undefined ? {} : obj(JSON.parse(one) as JsonValue)
 }
 
-// The rev an update-mode upload names, or null for an add/overwrite upload.
-function updateRev(ctx: Ctx): string | null {
-  const raw = ctx.headers['dropbox-api-arg']
-  const one = Array.isArray(raw) ? raw[0] : raw
-  if (one === undefined) return null
-  const mode = obj(JSON.parse(one) as JsonValue).mode
+// The rev an update-mode commit names, or null for an add/overwrite commit.
+function updateRev(commit: Record<string, JsonValue>): string | null {
+  const mode = commit.mode
   if (typeof mode !== 'object' || mode === null || Array.isArray(mode)) return null
   return str(obj(mode)['.tag']) === 'update' ? str(obj(mode).update) : null
 }
 
-// An add-mode upload's strict_conflict, or null for an update or overwrite
-// upload. The mode comes as a bare tag or as {".tag": ...}, and an upload
+// An add-mode commit's strict_conflict, or null for an update or overwrite
+// commit. The mode comes as a bare tag or as {".tag": ...}, and a commit
 // that names none adds, Dropbox's default.
-function addMode(ctx: Ctx): { strict: boolean } | null {
-  const raw = ctx.headers['dropbox-api-arg']
-  const one = Array.isArray(raw) ? raw[0] : raw
-  if (one === undefined) return null
-  const arg = obj(JSON.parse(one) as JsonValue)
-  const mode = typeof arg.mode === 'string' ? arg.mode : str(obj(arg.mode)['.tag'], 'add')
-  return mode === 'add' ? { strict: arg.strict_conflict === true } : null
+function addMode(commit: Record<string, JsonValue>): { strict: boolean } | null {
+  const mode = typeof commit.mode === 'string' ? commit.mode : str(obj(commit.mode)['.tag'], 'add')
+  return mode === 'add' ? { strict: commit.strict_conflict === true } : null
+}
+
+// A session's cursor: the session, and the bytes the caller has sent it.
+function cursorOf(arg: Record<string, JsonValue>): { id: string; offset: number } {
+  const cursor = obj(arg.cursor)
+  return { id: str(cursor.session_id), offset: num(cursor.offset, -1) }
 }
 
 // The rev a file is at, as entryFor renders it, or null for a folder.
@@ -224,7 +226,7 @@ async function getMetadata(ctx: Ctx): Promise<Reply> {
 // a full download and on a ranged one (206), as the real service sends it;
 // a read stamps that hash.
 async function download(ctx: Ctx): Promise<Reply> {
-  const item = await itemAt(ctx.sql, ctx.tenant, argPath(ctx))
+  const item = await itemAt(ctx.sql, ctx.tenant, str(apiArg(ctx).path))
   if (item === null) return apiError('path/not_found/...')
   if (item.isFolder) return apiError('path/not_file/...')
   const reply = rangeReply(ctx.headers, item.content ?? new Uint8Array(0))
@@ -235,24 +237,30 @@ async function download(ctx: Ctx): Promise<Reply> {
   }
 }
 
-async function upload(ctx: Ctx): Promise<Reply> {
-  const path = argPath(ctx)
+// Where a file lands and on what terms, as files/upload takes it in its arg
+// and a session's finish under the arg's `commit`.
+async function commit(
+  ctx: Ctx,
+  info: Record<string, JsonValue>,
+  content: Uint8Array,
+): Promise<Reply> {
+  const path = str(info.path)
   if (path === '') return malformed()
   const at = await itemAt(ctx.sql, ctx.tenant, path)
   if (at !== null && at.isFolder) return apiError('path/conflict/folder/...')
   // Update mode stores the upload only while the file is still the rev it
   // names, and answers path/conflict otherwise (measured 2026-10-05). The rev
   // here is content-derived, so any change of bytes moves it.
-  const want = updateRev(ctx)
+  const want = updateRev(info)
   if (want !== null && (at === null || revOf(at) !== want)) {
     return apiError('path/conflict/file/...')
   }
   // Add mode never overwrites: a file at the path is a conflict, unless it
   // holds the same bytes and strict_conflict is off, which answers the file
   // as it is (Dropbox's files/upload reference).
-  const add = addMode(ctx)
+  const add = addMode(info)
   if (add !== null && at !== null) {
-    const same = Buffer.compare(Buffer.from(at.content ?? []), ctx.body) === 0
+    const same = Buffer.compare(Buffer.from(at.content ?? []), content) === 0
     if (add.strict || !same) return apiError('path/conflict/file/...')
     return { status: 200, body: entryFor(at) }
   }
@@ -263,11 +271,52 @@ async function upload(ctx: Ctx): Promise<Reply> {
     ctx.sql,
     ctx.tenant,
     path,
-    new Uint8Array(ctx.body),
+    content,
     ctx.clock.nowIso(false),
     ctx.minter,
   )
   return { status: 200, body: entryFor(item) }
+}
+
+async function upload(ctx: Ctx): Promise<Reply> {
+  return commit(ctx, apiArg(ctx), new Uint8Array(ctx.body))
+}
+
+// upload_session/start: a session holding the first bytes, which may be none.
+async function sessionStart(ctx: Ctx): Promise<Reply> {
+  const close = apiArg(ctx).close === true
+  const id = await openSession(ctx.sql, ctx.tenant, new Uint8Array(ctx.body), close, ctx.minter)
+  return { status: 200, body: { session_id: id } }
+}
+
+// upload_session/append_v2: the next bytes, taken only at the offset the
+// session holds, and never once a close ended its appends. Its answer is
+// JSON null.
+async function sessionAppend(ctx: Ctx): Promise<Reply> {
+  const arg = apiArg(ctx)
+  const { id, offset } = cursorOf(arg)
+  const session = await sessionOf(ctx.sql, ctx.tenant, id)
+  if (session === null) return apiError('not_found/...')
+  if (session.closed) return apiError('closed/...')
+  if (offset !== session.content.length) return apiError('incorrect_offset/...')
+  const content = new Uint8Array(Buffer.concat([session.content, ctx.body]))
+  await growSession(ctx.sql, ctx.tenant, id, content, arg.close === true)
+  return { status: 200, body: null }
+}
+
+// upload_session/finish: the last bytes, which may be none, and the commit
+// that lands the whole file on the terms files/upload takes. A committed
+// session is gone; a refused commit leaves it as it was.
+async function sessionFinish(ctx: Ctx): Promise<Reply> {
+  const arg = apiArg(ctx)
+  const { id, offset } = cursorOf(arg)
+  const session = await sessionOf(ctx.sql, ctx.tenant, id)
+  if (session === null) return apiError('lookup_failed/not_found/...')
+  if (offset !== session.content.length) return apiError('lookup_failed/incorrect_offset/...')
+  const content = new Uint8Array(Buffer.concat([session.content, ctx.body]))
+  const reply = await commit(ctx, obj(arg.commit), content)
+  if (reply.status === 200) await dropSession(ctx.sql, ctx.tenant, id)
+  return reply
 }
 
 async function createFolder(ctx: Ctx): Promise<Reply> {
@@ -388,6 +437,9 @@ export function dropboxRoutes(): Route[] {
     route('POST', '/2/files/get_metadata', getMetadata),
     route('POST', '/2/files/download', download),
     route('POST', '/2/files/upload', upload, { write: true }),
+    route('POST', '/2/files/upload_session/start', sessionStart, { write: true }),
+    route('POST', '/2/files/upload_session/append_v2', sessionAppend, { write: true }),
+    route('POST', '/2/files/upload_session/finish', sessionFinish, { write: true }),
     route('POST', '/2/files/create_folder_v2', createFolder, { write: true }),
     route('POST', '/2/files/delete_v2', deleteItem, { write: true }),
     route('POST', '/2/files/move_v2', relocate(true), { write: true }),

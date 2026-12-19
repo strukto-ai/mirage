@@ -2587,6 +2587,46 @@ async function main(): Promise<void> {
       await agree('a copy')
       await api(`${base}/drive/v3/files/${middle}`, T, { method: 'DELETE' })
       await agree('a delete')
+      const opened = await fetch(`${base}/upload/drive/v3/files?uploadType=resumable`, {
+        method: 'POST',
+        body: JSON.stringify({ name: 'resumed.txt' }),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Upload-Content-Type': 'text/plain',
+          'x-simworld-tenant': T,
+          Authorization: 'Bearer gws-integ-token',
+        },
+      })
+      const session = opened.headers.get('location') ?? ''
+      check('a resumable upload opens a session', opened.status === 200 && session !== '')
+      const part = await api(session, T, {
+        method: 'PUT',
+        body: 'resumed ',
+        headers: { 'Content-Range': 'bytes 0-7/*' },
+      })
+      check('a part short of the total is 308', part.status === 308)
+      await agree('a resumable upload part way')
+      const refused = async (range: string, body: string): Promise<number> =>
+        (await api(session, T, { method: 'PUT', body, headers: { 'Content-Range': range } })).status
+      check('a range that does not parse is 400', (await refused('bytes=8-11/12', 'once')) === 400)
+      check('a range longer than its body is 400', (await refused('bytes 8-12/13', 'once')) === 400)
+      check('a total short of what is held is 400', (await refused('bytes */4', '')) === 400)
+      check('a status question with a body is 400', (await refused('bytes */12', 'x')) === 400)
+      check('a reversed range is 400', (await refused('bytes 9-8/12', '')) === 400)
+      const asked = await api(session, T, {
+        method: 'PUT',
+        body: '',
+        headers: { 'Content-Range': 'bytes */12' },
+      })
+      check('a status question that names the total is 308', asked.status === 308)
+      check('a total other than the one named is 400', (await refused('bytes */8', '')) === 400)
+      const last = await api(session, T, {
+        method: 'PUT',
+        body: 'once',
+        headers: { 'Content-Range': 'bytes 8-11/12' },
+      })
+      check('the last part makes the file', obj(last.body).name === 'resumed.txt')
+      await agree('a resumable upload done')
       await post(`${base}/v1/documents`, T, { title: 'diffed doc' })
       const sheet = String(
         obj((await post(`${base}/v4/spreadsheets`, T, { properties: { title: 'diffed' } })).body)
@@ -3202,6 +3242,42 @@ async function testSharedWorld(): Promise<void> {
     })
     assert.equal(discovery.status, 200)
     assert.deepEqual(field((await as(eve, 'GET', children)).body.files, 'name'), ['Budget'])
+
+    // A resumable session answers only whoever opened it: the sim counts its
+    // ids, so another person could otherwise finish one they only guessed.
+    // The length it opened with is the file's, which a part cannot change.
+    const opened = await fetch(`${home.endpoint}/upload/drive/v3/files?uploadType=resumable`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer default:${ana}`,
+        'Content-Type': 'application/json',
+        'X-Upload-Content-Length': '6',
+      },
+      body: JSON.stringify({ name: 'Staged' }),
+    })
+    const session = opened.headers.get('location') ?? ''
+    const put = (who: string): Promise<Response> =>
+      fetch(session, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer default:${who}`, 'Content-Range': 'bytes 0-5/6' },
+        body: 'staged',
+      })
+    assert.equal((await put(ben)).status, 404, "another's session is not there")
+    const shorter = await fetch(session, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer default:${ana}`, 'Content-Range': 'bytes 0-4/5' },
+      body: 'stage',
+    })
+    assert.equal(shorter.status, 400, 'a total other than the length it opened with')
+    const longer = await fetch(session, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer default:${ana}`, 'Content-Range': 'bytes 0-7/*' },
+      body: 'stagedxx',
+    })
+    assert.equal(longer.status, 400, 'a part past the length it opened with, its total open')
+    assert.equal((await put(ana)).status, 200, 'its opener finishes it')
+    assert.ok((await names(ana)).includes('Staged'), 'as hers')
+    assert.ok(!(await names(ben)).includes('Staged'), 'not shared with him')
     process.stdout.write('gws shared world regressions passed\n')
   } finally {
     await home.close()

@@ -193,6 +193,31 @@ CREATE TABLE "Permission" (
 );
 CREATE INDEX "Permission_tenant_fileId_idx" ON "Permission" ("tenant", "fileId");
 
+-- A resumable upload is several requests: one opens the session with the
+-- file's metadata, PUTs to the session carry the bytes in order, and only the
+-- last one makes or changes the file, so the bytes sent so far live here
+-- between them. `fileId` is the file an update session changes, null for one
+-- that makes a file; `metadata` is the opening request's body as JSON, and
+-- `mimeType` the media type it declared (X-Upload-Content-Type). `viewer` is
+-- who opened it in a world several people share, null otherwise, and the only
+-- one its PUTs answer: Google's session URI cannot be guessed, and the sim's
+-- counted ids can. `total` is the file's length once the opening request
+-- (X-Upload-Content-Length) or a range has named it, null until then. No
+-- foreign key: a file removed mid-session leaves a session whose last PUT is
+-- a 404.
+CREATE TABLE "DriveUpload" (
+  "tenant" TEXT NOT NULL,
+  "id" TEXT NOT NULL,
+  "fileId" TEXT,
+  "viewer" TEXT,
+  "total" INTEGER,
+  "metadata" TEXT NOT NULL DEFAULT '{}',
+  "mimeType" TEXT NOT NULL DEFAULT '',
+  "content" BLOB NOT NULL DEFAULT X'',
+  "seq" INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY ("tenant", "id")
+);
+
 -- A Doc's flat text is authoritative; the Document body JSON is rebuilt from
 -- it on read, so there is no paragraph table.
 CREATE TABLE "Doc" (

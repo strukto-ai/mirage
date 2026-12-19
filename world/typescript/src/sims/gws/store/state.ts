@@ -21,6 +21,7 @@ import type {
   DocBody,
   DriveEntry,
   DriveItem,
+  DriveUpload,
   FormDoc,
   GmailChange,
   GmailChangeKind,
@@ -122,6 +123,7 @@ export class GwsState {
   private nextRevisionOrder = 0
   readonly files: ReadonlyMap<string, DriveItem> = this.driveFiles
   drives = new Map<string, DriveEntry>()
+  uploads = new Map<string, DriveUpload>()
   docs = new Map<string, DocBody>()
   sheets = new Map<string, Spreadsheet>()
   presentations = new Map<string, Presentation>()

@@ -48,6 +48,7 @@ import { unlink } from './unlink.ts'
 import { replace, write } from './write.ts'
 
 const ENC = new TextEncoder()
+const MIB = 1024 * 1024
 const UPLOAD_ROUTE = '/2/files/upload'
 const METADATA_ROUTE = '/2/files/get_metadata'
 const CREATE_ROUTE = '/2/files/create_folder_v2'
@@ -213,6 +214,76 @@ describe('dropbox write', () => {
     )
     expect(await upload('hello', { mode: 'add' })).toMatchObject({ name: 'a.txt' })
     expect(text(await account.read('/a.txt'))).toBe('hello')
+  })
+
+  // Past 8 MiB a write goes through an upload session. The fake keeps its
+  // bytes between the calls and commits them at finish on the terms
+  // files/upload takes, so a create onto a file another writer made is
+  // refused there and the file stays.
+  it('lands a write past 8 MiB through a session', async () => {
+    const path = spec('/big.bin')
+    const ours = new Uint8Array(8 * MIB + 7).fill(120)
+    ours.set(ENC.encode('abcdefg'), 8 * MIB)
+    await account.run.recordRequests()
+    await write(account.accessor(), path, ours)
+    const sent = await account.run.requests()
+    expect(sent.filter((line) => line.includes('upload_session'))).toEqual([
+      'POST /2/files/upload_session/start',
+      'POST /2/files/upload_session/append_v2',
+      'POST /2/files/upload_session/append_v2',
+      'POST /2/files/upload_session/finish',
+    ])
+    expect(Buffer.compare(await account.read('/big.bin'), ours)).toBe(0)
+    await expect(
+      replace(account.accessor(), {
+        path,
+        body: new Uint8Array(8 * MIB + 1).fill(121),
+        condition: { kind: 'absent' },
+      }),
+    ).rejects.toMatchObject({ code: 'STALE_WRITE' })
+    expect(Buffer.compare(await account.read('/big.bin'), ours)).toBe(0)
+  })
+
+  // A loaded world may hold upload sessions of its own; a new session takes
+  // an id none of them has.
+  it('opens a session under an id a loaded world does not hold', async () => {
+    const held = Array.from({ length: 99 }, (_, n) => ({
+      id: `pid_upload_session:${String(n + 1)}`,
+    }))
+    await account.run.addRows({ dropboxUploadSessions: held })
+    const ours = new Uint8Array(8 * MIB + 7).fill(120)
+    await write(account.accessor(), spec('/big.bin'), ours)
+    expect(Buffer.compare(await account.read('/big.bin'), ours)).toBe(0)
+  })
+
+  // append_v2 takes bytes only at the offset the session holds, and none once
+  // a close ended its appends; a refused append changes nothing, and finish
+  // still commits a closed session.
+  it('refuses an append at another offset or after a close', async () => {
+    const session = (
+      action: string,
+      arg: Record<string, JsonValue>,
+      data: string,
+    ): Promise<unknown> =>
+      account.run.call('POST', `/2/files/upload_session/${action}`, {
+        body: ENC.encode(data),
+        headers: {
+          'Dropbox-API-Arg': JSON.stringify(arg),
+          'Content-Type': 'application/octet-stream',
+        },
+      })
+    const opened = (await session('start', { close: false }, 'ab')) as { session_id: string }
+    const at = { session_id: opened.session_id }
+    await expect(
+      session('append_v2', { cursor: { ...at, offset: 0 }, close: false }, 'x'),
+    ).rejects.toThrow('incorrect_offset')
+    await session('append_v2', { cursor: { ...at, offset: 2 }, close: true }, 'cd')
+    await expect(
+      session('append_v2', { cursor: { ...at, offset: 4 }, close: false }, 'x'),
+    ).rejects.toThrow('closed')
+    const commit = { path: '/s.txt', mode: 'add', strict_conflict: true }
+    await session('finish', { cursor: { ...at, offset: 4 }, commit }, '')
+    expect(text(await account.read('/s.txt'))).toBe('abcd')
   })
 
   it('uploads through the subfolder mount root', async () => {

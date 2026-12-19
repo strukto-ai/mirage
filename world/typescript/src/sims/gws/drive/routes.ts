@@ -176,27 +176,44 @@ function bodyParents(raw: JsonValue | undefined): string[] | undefined {
   return asStrArr(raw)?.map(storedParent)
 }
 
+// A file made from an upload's metadata and its bytes, as a multipart upload
+// and a resumable session's last chunk both make one.
+function createUploaded(
+  ctx: GwsCtx,
+  meta: JsonObj,
+  bytes: Buffer,
+  mediaType: string | undefined,
+): Reply {
+  const parents = bodyParents(meta.parents) ?? []
+  const refused = refuseParents(ctx.db, parents)
+  if (refused !== null) return refused
+  const name = String(meta.name ?? 'Untitled')
+  const item = createDriveItem(
+    ctx.db,
+    name,
+    uploadType(asStr(meta.mimeType), mediaType, name),
+    parents,
+    bytes,
+  )
+  item.description = asStr(meta.description) ?? ''
+  return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
+}
+
 function uploadCreate(ctx: GwsCtx): Reply {
-  if (ctx.query.get('uploadType') === 'multipart') {
+  const kind = ctx.query.get('uploadType')
+  if (kind === 'resumable') return openUpload(ctx, undefined)
+  if (kind === 'multipart') {
     const {
       metadata,
       media: bytes,
       mediaType,
     } = parseMultipartRelated(ctx.body, header(ctx.headers, 'content-type'))
-    const meta = asObj(JSON.parse(metadata) as JsonValue)
-    const parents = bodyParents(meta.parents) ?? []
-    const refused = refuseParents(ctx.db, parents)
-    if (refused !== null) return refused
-    const name = String(meta.name ?? 'Untitled')
-    const item = createDriveItem(
-      ctx.db,
-      name,
-      uploadType(asStr(meta.mimeType), mediaType ?? undefined, name),
-      parents,
+    return createUploaded(
+      ctx,
+      asObj(JSON.parse(metadata) as JsonValue),
       bytes,
+      mediaType ?? undefined,
     )
-    item.description = asStr(meta.description) ?? ''
-    return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
   }
   const type = uploadType(undefined, header(ctx.headers, 'content-type'), 'Untitled')
   const item = createDriveItem(ctx.db, 'Untitled', type, [], ctx.body)
@@ -206,17 +223,124 @@ function uploadCreate(ctx: GwsCtx): Reply {
 // New content: a media type that names one retypes the file, octet-stream
 // keeps its type; Drive counts it as two changes and records the current name
 // as the one the content arrived under.
-function uploadPatch(ctx: GwsCtx): Reply {
-  const item = fileOr404(ctx)
-  if (isReply(item)) return item
-  item.content = ctx.body
-  item.mimeType = updatedType(item.mimeType, header(ctx.headers, 'content-type'))
+function replaceContent(ctx: GwsCtx, item: DriveItem, bytes: Buffer, mediaType: string): Reply {
+  item.content = bytes
+  item.mimeType = updatedType(item.mimeType, mediaType)
   item.modifiedTime = ctx.db.now()
   item.version += 2
   item.originalFilename = item.name
   pushRevision(ctx.db, item)
   ctx.db.noteChange(item.id)
   return driveReply(ctx.query, fileResource(ctx.db, item), FILE, DEFAULTS.file)
+}
+
+function uploadPatch(ctx: GwsCtx): Reply {
+  const item = fileOr404(ctx)
+  if (isReply(item)) return item
+  if (ctx.query.get('uploadType') === 'resumable') return openUpload(ctx, item)
+  return replaceContent(ctx, item, ctx.body, header(ctx.headers, 'content-type'))
+}
+
+// A resumable upload's session: the file's metadata now, its bytes in PUTs
+// to the session URI that goes back on Location. That URI is this request's
+// own with the session's id added to its query, as Drive spells one, so the
+// last PUT answers in the fields this request asked for.
+function openUpload(ctx: GwsCtx, item: DriveItem | undefined): Reply {
+  const metadata = asObj(
+    ctx.body.length === 0 ? {} : (JSON.parse(ctx.body.toString('utf8')) as JsonValue),
+  )
+  if (item === undefined) {
+    const refused = refuseParents(ctx.db, bodyParents(metadata.parents) ?? [])
+    if (refused !== null) return refused
+  }
+  // A loaded world may hold sessions of its own, whose ids are taken.
+  let id = ctx.db.nextId('upload')
+  while (ctx.db.uploads.has(id)) id = ctx.db.nextId('upload')
+  const length = header(ctx.headers, 'x-upload-content-length')
+  ctx.db.uploads.set(id, {
+    id,
+    ...(item === undefined ? {} : { fileId: item.id }),
+    ...(ctx.db.viewer === undefined ? {} : { viewer: ctx.db.viewer }),
+    ...(/^\d+$/.test(length) ? { total: Number(length) } : {}),
+    metadata,
+    mimeType: header(ctx.headers, 'x-upload-content-type'),
+    content: Buffer.alloc(0),
+  })
+  const query = new URLSearchParams(ctx.query)
+  query.set('upload_id', id)
+  const { protocol, host, pathname } = ctx.url
+  const location = `${protocol}//${host}${ctx.runPrefix}${pathname}?${query.toString()}`
+  return { status: 200, headers: { Location: location } }
+}
+
+const CHUNK_RANGE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/
+const STATUS_RANGE = /^bytes \*\/(\d+|\*)$/
+
+function badRange(): Reply {
+  return driveError(400, 'Failed to parse Content-Range header.', 'badRequest')
+}
+
+// One PUT to a resumable session, answered only to whoever opened it. A
+// chunk is placed at the offset its Content-Range names, so a resent one is
+// not stored twice, and one whose range disagrees with its body or with the
+// total named before (a status question that carries a body included) is
+// refused with the session left as it was. Until the bytes held reach
+// the total a range declares (`*` declares none yet), the answer is 308 with
+// what is held, and the PUT that reaches it makes or changes the file. An
+// empty PUT ranged `bytes */<total>` asks how far the session is, and
+// completes it when that total is what it holds; one with no Content-Range
+// sends the whole file at once.
+function uploadChunk(ctx: GwsCtx): Reply {
+  const session = ctx.db.uploads.get(ctx.query.get('upload_id') ?? '')
+  if (
+    session === undefined ||
+    session.fileId !== ctx.params.id ||
+    session.viewer !== ctx.db.viewer
+  ) {
+    return NOT_FOUND
+  }
+  const range = header(ctx.headers, 'content-range')
+  let held = session.content
+  let total: number | null = ctx.body.length
+  if (range === '') {
+    held = ctx.body
+  } else {
+    const asked = STATUS_RANGE.exec(range)
+    const chunk = CHUNK_RANGE.exec(range)
+    const declared = (asked ?? chunk)?.at(-1)
+    if (declared === undefined) return badRange()
+    total = declared === '*' ? null : Number(declared)
+    if (chunk === null) {
+      if (ctx.body.length > 0) return badRange()
+    } else {
+      const start = Number(chunk[1])
+      const end = Number(chunk[2])
+      if (end < start || end - start + 1 !== ctx.body.length || (total !== null && end >= total)) {
+        return badRange()
+      }
+      if (start <= held.length) held = Buffer.concat([held, ctx.body.subarray(held.length - start)])
+    }
+  }
+  if (total !== null && session.total !== undefined && total !== session.total) {
+    return badRange()
+  }
+  const bound = total ?? session.total ?? null
+  if (bound !== null && held.length > bound) return badRange()
+  if (total === null || held.length < total) {
+    session.content = held
+    if (total !== null) session.total = total
+    const progress = held.length === 0 ? {} : { Range: `bytes=0-${String(held.length - 1)}` }
+    return { status: 308, headers: progress }
+  }
+  const item = session.fileId === undefined ? undefined : ctx.db.files.get(session.fileId)
+  const reply =
+    session.fileId === undefined
+      ? createUploaded(ctx, session.metadata, held, session.mimeType)
+      : item === undefined
+        ? fileNotFound(session.fileId)
+        : replaceContent(ctx, item, held, session.mimeType)
+  if (reply.status === 200) ctx.db.uploads.delete(session.id)
+  return reply
 }
 
 function createFile(ctx: GwsCtx): Reply {
@@ -438,6 +562,8 @@ export function driveRoutes(): Route[] {
   return [
     route('POST', '/upload/drive/v3/files', fieldsFirst(FILE, uploadCreate), FILE_WRITE),
     route('PATCH', '/upload/drive/v3/files/:id', fieldsFirst(FILE, uploadPatch), FILE_WRITE),
+    route('PUT', '/upload/drive/v3/files', fieldsFirst(FILE, uploadChunk), FILE_WRITE),
+    route('PUT', '/upload/drive/v3/files/:id', fieldsFirst(FILE, uploadChunk), FILE_WRITE),
 
     route('GET', '/drive/v3/files', (ctx) => listFiles(ctx.db, ctx.query)),
     route('POST', '/drive/v3/files', fieldsFirst(FILE, createFile), FILE_WRITE),

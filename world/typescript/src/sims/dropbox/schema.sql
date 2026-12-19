@@ -58,6 +58,20 @@ CREATE TABLE "DropboxCursor" (
   PRIMARY KEY ("tenant", "token")
 );
 
+-- An upload session is several requests (start, append_v2 per chunk, finish)
+-- and the file does not exist until finish commits it, so the bytes sent so
+-- far live here between them, as durable as the account they will land in.
+-- `closed` is set by a start or an append that passed `close`: a later append
+-- is refused, while finish still commits.
+CREATE TABLE "DropboxUploadSession" (
+  "tenant" TEXT NOT NULL,
+  "id" TEXT NOT NULL,
+  "content" BLOB NOT NULL DEFAULT X'',
+  "closed" BOOLEAN NOT NULL DEFAULT 0,
+  "seq" INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY ("tenant", "id")
+);
+
 -- list_folder/continue after a completed listing returns rows written since
 -- the cursor's seq, including deletes. A tombstone keeps the path after the
 -- item row is gone so a later continue can emit `.tag=deleted`.

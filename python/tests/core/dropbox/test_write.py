@@ -188,6 +188,87 @@ async def test_an_add_upload_onto_a_file_is_a_conflict(account):
     assert await account.read("/a.txt") == b"hello"
 
 
+MIB = 1024 * 1024
+SESSION_ROUTES = [
+    "POST /2/files/upload_session/start",
+    "POST /2/files/upload_session/append_v2",
+    "POST /2/files/upload_session/append_v2",
+    "POST /2/files/upload_session/finish",
+]
+
+
+# Past 8 MiB a write goes through an upload session. The fake keeps its
+# bytes between the calls and commits them at finish on the terms
+# files/upload takes, so a create onto a file another writer made is
+# refused there and the file stays.
+@pytest.mark.asyncio
+async def test_a_write_past_8_mib_lands_through_a_session(account):
+    path = PathSpec.from_str_path("/big.bin")
+    ours = b"x" * (8 * MIB) + b"abcdefg"
+    await account.run.record_requests()
+    await write(account.accessor(), path, ours)
+    sent = await account.run.requests()
+    assert [
+        line for line in sent if "upload_session" in line
+    ] == SESSION_ROUTES
+    assert await account.read("/big.bin") == ours
+    with pytest.raises(StaleWriteError):
+        await replace(
+            account.accessor(),
+            ReplaceRequest(path, b"y" * (8 * MIB + 1), ABSENT_WRITE),
+        )
+    assert await account.read("/big.bin") == ours
+
+
+# A loaded world may hold upload sessions of its own; a new session takes
+# an id none of them has.
+@pytest.mark.asyncio
+async def test_a_session_skips_the_ids_a_loaded_world_holds(account):
+    held = [{"id": f"pid_upload_session:{n}"} for n in range(1, 100)]
+    await account.run.add_rows({"dropboxUploadSessions": held})
+    ours = b"x" * (8 * MIB) + b"abcdefg"
+    await write(account.accessor(), PathSpec.from_str_path("/big.bin"), ours)
+    assert await account.read("/big.bin") == ours
+
+
+# append_v2 takes bytes only at the offset the session holds, and none once
+# a close ended its appends; a refused append changes nothing, and finish
+# still commits a closed session.
+@pytest.mark.asyncio
+async def test_a_session_refuses_an_append_at_another_offset_or_closed(
+    account,
+):
+    async def session(action, arg, data):
+        return await account.run.call(
+            "POST",
+            f"/2/files/upload_session/{action}",
+            data=data,
+            headers={
+                "Dropbox-API-Arg": json.dumps(arg),
+                "Content-Type": "application/octet-stream",
+            },
+        )
+
+    opened = await session("start", {"close": False}, b"ab")
+    at = {"session_id": opened["session_id"]}
+    with pytest.raises(AssertionError, match="incorrect_offset"):
+        await session(
+            "append_v2", {"cursor": {**at, "offset": 0}, "close": False}, b"x"
+        )
+    await session(
+        "append_v2", {"cursor": {**at, "offset": 2}, "close": True}, b"cd"
+    )
+    with pytest.raises(AssertionError, match="closed"):
+        await session(
+            "append_v2", {"cursor": {**at, "offset": 4}, "close": False}, b"x"
+        )
+    commit = {"path": "/s.txt", "mode": "add", "strict_conflict": True}
+    await session(
+        "finish", {"cursor": {**at, "offset": 4}, "commit": commit}, b""
+    )
+    assert await account.read("/s.txt") == b"abcd"
+
+
 @pytest.mark.asyncio
 async def test_write_uploads_through_subfolder_root(account):
     await account.mkdir("/Team/data")

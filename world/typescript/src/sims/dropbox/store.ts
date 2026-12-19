@@ -378,3 +378,68 @@ export async function takeCursor(
   }
   return row.payload
 }
+
+// An upload session's bytes so far, and whether a close ended its appends.
+export interface UploadSession {
+  content: Uint8Array
+  closed: boolean
+}
+
+export async function openSession(
+  db: Db,
+  tenant: string,
+  content: Uint8Array,
+  closed: boolean,
+  minter: Minter,
+): Promise<string> {
+  // A loaded world may hold sessions of its own, whose ids are taken.
+  let n = minter.next('session')
+  let id = `pid_upload_session:${String(n)}`
+  const held = 'SELECT id FROM DropboxUploadSession WHERE tenant = ? AND id = ?'
+  while (one(db, held, tenant, id) !== null) {
+    n = minter.next('session')
+    id = `pid_upload_session:${String(n)}`
+  }
+  exec(
+    db,
+    'INSERT INTO DropboxUploadSession (tenant, id, content, closed, seq) ' +
+      `VALUES (?, ?, ${BYTES}, ?, ?)`,
+    tenant,
+    id,
+    ...bytes(content),
+    closed ? 1 : 0,
+    n,
+  )
+  return id
+}
+
+export async function sessionOf(db: Db, tenant: string, id: string): Promise<UploadSession | null> {
+  const row = one<{ content: Uint8Array; closed: number }>(
+    db,
+    'SELECT content, closed FROM DropboxUploadSession WHERE tenant = ? AND id = ?',
+    tenant,
+    id,
+  )
+  return row === null ? null : { content: row.content, closed: row.closed !== 0 }
+}
+
+export async function growSession(
+  db: Db,
+  tenant: string,
+  id: string,
+  content: Uint8Array,
+  closed: boolean,
+): Promise<void> {
+  exec(
+    db,
+    `UPDATE DropboxUploadSession SET content = ${BYTES}, closed = ? WHERE tenant = ? AND id = ?`,
+    ...bytes(content),
+    closed ? 1 : 0,
+    tenant,
+    id,
+  )
+}
+
+export async function dropSession(db: Db, tenant: string, id: string): Promise<void> {
+  exec(db, 'DELETE FROM DropboxUploadSession WHERE tenant = ? AND id = ?', tenant, id)
+}

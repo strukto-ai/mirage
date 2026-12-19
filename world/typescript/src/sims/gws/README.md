@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `67634bd857a2f8d9b3beca225dbdac95d606e6aa005c2c4e2504a1644c7e4341`. A world that holds another digest in a
+Schema sha256: `6d50a404e76ffecc0744d78e4dd34a5e0aaaec2175d340d59bc0485fffe46ed2`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -29,6 +29,7 @@ Schema sha256: `67634bd857a2f8d9b3beca225dbdac95d606e6aa005c2c4e2504a1644c7e4341
 | `driveParents.jsonl` | `DriveParent` | `pk` |
 | `revisions.jsonl` | `Revision` | `id` |
 | `permissions.jsonl` | `Permission` | `id` |
+| `driveUploads.jsonl` | `DriveUpload` | `id` |
 | `docs.jsonl` | `Doc` | `id` |
 | `docTabs.jsonl` | `DocTab` | `documentId`, `tabId` |
 | `spreadsheets.jsonl` | `Spreadsheet` | `id` |
@@ -175,6 +176,21 @@ Table `Permission`; key `id`.
 | `type` | string | yes |  |  |
 | `emailAddress` | string | no |  |  |
 | `domain` | string | no |  |  |
+| `seq` | int64 | no | `0` | its line number unless stated |
+
+## `driveUploads.jsonl`
+
+Table `DriveUpload`; key `id`.
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | string | yes |  |  |
+| `fileId` | string | no |  |  |
+| `viewer` | string | no |  |  |
+| `total` | int64 | no |  |  |
+| `metadata` | string | no | `"{}"` |  |
+| `mimeType` | string | no | `""` |  |
+| `content` | binary | no | `""` |  |
 | `seq` | int64 | no | `0` | its line number unless stated |
 
 ## `docs.jsonl`
@@ -482,6 +498,8 @@ configs:
     data_files: revisions.jsonl
   - config_name: permissions
     data_files: permissions.jsonl
+  - config_name: driveUploads
+    data_files: driveUploads.jsonl
   - config_name: docs
     data_files: docs.jsonl
   - config_name: docTabs
@@ -646,6 +664,24 @@ dataset_info:
       - name: emailAddress
         dtype: string
       - name: domain
+        dtype: string
+      - name: seq
+        dtype: int64
+  - config_name: driveUploads
+    features:
+      - name: id
+        dtype: string
+      - name: fileId
+        dtype: string
+      - name: viewer
+        dtype: string
+      - name: total
+        dtype: int64
+      - name: metadata
+        dtype: string
+      - name: mimeType
+        dtype: string
+      - name: content
         dtype: string
       - name: seq
         dtype: int64
