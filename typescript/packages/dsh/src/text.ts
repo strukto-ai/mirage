@@ -82,9 +82,11 @@ export function applyLiteralEdit(
       'FS_AMBIGUOUS_EDIT',
     )
   }
+  // A replacer function keeps newString literal: as a string, `$&`, `$1` and `$$`
+  // in the new text would be expanded as replacement patterns
   return replaceAll
-    ? content.replaceAll(oldString, newString)
-    : content.replace(oldString, newString)
+    ? content.replaceAll(oldString, () => newString)
+    : content.replace(oldString, () => newString)
 }
 
 // The first index at or after `from` that starts a UTF-8 sequence, so a tail
