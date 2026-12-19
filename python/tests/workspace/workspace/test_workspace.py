@@ -41,9 +41,10 @@ from mirage.execution.process.types import Process, ProcessState
 from mirage.execution.ram import RAMExecutionStore
 from mirage.execution.types import LineId, MachineName, MachinePid, ProcessId
 from mirage.machine import MachineHandle
+from mirage.policy.base import Policy
 from mirage.policy.errors import PolicyDenied, PolicyError
 from mirage.policy.match import Outcome
-from mirage.policy.types import Scope
+from mirage.policy.types import CommandContext, Scope
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import (
     FileChangeKind,
@@ -445,6 +446,36 @@ async def test_a_close_cancels_a_registration_still_listing(tmp_path):
     assert (len(machine.commands), machine.stopped) == (1, 1)
     with pytest.raises(RuntimeError, match="^Workspace is closed$"):
         await registering
+
+
+class Stalled(Policy):
+    def __init__(self) -> None:
+        self.asked = asyncio.Event()
+
+    async def pre_command(self, ctx: CommandContext) -> None:
+        self.asked.set()
+        await asyncio.Event().wait()
+
+
+# A judgment of a server's command still deciding when the workspace
+# closes is given up, and nothing starts.
+@pytest.mark.asyncio
+async def test_a_close_gives_up_a_server_judgment_still_deciding():
+    machine = LocalMachine()
+    stalled = Stalled()
+    ws = Workspace(
+        {"/": RAMVFS()}, machines={"box": machine}, policies=[stalled]
+    )
+    server = {"command": "npx", "args": ["-y", "srv"]}
+    adding = asyncio.create_task(
+        ws.add_tools({"srv": {"source": {"mcp": server}, "machine": "box"}})
+    )
+    async with asyncio.timeout(10):
+        await stalled.asked.wait()
+    await ws.close()
+    with pytest.raises(RuntimeError, match="^Workspace is closed$"):
+        await adding
+    assert machine.commands == []
 
 
 # A registration a caller started on a loop of its own is cancelled and

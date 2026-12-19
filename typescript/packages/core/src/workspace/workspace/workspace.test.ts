@@ -22,6 +22,7 @@ import { bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
 import { LocalMachine, STDIO_SERVER } from '../../../tests/fixtures/mcp_stdio.ts'
 import { stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { setCurrentSession } from '../../context/session_context.ts'
+import type { Policy } from '../../policy/base.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
 import { Outcome, Scope } from '../../policy/index.ts'
 import { SessionProfile } from '../../policy/profile.ts'
@@ -470,6 +471,32 @@ describe('session tools', () => {
     } finally {
       await ws.close()
     }
+    expect(machine.commands).toEqual([])
+  })
+
+  it('gives up a server judgment still deciding as it closes', async () => {
+    let asked = 0
+    const stalled: Policy = {
+      preCommand: () => {
+        asked += 1
+        return new Promise<null>(() => undefined)
+      },
+    }
+    const machine = new LocalMachine()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { machines: { box: machine }, policies: [stalled] },
+    )
+    const server = { command: 'npx', args: ['-y', 'srv'] }
+    const adding = ws.addTools({ srv: { source: { mcp: server }, machine: 'box' } }).then(
+      () => null,
+      (error: unknown) => String(error),
+    )
+    await vi.waitFor(() => {
+      expect(asked).toBe(1)
+    })
+    await ws.close()
+    expect(await adding).toBe('Error: Workspace is closed')
     expect(machine.commands).toEqual([])
   })
 

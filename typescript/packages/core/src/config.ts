@@ -1354,7 +1354,8 @@ function toolSettings({
  * Build a live workspace's tools using the YAML registration rules; its
  * secret reads, an MCP server's listing and an OpenAPI spec's fetch stop
  * when `signal` aborts. `admit` judges each MCP server, by its entry
- * (`tools.<key>`) and the config it starts with, right before it starts.
+ * (`tools.<key>`) and the config it starts with, right before it starts; a
+ * judgment still deciding is a dry run, given up when `signal` aborts.
  */
 export async function buildToolEntries(
   tools: Readonly<Record<string, ToolBlock>>,
@@ -1423,7 +1424,7 @@ async function registrations(
     if (source.mcp !== undefined) {
       try {
         const server = parseMCPConfig(config)
-        await admit?.(`tools.${name}`, server)
+        if (admit !== undefined) await abortable(admit(`tools.${name}`, server), signal)
         const listed = await mcpSource(server, machines.get(block.machine ?? '') ?? null, signal)
         if (!interfaces.shell) {
           out[name] = { spec: listed, config, interfaces }
