@@ -283,15 +283,17 @@ export async function* readStream(
  * @param path the object path
  * @param offset first byte to read
  * @param size how many bytes, or null for the rest of the object
+ * @param version the ETag the bytes must come from, or null to pin nothing
  */
 export async function readRange(
   accessor: S3Accessor,
   path: PathSpec,
   offset: number,
   size: number | null,
+  version: string | null = null,
 ): Promise<Uint8Array> {
   if (accessor.config.presignedUrlProvider === undefined) {
-    return read(accessor, path, size === null ? { offset } : { offset, size })
+    return read(accessor, path, size === null ? { offset } : { offset, size }, version)
   }
   return materialize(sliceStream(readStream(accessor, path), offset, size))
 }

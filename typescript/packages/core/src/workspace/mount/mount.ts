@@ -239,7 +239,7 @@ function taken(name: string, kwargs: OpKwargs): void {
   const keywords: Readonly<Record<string, readonly string[]>> = {
     readdir: ['limit'],
     read_tree: ['limit'],
-    read: ['offset', 'size'],
+    read: ['offset', 'size', 'version'],
     write: ['atomic'],
     mkdir: ['parents'],
     truncate: ['no_create'],
@@ -371,8 +371,9 @@ async function recorded<T>(
  * or past EOF answers empty, the POSIX answer, where an HTTP store refuses
  * with 416: normalizing here keeps the op's contract one thing whichever
  * path answers it. `counted` says `read` answers bytes a RAM store holds,
- * already counted against the workspace's `max_memory`. Mirrors Python's
- * `_read_window`.
+ * already counted against the workspace's `max_memory`. A window's
+ * `version`, the token of the stat its reader sized the file by, is handed
+ * on to the read. Mirrors Python's `_read_window`.
  */
 async function readWindow(
   read: ReadFn,
@@ -388,8 +389,10 @@ async function readWindow(
   if (size === 0) return new Uint8Array(0)
   const whole = offset === 0 && size === null
   if (ranges && !whole) {
+    const pinned =
+      typeof kwargs.version === 'string' ? { ...handed, version: kwargs.version } : handed
     try {
-      return await collected(read(path, handed, offset, size), path, false, clock, counted)
+      return await collected(read(path, pinned, offset, size), path, false, clock, counted)
     } catch (err) {
       if (!isUnsatisfiableRange(err)) throw err
       return new Uint8Array(0)

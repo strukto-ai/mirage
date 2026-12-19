@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import errno
 import logging
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import replace
@@ -23,6 +24,7 @@ from botocore.exceptions import ClientError
 from moto.server import ThreadedMotoServer
 
 from mirage import Workspace
+from mirage.cache.file.config import CacheConfig
 from mirage.core.generic.constants import LINE_WINDOW
 from mirage.core.object_store.driver import ObjectMeta
 from mirage.core.s3 import read as read_module
@@ -252,6 +254,74 @@ async def test_windows_keep_a_body_sent_whole_only_when_it_fits(
     rows = await _rows(vfs, _specs("a.txt", "long.txt"), last_lines=1)
     assert sorted(rows) == ["/a.txt"]
     assert rows["/a.txt"].data == b"a3\n"
+
+
+# A window read with the version its reader sized the file by goes out with
+# If-Match, so the object replaced since fails the read (EIO), as one
+# replaced in the middle of a stream does, and no window of another version
+# reaches the reader.
+@pytest.mark.asyncio
+async def test_a_window_held_to_a_version_fails_once_the_object_is_replaced(
+    moto_endpoint, s3_mount
+):
+    client = boto3.client(
+        "s3",
+        endpoint_url=moto_endpoint,
+        aws_access_key_id="testing",
+        aws_secret_access_key="testing",
+        region_name="us-east-1",
+    )
+    client.put_object(Bucket=BUCKET, Key="pinned.txt", Body=b"first version\n")
+    vfs = s3_mount()
+    path = PathSpec.from_str_path("/pinned.txt")
+    version = (await vfs.stat(path)).fingerprint
+    window = await vfs.read(path, offset=6, size=7, version=version)
+    assert window == b"version"
+    client.put_object(Bucket=BUCKET, Key="pinned.txt", Body=b"other bytes!\n")
+    with pytest.raises(OSError) as raised:
+        await vfs.read(path, offset=6, size=7, version=version)
+    assert raised.value.errno == errno.EIO
+
+
+# A cached copy answers a window held to a version only when it is that
+# version: once the object is replaced, a window held to the cached copy's
+# ETag still reads the copy, and one held to the new ETag reads the store.
+@pytest.mark.asyncio
+async def test_a_cached_copy_answers_a_window_only_of_its_version(
+    moto_endpoint, s3_mount
+):
+    client = boto3.client(
+        "s3",
+        endpoint_url=moto_endpoint,
+        aws_access_key_id="testing",
+        aws_secret_access_key="testing",
+        region_name="us-east-1",
+    )
+    client.put_object(Bucket=BUCKET, Key="cached.txt", Body=b"first version\n")
+    ws = Workspace({"/d": s3_mount()}, cache=CacheConfig())
+    try:
+        assert await ws.vfs.read("/d/cached.txt") == b"first version\n"
+        held = await ws.cache.get_versioned("/d/cached.txt")
+        assert held is not None and held[1] is not None
+        client.put_object(
+            Bucket=BUCKET, Key="cached.txt", Body=b"other bytes!\n"
+        )
+        newer = client.head_object(Bucket=BUCKET, Key="cached.txt")
+        spec = PathSpec.from_str_path("/d/cached.txt")
+        kept, _ = await ws.dispatch(
+            "read", spec, offset=6, size=7, version=held[1]
+        )
+        assert kept == b"version"
+        now, _ = await ws.dispatch(
+            "read",
+            spec,
+            offset=6,
+            size=7,
+            version=newer["ETag"].strip('"'),
+        )
+        assert now == b"bytes!\n"
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

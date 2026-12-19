@@ -96,10 +96,15 @@ export class DropboxVFS extends BaseVFS {
     size: number | null = null,
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
     if (offset === 0 && size === null) return dropboxStream(this.accessor, path, handed?.entry)
+    const version = handed?.version
     return dropboxRead(
       this.accessor,
       path,
-      size === null ? { offset } : { offset, size },
+      {
+        offset,
+        ...(size === null ? {} : { size }),
+        ...(version === undefined ? {} : { version }),
+      },
       handed?.entry,
     )
   }

@@ -856,12 +856,17 @@ def _read_window(kwargs: dict[str, Any]) -> tuple[int, int | None]:
 
 
 def _whole_read(kwargs: dict[str, Any]) -> dict[str, Any]:
-    """A read's keyword arguments with its range dropped: the whole file.
+    """A read's keyword arguments with its range, and the version the
+    range is pinned to, dropped: the whole file.
 
     Args:
         kwargs (dict[str, Any]): the op's keyword arguments.
     """
-    return {k: v for k, v in kwargs.items() if k not in ("offset", "size")}
+    return {
+        k: v
+        for k, v in kwargs.items()
+        if k not in ("offset", "size", "version")
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -4020,7 +4025,8 @@ class Dispatcher:
         file: the window is what the caller asked for instead of the
         file, and git reads pack indexes this way. slice_window is the
         same helper the ranged read op falls back to, so warm and cold
-        agree.
+        agree. A window pinned to a version is answered only by a copy
+        of that version.
 
         Args:
             call (_Call): the admitted op.
@@ -4036,8 +4042,10 @@ class Dispatcher:
             return None
         held = await self._cache.get_versioned(call.path.virtual)
         cached = held[0] if held is not None else None
+        pinned = call.kwargs.get("version")
         if (
             cached is None
+            or (pinned is not None and held is not None and held[1] != pinned)
             or _retracted(call.path.virtual)
             or not await self._reconciler.may_serve_cached(
                 mount, call.path.virtual

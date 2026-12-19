@@ -142,7 +142,11 @@ class S3VFS(BaseVFS):
         return await _readdir(self.accessor, path, limit)
 
     async def read(
-        self, path: PathSpec, offset: int = 0, size: int | None = None
+        self,
+        path: PathSpec,
+        offset: int = 0,
+        size: int | None = None,
+        version: str | None = None,
     ) -> ByteSource:
         # The root names no object: a GET of the bare bucket answers its
         # listing.
@@ -150,7 +154,7 @@ class S3VFS(BaseVFS):
             raise eisdir(path)
         if not offset and size is None:
             return _read_stream(self.accessor, path)
-        return await _read(self.accessor, path, offset, size)
+        return await _read(self.accessor, path, offset, size, version)
 
     async def stat(self, path: PathSpec) -> FileStat:
         return await _stat(self.accessor, path)

@@ -384,7 +384,12 @@ class BaseVFS:
         and hands bytes to a streaming caller as one chunk. A VFS that
         sets ``reads_ranges`` also takes ``offset`` (the window's first
         byte) and ``size`` (its length, None through the end) keywords;
-        the caller reads every other file whole and slices it.
+        the caller reads every other file whole and slices it. A ranged
+        read that also takes ``version`` is handed the token of the stat
+        its reader sized the file by (``FileStat.fingerprint``) and
+        fails with EIO once the file is another version, so the windows
+        of one reading are one version of the file, as the reads through
+        one descriptor are.
         Raise MissingPathError(path) only if the key also rules out a
         directory, including one implied by deeper keys.
 

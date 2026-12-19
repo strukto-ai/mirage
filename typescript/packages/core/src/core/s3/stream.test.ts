@@ -429,6 +429,23 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
   })
 })
 
+// Twin of tests/core/s3/test_read.py's
+// test_a_window_held_to_a_version_fails_once_the_object_is_replaced: a window
+// read with the version its reader sized the file by goes out with If-Match,
+// so the object replaced since fails the read (EIO), as one replaced in the
+// middle of a stream does, and no window of another version reaches the
+// reader.
+describe('core/s3 readRange holds a window to a version', () => {
+  it('fails the window once the object is replaced', async () => {
+    const store = new RangedStore(text('first version\n'))
+    const accessor = sdkAccessor(store)
+    expect(DEC.decode(await readRange(accessor, PATH, 6, 7, 'e1'))).toBe('version')
+    expect(store.asked[0]?.IfMatch).toBe('"e1"')
+    store.etag = '"e2"'
+    await expect(readRange(accessor, PATH, 6, 7, 'e1')).rejects.toMatchObject({ code: 'EIO' })
+  })
+})
+
 describe('core/s3 readRange on the presigned browser path', () => {
   it('returns the window, never the whole object', async () => {
     // The bug this pins: the presigned shim carries no Range, so a reader that

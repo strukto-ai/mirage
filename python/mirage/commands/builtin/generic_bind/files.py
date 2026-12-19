@@ -170,6 +170,11 @@ class CommandFiles:
             runs on, whatever routed it there (an operand, an option, the
             working directory), answers a function itself, as the mount
             view says: where it does not, a shortcut is not taken.
+        versions (dict[str, str]): the version each file was at when the
+            command took its size from the backend (``file_size``), by
+            virtual path; every window ``read`` reads of such a file is
+            held to it, so the windows are one version of the file, as
+            the reads through one descriptor are.
     """
 
     stat: StatFn
@@ -208,6 +213,7 @@ class CommandFiles:
     lines_containing: Callable[..., Awaitable[ByteSource | None]]
     resolve_glob: ResolveGlobFn
     answers: Callable[[str], bool]
+    versions: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -1019,6 +1025,7 @@ async def _dispatched_stream(
     path: PathSpec,
     offset: int = 0,
     size: int | None = None,
+    version: str | None = None,
 ) -> AsyncIterator[bytes]:
     """A command's streamed read of the stored bytes, or a window of
     them, at the dispatcher, opened at the first pull, as a backend
@@ -1029,9 +1036,15 @@ async def _dispatched_stream(
         path (PathSpec): the file.
         offset (int): first byte of the window.
         size (int | None): window length, None for the rest.
+        version (str | None): the token of the stat the window's file
+            was sized by, which a store that checks one holds it to;
+            None pins nothing.
     """
+    window: dict[str, Any] = {"offset": offset, "size": size}
+    if version is not None:
+        window["version"] = version
     data, _ = await dispatch(
-        "read", path, stream=True, filetype=None, offset=offset, size=size
+        "read", path, stream=True, filetype=None, **window
     )
     source = ensure_stream(data)
     try:
@@ -1193,7 +1206,9 @@ def file_size(
     the listing is read: whether that read serves the listed version (a
     GitHub blob the listing named) or the current one, it is what the
     command counts. A stat the command's batch read took from the
-    backend (``batch_stat``) is that check already.
+    backend (``batch_stat``) is that check already. The version that
+    stat from the backend names is kept in ``files.versions``, so the
+    windows the command reads of the file are of that version.
 
     Args:
         files (CommandFiles): the command's files.
@@ -1220,11 +1235,17 @@ def file_size(
             else await _stat_refusing_dirs(files, ctx, path),
             opened,
         )
-        if size is None or held is not None or ctx.vfs is None:
-            return size
-        now, _ = await ctx.vfs.dispatch("stat", path, fresh=True)
-        if not isinstance(now, FileStat) or now.size != size:
+        if size is None:
             return None
+        if held is None:
+            if ctx.vfs is None:
+                return size
+            now, _ = await ctx.vfs.dispatch("stat", path, fresh=True)
+            if not isinstance(now, FileStat) or now.size != size:
+                return None
+            held = now
+        if held.fingerprint is not None:
+            files.versions[path.virtual] = held.fingerprint
         return size
 
     return size
@@ -1446,13 +1467,21 @@ def command_files(
     async def batch_stat(path: PathSpec) -> FileStat | None:
         return None if offered is None else await offered.stat(path)
 
+    versions: dict[str, str] = {}
+
     def read(
         path: PathSpec, offset: int = 0, size: int | None = None
     ) -> AsyncIterator[bytes]:
         source = (
             raw_stream(path)
             if not offset and size is None
-            else _dispatched_stream(dispatch, path, offset=offset, size=size)
+            else _dispatched_stream(
+                dispatch,
+                path,
+                offset=offset,
+                size=size,
+                version=versions.get(path.virtual),
+            )
         )
         return (
             chunks(source) if reading is not None and reading.split else source
@@ -1735,4 +1764,5 @@ def command_files(
             or (suffix is not None and name == "last_lines")
             or answers(name)
         ),
+        versions=versions,
     )

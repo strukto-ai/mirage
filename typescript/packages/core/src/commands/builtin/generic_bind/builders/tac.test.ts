@@ -90,6 +90,48 @@ it('reads each window of a large file in one request', async () => {
   }
 })
 
+/** A RAM mount whose stat names a version and whose read takes one, keeping
+ * the version each read of `big` was handed. */
+class Pinned extends RAMVFS {
+  readonly pins: (string | undefined)[] = []
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    const info = await super.stat(path)
+    return new FileStat({ name: info.name, type: info.type, size: info.size, fingerprint: 'v1' })
+  }
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+    signal?: AbortSignal,
+  ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
+    if (path.virtual.endsWith('/big')) this.pins.push(handed?.version)
+    return super.read(path, handed, offset, size, signal)
+  }
+}
+
+// Twin of test_tac_holds_each_window_to_the_version_it_sized_the_file_by:
+// each window tac reads is held to the version of the stat it sized the file
+// by, so a store that checks one fails the read (EIO) rather than splice two
+// versions of the file.
+it('holds each window to the version it sized the file by', async () => {
+  const body = new TextEncoder().encode(
+    Array.from({ length: 40000 }, (_, n) => `${String(n + 1).padStart(7, '0')}\n`).join(''),
+  )
+  const vfs = new Pinned()
+  await vfs.write(PathSpec.fromStrPath('/big'), body)
+  const ws = new Workspace({ '/data': vfs }, { mode: MountMode.WRITE })
+  try {
+    const result = await ws.shell('tac /data/big | wc -c')
+    expect(DEC.decode(result.stdout)).toBe(`${String(body.byteLength)}\n`)
+    expect(vfs.pins).toEqual(['v1', 'v1', 'v1'])
+  } finally {
+    await ws.close()
+  }
+})
+
 // Twin of test_tac_reports_a_missing_operand_and_goes_on.
 it('reports a missing operand and goes on', async () => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })

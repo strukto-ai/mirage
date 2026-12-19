@@ -38,6 +38,10 @@ export interface Handed {
   // The most entries a walk can still keep, handed to `readdir` and
   // `readTree`; Python's names `limit`.
   readonly limit?: number
+  // The token of the stat a window's reader sized the file by, handed to a
+  // ranged `read`; one that checks it fails with EIO once the file is
+  // another version. Python's names `version`.
+  readonly version?: string
 }
 
 /**

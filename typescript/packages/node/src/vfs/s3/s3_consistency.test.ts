@@ -81,6 +81,34 @@ describe('S3 cache consistency (mocked)', () => {
     mock.restore()
   })
 
+  // Twin of tests/core/s3/test_read.py's
+  // test_a_cached_copy_answers_a_window_only_of_its_version: a cached copy
+  // answers a window held to a version only when it is that version. Once the
+  // object is replaced, a window held to the cached copy's ETag still reads
+  // the copy, and one held to the new ETag reads the store.
+  it('answers a window held to a version from a cached copy only of that version', async () => {
+    mock.store.set(BUCKET, 'cached.txt', ENC.encode('first version\n'))
+    const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) }, { cache: {} })
+    try {
+      expect(DEC.decode(await ws.vfs.read('/s3/cached.txt'))).toBe('first version\n')
+      const held = await ws.cache.getVersioned('/s3/cached.txt')
+      const version = held?.[1]
+      expect(typeof version).toBe('string')
+      const newer = ENC.encode('other bytes!\n')
+      mock.store.set(BUCKET, 'cached.txt', newer)
+      const kept = await ws.dispatch('read', '/s3/cached.txt', [], { offset: 6, size: 7, version })
+      expect(DEC.decode(kept as Uint8Array)).toBe('version')
+      const now = await ws.dispatch('read', '/s3/cached.txt', [], {
+        offset: 6,
+        size: 7,
+        version: createHash('md5').update(newer).digest('hex'),
+      })
+      expect(DEC.decode(now as Uint8Array)).toBe('bytes!\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   for (const type of [IndexType.RAM, IndexType.REDIS]) {
     it
       .skipIf(type === IndexType.REDIS && process.env.REDIS_URL === undefined)

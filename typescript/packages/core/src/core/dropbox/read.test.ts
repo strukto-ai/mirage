@@ -115,6 +115,23 @@ describe('dropbox read', () => {
     expect(await downloads()).toEqual([['/note.txt', 'bytes=1-2']])
   })
 
+  // Twin of test_a_window_held_to_a_version_fails_once_the_file_changed: a
+  // window read with the version its reader sized the file by checks the
+  // content hash its own download names, so once the file holds other bytes
+  // the read fails (EIO), as an S3 window sent with If-Match does, rather
+  // than hand a window of another version.
+  it('fails a window held to a version once the file changed', async () => {
+    const stored = await account.put('/note.txt', ENC.encode('first version\n'))
+    const version = stored.content_hash
+    const accessor = account.accessor()
+    const window = await read(accessor, NOTE_PATH, { offset: 6, size: 7, version }, NOTE)
+    expect(new TextDecoder().decode(window)).toBe('version')
+    await account.put('/note.txt', ENC.encode('other bytes!\n'))
+    await expect(
+      read(accessor, NOTE_PATH, { offset: 6, size: 7, version }, NOTE),
+    ).rejects.toMatchObject({ code: 'EIO' })
+  })
+
   it('downloads through the subfolder mount root', async () => {
     await account.put('/Team/data/note.txt', ENC.encode('hi'))
     const accessor = account.accessor('Team/data')

@@ -21,7 +21,7 @@ import { DropboxApiError, dropboxDownload, dropboxDownloadStream } from './clien
 import { MISS_SUMMARIES, NOT_FILE_SUMMARY, RESULT_HEADER } from './constants.ts'
 import { resultOf, resultToken } from './fingerprint.ts'
 import { checkPath, dropboxPathOf } from './paths.ts'
-import { eisdir, enoent } from '../../errors/fs.ts'
+import { eisdir, enoent, fsError } from '../../errors/fs.ts'
 import { windowFor } from '../../utils/ranges.ts'
 
 /**
@@ -49,7 +49,7 @@ function refusal(path: PathSpec, err: unknown): Error | null {
 export async function read(
   accessor: DropboxAccessor,
   path: PathSpec,
-  options?: { offset?: number; size?: number },
+  options?: { offset?: number; size?: number; version?: string },
   entry?: FileStat | null,
 ): Promise<Uint8Array> {
   fileEntry(path, entry)
@@ -59,12 +59,15 @@ export async function read(
 /**
  * Read an exactly spelled path without requiring a listing entry. Rewrites
  * use the same spelling guard as uploads, so an absent alias cannot turn
- * a truncate into an overwrite of another name. Mirrors Python's `read_by_path`.
+ * a truncate into an overwrite of another name. The download names the
+ * file's content hash, on a window too, so a `version` the file no longer is
+ * fails the read (EIO), as an S3 window sent with `If-Match` does. Mirrors
+ * Python's `read_by_path`.
  */
 export async function readByPath(
   accessor: DropboxAccessor,
   path: PathSpec,
-  options?: { offset?: number; size?: number },
+  options?: { offset?: number; size?: number; version?: string },
 ): Promise<Uint8Array> {
   await checkPath(accessor, path)
   const window = windowFor(options?.offset ?? 0, options?.size ?? null)
@@ -78,6 +81,8 @@ export async function readByPath(
   const [data, result] = download
   const token = resultToken(resultOf(result))
   record('read', path.virtual, 'dropbox', data.byteLength, timer, { fingerprint: token })
+  const version = options?.version
+  if (version !== undefined && token !== null && token !== version) throw fsError(path, 'EIO')
   if (window === undefined && writesConditioned(path)) publishRead(path.virtual, data, token)
   return data
 }
