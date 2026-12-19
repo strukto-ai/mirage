@@ -240,21 +240,28 @@ async function* pieces(data: Uint8Array): AsyncIterable<Uint8Array> {
 }
 
 // A producer that writes into the buffer it handed on once pulled again:
-// `aaaa`, then the same buffer as `bbbb`.
-async function* reused(): AsyncGenerator<Uint8Array> {
-  const buf = new Uint8Array(4).fill(97)
-  yield await Promise.resolve(buf)
-  buf.fill(98)
-  yield buf
+// `aaaa`, then the same buffer as `bbbb`. A Node Buffer as well as a plain
+// array, since `Buffer.slice` shares the memory it slices.
+async function* reused(buf: Uint8Array): AsyncGenerator<Uint8Array> {
+  yield await Promise.resolve(buf.fill(97))
+  yield buf.fill(98)
 }
 
+const REUSED: [string, () => Uint8Array][] = [
+  ['an array', () => new Uint8Array(4)],
+  ['a Buffer', () => Buffer.alloc(4)],
+]
+
 describe('drive upload streams', () => {
-  it('keeps each piece as it was pulled, when the producer writes into it again', async () => {
-    vi.mocked(client.googleSendBytes).mockResolvedValue({ id: 'sent' })
-    await updateFileContent(STUB_TOKEN_MANAGER, 'f1', reused())
-    const body = vi.mocked(client.googleSendBytes).mock.calls[0]?.[3] ?? new Uint8Array()
-    expect(new TextDecoder().decode(body)).toBe('aaaabbbb')
-  })
+  it.each(REUSED)(
+    'keeps each piece as it was pulled from %s it writes into again',
+    async (_kind, made) => {
+      vi.mocked(client.googleSendBytes).mockResolvedValue({ id: 'sent' })
+      await updateFileContent(STUB_TOKEN_MANAGER, 'f1', reused(made()))
+      const body = vi.mocked(client.googleSendBytes).mock.calls[0]?.[3] ?? new Uint8Array()
+      expect(new TextDecoder().decode(body)).toBe('aaaabbbb')
+    },
+  )
 
   it('closes the rest of the stream when the session fails to open', async () => {
     let closed = false

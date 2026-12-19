@@ -495,7 +495,7 @@ async function upload(
     const next = await source.next()
     if (next.done === true) break
     // Copied: the producer may write into what it handed on once pulled again.
-    head.push(next.value.slice())
+    head.push(new Uint8Array(next.value))
     size += next.value.byteLength
   }
   if (size > SIMPLE_UPLOAD_MAX) {
