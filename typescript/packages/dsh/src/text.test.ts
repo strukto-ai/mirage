@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { StreamTail, TailBuffer } from './text.ts'
+import { applyLiteralEdit, StreamTail, TailBuffer } from './text.ts'
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 
@@ -107,5 +107,21 @@ describe('StreamTail', () => {
     tail.append(bytes('def'))
     expect(tail.truncated).toBe(true)
     expect(tail.readFrom(1)).toMatchObject({ text: 'def', nextOffset: 6, lossy: true })
+  })
+})
+
+describe('applyLiteralEdit', () => {
+  // shell and sed snippets carry `$&`, `$1` and `$$`, which String.replace
+  // expands when the new text is passed as a string
+  it('inserts newString verbatim when it contains replacement patterns', () => {
+    const content = 'echo start\nsed -i "s/a/b/" f\n'
+    const newString = 'sed -E "s/(a)/[$1]/; s/x/<$&>/" f; echo $$ $\'; echo $`'
+    expect(applyLiteralEdit(content, 'sed -i "s/a/b/" f', newString, false, 'run.sh')).toBe(
+      `echo start\n${newString}\n`,
+    )
+  })
+
+  it('inserts newString verbatim for every match with replaceAll', () => {
+    expect(applyLiteralEdit('x and x', 'x', '$&$&', true, 'a.txt')).toBe('$&$& and $&$&')
   })
 })
