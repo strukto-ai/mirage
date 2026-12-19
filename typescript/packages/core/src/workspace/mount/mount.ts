@@ -49,6 +49,7 @@ import { STDIN_DASH_COMMANDS, STDIN_DASH_LEADING } from '../../commands/spec/con
 import { FlagView, flagOccurrences } from '../../commands/spec/flag_view.ts'
 import { hasInjectedHelp, hasInjectedVersion } from '../../commands/spec/standard.ts'
 import { CommandSpec, type CommandSpecInit, type FlagValue } from '../../commands/spec/types.ts'
+import { boundedMap } from '../../concurrency/limiter.ts'
 import {
   awaitsAs,
   type Caller,
@@ -77,7 +78,7 @@ import {
   enotsup,
   isEnoent,
   isWalkError,
-  type MissingPathError,
+  MissingPathError,
 } from '../../errors/fs.ts'
 import { type Egress, withEgress } from '../../io/gateway.ts'
 import { checkMemory, memoryRoom } from '../../io/memory.ts'
@@ -102,6 +103,7 @@ import {
   DEFAULT_READ_SPEC,
   FileChangeKind,
   type FileEntry,
+  type FileRead,
   FileStat,
   FileType,
   Limit,
@@ -2707,12 +2709,17 @@ export class MountEntry {
    * lines asks for each file's stat alone, so it leaves out a path whose stat
    * the stored listings answer, and is not sent when they answer every one. A
    * whole read skips files the stored listings size past the remaining budget;
-   * the VFS gets that budget as `inlineBytes`.
+   * the VFS gets that budget as `inlineBytes`. An explicit request for bytes
+   * names a command's own operands, which it opens one by one: each one the
+   * VFS was asked for and left out is stat'ed (`withMisses`). A request for
+   * stats alone leaves them to the command, which may list a folder rather
+   * than stat it.
    */
   async readMany(
     paths: readonly string[],
     limit: number,
     options: { firstLines?: number; lastLines?: number },
+    explicit = false,
   ): Promise<(FileEntry | MissingPathError)[] | null> {
     const scopes = new Map(paths.map((p) => [p, this.scope(p)]))
     const whole = options.firstLines === undefined && options.lastLines === undefined
@@ -2737,9 +2744,53 @@ export class MountEntry {
       return this.framed(async () => {
         const stream = await this.vfs.readMany([...scopes.values()], { ...options, inlineBytes })
         if (stream === null) return null
-        return new BatchCollector().reads(stream, scopes, limit, whole, rowsOnly)
+        return new BatchCollector().reads(
+          explicit && !rowsOnly ? this.withMisses(stream, scopes) : stream,
+          scopes,
+          limit,
+          whole,
+          rowsOnly,
+        )
       })
     })
+  }
+
+  /**
+   * `stream`'s rows, then a miss for each of `scopes` they left out that a
+   * stat finds nothing at. The stats are asked as many at once as the VFS
+   * reads, so the operands a batch did not answer (missing ones) cost one
+   * round between them, and the misses count toward the batch's memory like
+   * the VFS's own. A path a stat finds stays out, for its own read, which
+   * takes the stat from the running command's probe (`call`); so does a path
+   * whose stat fails. Mirrors Python's `_with_misses`.
+   */
+  private async *withMisses(
+    stream: AsyncIterable<FileRead | MissingPathError>,
+    scopes: ReadonlyMap<string, PathSpec>,
+  ): AsyncIterable<FileRead | MissingPathError> {
+    const seen = new Set<string>()
+    try {
+      for await (const row of stream) {
+        seen.add(row.path.virtual)
+        yield row
+      }
+    } finally {
+      await closeQuietly(stream)
+    }
+    const left = [...scopes].filter(([virtual]) => !seen.has(virtual)).map(([, scope]) => scope)
+    const missing = async (scope: PathSpec): Promise<boolean> => {
+      try {
+        await this.call('stat', scope.virtual)
+      } catch (err) {
+        if (isEnoent(err)) return true
+        logger.debug?.(scope.virtual + ' left to its own read', err)
+      }
+      return false
+    }
+    const found = await boundedMap(left, missing, Math.max(1, this.vfs.concurrentReads))
+    for (const [at, scope] of left.entries()) {
+      if (found[at] === true) yield new MissingPathError(scope)
+    }
   }
 
   /** The file's size from the stored listings, or null. Mirrors Python's `_listed_size`. */

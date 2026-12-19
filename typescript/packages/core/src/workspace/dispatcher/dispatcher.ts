@@ -30,7 +30,7 @@ import { expectOffset } from '../../core/generic/rewrite.ts'
 import { OwnRead, type Measured } from '../../cache/types.ts'
 import { WriteBatch, type WriteSeat } from '../../cache/write_batch.ts'
 import type { CacheManager } from '../../cache/manager.ts'
-import { boundedMap, ConcurrencyLimiter } from '../../concurrency/limiter.ts'
+import { ConcurrencyLimiter } from '../../concurrency/limiter.ts'
 import {
   dispatchStat,
   entryKind,
@@ -1772,57 +1772,20 @@ export class Dispatcher {
       )
     )
       return null
-    const collect = async (): Promise<(FileEntry | MissingPathError)[] | null> => {
-      const rows = await mount.readMany(names, READ_AHEAD_BYTES, options)
-      if (rows === null) return null
-      return [...rows, ...(await this.leftOut(mount, names, rows, options.firstLines === 0))]
-    }
     try {
-      return await this.fileBatch(call, mount, false, generation, collect, true)
+      return await this.fileBatch(
+        call,
+        mount,
+        false,
+        generation,
+        () => mount.readMany(names, READ_AHEAD_BYTES, options, true),
+        true,
+      )
     } catch (err) {
       if (!isFsError(err) && !(err instanceof MemoryExhausted)) throw err
       logger.debug?.('read-ahead on ' + mount.prefix + ' dropped', err)
       return null
     }
-  }
-
-  /**
-   * Rows for the files a batch read left out, each asked with a stat, as
-   * many at once as the mount reads, so the operands it did not answer
-   * (missing ones) cost one round between them. A miss joins the batch as
-   * one; a file's row joins only a batch that asks for stats alone, since a
-   * whole read holds a row for bytes it has. Mirrors Python's
-   * `Dispatcher._left_out`.
-   */
-  private async leftOut(
-    mount: MountEntry,
-    names: readonly string[],
-    rows: readonly (FileEntry | MissingPathError)[],
-    rowsOnly: boolean,
-  ): Promise<(FileEntry | MissingPathError)[]> {
-    const prefix = rstripSlash(mount.prefix)
-    const answered = new Set(rows.map((row) => prefix + '/' + row.path.vfsPath))
-    const left = names.filter((name) => !answered.has(name))
-    const checked = async (name: string): Promise<FileEntry | MissingPathError | null> => {
-      const slash = name.lastIndexOf('/')
-      const path = new PathSpec({
-        virtual: name,
-        directory: slash > 0 ? name.slice(0, slash + 1) : '/',
-        vfsPath: mountKey(name, prefix),
-      })
-      let row: FileStat
-      try {
-        row = (await mount.call('stat', name)) as FileStat
-      } catch (err) {
-        if ((err as { code?: string } | null)?.code === 'ENOENT') return new MissingPathError(path)
-        if (!isFsError(err)) throw err
-        logger.debug?.(name + ' left to its own read', err)
-        return null
-      }
-      return rowsOnly ? { path, stat: row } : null
-    }
-    const found = await boundedMap(left, checked, Math.max(1, mount.vfs.concurrentReads))
-    return found.filter((row): row is FileEntry | MissingPathError => row !== null)
   }
 
   /**
