@@ -15,7 +15,7 @@
 import logging
 import os
 import re
-from collections.abc import Callable, Mapping, Set
+from collections.abc import Awaitable, Callable, Mapping, Set
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
@@ -55,6 +55,7 @@ from mirage.connections.config import (
     resolve_connections,
 )
 from mirage.connections.types import Connection
+from mirage.core.mcp.config import MCPConfig
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.spec import load_document
 from mirage.execution.process.config import ProcessPermissions
@@ -1662,6 +1663,7 @@ async def build_tool_entries(
     secrets: Mapping[str, SecretSource],
     network: NetworkSetting,
     connections: Mapping[str, Connection] | None = None,
+    admit: Callable[[str, MCPConfig], Awaitable[None]] | None = None,
 ) -> dict[str, ToolRegistration]:
     """Build a live workspace's tools using the YAML registration rules.
 
@@ -1672,6 +1674,9 @@ async def build_tool_entries(
         secrets (Mapping[str, SecretSource]): workspace secret declarations.
         network (NetworkSetting): workspace discovery restrictions.
         connections (Mapping[str, Connection] | None): host credentials by name.
+        admit (Callable[[str, MCPConfig], Awaitable[None]] | None): judges
+            each MCP server, by its entry (``tools.<key>``) and the config
+            it starts with, right before it starts; None judges none.
     """
     blocks = TypeAdapter(
         dict[str, ToolBlock], config=ConfigDict(hide_input_in_errors=True)
@@ -1688,7 +1693,7 @@ async def build_tool_entries(
         for name, block in blocks.items()
     }
     return _registrations(
-        resolved, await _discover(resolved, network, machines)
+        resolved, await _discover(resolved, network, machines, admit)
     )
 
 
@@ -1696,6 +1701,7 @@ async def _discover(
     tools: Mapping[str, ToolBlock],
     network: NetworkSetting,
     machines: Mapping[str, MachineHandle],
+    admit: Callable[[str, MCPConfig], Awaitable[None]] | None = None,
 ) -> dict[str, CLI | MCPSource]:
     blocks = {
         name: block
@@ -1709,7 +1715,7 @@ async def _discover(
     for name, block in blocks.items():
         try:
             built[name] = await run_with_network(
-                rule, _source_cli(name, block, machines)
+                rule, _source_cli(name, block, machines, admit)
             )
         except (MCPToolsError, OpenAPISpecError) as error:
             raise _named(name, error) from error
@@ -1730,11 +1736,17 @@ def _named(
 
 
 async def _source_cli(
-    name: str, block: ToolBlock, machines: Mapping[str, MachineHandle]
+    name: str,
+    block: ToolBlock,
+    machines: Mapping[str, MachineHandle],
+    admit: Callable[[str, MCPConfig], Awaitable[None]] | None = None,
 ) -> CLI | MCPSource:
     config = tool_settings(block)
     if "mcp" in block.source:
-        source = await mcp.mcp_source(config, machines.get(block.machine))
+        server = MCPConfig.model_validate(config)
+        if admit is not None:
+            await admit(f"tools.{name}", server)
+        source = await mcp.mcp_source(server, machines.get(block.machine))
         return (
             mcp.build_cli(replace(source, server=name))
             if block.shell

@@ -2413,11 +2413,15 @@ async def test_a_posted_mcp_command_the_policy_refuses_never_starts(
 
 class NoNpx(Policy):
     async def pre_command(self, ctx: CommandContext) -> Deny | None:
-        return Deny("no npx here") if ctx.command == "npx" else None
+        if ctx.command != "npx":
+            return None
+        account = ctx.caller.account if ctx.caller else None
+        return Deny(f"no npx for {account}")
 
 
 # The server's own policies judge a machine-run server's command at create
-# as they judge it on a live add, before the workspace is registered.
+# as they judge it on a live add, before the workspace is registered, with
+# the creating account as the caller.
 @pytest.mark.asyncio
 async def test_the_server_policies_judge_a_server_command_at_create(
     tmp_path, monkeypatch
@@ -2437,13 +2441,22 @@ async def test_the_server_policies_judge_a_server_command_at_create(
             "machine": "box",
         }
     }
+    secret = "s" * 32
     app = build_app(
         idle_grace_seconds=10.0,
         state_root=tmp_path / "state",
         policies=[NoNpx()],
+        auth_config=AuthConfig(
+            mode="jwt", jwt=JWTConfig(key=secret, algorithm="HS256")
+        ),
+    )
+    token = pyjwt.encode(
+        {"sub": "alice", "exp": int(time.time()) + 60}, secret, "HS256"
     )
     async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {token}"},
     ) as client:
         created = await client.post(
             "/v1/workspaces", json={"config": {**config, "tools": tools}}
@@ -2456,7 +2469,7 @@ async def test_the_server_policies_judge_a_server_command_at_create(
     for refused in (created, added):
         assert refused.status_code == 403, refused.text
         assert refused.json()["error"]["message"] == (
-            "tools.srv: policy denied: no npx here"
+            "tools.srv: policy denied: no npx for alice"
         )
     assert [machine.commands for machine in machines] == [[], []]
 

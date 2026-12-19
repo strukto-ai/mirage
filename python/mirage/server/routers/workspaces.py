@@ -377,6 +377,7 @@ async def _construct(
     ephemeral: bool = False,
     connections: dict[str, Connection] | None = None,
     policies: Sequence[Policy] = (),
+    owner: str | None = None,
 ) -> Workspace:
     """Build a workspace from its config, on the loop that awaits this:
     its secrets are read, its mounts and machines constructed and their
@@ -397,6 +398,8 @@ async def _construct(
         policies (Sequence[Policy]): the server's policies, which
             ``registry.add`` swaps for its own as it registers the
             workspace.
+        owner (str | None): the creating account, which the policies
+            judge as they judge it once the workspace is registered.
         rule (NetworkRule | None): the network the workspace is held to.
         workspace_id (str): the id it is created under.
         state_root (str): where the default disk store keeps its state.
@@ -431,6 +434,7 @@ async def _construct(
         kwargs["store"] = DiskWorkspaceStateStore(state_root)
         kwargs["owns_store"] = True
     ws = Workspace(**kwargs)
+    ws.policies.account = owner
     try:
         if tools := machine_tools(resolved):
             await run_with_network(rule, ws.add_tools(tools))
@@ -813,6 +817,7 @@ async def open_workspace(
                     ephemeral=ephemeral,
                     connections=connections,
                     policies=policies,
+                    owner=request.state.account,
                 )
 
         async with _claimed(request, wid, ephemeral=ephemeral):

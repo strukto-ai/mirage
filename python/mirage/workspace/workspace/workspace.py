@@ -38,7 +38,7 @@ from shlex import join as shell_join
 from types import TracebackType
 from typing import Any, BinaryIO, Literal, TypeVar, overload
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel
 
 from mirage.bridge.sync import SyncBridge, blocking, handed, serving
 from mirage.cache.file.config import CacheConfig
@@ -52,7 +52,7 @@ from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import on_loop, run_blocking
-from mirage.config import ToolBlock, build_tool_entries, stdio_command
+from mirage.config import build_tool_entries
 from mirage.connections.registry import ConnectionRegistry
 from mirage.connections.types import Connection
 from mirage.context import (
@@ -1727,31 +1727,14 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
-        blocks = TypeAdapter(
-            dict[str, ToolBlock], config=ConfigDict(hide_input_in_errors=True)
-        ).validate_python(tools)
-        for name, block in blocks.items():
-            stdio = stdio_command(block.source)
-            if stdio is None:
-                continue
-            command, args, cwd = (
-                stdio["command"],
-                stdio["args"],
-                stdio.get("cwd"),
-            )
-            if (
-                isinstance(command, str)
-                and isinstance(args, list)
-                and (cwd is None or isinstance(cwd, str))
-            ):
-                await self._admit_server(f"tools.{name}", command, args, cwd)
         entries = await self._registering(
             build_tool_entries(
-                blocks,
+                tools,
                 machines=self._registry.tools.machines,
                 secrets={**self.declared_sources, **(secrets or {})},
                 connections=self._connections.for_registration(connections),
                 network=self.network,
+                admit=self._admit_server,
             )
         )
         if self._shutting_down:
@@ -1759,41 +1742,36 @@ class Workspace:
         await self._registry.tools.extend(entries, self._trees_changed)
         self._tools_changed()
 
-    async def _admit_server(
-        self,
-        name: str,
-        command: str,
-        args: Sequence[str],
-        cwd: str | None,
-    ) -> None:
+    async def _admit_server(self, name: str, server: MCPConfig) -> None:
         """Refuse an MCP server whose command line the default session's
         policy would not run as typed (:meth:`explain`), before it starts:
-        the server is a program on a machine like any the agent types.
-        The line is read as a new shell started from the default session
-        reads it, from the server's ``cwd``, with none of the session's
-        functions, since the machine runs the program itself. An ask
-        refuses like a deny, approved or not, as at every entry point
-        that cannot ask. A line still naming a saved tool's field is
-        never judged: the build refuses a source holding a pointer
-        before anything starts.
+        the server is a program on a machine like any the agent types,
+        judged by the config it starts with. The line is read as a new
+        shell started from the default session reads it, from the
+        server's ``cwd`` or else the session's, as a typed line runs, with
+        none of the session's functions, since the machine runs the
+        program itself. An ask refuses like a deny, approved or not, as at
+        every entry point that cannot ask. A server reached by URL starts
+        nothing and passes.
 
         Args:
             name (str): what the refusal names (``tools.<key>`` or the
                 server's name).
-            command (str): the server's program.
-            args (Sequence[str]): its arguments.
-            cwd (str | None): where it starts; None where the machine
-                starts a command.
+            server (MCPConfig): the server's config.
 
         Raises:
             PolicyDenied: a policy refuses the line or asks about it.
         """
+        if server.command is None:
+            return
         await self.ensure_sessions_loaded()
         shell = self.get_session(self.default_session_id).new_shell()
         shell.functions = {}
-        if cwd is not None:
-            shell.cwd = cwd
-        explained = await self._dry_run(shell_join([command, *args]), shell)
+        if server.cwd is not None:
+            shell.cwd = server.cwd
+        explained = await self._dry_run(
+            shell_join([server.command, *(server.args or [])]), shell
+        )
         if explained.outcome is Outcome.ALLOW:
             return
         decision = explained.decision
@@ -1912,10 +1890,7 @@ class Workspace:
         if cli is None:
             self._registry.tools.check_name(name, "MCP server")
         validated = MCPConfig.model_validate(config)
-        if validated.command is not None:
-            await self._admit_server(
-                name, validated.command, validated.args or [], validated.cwd
-            )
+        await self._admit_server(name, validated)
         source = await self._registering(
             run_with_network(
                 self._registry.network,

@@ -754,6 +754,7 @@ function openWorkspace<T>(
         } catch (e) {
           throw refusedBuild(e, 'config could not be built')
         }
+        made.policies.account = account
         const tools = machineTools(saved)
         if (Object.keys(tools).length > 0) {
           try {

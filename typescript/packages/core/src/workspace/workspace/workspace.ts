@@ -22,9 +22,9 @@ import {
 import { rowLimit } from '../../cache/index/factory.ts'
 import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { KeyLock } from '../../cache/lock.ts'
-import { buildToolEntries, stdioCommand, type ConfigHost, type ToolBlock } from '../../config.ts'
+import { buildToolEntries, type ConfigHost, type ToolBlock } from '../../config.ts'
 import { buildCli as buildMcpCli, mcpSource } from '../../commands/cli/mcp/build.ts'
-import { parseMCPConfig } from '../../core/mcp/config.ts'
+import { parseMCPConfig, type MCPConfig } from '../../core/mcp/config.ts'
 import type { MCPSource } from '../../commands/cli/mcp/types.ts'
 import { CLI } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
@@ -1301,17 +1301,6 @@ export class Workspace {
     } = {},
   ): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    for (const [name, block] of Object.entries(tools)) {
-      const stdio = stdioCommand(block.source)
-      if (stdio === null) continue
-      const { command, args, cwd } = stdio
-      if (
-        typeof command === 'string' &&
-        Array.isArray(args) &&
-        (cwd === undefined || typeof cwd === 'string')
-      )
-        await this.admitServer(`tools.${name}`, command, args, cwd)
-    }
     const entries = await this.registering((signal) =>
       buildToolEntries(
         tools,
@@ -1321,6 +1310,7 @@ export class Workspace {
         this.toolHost(),
         this.#connections.forRegistration(options.connections),
         signal,
+        (name, server) => this.admitServer(name, server),
       ),
     )
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
@@ -1333,29 +1323,24 @@ export class Workspace {
   /**
    * Refuse an MCP server whose command line the default session's policy
    * would not run as typed (`explain`), before it starts: the server is a
-   * program on a machine like any the agent types. The line is read as a
-   * new shell started from the default session reads it, from the server's
-   * `cwd` (where the machine starts a command when undefined), with none of
-   * the session's functions, since the machine runs the program itself. An
-   * ask refuses like a deny, approved or not, as at every entry point that
-   * cannot ask. A line still naming a saved tool's field is never judged:
-   * the build refuses a source holding a pointer before anything starts.
-   * `name` is what the refusal names (`tools.<key>` or the server's name).
-   * Mirrors Python's `Workspace._admit_server`.
+   * program on a machine like any the agent types, judged by the config it
+   * starts with. The line is read as a new shell started from the default
+   * session reads it, from the server's `cwd` or else the session's, as a
+   * typed line runs, with none of the session's functions, since the machine
+   * runs the program itself. An ask refuses like a deny, approved or not, as
+   * at every entry point that cannot ask. A server reached by URL starts
+   * nothing and passes. `name` is what the refusal names (`tools.<key>` or
+   * the server's name). Mirrors Python's `Workspace._admit_server`.
    *
    * @throws PolicyDenied a policy refuses the line or asks about it.
    */
-  private async admitServer(
-    name: string,
-    command: string,
-    args: readonly string[],
-    cwd?: string,
-  ): Promise<void> {
+  private async admitServer(name: string, server: MCPConfig): Promise<void> {
+    if (typeof server.command !== 'string') return
     await this.ensureSessionsLoaded()
     const shell = this.getSession(this.defaultSessionId).newShell()
     shell.functions = {}
-    if (cwd !== undefined) shell.cwd = cwd
-    const explained = await this.dryRun(shellJoin([command, ...args]), shell)
+    if (typeof server.cwd === 'string') shell.cwd = server.cwd
+    const explained = await this.dryRun(shellJoin([server.command, ...(server.args ?? [])]), shell)
     if (explained.outcome === Outcome.ALLOW) return
     const decision: PolicyDecision =
       explained.decision === null || explained.decision.kind === 'pending'
@@ -1432,13 +1417,7 @@ export class Workspace {
     checkInterfaces(name, cli !== undefined, codeMode, mcp)
     if (cli === undefined) this.registry.tools.checkName(name, 'MCP server')
     const validated = parseMCPConfig(config)
-    if (typeof validated.command === 'string')
-      await this.admitServer(
-        name,
-        validated.command,
-        validated.args ?? [],
-        validated.cwd ?? undefined,
-      )
+    await this.admitServer(name, validated)
     const source = await this.registering((signal) =>
       runWithNetwork(this.registry.network, () =>
         mcpSource(validated, this.registry.tools.machineFor(validated), signal),

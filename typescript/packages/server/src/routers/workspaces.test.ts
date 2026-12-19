@@ -18,6 +18,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { SignJWT } from 'jose'
 import { describe, expect, it, vi } from 'vitest'
 import { DiskWorkspaceStateStore, Workspace } from '@struktoai/mirage-node'
 import { readSnapshotTar, writeSnapshotTar } from '@struktoai/mirage-core/workspace/snapshot/tar_io'
@@ -2404,7 +2405,8 @@ describe('an MCP server a machine runs in a create', () => {
   })
 
   // The server's own policies judge a machine-run server's command at
-  // create as they judge it on a live add, before the workspace registers.
+  // create as they judge it on a live add, before the workspace registers,
+  // with the creating account as the caller.
   it('judges a server command by the server policies at create', async () => {
     registerMachine('piped', Piped)
     const before = Piped.built.length
@@ -2414,21 +2416,48 @@ describe('an MCP server a machine runs in a create', () => {
     }
     const noNpx: Policy = {
       preCommand: (ctx: CommandContext): Deny | null =>
-        ctx.command === 'npx' ? { kind: 'deny', reason: 'no npx here' } : null,
+        ctx.command === 'npx'
+          ? { kind: 'deny', reason: `no npx for ${String(ctx.caller?.account)}` }
+          : null,
     }
-    const app = buildApp({ policies: [noNpx] })
+    const secret = 's'.repeat(32)
+    const app = buildApp({
+      policies: [noNpx],
+      authConfig: {
+        mode: 'jwt' as const,
+        jwt: {
+          algorithm: 'HS256',
+          key: secret,
+          audiences: [],
+          authorizedParties: [],
+          clockSkewSeconds: 5,
+        },
+      },
+    })
+    const signed = await new SignJWT({ sub: 'alice' })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setExpirationTime(Math.floor(Date.now() / 1000) + 60)
+      .sign(new TextEncoder().encode(secret))
+    const headers = { authorization: `Bearer ${signed}` }
     let created: Awaited<ReturnType<typeof app.inject>>
     let added: Awaited<ReturnType<typeof app.inject>>
     try {
       created = await app.inject({
         method: 'POST',
         url: '/v1/workspaces',
+        headers,
         payload: { config: { ...config, tools } },
       })
-      const made = await app.inject({ method: 'POST', url: '/v1/workspaces', payload: { config } })
+      const made = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        headers,
+        payload: { config },
+      })
       added = await app.inject({
         method: 'POST',
         url: `/v1/workspaces/${made.json<{ id: string }>().id}/tools`,
+        headers,
         payload: { tools },
       })
     } finally {
@@ -2437,7 +2466,7 @@ describe('an MCP server a machine runs in a create', () => {
     for (const refused of [created, added]) {
       expect(refused.statusCode, refused.body).toBe(403)
       expect(refused.json<{ error: { message: string } }>().error.message).toBe(
-        'tools.srv: policy denied: no npx here',
+        'tools.srv: policy denied: no npx for alice',
       )
     }
     expect(Piped.built.slice(before).map((machine) => machine.events)).toEqual([

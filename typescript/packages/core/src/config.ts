@@ -19,6 +19,7 @@ import { SOURCE_CLIS } from './commands/cli/constants.ts'
 import { functionsCli } from './commands/cli/functions/build.ts'
 import { buildCli as buildMcpCli, mcpSource } from './commands/cli/mcp/build.ts'
 import { MCPToolsError } from './commands/cli/mcp/errors.ts'
+import { parseMCPConfig, type MCPConfig } from './core/mcp/config.ts'
 import { openapiCli } from './commands/cli/openapi/build.ts'
 import { OpenAPISpecError } from './core/openapi/errors.ts'
 import { loadDocument } from './core/openapi/spec.ts'
@@ -106,6 +107,7 @@ import type { BaseVFS } from './vfs/base.ts'
 import { HISTORY_PREFIX } from './vfs/history/history.ts'
 import { MACHINE_MARK } from './vfs/machine/constants.ts'
 import { DEV_PREFIX } from './workspace/mount/registry.ts'
+import { abortable } from './utils/abort.ts'
 import { getLogger } from './utils/log.ts'
 
 const logger = getLogger('mirage.config')
@@ -1349,8 +1351,10 @@ function toolSettings({
 }
 
 /**
- * Build a live workspace's tools using the YAML registration rules; an MCP
- * server's listing and an OpenAPI spec's fetch stop when `signal` aborts.
+ * Build a live workspace's tools using the YAML registration rules; its
+ * secret reads, an MCP server's listing and an OpenAPI spec's fetch stop
+ * when `signal` aborts. `admit` judges each MCP server, by its entry
+ * (`tools.<key>`) and the config it starts with, right before it starts.
  */
 export async function buildToolEntries(
   tools: Readonly<Record<string, ToolBlock>>,
@@ -1360,13 +1364,14 @@ export async function buildToolEntries(
   host?: ConfigHost,
   connections?: Readonly<Record<string, Connection>>,
   signal?: AbortSignal,
+  admit?: (name: string, server: MCPConfig) => Promise<void>,
 ): Promise<Record<string, ToolRegistration>> {
   checkTools(tools, new Set(machines.keys()))
   const bound = bindTools(tools, connections)
   const blocks = Object.values(bound)
   if (!blocks.length) throw new Error('tools must be a nonempty mapping')
-  const sources = await resolveSourcesFor(secrets, blocks.map(toolSettings))
-  return discover(bound, sources, network, machines, host, signal)
+  const sources = await abortable(resolveSourcesFor(secrets, blocks.map(toolSettings)), signal)
+  return discover(bound, sources, network, machines, host, signal, admit)
 }
 
 async function discover(
@@ -1376,6 +1381,7 @@ async function discover(
   machines: ReadonlyMap<string, MachineHandle>,
   host?: ConfigHost,
   signal?: AbortSignal,
+  admit?: (name: string, server: MCPConfig) => Promise<void>,
 ): Promise<Record<string, ToolRegistration>> {
   const discovery = Object.values(tools).some(
     ({ source }) => source.mcp !== undefined || source.openapi !== undefined,
@@ -1384,7 +1390,9 @@ async function discover(
   const rule = discovery ? narrowed(bound, network) : bound
   if (rule !== null) host?.watchNetwork()
   try {
-    return await runWithNetwork(rule, () => registrations(tools, sources, machines, host, signal))
+    return await runWithNetwork(rule, () =>
+      registrations(tools, sources, machines, host, signal, admit),
+    )
   } finally {
     if (rule !== null && rule !== bound) await host?.releaseNetwork(rule)
   }
@@ -1397,6 +1405,7 @@ async function registrations(
   machines: ReadonlyMap<string, MachineHandle>,
   host?: ConfigHost,
   signal?: AbortSignal,
+  admit?: (name: string, server: MCPConfig) => Promise<void>,
 ): Promise<Record<string, ToolRegistration>> {
   const out: Record<string, ToolRegistration> = Object.create(null) as Record<
     string,
@@ -1406,16 +1415,21 @@ async function registrations(
     const { source, interfaces: requested = {} } = block
     const interfaces = toolInterfaces(name, source, requested)
     const key = interfaces.alias
-    const config = await resolveConfigSecrets(toolSettings(block), sources, `tools.${name}.config`)
+    const config = await abortable(
+      resolveConfigSecrets(toolSettings(block), sources, `tools.${name}.config`),
+      signal,
+    )
     let spec: CLI
     if (source.mcp !== undefined) {
       try {
-        const server = await mcpSource(config, machines.get(block.machine ?? '') ?? null, signal)
+        const server = parseMCPConfig(config)
+        await admit?.(`tools.${name}`, server)
+        const listed = await mcpSource(server, machines.get(block.machine ?? '') ?? null, signal)
         if (!interfaces.shell) {
-          out[name] = { spec: server, config, interfaces }
+          out[name] = { spec: listed, config, interfaces }
           continue
         }
-        spec = buildMcpCli({ ...server, server: name })
+        spec = buildMcpCli({ ...listed, server: name })
       } catch (error) {
         throw named(name, error)
       }
