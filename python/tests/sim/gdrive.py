@@ -17,7 +17,7 @@ from collections.abc import AsyncGenerator, Sequence
 from typing import Any
 
 from mirage.core.google.drive import ITEM_FIELDS
-from mirage.io.spool import ByteSpool
+from mirage.io.types import ByteSource, materialize
 from mirage.utils.ranges import ByteWindow
 
 _FAKE_TOKEN = "fake-gdrive-token"
@@ -38,15 +38,13 @@ _NATIVE_MIMES = frozenset(
 )
 
 
-async def payload(data: bytes | ByteSpool) -> bytes:
-    """The bytes an upload carries, spooled or not.
+async def payload(data: ByteSource) -> bytes:
+    """The bytes an upload carries, read whole.
 
     Args:
-        data (bytes | ByteSpool): the upload body.
+        data (ByteSource): the upload body, consumed.
     """
-    if isinstance(data, ByteSpool):
-        return await data.read(0, data.size)
-    return data
+    return await materialize(data)
 
 
 def _is_native(mime: str) -> bool:
@@ -403,13 +401,13 @@ class FakeDriveApi:
         return digest, f"rev-{digest}"
 
     async def upload_file(
-        self, name: str, parent_id: str, data: bytes | ByteSpool
+        self, name: str, parent_id: str, data: ByteSource
     ) -> dict:
         self._fake.calls["upload_file"] += 1
         return self._fake.upload(parent_id, name, await payload(data))
 
     async def update_file_content(
-        self, file_id: str, data: bytes | ByteSpool
+        self, file_id: str, data: ByteSource
     ) -> dict:
         self._fake.calls["update_file_content"] += 1
         return self._fake.update(file_id, await payload(data))

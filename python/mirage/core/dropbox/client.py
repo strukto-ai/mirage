@@ -14,6 +14,7 @@
 
 import json
 from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import aclosing
 from functools import partial
 from typing import Any
 
@@ -32,11 +33,11 @@ from mirage.core.dropbox.constants import (
     DROPBOX_CONTENT_BASE,
     DROPBOX_TOKEN_URL,
     RESULT_HEADER,
-    SIMPLE_UPLOAD_MAX,
     TOKEN_BUFFER_SECONDS,
     UPLOAD_CHUNK,
 )
-from mirage.io.spool import ByteSpool, size_of, slice_of
+from mirage.io.cooperative import chunks
+from mirage.io.types import ByteSource
 from mirage.types import JsonValue
 from mirage.utils.ranges import ByteWindow
 from mirage.vfs.dropbox.config import DropboxConfig
@@ -148,11 +149,12 @@ async def dropbox_rpc(
 async def dropbox_upload(
     tm: DropboxTokenManager,
     path: str,
-    data: bytes | ByteSpool,
+    data: ByteSource,
     rev: str | None = None,
     add: bool = False,
 ) -> JsonValue:
-    """Upload one file, overwriting, and return the reply as decoded.
+    """Upload one file as its bytes are read, overwriting, and return the
+    reply as decoded.
 
     Given a ``rev``, the upload goes in ``update`` mode: Dropbox stores it
     only while the file is still that revision, and answers a 409
@@ -160,38 +162,73 @@ async def dropbox_upload(
     strictly: Dropbox stores it only while nothing is at the path, the
     same bytes included, and answers that 409 otherwise.
 
+    One ``UPLOAD_CHUNK`` is held at a time. A payload that ends within it
+    goes in one files/upload; a longer one through an upload session,
+    whose first chunk opens it, each later one appends to it and the last
+    finishes it on those terms, so a source that fails midway leaves the
+    session unfinished and nothing lands.
+
     The reply is the stored FileMetadata; it is not checked here, since
     the upload has landed once the call returns and the writer's
     :func:`upload_token` reads it without raising.
 
-    A payload past ``SIMPLE_UPLOAD_MAX`` goes through an upload session.
-
     Args:
         tm (DropboxTokenManager): token manager.
         path (str): the Dropbox path to write.
-        data (bytes | ByteSpool): file content.
+        data (ByteSource): file content, consumed.
         rev (str | None): the revision the file must still be, or None.
         add (bool): store it only while nothing is at the path.
     """
-    if size_of(data) > SIMPLE_UPLOAD_MAX:
-        return await dropbox_upload_session(tm, path, data, rev, add)
-    if isinstance(data, ByteSpool):
-        data = await data.read(0, data.size)
-    headers = await dropbox_auth_headers(tm)
-    arg: dict[str, Any] = {"path": path, "mode": "overwrite", "mute": True}
+    commit: dict[str, Any] = {"path": path, "mode": "overwrite", "mute": True}
     if rev is not None:
-        arg["mode"] = {".tag": "update", "update": rev}
-        arg["autorename"] = False
+        commit.update(mode={".tag": "update", "update": rev}, autorename=False)
     elif add:
-        arg.update(mode="add", autorename=False, strict_conflict=True)
-    headers["Dropbox-API-Arg"] = json.dumps(arg)
+        commit.update(mode="add", autorename=False, strict_conflict=True)
+    held = bytearray()
+    session: str | None = None
+    offset = 0
+    async with aclosing(chunks(data)) as source:
+        async for piece in source:
+            held += piece
+            while len(held) > UPLOAD_CHUNK:
+                body = bytes(held[:UPLOAD_CHUNK])
+                del held[:UPLOAD_CHUNK]
+                if session is None:
+                    opened = await _session_request(
+                        tm, path, "start", {"close": False}, body
+                    )
+                    session = opened["session_id"]
+                else:
+                    cursor = {"session_id": session, "offset": offset}
+                    await _session_request(
+                        tm,
+                        path,
+                        "append_v2",
+                        {"cursor": cursor, "close": False},
+                        body,
+                    )
+                offset += len(body)
+    if session is not None:
+        cursor = {"session_id": session, "offset": offset}
+        finished = await _session_request(
+            tm,
+            path,
+            "finish",
+            {"cursor": cursor, "commit": commit},
+            bytes(held),
+            read="response",
+        )
+        result: JsonValue = finished.data
+        return result
+    headers = await dropbox_auth_headers(tm)
+    headers["Dropbox-API-Arg"] = json.dumps(commit)
     headers["Content-Type"] = "application/octet-stream"
     resp = await api_request(
         "POST",
         f"{tm.content_base}/files/upload",
         error_of=partial(_error_of, label=f"upload {path}"),
         headers=headers,
-        data=data,
+        data=bytes(held),
         read="response",
         session=tm.pool,
     )
@@ -282,47 +319,3 @@ async def _session_request(
         read=read,
         session=tm.pool,
     )
-
-
-async def dropbox_upload_session(
-    tm: DropboxTokenManager,
-    path: str,
-    data: bytes | ByteSpool,
-    rev: str | None,
-    add: bool = False,
-) -> JsonValue:
-    total = size_of(data)
-    opened = await _session_request(tm, path, "start", {"close": False}, b"")
-    session_id = opened["session_id"]
-    offset = 0
-    commit: dict[str, Any] = {"path": path, "mode": "overwrite", "mute": True}
-    if rev is not None:
-        commit.update(mode={".tag": "update", "update": rev}, autorename=False)
-    elif add:
-        commit.update(mode="add", autorename=False, strict_conflict=True)
-    while offset < total:
-        body = await slice_of(data, offset, UPLOAD_CHUNK)
-        await _session_request(
-            tm,
-            path,
-            "append_v2",
-            {
-                "cursor": {"session_id": session_id, "offset": offset},
-                "close": False,
-            },
-            body,
-        )
-        offset += len(body)
-    finished = await _session_request(
-        tm,
-        path,
-        "finish",
-        {
-            "cursor": {"session_id": session_id, "offset": offset},
-            "commit": commit,
-        },
-        b"",
-        read="response",
-    )
-    result: JsonValue = finished.data
-    return result

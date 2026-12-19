@@ -306,7 +306,7 @@ class Sim:
                             refresh_token=SecretStr("fake-refresh"),
                         )
                     ),
-                    mode=MountMode.READ,
+                    mode=MountMode.WRITE,
                 )
             if self.slack_store is not None:
                 mount_map["/slack"] = Mount(

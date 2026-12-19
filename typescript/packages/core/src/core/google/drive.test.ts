@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ByteSpool } from '../../io/spool.ts'
+import { materialize } from '../../io/types.ts'
 import type * as ClientModule from './client.ts'
 
 vi.mock('./client.ts', async () => {
@@ -234,56 +234,102 @@ describe('downloadRevision', () => {
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files'
 const MIB = 1024 * 1024
 
+async function* pieces(data: Uint8Array): AsyncIterable<Uint8Array> {
+  for (let at = 0; at < data.length; at += MIB)
+    yield await Promise.resolve(data.subarray(at, at + MIB))
+}
+
+// A producer that writes into the buffer it handed on once pulled again:
+// `aaaa`, then the same buffer as `bbbb`. A Node Buffer as well as a plain
+// array, since `Buffer.slice` shares the memory it slices.
+async function* reused(buf: Uint8Array): AsyncGenerator<Uint8Array> {
+  yield await Promise.resolve(buf.fill(97))
+  yield buf.fill(98)
+}
+
+const REUSED: [string, () => Uint8Array][] = [
+  ['an array', () => new Uint8Array(4)],
+  ['a Buffer', () => Buffer.alloc(4)],
+]
+
+describe('drive upload streams', () => {
+  it.each(REUSED)(
+    'keeps each piece as it was pulled from %s it writes into again',
+    async (_kind, made) => {
+      vi.mocked(client.googleSendBytes).mockResolvedValue({ id: 'sent' })
+      await updateFileContent(STUB_TOKEN_MANAGER, 'f1', reused(made()))
+      const body = vi.mocked(client.googleSendBytes).mock.calls[0]?.[3] ?? new Uint8Array()
+      expect(new TextDecoder().decode(body)).toBe('aaaabbbb')
+    },
+  )
+
+  it('closes the rest of the stream when the session fails to open', async () => {
+    let closed = false
+    async function* source(): AsyncGenerator<Uint8Array> {
+      try {
+        yield await Promise.resolve(new Uint8Array(5 * MIB).fill(97))
+        yield new Uint8Array(1)
+      } finally {
+        closed = true
+      }
+    }
+    vi.mocked(client.googleResumable).mockRejectedValue(new Error('no session'))
+    await expect(uploadFile(STUB_TOKEN_MANAGER, 'a.txt', 'p1', source())).rejects.toThrow(
+      'no session',
+    )
+    expect(closed).toBe(true)
+  })
+})
+
 // Drive takes at most 5 MB in one multipart or media request (its upload
-// guide, not probed), so past 4 MiB an upload goes resumable whatever holds
-// the bytes.
+// guide, not probed), so past 4 MiB an upload goes resumable, from bytes or a
+// stream alike.
 describe('drive upload protocol', () => {
   it.each(
     [false, true].flatMap((updating) =>
-      [false, true].flatMap((spooled) =>
-        [4 * MIB, 4 * MIB + 1].map((size) => [updating, spooled, size] as const),
+      [false, true].flatMap((streamed) =>
+        [4 * MIB, 4 * MIB + 1].map((size) => [updating, streamed, size] as const),
       ),
     ),
   )(
-    'a drive upload past 4 MiB goes resumable: update %s, spooled %s, %i bytes',
-    async (updating, spooled, size) => {
+    'a drive upload past 4 MiB goes resumable: update %s, streamed %s, %i bytes',
+    async (updating, streamed, size) => {
       const payload = new Uint8Array(size).fill(97)
-      const spool = new ByteSpool()
-      await spool.append(payload)
-      const data = spooled ? spool : payload
-      vi.mocked(client.googleResumable).mockResolvedValue({ id: 'resumed' })
+      const data = streamed ? pieces(payload) : payload
+      const resumed: Uint8Array[] = []
+      vi.mocked(client.googleResumable).mockImplementation(async (...args) => {
+        resumed.push(await materialize(args[4]))
+        return { id: 'resumed' }
+      })
       vi.mocked(client.googleSendBytes).mockResolvedValue({ id: 'sent' })
-      try {
-        const reply = updating
-          ? await updateFileContent(STUB_TOKEN_MANAGER, 'f1', data)
-          : await uploadFile(STUB_TOKEN_MANAGER, 'a.txt', 'p1', data)
-        if (size <= 4 * MIB) {
-          expect(reply).toEqual({ id: 'sent' })
-          expect(client.googleResumable).not.toHaveBeenCalled()
-          const body = vi.mocked(client.googleSendBytes).mock.calls[0]?.[3] ?? new Uint8Array()
-          if (updating) expect(Buffer.compare(body, payload)).toBe(0)
-          else expect(Buffer.from(body).includes(Buffer.from(payload))).toBe(true)
-          return
-        }
-        expect(reply).toEqual({ id: 'resumed' })
-        expect(client.googleSendBytes).not.toHaveBeenCalled()
-        const args = vi.mocked(client.googleResumable).mock.calls[0] ?? []
-        expect(args.slice(0, 4)).toEqual(
-          updating
-            ? [STUB_TOKEN_MANAGER, 'PATCH', `${UPLOAD}/f1`, {}]
-            : [STUB_TOKEN_MANAGER, 'POST', UPLOAD, { name: 'a.txt', parents: ['p1'] }],
-        )
-        // The input itself: a spool is streamed from, never read into memory.
-        expect(args[4]).toBe(data)
-        expect(args[5]).toBe('application/octet-stream')
-        expect(args[6]).toEqual({
-          supportsAllDrives: 'true',
-          fields:
-            'id,name,mimeType,driveId,size,quotaBytesUsed,createdTime,modifiedTime,md5Checksum,headRevisionId,parents,owners,trashed',
-        })
-      } finally {
-        await spool.close()
+      const reply = updating
+        ? await updateFileContent(STUB_TOKEN_MANAGER, 'f1', data)
+        : await uploadFile(STUB_TOKEN_MANAGER, 'a.txt', 'p1', data)
+      if (size <= 4 * MIB) {
+        expect(reply).toEqual({ id: 'sent' })
+        expect(client.googleResumable).not.toHaveBeenCalled()
+        const body = vi.mocked(client.googleSendBytes).mock.calls[0]?.[3] ?? new Uint8Array()
+        if (updating) expect(Buffer.compare(body, payload)).toBe(0)
+        else expect(Buffer.from(body).includes(Buffer.from(payload))).toBe(true)
+        return
       }
+      expect(reply).toEqual({ id: 'resumed' })
+      expect(client.googleSendBytes).not.toHaveBeenCalled()
+      const args = vi.mocked(client.googleResumable).mock.calls[0] ?? []
+      expect(args.slice(0, 4)).toEqual(
+        updating
+          ? [STUB_TOKEN_MANAGER, 'PATCH', `${UPLOAD}/f1`, {}]
+          : [STUB_TOKEN_MANAGER, 'POST', UPLOAD, { name: 'a.txt', parents: ['p1'] }],
+      )
+      // Every byte goes on to the session, the ones read to choose it first.
+      expect(resumed).toHaveLength(1)
+      expect(Buffer.compare(resumed[0] ?? new Uint8Array(), payload)).toBe(0)
+      expect(args[5]).toBe('application/octet-stream')
+      expect(args[6]).toEqual({
+        supportsAllDrives: 'true',
+        fields:
+          'id,name,mimeType,driveId,size,quotaBytesUsed,createdTime,modifiedTime,md5Checksum,headRevisionId,parents,owners,trashed',
+      })
     },
   )
 })

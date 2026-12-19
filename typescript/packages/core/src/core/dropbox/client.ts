@@ -18,7 +18,6 @@ import {
   DROPBOX_TOKEN_URL,
   TOKEN_BUFFER_SECONDS,
   RESULT_HEADER,
-  SIMPLE_UPLOAD_MAX,
   UPLOAD_CHUNK,
 } from './constants.ts'
 import { callerSignal } from '../../context/session_context.ts'
@@ -30,7 +29,9 @@ import {
   stallTimeout,
 } from '../api/client.ts'
 import { TokenManager as OAuthTokenManager } from '../api/oauth.ts'
-import { ByteSpool, sizeOf, sliceOf } from '../../io/spool.ts'
+import { chunks } from '../../io/cooperative.ts'
+import type { ByteSource } from '../../io/types.ts'
+import { concat } from '../../utils/bytes.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { type ByteWindow } from '../../utils/ranges.ts'
 import type { JsonValue } from '../../types.ts'
@@ -156,44 +157,84 @@ export async function dropboxRpc(
 }
 
 /**
- * Upload one file, overwriting, and return the reply as decoded. Given a
- * `rev`, the upload goes in `update` mode: Dropbox stores it only while the
- * file is still that revision, and answers a 409 `path/conflict` otherwise.
- * With `add` it goes in `add` mode, strictly: Dropbox stores it only while
- * nothing is at the path, the same bytes included, and answers that 409
- * otherwise.
+ * Upload one file as its bytes are read, overwriting, and return the reply
+ * as decoded. Given a `rev`, the upload goes in `update` mode: Dropbox stores
+ * it only while the file is still that revision, and answers a 409
+ * `path/conflict` otherwise. With `add` it goes in `add` mode, strictly:
+ * Dropbox stores it only while nothing is at the path, the same bytes
+ * included, and answers that 409 otherwise.
+ *
+ * One `UPLOAD_CHUNK` is held at a time. A payload that ends within it goes in
+ * one files/upload; a longer one through an upload session, whose first chunk
+ * opens it, each later one appends to it and the last finishes it on those
+ * terms, so a source that fails midway leaves the session unfinished and
+ * nothing lands. `signal` stops the read.
  *
  * The reply is the stored FileMetadata; it is not checked here, since the
  * upload has landed once the call returns and the writer's `uploadToken`
  * reads it without throwing.
- *
- * A payload past `SIMPLE_UPLOAD_MAX` goes through an upload session.
  */
 export async function dropboxUpload(
   tm: DropboxTokenManager,
   path: string,
-  data: Uint8Array | ByteSpool,
+  data: ByteSource,
   rev: string | null = null,
   add = false,
+  signal?: AbortSignal,
 ): Promise<unknown> {
-  if (sizeOf(data) > SIMPLE_UPLOAD_MAX) return dropboxUploadSession(tm, path, data, rev, add)
-  if (data instanceof ByteSpool) data = await data.read(0, data.size)
-  const headers = await dropboxAuthHeaders(tm)
-  const arg: Record<string, JsonValue> =
+  const commit: Record<string, JsonValue> =
     rev !== null
       ? { path, mode: { '.tag': 'update', update: rev }, mute: true, autorename: false }
       : add
         ? { path, mode: 'add', mute: true, autorename: false, strict_conflict: true }
         : { path, mode: 'overwrite', mute: true }
+  let held: Uint8Array[] = []
+  let used = 0
+  let session: string | null = null
+  let offset = 0
+  for await (const piece of chunks(data, signal)) {
+    // Copied: the producer may write into what it handed on once pulled again.
+    held.push(new Uint8Array(piece))
+    used += piece.byteLength
+    while (used > UPLOAD_CHUNK) {
+      const joined = concat(held)
+      const body = joined.subarray(0, UPLOAD_CHUNK)
+      held = [joined.slice(UPLOAD_CHUNK)]
+      used -= UPLOAD_CHUNK
+      if (session === null) {
+        const opened = (await sessionRequest(tm, path, 'start', { close: false }, body)) as {
+          session_id: string
+        }
+        session = opened.session_id
+      } else {
+        const cursor = { session_id: session, offset }
+        await sessionRequest(tm, path, 'append_v2', { cursor, close: false }, body)
+      }
+      offset += UPLOAD_CHUNK
+    }
+  }
+  const rest = concat(held)
+  if (session !== null) {
+    const cursor = { session_id: session, offset }
+    const finished = (await sessionRequest(
+      tm,
+      path,
+      'finish',
+      { cursor, commit },
+      rest,
+      'response',
+    )) as ApiResponse
+    return finished.data
+  }
   const resp = (await apiRequest('POST', `${tm.contentBase}/files/upload`, {
     timeout: tm.timeout,
     errorOf: errorOf(`upload ${path}`),
     headers: {
-      ...headers,
-      'Dropbox-API-Arg': headerJson(arg),
+      ...(await dropboxAuthHeaders(tm)),
+      'Dropbox-API-Arg': headerJson(commit),
       'Content-Type': 'application/octet-stream',
     },
-    body: data as unknown as BodyInit,
+    body: rest as unknown as BodyInit,
     read: 'response',
   })) as ApiResponse
   return resp.data
@@ -279,45 +320,4 @@ async function sessionRequest(
     body: data as unknown as BodyInit,
     read,
   })
-}
-
-async function dropboxUploadSession(
-  tm: DropboxTokenManager,
-  path: string,
-  data: Uint8Array | ByteSpool,
-  rev: string | null,
-  add = false,
-): Promise<unknown> {
-  const total = sizeOf(data)
-  const opened = (await sessionRequest(tm, path, 'start', { close: false }, new Uint8Array())) as {
-    session_id: string
-  }
-  const sessionId = opened.session_id
-  let offset = 0
-  const commit: Record<string, JsonValue> =
-    rev !== null
-      ? { path, mode: { '.tag': 'update', update: rev }, mute: true, autorename: false }
-      : add
-        ? { path, mode: 'add', mute: true, autorename: false, strict_conflict: true }
-        : { path, mode: 'overwrite', mute: true }
-  while (offset < total) {
-    const body = await sliceOf(data, offset, UPLOAD_CHUNK)
-    await sessionRequest(
-      tm,
-      path,
-      'append_v2',
-      { cursor: { session_id: sessionId, offset }, close: false },
-      body,
-    )
-    offset += body.length
-  }
-  const finished = (await sessionRequest(
-    tm,
-    path,
-    'finish',
-    { cursor: { session_id: sessionId, offset }, commit },
-    new Uint8Array(),
-    'response',
-  )) as ApiResponse
-  return finished.data
 }

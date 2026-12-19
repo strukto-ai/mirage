@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from collections.abc import AsyncIterator
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -68,7 +69,6 @@ from mirage.core.google.constants import (
     TOKEN_URL,
 )
 from mirage.core.gsheets.write import append_values, update_values
-from mirage.io.spool import ByteSpool
 from mirage.utils.clock import ManualClock, SystemClock
 
 API_ERROR = (
@@ -256,66 +256,60 @@ async def test_a_stream_closed_early_closes_its_download():
     assert closed == [True]
 
 
+async def _pieces(data: bytes) -> AsyncIterator[bytes]:
+    for at in range(0, len(data), 1024 * 1024):
+        yield data[at : at + 1024 * 1024]
+
+
+# A stream has no length until it ends: the session opens without one, a
+# chunk goes with its total left open, and the last names it. A chunk Drive
+# took only part of goes again from where Drive stopped.
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("advance", "spooled"),
+    ("advance", "streamed"),
     [(True, True), (True, False), (False, True)],
-    ids=["spool", "bytes", "no-progress"],
+    ids=["stream", "bytes", "no-progress"],
 )
-async def test_resumable_upload_honors_acknowledged_ranges(advance, spooled):
+async def test_resumable_upload_honors_acknowledged_ranges(advance, streamed):
     tm = _manager()
     tm.get_token = AsyncMock(return_value="token")
     url, upload = "https://example.test/start", "https://example.test/upload"
     half = 4 * 1024 * 1024
     total = 8 * 1024 * 1024 + 17
-    # Two halves of different bytes, so a window read from the wrong offset
+    # Two halves of different bytes, so a chunk sent from the wrong offset
     # differs in content, not only in length.
     payload = b"a" * half + b"b" * (total - half)
-    async with ByteSpool(0) as spool:
-        await spool.append(payload)
-        data = spool if spooled else payload
-        with (
-            aioresponses() as mock,
-            patch.object(spool, "read", wraps=spool.read) as read,
-        ):
-            mock.post(
-                url + "?uploadType=resumable", headers={"Location": upload}
+    data = _pieces(payload) if streamed else payload
+    with aioresponses() as mock:
+        mock.post(url + "?uploadType=resumable", headers={"Location": upload})
+        mock.put(
+            upload,
+            status=308,
+            headers={"Range": "bytes=0-4194303"} if advance else {},
+        )
+        if advance:
+            mock.put(upload, payload={"id": "done"})
+            result = await google_resumable(
+                tm, "POST", url, {}, data, "text/plain", {}
             )
-            mock.put(
-                upload,
-                status=308,
-                headers={"Range": "bytes=0-4194303"} if advance else {},
-            )
-            if advance:
-                mock.put(upload, payload={"id": "done"})
-                result = await google_resumable(
+            assert result == {"id": "done"}
+            start = mock.requests[
+                ("POST", URL(url + "?uploadType=resumable"))
+            ][0]
+            assert "X-Upload-Content-Length" not in start.kwargs["headers"]
+            calls = mock.requests[("PUT", URL(upload))]
+            assert [call.kwargs["data"] for call in calls] == [
+                payload[: 8 * 1024 * 1024],
+                payload[half:],
+            ]
+            assert [
+                call.kwargs["headers"]["Content-Range"] for call in calls
+            ] == ["bytes 0-8388607/*", f"bytes 4194304-{total - 1}/{total}"]
+        else:
+            with pytest.raises(RuntimeError, match="no progress"):
+                await google_resumable(
                     tm, "POST", url, {}, data, "text/plain", {}
                 )
-                assert result == {"id": "done"}
-                start = mock.requests[
-                    ("POST", URL(url + "?uploadType=resumable"))
-                ][0]
-                assert start.kwargs["headers"][
-                    "X-Upload-Content-Length"
-                ] == str(total)
-                calls = mock.requests[("PUT", URL(upload))]
-                assert [call.kwargs["data"] for call in calls] == [
-                    payload[: 8 * 1024 * 1024],
-                    payload[half:],
-                ]
-                assert (
-                    calls[1].kwargs["headers"]["Content-Range"]
-                    == f"bytes 4194304-{total - 1}/{total}"
-                )
-                # One window per read: the spool is never loaded whole.
-                assert all(
-                    c.args[1] <= 8 * 1024 * 1024 for c in read.await_args_list
-                )
-            else:
-                with pytest.raises(RuntimeError, match="no progress"):
-                    await google_resumable(
-                        tm, "POST", url, {}, spool, "text/plain", {}
-                    )
     await tm.pool.close()
 
 
@@ -510,19 +504,17 @@ async def test_a_resumable_upload_retries_its_start_but_not_a_chunk():
     waits: list[float] = []
     tm = _signed_in(waits)
     url, upload = "https://example.test/start", "https://example.test/upload"
-    async with ByteSpool(0) as spool:
-        await spool.append(b"abc")
-        with aioresponses() as mock:
-            start = url + "?uploadType=resumable"
-            mock.post(start, status=503, headers={"Retry-After": "1"})
-            mock.post(start, headers={"Location": upload})
-            mock.put(upload, status=503)
-            with pytest.raises(ApiError) as raised:
-                await google_resumable(
-                    tm, "POST", url, {}, spool, "text/plain", {}
-                )
-            assert len(mock.requests[("POST", URL(start))]) == 2
-            assert len(mock.requests[("PUT", URL(upload))]) == 1
+    with aioresponses() as mock:
+        start = url + "?uploadType=resumable"
+        mock.post(start, status=503, headers={"Retry-After": "1"})
+        mock.post(start, headers={"Location": upload})
+        mock.put(upload, status=503)
+        with pytest.raises(ApiError) as raised:
+            await google_resumable(
+                tm, "POST", url, {}, b"abc", "text/plain", {}
+            )
+        assert len(mock.requests[("POST", URL(start))]) == 2
+        assert len(mock.requests[("PUT", URL(upload))]) == 1
     assert raised.value.status == 503
     assert waits == [1.0]
     await tm.pool.close()

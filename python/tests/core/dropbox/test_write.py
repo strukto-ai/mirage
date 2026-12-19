@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
 
 import pytest
@@ -191,8 +192,6 @@ async def test_an_add_upload_onto_a_file_is_a_conflict(account):
 MIB = 1024 * 1024
 SESSION_ROUTES = [
     "POST /2/files/upload_session/start",
-    "POST /2/files/upload_session/append_v2",
-    "POST /2/files/upload_session/append_v2",
     "POST /2/files/upload_session/finish",
 ]
 
@@ -218,6 +217,40 @@ async def test_a_write_past_8_mib_lands_through_a_session(account):
             ReplaceRequest(path, b"y" * (8 * MIB + 1), ABSENT_WRITE),
         )
     assert await account.read("/big.bin") == ours
+
+
+# A stream goes out as it is read: once more than a chunk has come, the
+# session is open while the rest is still to come.
+@pytest.mark.asyncio
+async def test_a_streamed_write_opens_its_session_before_the_stream_ends(
+    account,
+):
+    seen: list[list[str]] = []
+
+    async def source() -> AsyncIterator[bytes]:
+        for _ in range(3):
+            yield b"x" * (4 * MIB)
+        sent = await account.run.requests()
+        seen.append([line for line in sent if "upload_session" in line])
+        yield b"tail"
+
+    await account.run.record_requests()
+    await write(account.accessor(), PathSpec.from_str_path("/a"), source())
+    assert seen == [["POST /2/files/upload_session/start"]]
+    assert await account.read("/a") == b"x" * (12 * MIB) + b"tail"
+
+
+# A stream that fails midway leaves its session unfinished, so nothing
+# lands at the path.
+@pytest.mark.asyncio
+async def test_a_stream_that_fails_midway_leaves_nothing(account):
+    async def source() -> AsyncIterator[bytes]:
+        yield b"x" * (12 * MIB)
+        raise OSError("the source failed")
+
+    with pytest.raises(OSError, match="the source failed"):
+        await write(account.accessor(), PathSpec.from_str_path("/a"), source())
+    assert await account.names() == []
 
 
 # A loaded world may hold upload sessions of its own; a new session takes

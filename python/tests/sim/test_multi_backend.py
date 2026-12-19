@@ -324,7 +324,7 @@ def test_sim_hold_non_s3_backend():
 
 
 def test_sim_dropbox_spooled_upload():
-    """Verify streamed writer input (ByteSpool) uploads cleanly from S3 to Dropbox."""
+    """Verify streamed writer input uploads cleanly from S3 to Dropbox."""
     s3_files = {
         "large_blob.bin": b"hello streamed world from s3 to dropbox" * 100
     }
@@ -349,6 +349,31 @@ def test_sim_dropbox_spooled_upload():
     ops = [e.op for e in trace.served()]
     assert "get_object" in ops
     assert "dropbox:upload" in ops
+
+
+def test_sim_gdrive_streamed_upload():
+    """A copy from S3 to Drive hands the upload the S3 read as it goes,
+    several windows of it, which are read before Drive's request."""
+    blob = bytes(range(256)) * 1200
+    fake_gd = FakeGDrive()
+
+    async def scenario(sim: Sim):
+        actor = await sim.workspace().actor("a")
+        res = await actor.sh("cp /s3/blob.bin /gd/blob.bin")
+        assert res.exit_code == 0, res.stderr
+        res_cat = await actor.sh("cat /gd/blob.bin")
+        assert res_cat.stdout == blob
+
+    _, trace = simulate(
+        scenario,
+        files={"blob.bin": blob},
+        gdrive=fake_gd,
+        latency=Exponential(seed=112, mean=0.005),
+    )
+
+    ops = [e.op for e in trace.served()]
+    assert ops.count("get_object") > 1
+    assert "upload_file" in ops
 
 
 async def dropbox_stale_write_refused_scenario(sim: Sim):

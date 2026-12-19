@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ByteSpool } from '../../io/spool.ts'
 import { googleResumable } from './client.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -292,22 +291,27 @@ describe('TokenManager.accessToken short-circuit', () => {
   })
 })
 
+async function* pieces(data: Uint8Array): AsyncIterable<Uint8Array> {
+  for (let at = 0; at < data.length; at += 1024 * 1024)
+    yield await Promise.resolve(data.subarray(at, at + 1024 * 1024))
+}
+
+// A stream has no length until it ends: the session opens without one, a
+// chunk goes with its total left open, and the last names it. A chunk Drive
+// took only part of goes again from where Drive stopped.
 it.each([
   [true, true],
   [true, false],
   [false, true],
-])('resumable upload honors acknowledged ranges: %s, spooled %s', async (advance, spooled) => {
+])('resumable upload honors acknowledged ranges: %s, streamed %s', async (advance, streamed) => {
   const tm = new TokenManager({ clientId: 'c', refreshToken: 'r' })
   vi.spyOn(tm, 'getToken').mockResolvedValue('token')
   const half = 4 * 1024 * 1024
   const total = 8 * 1024 * 1024 + 17
-  // Two halves of different bytes, so a window read from the wrong offset
+  // Two halves of different bytes, so a chunk sent from the wrong offset
   // differs in content, not only in length.
   const payload = new Uint8Array(total).fill(97, 0, half).fill(98, half)
-  const spool = new ByteSpool()
-  await spool.append(payload)
-  const read = vi.spyOn(spool, 'read')
-  const data = spooled ? spool : payload
+  const data = streamed ? pieces(payload) : payload
   const fake = vi
     .fn()
     .mockResolvedValueOnce(
@@ -332,22 +336,58 @@ it.each([
     if (advance) {
       await expect(result).resolves.toEqual({ id: 'done' })
       const calls = fake.mock.calls as [string, RequestInit][]
-      expect(calls[0]?.[1].headers).toMatchObject({ 'X-Upload-Content-Length': String(total) })
+      expect(calls[0]?.[1].headers).not.toHaveProperty('X-Upload-Content-Length')
       expect(
         Buffer.compare(calls[1]?.[1].body as Uint8Array, payload.subarray(0, 8 * 1024 * 1024)),
       ).toBe(0)
       expect(Buffer.compare(calls[2]?.[1].body as Uint8Array, payload.subarray(half))).toBe(0)
-      // One window per read: the spool is never loaded whole.
-      expect(read.mock.calls.every(([, size]) => size <= 8 * 1024 * 1024)).toBe(true)
+      expect(calls[1]?.[1].headers).toMatchObject({ 'Content-Range': 'bytes 0-8388607/*' })
       expect(calls[2]?.[1].headers).toMatchObject({
         'Content-Range': `bytes 4194304-${String(total - 1)}/${String(total)}`,
       })
     } else await expect(result).rejects.toThrow('no progress')
   } finally {
     globalThis.fetch = previous
-    await spool.close()
   }
 })
+
+// A producer that writes into the buffer it handed on once pulled again:
+// `aaaa`, then the same buffer as `bbbb`. A Node Buffer as well as a plain
+// array, since `Buffer.slice` shares the memory it slices.
+async function* reused(buf: Uint8Array): AsyncGenerator<Uint8Array> {
+  yield await Promise.resolve(buf.fill(97))
+  yield buf.fill(98)
+}
+
+const REUSED: [string, () => Uint8Array][] = [
+  ['an array', () => new Uint8Array(4)],
+  ['a Buffer', () => Buffer.alloc(4)],
+]
+
+it.each(REUSED)(
+  'a resumable upload keeps each piece as it was pulled from %s',
+  async (_kind, made) => {
+    const tm = new TokenManager({ clientId: 'c', refreshToken: 'r' })
+    vi.spyOn(tm, 'getToken').mockResolvedValue('token')
+    const fake = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(null, { status: 200, headers: { Location: 'https://example.test/upload' } }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'done' }), { status: 200 }))
+    const previous = globalThis.fetch
+    globalThis.fetch = fake
+    try {
+      const data = reused(made())
+      const sent = googleResumable(tm, 'POST', 'https://example.test/start', {}, data, 'a/b', {})
+      await expect(sent).resolves.toEqual({ id: 'done' })
+      const calls = fake.mock.calls as [string, RequestInit][]
+      expect(new TextDecoder().decode(calls[1]?.[1].body as Uint8Array)).toBe('aaaabbbb')
+    } finally {
+      globalThis.fetch = previous
+    }
+  },
+)
 
 const FILES = 'https://drive.test/drive/v3/files'
 
@@ -534,40 +574,30 @@ describe('google retry policy', () => {
         tm.clock.sleep(seconds),
       ),
     ).resolves.toEqual(['t', 60])
-    const spool = new ByteSpool()
-    await spool.append(new TextEncoder().encode('abc'))
     const fake = serve(
       dropped(),
       reply(200, '', { Location: 'https://example.test/upload' }),
       reply(200, '{"id":"up"}'),
     )
-    try {
-      await expect(
-        googleResumable(tm, 'POST', 'https://example.test/start', {}, spool, 'text/plain', {}),
-      ).resolves.toEqual({ id: 'up' })
-      expect(fake).toHaveBeenCalledTimes(3)
-    } finally {
-      await spool.close()
-    }
+    const data = new TextEncoder().encode('abc')
+    await expect(
+      googleResumable(tm, 'POST', 'https://example.test/start', {}, data, 'text/plain', {}),
+    ).resolves.toEqual({ id: 'up' })
+    expect(fake).toHaveBeenCalledTimes(3)
   })
 
   it('a resumable upload retries its start but not a chunk', async () => {
-    const spool = new ByteSpool()
-    await spool.append(new TextEncoder().encode('abc'))
     const fake = serve(
       reply(503, '', { 'Retry-After': '1' }),
       reply(200, '', { Location: 'https://example.test/upload' }),
       reply(503),
     )
-    try {
-      await expect(
-        googleResumable(tm, 'POST', 'https://example.test/start', {}, spool, 'text/plain', {}),
-      ).rejects.toMatchObject({ status: 503 })
-      const methods = (fake.mock.calls as [string, RequestInit][]).map((c) => c[1].method)
-      expect(methods).toEqual(['POST', 'POST', 'PUT'])
-      expect(waits).toEqual([1])
-    } finally {
-      await spool.close()
-    }
+    const data = new TextEncoder().encode('abc')
+    await expect(
+      googleResumable(tm, 'POST', 'https://example.test/start', {}, data, 'text/plain', {}),
+    ).rejects.toMatchObject({ status: 503 })
+    const methods = (fake.mock.calls as [string, RequestInit][]).map((c) => c[1].method)
+    expect(methods).toEqual(['POST', 'POST', 'PUT'])
+    expect(waits).toEqual([1])
   })
 })

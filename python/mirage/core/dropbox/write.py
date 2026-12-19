@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import AsyncIterator
+
 from mirage.accessor.dropbox import DropboxAccessor
 from mirage.cache.context import (
     condition_version,
@@ -26,8 +28,7 @@ from mirage.core.dropbox.constants import CONDITION_SUPPORT
 from mirage.core.dropbox.fingerprint import live_of
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
 from mirage.core.dropbox.readdir import stat_from_entry
-from mirage.io.spool import ByteSpool, size_of
-from mirage.io.stream import close_quietly
+from mirage.io.stream import close_quietly, ensure_stream
 from mirage.io.types import ByteSource
 from mirage.observe.context import record, start_op
 from mirage.types import FileStat, PathSpec
@@ -35,9 +36,9 @@ from mirage.utils.upload import upload_stat
 
 
 async def write(
-    accessor: DropboxAccessor, path: PathSpec, data: ByteSource | ByteSpool
+    accessor: DropboxAccessor, path: PathSpec, data: ByteSource
 ) -> FileStat | None:
-    """Upload a body, using a session past ``SIMPLE_UPLOAD_MAX``.
+    """Upload a body as it is read (see :func:`dropbox_upload`).
 
     A held version costs one get_metadata and goes out as the file's rev
     in ``update`` mode.
@@ -45,20 +46,19 @@ async def write(
     Args:
         accessor (DropboxAccessor): Dropbox accessor.
         path (PathSpec): target path.
-        data (ByteSource | ByteSpool): file content; a stream is spooled
-            first, as its size picks the upload.
+        data (ByteSource): file content, consumed.
 
     Returns:
         FileStat | None: the stored file's stat, None for a reply that
             names none.
     """
-    if not isinstance(data, (bytes, ByteSpool)):
-        async with ByteSpool() as spool:
-            await spool.fill(data)
-            return await write(accessor, path, spool)
-    cond = await write_condition(path, "put")
-    await check_path(accessor, path)
-    require_supported(CONDITION_SUPPORT, "dropbox", path, "put", cond)
+    try:
+        cond = await write_condition(path, "put")
+        await check_path(accessor, path)
+        require_supported(CONDITION_SUPPORT, "dropbox", path, "put", cond)
+    except BaseException:
+        await close_quietly(data)
+        raise
     return await upload_prepared(accessor, path, data, cond)
 
 
@@ -77,42 +77,47 @@ async def replace(
     except BaseException:
         await close_quietly(request.body)
         raise
-    if isinstance(request.body, bytes):
-        return await upload_prepared(
-            accessor, request.path, request.body, request.condition
-        )
-    async with ByteSpool() as spool:
-        await spool.fill(request.body)
-        return await upload_prepared(
-            accessor, request.path, spool, request.condition
-        )
+    return await upload_prepared(
+        accessor, request.path, request.body, request.condition
+    )
 
 
 async def upload_prepared(
     accessor: DropboxAccessor,
     path: PathSpec,
-    data: bytes | ByteSpool,
+    data: ByteSource,
     cond: WriteCondition,
 ) -> FileStat | None:
     tm = accessor.token_manager
     api_path = dropbox_path_of(accessor, path)
-    rev = None
-    if condition_version(cond):
-        live = live_of(await lookup(tm, api_path))
-        rev = await native_condition(path, cond, live, "put")
-    timer = start_op()
+    size = 0
+
+    async def counted() -> AsyncIterator[bytes]:
+        nonlocal size
+        async for part in ensure_stream(data):
+            size += len(part)
+            yield part
+
     try:
-        entry = await dropbox_upload(
-            tm, api_path, data, rev, add=isinstance(cond, AbsentWrite)
-        )
-    except DropboxApiError as exc:
-        raise (await refused(path, exc, cond, rev)) or exc
+        rev = None
+        if condition_version(cond):
+            live = live_of(await lookup(tm, api_path))
+            rev = await native_condition(path, cond, live, "put")
+        timer = start_op()
+        try:
+            entry = await dropbox_upload(
+                tm, api_path, counted(), rev, add=isinstance(cond, AbsentWrite)
+            )
+        except DropboxApiError as exc:
+            raise (await refused(path, exc, cond, rev)) or exc
+    finally:
+        await close_quietly(data)
     stored = upload_stat(entry, stat_from_entry, path.virtual)
     record(
         "write",
         path.virtual,
         "dropbox",
-        size_of(data),
+        size,
         timer,
         fingerprint=None if stored is None else stored.fingerprint,
     )

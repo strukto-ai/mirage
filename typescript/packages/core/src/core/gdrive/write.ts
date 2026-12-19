@@ -15,7 +15,7 @@
 import type { GDriveAccessor } from '../../accessor/gdrive.ts'
 import { eacces, eisdir } from '../../errors/fs.ts'
 import { chunks } from '../../io/cooperative.ts'
-import { ByteSpool, sizeOf } from '../../io/spool.ts'
+import { closeQuietly } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { record, startOp } from '../../observe/context.ts'
 import { type FileStat, FileType, type PathSpec } from '../../types.ts'
@@ -26,47 +26,56 @@ import { liveRow, statFromItem } from './readdir.ts'
 import { eaccesOnDenied, parentFolder } from './resolve.ts'
 
 /**
- * Upload a new file, or new content for an existing one, handed what is at
- * `path` and at its parent. A stream is spooled first, as an upload sends its
- * length; `signal` stops it. Answers the stored file's stat, null for a reply
- * that names none. Mirrors Python's `write`.
+ * Upload a new file, or new content for an existing one, as its bytes are
+ * read, handed what is at `path` and at its parent; `signal` stops the read.
+ * Answers the stored file's stat, null for a reply that names none. Mirrors
+ * Python's `write`.
  */
 export const write = eaccesOnDenied(async function writeImpl(
   accessor: GDriveAccessor,
   path: PathSpec,
-  data: ByteSource | ByteSpool,
+  data: ByteSource,
   handed: Handed = {},
   signal?: AbortSignal,
 ): Promise<FileStat | null> {
-  if (!(data instanceof Uint8Array) && !(data instanceof ByteSpool)) {
-    const spool = new ByteSpool()
-    try {
-      await spool.fill(chunks(data, signal))
-      return await writeImpl(accessor, path, spool, handed)
-    } finally {
-      await spool.close()
+  const key = path.vfsPath
+  let size = 0
+  let started = false as boolean
+  async function* counted(): AsyncIterable<Uint8Array> {
+    started = true
+    for await (const part of chunks(data, signal)) {
+      size += part.byteLength
+      yield part
     }
   }
-  const key = path.vfsPath
-  if (key === '') throw eisdir(path)
-  const timer = startOp()
-  const drive = accessor.drive
-  const entry = await liveRow(accessor, path, handed.entry)
-  if (entry !== null && entry.type === FileType.DIRECTORY) throw eisdir(path)
-  // Google-native files are written through the gws commands, not raw bytes.
-  if (entry !== null && NATIVE_RESOURCE_TYPES.has(entry.extra.resource_type as string)) {
-    throw eacces(path)
-  }
   let reply
-  if (entry !== null) {
-    reply = await drive.updateFileContent(entry.extra.file_id as string, data)
-  } else {
-    const [parentId] = await parentFolder(accessor, path, handed.parent)
-    const basename = key.includes('/') ? key.slice(key.lastIndexOf('/') + 1) : key
-    reply = await drive.uploadFile(basename, parentId, data)
+  let timer: ReturnType<typeof startOp>
+  try {
+    if (key === '') throw eisdir(path)
+    timer = startOp()
+    const drive = accessor.drive
+    const entry = await liveRow(accessor, path, handed.entry)
+    if (entry !== null && entry.type === FileType.DIRECTORY) throw eisdir(path)
+    // Google-native files are written through the gws commands, not raw bytes.
+    if (entry !== null && NATIVE_RESOURCE_TYPES.has(entry.extra.resource_type as string)) {
+      throw eacces(path)
+    }
+    if (entry !== null) {
+      reply = await drive.updateFileContent(entry.extra.file_id as string, counted())
+    } else {
+      const [parentId] = await parentFolder(accessor, path, handed.parent)
+      const basename = key.includes('/') ? key.slice(key.lastIndexOf('/') + 1) : key
+      reply = await drive.uploadFile(basename, parentId, counted())
+    }
+  } catch (error) {
+    // A body the upload began reading is closed by that read (`chunks`),
+    // which leaves a pull an abort cut short unawaited; one never read is
+    // closed here.
+    if (!started) await closeQuietly(data)
+    throw error
   }
   const token = uploadToken(reply, statFromItem, path.virtual)
-  record('write', path.virtual, 'gdrive', sizeOf(data), timer, { fingerprint: token })
+  record('write', path.virtual, 'gdrive', size, timer, { fingerprint: token })
   const item: unknown = reply
   return typeof item === 'object' && item !== null ? statFromItem(reply) : null
 })

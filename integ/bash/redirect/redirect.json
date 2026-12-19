@@ -2171,6 +2171,37 @@
       }
     },
     {
+      "id": "redirect_past_an_upload_chunk_lands_whole",
+      "seq": 501191,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "s3-prefix",
+        "databricks-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder"
+      ],
+      "command": "seq 1 1200000 > /data/rd-big; wc -c < /data/rd-big; tail -n 1 /data/rd-big; md5sum < /data/rd-big; rm /data/rd-big",
+      "expect": {
+        "exit": 0,
+        "stdout": "8488896\n1200000\n281b9d98cb07e04b0c9032be6902a444  -\n",
+        "stderr": ""
+      },
+      "note": "Past 8 MiB a redirect goes up in chunks where the backend takes them (a Dropbox upload session, a Drive resumable upload), sent as the command writes them; the file reads back whole."
+    },
+    {
       "id": "redirect_target_is_emptied_before_the_command_refuses_unprotected_append_creation",
       "seq": 501900,
       "targets": [

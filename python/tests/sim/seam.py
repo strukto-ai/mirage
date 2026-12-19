@@ -28,6 +28,7 @@ import mirage.core.discord.history as discord_history
 import mirage.core.discord.read as discord_read
 import mirage.core.discord.readdir as discord_readdir
 from mirage.accessor.google_api import GoogleApiAccessor
+from mirage.io.types import materialize
 from mirage.utils.dates import to_iso_z
 from tests.e2e.s3_mock import CONDITION_KEYS, S3_SESSION, MultiBucketS3Client
 from tests.sim.discord import FakeDiscordApi
@@ -594,6 +595,17 @@ class Connection:
             return attr
 
         async def call(*args: Any, **kwargs: Any) -> Any:
+            # A body the caller streams is read before the request, as its
+            # bytes go out before the service answers, so the fake takes
+            # them at one instant.
+            args = tuple(
+                [
+                    await materialize(arg)
+                    if isinstance(arg, AsyncIterator)
+                    else arg
+                    for arg in args
+                ]
+            )
             return await self._network.request(
                 name,
                 _named(attr, args, kwargs),
@@ -1056,12 +1068,7 @@ class _DropboxConnection:
         mode: Any = None,
         add: bool = False,
     ) -> dict[str, Any]:
-        if hasattr(data, "read") and hasattr(data, "size"):
-            content = await data.read(0, data.size)
-        elif isinstance(data, bytes):
-            content = data
-        else:
-            content = bytes(data)
+        content = await materialize(data)
 
         async def perform() -> dict[str, Any]:
             return self._fake.handle_upload(
