@@ -44,6 +44,7 @@ from mirage.bridge.sync import SyncBridge, blocking, handed, serving
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexConfig
+from mirage.cache.index.factory import row_limit
 from mirage.cache.staged.types import StagedLanding
 from mirage.commands.cli import CLI
 from mirage.commands.cli import mcp as mcp_tools
@@ -881,6 +882,7 @@ class Workspace:
             if memory is None
             else MemoryBudget(memory, self._registry.held_in_memory)
         )
+        self._registry.index_rows = row_limit(memory)
         self._registry.max_env = under_ceiling(
             None if max_env is None else parse_limit(max_env, "max_env"),
             self._registry.ceilings.max_env,

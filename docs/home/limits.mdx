@@ -187,7 +187,9 @@ the parts an `officecli` document links to (and, in a Word document or a deck,
 their parsed elements), a stream `pdftotext` decodes, a Monty, Pyodide or QuickJS program's memory, or what a Monty program has printed and its reader has not taken. Such an object must fit in what
 the RAM files leave. It is 96 MB unless set; `null` lifts it. Commands running
 at once can each take close to what is left, so it bounds each object, not
-their sum. The read cache has its own [limit](/home/infrastructure/file-cache).
+their sum. The read cache has its own [limit](/home/infrastructure/file-cache),
+and a RAM [index](/home/infrastructure/file-index) sheds rows past a quarter
+of `max_memory`, keeping the folder it is writing.
 
 - A write that would pass it fails with `Disk quota exceeded`.
 - A command whose object passes it fails with `<command>: memory exhausted`,

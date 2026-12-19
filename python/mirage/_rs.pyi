@@ -482,7 +482,9 @@ class Namespace:
 ListedRow: TypeAlias = tuple[int, list[str] | None, str | None, bool, bool]
 
 class RAMIndex:
-    def __init__(self, ttl: float, directory: Any) -> None: ...
+    def __init__(
+        self, ttl: float, directory: Any, rows: int | None = None
+    ) -> None: ...
     @property
     def ttl(self) -> float: ...
     def seed(

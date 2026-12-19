@@ -1171,6 +1171,27 @@ it('has a notice waited out on both sides of a move', async () => {
   }
 })
 
+// A quarter of 64 KiB at 1 KiB a row: 16 rows, so three folders of eight
+// files shed the ones listed longest ago, and a listing shed reads from the
+// mount again.
+it('holds a mount index to rows worth a share of max_memory', async () => {
+  const ws = new Workspace(
+    { '/data': new RAMVFS() },
+    { mode: MountMode.WRITE, maxMemory: 64 * 1024 },
+  )
+  try {
+    const line =
+      'for d in a b c; do mkdir /data/$d; for f in 1 2 3 4 5 6 7 8; do : > /data/$d/$f; done; ' +
+      'ls /data/$d > /dev/null; done'
+    expect((await ws.shell(line)).exitCode).toBe(0)
+    const data = ws.registry.allMounts().find((mount) => mount.prefix === '/data/')
+    expect((await data?.index.entries())?.size).toBeLessThanOrEqual(16)
+    expect(stdoutStr(await ws.shell('ls /data/a'))).toBe('1\n2\n3\n4\n5\n6\n7\n8\n')
+  } finally {
+    await ws.close()
+  }
+})
+
 // A cap past what the Wasm modules' 32-bit address space can count still
 // bounds the line rather than refusing it: the shell and jq take it as the
 // largest cap there is.

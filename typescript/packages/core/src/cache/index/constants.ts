@@ -53,3 +53,11 @@ export const REGISTRY_PAGE = 128
 
 // Bound sibling read-ahead when only one row of a large directory is used.
 export const ROW_READ_BATCH = 256
+
+// What one RAM index row costs its host at most, the host's row and the key
+// and name the index holds: measured near 0.8 KB in Python and 0.5 KB on Node.
+export const ROW_BYTES = 1024
+
+// A RAM index holds rows worth a quarter of the workspace's max_memory before
+// it sheds the folders used longest ago.
+export const MEMORY_SHARE = 4

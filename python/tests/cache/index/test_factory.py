@@ -23,7 +23,8 @@ from mirage.cache.index import (
     RedisIndexConfig,
 )
 from mirage.cache.index.config import LookupStatus
-from mirage.cache.index.factory import build_index
+from mirage.cache.index.factory import build_index, row_limit
+from mirage.types import FileStat, FileType
 from mirage.utils.clock import ManualClock
 
 
@@ -78,3 +79,19 @@ def test_a_redis_store_reads_the_given_clock():
         clock,
     )
     assert store.clock is clock
+
+
+def test_a_ram_store_holds_rows_worth_a_quarter_of_max_memory():
+    assert row_limit(96 << 20) == 24576
+    assert row_limit(None) is None
+
+
+@pytest.mark.asyncio
+async def test_a_ram_store_built_with_a_row_limit_sheds_past_it():
+    store = build_index(None, 60, rows=2)
+    await store.set_dir("/a", [])
+    await store.put("/a/f", FileStat(name="f", type=FileType.FILE))
+    await store.put("/b/f", FileStat(name="f", type=FileType.FILE))
+    await store.put("/c/f", FileStat(name="f", type=FileType.FILE))
+    assert (await store.list_dir("/a")).status == LookupStatus.NOT_FOUND
+    assert len(await store.entries()) == 2

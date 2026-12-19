@@ -194,8 +194,13 @@ export class RAMIndex<R> {
   // listing stamp before it can be used, and callers get their own array.
   private decoded: { stamp: bigint; keys: string[] } | undefined
 
-  constructor(readonly ttl: number) {
-    this.handle = call('new', [float(ttl)]) as number
+  // `rows`: the most rows held before a write sheds the folders used longest
+  // ago; null for no bound.
+  constructor(
+    readonly ttl: number,
+    rows: number | null = null,
+  ) {
+    this.handle = call('new', [float(ttl), rows]) as number
     stores.register(this, this.handle)
   }
 
