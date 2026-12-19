@@ -34,6 +34,7 @@ from mirage.commands.cli.walk import owns_argv
 from mirage.commands.spec.compile import argument_dest
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.context import bind_caller, current_caller, reset_caller
+from mirage.core.openapi.constants import LITERAL_KEYS, MAP_KEYS
 from mirage.core.render.json import compact_json_text
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.gateway import run_with_egress
@@ -113,6 +114,34 @@ _SCALARS: dict[FlagKind, str] = {
 }
 
 
+def _nested_result(schema: JsonValue, *, names: bool = False) -> JsonValue:
+    """Rebase local pointers inside an MCP result wrapper.
+
+    Args:
+        schema (JsonValue): the schema or a collection of its subschemas.
+        names (bool): keys are user-defined property or definition names.
+    """
+    if isinstance(schema, list):
+        return [_nested_result(item) for item in schema]
+    if not isinstance(schema, dict) or (not names and "$id" in schema):
+        return schema
+    result: dict[str, JsonValue] = {}
+    for key, value in schema.items():
+        if names:
+            result[key] = _nested_result(value)
+        elif key in LITERAL_KEYS:
+            result[key] = value
+        elif (
+            key in ("$ref", "$dynamicRef")
+            and isinstance(value, str)
+            and (value == "#" or value.startswith("#/"))
+        ):
+            result[key] = "#/properties/result" + value[1:]
+        else:
+            result[key] = _nested_result(value, names=key in MAP_KEYS)
+    return result
+
+
 @dataclass(frozen=True)
 class ToolFunction:
     """One subcommand of an installed CLI as a function a program calls.
@@ -176,7 +205,7 @@ class ToolFunction:
                     if schema.get("type") == "object"
                     else {
                         "type": "object",
-                        "properties": {"result": schema},
+                        "properties": {"result": _nested_result(schema)},
                         "required": ["result"],
                     }
                 )
@@ -209,16 +238,24 @@ class ToolFunction:
         schema = self.output_schema
         try:
             value = _parsed(text, strict=schema is not None)
-        except ValueError:
-            logger.debug("a tool returned invalid or deeply nested JSON")
-            result["isError"] = True
-            return result
+            if schema is not None:
+                jsonschema.validate(value, dict(schema), registry=Registry())
+        except (
+            ValueError,
+            RecursionError,
+            jsonschema.SchemaError,
+            jsonschema.ValidationError,
+            Unresolvable,
+        ) as error:
+            logger.debug("invalid tool result: %s", type(error).__name__)
+            return _failure(
+                "The command completed, but its output could not be validated. "
+                "Check the outcome before retrying.\n" + text
+            )
         if schema is not None and schema.get("type") != "object":
             result["structuredContent"] = {"result": value}
         elif isinstance(value, dict):
             result["structuredContent"] = value
-        elif schema is not None:
-            result["isError"] = True
         return result
 
     def line(self, arguments: Mapping[str, JsonValue]) -> str:

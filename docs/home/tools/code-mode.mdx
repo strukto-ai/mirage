@@ -185,6 +185,11 @@ schemas, read `structuredContent.result`. For example, a tool returning
 `[10, 15]` with an array schema gives you `{"result": [10, 15]}` in
 `structuredContent`.
 
+If the command succeeds but Mirage cannot validate its declared JSON
+result, MCP and `codex` return `isError: true` without `structuredContent`.
+The text explains that the command completed and includes its output.
+Check the outcome before retrying a write.
+
 ## Keep a value for a later program
 
 Each program starts with fresh variables, so it imports `asyncio` and

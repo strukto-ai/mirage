@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { JsonSchemaType } from '@modelcontextprotocol/client'
+import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/validators/cf-worker'
 import { describe, expect, it, vi } from 'vitest'
 import '../../clis/airtable.ts'
 import '../../clis/ast_grep.ts'
@@ -61,6 +63,7 @@ import {
   callFunction,
   functionsOf,
   installedFunctions,
+  mcpText,
 } from './functions.ts'
 import { definitions, listing } from './search.ts'
 import type { CLIInstall, CLIShell } from './types.ts'
@@ -1330,23 +1333,79 @@ print((await mcp__west__list_items())["content"][0]["text"])
 })
 
 describe('callFunction', () => {
-  const [ack] = functionsOf(installOf('pager', PAGER))
+  const [ack, list] = functionsOf(installOf('pager', PAGER))
   const shellOf =
     (exitCode: number, out: string, err: string): CLIShell =>
     () =>
       Promise.resolve(new IOResult({ exitCode, stdout: ENC.encode(out), stderr: ENC.encode(err) }))
 
-  it('preserves scalar MCP results and rejects invalid declared JSON', () => {
+  it('validates declared MCP results before wrapping the JSON', async () => {
     if (ack === undefined) throw new Error('no function')
     const count = ack.withRegistration({ outputSchema: { type: 'integer' } })
-    expect(count.mcpResult('0', false).structuredContent).toEqual({ result: 0 })
-    const detail = ack.withRegistration({ outputSchema: { type: 'object' } })
-    for (const text of ['invalid', '[]', '['.repeat(110) + ']'.repeat(110)]) {
-      const result = detail.mcpResult(text, false)
+    expect((await count.mcpResult('0', false)).structuredContent).toEqual({ result: 0 })
+    const detail = ack.withRegistration({
+      outputSchema: {
+        type: 'object',
+        properties: { id: { type: 'integer' } },
+        required: ['id'],
+      },
+    })
+    const valid = await detail.mcpResult('{"id":1}', false)
+    expect(valid.structuredContent).toEqual({ id: 1 })
+    for (const [fn, text] of [
+      [count, '"wrong"'],
+      [detail, '{}'],
+      [detail, '{"id":"wrong"}'],
+      [detail, 'invalid'],
+      [detail, '[]'],
+      [detail, '['.repeat(110) + ']'.repeat(110)],
+    ] as const) {
+      const result = await fn.mcpResult(text, false)
       expect(result.isError).toBe(true)
+      expect(mcpText(result)).toMatch(/^The command completed/)
+      expect(mcpText(result).endsWith(text)).toBe(true)
       expect(result).not.toHaveProperty('structuredContent')
     }
-    expect(detail.mcpResult('{}', true)).not.toHaveProperty('structuredContent')
+    const failed = await detail.mcpResult('permission denied', true)
+    expect(failed.content).toEqual([{ type: 'text', text: 'permission denied' }])
+    expect(failed).not.toHaveProperty('structuredContent')
+  })
+
+  it('resolves local result refs in the wrapped schema and call', async () => {
+    if (list === undefined) throw new Error('no function')
+    const rows = list.withRegistration({
+      outputSchema: {
+        type: 'array',
+        $defs: { Id: { type: 'integer' } },
+        items: { $ref: '#/$defs/Id' },
+      },
+    })
+    const schema = rows.definition?.outputSchema
+    if (!isRecord(schema)) throw new Error('missing output schema')
+    const check = new CfWorkerJsonSchemaValidator().getValidator(schema as JsonSchemaType)
+    expect(check({ result: [1] }).valid).toBe(true)
+    expect(check({ result: ['bad'] }).valid).toBe(false)
+    const good = await callFunction(rows, {}, shellOf(0, '[1]', ''), 'codex')
+    expect(good).toMatchObject({ structuredContent: { result: [1] } })
+    const bad = await callFunction(rows, {}, shellOf(0, '["bad"]', ''), 'codex')
+    expect(bad).toMatchObject({ isError: true })
+    expect(bad).not.toHaveProperty('structuredContent')
+  })
+
+  it('rejects remote refs in declared MCP results without fetching', async () => {
+    if (ack === undefined) throw new Error('no function')
+    const remote = ack.withRegistration({
+      outputSchema: { $ref: 'https://example.invalid/schema' },
+    })
+    const request = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected fetch'))
+    try {
+      const result = await remote.mcpResult('{}', false)
+      expect(request).not.toHaveBeenCalled()
+      expect(result.isError).toBe(true)
+      expect(result).not.toHaveProperty('structuredContent')
+    } finally {
+      request.mockRestore()
+    }
   })
 
   it('describes the structured OpenAPI result in tool search', async () => {

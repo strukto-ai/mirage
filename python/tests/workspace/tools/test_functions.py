@@ -19,9 +19,12 @@ import os
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+from jsonschema import Draft202012Validator
 from mcp import types
+from referencing import Registry
 
 from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli.functions import functions_cli
@@ -59,6 +62,7 @@ from mirage.workspace.tools.functions import (
     call_function,
     functions_of,
     installed_functions,
+    mcp_text,
 )
 from mirage.workspace.tools.search import definitions, listing
 from mirage.workspace.tools.types import CLIInstall, CLIInvocation, CLIShell
@@ -1508,18 +1512,74 @@ def _shell_of(exit_code: int, out: str, err: str) -> CLIShell:
 GIVEN = {"incident_id": "INC-1", "by": "sam"}
 
 
-def test_declared_mcp_results_preserve_scalars_and_reject_invalid_json() -> (
-    None
-):
+def test_declared_mcp_results_validate_the_json_before_wrapping() -> None:
     ack = functions_of(CLIInstall("pager", PAGER))[0]
     count = replace(ack, output_schema={"type": "integer"})
     assert count.mcp_result("0", False)["structuredContent"] == {"result": 0}
-    detail = replace(ack, output_schema={"type": "object"})
-    for text in ("invalid", "[]", "[" * 110 + "]" * 110):
-        result = detail.mcp_result(text, False)
+    detail = replace(
+        ack,
+        output_schema={
+            "type": "object",
+            "properties": {"id": {"type": "integer"}},
+            "required": ["id"],
+        },
+    )
+    valid = detail.mcp_result('{"id":1}', False)
+    assert valid["structuredContent"] == {"id": 1}
+    for fn, text in (
+        (count, '"wrong"'),
+        (detail, "{}"),
+        (detail, '{"id":"wrong"}'),
+        (detail, "invalid"),
+        (detail, "[]"),
+        (detail, "[" * 110 + "]" * 110),
+    ):
+        result = fn.mcp_result(text, False)
         assert result["isError"] is True
+        assert mcp_text(result).startswith("The command completed")
+        assert mcp_text(result).endswith(text)
         assert "structuredContent" not in result
-    assert "structuredContent" not in detail.mcp_result("{}", True)
+    failed = detail.mcp_result("permission denied", True)
+    assert failed["content"] == [{"type": "text", "text": "permission denied"}]
+    assert "structuredContent" not in failed
+
+
+@pytest.mark.asyncio
+async def test_local_refs_resolve_in_the_wrapped_schema_and_call() -> None:
+    rows = replace(
+        functions_of(CLIInstall("pager", PAGER))[1],
+        output_schema={
+            "type": "array",
+            "$defs": {"Id": {"type": "integer"}},
+            "items": {"$ref": "#/$defs/Id"},
+        },
+    )
+    entry = rows.definition
+    assert entry is not None
+    schema = entry["outputSchema"]
+    assert isinstance(schema, dict)
+    validator = Draft202012Validator(schema, registry=Registry())
+    assert validator.is_valid({"result": [1]})
+    assert not validator.is_valid({"result": ["bad"]})
+    good = await call_function(rows, {}, _shell_of(0, "[1]", ""), "codex")
+    assert isinstance(good, dict)
+    assert good["structuredContent"] == {"result": [1]}
+    bad = await call_function(rows, {}, _shell_of(0, '["bad"]', ""), "codex")
+    assert isinstance(bad, dict)
+    assert bad["isError"] is True
+    assert "structuredContent" not in bad
+
+
+def test_declared_mcp_results_reject_remote_refs_without_fetching() -> None:
+    remote = replace(
+        functions_of(CLIInstall("pager", PAGER))[0],
+        output_schema={"$ref": "https://example.invalid/schema"},
+    )
+    with patch("socket.getaddrinfo") as lookup:
+        result = remote.mcp_result("{}", False)
+    lookup.assert_not_called()
+    assert result["isError"] is True
+    assert "structuredContent" not in result
 
 
 @pytest.mark.asyncio

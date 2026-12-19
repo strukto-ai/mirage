@@ -30,6 +30,7 @@ import type { FlagInput, FlagKind } from '../../commands/cli/types.ts'
 import { ownsArgv } from '../../commands/cli/walk.ts'
 import { argumentDest } from '../../commands/spec/compile.ts'
 import { type Argument, CommandSpec, type CommandSpecInit } from '../../commands/spec/types.ts'
+import { LITERAL_KEYS, MAP_KEYS } from '../../core/openapi/constants.ts'
 import { compactJsonText } from '../../core/render/json.ts'
 import { type IOResult, materialize } from '../../io/types.ts'
 import { FunctionError } from '../../runtime/errors.ts'
@@ -81,6 +82,25 @@ const SCALARS: Readonly<Record<Exclude<FlagKind, 'json'>, string>> = {
   float: 'number',
   bool: 'boolean',
   file: 'string',
+}
+
+/** Rebase local schema pointers without changing literal data or nested resources. */
+function nestedResult(schema: JsonValue, names = false): JsonValue {
+  if (Array.isArray(schema)) return schema.map((item) => nestedResult(item))
+  if (!isRecord(schema) || (!names && Object.hasOwn(schema, '$id'))) return schema
+  const result: Record<string, JsonValue> = Object.create(null) as Record<string, JsonValue>
+  for (const [key, value] of Object.entries(schema)) {
+    if (names) result[key] = nestedResult(value)
+    else if (LITERAL_KEYS.has(key)) result[key] = value
+    else if (
+      (key === '$ref' || key === '$dynamicRef') &&
+      typeof value === 'string' &&
+      (value === '#' || value.startsWith('#/'))
+    ) {
+      result[key] = '#/properties/result' + value.slice(1)
+    } else result[key] = nestedResult(value, MAP_KEYS.has(key))
+  }
+  return result
 }
 
 /**
@@ -172,7 +192,7 @@ export class ToolFunction {
         entry.outputSchema =
           schema.type === 'object'
             ? schema
-            : { type: 'object', properties: { result: schema }, required: ['result'] }
+            : { type: 'object', properties: { result: nestedResult(schema) }, required: ['result'] }
       }
       return entry
     }
@@ -187,22 +207,30 @@ export class ToolFunction {
   }
 
   /** Render a generated call for MCP or Code Mode. */
-  mcpResult(text: string, failed: boolean): Record<string, JsonValue> {
+  async mcpResult(text: string, failed: boolean): Promise<Record<string, JsonValue>> {
     const result: Record<string, JsonValue> = { content: [{ type: 'text', text }], isError: failed }
     if (failed) return result
     const schema = this.outputSchema
     let value: JsonValue
     try {
       value = parsed(text, schema !== null)
+      if (schema !== null) {
+        const { CfWorkerJsonSchemaValidator } =
+          await import('@modelcontextprotocol/client/validators/cf-worker')
+        const check = new CfWorkerJsonSchemaValidator().getValidator(schema as JsonSchemaType)
+        if (!check(value).valid) throw new Error('output does not match the result schema')
+      }
     } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error
-      logger.debug?.('a tool returned invalid or deeply nested JSON')
-      result.isError = true
-      return result
+      const reason = error instanceof Error ? error.name : 'Error'
+      logger.debug?.(`invalid tool result: ${reason}`)
+      return failure(
+        'The command completed, but its output could not be validated. ' +
+          'Check the outcome before retrying.\n' +
+          text,
+      )
     }
     if (schema !== null && schema.type !== 'object') result.structuredContent = { result: value }
     else if (isRecord(value)) result.structuredContent = value
-    else if (schema !== null) result.isError = true
     return result
   }
 

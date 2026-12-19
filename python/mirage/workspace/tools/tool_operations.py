@@ -730,7 +730,7 @@ class MirageToolOperations:
         if fn.output_schema is None:
             return ToolResult(text, failed)
         result = fn.mcp_result(text, failed)
-        return ToolResult(text, result["isError"] is True, result)
+        return ToolResult(mcp_text(result), result["isError"] is True, result)
 
     def code_tool(self, runtime: CodeRuntime | None = None) -> CodeTool | None:
         """Bind code execution to this session for an agent SDK.
