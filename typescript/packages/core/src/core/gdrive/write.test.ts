@@ -40,6 +40,7 @@ import { readdir } from './readdir.ts'
 import { write } from './write.ts'
 
 const ENC = new TextEncoder()
+const MIB = 1024 * 1024
 const DOC_MIME = 'application/vnd.google-apps.document'
 const HELLO_MD5 = md5Hex(ENC.encode('hello'))
 
@@ -95,6 +96,26 @@ describe('gdrive write', () => {
     await written('/f.txt', 'new')
     expect(await account.content(id)).toBe('new')
     expect(await account.items()).toHaveLength(1)
+  })
+
+  // Past 4 MiB a Drive upload is resumable. The fake keeps the session's
+  // bytes between its PUTs and answers 308 until they reach the total; the
+  // last PUT makes the file, or changes it when the session was opened on
+  // one.
+  it('lands a write past 4 MiB through a resumable session', async () => {
+    const made = `${'x'.repeat(8 * MIB)}abcdefg`
+    await account.run.recordRequests()
+    await written('/big.bin', made)
+    const item = await account.find('big.bin')
+    expect((await account.content(item?.id ?? '')) === made).toBe(true)
+    const changed = 'y'.repeat(5 * MIB)
+    await written('/big.bin', changed)
+    expect((await account.content(item?.id ?? '')) === changed).toBe(true)
+    expect(await account.items()).toHaveLength(1)
+    const puts = [UPLOAD, UPLOAD_FILE].map(
+      async (route) => (await account.asked('PUT', route)).length,
+    )
+    expect(await Promise.all(puts)).toEqual([2, 1])
   })
 
   it('changes the older file of a shared name by its listed name', async () => {

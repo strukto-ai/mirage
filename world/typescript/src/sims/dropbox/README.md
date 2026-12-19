@@ -14,13 +14,14 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `ff4374d48a432fec202d1676505dcb4f72b1b6cd0d4400a12c98ab987e47eab7`. A world that holds another digest in a
+Schema sha256: `1a84802bd0452e7f5d3f08e8379563a00cd17705aabcef287e2109a81ca39bcc`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
 | --- | --- | --- |
 | `items.jsonl` | `DropboxItem` | `path` |
 | `dropboxCursors.jsonl` | `DropboxCursor` | `token` |
+| `dropboxUploadSessions.jsonl` | `DropboxUploadSession` | `id` |
 | `dropboxTombstones.jsonl` | `DropboxTombstone` | `path` |
 
 ## `items.jsonl`
@@ -46,6 +47,17 @@ Table `DropboxCursor`; key `token`.
 | `payload` | string | yes |  |  |
 | `seq` | int64 | no |  | its line number unless stated |
 
+## `dropboxUploadSessions.jsonl`
+
+Table `DropboxUploadSession`; key `id`.
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | string | yes |  |  |
+| `content` | binary | no | `""` |  |
+| `closed` | bool | no | `0` |  |
+| `seq` | int64 | no | `0` | its line number unless stated |
+
 ## `dropboxTombstones.jsonl`
 
 Table `DropboxTombstone`; key `path`.
@@ -66,6 +78,8 @@ configs:
     data_files: items.jsonl
   - config_name: dropboxCursors
     data_files: dropboxCursors.jsonl
+  - config_name: dropboxUploadSessions
+    data_files: dropboxUploadSessions.jsonl
   - config_name: dropboxTombstones
     data_files: dropboxTombstones.jsonl
 dataset_info:
@@ -89,6 +103,16 @@ dataset_info:
         dtype: string
       - name: payload
         dtype: string
+      - name: seq
+        dtype: int64
+  - config_name: dropboxUploadSessions
+    features:
+      - name: id
+        dtype: string
+      - name: content
+        dtype: string
+      - name: closed
+        dtype: bool
       - name: seq
         dtype: int64
   - config_name: dropboxTombstones

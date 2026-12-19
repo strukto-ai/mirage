@@ -2587,6 +2587,32 @@ async function main(): Promise<void> {
       await agree('a copy')
       await api(`${base}/drive/v3/files/${middle}`, T, { method: 'DELETE' })
       await agree('a delete')
+      const opened = await fetch(`${base}/upload/drive/v3/files?uploadType=resumable`, {
+        method: 'POST',
+        body: JSON.stringify({ name: 'resumed.txt' }),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Upload-Content-Type': 'text/plain',
+          'x-simworld-tenant': T,
+          Authorization: 'Bearer gws-integ-token',
+        },
+      })
+      const session = opened.headers.get('location') ?? ''
+      check('a resumable upload opens a session', opened.status === 200 && session !== '')
+      const part = await api(session, T, {
+        method: 'PUT',
+        body: 'resumed ',
+        headers: { 'Content-Range': 'bytes 0-7/*' },
+      })
+      check('a part short of the total is 308', part.status === 308)
+      await agree('a resumable upload part way')
+      const last = await api(session, T, {
+        method: 'PUT',
+        body: 'once',
+        headers: { 'Content-Range': 'bytes 8-11/12' },
+      })
+      check('the last part makes the file', obj(last.body).name === 'resumed.txt')
+      await agree('a resumable upload done')
       await post(`${base}/v1/documents`, T, { title: 'diffed doc' })
       const sheet = String(
         obj((await post(`${base}/v4/spreadsheets`, T, { properties: { title: 'diffed' } })).body)

@@ -106,6 +106,16 @@ export interface Permission {
   seq: number
 }
 
+export interface DriveUpload {
+  tenant: string
+  id: string
+  fileId: string | null
+  metadata: string
+  mimeType: string
+  content: Uint8Array
+  seq: number
+}
+
 export interface Doc {
   tenant: string
   id: string

@@ -82,6 +82,34 @@ async def test_write_missing_parent_raises(google_account):
         )
 
 
+MIB = 1024 * 1024
+
+
+# Past 4 MiB a Drive upload is resumable. The fake keeps the session's
+# bytes between its PUTs and answers 308 until they reach the total; the
+# last PUT makes the file, or changes it when the session was opened on
+# one.
+@pytest.mark.asyncio
+async def test_a_write_past_4_mib_lands_through_a_resumable_session(
+    google_account,
+):
+    accessor = google_account.drive_accessor()
+    made = b"x" * (8 * MIB) + b"abcdefg"
+    await google_account.run.record_requests()
+    await call(write, readdir, accessor, spec("/big.bin"), made)
+    item = await google_account.find("big.bin")
+    assert await google_account.content(item["id"]) == made
+    changed = b"y" * (5 * MIB)
+    await call(write, readdir, accessor, spec("/big.bin"), changed)
+    assert await google_account.content(item["id"]) == changed
+    assert len(await google_account.items()) == 1
+    puts = [
+        len(await google_account.asked("PUT", route))
+        for route in (UPLOAD, UPLOAD_FILE)
+    ]
+    assert puts == [2, 1]
+
+
 @pytest.mark.asyncio
 async def test_write_to_folder_raises(google_account):
     await google_account.folder("d")

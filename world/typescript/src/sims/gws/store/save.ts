@@ -193,6 +193,7 @@ export const TABLES: readonly (readonly [keyof Rows, string])[] = [
   ['parents', 'DriveParent'],
   ['revisions', 'Revision'],
   ['permissions', 'Permission'],
+  ['uploads', 'DriveUpload'],
   ['docs', 'Doc'],
   ['docTabs', 'DocTab'],
   ['spreadsheets', 'Spreadsheet'],
@@ -423,6 +424,15 @@ export interface Rows {
     domain: string | null
     seq: number
   }[]
+  uploads: {
+    tenant: string
+    id: string
+    fileId: string | null
+    metadata: string
+    mimeType: string
+    content: Uint8Array<ArrayBuffer>
+    seq: number
+  }[]
   docs: { tenant: string; id: string; title: string; revision: number }[]
   docTabs: {
     tenant: string
@@ -598,6 +608,7 @@ export function buildRows(
     parents: [],
     revisions: [],
     permissions: [],
+    uploads: [],
     docs: [],
     docTabs: [],
     spreadsheets: [],
@@ -718,6 +729,19 @@ export function buildRows(
     for (const id of delta.changedPermissions) pushPermissionRows(id)
   }
 
+  let uploadSeq = 0
+  for (const upload of st.uploads.values()) {
+    rows.uploads.push({
+      tenant,
+      id: upload.id,
+      fileId: orNull(upload.fileId),
+      metadata: JSON.stringify(upload.metadata),
+      mimeType: upload.mimeType,
+      content: blob(upload.content),
+      seq: (uploadSeq += 1),
+    })
+  }
+
   // Drive also creates, renames, copies and deletes linked editor resources.
   // Reuse unrelated tables only when no such resource was touched.
   if (driveFilesOnly && flushed !== undefined && !editorFilesChanged(st, flushed.rows)) {
@@ -730,6 +754,7 @@ export function buildRows(
       parents: rows.parents,
       revisions: rows.revisions,
       permissions: rows.permissions,
+      uploads: rows.uploads,
     }
   }
 

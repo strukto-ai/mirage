@@ -188,6 +188,38 @@ async def test_an_add_upload_onto_a_file_is_a_conflict(account):
     assert await account.read("/a.txt") == b"hello"
 
 
+MIB = 1024 * 1024
+SESSION_ROUTES = [
+    "POST /2/files/upload_session/start",
+    "POST /2/files/upload_session/append_v2",
+    "POST /2/files/upload_session/append_v2",
+    "POST /2/files/upload_session/finish",
+]
+
+
+# Past 8 MiB a write goes through an upload session. The fake keeps its
+# bytes between the calls and commits them at finish on the terms
+# files/upload takes, so a create onto a file another writer made is
+# refused there and the file stays.
+@pytest.mark.asyncio
+async def test_a_write_past_8_mib_lands_through_a_session(account):
+    path = PathSpec.from_str_path("/big.bin")
+    ours = b"x" * (8 * MIB) + b"abcdefg"
+    await account.run.record_requests()
+    await write(account.accessor(), path, ours)
+    sent = await account.run.requests()
+    assert [
+        line for line in sent if "upload_session" in line
+    ] == SESSION_ROUTES
+    assert await account.read("/big.bin") == ours
+    with pytest.raises(StaleWriteError):
+        await replace(
+            account.accessor(),
+            ReplaceRequest(path, b"y" * (8 * MIB + 1), ABSENT_WRITE),
+        )
+    assert await account.read("/big.bin") == ours
+
+
 @pytest.mark.asyncio
 async def test_write_uploads_through_subfolder_root(account):
     await account.mkdir("/Team/data")

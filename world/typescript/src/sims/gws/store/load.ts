@@ -135,6 +135,7 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
   const parents = rowsOf<Model.DriveParent>(db, 'DriveParent', tenant, true)
   const revisions = rowsOf<Model.Revision>(db, 'Revision', tenant, true)
   const permissions = rowsOf<Model.Permission>(db, 'Permission', tenant, true)
+  const uploads = rowsOf<Model.DriveUpload>(db, 'DriveUpload', tenant, true)
   const docs = rowsOf<Model.Doc>(db, 'Doc', tenant, false)
   const docTabs = rowsOf<Model.DocTab>(db, 'DocTab', tenant, true)
   const spreadsheets = rowsOf<Model.Spreadsheet>(db, 'Spreadsheet', tenant, false)
@@ -222,6 +223,15 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
       ...(row.modifiedBy === null ? {} : { modifiedBy: row.modifiedBy }),
     }
     st.putFile(item)
+  }
+  for (const row of uploads) {
+    st.uploads.set(row.id, {
+      id: row.id,
+      ...(row.fileId === null ? {} : { fileId: row.fileId }),
+      metadata: obj(row.metadata),
+      mimeType: row.mimeType,
+      content: bytes(row.content),
+    })
   }
 
   // Flat rows back into the childTabs tree. Rows arrive in `seq` order, so

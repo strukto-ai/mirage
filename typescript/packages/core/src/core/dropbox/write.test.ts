@@ -48,6 +48,7 @@ import { unlink } from './unlink.ts'
 import { replace, write } from './write.ts'
 
 const ENC = new TextEncoder()
+const MIB = 1024 * 1024
 const UPLOAD_ROUTE = '/2/files/upload'
 const METADATA_ROUTE = '/2/files/get_metadata'
 const CREATE_ROUTE = '/2/files/create_folder_v2'
@@ -213,6 +214,34 @@ describe('dropbox write', () => {
     )
     expect(await upload('hello', { mode: 'add' })).toMatchObject({ name: 'a.txt' })
     expect(text(await account.read('/a.txt'))).toBe('hello')
+  })
+
+  // Past 8 MiB a write goes through an upload session. The fake keeps its
+  // bytes between the calls and commits them at finish on the terms
+  // files/upload takes, so a create onto a file another writer made is
+  // refused there and the file stays.
+  it('lands a write past 8 MiB through a session', async () => {
+    const path = spec('/big.bin')
+    const ours = new Uint8Array(8 * MIB + 7).fill(120)
+    ours.set(ENC.encode('abcdefg'), 8 * MIB)
+    await account.run.recordRequests()
+    await write(account.accessor(), path, ours)
+    const sent = await account.run.requests()
+    expect(sent.filter((line) => line.includes('upload_session'))).toEqual([
+      'POST /2/files/upload_session/start',
+      'POST /2/files/upload_session/append_v2',
+      'POST /2/files/upload_session/append_v2',
+      'POST /2/files/upload_session/finish',
+    ])
+    expect(Buffer.compare(await account.read('/big.bin'), ours)).toBe(0)
+    await expect(
+      replace(account.accessor(), {
+        path,
+        body: new Uint8Array(8 * MIB + 1).fill(121),
+        condition: { kind: 'absent' },
+      }),
+    ).rejects.toMatchObject({ code: 'STALE_WRITE' })
+    expect(Buffer.compare(await account.read('/big.bin'), ours)).toBe(0)
   })
 
   it('uploads through the subfolder mount root', async () => {
