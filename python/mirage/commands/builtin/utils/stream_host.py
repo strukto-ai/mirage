@@ -210,24 +210,27 @@ class StreamHost:
         # removed at close when it ends first.
         self.scratch: set[str] = set()
         self.errors = ByteSpool()
+        self.planner: (
+            Callable[[], Iterable[JsonValue] | AsyncIterable[JsonValue]] | None
+        ) = None
         self.planned: Iterator[JsonValue] | AsyncIterator[JsonValue] | None = (
             None
         )
 
     def plan(
-        self, members: Iterable[JsonValue] | AsyncIterable[JsonValue]
+        self,
+        members: Callable[[], Iterable[JsonValue] | AsyncIterable[JsonValue]],
     ) -> None:
-        """Hand ``members`` to the stream a batch at a time as it asks, so
-        neither its config nor its memory holds the whole plan, and a
-        member is made only when its batch is asked for.
+        """Hand what the command planned to the stream a batch at a time as
+        it asks, each pass from the first member, so neither its config nor
+        its memory holds the whole plan, and a member is made only when its
+        batch is asked for.
 
         Args:
-            members (Iterable[JsonValue] | AsyncIterable[JsonValue]): what
-                the command planned, in order.
+            members (Callable[[], Iterable[JsonValue] | AsyncIterable[JsonValue]]):
+                makes the plan, in order, once for each pass the stream takes.
         """
-        self.planned = (
-            iter(members) if isinstance(members, Iterable) else aiter(members)
-        )
+        self.planner = members
 
     async def stdin_view(
         self, name: PathSpec | None = None
@@ -430,6 +433,14 @@ class StreamHost:
             check_memory(int(str(request["size"])))
             return Served({})
         if op == "members":
+            if request.get("start") is True and self.planner is not None:
+                await _finish_plan(self.planned)
+                members = self.planner()
+                self.planned = (
+                    iter(members)
+                    if isinstance(members, Iterable)
+                    else aiter(members)
+                )
             planned = self.planned
             if planned is None:
                 raise RuntimeError(
@@ -921,11 +932,6 @@ class StreamHost:
         """Let go of the plan and every input, spool and uncommitted write,
         and remove every scratch file the stream left, as a run cancelled or
         failed partway leaves them."""
-        planned, self.planned = self.planned, None
-        if isinstance(planned, AsyncGenerator):
-            await planned.aclose()
-        elif isinstance(planned, Generator):
-            planned.close()
         writers = list(self.outputs.values())
         self.outputs.clear()
         for writer in writers:
@@ -942,6 +948,8 @@ class StreamHost:
         self.spools.clear()
         for spool in spools:
             await spool.close()
+        planned, self.planned = self.planned, None
+        await _finish_plan(planned)
 
 
 async def hosted_stream(
@@ -996,6 +1004,15 @@ async def _close(source: AsyncIterator[bytes]) -> None:
     close = getattr(source, "aclose", None)
     if close is not None:
         await close()
+
+
+async def _finish_plan(
+    planned: Iterator[JsonValue] | AsyncIterator[JsonValue] | None,
+) -> None:
+    if isinstance(planned, AsyncGenerator):
+        await planned.aclose()
+    elif isinstance(planned, Generator):
+        planned.close()
 
 
 __all__ = ["StreamHost", "hosted_stream", "tell_errors"]

@@ -222,6 +222,16 @@ fn a_repeated_name_is_refused_before_an_archive_that_cannot_be_made() {
 }
 
 #[test]
+fn a_repeated_name_is_refused_before_any_member_is_read() {
+    let mut host = Host::with(&[("a/x", "1"), ("b/x", "2")], "");
+    let config = json!({"archive": "j.zip", "output": "j.zip", "junk": true,
+        "found": [file("a/x", 2), file("b/x", 3)]});
+    assert_eq!(run(&mut host, "zip", config).0, 16);
+    assert_eq!(host.sent, 0);
+    assert!(!host.files.keys().any(|name| name.contains("zi")));
+}
+
+#[test]
 fn a_delete_refuses_the_names_a_refresh_would_repeat() {
     let mut host = Host::with(&[("a/x", "1"), ("b/x", "2")], "");
     assert_eq!(

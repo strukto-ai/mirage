@@ -305,7 +305,7 @@ fn plan(
 /// Where the members a run adds come from. An archive that stands is
 /// written whole at the end, its old order kept, so its members are named
 /// from the whole plan first; a new one is written member by member as the
-/// host hands the plan over, each named as it comes.
+/// host hands the plan over again, each named as it comes.
 enum Source<'a> {
     Named(std::vec::IntoIter<(Vec<u8>, Found)>),
     /// The plan still to come, its names so far, and whether a member is
@@ -314,18 +314,13 @@ enum Source<'a> {
 }
 
 impl Source<'_> {
-    /// The next member to add, with its name. Once two paths share a name
-    /// none is: the rest of the plan is only named, to find the first such
-    /// name.
+    /// The next member to add, with its name.
     async fn next(&mut self, host: &Host) -> Option<(Vec<u8>, Found)> {
         match self {
             Source::Named(members) => members.next(),
             Source::Planned(planned, namer, adds) => {
                 while let Some(found) = planned.next(host).await {
-                    let Some(name) = namer.name(&found) else {
-                        continue;
-                    };
-                    if *adds && namer.shared.is_empty() {
+                    if let Some(name) = namer.name(&found).filter(|_| *adds) {
                         return Some((name, found));
                     }
                 }
@@ -333,25 +328,17 @@ impl Source<'_> {
             }
         }
     }
+}
 
-    /// Name the rest of the plan, adding none, as a run that stops early
-    /// still refuses a name two paths share first; that name, worded, or
-    /// empty.
-    async fn named_out(&mut self, host: &Host) -> Vec<u8> {
-        if let Source::Planned(_, _, adds) = self {
-            *adds = false;
-        }
-        while self.next(host).await.is_some() {}
-        self.repeated()
+/// The first name two paths share in the host's whole plan, worded, or
+/// empty: a new archive's plan is named through once before any member is
+/// read or written, as one that stands is.
+async fn repeated_in_plan(host: &Host, config: &Config) -> Vec<u8> {
+    let (mut planned, mut namer) = (Members::<Found>::new(), Namer::new(config));
+    while let Some(found) = planned.next(host).await {
+        namer.name(&found);
     }
-
-    /// The first name two paths share, worded; empty when none is.
-    fn repeated(&self) -> Vec<u8> {
-        match self {
-            Source::Named(_) => Vec::new(),
-            Source::Planned(_, namer, _) => namer.repeated(),
-        }
-    }
+    namer.repeated()
 }
 
 /// A member's stored bytes in a spool: a new member's after its header,
@@ -1050,16 +1037,14 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         members.sort_by_key(|(name, _)| order.get(name.as_slice()).copied().unwrap_or(order.len()));
         Source::Named(members.into_iter())
     } else {
+        let repeated = repeated_in_plan(&host, &config).await;
+        if !repeated.is_empty() {
+            return refuse_repeated(repeated);
+        }
         let adds = config.update || !config.freshen;
         Source::Planned(Members::new(), Namer::new(&config), adds)
     };
     let mut next = source.next(&host).await;
-    if next.is_none() {
-        let repeated = source.repeated();
-        if !repeated.is_empty() {
-            return refuse_repeated(repeated);
-        }
-    }
     if next.is_none() && !config.comment_archive {
         if config.test && old.is_some() {
             if !config.quiet {
@@ -1107,10 +1092,6 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
             };
             let (reply, _) = host.ask(open).await;
             if failed(&reply) {
-                let repeated = source.named_out(&host).await;
-                if !repeated.is_empty() {
-                    return refuse_repeated(repeated);
-                }
                 return create_error(&reply, true);
             }
             Some(temp)
@@ -1132,10 +1113,6 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         count += 1;
         if name.len() > 0xFFFF {
             discard(&host, streamed.as_deref()).await;
-            let repeated = source.named_out(&host).await;
-            if !repeated.is_empty() {
-                return refuse_repeated(repeated);
-            }
             return fail(&say(INVALID, &[archive]), false, INVALID_EXIT);
         }
         let comment = if config.comment_members {
@@ -1181,10 +1158,6 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
             }
             Err(Refusal::Broken(text)) => {
                 discard(&host, streamed.as_deref()).await;
-                let repeated = source.named_out(&host).await;
-                if !repeated.is_empty() {
-                    return refuse_repeated(repeated);
-                }
                 let path = found.path.clone().unwrap_or_default();
                 return fail(&say("zip: {}: {}\n", &[&path, &text]), false, 1);
             }
@@ -1225,10 +1198,6 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         if let Some(temp) = streamed.as_deref().filter(|_| full) {
             if let Some(reply) = append_batch(&host, temp, &added).await {
                 discard(&host, Some(temp)).await;
-                let repeated = source.named_out(&host).await;
-                if !repeated.is_empty() {
-                    return refuse_repeated(repeated);
-                }
                 return create_error(&reply, true);
             }
             added.drain(..).for_each(|record| directory.place(&record));
@@ -1236,11 +1205,6 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         }
     }
     if let Some(temp) = &streamed {
-        let repeated = source.repeated();
-        if !repeated.is_empty() {
-            discard(&host, Some(temp)).await;
-            return refuse_repeated(repeated);
-        }
         if let Some(reply) = append_batch(&host, temp, &added).await {
             discard(&host, Some(temp)).await;
             return create_error(&reply, true);

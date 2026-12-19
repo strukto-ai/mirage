@@ -151,26 +151,28 @@ async def test_the_plan_goes_over_a_batch_at_a_time_made_as_it_goes() -> None:
             made += 1
             yield i
 
-    host.plan(members())
+    host.plan(members)
     assert made == 0
 
-    async def ask() -> tuple[object, list[int]]:
-        served = await host.serve({"op": "members"}, b"")
+    async def ask(start: bool) -> tuple[object, list[int]]:
+        served = await host.serve({"op": "members", "start": start}, b"")
         return served.reply, json.loads(served.data)
 
-    first, batch = await ask()
+    first, batch = await ask(True)
     assert first == {"end": False}
     assert (len(batch), made) == (1024, 1024)
-    last, rest = await ask()
+    last, rest = await ask(False)
     assert last == {"end": True}
     assert (rest[0], len(rest)) == (1024, 476)
-    assert await ask() == ({"end": True}, [])
+    assert await ask(False) == ({"end": True}, [])
+    again, over = await ask(True)
+    assert (again, over[0], made) == ({"end": False}, 0, 2524)
 
 
 @pytest.mark.asyncio
 async def test_a_plan_the_command_never_gave_is_refused() -> None:
     with pytest.raises(RuntimeError, match="never gave"):
-        await _host({}).serve({"op": "members"}, b"")
+        await _host({}).serve({"op": "members", "start": True}, b"")
 
 
 @pytest.mark.asyncio
@@ -186,8 +188,8 @@ async def test_closing_lets_go_of_a_plan_the_stream_left_unfinished() -> None:
         finally:
             released = True
 
-    host.plan(members())
-    await host.serve({"op": "members"}, b"")
+    host.plan(members)
+    await host.serve({"op": "members", "start": True}, b"")
     await host.close()
     assert released
 

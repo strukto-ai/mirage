@@ -86,6 +86,12 @@ async function close(source: AsyncIterator<Uint8Array>): Promise<void> {
   await source.return?.()
 }
 
+async function finishPlan(
+  planned: Iterator<util.JSONType> | AsyncIterator<util.JSONType> | null,
+): Promise<void> {
+  await planned?.return?.(undefined)
+}
+
 /** A failed request's reply: the failure's words and the condition it names, when the vocabulary names one. */
 function failure(err: unknown): Record<string, util.JSONType> {
   const errno = classify(err)
@@ -132,6 +138,7 @@ export class StreamHost {
   private readonly lengths = new Map<string, number | null>()
   private readonly reuses: boolean
   private taken = false
+  private planner: (() => Iterable<util.JSONType> | AsyncIterable<util.JSONType>) | null = null
   private planned: Iterator<util.JSONType> | AsyncIterator<util.JSONType> | null = null
 
   constructor(
@@ -155,17 +162,17 @@ export class StreamHost {
   }
 
   /**
-   * Hand `members` to the stream a batch at a time as it asks, so neither
-   * its config nor its memory holds the whole plan, and a member is made
-   * only when its batch is asked for.
+   * Hand what the command planned to the stream a batch at a time as it
+   * asks, each pass from the first member, so neither its config nor its
+   * memory holds the whole plan, and a member is made only when its batch
+   * is asked for.
    *
    * Args:
-   *   members (Iterable<util.JSONType> | AsyncIterable<util.JSONType>):
-   *     what the command planned, in order.
+   *   members (() => Iterable<util.JSONType> | AsyncIterable<util.JSONType>):
+   *     makes the plan, in order, once for each pass the stream takes.
    */
-  plan(members: Iterable<util.JSONType> | AsyncIterable<util.JSONType>): void {
-    this.planned =
-      Symbol.asyncIterator in members ? members[Symbol.asyncIterator]() : members[Symbol.iterator]()
+  plan(members: () => Iterable<util.JSONType> | AsyncIterable<util.JSONType>): void {
+    this.planner = members
   }
 
   async *stdinView(name: PathSpec | null = null): AsyncIterable<Uint8Array> {
@@ -372,6 +379,14 @@ export class StreamHost {
         checkMemory(Number(request.size))
         return { reply: {} }
       case 'members': {
+        if (request.start === true && this.planner !== null) {
+          await finishPlan(this.planned)
+          const members = this.planner()
+          this.planned =
+            Symbol.asyncIterator in members
+              ? members[Symbol.asyncIterator]()
+              : members[Symbol.iterator]()
+        }
         const planned = this.planned
         if (planned === null) throw new Error('the stream asked for a plan the command never gave')
         const batch: util.JSONType[] = []
@@ -885,9 +900,6 @@ export class StreamHost {
    * partway leaves them.
    */
   async close(): Promise<void> {
-    const planned = this.planned
-    this.planned = null
-    await planned?.return?.(undefined)
     const writers = [...this.outputs.values()]
     this.outputs.clear()
     for (const writer of writers) await writer.abort()
@@ -900,6 +912,9 @@ export class StreamHost {
     const spools = [...this.spools.values()]
     this.spools.clear()
     for (const spool of spools) await spool.close()
+    const planned = this.planned
+    this.planned = null
+    await finishPlan(planned)
   }
 }
 
@@ -941,8 +956,11 @@ export async function* hostedStream(
       io.exitCode = engine.status()
     } finally {
       io.stderr = await host.errors.output(told)
-      await host.close()
-      engine.close()
+      try {
+        await host.close()
+      } finally {
+        engine.close()
+      }
     }
   }
 }

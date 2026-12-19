@@ -1,11 +1,11 @@
 # Refusal wording from Info-ZIP Zip 3.0 (Info-ZIP license; see
 # licenses/third_party/info-zip.txt).
 
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import timezone, tzinfo
 
-from mirage.commands.builtin.generic.archive.types import Scan
+from mirage.commands.builtin.generic.archive.types import Entry
 from mirage.commands.builtin.generic.archive.walk import (
     OTHER_FILESYSTEM,
     WalkFn,
@@ -156,9 +156,15 @@ async def zip_generic(
         raise ValueError("zip: usage: zip archive.zip file1 [file2 ...]")
     archive = paths[0]
     reads = [archive]
-    # Each operand's walk, with the base and spelling its members are
-    # named by.
-    scans: list[tuple[Scan, str, str]] = []
+    # Each operand's members, stamped as its walk found them, with the base
+    # and spelling they are named by.
+    scans: list[
+        tuple[
+            list[tuple[Entry, tuple[int | None, int | None, int | None]]],
+            str,
+            str,
+        ]
+    ] = []
     warnings: list[JsonValue] = []
     operands = list(paths[1:])
     stdin_lines: list[str] = []
@@ -216,26 +222,35 @@ async def zip_generic(
         for crossing in scan.crossings:
             shown = respell_one(crossing, base, raw)
             warnings.append(byte_view(f"{shown}: {OTHER_FILESYSTEM}"))
-        # Info-ZIP walks a bare `.` with an empty prefix, so what it finds
-        # there is named bare.
-        scans.append((scan, base, "" if raw == "." else raw))
-
-    async def found() -> AsyncIterator[JsonValue]:
-        # A member is stamped and described as the stream asks for its
-        # batch, and the file it reads joins the host's operands then.
-        scans.reverse()
-        while scans:
-            scan, base, spelling = scans.pop()
-            for entry in scan.entries:
-                read = entry.read
-                # Info-ZIP never stores the archive it is writing.
-                if read is not None and read.virtual == archive.virtual:
-                    continue
-                mtime, mode, size = (
+        stamped: list[
+            tuple[Entry, tuple[int | None, int | None, int | None]]
+        ] = []
+        for entry in scan.entries:
+            read = entry.read
+            # Info-ZIP never stores the archive it is writing.
+            if read is not None and read.virtual == archive.virtual:
+                continue
+            stamped.append(
+                (
+                    entry,
                     (link_time(links, entry.name_path), None, None)
                     if entry.kind == "link"
-                    else await recorded_stamp(stat, read or entry.stamped)
+                    else await recorded_stamp(stat, read or entry.stamped),
                 )
+            )
+        # Info-ZIP walks a bare `.` with an empty prefix, so what it finds
+        # there is named bare.
+        scans.append((stamped, base, "" if raw == "." else raw))
+    planned = len(reads)
+
+    def found() -> Iterator[JsonValue]:
+        # A member is described as the stream asks for its batch, and the
+        # file it reads joins the host's operands then; each pass over the
+        # plan starts them over.
+        del reads[planned:]
+        for stamped, base, spelling in scans:
+            for entry, (mtime, mode, size) in stamped:
+                read = entry.read
                 item: dict[str, JsonValue] = {
                     "spelled": byte_view(
                         respell_one(entry.name_path, base, spelling)
@@ -289,7 +304,7 @@ async def zip_generic(
     host = StreamHost(
         reads, stream, None, dispatch, cwd, dash=False, links=links, zone=zone
     )
-    host.plan(found())
+    host.plan(found)
     io = IOResult()
     return hosted_stream("zip", config, host, io), io
 

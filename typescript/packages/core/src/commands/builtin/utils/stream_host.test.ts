@@ -67,48 +67,47 @@ describe('StreamHost', () => {
   it('hands the plan over a batch at a time, making each member as it goes', async () => {
     const h = host({})
     let made = 0
-    h.plan(
-      (function* () {
-        for (let i = 0; i < 1500; i++) {
-          made += 1
-          yield i
-        }
-      })(),
-    )
+    h.plan(function* () {
+      for (let i = 0; i < 1500; i++) {
+        made += 1
+        yield i
+      }
+    })
     expect(made).toBe(0)
-    const ask = async (): Promise<[unknown, number[]]> => {
-      const served = await h.serve({ op: 'members' }, new Uint8Array())
+    const ask = async (start: boolean): Promise<[unknown, number[]]> => {
+      const served = await h.serve({ op: 'members', start }, new Uint8Array())
       return [
         served.reply,
         JSON.parse(new TextDecoder().decode(served.data as Uint8Array)) as number[],
       ]
     }
-    const [first, batch] = await ask()
+    const [first, batch] = await ask(true)
     expect(first).toEqual({ end: false })
     expect([batch.length, made]).toEqual([1024, 1024])
-    const [last, rest] = await ask()
+    const [last, rest] = await ask(false)
     expect(last).toEqual({ end: true })
     expect([rest[0], rest.length]).toEqual([1024, 476])
-    expect(await ask()).toEqual([{ end: true }, []])
+    expect(await ask(false)).toEqual([{ end: true }, []])
+    const [again, over] = await ask(true)
+    expect([again, over[0], made]).toEqual([{ end: false }, 0, 2524])
   })
 
   it('refuses to hand over a plan the command never gave', async () => {
-    await expect(host({}).serve({ op: 'members' }, new Uint8Array())).rejects.toThrow('never gave')
+    const asked = host({}).serve({ op: 'members', start: true }, new Uint8Array())
+    await expect(asked).rejects.toThrow('never gave')
   })
 
   it('lets go of a plan the stream left unfinished when it closes', async () => {
     const h = host({})
     let released = false
-    h.plan(
-      (async function* () {
-        try {
-          for (let i = 0; i < 1500; i++) yield await Promise.resolve(i)
-        } finally {
-          released = true
-        }
-      })(),
-    )
-    await h.serve({ op: 'members' }, new Uint8Array())
+    h.plan(async function* () {
+      try {
+        for (let i = 0; i < 1500; i++) yield await Promise.resolve(i)
+      } finally {
+        released = true
+      }
+    })
+    await h.serve({ op: 'members', start: true }, new Uint8Array())
     await h.close()
     expect(released).toBe(true)
   })

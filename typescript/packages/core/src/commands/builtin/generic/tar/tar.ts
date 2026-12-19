@@ -701,8 +701,10 @@ export async function tarGeneric(
     const reads: PathSpec[] = [archive]
     const planned = plan.members
     // A member is described as the stream asks for its batch, and the file
-    // it reads joins the host's operands then.
+    // it reads joins the host's operands then; each pass over the plan
+    // starts them over.
     const members = function* (): Generator<util.JSONType> {
+      reads.length = 1
       for (const member of planned) {
         const item: Record<string, util.JSONType> = {
           name: byteView(member.name),
@@ -737,7 +739,7 @@ export async function tarGeneric(
       unavailable,
     })
     host = new StreamHost(reads, deps.stream, ctx, false)
-    host.plan(members())
+    host.plan(members)
   } else if (flags.catenate) {
     const named = listed.names.map(([name, base]) => listedOperand(name, base, prefix))
     const [archives] = typedOrder(listed, named, paths, flags)

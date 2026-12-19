@@ -65,8 +65,9 @@ pub(crate) struct Host {
     /// How many `drain` calls the stream took.
     pub(crate) drains: usize,
     /// What the host planned for the run, handed over two at a time so a
-    /// run asks more than once.
+    /// run asks more than once, and how far the pass has taken it.
     pub(crate) members: Vec<Json>,
+    planned: usize,
 }
 
 fn text(value: &Json) -> String {
@@ -99,11 +100,13 @@ fn normal(path: &str) -> String {
 
 impl Host {
     /// The list a test config holds under `key`, taken out of it to be
-    /// handed over as the run's planned members.
+    /// handed over as the run's planned members; none when it holds none.
     pub(crate) fn plan(&mut self, config: &mut Json, key: &str) {
-        if let Some(Json::Array(members)) = config.as_object_mut().and_then(|c| c.remove(key)) {
-            self.members = members;
-        }
+        let taken = config.as_object_mut().and_then(|c| c.remove(key));
+        self.members = match taken {
+            Some(Json::Array(members)) => members,
+            _ => Vec::new(),
+        };
     }
 
     pub(crate) fn with(files: &[(&str, &str)], stdin: &str) -> Host {
@@ -546,8 +549,13 @@ impl Host {
             "clock" => (json!({}), b"[1795147261,0]".to_vec()),
             "memory" => (json!({}), Vec::new()),
             "members" => {
-                let batch: Vec<Json> = self.members.drain(..self.members.len().min(2)).collect();
-                let end = self.members.is_empty();
+                if request["start"] == json!(true) {
+                    self.planned = 0;
+                }
+                let to = self.members.len().min(self.planned + 2);
+                let batch = self.members[self.planned..to].to_vec();
+                self.planned = to;
+                let end = to == self.members.len();
                 (
                     json!({"end": end}),
                     serde_json::to_vec(&batch).expect("JSON"),

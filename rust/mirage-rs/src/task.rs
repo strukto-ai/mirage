@@ -37,12 +37,13 @@ pub(crate) struct Stamp {
     pub(crate) wall: Option<i64>,
 }
 
-/// What the host planned for a run, handed over a batch at a time and in
-/// order (`Request::Members`): the next batch is asked for once the last is
-/// used up, so a run over a large tree holds one batch of its plan, not all
-/// of it.
+/// One pass over what the host planned for a run, handed over a batch at a
+/// time and in order (`Request::Members`): the next batch is asked for once
+/// the last is used up, so a run over a large tree holds one batch of its
+/// plan, not all of it. Each pass starts the plan from its first member.
 pub(crate) struct Members<T> {
     batch: VecDeque<T>,
+    started: bool,
     ended: bool,
 }
 
@@ -50,6 +51,7 @@ impl<T: DeserializeOwned> Members<T> {
     pub(crate) fn new() -> Self {
         Members {
             batch: VecDeque::new(),
+            started: false,
             ended: false,
         }
     }
@@ -57,11 +59,16 @@ impl<T: DeserializeOwned> Members<T> {
     /// The next planned member, None once the plan is used up.
     pub(crate) async fn next(&mut self, host: &Host) -> Option<T> {
         while self.batch.is_empty() && !self.ended {
-            let (reply, data) = host.ask(Request::Members).await;
+            let start = !std::mem::replace(&mut self.started, true);
+            let (reply, data) = host.ask(Request::Members { start }).await;
             assert!(!failed(&reply), "the host could not hand over its plan");
             let batch: Vec<T> =
                 serde_json::from_slice(&data).expect("the host plans members as a JSON list");
-            self.ended = reply.end || batch.is_empty();
+            assert!(
+                reply.end || !batch.is_empty(),
+                "the host handed over an empty batch before the end of its plan"
+            );
+            self.ended = reply.end;
             self.batch.extend(batch);
         }
         self.batch.pop_front()

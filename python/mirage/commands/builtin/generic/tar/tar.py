@@ -795,7 +795,9 @@ async def tar(
 
         def members() -> Iterator[JsonValue]:
             # A member is described as the stream asks for its batch, and
-            # the file it reads joins the host's operands then.
+            # the file it reads joins the host's operands then; each pass
+            # over the plan starts them over.
+            del reads[1:]
             for member in planned:
                 item: dict[str, JsonValue] = {
                     "name": byte_view(member.name),
@@ -844,7 +846,7 @@ async def tar(
             "unavailable": unavailable,
         }
         host = StreamHost(reads, stream, None, dispatch, cwd, dash=False)
-        host.plan(members())
+        host.plan(members)
     elif flags.catenate:
         named = [_listed_operand(name, base) for name, base in listed.names]
         archives, _ = _typed_order(listed, named, paths, flags)
