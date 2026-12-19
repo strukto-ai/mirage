@@ -488,6 +488,17 @@ describe('core/s3 readRange on the presigned browser path', () => {
     expect(served.requests.every((r) => r.headers === undefined)).toBe(true)
   })
 
+  // A refused answer's transfer stops with it, as an early-stopping reader's
+  // does: the rest of the object never arrives.
+  it('cancels the transfer of a window it refuses', async () => {
+    const served = serve(new Uint8Array(CHUNK * 4))
+    await expect(readRange(browserAccessor(), PATH, 0, 10, 'other')).rejects.toMatchObject({
+      code: 'EIO',
+    })
+    expect(served.cancelled).toBe(true)
+    expect(served.chunks).toBeLessThan(4)
+  })
+
   it('is empty for a window that starts past the end', async () => {
     serve(text(BODY))
     expect(await readRange(browserAccessor(), PATH, 99, 4)).toEqual(new Uint8Array(0))

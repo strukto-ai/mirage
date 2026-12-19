@@ -191,6 +191,10 @@ class FakeDropbox:
             raise DropboxFakeError(
                 f"conflict: {p}", 409, summary="path/conflict/file/.."
             )
+        if p in self._folders():
+            raise DropboxFakeError(
+                f"conflict: {p}", 409, summary="path/conflict/folder/.."
+            )
         if isinstance(mode, dict) and mode.get(".tag") == "update":
             if self.revs.get(p) != mode.get("update") or p not in self.files:
                 raise DropboxFakeError(

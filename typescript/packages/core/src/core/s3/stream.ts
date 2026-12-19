@@ -296,9 +296,24 @@ export async function readRange(
     return read(accessor, path, size === null ? { offset } : { offset, size }, version)
   }
   // A presigned GET carries no If-Match, so the ETag its answer names is
-  // held to `version` before any of its bytes go out.
-  const held = (seen: string | null): void => {
-    if (version !== null && seen !== null && seen !== version) throw fsError(path, 'EIO')
+  // held to `version` before any of its bytes go out. The check runs on the
+  // first chunk, so a refused answer ends a started read, which cancels its
+  // transfer; an ETag the answer does not show cannot be checked.
+  const answered: { etag: string | null } = { etag: null }
+  const source = readStream(accessor, path, (etag) => {
+    answered.etag = etag
+  })
+  const check = (): void => {
+    if (version !== null && answered.etag !== null && answered.etag !== version) {
+      throw fsError(path, 'EIO')
+    }
   }
-  return materialize(sliceStream(readStream(accessor, path, held), offset, size))
+  async function* held(): AsyncIterable<Uint8Array> {
+    for await (const chunk of source) {
+      check()
+      yield chunk
+    }
+    check()
+  }
+  return materialize(sliceStream(held(), offset, size))
 }
