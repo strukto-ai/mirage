@@ -340,9 +340,9 @@ class StreamHost:
             served = await self._path_op(op, str(request["path"]))
             # A scratch file stays named until it is gone, so a refused
             # or cancelled unlink is tried again at close.
-            if op == "unlink" and served.reply.get("errno") in (
-                None,
-                "ENOENT",
+            reply = served.reply
+            if op == "unlink" and (
+                "error" not in reply or reply.get("errno") == "ENOENT"
             ):
                 self.scratch.discard(str(request["path"]))
             return served
