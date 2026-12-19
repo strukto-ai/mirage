@@ -52,7 +52,7 @@ from mirage.runtime.wasm.fs import (
     install_wasi_fs,
     unpack_iovs,
 )
-from mirage.utils.stat_view import mtime_ns
+from mirage.utils.stat_view import ident, mtime_ns
 from mirage.vfs.ram import RAMVFS
 
 # End-to-end host-function behavior (path_open buffering, fd table,
@@ -423,6 +423,49 @@ def test_wasi_open_wires_retained_read_checks(
         assert wasi.fd_close(None, fd) == 0
     finally:
         wasi.close_all()
+        reset_caller(token)
+        loop.run_until_complete(ws.close())
+        loop.close()
+
+
+def test_a_stat_names_the_device_of_a_mount_added_mid_run(monkeypatch):
+    path = "/data/sub/f"
+    ws = Workspace({"/data/": RAMVFS()}, mode=MountMode.WRITE)
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(ws.vfs.mkdir("/data/sub"))
+    loop.run_until_complete(ws.vfs.write(path, b"x"))
+    token = set_current_session(ws.create_session("reader"))
+    prefixes = ["/data/"]
+    files = RuntimeFiles(
+        ws.vfs.dispatch,
+        loop,
+        PrefixResolver(lambda: prefixes),
+        files=ws.vfs,
+    )
+    wasi = WasiFs(
+        WasiFiles(files=files),
+        io.BytesIO().read,
+        output=_dropped,
+        errors=_dropped,
+    )
+    memory = {}
+    monkeypatch.setattr(wasi, "_path_arg", lambda *args: path)
+    monkeypatch.setattr(
+        wasi, "_store", lambda caller, at, data: memory.__setitem__(at, data)
+    )
+
+    def device() -> int:
+        assert (
+            wasi.path_filestat_get(None, 3, LOOKUP_SYMLINK_FOLLOW, 0, 0, 0)
+            == 0
+        )
+        return struct.unpack_from("<Q", memory[0])[0]
+
+    try:
+        assert device() == ident("/data/")
+        prefixes.insert(0, "/data/sub/")
+        assert device() == ident("/data/sub/")
+    finally:
         reset_caller(token)
         loop.run_until_complete(ws.close())
         loop.close()

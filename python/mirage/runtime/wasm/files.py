@@ -66,10 +66,14 @@ class WasiFiles:
         if self._files is not None:
             await self._files.abort()
 
-    def prefixes(self) -> list[str]:
-        """The workspace's mount prefixes, longest first, `/` included;
-        none with no workspace attached."""
-        return [] if self._files is None else self._files.prefixes()
+    def mount_of(self, path: str) -> str | None:
+        """The mount serving `path` now, `/` included; None with no
+        workspace attached.
+
+        Args:
+            path (str): guest-absolute virtual path.
+        """
+        return None if self._files is None else self._files.mount_of(path)
 
     def _prefixes(self) -> list[str]:
         """Non-root prefixes own their complete subtree; a root mount takes

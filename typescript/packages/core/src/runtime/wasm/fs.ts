@@ -18,7 +18,7 @@ import { FileTable } from '../handles/file_table.ts'
 import type { OpenMode } from '../handles/mode.ts'
 import { type PosixStat, posixStat } from '../stat.ts'
 import type { VFSStat } from '../types.ts'
-import { ownerPrefix, posixNormpath } from '../../utils/path.ts'
+import { posixNormpath } from '../../utils/path.ts'
 import { CHAR_MODE } from '../../utils/stat_view.ts'
 import {
   FDFLAG_APPEND,
@@ -80,8 +80,8 @@ export interface GuestFile {
 
 /** The run's `WasiFiles`, as the host answers it. */
 export interface GuestFiles {
-  /** The workspace's mount prefixes, longest first, `/` included. */
-  prefixes(): string[]
+  /** The mount serving `path` now, `/` included; null with no workspace attached. */
+  mountOf(path: string): string | null
   stat(path: string): VFSStat
   lstat(path: string): VFSStat
   statOrNull(path: string, nofollow?: boolean): VFSStat | null
@@ -211,9 +211,6 @@ export class WasiFs {
   private readonly fds = new FileTable<FdEntry>(4)
   private asking = new Uint8Array()
   private answers = new Uint8Array()
-  // The run's mount prefixes, read at the first stat, which name a file's
-  // device.
-  private mounts: readonly string[] | null = null
 
   constructor(
     private readonly fs: GuestFiles,
@@ -689,8 +686,8 @@ export class WasiFs {
    * @param path - the path that names the inode when the row names none.
    */
   private posix(row: VFSStat, path: string): PosixStat {
-    this.mounts ??= this.fs.prefixes()
-    return posixStat(row, path, ownerPrefix(this.mounts, row.name ?? path) ?? '/')
+    const named = row.name ?? path
+    return posixStat(row, path, this.fs.mountOf(named) ?? '/')
   }
 
   fd_filestat_get(fd: number, buf: number): number {

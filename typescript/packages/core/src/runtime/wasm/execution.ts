@@ -300,8 +300,8 @@ export class GuestHost {
     const files = this.files
     const path = args[0] as string
     switch (method) {
-      case 'prefixes':
-        return files.prefixes()
+      case 'mountOf':
+        return files.mountOf(path)
       case 'stat':
         return crossing(await files.stat(path))
       case 'lstat':

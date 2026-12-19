@@ -17,7 +17,7 @@ import { enoent } from '../../errors/fs.ts'
 import { wasiErrno } from '../../errors/wasi.ts'
 import type { OpenMode } from '../handles/mode.ts'
 import type { VFSStat } from '../types.ts'
-import { DIR_MODE, FILE_MODE } from '../../utils/stat_view.ts'
+import { DIR_MODE, FILE_MODE, ident } from '../../utils/stat_view.ts'
 import { FST_ATIM, FST_ATIM_NOW, FST_MTIM, FT_DIR, FT_REG, HOST_FD } from './constants.ts'
 import { EBADF, EIO, ENOENT, ENOTDIR, EPIPE, ESPIPE, OK } from './errors.ts'
 import { GuestExit, type GuestFile, type GuestFiles, WasiFs, wasiImports } from './fs.ts'
@@ -40,7 +40,7 @@ function view(overrides: Partial<GuestFiles> = {}): GuestFiles & { calls: unknow
   }
   return {
     calls,
-    prefixes: () => ['/'],
+    mountOf: () => '/',
     stat: row,
     lstat: row,
     statOrNull: (path) => rows[path] ?? null,
@@ -230,6 +230,18 @@ describe('wasiImports', () => {
       },
     })
     expect(stat(guest(failing), 'd')).toBe(EIO)
+  })
+
+  it('names the device of a mount added mid-run', () => {
+    let mounts = ['/']
+    const wasi = guest(view({ mountOf: (path) => mounts.find((p) => path.startsWith(p)) ?? null }))
+    const device = (): bigint => {
+      expect(stat(wasi, 'd/f.txt')).toBe(OK)
+      return new DataView(wasi.memory.buffer).getBigUint64(OUT, true)
+    }
+    expect(device()).toBe(BigInt(ident('/')))
+    mounts = ['/d/', '/']
+    expect(device()).toBe(BigInt(ident('/d/')))
   })
 
   it('lets proc_exit end the guest', () => {

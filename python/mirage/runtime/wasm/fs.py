@@ -74,7 +74,6 @@ from mirage.runtime.wasm.stat import (
 from mirage.shell.constants import INTERRUPTED_STATUS
 from mirage.utils.clock import system_now
 from mirage.utils.dates import timestamp_iso
-from mirage.utils.path import owner_prefix
 from mirage.utils.stat_view import CHAR_MODE
 
 logger = logging.getLogger(__name__)
@@ -308,9 +307,6 @@ class WasiFs:
     ) -> None:
         self._cancelled = cancelled or threading.Event()
         self._fs = fs
-        # The run's mount prefixes, read at the first stat, which name a
-        # file's device.
-        self._mounts: list[str] | None = None
         self._output = output
         self._errors = errors
         self._ask = ask
@@ -822,10 +818,8 @@ class WasiFs:
             path (str): the path that names the inode when the row names
                 none.
         """
-        if self._mounts is None:
-            self._mounts = self._fs.prefixes()
         named = row.name or path
-        return posix_stat(row, path, owner_prefix(self._mounts, named) or "/")
+        return posix_stat(row, path, self._fs.mount_of(named) or "/")
 
     def fd_filestat_get(
         self, caller: "wasmtime.Caller", fd: int, buf: int

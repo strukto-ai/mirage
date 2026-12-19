@@ -50,9 +50,9 @@ export class WasiFiles {
     return files
   }
 
-  /** The workspace's mount prefixes, longest first, `/` included; none with no workspace attached. */
-  prefixes(): string[] {
-    return this.files === null ? [] : this.files.prefixes()
+  /** The mount serving `path` now, `/` included; null with no workspace attached. */
+  mountOf(path: string): string | null {
+    return this.files === null ? null : this.files.mountOf(path)
   }
 
   /** Stat a guest path. */

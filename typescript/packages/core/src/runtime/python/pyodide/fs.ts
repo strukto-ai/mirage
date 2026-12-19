@@ -199,8 +199,11 @@ export class PyodideFs {
   private attrOf(node: FSNode, path: string, fh?: number): FSAttr {
     // The core's row, so one path reports one inode whoever asks, what an
     // open handle wrote and has not landed counted and the policies
-    // judging it as a stat of its path. A device is the tree's own.
-    if (isCharDevice(node.mode)) return fsAttr(deviceRow(node), node, path, '/')
+    // judging it as a stat of its path. A device's row is the tree's own,
+    // its device number the mount it sits in, as for any file.
+    if (isCharDevice(node.mode)) {
+      return fsAttr(deviceRow(node), node, path, this.mountOf(path) ?? '/')
+    }
     const sync = this.sync
     const row = this.readThrough([], () =>
       fh === undefined ? sync.stat(this.nodes.pathOf(node)) : sync.fstat(fh),

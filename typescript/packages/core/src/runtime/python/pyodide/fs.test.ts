@@ -827,6 +827,24 @@ _isreg = stat.S_ISREG(_st.st_mode)
     expect(py.globals.get('_isreg')).toBe(true)
   })
 
+  it('names a device made inside a mount by that mount', async () => {
+    const p = prefix()
+    store.set(`${p}f.txt`, enc.encode('x'))
+    await mountPrefix(p)
+    const emscripten = py.FS as typeof py.FS & {
+      mknod: (path: string, mode: number, dev: number) => void
+    }
+    emscripten.mknod(`${p}tty`, 0o020666, 0)
+    await py.runPythonAsync(`
+import os, stat
+_st = os.stat('${p}tty')
+_ischr = stat.S_ISCHR(_st.st_mode)
+_same = _st.st_dev == os.stat('${p}f.txt').st_dev
+`)
+    expect(py.globals.get('_ischr')).toBe(true)
+    expect(py.globals.get('_same')).toBe(true)
+  })
+
   // lstat sizes a link at its target string, which is what every POSIX
   // system reports and what the mount's own row says.
   it('lstats a created link as a link', async () => {
