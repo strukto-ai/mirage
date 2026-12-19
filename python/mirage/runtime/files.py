@@ -692,12 +692,16 @@ class RuntimeFiles:
         await self._on_core(lambda core: core.write(path, data, offset, fh))
 
     async def fstat(self, fh: int) -> VFSStat:
-        """The row an open handle stats by, the size it holds counted.
+        """The row an open handle stats by, the size it holds counted,
+        its device the mount its path is on, as the core judges it a
+        stat of its path.
 
         Args:
             fh (int): the core's handle.
         """
-        return stat_row(await self._on_core(lambda core: core.fstat(fh)))
+        path = self.path_of(fh)
+        row = stat_row(await self._on_core(lambda core: core.fstat(fh)))
+        return dataclasses.replace(row, mount=self.mount_of(self.walked(path)))
 
     def unlinked(self, fh: int) -> bool:
         """Whether the name an open handle's file had went, so the file
@@ -864,9 +868,10 @@ class RuntimeFiles:
             )
         # One file is one inode whichever spelling reached it, so a copy
         # through a link onto the file itself is told apart (samefile).
-        return dataclasses.replace(
-            row, name=self.walked(path, follow=not nofollow)
-        )
+        # The mount serving it now names its device, so a guest asks
+        # the mount table nothing of its own.
+        name = self.walked(path, follow=not nofollow)
+        return dataclasses.replace(row, name=name, mount=self.mount_of(name))
 
     async def stat_or_none(
         self, path: str, *, nofollow: bool = False
@@ -908,7 +913,12 @@ class RuntimeFiles:
             return None
         if await self.listing_or_none(path) is None:
             return None
-        return VFSStat(size=DIR_SIZE, is_dir=True, mode=DIR_MODE)
+        return VFSStat(
+            size=DIR_SIZE,
+            is_dir=True,
+            mode=DIR_MODE,
+            mount=self.mount_of(path),
+        )
 
     async def listing_or_none(self, path: str) -> list[VFSEntry] | None:
         """The directory's unclassified rows, or None when it is not one.

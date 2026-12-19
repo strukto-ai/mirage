@@ -436,9 +436,14 @@ export class RuntimeFiles {
     await this.onCore((core) => core.write(path, fd, data, offset))
   }
 
-  /** The row an open handle stats by, the size it holds counted. */
+  /** The row an open handle stats by, the size it holds counted, its
+   * device the mount its path is on, as the core judges it a stat of its
+   * path. */
   async fstat(fd: number): Promise<VFSStat> {
-    return statRow(await this.onCore((core) => core.fstat(fd)))
+    const path = this.pathOf(fd)
+    const row = statRow(await this.onCore((core) => core.fstat(fd)))
+    const mount = this.mountOf(this.walked(path))
+    return mount === null ? row : { ...row, mount }
   }
 
   /** Whether the name an open handle's file had went, so the file has no link left. */
@@ -575,7 +580,12 @@ export class RuntimeFiles {
   async stat(path: string, nofollow = false): Promise<VFSStat> {
     // One file is one inode whichever spelling reached it, so a copy
     // through a link onto the file itself is told apart (samefile).
-    return { ...(await this.mountRow(path, nofollow)), name: this.walked(path, !nofollow) }
+    // The mount serving it now names its device, so a guest asks the
+    // mount table nothing of its own.
+    const row = await this.mountRow(path, nofollow)
+    const name = this.walked(path, !nofollow)
+    const mount = this.mountOf(name)
+    return mount === null ? { ...row, name } : { ...row, name, mount }
   }
 
   private async mountRow(path: string, nofollow: boolean): Promise<VFSStat> {
@@ -629,7 +639,9 @@ export class RuntimeFiles {
       return null
     }
     if ((await this.listingOrNull(path)) === null) return null
-    return { size: DIR_SIZE, isDir: true, mode: DIR_MODE }
+    const mount = this.mountOf(path)
+    const dir = { size: DIR_SIZE, isDir: true, mode: DIR_MODE }
+    return mount === null ? dir : { ...dir, mount }
   }
 
   /**

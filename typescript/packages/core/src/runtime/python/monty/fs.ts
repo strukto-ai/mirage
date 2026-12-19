@@ -377,8 +377,7 @@ export class MontyFs {
       case 'Path.stat':
         return files.viewStat(path).then((st) => {
           if (st === null) throw guestError('ENOENT', path)
-          const named = st.name ?? path
-          return statResult(this.bits, st, named, files.mountOf(named) ?? '/')
+          return statResult(this.bits, st, path, st.mount ?? '/')
         })
       default:
         return this.notHandled

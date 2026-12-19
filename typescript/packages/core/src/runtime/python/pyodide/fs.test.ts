@@ -165,7 +165,13 @@ describe('PyodideFs', () => {
   }
 
   function storeSync(): SyncVFS {
+    // The host's row names the mount serving it, as RuntimeFiles' does.
     const stat = (path: string): VFSStat => {
+      const row = storeRow(path)
+      const mount = files.mountOf(path)
+      return mount === null ? row : { ...row, mount }
+    }
+    const storeRow = (path: string): VFSStat => {
       const found = store.get(path)
       if (found !== undefined) {
         return {

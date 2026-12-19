@@ -769,6 +769,33 @@ async def test_an_fstat_sees_a_change_by_path_at_once():
             await asyncio.to_thread(files.wait, files.close(fh))
 
 
+@pytest.mark.asyncio
+async def test_every_row_names_the_mount_serving_its_file_now():
+    # A guest numbers a file's device off the row alone, so each answer
+    # carries the mount serving the file when it was asked, one added
+    # mid-run included.
+    with Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        await ws.vfs.mkdir("/data/sub")
+        await ws.vfs.write("/data/sub/f", b"x")
+        prefixes = ["/data/"]
+        files = RuntimeFiles(
+            ws.vfs.dispatch,
+            asyncio.get_running_loop(),
+            PrefixResolver(lambda: prefixes),
+            files=ws.vfs,
+        )
+        assert (await files.stat("/data/sub/f")).mount == "/data"
+        fh = await files.open("/data/sub/f", parse_mode("r"))
+        try:
+            assert (await files.fstat(fh)).mount == "/data"
+        finally:
+            await files.close(fh)
+        prefixes.insert(0, "/data/sub/")
+        assert (await files.stat("/data/sub/f")).mount == "/data/sub"
+        root = await files.view_stat("/")
+        assert root is not None and root.mount is None
+
+
 class _HeldStatRAM(RAMVFS):
     """A RAM mount whose next stat, once armed, answers only when the
     gate opens."""

@@ -50,11 +50,6 @@ export class WasiFiles {
     return files
   }
 
-  /** The mount serving `path` now, `/` included; null with no workspace attached. */
-  mountOf(path: string): string | null {
-    return this.files === null ? null : this.files.mountOf(path)
-  }
-
   /** Stat a guest path. */
   stat(path: string): Promise<VFSStat> {
     return this.coreStat(path)

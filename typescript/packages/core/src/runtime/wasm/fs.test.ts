@@ -40,7 +40,6 @@ function view(overrides: Partial<GuestFiles> = {}): GuestFiles & { calls: unknow
   }
   return {
     calls,
-    mountOf: () => '/',
     stat: row,
     lstat: row,
     statOrNull: (path) => rows[path] ?? null,
@@ -232,16 +231,25 @@ describe('wasiImports', () => {
     expect(stat(guest(failing), 'd')).toBe(EIO)
   })
 
-  it('names the device of a mount added mid-run', () => {
-    let mounts = ['/']
-    const wasi = guest(view({ mountOf: (path) => mounts.find((p) => path.startsWith(p)) ?? null }))
+  it('names the device by the mount the row names, with no call of its own', () => {
+    let row: VFSStat = FILE
+    const asked: string[] = []
+    const wasi = guest(
+      view({
+        stat: (path) => {
+          asked.push(path)
+          return row
+        },
+      }),
+    )
     const device = (): bigint => {
       expect(stat(wasi, 'd/f.txt')).toBe(OK)
       return new DataView(wasi.memory.buffer).getBigUint64(OUT, true)
     }
     expect(device()).toBe(BigInt(ident('/')))
-    mounts = ['/d/', '/']
+    row = { ...FILE, mount: '/d' }
     expect(device()).toBe(BigInt(ident('/d/')))
+    expect(asked).toEqual(['/d/f.txt', '/d/f.txt'])
   })
 
   it('lets proc_exit end the guest', () => {
