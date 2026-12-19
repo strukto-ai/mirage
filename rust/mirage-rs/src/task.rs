@@ -5,11 +5,13 @@
 //! code. Nothing runs between polls; the host's yield between `drain`s is
 //! the only scheduling there is.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
+
+use serde::de::DeserializeOwned;
 
 use crate::request::{Opening, Reply, Request, WriteMode, failed, failure_text, take_payload};
 use crate::{Stream, StreamError};
@@ -33,6 +35,49 @@ pub(crate) struct Host(Arc<Mutex<Slot>>);
 pub(crate) struct Stamp {
     pub(crate) utc: Option<i64>,
     pub(crate) wall: Option<i64>,
+}
+
+/// What the host planned for a run, handed over a batch at a time and in
+/// order (`Request::Members`): the next batch is asked for once the last is
+/// used up, so a run over a large tree holds one batch of its plan, not all
+/// of it.
+pub(crate) struct Members<T> {
+    batch: VecDeque<T>,
+    ended: bool,
+}
+
+impl<T: DeserializeOwned> Members<T> {
+    pub(crate) fn new() -> Self {
+        Members {
+            batch: VecDeque::new(),
+            ended: false,
+        }
+    }
+
+    /// The next planned member, None once the plan is used up.
+    pub(crate) async fn next(&mut self, host: &Host) -> Option<T> {
+        while self.batch.is_empty() && !self.ended {
+            let (reply, data) = host.ask(Request::Members).await;
+            let batch: Vec<T> = if data.is_empty() {
+                Vec::new()
+            } else {
+                serde_json::from_slice(&data).expect("the host plans members as a JSON list")
+            };
+            self.ended = reply.end || batch.is_empty();
+            self.batch.extend(batch);
+        }
+        self.batch.pop_front()
+    }
+
+    /// Every planned member not yet taken, for a run that needs them all
+    /// before it writes any.
+    pub(crate) async fn rest(&mut self, host: &Host) -> Vec<T> {
+        let mut rest = Vec::new();
+        while let Some(member) = self.next(host).await {
+            rest.push(member);
+        }
+        rest
+    }
 }
 
 impl Host {

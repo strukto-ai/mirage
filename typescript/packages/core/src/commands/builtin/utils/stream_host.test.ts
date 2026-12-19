@@ -64,6 +64,34 @@ describe('StreamHost', () => {
     await expect(runWithMemory(budget, ask(7))).rejects.toBeInstanceOf(MemoryExhausted)
   })
 
+  it('hands the plan over a batch at a time, making each member as it goes', async () => {
+    const h = host({})
+    let made = 0
+    h.plan(
+      (function* () {
+        for (let i = 0; i < 1500; i++) {
+          made += 1
+          yield i
+        }
+      })(),
+    )
+    expect(made).toBe(0)
+    const ask = async (): Promise<[unknown, number[]]> => {
+      const served = await h.serve({ op: 'members' }, new Uint8Array())
+      return [
+        served.reply,
+        JSON.parse(new TextDecoder().decode(served.data as Uint8Array)) as number[],
+      ]
+    }
+    const [first, batch] = await ask()
+    expect(first).toEqual({ end: false })
+    expect([batch.length, made]).toEqual([1024, 1024])
+    const [last, rest] = await ask()
+    expect(last).toEqual({ end: true })
+    expect([rest[0], rest.length]).toEqual([1024, 476])
+    expect(await ask()).toEqual([{ end: true }, []])
+  })
+
   it('reads an operand as typed through the mount', async () => {
     const h = host({ '/a.txt': 'one\n' })
     const first = await h.serve({ op: 'read', fd: 1, path: '/a.txt', operand: 1 }, new Uint8Array())

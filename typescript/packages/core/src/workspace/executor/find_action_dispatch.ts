@@ -38,12 +38,13 @@ import { ebusy, enoent, enotempty, isEbadf, isFsError, strerrorOf } from '../../
 import { posixPhrase } from '../../errors/posix.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
 import { CHUNK_SIZE } from '../../io/cooperative.ts'
-import { closeQuietly, ensureStream, OutputStream, SharedStdin } from '../../io/stream.ts'
+import { closeQuietly, drain, ensureStream, OutputStream, SharedStdin } from '../../io/stream.ts'
 import {
   type ByteSource,
   IOResult,
   materialize,
   OutputState,
+  type PathRecord,
   UnreadableInput,
 } from '../../io/types.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
@@ -857,7 +858,8 @@ export async function applyFindActions(
     if (warned.byteLength > 0) io.stderr = concat([warned, await materialize(io.stderr)])
     return stdout
   }
-  await materialize(stdout)
+  // Only the rows act; the lines the selection rendered are not kept.
+  await drain(stdout)
   const said = concat([warned, await materialize(io.stderr)])
   io.stderr = said.byteLength > 0 ? said : null
   const executeFn = options.executeFn
@@ -877,6 +879,8 @@ export async function applyFindActions(
     refuse(io, encodeText('find: actions require structured matches\n'))
     return null
   }
+  // The rows are the actions' alone from here, each let go once it acted.
+  io.records = null
   const session = options.session ?? getCurrentSession()
   const zone = zoneFromEnv(session !== null ? envSnapshot(session) : undefined)
   const vfs = options.vfs ?? null
@@ -891,20 +895,13 @@ export async function applyFindActions(
   const kept: Uint8Array[] = []
   // The rows arrive in operand order, each naming the start point it was
   // found under, whose spelling it carries.
-  const matches = (
-    reorders
-      ? [...records].sort(
-          (a, b) =>
-            a.run - b.run ||
-            depthFirstOrder(a.path.rawPath || a.path.virtual, b.path.rawPath || b.path.virtual),
-        )
-      : records
-  ).map((record): [PathSpec, string, readonly number[] | undefined] => {
-    // %P and %d measure from the start point's spelling; with no operand,
-    // the working directory find walked, which prints as `.`.
-    const start = starts[record.run]
-    return [record.path, start === undefined ? '.' : start.rawPath || start.virtual, record.actions]
-  })
+  const matches: (PathRecord | undefined)[] = reorders
+    ? records.sort(
+        (a, b) =>
+          a.run - b.run ||
+          depthFirstOrder(a.path.rawPath || a.path.virtual, b.path.rawPath || b.path.virtual),
+      )
+    : records
   // An expression with no action of its own prints, which is the one
   // implicit action -depth reorders.
   const actions: FindAction[] =
@@ -1029,7 +1026,15 @@ export async function applyFindActions(
   async function* walk(): AsyncGenerator<Uint8Array> {
     walked = true
     let stopped = false
-    for (const [match, base, places] of matches) {
+    for (let row = 0; row < matches.length; row++) {
+      const record = matches[row]
+      if (record === undefined) continue
+      matches[row] = undefined
+      const { path: match, actions: places } = record
+      // %P and %d measure from the start point's spelling; with no operand,
+      // the working directory find walked, which prints as `.`.
+      const start = starts[record.run]
+      const base = start === undefined ? '.' : start.rawPath || start.virtual
       signal?.throwIfAborted()
       const path = match.rawPath || match.virtual
       if (inDirs.size > 0 && batches.size > 0) {

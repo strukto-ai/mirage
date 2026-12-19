@@ -12,11 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
 import logging
 from collections.abc import (
+    AsyncIterable,
     AsyncIterator,
     Awaitable,
     Callable,
+    Iterable,
+    Iterator,
     Mapping,
     Sequence,
 )
@@ -86,6 +90,8 @@ logger = logging.getLogger(__name__)
 # The operands a program reads its standard input by: `-`, and the paths
 # that name descriptor 0.
 STDIN_NAMES = frozenset({"-", *STDIN_PATHS})
+# How many planned members one ``members`` reply hands over.
+MEMBER_BATCH = 1024
 
 # Combine a batch only when all its fragments fit in one ordinary chunk.
 READ_BATCH = 256
@@ -202,6 +208,24 @@ class StreamHost:
         # removed at close when it ends first.
         self.scratch: set[str] = set()
         self.errors = ByteSpool()
+        self.planned: Iterator[JsonValue] | AsyncIterator[JsonValue] | None = (
+            None
+        )
+
+    def plan(
+        self, members: Iterable[JsonValue] | AsyncIterable[JsonValue]
+    ) -> None:
+        """Hand ``members`` to the stream a batch at a time as it asks, so
+        neither its config nor its memory holds the whole plan, and a
+        member is made only when its batch is asked for.
+
+        Args:
+            members (Iterable[JsonValue] | AsyncIterable[JsonValue]): what
+                the command planned, in order.
+        """
+        self.planned = (
+            iter(members) if isinstance(members, Iterable) else aiter(members)
+        )
 
     async def stdin_view(
         self, name: PathSpec | None = None
@@ -403,6 +427,23 @@ class StreamHost:
         if op == "memory":
             check_memory(int(str(request["size"])))
             return Served({})
+        if op == "members":
+            planned = self.planned
+            batch: list[JsonValue] = []
+            ended = planned is None
+            while planned is not None and len(batch) < MEMBER_BATCH:
+                try:
+                    batch.append(
+                        next(planned)
+                        if isinstance(planned, Iterator)
+                        else await anext(planned)
+                    )
+                except (StopIteration, StopAsyncIteration):
+                    ended = True
+                    break
+            if ended:
+                self.planned = None
+            return Served({"end": ended}, json.dumps(batch).encode())
         if op == "walls":
             times = request.get("times")
             return Served(

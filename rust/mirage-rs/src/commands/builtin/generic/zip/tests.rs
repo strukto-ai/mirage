@@ -3,7 +3,10 @@ use serde_json::{Value as Json, json};
 use super::format::wildcard;
 use crate::host::Host;
 
-fn run(host: &mut Host, kind: &str, config: Json) -> (i32, String, String) {
+fn run(host: &mut Host, kind: &str, mut config: Json) -> (i32, String, String) {
+    if kind == "zip" {
+        host.plan(&mut config, "found");
+    }
     let mut stream = crate::open(kind, config.to_string().as_bytes()).expect("opens");
     let status = host.drive(stream.as_mut());
     let out = String::from_utf8_lossy(&std::mem::take(&mut host.out)).into_owned();

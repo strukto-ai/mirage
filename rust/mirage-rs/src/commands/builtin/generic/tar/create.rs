@@ -13,7 +13,7 @@ use super::{
 };
 use crate::Stream;
 use crate::request::{Opening, Reply, Request, WriteMode, failed, failure_text};
-use crate::task::Host;
+use crate::task::{Host, Members};
 
 /// The spool a member of unknown size is read into first.
 const SPOOL: u32 = 2;
@@ -237,8 +237,8 @@ fn stamp(config: &Config, entry: &Entry) -> Stamp {
 }
 
 /// One line a run says once its members are written: a member's name,
-/// which `-v` lists, or a notice, in the order the walk and the writing
-/// met them.
+/// kept only when `-v` lists it, or a notice, in the order the walk and the
+/// writing met them.
 pub(super) enum Said {
     Name(Vec<u8>),
     Notice(Vec<u8>),
@@ -290,7 +290,10 @@ pub(super) async fn members(
         numeric: config.numeric,
         ..Rows::default()
     };
-    for (index, entry) in config.members.iter().enumerate() {
+    let (mut planned, mut count) = (Members::<Entry>::new(), 0);
+    while let Some(entry) = planned.next(out.host).await {
+        let (entry, index) = (&entry, count);
+        count += 1;
         hear(config, &mut heard, index, &mut said);
         let stored = config.transformed(&entry.name, Scope::Regular);
         let current = latest.and_then(|latest| latest.get(trimmed(&stored)));
@@ -327,7 +330,9 @@ pub(super) async fn members(
         if out.failure.is_some() {
             break;
         }
-        said.push(Said::Name(listed(config, &mut rows, entry, &head)));
+        if config.verbose {
+            said.push(Said::Name(listed(config, &mut rows, entry, &head)));
+        }
         if let Some(Trouble::Said(line, code)) = trouble {
             said.push(Said::Notice(line));
             status = status.max(code);
@@ -358,9 +363,8 @@ pub(super) async fn report(
     }
     for line in said {
         match line {
-            Said::Name(name) if config.verbose && stdout => host.warn(&lines(&[name])),
-            Said::Name(name) if config.verbose => host.print(&lines(&[name])),
-            Said::Name(_) => {}
+            Said::Name(name) if stdout => host.warn(&lines(&[name])),
+            Said::Name(name) => host.print(&lines(&[name])),
             Said::Notice(text) => {
                 host.warn(&lines(&[text]));
                 host.pause().await;

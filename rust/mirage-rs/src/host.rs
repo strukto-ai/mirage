@@ -64,6 +64,9 @@ pub(crate) struct Host {
     pub(crate) merged: Vec<u8>,
     /// How many `drain` calls the stream took.
     pub(crate) drains: usize,
+    /// What the host planned for the run, handed over two at a time so a
+    /// run asks more than once.
+    pub(crate) members: Vec<Json>,
 }
 
 fn text(value: &Json) -> String {
@@ -95,6 +98,14 @@ fn normal(path: &str) -> String {
 }
 
 impl Host {
+    /// The list a test config holds under `key`, taken out of it to be
+    /// handed over as the run's planned members.
+    pub(crate) fn plan(&mut self, config: &mut Json, key: &str) {
+        if let Some(Json::Array(members)) = config.as_object_mut().and_then(|c| c.remove(key)) {
+            self.members = members;
+        }
+    }
+
     pub(crate) fn with(files: &[(&str, &str)], stdin: &str) -> Host {
         Host {
             stdin: stdin.as_bytes().to_vec(),
@@ -534,6 +545,14 @@ impl Host {
             }
             "clock" => (json!({}), b"[1795147261,0]".to_vec()),
             "memory" => (json!({}), Vec::new()),
+            "members" => {
+                let batch: Vec<Json> = self.members.drain(..self.members.len().min(2)).collect();
+                let end = self.members.is_empty();
+                (
+                    json!({"end": end}),
+                    serde_json::to_vec(&batch).expect("JSON"),
+                )
+            }
             "walls" => {
                 let times = request["times"].as_array().cloned().unwrap_or_default();
                 let walls: Vec<i64> = times

@@ -1,10 +1,11 @@
 # Refusal wording from Info-ZIP Zip 3.0 (Info-ZIP license; see
 # licenses/third_party/info-zip.txt).
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import timezone, tzinfo
 
+from mirage.commands.builtin.generic.archive.types import Scan
 from mirage.commands.builtin.generic.archive.walk import (
     OTHER_FILESYSTEM,
     WalkFn,
@@ -155,7 +156,9 @@ async def zip_generic(
         raise ValueError("zip: usage: zip archive.zip file1 [file2 ...]")
     archive = paths[0]
     reads = [archive]
-    found: list[JsonValue] = []
+    # Each operand's walk, with the base and spelling its members are
+    # named by.
+    scans: list[tuple[Scan, str, str]] = []
     warnings: list[JsonValue] = []
     operands = list(paths[1:])
     stdin_lines: list[str] = []
@@ -215,39 +218,47 @@ async def zip_generic(
             warnings.append(byte_view(f"{shown}: {OTHER_FILESYSTEM}"))
         # Info-ZIP walks a bare `.` with an empty prefix, so what it finds
         # there is named bare.
-        spelling = "" if raw == "." else raw
-        for entry in scan.entries:
-            read = entry.read
-            # Info-ZIP never stores the archive it is writing.
-            if read is not None and read.virtual == archive.virtual:
-                continue
-            mtime, mode, size = (
-                (link_time(links, entry.name_path), None, None)
-                if entry.kind == "link"
-                else await recorded_stamp(stat, read or entry.stamped)
-            )
-            item: dict[str, JsonValue] = {
-                "spelled": byte_view(
-                    respell_one(entry.name_path, base, spelling)
-                ),
-                "kind": entry.kind,
-                "target": byte_view(entry.target),
-                "mtime": None if mtime is None else local_seconds(mtime, zone),
-                "utc": mtime,
-                "mode": mode,
-                "size": size,
-                "source": byte_view(entry.name_path),
-            }
-            if read is not None:
-                reads.append(read)
-                item["path"] = byte_view(read.raw_path)
-                item["operand"] = len(reads)
-            found.append(item)
+        scans.append((scan, base, "" if raw == "." else raw))
+
+    async def found() -> AsyncIterator[JsonValue]:
+        # A member is stamped and described as the stream asks for its
+        # batch, and the file it reads joins the host's operands then.
+        while scans:
+            scan, base, spelling = scans.pop(0)
+            for entry in scan.entries:
+                read = entry.read
+                # Info-ZIP never stores the archive it is writing.
+                if read is not None and read.virtual == archive.virtual:
+                    continue
+                mtime, mode, size = (
+                    (link_time(links, entry.name_path), None, None)
+                    if entry.kind == "link"
+                    else await recorded_stamp(stat, read or entry.stamped)
+                )
+                item: dict[str, JsonValue] = {
+                    "spelled": byte_view(
+                        respell_one(entry.name_path, base, spelling)
+                    ),
+                    "kind": entry.kind,
+                    "target": byte_view(entry.target),
+                    "mtime": (
+                        None if mtime is None else local_seconds(mtime, zone)
+                    ),
+                    "utc": mtime,
+                    "mode": mode,
+                    "size": size,
+                    "source": byte_view(entry.name_path),
+                }
+                if read is not None:
+                    reads.append(read)
+                    item["path"] = byte_view(read.raw_path)
+                    item["operand"] = len(reads)
+                yield item
+
     source = SystemIdSource() if ids is None else ids
     config: dict[str, JsonValue] = {
         "archive": byte_view(archive.raw_path),
         "output": byte_view(archive.virtual),
-        "found": found,
         "warnings": warnings,
         "exclude": [byte_view(pattern) for pattern in flags.exclude],
         "include": [byte_view(pattern) for pattern in flags.include],
@@ -277,6 +288,7 @@ async def zip_generic(
     host = StreamHost(
         reads, stream, None, dispatch, cwd, dash=False, links=links, zone=zone
     )
+    host.plan(found())
     io = IOResult()
     return hosted_stream("zip", config, host, io), io
 

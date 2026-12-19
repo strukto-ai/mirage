@@ -38,6 +38,7 @@ import {
   scanOperand,
   type WalkFn,
 } from './archive/walk.ts'
+import type { Scan } from './archive/types.ts'
 
 // What Info-ZIP calls a path it could not reach. It does not distinguish
 // absent from unreadable, and a dangling symlink under the default follow
@@ -145,7 +146,8 @@ export async function zipGeneric(
   const reads: PathSpec[] = [archive]
   // A member's DOS stamp records the session's local time.
   const zone = zoneFromEnv(ctx.env)
-  const found: util.JSONType[] = []
+  // Each operand's walk, with the base and spelling its members are named by.
+  const scans: [Scan, string, string][] = []
   const warnings: string[] = []
   const operands = paths.slice(1)
   let lines: string[] = []
@@ -206,38 +208,45 @@ export async function zipGeneric(
     }
     // Info-ZIP walks a bare `.` with an empty prefix, so what it finds there
     // is named bare.
-    const spelling = raw === '.' ? '' : raw
-    for (const entry of scan.entries) {
-      const read = entry.read ?? null
-      // Info-ZIP never stores the archive it is writing.
-      if (read !== null && read.virtual === archive.virtual) continue
-      const [mtime, mode, size] =
-        entry.kind === 'link'
-          ? [linkTime(links, entry.namePath), null, null]
-          : await recordedStamp(deps.stat, read ?? entry.stamped ?? null)
-      const item: Record<string, util.JSONType> = {
-        spelled: byteView(respellOne(entry.namePath, base, spelling)),
-        kind: entry.kind,
-        target: byteView(entry.target ?? ''),
-        mtime: mtime === null ? null : localSeconds(mtime, zone),
-        utc: mtime,
-        mode,
-        size,
-        source: byteView(entry.namePath),
+    scans.push([scan, base, raw === '.' ? '' : raw])
+  }
+  const written = archive.virtual
+  // A member is stamped and described as the stream asks for its batch, and
+  // the file it reads joins the host's operands then.
+  async function* found(): AsyncGenerator<util.JSONType> {
+    for (let next = scans.shift(); next !== undefined; next = scans.shift()) {
+      const [scan, base, spelling] = next
+      for (const entry of scan.entries) {
+        const read = entry.read ?? null
+        // Info-ZIP never stores the archive it is writing.
+        if (read !== null && read.virtual === written) continue
+        const [mtime, mode, size] =
+          entry.kind === 'link'
+            ? [linkTime(links, entry.namePath), null, null]
+            : await recordedStamp(deps.stat, read ?? entry.stamped ?? null)
+        const item: Record<string, util.JSONType> = {
+          spelled: byteView(respellOne(entry.namePath, base, spelling)),
+          kind: entry.kind,
+          target: byteView(entry.target ?? ''),
+          mtime: mtime === null ? null : localSeconds(mtime, zone),
+          utc: mtime,
+          mode,
+          size,
+          source: byteView(entry.namePath),
+        }
+        if (read !== null) {
+          reads.push(read)
+          item.path = byteView(read.rawPath)
+          item.operand = reads.length
+        }
+        yield item
       }
-      if (read !== null) {
-        reads.push(read)
-        item.path = byteView(read.rawPath)
-        item.operand = reads.length
-      }
-      found.push(item)
     }
   }
   const ids = ctx.ids ?? new SystemIdSource()
   const config: Record<string, util.JSONType> = {
     archive: byteView(archive.rawPath),
     output: byteView(archive.virtual),
-    found,
     warnings,
     exclude: flags.exclude.map((pattern) => byteView(pattern)),
     include: flags.include.map((pattern) => byteView(pattern)),
@@ -263,6 +272,7 @@ export async function zipGeneric(
     seed: [ids.randomU32(), ids.randomU32()],
   }
   const host = new StreamHost(reads, deps.stream, ctx, false)
+  host.plan(found())
   const io = new IOResult()
   return [hostedStream('zip', config, host, io, ctx.signal), io]
 }

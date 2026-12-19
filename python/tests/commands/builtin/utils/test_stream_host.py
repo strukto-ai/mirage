@@ -1,5 +1,6 @@
 import errno
-from collections.abc import AsyncIterator
+import json
+from collections.abc import AsyncIterator, Iterator
 from datetime import timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -137,6 +138,33 @@ async def test_stdin_readers_share_one_cursor() -> None:
         {"op": "read", "fd": 2, "path": "/dev/stdin"}, b""
     )
     assert (first.data, second.data) == (b"p\n", b"q\n")
+
+
+@pytest.mark.asyncio
+async def test_the_plan_goes_over_a_batch_at_a_time_made_as_it_goes() -> None:
+    host = _host({})
+    made = 0
+
+    def members() -> Iterator[JsonValue]:
+        nonlocal made
+        for i in range(1500):
+            made += 1
+            yield i
+
+    host.plan(members())
+    assert made == 0
+
+    async def ask() -> tuple[object, list[int]]:
+        served = await host.serve({"op": "members"}, b"")
+        return served.reply, json.loads(served.data)
+
+    first, batch = await ask()
+    assert first == {"end": False}
+    assert (len(batch), made) == (1024, 1024)
+    last, rest = await ask()
+    assert last == {"end": True}
+    assert (rest[0], len(rest)) == (1024, 476)
+    assert await ask() == ({"end": True}, [])
 
 
 @pytest.mark.asyncio

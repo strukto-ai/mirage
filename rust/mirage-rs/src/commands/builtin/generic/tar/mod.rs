@@ -224,7 +224,6 @@ struct Config {
     /// member is selected.
     #[serde(deserialize_with = "crate::latin1_list")]
     refusal: Vec<Vec<u8>>,
-    members: Vec<Entry>,
     /// `-A`'s operands as typed, each an archive whose blocks are added;
     /// the host reads the first as its operand 2.
     #[serde(deserialize_with = "crate::latin1_list")]

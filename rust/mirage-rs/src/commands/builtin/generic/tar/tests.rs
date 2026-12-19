@@ -8,7 +8,8 @@ use super::escaped;
 use super::header::{self, BLOCK, Kind, RECORD};
 use crate::host::{Fault, Host};
 
-fn run(host: &mut Host, config: Json) -> (i32, String, String) {
+fn run(host: &mut Host, mut config: Json) -> (i32, String, String) {
+    host.plan(&mut config, "members");
     let mut stream = crate::open("tar", config.to_string().as_bytes()).expect("opens");
     let status = host.drive(stream.as_mut());
     let out = String::from_utf8_lossy(&std::mem::take(&mut host.out)).into_owned();
@@ -73,7 +74,8 @@ fn an_archive_round_trips_through_the_host() {
     assert_eq!(host.links["/out/l"], "a.txt");
     assert_eq!(host.files["/out/d/b.txt"], body.as_bytes());
     assert_eq!(host.files["/out/a.txt"], b"hello\n");
-    let plain = json!({"archive": "-", "members": [file("a.txt", 2, None)]});
+    let mut plain = json!({"archive": "-", "members": [file("a.txt", 2, None)]});
+    host.plan(&mut plain, "members");
     let mut stream = crate::open("tar", plain.to_string().as_bytes()).expect("opens");
     assert_eq!(host.drive(stream.as_mut()), 0);
     assert_eq!(host.out.len(), RECORD);
