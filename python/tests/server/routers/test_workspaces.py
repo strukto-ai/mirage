@@ -2348,7 +2348,7 @@ async def test_a_posted_mcp_command_starts_once_its_machine_is_remembered(
         "loud": {
             "source": {"mcp": stdio_server(tmp_path)},
             "machine": "box",
-            "expose": {"cli": True},
+            "interfaces": {"cli": True},
         }
     }
     app = build_app(idle_grace_seconds=10.0, state_root=tmp_path / "state")
@@ -3264,7 +3264,7 @@ async def test_a_saved_mcp_command_runs_at_create_or_live(
                     }
                 },
                 "machine": "box",
-                "expose": {"cli": True},
+                "interfaces": {"cli": True},
             }
         }
         if not live:

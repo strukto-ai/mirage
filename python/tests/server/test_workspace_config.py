@@ -296,7 +296,7 @@ async def test_a_yaml_mcp_command_starts_once_its_machine_is_remembered(
                 "loud": {
                     "source": {"mcp": stdio_server(tmp_path)},
                     "machine": "box",
-                    "expose": {"cli": True},
+                    "interfaces": {"cli": True},
                 }
             },
         }

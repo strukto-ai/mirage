@@ -2340,7 +2340,7 @@ describe('an MCP server a machine runs in a create', () => {
               loud: {
                 source: { mcp: { command: process.execPath, args: [server] } },
                 machine: 'box',
-                expose: { cli: true },
+                interfaces: { cli: true },
               },
             },
           },
@@ -2500,7 +2500,7 @@ describe('an MCP server a machine runs in a create', () => {
         loud: {
           source: { mcp: { command: saved('command'), args: saved('args') } },
           machine: 'box',
-          expose: { cli: true },
+          interfaces: { cli: true },
         },
       }
       const made = await app.inject({
