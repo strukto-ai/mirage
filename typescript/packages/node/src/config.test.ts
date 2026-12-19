@@ -13,7 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { buildToolEntries } from '@struktoai/mirage-core/config'
 import { networkRule, runWithNetwork } from '@struktoai/mirage-core/io/network'
-import { registerCliSpec, unregisterCliSpec } from '@struktoai/mirage-core/commands/cli/specs'
+import {
+  cliSpecFor,
+  registerCliSpec,
+  unregisterCliSpec,
+} from '@struktoai/mirage-core/commands/cli/specs'
 import { CLI } from '@struktoai/mirage-core/commands/cli/types'
 import { CommandSpec } from '@struktoai/mirage-core/commands/spec/types'
 import { Runtime } from '@struktoai/mirage-core/runtime/base'
@@ -1184,9 +1188,53 @@ describe('tools section', () => {
     })
     const args = await configToWorkspaceArgs(cfg)
     expect(args.options.tools).toEqual({
-      sl: ['slack', { token: 'x' }],
-      bare: ['gws', {}],
+      sl: {
+        spec: cliSpecFor('slack'),
+        config: { token: 'x' },
+        interfaces: { alias: 'sl', shell: true, codeMode: true, mcp: false },
+      },
+      bare: {
+        spec: cliSpecFor('gws'),
+        config: {},
+        interfaces: { alias: 'bare', shell: true, codeMode: true, mcp: false },
+      },
     })
+  })
+
+  it('keeps the CLI checked during configuration if its name is registered again', async () => {
+    const spec = new CommandSpec({ name: 'reporter' })
+    const original = new CLI({ spec, script: new ScriptSource('print(1)') })
+    const program = new CLI({ spec, machine: 'box', program: '/opt/reporter' })
+    const tool = { source: { cli: 'reporter' } }
+    const cfg = loadWorkspaceConfig({
+      mounts: {},
+      tools: {
+        bare: tool,
+        shared: { ...tool, interfaces: { cli: 'reports', mcp: true } },
+      },
+    })
+    registerCliSpec(original)
+    const args = await configToWorkspaceArgs(cfg).finally(() => {
+      unregisterCliSpec('reporter')
+    })
+    registerCliSpec(program)
+    try {
+      await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/runs on 'box', not 'in_process'/)
+      const ws = new Workspace(args.mounts, args.options)
+      try {
+        const bare = ws.clis().get('bare')
+        expect(bare?.cli).toBe(original)
+        expect(bare?.codeMode).toBe(true)
+        const shared = ws.clis().get('reports')
+        expect(shared?.cli).toBe(original)
+        expect(shared?.mcp).toBe(true)
+        expect(shared?.codeMode).toBe(true)
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      unregisterCliSpec('reporter')
+    }
   })
 
   it('sets code mode and MCP independently per CLI install', async () => {
@@ -1194,10 +1242,10 @@ describe('tools section', () => {
     const cfg = loadWorkspaceConfig({
       mounts: { '/': { vfs: 'ram' } },
       tools: {
-        git: { ...git, expose: { code_mode: false, mcp: true } },
+        git: { ...git, interfaces: { code_mode: false, mcp: true } },
         other: git,
-        private: { ...git, expose: { cli: false, mcp: true } },
-        repository: { ...git, expose: { cli: 'repo', code_mode: false } },
+        private: { ...git, interfaces: { cli: false, mcp: true } },
+        repository: { ...git, interfaces: { cli: 'repo', code_mode: false } },
       },
     })
     const args = await configToWorkspaceArgs(cfg)
@@ -1224,7 +1272,7 @@ describe('tools section', () => {
       loadWorkspaceConfig({
         mounts: { '/': { vfs: 'ram' } },
         tools: {
-          git: { source: { cli: 'git' }, machine: 'in_process', expose: { [flag]: 'false' } },
+          git: { source: { cli: 'git' }, machine: 'in_process', interfaces: { [flag]: 'false' } },
         },
       }),
     ).toThrow(flag)
@@ -1235,14 +1283,14 @@ describe('tools section', () => {
     const cfg = loadWorkspaceConfig({
       mounts: {},
       machines: { box: { provider: 'docker', container: 'test' } },
-      tools: { reports: tool, enabled: { ...tool, expose: { code_mode: true } } },
+      tools: { reports: tool, enabled: { ...tool, interfaces: { code_mode: true } } },
     })
     const { options } = await configToWorkspaceArgs(cfg)
     for (const name of ['reports', 'enabled']) {
-      const [cli, settings, code] = options.tools?.[name] ?? []
-      expect(cli).toMatchObject({ program: '/opt/bin/reports', machine: 'box' })
-      expect(settings).toEqual({})
-      expect(code).toBe(name === 'enabled')
+      const entry = options.tools?.[name]
+      expect(entry?.spec).toMatchObject({ program: '/opt/bin/reports', machine: 'box' })
+      expect(entry?.config).toEqual({})
+      expect(entry?.interfaces?.codeMode).toBe(name === 'enabled')
     }
   })
 
@@ -1257,7 +1305,7 @@ describe('tools section', () => {
     { source: { mcp: 'http://example.test' }, config: { flags: true } },
     { source: { mcp: 'http://example.test' }, config: { headers: 'x' } },
     { source: { openapi: 'api.yaml' }, config: { spec: 'x' } },
-    { source: { cli: 'git' }, expose: { cli: 'bad name' } },
+    { source: { cli: 'git' }, interfaces: { cli: 'bad name' } },
     { source: { unknown: 'x' } },
     { source: { mcp: { command: 'server' } } },
     { source: { mcp: { command: 'server' } }, machine: 'missing' },
@@ -1296,7 +1344,11 @@ describe('tools section', () => {
       const script = join(dir, 'pager.py')
       writeFileSync(script, "print('page')")
       const tools = {
-        reports: { source: { program: '/opt/report' }, machine: 'box', expose: { cli: 'sales' } },
+        reports: {
+          source: { program: '/opt/report' },
+          machine: 'box',
+          interfaces: { cli: 'sales' },
+        },
         pager: { source: { script }, config: { title: '${HOST_SECRET}' } },
       }
       for (const raw of [{}, tools, { tool: { source: { cli: 'git' }, other: 1 } }]) {
@@ -1305,10 +1357,15 @@ describe('tools section', () => {
       const [handles] = splitMachines({ box: { provider: 'docker', container: 'box' } })
       const machines = new Map(Object.entries(handles))
       const entries = await buildToolEntries(tools, machines, {}, true, HOST)
-      expect(entries.reports?.[0]).toMatchObject({ program: '/opt/report' })
-      expect(entries.reports?.slice(2)).toEqual([false, false, true, 'sales'])
-      expect(entries.pager?.[0]).toMatchObject({ script: { source: "print('page')" } })
-      expect(entries.pager?.[1]).toEqual({ title: '${HOST_SECRET}' })
+      expect(entries.reports?.spec).toMatchObject({ program: '/opt/report' })
+      expect(entries.reports?.interfaces).toEqual({
+        alias: 'sales',
+        shell: true,
+        codeMode: false,
+        mcp: false,
+      })
+      expect(entries.pager?.spec).toMatchObject({ script: { source: "print('page')" } })
+      expect(entries.pager?.config).toEqual({ title: '${HOST_SECRET}' })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -1317,7 +1374,7 @@ describe('tools section', () => {
   it('live tools without a file host can use builtins and refuse file sources', async () => {
     const git = { source: { cli: 'git' } }
     const entries = await buildToolEntries({ git }, new Map(), {}, true)
-    expect(entries.git?.[0]).toBe('git')
+    expect(entries.git?.spec).toBe(cliSpecFor('git'))
     for (const source of [
       { script: 'script.py' },
       { functions: 'tool.py' },
@@ -1350,7 +1407,7 @@ describe('tools section', () => {
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
     const args = await configToWorkspaceArgs(cfg)
-    const [spec, config] = args.options.tools?.pager ?? []
+    const { spec, config } = args.options.tools?.pager ?? {}
     expect(spec).toBeInstanceOf(CLI)
     expect((spec as CLI).spec.name).toBe('pager')
     expect((spec as CLI).script).toEqual(new ScriptSource("print('page')"))
@@ -1369,7 +1426,7 @@ describe('tools section', () => {
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
     const args = await configToWorkspaceArgs(cfg)
-    const [spec] = args.options.tools?.pager ?? []
+    const { spec } = args.options.tools?.pager ?? {}
     // The module bit rides on the spec because the path is gone once
     // the source is embedded, and an ES module needs the engine's
     // module mode or `import` fails.
@@ -1386,7 +1443,7 @@ describe('tools section', () => {
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
     const args = await configToWorkspaceArgs(cfg)
-    const [spec] = args.options.tools?.pager ?? []
+    const { spec } = args.options.tools?.pager ?? {}
     expect((spec as CLI).script?.language).toBe('js')
     expect((spec as CLI).script?.module).toBe(false)
     rmSync(dir, { recursive: true, force: true })
@@ -1402,7 +1459,7 @@ describe('tools section', () => {
       tools: { orders: { source: { functions: join(dir, 'orders.py') }, machine: 'in_process' } },
     })
     const args = await configToWorkspaceArgs(cfg)
-    const [built, config] = args.options.tools?.orders ?? []
+    const { spec: built, config } = args.options.tools?.orders ?? {}
     expect((built as CLI).spec.subcommands.map((node) => node.name)).toEqual(['quote'])
     expect((built as CLI).functions?.source).toBe(source)
     expect(config ?? {}).toEqual({})
@@ -1422,7 +1479,7 @@ describe('tools section', () => {
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
     const args = await configToWorkspaceArgs(cfg)
-    const [built] = args.options.tools?.orders ?? []
+    const { spec: built } = args.options.tools?.orders ?? {}
     expect((built as CLI).spec.subcommands.map((node) => node.name)).toEqual(['quote'])
     rmSync(dir, { recursive: true, force: true })
   })
@@ -1467,7 +1524,7 @@ describe('tools section', () => {
   it('a cli entry installs a registered CLI from another core copy as it is', async () => {
     // Another copy of core builds a CLI this one's constructor would refuse
     // (its accessor is not this copy's noopAccessor), so the machine check
-    // reads the registered object and the name passes through untouched.
+    // reads the registered object and passes it through untouched.
     const local = new CLI({
       spec: new CommandSpec({ name: 'foreignpager' }),
       script: new ScriptSource('print(1)'),
@@ -1482,7 +1539,7 @@ describe('tools section', () => {
           tools: { p: { source: { cli: 'foreignpager' }, machine: 'in_process' } },
         }),
       )
-      expect(options.tools?.p?.[0]).toBe('foreignpager')
+      expect(options.tools?.p?.spec).toBe(foreign)
     } finally {
       unregisterCliSpec('foreignpager')
     }
@@ -1743,7 +1800,7 @@ describe('tools CLI reference', () => {
     )
     const cfg = loadWorkspaceConfigFile(join(dir, 'ws.yaml'))
     const args = await configToWorkspaceArgs(cfg)
-    const [spec, config] = args.options.tools?.tally ?? []
+    const { spec, config } = args.options.tools?.tally ?? {}
     expect(spec).toBeInstanceOf(CLI)
     expect((spec as CLI).spec.name).toBe('tally')
     expect(config).toEqual({ unit: 'kg' })
@@ -1768,7 +1825,7 @@ describe('tools CLI reference', () => {
       },
     })
     const args = await configToWorkspaceArgs(cfg)
-    const [cli, config] = args.options.tools?.tally ?? []
+    const { spec: cli, config } = args.options.tools?.tally ?? {}
     expect(cli).toBeInstanceOf(CLI)
     if (!(cli instanceof CLI)) throw new Error('missing reconstructed CLI')
     expect(cli.spec.name).toBe('tally')
@@ -1806,13 +1863,13 @@ describe('tools CLI reference', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('a bare name still travels as a name', async () => {
+  it('resolves a bare name to the checked CLI', async () => {
     const cfg = loadWorkspaceConfig({
       mounts: { '/data': { vfs: 'ram' } },
       tools: { sl: { source: { cli: 'slack' }, machine: 'in_process' } },
     })
     const args = await configToWorkspaceArgs(cfg)
-    expect(args.options.tools?.sl?.[0]).toBe('slack')
+    expect(args.options.tools?.sl?.spec).toBe(cliSpecFor('slack'))
   })
 
   it('refuses a ref that resolves to something other than a CLI', async () => {
@@ -2287,7 +2344,10 @@ describe('a mount or CLI credential from the secrets plane', () => {
         secrets: { ambient: { source: 'env' } },
       }),
     )
-    expect(args.options.tools?.sl).toEqual(['slack', { token: 'xoxb-for-the-cli' }])
+    expect(args.options.tools?.sl).toMatchObject({
+      spec: cliSpecFor('slack'),
+      config: { token: 'xoxb-for-the-cli' },
+    })
   })
 
   it('resolves a pointer with no secrets block at all', async () => {
@@ -2304,7 +2364,10 @@ describe('a mount or CLI credential from the secrets plane', () => {
         },
       }),
     )
-    expect(args.options.tools?.sl).toEqual(['slack', { token: 'xoxb-ambient' }])
+    expect(args.options.tools?.sl).toMatchObject({
+      spec: cliSpecFor('slack'),
+      config: { token: 'xoxb-ambient' },
+    })
   })
 })
 
@@ -2482,7 +2545,7 @@ describe('MCP sources', () => {
           tools: {
             fx: {
               source: { mcp: fake.url },
-              expose: { cli: true, mcp: false },
+              interfaces: { cli: true, mcp: false },
               config: { auth: { type: 'bearer', token } },
             },
           },
@@ -2542,8 +2605,8 @@ describe('MCP sources', () => {
       const cfg = loadWorkspaceConfig({
         mounts: {},
         tools: {
-          fruit: { ...server, expose: { code_mode: false } },
-          store: { ...server, expose: { cli: 'fx', mcp: false } },
+          fruit: { ...server, interfaces: { code_mode: false } },
+          store: { ...server, interfaces: { cli: 'fx', mcp: false } },
         },
       })
       const args = await configToWorkspaceArgs(cfg)
@@ -2572,7 +2635,7 @@ describe('MCP sources', () => {
   it.each(['flags', 'code_mode', 'mcp', 'auth', 'codeMode'])(
     'an MCP source rejects invalid %s before discovery',
     (key) => {
-      const part = ['auth', 'flags'].includes(key) ? 'config' : 'expose'
+      const part = ['auth', 'flags'].includes(key) ? 'config' : 'interfaces'
       const server = { source: { mcp: 'http://x/mcp' }, [part]: { [key]: 'false' } }
       expect(() => loadWorkspaceConfig({ mounts: {}, tools: { fx: server } })).toThrow(key)
     },
@@ -2584,7 +2647,7 @@ describe('MCP sources', () => {
         mounts: {},
         tools: {
           git: { source: { cli: 'git' } },
-          fx: { source: { mcp: 'http://x/mcp' }, expose: { cli: 'git' } },
+          fx: { source: { mcp: 'http://x/mcp' }, interfaces: { cli: 'git' } },
         },
       }),
     ).toThrow(/duplicate registration name/)
@@ -2608,7 +2671,7 @@ describe('MCP sources', () => {
       )
       expect(fake.requests).toEqual([])
       const entries = await discover(true)
-      expect(entries.fx?.[0]).toHaveProperty('tools')
+      expect(entries.fx?.spec).toHaveProperty('tools')
       expect(tools.fx.config.auth.token).toEqual(token)
     } finally {
       vi.unstubAllEnvs()
@@ -2646,7 +2709,7 @@ describe('MCP sources', () => {
         tools: {
           fx: {
             source: { mcp: fake.url },
-            expose: { cli: true, mcp: false },
+            interfaces: { cli: true, mcp: false },
             config: { auth: { type: 'bearer', token: TOKEN } },
           },
         },

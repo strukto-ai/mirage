@@ -190,7 +190,7 @@ const MANAGEMENT_TOOLS: typeof TOOLS = [
         tools: {
           type: 'object',
           description:
-            'Entries keyed by source name, e.g. {"repo":{"source":{"cli":"git"},"expose":{"mcp":true}}}.',
+            'Entries keyed by source name, e.g. {"repo":{"source":{"cli":"git"},"interfaces":{"mcp":true}}}.',
           minProperties: 1,
           additionalProperties: {
             type: 'object',
@@ -202,9 +202,18 @@ const MANAGEMENT_TOOLS: typeof TOOLS = [
                 minProperties: 1,
                 maxProperties: 1,
               },
-              expose: {
+              interfaces: {
                 type: 'object',
-                description: 'Set cli (boolean or alias), mcp or code_mode.',
+                description: 'Choose how agents can call this source.',
+                properties: {
+                  cli: {
+                    type: ['boolean', 'string'],
+                    description: 'Enable the command or set its alias.',
+                  },
+                  mcp: { type: 'boolean' },
+                  code_mode: { type: 'boolean' },
+                },
+                additionalProperties: false,
               },
               config: {
                 type: 'object',

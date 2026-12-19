@@ -328,9 +328,9 @@ function installLocalClis(
 
 async function installConfiguredClis(ws: Workspace, tools: Record<string, unknown>): Promise<void> {
   const { options } = await configToWorkspaceArgs(loadWorkspaceConfig({ mounts: {}, tools }))
-  for (const [name, [cli, config]] of Object.entries(options.tools ?? {})) {
-    if (!(cli instanceof CLI)) throw new Error(`${name}: expected a generated CLI`)
-    ws.registerCli(name, cli, config)
+  for (const [name, { spec, config }] of Object.entries(options.tools ?? {})) {
+    if (!(spec instanceof CLI)) throw new Error(`${name}: expected a generated CLI`)
+    ws.registerCli(name, spec, config)
   }
 }
 
@@ -391,7 +391,7 @@ async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
     const tools = Object.fromEntries(
       (target.clis ?? []).map((name) => [
         name,
-        { source: { mcp: url }, expose: { cli: true, mcp: false }, config: credential },
+        { source: { mcp: url }, interfaces: { cli: true, mcp: false }, config: credential },
       ]),
     )
     return installConfiguredClis(ws, tools)

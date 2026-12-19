@@ -70,6 +70,33 @@ function problems(doc: Doc, tags: readonly string[] | null = null): string {
 }
 
 describe('buildSource', () => {
+  it.each([
+    { '200': { $ref: 'https://elsewhere.test/response' } },
+    { '200': { $ref: '#/components/responses/missing' } },
+    { '200': { content: { 'text/plain': { schema: { type: 'string' } } } } },
+    { '200': { content: { 'application/json': { schema: { type: 'object' } } } }, '204': {} },
+  ])('keeps a command without an output schema for unsupported responses', (responses) => {
+    const doc = items()
+    at(doc, 'paths', '/items', 'get').responses = responses
+    expect(operation(doc, 'list-items').outputSchema).toBeUndefined()
+  })
+
+  it('keeps the command for invalid response array indices', () => {
+    const doc = items()
+    doc.servers = []
+    for (const ref of [
+      '#/servers/²',
+      `#/servers/${'9'.repeat(5000)}`,
+      '#/paths/~1items~1%7Bid%7D/parameters/00/schema',
+    ]) {
+      const media = { schema: { $ref: ref } }
+      at(doc, 'paths', '/items', 'get').responses = {
+        '200': { content: { 'application/json': media } },
+      }
+      expect(operation(doc, 'list-items').outputSchema).toBeUndefined()
+    }
+  })
+
   it('makes every operation a command in document order', () => {
     const source = buildSource(items())
     expect(source.title).toBe('Items')

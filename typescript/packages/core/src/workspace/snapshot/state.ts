@@ -344,6 +344,7 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI | MCPSource {
         method: op[OpenAPIKey.METHOD],
         path: op[OpenAPIKey.PATH],
         inputSchema: op[OpenAPIKey.INPUT_SCHEMA],
+        outputSchema: op[OpenAPIKey.OUTPUT_SCHEMA] ?? null,
         bindings: op[OpenAPIKey.BINDINGS].map(
           ([key, location, name, style, explode, contentType]) => ({
             key,
@@ -455,6 +456,7 @@ function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
         [OpenAPIKey.METHOD]: op.method,
         [OpenAPIKey.PATH]: op.path,
         [OpenAPIKey.INPUT_SCHEMA]: { ...op.inputSchema },
+        ...(op.outputSchema ? { [OpenAPIKey.OUTPUT_SCHEMA]: { ...op.outputSchema } } : {}),
         [OpenAPIKey.BINDINGS]: op.bindings.map(
           (b): [string, string, string, string | null, boolean, string | null] => [
             b.key,
@@ -739,23 +741,24 @@ export function buildMountArgs(
       ? override
       : [cliSpecFromEntry(e), override ?? e.config]
     if (
-      (e.shell_enabled !== undefined || e.alias !== undefined) &&
-      (typeof spec === 'string' || !('tools' in spec))
+      e.code_mode === undefined &&
+      e.mcp_enabled === undefined &&
+      e.shell_enabled === undefined &&
+      e.alias === undefined
     ) {
-      cliArgs[e.name] = [
-        spec,
-        config,
-        e.code_mode ?? true,
-        e.mcp_enabled ?? false,
-        e.shell_enabled ?? true,
-        e.alias ?? e.name,
-      ]
-    } else if ((typeof spec !== 'string' && 'tools' in spec) || e.mcp_enabled !== undefined) {
-      cliArgs[e.name] = [spec, config, e.code_mode ?? true, e.mcp_enabled ?? true]
-    } else if (e.code_mode !== undefined) {
-      cliArgs[e.name] = [spec, config, e.code_mode]
-    } else {
-      cliArgs[e.name] = [spec, config]
+      cliArgs[e.name] = { spec, config }
+      continue
+    }
+    const native = typeof spec !== 'string' && 'tools' in spec
+    cliArgs[e.name] = {
+      spec,
+      config,
+      interfaces: {
+        codeMode: e.code_mode ?? (!(spec instanceof CLI) || spec.program === null),
+        mcp: e.mcp_enabled ?? native,
+        shell: e.shell_enabled ?? !native,
+        alias: e.alias ?? e.name,
+      },
     }
   }
 

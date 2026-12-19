@@ -90,7 +90,7 @@ def test_a_service_on_a_mock_is_a_cli_and_a_mount():
     gateway = config["tools"]["gateway"]
     assert gateway["source"] == {"mcp": "http://gateway:18765/mcp"}
     assert gateway["config"]["auth"]["token"] == "pat@example.com"
-    assert gateway["expose"] == {"cli": True, "mcp": False}
+    assert gateway["interfaces"] == {"cli": True, "mcp": False}
     assert config["tools"]["linear"]["source"] == {"cli": "linear"}
     assert config["tools"]["linear"]["config"] == linear
     assert config["tools"]["hubspot"]["config"]["base_url"] == (

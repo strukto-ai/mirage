@@ -186,7 +186,7 @@ import {
   installedFunctions,
   visibleFunctions,
 } from '../tools/functions.ts'
-import { checkExposure, checkSourceName } from '../tools/registry.ts'
+import { checkInterfaces, checkSourceName } from '../tools/registry.ts'
 import type { CLIInstall, MCPInstall } from '../tools/types.ts'
 import { Dispatcher } from '../dispatcher/index.ts'
 import { Documents } from '../documentation/documents.ts'
@@ -1342,14 +1342,7 @@ export class Workspace {
     const grammars = new Map(this.grammars())
     grammars.set(name, treeGrammar(spec))
     this.checkTrees(grammars)
-    const install = this.registry.tools.install(
-      name,
-      spec,
-      config,
-      options.codeMode,
-      options.mcp,
-      options.shell,
-    )
+    const install = this.registry.tools.install(name, spec, config, options)
     this.restateTrees(grammars)
     this.toolsChanged()
     return install
@@ -1366,7 +1359,7 @@ export class Workspace {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     const { cli, codeMode = true, mcp = true } = options
     checkSourceName(name)
-    checkExposure(name, cli !== undefined, codeMode, mcp)
+    checkInterfaces(name, cli !== undefined, codeMode, mcp)
     if (cli === undefined) this.registry.tools.checkName(name, 'MCP server')
     const validated = parseMCPConfig(config)
     const source = await runWithNetwork(this.registry.network, () =>
@@ -1381,7 +1374,7 @@ export class Workspace {
     const grammars = new Map(this.grammars())
     addMcpGrammar(grammars, name, source)
     this.checkTrees(grammars)
-    const install = this.registry.tools.installMcp(name, source, config, codeMode, mcp)
+    const install = this.registry.tools.installMcp(name, source, config, options)
     this.restateTrees(grammars)
     this.toolsChanged()
     return install

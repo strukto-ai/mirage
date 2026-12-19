@@ -90,7 +90,7 @@ describe('mirage workspace tools', () => {
       'tools:\n' +
         '  orders:\n' +
         '    source: {functions: ./orders.py}\n' +
-        '    expose: {cli: shop, mcp: true, code_mode: false}\n' +
+        '    interfaces: {cli: shop, mcp: true, code_mode: false}\n' +
         '  catalog:\n' +
         '    source: {openapi: ./spec.yaml}\n' +
         "    config: {base_url: '${MIRAGE_CATALOG_URL}'}\n",
@@ -108,7 +108,7 @@ describe('mirage workspace tools', () => {
       tools: {
         orders: {
           source: { functions: join(dir, 'orders.py') },
-          expose: { cli: 'shop', mcp: true, code_mode: false },
+          interfaces: { cli: 'shop', mcp: true, code_mode: false },
         },
         catalog: {
           source: { openapi: join(dir, 'spec.yaml') },

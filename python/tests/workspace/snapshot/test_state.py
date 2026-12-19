@@ -40,12 +40,14 @@ from mirage.cache.index import IndexConfig, RedisIndexConfig
 from mirage.commands.cli.functions import functions_cli
 from mirage.commands.cli.mcp.build import build_cli
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
+from mirage.commands.cli.openapi import build_cli as openapi_cli_of
 from mirage.commands.cli.specs import (
     register_cli_spec,
     unregister_cli_spec,
 )
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
+from mirage.core.openapi.spec import build_source
 from mirage.errors.types import QuotaExceededError
 from mirage.execution.job.handle import JobHandle
 from mirage.io import IOResult
@@ -94,6 +96,55 @@ from mirage.workspace.snapshot.state import (
 from mirage.workspace.store import RAMWorkspaceStateStore
 from mirage.workspace.types import ExecutionNode
 from mirage.workspace.workspace.types import VFSMount
+
+
+@pytest.mark.asyncio
+async def test_snapshot_keeps_the_resolved_openapi_output_schema() -> None:
+    schema = {"type": "array", "items": {"$ref": "#/components/schemas/Item"}}
+    doc = {
+        "openapi": "3.0.3",
+        "paths": {
+            "/items": {
+                "get": {
+                    "summary": "List items",
+                    "responses": {
+                        "200": {"$ref": "#/components/responses/Items"}
+                    },
+                }
+            }
+        },
+        "components": {
+            "responses": {
+                "Items": {"content": {"application/json": {"schema": schema}}}
+            },
+            "schemas": {
+                "Item": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "integer", "nullable": True}
+                    },
+                }
+            },
+        },
+    }
+    with Workspace({}) as ws:
+        ws.register_cli(
+            "catalog",
+            openapi_cli_of(build_source(doc)),
+            {"spec": "catalog.json", "base_url": "https://example.test"},
+        )
+        state = await to_state_dict(ws)
+    with await Workspace._from_state(state) as restored:
+        session = await restored.session("agent")
+        (fn,) = session.cli_functions("code").values()
+        assert fn.kind == "openapi" and fn.read_only
+        assert fn.output_schema == {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": ["integer", "null"]}},
+            },
+        }
 
 
 @pytest.mark.asyncio
@@ -258,6 +309,25 @@ async def test_a_modelless_cli_override_refuses_a_pointer():
 
 
 @pytest.mark.asyncio
+async def test_a_program_override_requires_code_mode_opt_in():
+    plain = CLI(
+        spec=CommandSpec(name="reports"), handlers={"": CLIHandler(fn=_echo)}
+    )
+    program = CLI(spec=plain.spec, program="/opt/reports", machine="sandbox")
+    with Workspace({}) as ws:
+        ws.register_cli("reports", plain)
+        ws.register_cli("shared", plain, mcp=True)
+        ws.register_cli("yearly", program, code_mode=True)
+        state = await to_state_dict(ws)
+    overrides = {"reports": (program, None), "shared": (program, None)}
+    with await Workspace._from_state(state, tools=overrides) as restored:
+        assert restored.clis()["reports"].cli is program
+        session = await restored.session("agent")
+        assert set(session.cli_functions("code")) == {"mcp__yearly__yearly"}
+        assert set(session.cli_functions("mcp")) == {"mcp__shared__shared"}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "code_mode,mcp,shell",
     [
@@ -315,17 +385,16 @@ async def test_a_functions_cli_and_its_visibility_round_trip(
         await restored.close()
 
 
+FRUIT = MCPSource(
+    title="Fruit",
+    server="fruit",
+    tools=(MCPTool("list_items", "List fruit", {"type": "object"}, {}),),
+)
+
+
 @pytest.mark.asyncio
 async def test_hidden_cli_keeps_its_alias_and_command_policy():
-    cli = build_cli(
-        MCPSource(
-            title="Fruit",
-            server="fruit",
-            tools=(
-                MCPTool("list_items", "List fruit", {"type": "object"}, {}),
-            ),
-        )
-    )
+    cli = build_cli(FRUIT)
     ws = Workspace({})
     try:
         ws.register_cli(

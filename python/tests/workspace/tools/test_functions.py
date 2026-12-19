@@ -19,9 +19,13 @@ import os
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
+from unittest.mock import patch
 
 import pytest
+from jsonschema import Draft202012Validator
 from mcp import types
+from referencing import Registry
 
 from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli.functions import functions_cli
@@ -59,7 +63,9 @@ from mirage.workspace.tools.functions import (
     call_function,
     functions_of,
     installed_functions,
+    mcp_text,
 )
+from mirage.workspace.tools.search import definitions, listing
 from mirage.workspace.tools.types import CLIInstall, CLIInvocation, CLIShell
 from tests.fixtures.mcp_server import TOOLS, served_mcp
 from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
@@ -168,6 +174,83 @@ def test_a_cli_function_follows_its_install_and_an_mcp_tool_keeps_its_name() -> 
         "add_item",
         "any_of",
     ]
+
+
+def test_discovery_binds_the_source_independently_of_the_command() -> None:
+    for cli in (PAGER, ITEMS, openapi_cli_of(build_source(OPENAPI_SPEC))):
+        first = CLIInstall("one", cli, source_name="catalog")
+        second = CLIInstall("two", cli, source_name="catalog")
+        original = functions_of(first)
+        renamed = functions_of(second)
+        assert original
+        assert [fn.name for fn in original] == [fn.name for fn in renamed]
+        for install, operations in ((first, original), (second, renamed)):
+            for fn in operations:
+                assert fn.source_name == "catalog"
+                assert fn.words[0] == install.name
+                assert fn.owner is install.activity
+
+
+def test_registered_result_schemas_keep_static_effects_and_identity() -> None:
+    schema: dict[str, JsonValue] = {
+        "type": "object",
+        "properties": {"id": {"type": "integer"}},
+    }
+    cli = CLI(
+        spec=PAGER.spec,
+        handlers={
+            "ack": CLIHandler(
+                fn=acknowledge, write=True, output_schema=schema
+            ),
+            "list": CLIHandler(fn=listed, output_schema=schema),
+            "raw": CLIHandler(
+                fn=listed, write_when=("-v",), output_schema=schema
+            ),
+        },
+    )
+    pager = CLIInstall("pager", cli)
+    tools = tuple(
+        MCPTool(
+            name=name,
+            description="List items.",
+            input_schema={"type": "object"},
+            annotations=annotations,
+            definition={
+                "outputSchema": schema,
+                "annotations": dict(annotations),
+            },
+        )
+        for name, annotations in (
+            ("inspect_items", {"readOnlyHint": True}),
+            ("unset", {}),
+            ("ambiguous", {"readOnlyHint": True, "destructiveHint": True}),
+        )
+    )
+    remote = CLIInstall("server", build_cli(MCPSource("Items", tools)))
+    table = installed_functions({"pager": pager, "server": remote})
+    assert all(fn.output_schema == schema for fn in table.values())
+    assert {name for name, fn in table.items() if fn.read_only} == {
+        "mcp__pager__list",
+        "inspect_items",
+    }
+    assert table["mcp__pager__list"].kind == "cli"
+    assert table["mcp__pager__list"].owner is pager.activity
+    assert table["inspect_items"].kind == "mcp"
+    assert table["inspect_items"].owner is remote.activity
+    entries = {
+        str(row["name"]): row
+        for row in listing(table)
+        if isinstance(row, dict)
+    }
+    assert entries["mcp__pager__list"]["outputSchema"] == schema
+    assert entries["mcp__pager__list"]["annotations"] == {"readOnlyHint": True}
+    for name in ("mcp__pager__ack", "mcp__pager__raw"):
+        assert entries[name]["outputSchema"] == schema
+        assert entries[name]["annotations"] == {"readOnlyHint": False}
+    assert entries["ambiguous"]["annotations"] == {
+        "readOnlyHint": True,
+        "destructiveHint": True,
+    }
 
 
 def test_a_specs_options_and_operands_are_one_objects_properties() -> None:
@@ -437,12 +520,12 @@ async def test_one_registration_serves_the_shell_search_and_calls(
                         "fruit": {
                             "source": {"mcp": mcp.url},
                             "config": {"auth": fruit["auth"]},
-                            "expose": {"cli": "market"},
+                            "interfaces": {"cli": "market"},
                         },
                         "catalog": {
                             "source": {"openapi": api.spec_url},
                             "config": {"base_url": api.url},
-                            "expose": {"cli": shell, "mcp": True},
+                            "interfaces": {"cli": shell, "mcp": True},
                         },
                     }
                 )
@@ -1075,7 +1158,8 @@ async def test_hidden_cli_is_unavailable_in_a_nested_shell() -> None:
         return str(inner.exit_code).encode(), IOResult()
 
     cli = CLI(spec=CommandSpec(name=name), handlers={"": CLIHandler(fn=probe)})
-    ws = Workspace({}, tools={name: (cli, None, False, True, False)})
+    ws = Workspace({})
+    ws.register_cli(name, cli, code_mode=False, mcp=True, shell=False)
     try:
         direct = ws.tools.mcp["mcp__probe__probe"]
         assert (await direct.execute({})).text == "127"
@@ -1358,6 +1442,7 @@ def test_generated_names_are_disambiguated_before_exposure_filtering() -> None:
         name = f"mcp__a_b__{verb}"
         direct = installed_functions(aliases, "mcp")
         assert direct[name].words[0] == "first"
+        assert direct[name].source_name == "a-b"
         assert f"{name}__2" not in direct
         for code in (
             installed_functions(aliases),
@@ -1365,6 +1450,7 @@ def test_generated_names_are_disambiguated_before_exposure_filtering() -> None:
         ):
             assert name not in code
             assert code[f"{name}__2"].words[0] == "second"
+            assert code[f"{name}__2"].source_name == "a_b"
 
 
 @pytest.mark.asyncio
@@ -1375,7 +1461,11 @@ async def test_colliding_source_keys_keep_both_operations_callable() -> None:
             {
                 key: {
                     "source": {"cli": "git"},
-                    "expose": {"cli": alias, "mcp": True, "code_mode": True},
+                    "interfaces": {
+                        "cli": alias,
+                        "mcp": True,
+                        "code_mode": True,
+                    },
                 }
                 for key, alias in (("a_b", "second"), ("a-b", "first"))
             }
@@ -1421,6 +1511,114 @@ def _shell_of(exit_code: int, out: str, err: str) -> CLIShell:
 
 
 GIVEN = {"incident_id": "INC-1", "by": "sam"}
+
+
+def test_declared_mcp_results_validate_the_json_before_wrapping() -> None:
+    ack = functions_of(CLIInstall("pager", PAGER))[0]
+    count = replace(ack, output_schema=MappingProxyType({"type": "integer"}))
+    assert count.mcp_result("0", False)["structuredContent"] == {"result": 0}
+    detail = replace(
+        ack,
+        output_schema={
+            "type": "object",
+            "properties": {"id": {"type": "integer"}},
+            "required": ["id"],
+        },
+    )
+    valid = detail.mcp_result('{"id":1}', False)
+    assert valid["structuredContent"] == {"id": 1}
+    for fn, text in (
+        (count, '"wrong"'),
+        (detail, "{}"),
+        (detail, '{"id":"wrong"}'),
+        (detail, "invalid"),
+        (detail, "[]"),
+        (detail, "[" * 110 + "]" * 110),
+    ):
+        result = fn.mcp_result(text, False)
+        assert result["isError"] is True
+        assert mcp_text(result).startswith("The command completed")
+        assert mcp_text(result).endswith(text)
+        assert "structuredContent" not in result
+    failed = detail.mcp_result("permission denied", True)
+    assert failed["content"] == [{"type": "text", "text": "permission denied"}]
+    assert "structuredContent" not in failed
+
+
+@pytest.mark.asyncio
+async def test_local_refs_resolve_in_the_wrapped_schema_and_call() -> None:
+    rows = replace(
+        functions_of(CLIInstall("pager", PAGER))[1],
+        output_schema={
+            "type": "array",
+            "$defs": {"Id": {"type": "integer"}},
+            "items": {"$ref": "#/$defs/Id"},
+        },
+    )
+    entry = rows.definition
+    assert entry is not None
+    schema = entry["outputSchema"]
+    assert isinstance(schema, dict)
+    validator = Draft202012Validator(schema, registry=Registry())
+    assert validator.is_valid({"result": [1]})
+    assert not validator.is_valid({"result": ["bad"]})
+    good = await call_function(rows, {}, _shell_of(0, "[1]", ""), "codex")
+    assert isinstance(good, dict)
+    assert good["structuredContent"] == {"result": [1]}
+    bad = await call_function(rows, {}, _shell_of(0, '["bad"]', ""), "codex")
+    assert isinstance(bad, dict)
+    assert bad["isError"] is True
+    assert "structuredContent" not in bad
+
+
+def test_declared_mcp_results_reject_remote_refs_without_fetching() -> None:
+    remote = replace(
+        functions_of(CLIInstall("pager", PAGER))[0],
+        output_schema={"$ref": "https://example.invalid/schema"},
+    )
+    with patch("socket.getaddrinfo") as lookup:
+        result = remote.mcp_result("{}", False)
+    lookup.assert_not_called()
+    assert result["isError"] is True
+    assert "structuredContent" not in result
+
+
+@pytest.mark.asyncio
+async def test_openapi_search_describes_the_structured_result() -> None:
+    rows = {"type": "array", "items": {"type": "integer"}}
+    page = {"type": "object", "properties": {"items": rows}}
+    spec = copy.deepcopy(OPENAPI_SPEC)
+    for path, schema in (("/items", rows), ("/pages", page)):
+        spec["paths"][path]["get"]["responses"] = {
+            "200": {"content": {"application/json": {"schema": schema}}}
+        }
+    cli = openapi_cli_of(build_source(spec))
+    table = installed_functions({"items": CLIInstall("items", cli)})
+    items = table["mcp__items__list_items"]
+    pages = table["mcp__items__list_pages"]
+    wrapped = {
+        "type": "object",
+        "properties": {"result": rows},
+        "required": ["result"],
+    }
+    for fn, output in ((pages, page), (items, wrapped)):
+        assert definitions(table, {"query": fn.name}) == {
+            "tools": [
+                {
+                    "name": fn.name,
+                    "description": fn.description,
+                    "inputSchema": fn.input_schema,
+                    "outputSchema": output,
+                    "annotations": {"readOnlyHint": True},
+                }
+            ]
+        }
+    shell = _shell_of(0, "[1,2]\n", "")
+    result = await call_function(items, {}, shell, "codex")
+    assert isinstance(result, dict)
+    assert result["isError"] is False
+    assert result["structuredContent"] == {"result": [1, 2]}
+    assert await call_function(items, {}, shell, "claude_code") == [1, 2]
 
 
 @pytest.mark.asyncio

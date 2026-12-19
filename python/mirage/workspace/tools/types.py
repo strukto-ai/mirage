@@ -26,13 +26,23 @@ from mirage.io.types import IOResult
 from mirage.types import JsonValue
 from mirage.utils.activity import Activity
 
-ToolRegistration = (
-    tuple[str | CLI, dict[str, Any] | None]
-    | tuple[str | CLI, dict[str, Any] | None, bool]
-    | tuple[str | CLI | MCPSource, dict[str, Any] | None, bool, bool]
-    | tuple[str | CLI, dict[str, Any] | None, bool, bool, bool]
-    | tuple[str | CLI, dict[str, Any] | None, bool, bool, bool, str]
-)
+
+@dataclass(frozen=True, kw_only=True)
+class ResolvedToolInterfaces:
+    """Dispatch name and enabled interfaces after resolving source defaults."""
+
+    code_mode: bool
+    mcp: bool
+    shell: bool
+    alias: str
+
+
+class ToolRegistration(TypedDict):
+    """One prepared tool, keyed by source name independently of its shell alias."""
+
+    spec: str | CLI | MCPSource
+    config: NotRequired[dict[str, Any] | None]
+    interfaces: NotRequired[ResolvedToolInterfaces]
 
 
 @dataclass(frozen=True)

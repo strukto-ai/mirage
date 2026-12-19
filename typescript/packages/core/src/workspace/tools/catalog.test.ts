@@ -43,7 +43,7 @@ it('keeps deferred tools local to one conversation and revokes stale handlers', 
     const search = 'tools_search'
     const [find] = await tools.list()
     expect(find?.name).toBe(search)
-    const repo = { repo: { source: { cli: 'git' }, expose: { mcp: true } } }
+    const repo = { repo: { source: { cli: 'git' }, interfaces: { mcp: true } } }
     await ws.addTools(repo)
     const name = 'mcp__repo__version'
     const query = { query: name, limit: 1 }
@@ -79,14 +79,37 @@ it('keeps deferred tools local to one conversation and revokes stale handlers', 
   }
 })
 
+it('keeps each installation distinct under command policy', async () => {
+  const ws = new Workspace({})
+  try {
+    const git = { source: { cli: 'git' }, interfaces: { mcp: true } }
+    await ws.addTools({ work: git, personal: git })
+    const agent = await ws.session('agent', {
+      profile: SessionProfile({ commands: { personal: 'deny' } }),
+    })
+    expect((await agent.tools.list()).map((row) => row.name)).toEqual(['work'])
+    for (const target of ['code', 'mcp'] as const) {
+      const visible = agent.cliFunctions(target)
+      expect(visible.has('mcp__personal__version')).toBe(false)
+      const version = visible.get('mcp__work__version')
+      expect(version?.sourceName).toBe('work')
+      expect(version?.words).toEqual(['work', 'version'])
+      expect(version?.owner).toBe(ws.clis().get('work')?.activity)
+    }
+    expect(ws.tools.mcp.has('mcp__personal__version')).toBe(true)
+  } finally {
+    await ws.close()
+  }
+})
+
 it('returns callable names and schemas from search', async () => {
   const ws = new Workspace({})
   try {
     await expect(ws.registerMcp('unused', {}, { mcp: false, codeMode: false })).rejects.toThrow(
-      'expose at least one',
+      'enable at least one',
     )
     await ws.addTools({
-      repo: { source: { cli: 'git' }, expose: { cli: 'vcs', mcp: true, code_mode: false } },
+      repo: { source: { cli: 'git' }, interfaces: { cli: 'vcs', mcp: true, code_mode: false } },
     })
     expect(await ws.tools.list()).toEqual([
       { name: 'repo', kind: 'cli', cli: 'vcs', mcp: true, code_mode: false },
@@ -109,7 +132,7 @@ it('returns callable names and schemas from search', async () => {
     expect(await ws.tools.search('vcs')).toHaveLength(8)
     await expect(ws.removeTool('vcs')).rejects.toThrow('not installed')
     await expect(
-      ws.addTools({ repo: { source: { cli: 'git' }, expose: { cli: 'other' } } }),
+      ws.addTools({ repo: { source: { cli: 'git' }, interfaces: { cli: 'other' } } }),
     ).rejects.toThrow('already installed')
     const copied = await ws.copy()
     try {
@@ -123,7 +146,7 @@ it('returns callable names and schemas from search', async () => {
     await ws.removeTool('repo')
     expect(await ws.tools.list()).toEqual([])
     await expect(ws.tools.call(name, {})).rejects.toThrow('unknown tool')
-    await ws.addTools({ repo: { source: { cli: 'git' }, expose: { cli: 'new', mcp: true } } })
+    await ws.addTools({ repo: { source: { cli: 'git' }, interfaces: { cli: 'new', mcp: true } } })
     expect(ws.tools.mcp.has(name)).toBe(true)
     expect((await tool?.execute({}))?.isError).toBe(true)
   } finally {

@@ -57,6 +57,8 @@ export interface OpenAPIOperation {
   readonly inputSchema: Readonly<Record<string, JsonValue>>
   readonly bindings: readonly OpenAPIBinding[]
   readonly body: string | null
+  /** Schema of an unambiguous JSON success response, when declared. */
+  readonly outputSchema?: Readonly<Record<string, JsonValue>> | null
 }
 
 /** What a CLI is built from: the spec's title and its selected operations that became commands, in order. */

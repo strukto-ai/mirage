@@ -264,7 +264,7 @@ with `await ws.copy(connections=connections)` in Python or
 Keep your tools in `workspace.yaml` alongside mounts and machines.
 Mirage registers them when it creates the workspace. Choose one `source`
 per entry. Use `connection` for a managed credential, `config` for provider
-settings and `expose` to change the defaults.
+settings and `interfaces` to change the defaults.
 
 ```yaml workspace.yaml
 mounts: {}
@@ -274,10 +274,10 @@ machines:
 tools:
   deepwiki:
     source: {mcp: https://mcp.deepwiki.com/mcp}
-    expose: {cli: wiki}
+    interfaces: {cli: wiki}
   orders:
     source: {functions: ./orders.py}
-    expose: {mcp: true}
+    interfaces: {mcp: true}
 ```
 
 Here `wiki` is the shell command for DeepWiki. The [orders file](/home/tools/custom#function-files)
@@ -310,21 +310,22 @@ changes leave the saved configuration unchanged. Put tools in
 
 Migrating an existing workspace? Move entries from `clis` and `mcp_servers`
 into `tools`. Put the provider under `source` and move the visibility
-settings into `expose`. For a standalone MCP server, put its URL in `source.mcp`.
+settings into `interfaces`. For a standalone MCP server, put its URL in `source.mcp`.
 
-Without `expose`, an [MCP server](/home/tools/mcp)'s tools become MCP
+Without `interfaces`, an [MCP server](/home/tools/mcp)'s tools become MCP
 tools and Code Mode functions. A [CLI](/home/setup/clis), an
 [OpenAPI spec](/home/tools/openapi), a
 [functions file](/home/tools/custom#function-files) or a
 [script](/home/tools/custom#script-clis) becomes a shell command and Code
-Mode functions, and a `program` a shell command. `expose` adds a way with
-`true` and removes one with `false`; keep at least one.
+Mode functions, and a `program` a shell command. Under `interfaces`, set
+an interface to `true` to enable it or `false` to disable it. Keep at
+least one enabled.
 
-- `expose.cli` accepts `true` for the registration name, a string for a
+- `interfaces.cli` accepts `true` for the registration name, a string for a
   different command name, or `false` to hide the command from the shell.
-- `expose.mcp` controls [individual tools](/home/tools/mcp-tools)
+- `interfaces.mcp` controls [individual tools](/home/tools/mcp-tools)
   in `mirage mcp`, HTTP and `session.tools.mcp`.
-- `expose.code_mode` controls availability in programs and their tool search.
+- `interfaces.code_mode` controls availability in programs and their tool search.
   The workspace’s top-level `code_mode` chooses the result format.
 - `config` holds source-specific options such as `auth`, `oauth` and
   `headers` for an MCP server or `base_url` and `tags` for OpenAPI.
@@ -351,14 +352,14 @@ tools:
     machine: sandbox
 ```
 
-To call the program from Code Mode or over MCP, set the corresponding
-`expose` option to `true`. Pass the command arguments as
+To call the program from Code Mode or over MCP, set `interfaces.code_mode`
+or `interfaces.mcp` to `true`. Pass the command arguments as
 `{"args": ["--year", "2025"]}`.
 
 Here `captures: []` keeps Docker from also taking unregistered commands.
 With Docker’s default [`@external` capture](/home/setup/machine/overview#captures),
 the shell can still find a program named `reports` on the container’s
-`PATH` even if `expose.cli` is `false`. Use
+`PATH` even if `interfaces.cli` is `false`. Use
 [command rules](/home/configuration/session#command-rules) to restrict execution.
 
 An MCP server that speaks over its stdin and stdout also runs on a named

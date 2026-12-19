@@ -190,7 +190,7 @@ describe('CLI dispatch e2e', () => {
       { '/data': ram },
       {
         mode: MountMode.WRITE,
-        tools: { sl: [makeTree(), { token: 'opt' }] },
+        tools: { sl: { spec: makeTree(), config: { token: 'opt' } } },
       },
     )
     const res = await ws.shell('sl message send -t x hi')

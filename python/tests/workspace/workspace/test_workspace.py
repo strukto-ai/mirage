@@ -347,8 +347,8 @@ async def test_tool_listeners_see_only_committed_changes():
         try:
             await ws.add_tools(
                 {
-                    "fruit": {**block, "expose": {"cli": "market"}},
-                    "veg": {**block, "expose": {"cli": "stall"}},
+                    "fruit": {**block, "interfaces": {"cli": "market"}},
+                    "veg": {**block, "interfaces": {"cli": "stall"}},
                 }
             )
             with pytest.raises(ValueError, match="already installed"):
@@ -386,7 +386,7 @@ async def test_an_mcp_server_runs_on_the_machine_its_command_names(tmp_path):
                 "loud": {
                     "source": {"mcp": server},
                     "machine": "box",
-                    "expose": {"cli": "loud"},
+                    "interfaces": {"cli": "loud"},
                 }
             }
         )
@@ -536,7 +536,7 @@ async def test_add_tools_publishes_a_batch_to_existing_sessions():
             with pytest.raises(ValueError, match="already installed"):
                 await ws.add_tools(
                     {
-                        "other": {**block, "expose": {"cli": "shop"}},
+                        "other": {**block, "interfaces": {"cli": "shop"}},
                         "fruit": block,
                     }
                 )
@@ -1175,7 +1175,7 @@ async def test_a_workspace_failing_after_its_mounts_holds_no_clock():
             {"/g": vfs},
             mode=MountMode.WRITE,
             clock=ManualClock(),
-            tools={"x": ("no-such-cli", None)},
+            tools={"x": {"spec": "no-such-cli"}},
         )
     later = ManualClock()
     vfs.accessor.bind_clock(later, "later")

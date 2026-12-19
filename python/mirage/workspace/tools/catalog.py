@@ -27,11 +27,9 @@ from mirage.workspace.tools.functions import (
     python_functions,
     resolve_functions,
 )
-from mirage.workspace.tools.registry import tool_name
 from mirage.workspace.tools.search import checked, rank
 from mirage.workspace.tools.types import (
     CLIInstall,
-    MCPInstall,
     ToolMatch,
     ToolSourceSummary,
 )
@@ -45,21 +43,6 @@ class ToolEntry:
     cli: str | None = None
     mcp: str | None = None
     code_mode: dict[str, str] = field(default_factory=dict)
-
-
-def _kind(install: CLIInstall | MCPInstall) -> str:
-    if isinstance(install, MCPInstall) or install.cli.mcp is not None:
-        return "mcp"
-    cli = install.cli
-    if cli.openapi is not None:
-        return "openapi"
-    if cli.functions is not None:
-        return "functions"
-    if cli.script is not None:
-        return "script"
-    if cli.program is not None:
-        return "program"
-    return "cli"
 
 
 def tool_catalog(
@@ -78,7 +61,7 @@ def tool_catalog(
     entries = {}
     for install, fn in operations:
         if allowed(session, registry, session.cwd, fn.words, node=True):
-            entry = ToolEntry(tool_name(install), _kind(install), fn)
+            entry = ToolEntry(fn.source_name, fn.kind, fn)
             if isinstance(install, CLIInstall) and install.shell_enabled:
                 entry.cli = shell_join(fn.words)
             entries[fn.words] = entry
@@ -95,14 +78,14 @@ def tool_catalog(
     for name, fn in visible("mcp").items():
         entries[fn.words].mcp = name
         entries[fn.words].fn = fn
-    target: Literal["code", "codex"] = (
-        "codex" if registry.code_mode == "codex" else "code"
-    )
+    if not runtimes:
+        return list(entries.values())
+    code = visible("codex" if registry.code_mode == "codex" else "code")
     if "monty" in runtimes:
-        for name, fn in python_functions(visible(target)).items():
+        for name, fn in python_functions(code).items():
             entries[fn.words].code_mode["monty"] = name
     if "quickjs" in runtimes:
-        for name, fn in visible(target).items():
+        for name, fn in code.items():
             entries[fn.words].code_mode["quickjs"] = name
     return list(entries.values())
 

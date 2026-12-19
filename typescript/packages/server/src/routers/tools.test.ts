@@ -159,8 +159,11 @@ describe('the tool routes', () => {
       url: tools,
       payload: {
         tools: {
-          repo: { source: { cli: 'git' }, expose: { cli: false, mcp: true, code_mode: false } },
-          private: { source: { cli: 'git' }, expose: { cli: false, mcp: false, code_mode: true } },
+          repo: { source: { cli: 'git' }, interfaces: { cli: false, mcp: true, code_mode: false } },
+          private: {
+            source: { cli: 'git' },
+            interfaces: { cli: false, mcp: false, code_mode: true },
+          },
         },
       },
     })
@@ -257,7 +260,10 @@ describe('the tool routes', () => {
   it('keeps the source name for search and calls when the CLI has an alias', async () => {
     const { app, id } = await workspace()
     const url = `/v1/workspaces/${id}/tools`
-    const repo = { source: { cli: 'git' }, expose: { cli: 'vcs', mcp: true, code_mode: false } }
+    const repo = {
+      source: { cli: 'git' },
+      interfaces: { cli: 'vcs', mcp: true, code_mode: false },
+    }
     const added = await app.inject({ method: 'POST', url, payload: { tools: { repo } } })
     expect(added.statusCode, added.body).toBe(204)
     const [source] = (await app.inject({ method: 'GET', url })).json<{
@@ -303,7 +309,7 @@ describe('the tool routes', () => {
   it('does not send a resolved call to a reinstalled source', async () => {
     const { app, id } = await workspace()
     const ws = app.registry.get(id).runner.ws
-    const tools = { repo: { source: { cli: 'git' }, expose: { mcp: true } } }
+    const tools = { repo: { source: { cli: 'git' }, interfaces: { mcp: true } } }
     await ws.addTools(tools)
     const resolve = mcp.resolveTool
     const swap = vi.spyOn(mcp, 'resolveTool').mockImplementationOnce(async (operations, name) => {

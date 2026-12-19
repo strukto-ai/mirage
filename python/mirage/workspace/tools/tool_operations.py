@@ -724,9 +724,13 @@ class MirageToolOperations:
             return ToolResult(
                 mcp_text(result), result.get("isError") is True, result
             )
-        return ToolResult(
-            *await invoke_function(fn, arguments, self._session._cli_shell)
+        text, failed = await invoke_function(
+            fn, arguments, self._session._cli_shell
         )
+        if fn.output_schema is None:
+            return ToolResult(text, failed)
+        result = fn.mcp_result(text, failed)
+        return ToolResult(mcp_text(result), result["isError"] is True, result)
 
     def code_tool(self, runtime: CodeRuntime | None = None) -> CodeTool | None:
         """Bind code execution to this session for an agent SDK.

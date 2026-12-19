@@ -14,7 +14,7 @@ tools. This page shows the calls; the Home pages explain each
 
 Pass the map under [`tools`](/home/configuration/workspace#tools) to
 `await ws.addTools(tools)` on an open workspace. The map keeps
-the YAML field names, including `expose.code_mode`. Keep only the entries
+the YAML field names, including `interfaces.code_mode`. Keep only the entries
 needed. For example, `deepwiki` alone adds native MCP tools and a
 `wiki` command. With [Code Mode](/home/tools/code-mode) enabled,
 programs can call the same tools.
@@ -23,14 +23,14 @@ programs can call the same tools.
 const tools = {
   deepwiki: {
     source: { mcp: 'https://mcp.deepwiki.com/mcp' },
-    expose: { cli: 'wiki' },
+    interfaces: { cli: 'wiki' },
   },
-  git: { source: { cli: 'git' }, expose: { code_mode: false } },
+  git: { source: { cli: 'git' }, interfaces: { code_mode: false } },
   catalog: {
     source: { openapi: './spec.yaml' },
     config: { base_url: 'https://api.example.com' },
   },
-  orders: { source: { functions: './orders.py' }, expose: { mcp: true } },
+  orders: { source: { functions: './orders.py' }, interfaces: { mcp: true } },
   hello: { source: { script: './hello.py' }, config: { greeting: 'hi' } },
   reports: { source: { program: '/usr/bin/reports' }, machine: 'sandbox' },
 }

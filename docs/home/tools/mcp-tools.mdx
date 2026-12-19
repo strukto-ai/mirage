@@ -23,13 +23,13 @@ can take the source's name as a prefix.
 ## Operations of other sources
 
 For an OpenAPI spec, a CLI, a script or a
-[functions file](/home/tools/custom#function-files), set `expose.mcp`:
+[functions file](/home/tools/custom#function-files), set `interfaces.mcp`:
 
 ```yaml
 tools:
   orders:
     source: {functions: ./orders.py}
-    expose: {mcp: true}
+    interfaces: {mcp: true}
 ```
 
 With the [example functions file](/home/tools/custom#function-files) and
@@ -37,7 +37,7 @@ a Python runtime, `orders quote --weight 2` becomes the tool
 `mcp__orders__quote` with input `{"weight": 2}`. A CLI's long flags are
 the tool's keys, with underscores for dashes.
 
-- `expose.mcp: false` takes an MCP server's tools off the list; they stay
+- `interfaces.mcp: false` takes an MCP server's tools off the list; they stay
   in [Code Mode](/home/tools/code-mode) and the shell.
 - Direct calls need no Code Mode runtime.
 - `tools/list` holds only what the session's
@@ -53,7 +53,7 @@ always lists the full set. For an agent loop in an application, a
 schemas of what it finds to the next turn, so the model reads only the
 definitions it asked for. Create one per conversation, send the model
 the definitions from `list()` before each turn and dispatch its calls
-through `call()`. Only operations with `expose.mcp` on are eligible.
+through `call()`. Only operations with `interfaces.mcp` on are eligible.
 
 <CodeGroup>
 ```python Python

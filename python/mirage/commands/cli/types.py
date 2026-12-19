@@ -34,7 +34,7 @@ from mirage.core.openapi.types import OpenAPISource
 from mirage.policy.types import FlagFact
 from mirage.runtime.constants import HOST, IN_PROCESS, SCRIPT_MACHINES
 from mirage.runtime.types import ScriptSource
-from mirage.types import Limit, PathSpec
+from mirage.types import JsonValue, Limit, PathSpec
 
 # The group-level flag bag the walk accumulates, keyed by canonical
 # dashed spelling like ParsedArgs.flags.
@@ -144,6 +144,8 @@ class CLIHandler:
         write_if (Callable | None): additional write condition for a
             leaf whose effect depends on an option's value.
         limit (Limit | None): default execution and output limits.
+        output_schema (Mapping[str, JsonValue] | None): JSON schema for
+            the successful response, when the handler returns JSON.
     """
 
     fn: Callable[..., Any] | None = None
@@ -151,6 +153,7 @@ class CLIHandler:
     limit: Limit | None = None
     write_when: tuple[str, ...] = ()
     write_if: Callable[[Collection[FlagFact]], bool] | None = None
+    output_schema: Mapping[str, JsonValue] | None = None
 
     def writes(self, options: Collection[str | FlagFact]) -> bool:
         """Whether this invocation may mutate state.

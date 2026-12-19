@@ -186,7 +186,7 @@ describe('MirageRpcServer', () => {
   it('does not send a validated call to a reinstalled source', async () => {
     const ws = new Workspace({})
     const rpc = new MirageRpcServer(ws)
-    const tools = { repo: { source: { cli: 'git' }, expose: { mcp: true } } }
+    const tools = { repo: { source: { cli: 'git' }, interfaces: { mcp: true } } }
     const validate = mcp.toolInputError
     const swap = vi.spyOn(mcp, 'toolInputError').mockImplementationOnce(async (tool, given) => {
       const issue = await validate(tool, given)

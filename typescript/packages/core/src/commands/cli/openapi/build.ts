@@ -134,7 +134,14 @@ export function buildCli(source: OpenAPISource): CLI {
         const pages = leaves[index]?.[2] ?? false
         const fn: CLIVerbFn<OpenAPIAccessor> = (accessor, paths, texts, ctx) =>
           callOperation(op, inputs, pages, accessor, paths, texts, ctx)
-        return [op.name, new CLIHandler({ fn, write: !READ_METHODS.has(op.method) })]
+        return [
+          op.name,
+          new CLIHandler({
+            fn,
+            write: !READ_METHODS.has(op.method),
+            outputSchema: op.outputSchema ?? null,
+          }),
+        ]
       }),
     ),
     configModel: OpenAPIConfig,

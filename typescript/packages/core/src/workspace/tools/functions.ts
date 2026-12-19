@@ -30,6 +30,7 @@ import type { FlagInput, FlagKind } from '../../commands/cli/types.ts'
 import { ownsArgv } from '../../commands/cli/walk.ts'
 import { argumentDest } from '../../commands/spec/compile.ts'
 import { type Argument, CommandSpec, type CommandSpecInit } from '../../commands/spec/types.ts'
+import { LITERAL_KEYS, MAP_KEYS } from '../../core/openapi/constants.ts'
 import { compactJsonText } from '../../core/render/json.ts'
 import { type IOResult, materialize } from '../../io/types.ts'
 import { FunctionError } from '../../runtime/errors.ts'
@@ -83,14 +84,37 @@ const SCALARS: Readonly<Record<Exclude<FlagKind, 'json'>, string>> = {
   file: 'string',
 }
 
+/** Rebase local schema pointers without changing literal data or nested resources. */
+function nestedResult(schema: JsonValue, names = false): JsonValue {
+  if (Array.isArray(schema)) return schema.map((item) => nestedResult(item))
+  if (!isRecord(schema) || (!names && Object.hasOwn(schema, '$id'))) return schema
+  const result: Record<string, JsonValue> = Object.create(null) as Record<string, JsonValue>
+  for (const [key, value] of Object.entries(schema)) {
+    if (names) result[key] = nestedResult(value)
+    else if (LITERAL_KEYS.has(key)) result[key] = value
+    else if (
+      (key === '$ref' || key === '$dynamicRef') &&
+      typeof value === 'string' &&
+      (value === '#' || value.startsWith('#/'))
+    ) {
+      result[key] = '#/properties/result' + value.slice(1)
+    } else result[key] = nestedResult(value, MAP_KEYS.has(key))
+  }
+  return result
+}
+
 /**
  * One subcommand of an installed CLI as a function a program calls.
  * Mirrors Python's `ToolFunction`.
  */
 export class ToolFunction {
   readonly owner: Activity | undefined
-  readonly sourceName: string | undefined
+  /** Stable registration key, independent of the command name in words. */
+  readonly sourceName: string
   readonly pythonContainers: boolean
+  readonly kind: string
+  readonly outputSchema: Readonly<Record<string, JsonValue>> | null
+  readonly readOnly: boolean
 
   /**
    * @param name what a program calls it by, `mcp__gh__pr_list`.
@@ -103,7 +127,7 @@ export class ToolFunction {
    * @param opening the words the line opens with in place of `words`, each
    *   command's own options after its word, for a subcommand under commands
    *   that take options; null when none does.
-   * @param options registration identities and Python container conversions.
+   * @param options registration identity, result schema, effect and Python container conversions.
    */
   constructor(
     readonly name: string,
@@ -113,15 +137,65 @@ export class ToolFunction {
     readonly lower: (given: Readonly<Record<string, JsonValue>>) => string[],
     readonly opening: ((given: Readonly<Record<string, JsonValue>>) => string[]) | null = null,
     readonly tool?: MCPTool,
-    options: Partial<Pick<ToolFunction, 'owner' | 'sourceName' | 'pythonContainers'>> = {},
+    options: Partial<
+      Pick<
+        ToolFunction,
+        'owner' | 'sourceName' | 'pythonContainers' | 'kind' | 'outputSchema' | 'readOnly'
+      >
+    > = {},
   ) {
     this.owner = options.owner
-    this.sourceName = options.sourceName
+    this.sourceName = options.sourceName ?? ''
     this.pythonContainers = options.pythonContainers ?? false
+    this.kind = options.kind ?? 'cli'
+    this.outputSchema = options.outputSchema ?? null
+    this.readOnly = options.readOnly ?? false
+  }
+
+  /** Preserve the original operation through aliasing and registration. */
+  withRegistration(
+    changes: Partial<
+      Pick<ToolFunction, 'name' | 'owner' | 'sourceName' | 'kind' | 'outputSchema' | 'readOnly'>
+    >,
+  ): ToolFunction {
+    return new ToolFunction(
+      changes.name ?? this.name,
+      this.words,
+      this.description,
+      this.inputSchema,
+      this.lower,
+      this.opening,
+      this.tool,
+      {
+        owner: this.owner,
+        sourceName: this.sourceName,
+        pythonContainers: this.pythonContainers,
+        kind: this.kind,
+        outputSchema: this.outputSchema,
+        readOnly: this.readOnly,
+        ...changes,
+      },
+    )
   }
 
   get definition(): Readonly<Record<string, JsonValue>> | undefined {
-    if (!this.tool) return undefined
+    if (!this.tool) {
+      const schema = this.outputSchema
+      if (!this.readOnly && schema === null) return undefined
+      const entry: Record<string, JsonValue> = {
+        name: this.name,
+        description: this.description,
+        inputSchema: this.inputSchema,
+        annotations: { readOnlyHint: this.readOnly },
+      }
+      if (schema !== null) {
+        entry.outputSchema =
+          schema.type === 'object'
+            ? schema
+            : { type: 'object', properties: { result: nestedResult(schema) }, required: ['result'] }
+      }
+      return entry
+    }
     return {
       ...(this.tool.definition ?? {
         description: this.description,
@@ -130,6 +204,36 @@ export class ToolFunction {
       }),
       name: this.name,
     }
+  }
+
+  /** Render a generated call for MCP or Code Mode. */
+  async mcpResult(text: string, failed: boolean): Promise<Record<string, JsonValue>> {
+    const result: Record<string, JsonValue> = { content: [{ type: 'text', text }], isError: failed }
+    if (failed) return result
+    const schema = this.outputSchema
+    let value: JsonValue
+    try {
+      value = parsed(text, schema !== null)
+      if (schema !== null) {
+        const { CfWorkerJsonSchemaValidator } =
+          await import('@modelcontextprotocol/client/validators/cf-worker')
+        const check = new CfWorkerJsonSchemaValidator().getValidator(
+          structuredClone(schema) as JsonSchemaType,
+        )
+        if (!check(value).valid) throw new Error('output does not match the result schema')
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.name : 'Error'
+      logger.debug?.(`invalid tool result: ${reason}`)
+      return failure(
+        'The command completed, but its output could not be validated. ' +
+          'Check the outcome before retrying.\n' +
+          text,
+      )
+    }
+    if (schema !== null && schema.type !== 'object') result.structuredContent = { result: value }
+    else if (isRecord(value)) result.structuredContent = value
+    return result
   }
 
   /** The shell line a call with `given` runs; throws for an argument the subcommand cannot take. */
@@ -476,7 +580,7 @@ function sourced(
   description: string,
   schema: Readonly<Record<string, JsonValue>>,
   flags: boolean,
-  options: { tool?: MCPTool; sourceName?: string; pythonContainers?: boolean } = {},
+  options: { tool?: MCPTool; pythonContainers?: boolean } = {},
 ): ToolFunction {
   const inputs = flags ? flagLeaf('', '', schema)[1] : null
   const properties = isRecord(schema.properties) ? schema.properties : {}
@@ -503,68 +607,105 @@ function flagSchema(
   return takesFlags(flat) ? [flat, true] : [schema, false]
 }
 
+function sourceKind(install: CLIInstall | MCPInstall): string {
+  if ('source' in install || install.cli.mcp) return 'mcp'
+  const { cli } = install
+  if (cli.openapi) return 'openapi'
+  if (cli.functions) return 'functions'
+  if (cli.script) return 'script'
+  if (cli.program) return 'program'
+  return 'cli'
+}
+
 /** The native tools or generated functions of one registration. */
 export function functionsOf(install: CLIInstall | MCPInstall): ToolFunction[] {
-  const head = install.name
-  const key = toolName(install)
-  if ('source' in install)
-    return install.source.tools.map(
-      (tool) =>
-        new ToolFunction(
-          tool.name,
-          [head, tool.name],
-          tool.description,
-          tool.inputSchema,
-          jsonWords,
-          null,
-          tool,
-          { sourceName: key },
-        ),
-    )
-  const cli = install.cli
-  const mcp = cli.mcp
-  if (mcp !== null)
-    return mcp.tools.map((tool) => {
-      const [schema, flags] = flagSchema(tool.inputSchema)
-      return sourced(tool.name, [head, commandWord(tool.name)], tool.description, schema, flags, {
-        tool,
-        sourceName: key,
-      })
+  const sourceName = toolName(install)
+  const kind = sourceKind(install)
+  return Array.from(leavesOf(install, sourceName), (fn) => {
+    let outputSchema: ToolFunction['outputSchema']
+    let readOnly: boolean
+    if (fn.tool) {
+      const schema = fn.tool.definition?.outputSchema
+      outputSchema = isRecord(schema) ? schema : null
+      const { readOnlyHint, destructiveHint } = fn.tool.annotations
+      readOnly =
+        readOnlyHint === true && (destructiveHint === undefined || destructiveHint === false)
+    } else {
+      const leaf = 'cli' in install ? install.cli.handlers[fn.words.slice(1).join(' ')] : undefined
+      outputSchema = leaf?.outputSchema ?? null
+      readOnly =
+        (kind === 'cli' || kind === 'openapi') &&
+        !!leaf?.fn &&
+        !leaf.write &&
+        !leaf.writeWhen.length &&
+        leaf.writeIf === null
+    }
+    return fn.withRegistration({
+      owner: install.activity,
+      sourceName,
+      kind,
+      outputSchema,
+      readOnly,
     })
-  const openapi = cli.openapi
-  if (openapi !== null)
-    return openapi.operations.map((operation) =>
-      sourced(
+  })
+}
+
+function* leavesOf(install: CLIInstall | MCPInstall, key: string): Generator<ToolFunction> {
+  const head = install.name
+  if ('source' in install) {
+    for (const tool of install.source.tools)
+      yield new ToolFunction(
+        tool.name,
+        [head, tool.name],
+        tool.description,
+        tool.inputSchema,
+        jsonWords,
+        null,
+        tool,
+      )
+    return
+  }
+  const cli = install.cli
+  if (cli.mcp) {
+    for (const tool of cli.mcp.tools) {
+      const [schema, flags] = flagSchema(tool.inputSchema)
+      yield sourced(tool.name, [head, commandWord(tool.name)], tool.description, schema, flags, {
+        tool,
+      })
+    }
+    return
+  }
+  if (cli.openapi) {
+    for (const operation of cli.openapi.operations)
+      yield sourced(
         identifier(PREFIX, key, operation.name),
         [head, operation.name],
         operation.description,
         operation.inputSchema,
         true,
-      ),
-    )
-  const functions = cli.functions
-  if (functions !== null)
-    return functions.functions.map((one) =>
-      sourced(
+      )
+    return
+  }
+  if (cli.functions) {
+    for (const one of cli.functions.functions)
+      yield sourced(
         identifier(PREFIX, key, one.name),
         [head, one.name.replaceAll('_', '-')],
         one.description,
         one.inputSchema,
         true,
         { pythonContainers: Boolean(one.conversions?.size) },
-      ),
-    )
-  const found: ToolFunction[] = []
+      )
+    return
+  }
+  const raw = ownsArgv(cli)
   for (const [path, leaf] of leaves(cli.spec)) {
     const name = identifier(PREFIX, key, path.length > 0 ? path.join('_') : key)
     const words = [head, ...path]
-    found.push(
-      ownsArgv(cli) || !takesProperties(leaf)
-        ? new ToolFunction(name, words, leaf.description ?? '', WORDS_SCHEMA, typedWords)
-        : specFunction(name, words, leaf, parentsOf(cli.spec, path)),
-    )
+    yield raw || !takesProperties(leaf)
+      ? new ToolFunction(name, words, leaf.description ?? '', WORDS_SCHEMA, typedWords)
+      : specFunction(name, words, leaf, parentsOf(cli.spec, path))
   }
-  return found
 }
 
 function parentsOf(root: CommandSpec, path: readonly string[]): CommandSpec[] {
@@ -634,24 +775,8 @@ export function resolveFunctions(
   for (const { install, fn } of operations) {
     const one = fn.tool && (target === 'codex' || taken.has(fn.name)) ? qualified(fn, seen) : fn
     seen.add(one.name)
-    if (target === 'mcp' ? install.mcp === true : install.codeMode !== false)
-      table.set(
-        one.name,
-        new ToolFunction(
-          one.name,
-          one.words,
-          one.description,
-          one.inputSchema,
-          one.lower,
-          one.opening,
-          one.tool,
-          {
-            owner: install.activity,
-            sourceName: one.sourceName,
-            pythonContainers: one.pythonContainers,
-          },
-        ),
-      )
+    const enabled = target === 'mcp' ? install.mcp === true : install.codeMode !== false
+    if (enabled) table.set(one.name, one)
   }
   return table
 }
@@ -668,20 +793,11 @@ __import__`.split(/\s+/),
 )
 
 function qualified(fn: ToolFunction, taken: ReadonlySet<string>): ToolFunction {
-  const base = fn.tool ? identifier(PREFIX, fn.sourceName ?? fn.words[0] ?? '', fn.name) : fn.name
+  const base = fn.tool ? identifier(PREFIX, fn.sourceName || (fn.words[0] ?? ''), fn.name) : fn.name
   let name = base
   let index = 1
   while (taken.has(name)) name = `${base}__${String(++index)}`
-  return new ToolFunction(
-    name,
-    fn.words,
-    fn.description,
-    fn.inputSchema,
-    fn.lower,
-    fn.opening,
-    fn.tool,
-    fn,
-  )
+  return fn.withRegistration({ name })
 }
 
 /** Give tools that shadow builtins or lack a Python identifier a callable name. */
@@ -708,17 +824,19 @@ const MAX_DEPTH = 100
  * deeper than MAX_DEPTH levels stays text: a runtime's bridge encodes a value
  * a frame or more a level, and text crosses any.
  */
-function parsed(text: string): JsonValue {
+function parsed(text: string, strict = false): JsonValue {
   const start = text.replace(/^[ \t\n\r]+/, '')
-  if (!start.startsWith('{') && !start.startsWith('[')) return text
+  if (!strict && !start.startsWith('{') && !start.startsWith('[')) return text
   let value: JsonValue
   try {
     value = JSON.parse(text) as JsonValue
   } catch (error) {
+    if (strict) throw error
     logger.debug?.('a function answered text that opens like JSON and is not', error)
     return text
   }
   if (deeper(value, MAX_DEPTH)) {
+    if (strict) throw new SyntaxError('JSON result too deep')
     logger.debug?.(`a function answered JSON nested past ${String(MAX_DEPTH)} levels`)
     return text
   }
@@ -748,8 +866,8 @@ function deeper(value: JsonValue, limit: number): boolean {
  * error text (`FunctionError`). `codex` answers an MCP result,
  * `{content: [{type: 'text', text}], isError}`, for a line that fails too; a
  * line that succeeds printing a JSON object, such as an API's reply, also
- * answers it as `structuredContent`, as an MCP server sends a structured
- * result. Mirrors Python's `call_function`.
+ * answers it as `structuredContent`. MCP requires an object, so other
+ * declared JSON results go under `structuredContent.result`.
  */
 export async function callFunction(
   one: ToolFunction,
@@ -759,12 +877,7 @@ export async function callFunction(
   signal?: AbortSignal,
 ): Promise<JsonValue> {
   const [text, failed] = await invokeFunction(one, given, (line, call) => shell(line, call, signal))
-  if (mode === 'codex') {
-    const structured = failed ? null : parsed(text)
-    return isRecord(structured)
-      ? { content: [{ type: 'text', text }], isError: failed, structuredContent: structured }
-      : { content: [{ type: 'text', text }], isError: failed }
-  }
+  if (mode === 'codex') return one.mcpResult(text, failed)
   if (failed) throw new FunctionError(one.name, text)
   return parsed(text)
 }

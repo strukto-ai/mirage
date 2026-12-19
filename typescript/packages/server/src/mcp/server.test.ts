@@ -17,7 +17,15 @@ import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { MCP_TOOL_NAMES } from '@struktoai/mirage-core/workspace/tools/constants'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
-import { Workspace, functionsCli } from '@struktoai/mirage-node'
+import {
+  CLI,
+  CLIHandler,
+  type CommandFnResult,
+  CommandSpec,
+  IOResult,
+  Workspace,
+  functionsCli,
+} from '@struktoai/mirage-node'
 import { stderr, stdout } from 'node:process'
 import { describe, expect, it, vi } from 'vitest'
 import * as ioSerde from '../io_serde.ts'
@@ -95,8 +103,8 @@ describe('createMirageMcpServer', () => {
       client.setNotificationHandler('notifications/tools/list_changed', update)
       await client.listTools()
       await client.listTools()
-      await ws.addTools({ hidden: { source: { cli: 'git' }, expose: { cli: true } } })
-      await ws.addTools({ repo: { source: { cli: 'git' }, expose: { mcp: true } } })
+      await ws.addTools({ hidden: { source: { cli: 'git' }, interfaces: { cli: true } } })
+      await ws.addTools({ repo: { source: { cli: 'git' }, interfaces: { mcp: true } } })
       expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(
         'mcp__repo__version',
       )
@@ -324,6 +332,46 @@ def cancel():
       await expect(
         client.callTool({ name: 'mcp__orders__quote', arguments: { weight: 2 } }),
       ).rejects.toThrow(/not found/)
+    } finally {
+      await client.close()
+      await server.close()
+      await workspace.close()
+    }
+  })
+
+  it('lists CLI result schemas and returns structured content', async () => {
+    const workspace = mkWs()
+    const outputSchema = { type: 'object', properties: { id: { type: 'integer' } } }
+    const reply = '{"id": 42}'
+    const order = (): CommandFnResult => [new TextEncoder().encode(reply), new IOResult()]
+    const cli = new CLI({
+      spec: new CommandSpec({
+        name: 'orders',
+        subcommands: [new CommandSpec({ name: 'get' }), new CommandSpec({ name: 'create' })],
+      }),
+      handlers: {
+        get: new CLIHandler({ fn: order, outputSchema }),
+        create: new CLIHandler({ fn: order, write: true, outputSchema }),
+      },
+    })
+    workspace.registerCli('orders', cli, null, { mcp: true })
+    const server = createMirageMcpServer(workspace)
+    const client = new Client({ name: 'mirage-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    try {
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const tools = new Map((await client.listTools()).tools.map((t) => [t.name, t]))
+      const get = tools.get('mcp__orders__get')
+      expect(get?.outputSchema).toEqual(outputSchema)
+      expect(get?.annotations?.readOnlyHint).toBe(true)
+      const create = tools.get('mcp__orders__create')
+      expect(create?.outputSchema).toEqual(outputSchema)
+      expect(create?.annotations?.readOnlyHint).not.toBe(true)
+      const result = await client.callTool({ name: 'mcp__orders__get', arguments: {} })
+      expect(result.isError).not.toBe(true)
+      expect(firstText(result.content)).toBe(reply)
+      expect(result.structuredContent).toEqual({ id: 42 })
     } finally {
       await client.close()
       await server.close()

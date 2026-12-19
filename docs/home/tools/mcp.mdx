@@ -44,7 +44,7 @@ is its shell command:
         "tracker": {
             "source": {"mcp": url},
             "config": {"auth": auth},
-            "expose": {"cli": "issues"},
+            "interfaces": {"cli": "issues"},
         },
     })
     matches = await ws.tools.search("search_issues", mcp=True)
@@ -66,7 +66,7 @@ is its shell command:
       tracker: {
         source: { mcp: url },
         config: { auth },
-        expose: { cli: 'issues' },
+        interfaces: { cli: 'issues' },
       },
     })
     const matches = await ws.tools.search('search_issues', { mcp: true })
@@ -95,7 +95,7 @@ tools:
   everything:
     source: {mcp: {command: npx, args: [-y, "@modelcontextprotocol/server-everything"]}}
     machine: sandbox
-    expose: {cli: everything}
+    interfaces: {cli: everything}
 ```
 
 `everything echo --message hello` then prints `Echo: hello`.
@@ -221,14 +221,14 @@ Snapshots redact the secret and the refresh token.
 
 ## Shell command
 
-`expose.cli` adds a shell command. `cli: true` names it after the entry,
+`interfaces.cli` adds a shell command. `cli: true` names it after the entry,
 and a string names it something else:
 
 ```yaml
 tools:
   deepwiki:
     source: {mcp: https://mcp.deepwiki.com/mcp}
-    expose: {cli: wiki}
+    interfaces: {cli: wiki}
 ```
 
 ```bash
@@ -337,11 +337,11 @@ each skill's folder at the mount's root.
 
 ## Control access
 
-- `expose: {mcp: false}` hides the tools from MCP clients and keeps them
-  in Code Mode; `expose: {code_mode: false}` keeps them out of programs.
+- `interfaces: {mcp: false}` hides the tools from MCP clients and keeps them
+  in Code Mode; `interfaces: {code_mode: false}` keeps them out of programs.
 - A [profile](/home/configuration/session) refuses single tools. Without
   a shell command, a rule names the entry and the tool's own name
-  (`tracker` and `delete_issue`); with `expose: {cli: issues}`, the shell
+  (`tracker` and `delete_issue`); with `interfaces: {cli: issues}`, the shell
   names (`issues delete-issue`), for every way of calling it.
 - A tool the server marks `readOnlyHint` runs as a read; every other tool
   counts as a write.

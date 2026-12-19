@@ -89,8 +89,8 @@ import { norm } from './utils/path.ts'
 import { isPlainObject } from './utils/records.ts'
 import { parseLimit } from './utils/size.ts'
 import { compareCodePoints } from './utils/sort.ts'
-import { checkExposure, checkSourceName } from './workspace/tools/registry.ts'
-import type { ToolRegistration } from './workspace/tools/types.ts'
+import { checkInterfaces, checkSourceName } from './workspace/tools/registry.ts'
+import type { ResolvedToolInterfaces, ToolRegistration } from './workspace/tools/types.ts'
 import { coerceReadPolicy, resolveReadSpec } from './workspace/mount/read_policy.ts'
 import { Mount } from './workspace/mount/spec.ts'
 import { coerceWritePolicy } from './workspace/mount/write_policy.ts'
@@ -699,7 +699,7 @@ export function stdioCommand(
   return 'cwd' in ref ? { ...found, cwd } : found
 }
 
-interface ToolExposure {
+interface ToolInterfaces {
   cli?: string | boolean
   code_mode?: boolean
   mcp?: boolean
@@ -711,7 +711,7 @@ export interface ToolBlock<
 > {
   source: Source
   connection?: string
-  expose?: ToolExposure
+  interfaces?: ToolInterfaces
   machine?: string
   runtime?: string | null
   config?: Record<string, unknown>
@@ -766,14 +766,17 @@ function sandboxNames(machines: unknown): Set<string> {
   return names
 }
 
-function toolExposure(
+function toolInterfaces(
+  name: string,
   source: ToolSource,
-  expose: ToolExposure,
-): { shell: string | boolean; code: boolean; individual: boolean } {
+  requested: ToolInterfaces,
+): ResolvedToolInterfaces {
+  const cli = requested.cli ?? source.mcp === undefined
   return {
-    shell: expose.cli ?? source.mcp === undefined,
-    code: expose.code_mode ?? source.program === undefined,
-    individual: expose.mcp ?? source.mcp !== undefined,
+    alias: typeof cli === 'string' ? cli : name,
+    shell: cli !== false,
+    codeMode: requested.code_mode ?? source.program === undefined,
+    mcp: requested.mcp ?? source.mcp !== undefined,
   }
 }
 
@@ -785,7 +788,7 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
     if (!isPlainObject(block)) throw new Error(`${at} must be a mapping`)
     validateDocument('config', block, at, { names: 'tool' })
     checkConnectionName(block.connection)
-    const { expose = {}, config = {}, machine = IN_PROCESS, runtime = null } = block
+    const { interfaces: requested = {}, config = {}, machine = IN_PROCESS, runtime = null } = block
     let source = block.source
     if (source === 'mcp' || source === 'openapi') {
       if (block.connection == null) throw new Error(`${at}: source shorthand requires a connection`)
@@ -812,21 +815,21 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
     validateDocument('config', source, at + '.source', { names: 'tool_source' })
     if (typeof source.cli === 'string' && SOURCE_CLIS.has(source.cli))
       throw new Error(`${at}: use source.mcp or source.openapi directly`)
-    if (!isPlainObject(expose)) throw new Error(`${at}: expose must be a mapping`)
-    validateDocument('config', expose, at + '.expose', { names: 'tool_exposure' })
-    for (const [key, value] of Object.entries(expose)) {
+    if (!isPlainObject(requested)) throw new Error(`${at}: interfaces must be a mapping`)
+    validateDocument('config', requested, at + '.interfaces', { names: 'tool_interfaces' })
+    for (const [key, value] of Object.entries(requested)) {
       if (typeof value !== 'boolean' && !(key === 'cli' && typeof value === 'string'))
         throw new Error(
-          `${at}: expose.${key} must be a boolean${key === 'cli' ? ' or command name' : ''}`,
+          `${at}: interfaces.${key} must be a boolean${key === 'cli' ? ' or command name' : ''}`,
         )
     }
-    const { shell, code, individual } = toolExposure(source, expose)
-    const key = typeof shell === 'string' ? shell : name
+    const interfaces = toolInterfaces(name, source, requested)
+    const key = interfaces.alias
     checkSourceName(name)
     if (!key || /\s/.test(key) || names.has(key))
       throw new Error(`invalid or duplicate registration name: '${key}'`)
     names.add(key)
-    checkExposure(name, shell, code, individual)
+    checkInterfaces(name, interfaces.shell, interfaces.codeMode, interfaces.mcp)
     if (typeof machine !== 'string') throw new Error(`${at}: machine must be a string`)
     if (runtime !== null && typeof runtime !== 'string')
       throw new Error(`${at}: runtime must be a string`)
@@ -1273,7 +1276,7 @@ async function cliEntry(
   name: string,
   block: ToolBlock<ToolSource>,
   host?: ConfigHost,
-): Promise<string | CLI> {
+): Promise<CLI> {
   const { source, machine = IN_PROCESS } = block
   if (source.program !== undefined)
     return new CLI({ spec: new CommandSpec({ name }), program: source.program, machine })
@@ -1302,7 +1305,7 @@ async function cliEntry(
   if (required !== machine) {
     throw new Error(`tools entry '${name}': cli '${ref}' runs on '${required}', not '${machine}'`)
   }
-  if (!isRef) return ref
+  if (!isRef) return value as CLI
   return value instanceof CLI ? value : new CLI(value as CLI)
 }
 
@@ -1361,7 +1364,7 @@ async function discover(
   }
 }
 
-/** Build one set of entries for all three interfaces. */
+/** Build one set of entries for all interfaces. */
 async function registrations(
   tools: Readonly<Record<string, ToolBlock<ToolSource>>>,
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
@@ -1373,16 +1376,16 @@ async function registrations(
     ToolRegistration
   >
   for (const [name, block] of Object.entries(tools)) {
-    const { source, expose = {} } = block
-    const { shell, code, individual } = toolExposure(source, expose)
-    const key = typeof shell === 'string' ? shell : name
+    const { source, interfaces: requested = {} } = block
+    const interfaces = toolInterfaces(name, source, requested)
+    const key = interfaces.alias
     const config = await resolveConfigSecrets(toolSettings(block), sources, `tools.${name}.config`)
-    let spec: CLI | string
+    let spec: CLI
     if (source.mcp !== undefined) {
       try {
         const server = await mcpSource(config, machines.get(block.machine ?? '') ?? null)
-        if (!shell) {
-          out[key] = [server, config, code, individual]
+        if (!interfaces.shell) {
+          out[name] = { spec: server, config, interfaces }
           continue
         }
         spec = buildMcpCli({ ...server, server: name })
@@ -1398,10 +1401,14 @@ async function registrations(
     } else {
       spec = await cliEntry(key, block, host)
     }
-    if (shell !== true) out[name] = [spec, config, code, individual, shell !== false, key]
-    else if (individual) out[key] = [spec, config, code, individual]
-    else if (!code || source.program !== undefined) out[key] = [spec, config, code]
-    else out[key] = [spec, config]
+    out[name] = {
+      spec,
+      config,
+      interfaces:
+        spec.program != null && requested.code_mode === undefined
+          ? { ...interfaces, codeMode: false }
+          : interfaces,
+    }
   }
   return out
 }

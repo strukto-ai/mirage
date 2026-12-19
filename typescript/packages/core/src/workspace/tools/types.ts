@@ -22,16 +22,20 @@ import type { CodeRuntime } from '../../runtime/types.ts'
 import type { JsonValue } from '../../types.ts'
 import type { Activity } from '../../utils/activity.ts'
 
-export type ToolRegistration =
-  | [spec: string | CLI, config: Record<string, unknown> | null, codeMode?: boolean]
-  | [
-      spec: string | CLI | MCPSource,
-      config: Record<string, unknown> | null,
-      codeMode: boolean,
-      mcp: boolean,
-      shell?: boolean,
-      alias?: string,
-    ]
+/** Dispatch name and enabled interfaces after resolving source defaults. */
+export interface ResolvedToolInterfaces {
+  readonly codeMode: boolean
+  readonly mcp: boolean
+  readonly shell: boolean
+  readonly alias: string
+}
+
+/** One prepared tool, keyed by source name independently of its shell alias. */
+export interface ToolRegistration {
+  readonly spec: string | CLI | MCPSource
+  readonly config?: Record<string, unknown> | null
+  readonly interfaces?: ResolvedToolInterfaces
+}
 
 /**
  * One installed CLI: a head word bound to a program tree.

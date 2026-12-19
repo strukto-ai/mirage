@@ -146,7 +146,7 @@ describe('cloneWorkspaceWithOverride', () => {
 
   it('uses source names with or without CLI aliases', () => {
     const tools = {
-      deepwiki: { source: { mcp: 'https://example.test' }, expose: { cli: 'wiki' } },
+      deepwiki: { source: { mcp: 'https://example.test' }, interfaces: { cli: 'wiki' } },
       wiki: { config: { account: 'other' } },
       api: { source: { openapi: './spec.yaml' }, config: { base_url: 'https://example.test' } },
     }

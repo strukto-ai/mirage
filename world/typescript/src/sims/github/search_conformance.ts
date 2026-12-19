@@ -92,7 +92,7 @@ export async function searchConformance(endpoint: string): Promise<number> {
   const base = `http://127.0.0.1:${mirrorAddress.port}`
   const ws = new Workspace(
     { '/scratch': new RAMVFS() },
-    { mode: 'exec', tools: { gh: ['gh', { token: 'integ', base_url: base }] } },
+    { mode: 'exec', tools: { gh: { spec: 'gh', config: { token: 'integ', base_url: base } } } },
   )
   try {
     const reset = await fetch(`${endpoint}/reset`, {

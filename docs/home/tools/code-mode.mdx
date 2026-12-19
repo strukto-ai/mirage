@@ -52,7 +52,7 @@ sends only `code`:
 {"code": "print(6 * 7)"}
 ```
 
-To keep DeepWiki's tools inside programs only, add `expose: {mcp: false}`
+To keep DeepWiki's tools inside programs only, add `interfaces: {mcp: false}`
 under `tools.deepwiki`.
 
 ## Find tools inside a program
@@ -149,7 +149,7 @@ turns. OpenAI Agents has ready adapters for
 ## What becomes a function
 
 Every source under [`tools`](/home/configuration/workspace#tools) appears
-in programs unless its `expose.code_mode` is `false`.
+in programs unless its `interfaces.code_mode` is `false`.
 
 | Source | Python | JavaScript |
 | --- | --- | --- |
@@ -173,6 +173,22 @@ The top-level `code_mode` setting in `workspace.yaml` picks the shape.
 | Success | MCP `content` and `isError: false`, plus `structuredContent` when the call prints one JSON object, such as an API's reply | The structured value, else the text with JSON parsed |
 | Failure | `isError: true` with the error in `content` | Python raises `RuntimeError`. JavaScript throws `McpToolError`. |
 | JavaScript output | `text(value)` prints, `exit()` stops early | The last expression and anything `log(...)` prints |
+
+Generated CLI and OpenAPI tools include `outputSchema` in their MCP
+definitions when the handler declares a JSON result or the API describes
+one unambiguous JSON success response. A tool gets `readOnlyHint: true`
+only when every invocation is read-only.
+
+MCP and `codex` keep the original text in `content`. For an object schema,
+read the object directly from `structuredContent`. For other declared
+schemas, read `structuredContent.result`. For example, a tool returning
+`[10, 15]` with an array schema gives you `{"result": [10, 15]}` in
+`structuredContent`.
+
+If the command succeeds but Mirage cannot validate its declared JSON
+result, MCP and `codex` return `isError: true` without `structuredContent`.
+The text explains that the command completed and includes its output.
+Check the outcome before retrying a write.
 
 ## Keep a value for a later program
 

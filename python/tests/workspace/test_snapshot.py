@@ -952,7 +952,7 @@ async def test_an_mcp_command_runs_on_the_loaded_workspace_s_machine(tmp_path):
             "loud": {
                 "source": {"mcp": server},
                 "machine": "box",
-                "expose": {"cli": "loud"},
+                "interfaces": {"cli": "loud"},
             }
         }
     )
@@ -981,7 +981,7 @@ async def test_an_mcp_command_s_env_is_hidden_and_given_back_on_load(
                 "source": {"mcp": server},
                 "machine": "box",
                 "config": {"env": {"TOKEN": "s3cr3t"}},
-                "expose": {"cli": "loud"},
+                "interfaces": {"cli": "loud"},
             }
         }
     )

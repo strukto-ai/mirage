@@ -46,7 +46,7 @@ export interface OverrideShape {
     string,
     {
       source?: Record<string, unknown>
-      expose?: Record<string, unknown>
+      interfaces?: Record<string, unknown>
       config?: Record<string, unknown>
       machine?: string
     }
@@ -73,9 +73,9 @@ export function overrideTools(override: OverrideShape | null | undefined): ToolO
       (entry.config !== undefined && !isPlainObject(entry.config))
     )
       throw new Error('override tools entries need a config or source')
-    const { source = {}, expose = {} } = entry
-    if (!isPlainObject(source) || !isPlainObject(expose))
-      throw new Error('override tool source and expose must be mappings')
+    const { source = {}, interfaces = {} } = entry
+    if (!isPlainObject(source) || !isPlainObject(interfaces))
+      throw new Error('override tool source and interfaces must be mappings')
     const config: Record<string, unknown> = { ...entry.config }
     const stdio = stdioCommand(source)
     if (stdio !== null) Object.assign(config, stdio, { machine: entry.machine ?? null })

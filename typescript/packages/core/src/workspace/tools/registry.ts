@@ -27,7 +27,7 @@ import * as z from 'zod'
 import { ABORT_JOIN_MS, abortable } from '../../utils/abort.ts'
 import { Activity } from '../../utils/activity.ts'
 import { SystemClock, type Clock } from '../../utils/clock.ts'
-import type { ToolRegistration, CLIInstall, MCPInstall } from './types.ts'
+import type { ToolRegistration, CLIInstall, MCPInstall, ResolvedToolInterfaces } from './types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
 export function toolName(install: CLIInstall | MCPInstall): string {
@@ -41,14 +41,16 @@ export function checkSourceName(name: string): void {
     throw new Error(`invalid tool source name: '${name}'`)
 }
 
-export function checkExposure(
+export function checkInterfaces(
   name: string,
   shell: string | boolean,
   codeMode: boolean,
   mcp: boolean,
 ): void {
   if (!shell && !codeMode && !mcp)
-    throw new Error(`tools entry '${name}': expose at least one of cli, mcp or code_mode`)
+    throw new Error(
+      `tools entry '${name}': enable at least one of cli, mcp or code_mode in interfaces`,
+    )
 }
 
 /**
@@ -113,14 +115,13 @@ export class ToolRegistry {
 
   /** Install prepared entries synchronously during setup or a live update. */
   installEntries(entries: Readonly<Record<string, ToolRegistration>>): void {
-    for (const [cliName, entry] of Object.entries(entries)) {
-      const [specOrKey, cliConfig, codeMode, mcp, shell, alias] = entry
-      if (typeof specOrKey !== 'string' && 'tools' in specOrKey) {
-        this.installMcp(cliName, specOrKey, cliConfig ?? {}, codeMode, mcp)
+    for (const [name, { spec, config, interfaces }] of Object.entries(entries)) {
+      if (typeof spec !== 'string' && 'tools' in spec) {
+        this.installMcp(name, spec, config ?? {}, interfaces)
         continue
       }
-      const cliSpec = typeof specOrKey === 'string' ? cliSpecFor(specOrKey) : specOrKey
-      this.install(alias ?? cliName, cliSpec, cliConfig, codeMode, mcp, shell, cliName)
+      const cli = typeof spec === 'string' ? cliSpecFor(spec) : spec
+      this.install(interfaces?.alias ?? name, cli, config, { ...interfaces, sourceName: name })
     }
   }
 
@@ -155,14 +156,17 @@ export class ToolRegistry {
     name: string,
     spec: CLI,
     config: Record<string, unknown> | null = null,
-    codeMode = spec.program === null,
-    mcp = false,
-    shellEnabled = true,
-    sourceName: string | undefined = spec.mcp?.server,
+    options: Partial<Omit<ResolvedToolInterfaces, 'alias'>> & { sourceName?: string } = {},
   ): CLIInstall {
+    const {
+      codeMode = spec.program === null,
+      mcp = false,
+      shell: shellEnabled = true,
+      sourceName = spec.mcp?.server,
+    } = options
     this.checkInstall(name, codeMode, mcp, false, sourceName)
     if (typeof shellEnabled !== 'boolean') throw new Error(`CLI '${name}': shell must be a boolean`)
-    checkExposure(name, shellEnabled, codeMode, mcp)
+    checkInterfaces(name, shellEnabled, codeMode, mcp)
     const validated = this.validateConfig(name, spec, config)
     const install: CLIInstall = {
       name,
@@ -184,11 +188,11 @@ export class ToolRegistry {
     name: string,
     source: MCPSource,
     config: MCPConfig | Record<string, unknown> | null,
-    codeMode = true,
-    mcp = true,
+    options: Partial<Omit<ResolvedToolInterfaces, 'alias' | 'shell'>> = {},
   ): MCPInstall {
+    const { codeMode = true, mcp = true } = options
     this.checkInstall(name, codeMode, mcp, true)
-    checkExposure(name, false, codeMode, mcp)
+    checkInterfaces(name, false, codeMode, mcp)
     let validated: MCPConfig
     try {
       validated = parseMCPConfig(config ?? {})

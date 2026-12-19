@@ -17,7 +17,7 @@ import functools
 import json
 import logging
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Literal
 
@@ -34,6 +34,7 @@ from mirage.commands.cli.walk import owns_argv
 from mirage.commands.spec.compile import argument_dest
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.context import bind_caller, current_caller, reset_caller
+from mirage.core.openapi.constants import LITERAL_KEYS, MAP_KEYS
 from mirage.core.render.json import compact_json_text
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.gateway import run_with_egress
@@ -113,6 +114,34 @@ _SCALARS: dict[FlagKind, str] = {
 }
 
 
+def _nested_result(schema: JsonValue, *, names: bool = False) -> JsonValue:
+    """Rebase local pointers inside an MCP result wrapper.
+
+    Args:
+        schema (JsonValue): the schema or a collection of its subschemas.
+        names (bool): keys are user-defined property or definition names.
+    """
+    if isinstance(schema, list):
+        return [_nested_result(item) for item in schema]
+    if not isinstance(schema, dict) or (not names and "$id" in schema):
+        return schema
+    result: dict[str, JsonValue] = {}
+    for key, value in schema.items():
+        if names:
+            result[key] = _nested_result(value)
+        elif key in LITERAL_KEYS:
+            result[key] = value
+        elif (
+            key in ("$ref", "$dynamicRef")
+            and isinstance(value, str)
+            and (value == "#" or value.startswith("#/"))
+        ):
+            result[key] = "#/properties/result" + value[1:]
+        else:
+            result[key] = _nested_result(value, names=key in MAP_KEYS)
+    return result
+
+
 @dataclass(frozen=True)
 class ToolFunction:
     """One subcommand of an installed CLI as a function a program calls.
@@ -133,9 +162,13 @@ class ToolFunction:
             commands that take options; None when none does.
         owner (Activity | None): registration bound to a tool call, without
             retaining its accessor or credentials in the catalog.
-        source_name (str | None): source key for qualifying native names.
+        source_name (str): stable registration key, independent of the
+            command name in ``words``. Empty on unbound functions.
         python_containers (bool): the Python function restores containers
             from their JSON arrays before running.
+        kind (str): the installed source's kind, shared by discovery surfaces.
+        output_schema (Mapping[str, JsonValue] | None): declared JSON result.
+        read_only (bool): the operation is read-only for all arguments.
     """
 
     name: str
@@ -147,14 +180,36 @@ class ToolFunction:
 
     tool: MCPTool | None = None
     owner: Activity | None = None
-    source_name: str | None = None
+    source_name: str = ""
     python_containers: bool = False
+    kind: str = "cli"
+    output_schema: Mapping[str, JsonValue] | None = None
+    read_only: bool = False
 
     @property
     def definition(self) -> dict[str, JsonValue] | None:
-        """Preserve the provider's original tool metadata through discovery."""
+        """The MCP definition for discovery, preserving native provider metadata."""
         if self.tool is None:
-            return None
+            if not self.read_only and self.output_schema is None:
+                return None
+            entry: dict[str, JsonValue] = {
+                "name": self.name,
+                "description": self.description,
+                "inputSchema": dict(self.input_schema),
+                "annotations": {"readOnlyHint": self.read_only},
+            }
+            if self.output_schema is not None:
+                schema = dict(self.output_schema)
+                entry["outputSchema"] = (
+                    schema
+                    if schema.get("type") == "object"
+                    else {
+                        "type": "object",
+                        "properties": {"result": _nested_result(schema)},
+                        "required": ["result"],
+                    }
+                )
+            return entry
         return {
             **(
                 self.tool.definition
@@ -166,6 +221,42 @@ class ToolFunction:
             ),
             "name": self.name,
         }
+
+    def mcp_result(self, text: str, failed: bool) -> dict[str, JsonValue]:
+        """Render a generated call for MCP or Code Mode.
+
+        Args:
+            text (str): the command's original output.
+            failed (bool): whether the command failed.
+        """
+        result: dict[str, JsonValue] = {
+            "content": [{"type": "text", "text": text}],
+            "isError": failed,
+        }
+        if failed:
+            return result
+        schema = self.output_schema
+        try:
+            value = _parsed(text, strict=schema is not None)
+            if schema is not None:
+                jsonschema.validate(value, dict(schema), registry=Registry())
+        except (
+            ValueError,
+            RecursionError,
+            jsonschema.SchemaError,
+            jsonschema.ValidationError,
+            Unresolvable,
+        ) as error:
+            logger.debug("invalid tool result: %s", type(error).__name__)
+            return _failure(
+                "The command completed, but its output could not be validated. "
+                "Check the outcome before retrying.\n" + text
+            )
+        if schema is not None and schema.get("type") != "object":
+            result["structuredContent"] = {"result": value}
+        elif isinstance(value, dict):
+            result["structuredContent"] = value
+        return result
 
     def line(self, arguments: Mapping[str, JsonValue]) -> str:
         """The shell line a call with ``arguments`` runs.
@@ -556,6 +647,7 @@ def _sourced(
     schema: Mapping[str, JsonValue],
     flags: bool,
     *,
+    tool: MCPTool | None = None,
     python_containers: bool = False,
 ) -> ToolFunction:
     """A subcommand built from a schema (an MCP tool, an OpenAPI operation,
@@ -569,6 +661,7 @@ def _sourced(
         description (str): what it does.
         schema (Mapping[str, JsonValue]): the JSON schema of its object.
         flags (bool): its line takes options.
+        tool (MCPTool | None): original MCP definition for a command alias.
         python_containers (bool): the function converts JSON containers.
     """
     properties = schema.get("properties")
@@ -596,6 +689,7 @@ def _sourced(
         description,
         schema,
         lower,
+        tool=tool,
         python_containers=python_containers,
     )
 
@@ -613,56 +707,103 @@ def _flag_schema(
     return (flat, True) if takes_flags(flat) else (schema, False)
 
 
+def _source_kind(install: CLIInstall | MCPInstall) -> str:
+    if isinstance(install, MCPInstall) or install.cli.mcp is not None:
+        return "mcp"
+    cli = install.cli
+    if cli.openapi is not None:
+        return "openapi"
+    if cli.functions is not None:
+        return "functions"
+    if cli.script is not None:
+        return "script"
+    if cli.program is not None:
+        return "program"
+    return "cli"
+
+
 def functions_of(install: CLIInstall | MCPInstall) -> list[ToolFunction]:
     """The native tools or generated functions of one registration.
 
     Args:
         install (CLIInstall | MCPInstall): the installed source.
     """
-    head = install.name
     key = tool_name(install)
+    kind = _source_kind(install)
+    result = []
+    for fn in _leaves_of(install, key):
+        output: Mapping[str, JsonValue] | None
+        if fn.tool is not None:
+            schema = (fn.tool.definition or {}).get("outputSchema")
+            output = schema if isinstance(schema, dict) else None
+            read_only = (
+                fn.tool.annotations.get("readOnlyHint") is True
+                and fn.tool.annotations.get("destructiveHint", False) is False
+            )
+        else:
+            assert isinstance(install, CLIInstall)
+            leaf = install.cli.handlers.get(" ".join(fn.words[1:]))
+            output = leaf.output_schema if leaf else None
+            read_only = (
+                kind in ("cli", "openapi")
+                and leaf is not None
+                and leaf.fn is not None
+                and not leaf.write
+                and not leaf.write_when
+                and leaf.write_if is None
+            )
+        result.append(
+            replace(
+                fn,
+                owner=install.activity,
+                source_name=key,
+                kind=kind,
+                output_schema=output,
+                read_only=read_only,
+            )
+        )
+    return result
+
+
+def _leaves_of(
+    install: CLIInstall | MCPInstall, key: str
+) -> Iterator[ToolFunction]:
+    head = install.name
     if isinstance(install, MCPInstall):
-        return [
-            ToolFunction(
+        for tool in install.source.tools:
+            yield ToolFunction(
                 tool.name,
                 (head, tool.name),
                 tool.description,
                 tool.input_schema,
                 json_words,
                 tool=tool,
-                source_name=key,
             )
-            for tool in install.source.tools
-        ]
+        return
     cli = install.cli
     if cli.mcp is not None:
-        return [
-            replace(
-                _sourced(
-                    tool.name,
-                    (head, command_word(tool.name)),
-                    tool.description,
-                    *_flag_schema(tool.input_schema),
-                ),
+        for tool in cli.mcp.tools:
+            yield _sourced(
+                tool.name,
+                (head, command_word(tool.name)),
+                tool.description,
+                *_flag_schema(tool.input_schema),
                 tool=tool,
-                source_name=key,
             )
-            for tool in cli.mcp.tools
-        ]
+        return
     if cli.openapi is not None:
-        return [
-            _sourced(
+        for operation in cli.openapi.operations:
+            yield _sourced(
                 identifier(PREFIX, key, operation.name),
                 (head, operation.name),
                 operation.description,
                 operation.input_schema,
                 True,
             )
-            for operation in cli.openapi.operations
-        ]
+        return
     if cli.functions is not None:
-        return [
-            _sourced(
+        for function in cli.functions.functions:
+            yield _sourced(
                 identifier(PREFIX, key, function.name),
                 (head, function.name.replace("_", "-")),
                 function.description,
@@ -670,27 +811,17 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[ToolFunction]:
                 True,
                 python_containers=bool(function.conversions),
             )
-            for function in cli.functions.functions
-        ]
-    found: list[ToolFunction] = []
+        return
+    raw = owns_argv(cli)
     for path, leaf in leaves(cli.spec):
         name = identifier(PREFIX, key, "_".join(path) if path else key)
         words = (head, *path)
-        if owns_argv(cli) or not takes_properties(leaf):
-            found.append(
-                ToolFunction(
-                    name,
-                    words,
-                    leaf.description or "",
-                    _WORDS_SCHEMA,
-                    typed_words,
-                )
+        if raw or not takes_properties(leaf):
+            yield ToolFunction(
+                name, words, leaf.description or "", _WORDS_SCHEMA, typed_words
             )
         else:
-            found.append(
-                spec_function(name, words, leaf, _parents_of(cli.spec, path))
-            )
-    return found
+            yield spec_function(name, words, leaf, _parents_of(cli.spec, path))
 
 
 def _parents_of(root: CommandSpec, path: tuple[str, ...]) -> list[CommandSpec]:
@@ -771,7 +902,7 @@ def resolve_functions(
             seen.add(fn.name)
         enabled = install.mcp if target == "mcp" else install.code_mode
         if enabled:
-            table[fn.name] = replace(fn, owner=install.activity)
+            table[fn.name] = fn
     return table
 
 
@@ -826,25 +957,30 @@ def python_functions(
 _MAX_DEPTH = 100
 
 
-def _parsed(text: str) -> JsonValue:
+def _parsed(text: str, *, strict: bool = False) -> JsonValue:
     """``text`` read as the JSON it holds, else ``text`` itself. A reply
     nesting deeper than ``_MAX_DEPTH`` levels stays text: a runtime's
     bridge encodes a value a frame or more a level, and text crosses any.
 
     Args:
         text (str): what a function's line printed.
+        strict (bool): require a JSON value for a declared result schema.
     """
-    if text.lstrip(" \t\n\r")[:1] not in ("{", "["):
+    if not strict and text.lstrip(" \t\n\r")[:1] not in ("{", "["):
         return text
     try:
         value: JsonValue = json.loads(text, parse_constant=_no_constant)
     except (ValueError, RecursionError) as error:
+        if strict:
+            raise ValueError("invalid JSON result") from error
         logger.debug(
             "a function answered text that opens like JSON and is not: %s",
             error,
         )
         return text
     if _deeper(value, _MAX_DEPTH):
+        if strict:
+            raise ValueError("JSON result too deep")
         logger.debug(
             "a function answered JSON nested past %d levels", _MAX_DEPTH
         )
@@ -892,8 +1028,9 @@ async def call_function(
     raises its error text. ``codex`` answers an MCP result,
     ``{"content": [{"type": "text", "text": ...}], "isError": ...}``, for
     a line that fails too; a line that succeeds printing a JSON object,
-    such as an API's reply, also answers it as ``structuredContent``, as
-    an MCP server sends a structured result.
+    such as an API's reply, also answers it as ``structuredContent``.
+    MCP requires an object, so other declared JSON results go under
+    ``structuredContent.result``.
 
     Args:
         function (ToolFunction): the function.
@@ -906,14 +1043,7 @@ async def call_function(
     """
     text, failed = await invoke_function(function, arguments, shell)
     if mode == "codex":
-        result: dict[str, JsonValue] = {
-            "content": [{"type": "text", "text": text}],
-            "isError": failed,
-        }
-        structured = None if failed else _parsed(text)
-        if isinstance(structured, dict):
-            result["structuredContent"] = structured
-        return result
+        return function.mcp_result(text, failed)
     if failed:
         raise FunctionError(function.name, text)
     return _parsed(text)

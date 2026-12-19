@@ -312,7 +312,7 @@ from mirage.workspace.tools.functions import (
     installed_functions,
     visible_functions,
 )
-from mirage.workspace.tools.registry import check_exposure, check_source_name
+from mirage.workspace.tools.registry import check_interfaces, check_source_name
 from mirage.workspace.tools.tool_operations import MirageToolOperations
 from mirage.workspace.tools.types import (
     CLIInstall,
@@ -1700,7 +1700,7 @@ class Workspace:
 
         Args:
             tools (Mapping[str, Any]): registrations by name, each with one
-                ``source`` and optional ``expose``, ``config``, ``machine`` or
+                ``source`` and optional ``interfaces``, ``config``, ``machine`` or
                 ``runtime``.
             secrets (Mapping[str, SecretSource] | None): additional credential
                 sources scoped to this registration.
@@ -1804,7 +1804,7 @@ class Workspace:
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
         check_source_name(name)
-        check_exposure(name, cli is not None, code_mode, mcp)
+        check_interfaces(name, cli is not None, code_mode, mcp)
         if cli is None:
             self._registry.tools.check_name(name, "MCP server")
         validated = MCPConfig.model_validate(config)

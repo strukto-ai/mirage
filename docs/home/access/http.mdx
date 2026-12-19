@@ -111,13 +111,14 @@ Include [`tools`](/home/configuration/workspace#tools) in `config` when
 you [create a workspace](/api/operations/workspaces/create-workspace).
 To add tools later, call [Add tools](/api/operations/workspaces/add-tools)
 with `POST /v1/workspaces/{workspace_id}/tools` and the same map.
-This request adds DeepWiki to a running workspace named `demo`.
+This request adds DeepWiki to a running workspace named `demo` and uses
+`interfaces.cli` to give it the shell command `wiki`.
 
 ```bash
 curl --fail --show-error http://127.0.0.1:8765/v1/workspaces/demo/tools \
   -H "Authorization: Bearer $MIRAGE_AUTH_TOKEN" \
   -H "Content-Type: application/json" \
-  --data '{"tools":{"deepwiki":{"source":{"mcp":"https://mcp.deepwiki.com/mcp"}}}}'
+  --data '{"tools":{"deepwiki":{"source":{"mcp":"https://mcp.deepwiki.com/mcp"},"interfaces":{"cli":"wiki"}}}}'
 ```
 
 A `204 No Content` response means Mirage added every entry. The response

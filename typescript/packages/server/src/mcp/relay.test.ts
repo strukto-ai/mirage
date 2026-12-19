@@ -185,7 +185,7 @@ describe('relayStdio', () => {
       })
       await app.registry
         .get(id)
-        .runner.ws.addTools({ repo: { source: { cli: 'git' }, expose: { mcp: true } } })
+        .runner.ws.addTools({ repo: { source: { cli: 'git' }, interfaces: { mcp: true } } })
       await vi.waitFor(() => {
         expect(changed).toBe(true)
       })

@@ -22,14 +22,14 @@ programs can call the same tools.
 tools = {
     "deepwiki": {
         "source": {"mcp": "https://mcp.deepwiki.com/mcp"},
-        "expose": {"cli": "wiki"},
+        "interfaces": {"cli": "wiki"},
     },
-    "git": {"source": {"cli": "git"}, "expose": {"code_mode": False}},
+    "git": {"source": {"cli": "git"}, "interfaces": {"code_mode": False}},
     "catalog": {
         "source": {"openapi": "./spec.yaml"},
         "config": {"base_url": "https://api.example.com"},
     },
-    "orders": {"source": {"functions": "./orders.py"}, "expose": {"mcp": True}},
+    "orders": {"source": {"functions": "./orders.py"}, "interfaces": {"mcp": True}},
     "hello": {"source": {"script": "./hello.py"}, "config": {"greeting": "hi"}},
     "reports": {"source": {"program": "/usr/bin/reports"}, "machine": "sandbox"},
 }

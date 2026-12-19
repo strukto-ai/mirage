@@ -408,7 +408,7 @@ def test_override_tools_use_source_names_with_or_without_cli_aliases():
     tools = {
         "deepwiki": {
             "source": {"mcp": "https://example.test"},
-            "expose": {"cli": "wiki"},
+            "interfaces": {"cli": "wiki"},
         },
         "wiki": {"config": {"account": "other"}},
         "api": {

@@ -260,7 +260,7 @@ write_world_yaml() {
       + (if .route_policy then {route_policy: .route_policy} else {} end)
       + (if .clis or .tools then {tools: (((.clis // {}) | map_values(
           {source: (if has("functions") then {functions} else {script} end)}
-          + (if has("code_mode") then {expose: {code_mode}} else {} end)
+          + (if has("code_mode") then {interfaces: {code_mode}} else {} end)
           + del(.functions, .script, .code_mode))) + (.tools // {}))} else {} end)' \
     <<<"$world_json" > "$work/ws.yaml"
 }

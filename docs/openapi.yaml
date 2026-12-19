@@ -531,7 +531,8 @@ paths:
       operationId: add_tools_v1_workspaces__workspace_id__tools_post
       description: |
         Add tools to a running workspace. Use the same named entries as
-        `config.tools` at creation. Existing and future sessions see the tools
+        `config.tools` at creation. Set `interfaces` on each source to choose
+        how agents can call it. Existing and future sessions see the tools
         their profiles allow. A duplicate or invalid entry rejects the whole
         batch. The saved workspace configuration stays unchanged.
       parameters:
@@ -546,7 +547,7 @@ paths:
               tools:
                 deepwiki:
                   source: {mcp: 'https://mcp.deepwiki.com/mcp'}
-                  expose: {cli: wiki}
+                  interfaces: {cli: wiki}
       responses:
         '204':
           description: Added all tools to the running workspace.
@@ -7306,8 +7307,8 @@ components:
             `source: openapi`, Mirage reads the spec and base URL from the
             connection. You can configure `tags`, `operations` and `unsupported`.
             An explicit `source.mcp` or `source.openapi` must match the saved URL.
-        expose:
-          $ref: '#/components/schemas/ToolExposure'
+        interfaces:
+          $ref: '#/components/schemas/ToolInterfaces'
         machine:
           type: string
           default: in_process
@@ -7358,7 +7359,7 @@ components:
         program:
           type: string
           description: Executable on the named sandbox machine. Arguments are passed as individual words.
-    ToolExposure:
+    ToolInterfaces:
       type: object
       additionalProperties: false
       description: Override only the interfaces you want to change.

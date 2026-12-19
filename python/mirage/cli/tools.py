@@ -164,7 +164,10 @@ def add_cmd(
         readable=True,
         dir_okay=False,
         metavar="FILE",
-        help="YAML or JSON file containing a tools mapping.",
+        help=(
+            "YAML or JSON tools mapping with a source and optional interfaces "
+            "for each tool."
+        ),
     ),
     workspace_id: str | None = WORKSPACE,
 ) -> None:

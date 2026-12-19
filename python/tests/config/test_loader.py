@@ -25,7 +25,11 @@ from mirage import MountBackend, MountMode, Workspace
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index import IndexConfig, RedisIndexConfig
 from mirage.commands.cli.mcp import MCPToolsError
-from mirage.commands.cli.specs import register_cli_spec, unregister_cli_spec
+from mirage.commands.cli.specs import (
+    cli_spec_for,
+    register_cli_spec,
+    unregister_cli_spec,
+)
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec.types import CommandSpec
 from mirage.config import (
@@ -748,9 +752,9 @@ tools:
 """)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
-    pager, _ = kwargs["tools"]["pager"]
+    pager = kwargs["tools"]["pager"]["spec"]
     assert pager.script == ScriptSource("null", language="js")
-    modpager, _ = kwargs["tools"]["modpager"]
+    modpager = kwargs["tools"]["modpager"]["spec"]
     assert modpager.script == ScriptSource("null", language="js", module=True)
 
 
@@ -939,10 +943,54 @@ async def test_tools_section_parses_and_maps_to_kwargs():
         }
     )
     kwargs = cfg.to_workspace_kwargs()
-    assert kwargs["tools"] == {
-        "sl": ("slack", {"token": "x"}),
-        "bare": ("gws", {}),
-    }
+    tools = kwargs["tools"]
+    assert set(tools) == {"sl", "bare"}
+    for name, spec, config in (
+        ("sl", "slack", {"token": "x"}),
+        ("bare", "gws", {}),
+    ):
+        assert tools[name]["spec"] is cli_spec_for(spec)
+        assert tools[name]["config"] == config
+        interfaces = tools[name]["interfaces"]
+        assert interfaces.alias == name and interfaces.shell
+        assert interfaces.code_mode and not interfaces.mcp
+
+
+def test_prepared_tools_keep_the_cli_checked_during_configuration():
+    spec = CommandSpec(name="reporter")
+    original = CLI(spec=spec, script=ScriptSource("print(1)"))
+    program = CLI(spec=spec, machine="box", program="/opt/reporter")
+    tool = {"source": {"cli": "reporter"}}
+    config = load_config(
+        {
+            "mounts": {},
+            "tools": {
+                "bare": tool,
+                "shared": {
+                    **tool,
+                    "interfaces": {"cli": "reports", "mcp": True},
+                },
+            },
+        }
+    )
+    register_cli_spec(original)
+    try:
+        kwargs = config.to_workspace_kwargs()
+    finally:
+        unregister_cli_spec("reporter")
+    register_cli_spec(program)
+    try:
+        with pytest.raises(
+            ValueError, match="runs on 'box', not 'in_process'"
+        ):
+            config.to_workspace_kwargs()
+        with Workspace(**kwargs) as ws:
+            bare = ws.clis()["bare"]
+            assert bare.cli is original and bare.code_mode
+            shared = ws.clis()["reports"]
+            assert shared.cli is original and shared.mcp and shared.code_mode
+    finally:
+        unregister_cli_spec("reporter")
 
 
 @pytest.mark.asyncio
@@ -952,12 +1000,15 @@ async def test_code_mode_and_mcp_are_independent_per_cli_install():
         {
             "mounts": {"/": {"vfs": "ram"}},
             "tools": {
-                "git": {**git, "expose": {"code_mode": False, "mcp": True}},
+                "git": {
+                    **git,
+                    "interfaces": {"code_mode": False, "mcp": True},
+                },
                 "other": git,
-                "private": {**git, "expose": {"cli": False, "mcp": True}},
+                "private": {**git, "interfaces": {"cli": False, "mcp": True}},
                 "repository": {
                     **git,
-                    "expose": {"cli": "repo", "code_mode": False},
+                    "interfaces": {"cli": "repo", "code_mode": False},
                 },
             },
         }
@@ -988,7 +1039,7 @@ def test_cli_visibility_requires_a_boolean(flag):
                     "git": {
                         "source": {"cli": "git"},
                         "machine": "in_process",
-                        "expose": {flag: "false"},
+                        "interfaces": {flag: "false"},
                     }
                 },
             }
@@ -1003,19 +1054,20 @@ def test_sandbox_program_requires_explicit_code_mode():
             "machines": {"box": {"provider": "docker", "container": "test"}},
             "tools": {
                 "reports": tool,
-                "enabled": {**tool, "expose": {"code_mode": True}},
+                "enabled": {**tool, "interfaces": {"code_mode": True}},
             },
         }
     )
     entries = config.to_workspace_kwargs()["tools"]
     for name in ("reports", "enabled"):
-        cli, settings, code = entries[name]
+        cli = entries[name]["spec"]
+        settings = entries[name]["config"]
         assert (cli.program, cli.machine, settings) == (
             "/opt/bin/reports",
             "box",
             {},
         )
-        assert code is (name == "enabled")
+        assert entries[name]["interfaces"].code_mode is (name == "enabled")
 
 
 @pytest.mark.parametrize(
@@ -1039,7 +1091,7 @@ def test_sandbox_program_requires_explicit_code_mode():
         {"source": {"mcp": "http://example.test"}, "config": {"flags": True}},
         {"source": {"mcp": "http://example.test"}, "config": {"headers": "x"}},
         {"source": {"openapi": "api.yaml"}, "config": {"spec": "x"}},
-        {"source": {"cli": "git"}, "expose": {"cli": "bad name"}},
+        {"source": {"cli": "git"}, "interfaces": {"cli": "bad name"}},
         {"source": {"unknown": "x"}},
         {"source": {"mcp": {"command": "server"}}},
         {"source": {"mcp": {"command": "server"}}, "machine": "missing"},
@@ -1114,7 +1166,8 @@ async def test_an_mcp_command_is_listed_on_the_machine_it_names(tmp_path):
         secrets={},
         network=False,
     )
-    source, settings = entries["local"][:2]
+    source = entries["local"]["spec"]
+    settings = entries["local"]["config"]
     assert [tool.name for tool in source.tools] == ["shout"]
     assert settings == {**server, "machine": "box"}
     assert len(machine.commands) == 1
@@ -1135,7 +1188,7 @@ async def test_an_mcp_command_takes_its_cwd_and_its_env_from_config(tmp_path):
         secrets={},
         network=False,
     )
-    assert entries["local"][1] == {
+    assert entries["local"]["config"] == {
         **server,
         "cwd": str(tmp_path),
         "env": {"TOKEN": "t"},
@@ -1162,7 +1215,7 @@ async def test_live_tools_use_named_machines_and_literal_values(tmp_path):
         "reports": {
             "source": {"program": "/opt/report"},
             "machine": "box",
-            "expose": {"cli": "sales"},
+            "interfaces": {"cli": "sales"},
         },
         "pager": {
             "source": {"script": str(file)},
@@ -1180,9 +1233,12 @@ async def test_live_tools_use_named_machines_and_literal_values(tmp_path):
     entries = await build_tool_entries(
         tools, machines=machines, secrets={}, network=True
     )
-    assert entries["reports"][0].program == "/opt/report"
-    assert entries["reports"][2:] == (False, False, True, "sales")
-    script, settings = entries["pager"]
+    assert entries["reports"]["spec"].program == "/opt/report"
+    interfaces = entries["reports"]["interfaces"]
+    assert interfaces.alias == "sales"
+    assert interfaces.shell and not interfaces.code_mode and not interfaces.mcp
+    script = entries["pager"]["spec"]
+    settings = entries["pager"]["config"]
     assert script.script.source == "print('page')"
     assert settings == {"title": "${HOST_SECRET}"}
 
@@ -1242,7 +1298,9 @@ tools:
 """)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
-    spec, config = kwargs["tools"]["pager"]
+    entry = kwargs["tools"]["pager"]
+    spec = entry["spec"]
+    config = entry["config"]
     assert spec.spec.name == "pager"
     assert spec.script == ScriptSource("print('page')")
     assert spec.machine == "in_process"
@@ -1265,7 +1323,7 @@ tools:
 """)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
-    spec, _ = kwargs["tools"]["pager"]
+    spec = kwargs["tools"]["pager"]["spec"]
     # .mjs also stamps module: the path is gone once the source is
     # embedded, so the engine could not otherwise know to run it as an
     # ES module and `import` would fail.
@@ -1287,7 +1345,9 @@ tools:
     source: {script: pager.js}
     machine: in_process
 """)
-    spec, _ = load_config(cfg_file).to_workspace_kwargs()["tools"]["pager"]
+    spec = load_config(cfg_file).to_workspace_kwargs()["tools"]["pager"][
+        "spec"
+    ]
     assert spec.script.language == "js"
     assert spec.script.module is False
 
@@ -1322,7 +1382,7 @@ tools:
     monkeypatch.chdir(tmp_path.parent)
     cfg = load_config(cfg_file)
     kwargs = cfg.to_workspace_kwargs()
-    spec, _ = kwargs["tools"]["tool"]
+    spec = kwargs["tools"]["tool"]["spec"]
     assert isinstance(spec, CLI)
     assert spec.spec.name == "tool"
     ws = Workspace(**kwargs)
@@ -1486,7 +1546,7 @@ tools:
     machine: in_process
 """)
     cfg = load_config(cfg_file)
-    spec, _ = cfg.to_workspace_kwargs()["tools"]["tool"]
+    spec = cfg.to_workspace_kwargs()["tools"]["tool"]["spec"]
     assert spec is importlib.import_module("mypkg.clis").TREE
 
 
@@ -1529,7 +1589,7 @@ tools:
 
 
 @pytest.mark.asyncio
-async def test_tools_registered_name_reference_is_left_alone(tmp_path):
+async def test_tools_registered_name_resolves_to_the_checked_cli(tmp_path):
     cfg_file = tmp_path / "ws.yaml"
     cfg_file.write_text("""\
 mounts:
@@ -1541,8 +1601,9 @@ tools:
     machine: in_process
 """)
     cfg = load_config(cfg_file)
-    ref, _ = cfg.to_workspace_kwargs()["tools"]["sl"]
-    assert ref == "slack"
+    assert cfg.to_workspace_kwargs()["tools"]["sl"]["spec"] is cli_spec_for(
+        "slack"
+    )
 
 
 @pytest.mark.asyncio
@@ -1580,7 +1641,9 @@ def test_tools_functions_file_becomes_the_cli_its_functions_make(tmp_path):
             },
         }
     )
-    built, config = cfg.to_workspace_kwargs()["tools"]["orders"]
+    entry = cfg.to_workspace_kwargs()["tools"]["orders"]
+    built = entry["spec"]
+    config = entry["config"]
     assert isinstance(built, CLI)
     assert [node.name for node in built.spec.subcommands] == ["quote"]
     assert built.functions is not None
@@ -1605,7 +1668,7 @@ def test_tools_functions_path_rebases_on_the_config_dir(tmp_path, monkeypatch):
     )
     monkeypatch.chdir(tmp_path)
     cfg = load_config(project / "workspace.yaml")
-    built, _ = cfg.to_workspace_kwargs()["tools"]["orders"]
+    built = cfg.to_workspace_kwargs()["tools"]["orders"]["spec"]
     assert [node.name for node in built.spec.subcommands] == ["quote"]
 
 
@@ -2406,7 +2469,7 @@ async def test_an_mcp_entry_builds_from_its_server_with_an_env_token(
                             "config": {
                                 "auth": {"type": "bearer", "token": token}
                             },
-                            "expose": {"cli": True, "mcp": False},
+                            "interfaces": {"cli": True, "mcp": False},
                         }
                     },
                 }
@@ -2461,12 +2524,12 @@ async def test_mcp_source_can_add_a_cli_and_limit_each_source():
                     "fruit": {
                         "source": {"mcp": fake.url},
                         "config": {"auth": fake.bearer_config()["auth"]},
-                        "expose": {"code_mode": False},
+                        "interfaces": {"code_mode": False},
                     },
                     "store": {
                         "source": {"mcp": fake.url},
                         "config": {"auth": fake.bearer_config()["auth"]},
-                        "expose": {"cli": "fx", "mcp": False},
+                        "interfaces": {"cli": "fx", "mcp": False},
                     },
                 },
             }
@@ -2495,7 +2558,7 @@ async def test_mcp_source_can_add_a_cli_and_limit_each_source():
     "key", ["flags", "code_mode", "mcp", "auth", "codeMode"]
 )
 def test_mcp_source_rejects_invalid_options_before_discovery(key):
-    part = "config" if key in ("auth", "flags") else "expose"
+    part = "config" if key in ("auth", "flags") else "interfaces"
     server = {"source": {"mcp": "http://x/mcp"}, part: {key: "false"}}
     with pytest.raises(ValueError, match=key):
         load_config({"mounts": {}, "tools": {"fx": server}})
@@ -2510,7 +2573,7 @@ def test_mcp_source_rejects_a_cli_name_already_in_use():
                     "git": {"source": {"cli": "git"}},
                     "fx": {
                         "source": {"mcp": "http://x/mcp"},
-                        "expose": {"cli": "git"},
+                        "interfaces": {"cli": "git"},
                     },
                 },
             }
@@ -2541,7 +2604,7 @@ async def test_live_discovery_uses_workspace_secrets_and_network(monkeypatch):
             await run_with_network(network_rule(False), discover(True))
         assert fake.requests == []
         entries = await discover(True)
-        assert entries["fx"][0].tools
+        assert entries["fx"]["spec"].tools
         assert tools["fx"]["config"]["auth"]["token"] == token
 
 
@@ -2570,7 +2633,7 @@ async def test_an_mcp_entry_is_listed_only_where_its_network_lets_it():
                 "tools": {
                     "fx": {
                         "source": {"mcp": fake.url},
-                        "expose": {"cli": True},
+                        "interfaces": {"cli": True},
                     }
                 },
             }

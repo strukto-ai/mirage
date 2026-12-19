@@ -18,8 +18,7 @@ import type { Operation } from './declarations.ts'
 import { SEARCH_LIMIT } from './constants.ts'
 import { checked, rank } from './search.ts'
 import { type ToolFunction, operationsOf, pythonFunctions, resolveFunctions } from './functions.ts'
-import { toolName } from './registry.ts'
-import type { CLIInstall, MCPInstall, ToolMatch, ToolSourceSummary } from './types.ts'
+import type { ToolMatch, ToolSourceSummary } from './types.ts'
 import { allowed } from '../documentation/render.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
@@ -33,16 +32,6 @@ export interface ToolEntry {
   codeMode: Partial<Record<CodeRuntime, string>>
 }
 
-function kind(install: CLIInstall | MCPInstall): string {
-  if ('source' in install || install.cli.mcp) return 'mcp'
-  const { cli } = install
-  if (cli.openapi) return 'openapi'
-  if (cli.functions) return 'functions'
-  if (cli.script) return 'script'
-  if (cli.program) return 'program'
-  return 'cli'
-}
-
 /** Resolve names across all installs before selecting permitted paths. */
 export function toolCatalog(
   registry: MountRegistry,
@@ -53,7 +42,7 @@ export function toolCatalog(
   const entries = new Map<readonly string[], ToolEntry>()
   for (const { install, fn } of operations) {
     if (allowed(session, registry, session.cwd, fn.words, false, true)) {
-      const entry: ToolEntry = { source: toolName(install), kind: kind(install), fn, codeMode: {} }
+      const entry: ToolEntry = { source: fn.sourceName, kind: fn.kind, fn, codeMode: {} }
       if ('cli' in install && install.shellEnabled !== false) entry.cli = shellJoin(fn.words)
       entries.set(fn.words, entry)
     }
@@ -72,15 +61,16 @@ export function toolCatalog(
       entry.fn = fn
     }
   }
-  const target = registry.codeMode === 'codex' ? 'codex' : 'code'
+  if (runtimes.length === 0) return [...entries.values()]
+  const code = visible(registry.codeMode === 'codex' ? 'codex' : 'code')
   if (runtimes.includes('monty')) {
-    for (const [name, fn] of pythonFunctions(visible(target))) {
+    for (const [name, fn] of pythonFunctions(code)) {
       const entry = entries.get(fn.words)
       if (entry) entry.codeMode.monty = name
     }
   }
   if (runtimes.includes('quickjs')) {
-    for (const [name, fn] of visible(target)) {
+    for (const [name, fn] of code) {
       const entry = entries.get(fn.words)
       if (entry) entry.codeMode.quickjs = name
     }
