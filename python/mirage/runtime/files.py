@@ -356,6 +356,9 @@ class RuntimeFiles:
         self._live = [] if live is None else live
         self._read_tree = read_tree
         self._no_append: set[str] = set()
+        # The mount each open handle's file was on as it opened, which
+        # names its device while it stays open, as an open file's does.
+        self._opened_on: dict[int, str | None] = {}
         self._pending: set[asyncio.Task[Any]] = set()
         self._aborted = False
         self._limiter = ConcurrencyLimiter(LISTING_ENTRY_CONCURRENCY)
@@ -663,7 +666,10 @@ class RuntimeFiles:
             perm (int | None): the mode bits a create gives the file;
                 None takes the mount's default.
         """
-        return await self._on_core(lambda core: core.open(path, mode, perm))
+        mount = self.mount_of(self.walked(path))
+        fh = await self._on_core(lambda core: core.open(path, mode, perm))
+        self._opened_on[fh] = mount
+        return fh
 
     async def pread(self, fh: int, offset: int, size: int) -> bytes:
         """Read through an open handle: what it holds, judged as a read
@@ -693,15 +699,14 @@ class RuntimeFiles:
 
     async def fstat(self, fh: int) -> VFSStat:
         """The row an open handle stats by, the size it holds counted,
-        its device the mount its path is on, as the core judges it a
-        stat of its path.
+        its device the mount its file was on as it opened, which a
+        rename, an unlink or a mount added since leaves as it was.
 
         Args:
             fh (int): the core's handle.
         """
-        path = self.path_of(fh)
         row = stat_row(await self._on_core(lambda core: core.fstat(fh)))
-        return dataclasses.replace(row, mount=self.mount_of(self.walked(path)))
+        return dataclasses.replace(row, mount=self._opened_on.get(fh))
 
     def unlinked(self, fh: int) -> bool:
         """Whether the name an open handle's file had went, so the file
@@ -738,7 +743,10 @@ class RuntimeFiles:
         Args:
             fh (int): the core's handle.
         """
-        await self._on_core(lambda core: core.release(fh), lands=True)
+        try:
+            await self._on_core(lambda core: core.release(fh), lands=True)
+        finally:
+            self._opened_on.pop(fh, None)
 
     async def discard(self, fh: int) -> None:
         """Let an open handle go without landing what it holds, after a
@@ -748,7 +756,12 @@ class RuntimeFiles:
         Args:
             fh (int): the core's handle.
         """
-        await self._on_core(lambda core: core.release(fh, False), lands=True)
+        try:
+            await self._on_core(
+                lambda core: core.release(fh, False), lands=True
+            )
+        finally:
+            self._opened_on.pop(fh, None)
 
     def prefixes(self) -> list[str]:
         """The workspace mount prefixes, longest first, slash-normalized.
@@ -917,7 +930,7 @@ class RuntimeFiles:
             size=DIR_SIZE,
             is_dir=True,
             mode=DIR_MODE,
-            mount=self.mount_of(path),
+            mount=self.mount_of(self.walked(path)),
         )
 
     async def listing_or_none(self, path: str) -> list[VFSEntry] | None:

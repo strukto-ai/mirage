@@ -258,6 +258,9 @@ export class Descriptor {
 export class RuntimeFiles {
   private readonly dispatch: BridgeDispatchFn
   private readonly resolver: MountResolver
+  // The mount each open handle's file was on as it opened, which names its
+  // device while it stays open, as an open file's does.
+  private readonly openedOn = new Map<number, string>()
 
   /**
    * @param bridge the bridge every op rides, over the run's files; it also
@@ -415,7 +418,10 @@ export class RuntimeFiles {
    * mode bits a create gives the file; null takes the mount's default.
    */
   async open(path: string, mode: OpenMode, perm: number | null = null): Promise<number> {
-    return this.onCore((core) => core.open(path, mode, perm))
+    const mount = this.mountOf(this.walked(path))
+    const fd = await this.onCore((core) => core.open(path, mode, perm))
+    if (mount !== null) this.openedOn.set(fd, mount)
+    return fd
   }
 
   /**
@@ -437,13 +443,12 @@ export class RuntimeFiles {
   }
 
   /** The row an open handle stats by, the size it holds counted, its
-   * device the mount its path is on, as the core judges it a stat of its
-   * path. */
+   * device the mount its file was on as it opened, which a rename, an
+   * unlink or a mount added since leaves as it was. */
   async fstat(fd: number): Promise<VFSStat> {
-    const path = this.pathOf(fd)
     const row = statRow(await this.onCore((core) => core.fstat(fd)))
-    const mount = this.mountOf(this.walked(path))
-    return mount === null ? row : { ...row, mount }
+    const mount = this.openedOn.get(fd)
+    return mount === undefined ? row : { ...row, mount }
   }
 
   /** Whether the name an open handle's file had went, so the file has no link left. */
@@ -467,7 +472,11 @@ export class RuntimeFiles {
    * still lets it go, and is thrown.
    */
   async close(fd: number): Promise<void> {
-    await this.onCore((core) => core.release(fd), true)
+    try {
+      await this.onCore((core) => core.release(fd), true)
+    } finally {
+      this.openedOn.delete(fd)
+    }
   }
 
   /**
@@ -477,7 +486,11 @@ export class RuntimeFiles {
    * `RuntimeFiles.discard`.
    */
   async discard(fd: number): Promise<void> {
-    await this.onCore((core) => core.release(fd, false), true)
+    try {
+      await this.onCore((core) => core.release(fd, false), true)
+    } finally {
+      this.openedOn.delete(fd)
+    }
   }
 
   /**
@@ -639,7 +652,7 @@ export class RuntimeFiles {
       return null
     }
     if ((await this.listingOrNull(path)) === null) return null
-    const mount = this.mountOf(path)
+    const mount = this.mountOf(this.walked(path))
     const dir = { size: DIR_SIZE, isDir: true, mode: DIR_MODE }
     return mount === null ? dir : { ...dir, mount }
   }

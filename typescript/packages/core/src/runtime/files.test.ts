@@ -603,11 +603,13 @@ describe('RuntimeFiles over a core', () => {
       const fd = await files.open('/data/sub/f', parseMode('r'))
       try {
         expect((await files.fstat(fd)).mount).toBe('/data/')
+        prefixes.unshift('/data/sub/')
+        expect((await files.stat('/data/sub/f')).mount).toBe('/data/sub/')
+        // An open file keeps the device it opened on.
+        expect((await files.fstat(fd)).mount).toBe('/data/')
       } finally {
         await files.close(fd)
       }
-      prefixes.unshift('/data/sub/')
-      expect((await files.stat('/data/sub/f')).mount).toBe('/data/sub/')
       const root = await files.viewStat('/')
       expect(root).not.toBeNull()
       expect(root?.mount).toBeUndefined()

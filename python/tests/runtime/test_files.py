@@ -788,10 +788,12 @@ async def test_every_row_names_the_mount_serving_its_file_now():
         fh = await files.open("/data/sub/f", parse_mode("r"))
         try:
             assert (await files.fstat(fh)).mount == "/data"
+            prefixes.insert(0, "/data/sub/")
+            assert (await files.stat("/data/sub/f")).mount == "/data/sub"
+            # An open file keeps the device it opened on.
+            assert (await files.fstat(fh)).mount == "/data"
         finally:
             await files.close(fh)
-        prefixes.insert(0, "/data/sub/")
-        assert (await files.stat("/data/sub/f")).mount == "/data/sub"
         root = await files.view_stat("/")
         assert root is not None and root.mount is None
 
