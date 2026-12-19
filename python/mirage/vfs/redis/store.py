@@ -19,6 +19,7 @@ from typing import cast
 from uuid import uuid4
 
 from mirage.vfs.redis.constants import (
+    APPEND_STAGE_SCRIPT,
     COMMIT_STAGE_SCRIPT,
     READ_FILES_SCRIPT,
     READ_WINDOWS_SCRIPT,
@@ -253,17 +254,21 @@ class RedisStore:
         await self._client.set(stage, b"", ex=STAGE_TTL)
         return stage
 
-    async def append_stage(self, stage: str, data: bytes) -> None:
-        """Add ``data`` to the stage's end and put its expiry off.
+    async def append_stage(self, stage: str, data: bytes) -> bool:
+        """Put the stage's expiry off and add ``data`` to its end.
 
         Args:
             stage (str): the stage's key.
             data (bytes): the next block.
+
+        Returns:
+            bool: False, with nothing added, once the stage expired.
         """
-        async with self._client.pipeline(transaction=False) as pipe:
-            pipe.append(stage, data)
-            pipe.expire(stage, STAGE_TTL)
-            await pipe.execute()
+        added = await cast(
+            "Awaitable[int]",
+            self._client.eval(APPEND_STAGE_SCRIPT, 1, stage, data, STAGE_TTL),
+        )
+        return bool(added)
 
     async def commit_stage(
         self, stage: str, path: str, ts: str, size: int

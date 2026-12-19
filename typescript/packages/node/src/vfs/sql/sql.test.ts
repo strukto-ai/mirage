@@ -23,7 +23,6 @@ import {
   FLUSH_BYTES,
   READ_RUN_BYTES,
 } from '@struktoai/mirage-core/core/sql/constants'
-import { nowStamp } from '@struktoai/mirage-core/core/sql/inode'
 import { walk } from '@struktoai/mirage-core/core/sql/path'
 import { pwrite } from '@struktoai/mirage-core/core/sql/pwrite'
 import { materialize } from '@struktoai/mirage-core/io/types'
@@ -674,10 +673,20 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
   })
 
   it('drops the stages a crash left an hour idle with the next atomic write', async () => {
-    // A younger stage, maybe another writer's, stays.
-    const [now] = nowStamp(vfs.accessor)
+    // Idle on the host's clock: a younger stage, maybe another writer's,
+    // stays, even after a file stamped far ahead moved the times files are given.
+    await ops(vfs).write(at('/ahead'), enc.encode('x'))
+    const [ahead] = await driver.query("SELECT ino FROM fs_dentry WHERE name = 'ahead'")
+    await driver.batch([
+      {
+        sql: 'UPDATE fs_inode SET mtime = ? WHERE ino = ?',
+        params: [4102444800, Number(ahead?.ino)],
+      },
+    ])
+    await ops(vfs).write(at('/ahead'), enc.encode('y'))
+    const now = Math.floor(Date.now() / 1000)
     const left: number[] = []
-    for (const idle of [3600, 10]) {
+    for (const [n, idle] of [3600, 10].entries()) {
       const [row] = await driver.query(
         'INSERT INTO fs_inode (mode, size, mtime, mtime_nsec) VALUES (?, 0, 0, 0) RETURNING ino',
         [FILE],
@@ -691,15 +700,38 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
         },
         {
           sql: 'INSERT INTO fs_config (key, value) VALUES (?, ?)',
-          params: [`stage:${String(ino)}`, String(now - idle)],
+          params: [`stage:left${String(n)}`, `${String(now - idle)} ${String(ino)}`],
         },
       ])
     }
     await vfs.write(at('/f'), streamed('new'), undefined, undefined, true)
     expect(dec.decode(await bytes(vfs, '/f'))).toBe('new')
-    expect(await stages()).toEqual([[left[1]], [`stage:${String(left[1])}`]])
+    expect(await stages()).toEqual([[left[1]], ['stage:left1']])
     const data = await driver.query('SELECT ino FROM fs_data WHERE ino IN (?, ?)', left)
     expect(data.map((r) => Number(r.ino))).toEqual([left[1]])
+  })
+
+  it('fails a read whose file went in the middle, and reads a hole as zeros', async () => {
+    // Removed or replaced whole, rather than read the rest as zeros.
+    const body = new Uint8Array(2 * FLUSH_BYTES + 7).map((_, i) => (i % 255) + 1)
+    for (const gone of ['rm', 'replace']) {
+      await ops(vfs).write(at('/f'), body)
+      const source = (vfs.read(at('/f')) as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+      const first = await source.next()
+      expect(first.value).toEqual(body.subarray(0, (first.value as Uint8Array).byteLength))
+      if (gone === 'rm') await vfs.unlink(at('/f'))
+      else await vfs.write(at('/f'), streamed('new'), undefined, undefined, true)
+      const rest = async (): Promise<void> => {
+        for (let next = await source.next(); next.done !== true; next = await source.next());
+      }
+      await expect(rest()).rejects.toMatchObject({ code: 'EIO' })
+    }
+    await ops(vfs).write(at('/f'), new Uint8Array())
+    await vfs.truncate(at('/f'), 3 * DEFAULT_CHUNK_SIZE)
+    expect(await bytes(vfs, '/f')).toEqual(new Uint8Array(3 * DEFAULT_CHUNK_SIZE))
+    expect(await bytes(vfs, '/f', DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_SIZE)).toEqual(
+      new Uint8Array(DEFAULT_CHUNK_SIZE),
+    )
   })
 
   it('moves a tree with one entry and removes it whole', async () => {

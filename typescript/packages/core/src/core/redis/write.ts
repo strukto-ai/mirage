@@ -51,7 +51,7 @@ async function landStaged(
     const block = concat(pending)
     pending = []
     held = 0
-    await store.appendStage(stage, block)
+    if (!(await store.appendStage(stage, block))) throw fsError(path, 'EIO')
     size += block.byteLength
   }
   try {

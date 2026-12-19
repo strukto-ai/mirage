@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 
 from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.constants import FLUSH_BYTES, READ_BYTES
-from mirage.core.sql.data import read_bytes
+from mirage.core.sql.data import read_bytes, read_held
 from mirage.core.sql.inode import Inode
 from mirage.core.sql.path import check_file_operand, found, walk
 from mirage.io.memory import memory_room
@@ -33,7 +33,7 @@ async def read_stream(
     node = found(await walk(accessor, path), path)
     check_file_operand(node, path)
     rec = record_stream("read", path.virtual, VFSName.SQL)
-    async for data in read_inode_stream(accessor, node):
+    async for data in read_inode_stream(accessor, node, path):
         if rec is not None:
             rec.bytes += len(data)
         yield data
@@ -42,9 +42,11 @@ async def read_stream(
 
 
 async def read_inode_stream(
-    accessor: SqlAccessor, node: Inode
+    accessor: SqlAccessor, node: Inode, path: PathSpec | None = None
 ) -> AsyncIterator[bytes]:
-    """Read an inode's bytes in bounded windows, including sparse holes."""
+    """Read an inode's bytes in bounded windows, including sparse holes.
+    With the ``path`` a command reads it by, a window whose inode has
+    gone since fails the read (``read_held``)."""
     room = memory_room()
     window = (
         READ_BYTES
@@ -55,6 +57,10 @@ async def read_inode_stream(
     offset = 0
     while offset < node.size:
         length = min(window, cs - offset % cs) if cs > window else window
-        data = await read_bytes(accessor, node, offset, length)
+        data = (
+            await read_bytes(accessor, node, offset, length)
+            if path is None
+            else await read_held(accessor, node, path, offset, length)
+        )
         offset += len(data)
         yield data

@@ -19,6 +19,15 @@ export const STAGE_TTL = 3600
 // of the time 256 KiB blocks do.
 export const STAGE_BYTES = 1024 * 1024
 
+// Add a block to a stage's end once its expiry is put off, so a stage that
+// expired is never made again without one. KEYS: stage. ARGV: the block, the
+// seconds it keeps. Returns 0, with nothing added, once it expired.
+export const APPEND_STAGE_SCRIPT = `
+if redis.call('EXPIRE', KEYS[1], ARGV[2]) == 0 then return 0 end
+redis.call('APPEND', KEYS[1], ARGV[1])
+return 1
+`
+
 // Name a stage in a file's place: its key renamed over the file's, kept past
 // the stage's expiry, and the file's time set. KEYS: stage, file, modified.
 // ARGV: the time, the bytes the writer sent. Returns 0, with nothing changed,

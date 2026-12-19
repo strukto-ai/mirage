@@ -17,7 +17,7 @@ import { memoryRoom } from '../../io/memory.ts'
 import { recordStream } from '../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import { FLUSH_BYTES, READ_BYTES } from './constants.ts'
-import { readBytes } from './data.ts'
+import { readBytes, readHeld } from './data.ts'
 import type { Inode } from './inode.ts'
 import { checkFileOperand, found, walk } from './path.ts'
 
@@ -29,17 +29,22 @@ export async function* readStream(
   const node = found(await walk(accessor, path), path)
   checkFileOperand(node, path)
   const rec = recordStream('read', path.virtual, VFSName.SQL)
-  for await (const data of readInodeStream(accessor, node)) {
+  for await (const data of readInodeStream(accessor, node, path)) {
     if (rec !== null) rec.bytes += data.byteLength
     yield data
   }
   if (rec !== null) rec.complete = true
 }
 
-/** Read an inode's bytes in bounded windows, including sparse holes. */
+/**
+ * Read an inode's bytes in bounded windows, including sparse holes. With the
+ * `path` a command reads it by, a window whose inode has gone since fails the
+ * read (`readHeld`).
+ */
 export async function* readInodeStream(
   accessor: SqlAccessor,
   node: Inode,
+  path?: PathSpec,
 ): AsyncIterable<Uint8Array> {
   const room = memoryRoom()
   const window = room !== null && room <= 32 * FLUSH_BYTES ? READ_BYTES : FLUSH_BYTES
@@ -47,7 +52,10 @@ export async function* readInodeStream(
   let offset = 0
   while (offset < node.size) {
     const length = cs > window ? Math.min(window, cs - (offset % cs)) : window
-    const data = await readBytes(accessor, node, offset, length)
+    const data =
+      path === undefined
+        ? await readBytes(accessor, node, offset, length)
+        : await readHeld(accessor, node, path, offset, length)
     offset += data.byteLength
     yield data
   }

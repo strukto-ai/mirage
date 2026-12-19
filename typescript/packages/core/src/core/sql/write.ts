@@ -18,9 +18,10 @@ import { materialize, type ByteSource } from '../../io/types.ts'
 import { record, startOp } from '../../observe/context.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import { concat } from '../../utils/bytes.ts'
+import { uuid7 } from '../../utils/ids.ts'
 import { getLogger } from '../../utils/log.ts'
 import type { SqlStatement } from '../../vfs/sql/types.ts'
-import { FILE, FLUSH_BYTES, SQL } from './constants.ts'
+import { FILE, FLUSH_BYTES, LAST_INO, SQL } from './constants.ts'
 import { placeBytes } from './data.ts'
 import {
   byEntry,
@@ -52,8 +53,9 @@ const logger = getLogger('mirage.core.sql.write')
 const TRIES = 3
 
 // What an `fs_config` key of a stage starts with: an atomic stream lands on
-// an inode no entry names, whose row holds the second its last block landed,
-// until one batch names it in the file's place.
+// an inode no entry names, whose row, keyed by a fresh id, holds the second
+// its last block landed and the inode, until one batch names it in the
+// file's place.
 const STAGE = 'stage:'
 
 // The seconds a stage goes without a block before a later atomic write takes
@@ -133,54 +135,67 @@ async function replace(
   await landFresh(accessor, existing, (n) => landing(accessor, w, n, data, false))
 }
 
+/** A stage: its `fs_config` key and the inode it lands on. */
+interface Stage {
+  readonly key: string
+  readonly ino: number
+}
+
+// Now on the host's clock, in whole seconds: what a stage's row holds, so
+// another process can tell its age whatever times files were stamped with.
+function wallSeconds(): number {
+  return Math.floor(Date.now() / 1000)
+}
+
+// What a stage's row holds: the second its last block landed and its inode.
+function stageValue(ino: number): string {
+  return `${String(wallSeconds())} ${String(ino)}`
+}
+
 // The statements that drop stages: each inode no entry names, with its
 // bytes, and its row.
-function dropStages(accessor: SqlAccessor, inos: readonly number[]): SqlStatement[] {
+function dropStages(accessor: SqlAccessor, stages: readonly Stage[]): SqlStatement[] {
   return [
-    ...dropInodes(accessor, inos),
-    ...inos.map((ino) => ({
+    ...dropInodes(
+      accessor,
+      stages.map((stage) => stage.ino),
+    ),
+    ...stages.map((stage) => ({
       sql: 'DELETE FROM fs_config WHERE key = ?',
-      params: [STAGE + String(ino)],
+      params: [stage.key],
     })),
   ]
 }
 
-// A new stage: an empty inode no entry names, and its row. The stages a crash
-// left go first.
-async function openStage(accessor: SqlAccessor): Promise<number> {
-  const [seconds, nanoseconds] = nowStamp(accessor)
-  const stale = (await accessor.query(SQL.stages))
-    .filter((row) => seconds - Number(row.value) >= STAGE_IDLE)
-    .map((row) => Number(String(row.key).slice(STAGE.length)))
-  if (stale.length > 0) await accessor.batch(dropStages(accessor, stale))
-  const [row] = await accessor.query(`${SQL.newInode} RETURNING ino`, [
-    FILE,
-    0,
-    seconds,
-    nanoseconds,
-  ])
-  const ino = Number(row?.ino)
-  try {
-    await accessor.batch([
-      {
-        sql: 'INSERT INTO fs_config (key, value) VALUES (?, ?)',
-        params: [STAGE + String(ino), String(seconds)],
-      },
-    ])
-  } catch (err) {
-    try {
-      await accessor.batch(dropInodes(accessor, [ino]))
-    } catch (dropped) {
-      logger.debug?.('could not drop a stage left unregistered', dropped)
+// A new stage: an empty inode no entry names and its row, made in one batch,
+// so no stop leaves one without the other. The stages a crash left go first.
+async function openStage(accessor: SqlAccessor): Promise<Stage> {
+  const now = wallSeconds()
+  const stale: Stage[] = []
+  for (const row of await accessor.query(SQL.stages)) {
+    const [seconds, ino] = String(row.value).split(' ').map(Number)
+    if (seconds !== undefined && ino !== undefined && now - seconds >= STAGE_IDLE) {
+      stale.push({ key: String(row.key), ino })
     }
-    throw err
   }
-  return ino
+  if (stale.length > 0) await accessor.batch(dropStages(accessor, stale))
+  const key = STAGE + uuid7()
+  const [seconds, nanoseconds] = nowStamp(accessor)
+  await accessor.batch([
+    { sql: SQL.newInode, params: [FILE, 0, seconds, nanoseconds] },
+    {
+      sql: `INSERT INTO fs_config (key, value)
+        VALUES (?, CAST(? AS TEXT) || ' ' || CAST(${LAST_INO[accessor.driver.dialect]} AS TEXT))`,
+      params: [key, String(now)],
+    },
+  ])
+  const [row] = await accessor.query('SELECT value FROM fs_config WHERE key = ?', [key])
+  return { key, ino: Number(String(row?.value).split(' ')[1]) }
 }
 
 // Land `data` on the stage `FLUSH_BYTES` at a time, each block with the
 // second it landed on the stage's row; the bytes it holds.
-async function fillStage(accessor: SqlAccessor, stage: number, data: ByteSource): Promise<number> {
+async function fillStage(accessor: SqlAccessor, stage: Stage, data: ByteSource): Promise<number> {
   let size = 0
   let pending: Uint8Array[] = []
   let held = 0
@@ -190,13 +205,12 @@ async function fillStage(accessor: SqlAccessor, stage: number, data: ByteSource)
     pending = []
     held = 0
     const node: Inode | null =
-      size === 0 ? null : { ino: stage, mode: FILE, size, mtime: 0, mtimeNsec: 0 }
-    const [seconds] = nowStamp(accessor)
+      size === 0 ? null : { ino: stage.ino, mode: FILE, size, mtime: 0, mtimeNsec: 0 }
     await accessor.batch([
-      ...(await placeBytes(accessor, byIno(stage), node, size, block)),
+      ...(await placeBytes(accessor, byIno(stage.ino), node, size, block)),
       {
         sql: 'UPDATE fs_config SET value = ? WHERE key = ?',
-        params: [String(seconds), STAGE + String(stage)],
+        params: [stageValue(stage.ino), stage.key],
       },
     ])
     size += block.byteLength
@@ -220,7 +234,7 @@ async function nameStage(
   accessor: SqlAccessor,
   path: PathSpec,
   walked: Walk,
-  stage: number,
+  stage: Stage,
   size: number,
 ): Promise<void> {
   let w = walked
@@ -231,7 +245,7 @@ async function nameStage(
     const statements: SqlStatement[] = [
       {
         sql: 'UPDATE fs_inode SET size = ?, mtime = ?, mtime_nsec = ? WHERE ino = ?',
-        params: [size, seconds, nanoseconds, stage],
+        params: [size, seconds, nanoseconds, stage.ino],
       },
     ]
     if (existing !== null) {
@@ -244,7 +258,7 @@ async function nameStage(
       sql: `INSERT INTO fs_dentry (name, parent_ino, ino)
         VALUES (?, (SELECT ino FROM fs_inode WHERE ino = ${parent.sql}),
           (SELECT ino FROM fs_inode WHERE ino = ?))`,
-      params: [leaf(w), ...parent.params, stage],
+      params: [leaf(w), ...parent.params, stage.ino],
     })
     if (existing === null) {
       statements.push(touched(parent, [seconds, nanoseconds]))
@@ -253,12 +267,12 @@ async function nameStage(
         statements.push({
           sql: `INSERT INTO sync_attr (ino, perm, link_target, mtime_generation)
             SELECT ?, perm, link_target, mtime_generation FROM sync_attr WHERE ino = ?`,
-          params: [stage, existing.ino],
+          params: [stage.ino, existing.ino],
         })
       }
       statements.push(...dropInodes(accessor, [existing.ino]))
     }
-    statements.push({ sql: 'DELETE FROM fs_config WHERE key = ?', params: [STAGE + String(stage)] })
+    statements.push({ sql: 'DELETE FROM fs_config WHERE key = ?', params: [stage.key] })
     try {
       await accessor.batch(statements)
       return

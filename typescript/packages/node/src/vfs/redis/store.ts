@@ -14,6 +14,7 @@
 
 import { randomUUID } from 'node:crypto'
 import {
+  APPEND_STAGE_SCRIPT,
   COMMIT_STAGE_SCRIPT,
   READ_FILES_SCRIPT,
   READ_WINDOWS_SCRIPT,
@@ -233,13 +234,14 @@ export class RedisStore implements RedisStoreLike {
     return stage
   }
 
-  async appendStage(stage: string, data: Uint8Array): Promise<void> {
+  async appendStage(stage: string, data: Uint8Array): Promise<boolean> {
     const c = await this.client()
-    await c
-      .multi()
-      .append(stage, Buffer.from(data.buffer, data.byteOffset, data.byteLength))
-      .expire(stage, STAGE_TTL)
-      .execAsPipeline()
+    return (
+      (await c.eval(APPEND_STAGE_SCRIPT, {
+        keys: [stage],
+        arguments: [Buffer.from(data.buffer, data.byteOffset, data.byteLength), String(STAGE_TTL)],
+      })) === 1
+    )
   }
 
   async commitStage(stage: string, path: string, ts: string, size: number): Promise<boolean> {

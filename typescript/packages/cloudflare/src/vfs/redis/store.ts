@@ -15,6 +15,7 @@
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import type { RedisRestore, RedisStoreLike } from '@struktoai/mirage-core/vfs/redis/store'
 import {
+  APPEND_STAGE_SCRIPT,
   COMMIT_STAGE_SCRIPT,
   KEY_BATCH,
   READ_FILES_SCRIPT,
@@ -260,11 +261,8 @@ export class RedisStore implements RedisStoreLike {
     return stage
   }
 
-  async appendStage(stage: string, data: Uint8Array): Promise<void> {
-    await this.pipeline([
-      ['APPEND', stage, data],
-      ['EXPIRE', stage, STAGE_TTL],
-    ])
+  async appendStage(stage: string, data: Uint8Array): Promise<boolean> {
+    return Number(await this.call('EVAL', APPEND_STAGE_SCRIPT, 1, stage, data, STAGE_TTL)) === 1
   }
 
   async commitStage(stage: string, path: string, ts: string, size: number): Promise<boolean> {

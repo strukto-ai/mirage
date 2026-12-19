@@ -18,6 +18,7 @@ import errno
 import functools
 import sqlite3
 import threading
+import time
 from collections.abc import AsyncIterator, Sequence
 from unittest.mock import AsyncMock, patch
 
@@ -34,7 +35,6 @@ from mirage.core.sql.constants import (
     READ_RUN_BYTES,
     clear_under,
 )
-from mirage.core.sql.inode import now_stamp
 from mirage.core.sql.path import walk
 from mirage.core.sql.pwrite import pwrite
 from mirage.io.stream import materialize
@@ -1024,13 +1024,32 @@ async def test_an_atomic_stream_lands_over_what_took_the_name(vfs: SqlVFS):
 
 
 # A stage a crash left goes with the next atomic write once it has gone an
-# hour without a block; a younger one, maybe another writer's, stays.
+# hour without a block on the host's clock; a younger one, maybe another
+# writer's, stays, even after a file stamped far ahead moved the times files
+# are given.
 @pytest.mark.asyncio
 async def test_an_atomic_write_drops_the_stages_a_crash_left(vfs: SqlVFS):
     accessor = vfs.accessor
-    now = now_stamp(accessor)[0]
+    await vfs.write(at("/ahead"), b"x")
+    await accessor.batch(
+        [
+            SqlStatement(
+                "UPDATE fs_inode SET mtime = ? WHERE ino = ?",
+                (
+                    4102444800,
+                    (
+                        await vfs.accessor.query(
+                            "SELECT ino FROM fs_dentry WHERE name = 'ahead'"
+                        )
+                    )[0]["ino"],
+                ),
+            )
+        ]
+    )
+    await vfs.write(at("/ahead"), b"y")
+    now = int(time.time())
     left: list[int] = []
-    for idle in (3600, 10):
+    for n, idle in enumerate((3600, 10)):
         rows = await accessor.query(
             "INSERT INTO fs_inode (mode, size, mtime, mtime_nsec)"
             " VALUES (?, 0, 0, 0) RETURNING ino",
@@ -1047,17 +1066,44 @@ async def test_an_atomic_write_drops_the_stages_a_crash_left(vfs: SqlVFS):
                 ),
                 SqlStatement(
                     "INSERT INTO fs_config (key, value) VALUES (?, ?)",
-                    (f"stage:{ino}", str(now - idle)),
+                    (f"stage:left{n}", f"{now - idle} {ino}"),
                 ),
             ]
         )
     await vfs.write(at("/f"), _streamed(b"new"), atomic=True)
     assert await whole(vfs, "/f") == b"new"
-    assert await _stages(vfs) == ([left[1]], [f"stage:{left[1]}"])
+    assert await _stages(vfs) == ([left[1]], ["stage:left1"])
     data = await accessor.query(
         "SELECT ino FROM fs_data WHERE ino IN (?, ?)", tuple(left)
     )
     assert [int(r["ino"]) for r in data] == [left[1]]
+
+
+# A read whose file went in the middle, removed or replaced whole, fails
+# (EIO) rather than read the rest as zeros; a hole the file never wrote
+# still reads as zeros.
+@pytest.mark.asyncio
+async def test_a_read_whose_file_went_fails(vfs: SqlVFS):
+    body = bytes(range(1, 256)) * (2 * FLUSH_BYTES // 255 + 1)
+    for gone in ("rm", "replace"):
+        await vfs.write(at("/f"), body)
+        stream = await vfs.read(at("/f"))
+        assert not isinstance(stream, bytes)
+        source = aiter(stream)
+        first = await anext(source)
+        assert first == body[: len(first)]
+        if gone == "rm":
+            await vfs.unlink(at("/f"))
+        else:
+            await vfs.write(at("/f"), _streamed(b"new"), atomic=True)
+        with pytest.raises(OSError) as raised:
+            async for _ in source:
+                pass
+        assert raised.value.errno == errno.EIO
+    await vfs.write(at("/f"), b"")
+    await vfs.truncate(at("/f"), 3 * CS)
+    assert await whole(vfs, "/f") == bytes(3 * CS)
+    assert await vfs.read(at("/f"), CS, CS) == bytes(CS)
 
 
 @pytest.mark.asyncio

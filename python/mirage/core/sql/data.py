@@ -16,7 +16,10 @@ from collections.abc import Sequence
 
 from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.constants import SQL
-from mirage.core.sql.inode import Inode, InoRef, by_ino, insert_rows
+from mirage.core.sql.inode import Inode, InoRef, by_ino, inode_at, insert_rows
+from mirage.errors.fs import fs_error
+from mirage.errors.types import FsCondition
+from mirage.types import PathSpec
 from mirage.vfs.sql.types import SqlRow, SqlStatement, SqlValue
 
 
@@ -38,21 +41,64 @@ async def read_bytes(
     size; a row the file never wrote, or one shorter than the chunk
     size, reads as zeros, as a sparse file does. Mirrors TypeScript's
     ``readBytes``."""
+    return (await read_window(accessor, node, offset, length))[0]
+
+
+async def read_window(
+    accessor: SqlAccessor,
+    node: Inode,
+    offset: int = 0,
+    length: int | None = None,
+) -> tuple[bytes, bool]:
+    """``read_bytes``, and whether a row was there for every chunk the
+    bytes span: one missing is a hole the file never wrote, or the inode
+    gone while it was read. Mirrors TypeScript's ``readWindow``.
+
+    Args:
+        accessor (SqlAccessor): the database.
+        node (Inode): the file as walked.
+        offset (int): where the window starts.
+        length (int | None): its length; None to the file's end.
+    """
     stop = node.size if length is None else min(offset + length, node.size)
     if stop <= offset:
-        return b""
+        return b"", True
     cs = await accessor.chunk_size()
-    if stop - offset < cs and offset // cs == (stop - 1) // cs:
+    first, last = offset // cs, (stop - 1) // cs
+    if stop - offset < cs and first == last:
         rows = await accessor.query(
             SQL["chunk_slice"],
-            (offset % cs + 1, stop - offset, node.ino, offset // cs),
+            (offset % cs + 1, stop - offset, node.ino, first),
         )
         data = _bytes_of(rows[0]["data"]) if rows else b""
-        return data.ljust(stop - offset, b"\x00")
-    rows = await accessor.query(
-        SQL["chunks"], (node.ino, offset // cs, (stop - 1) // cs)
-    )
-    return fill_bytes(rows, cs, offset, stop)
+        return data.ljust(stop - offset, b"\x00"), bool(rows)
+    rows = await accessor.query(SQL["chunks"], (node.ino, first, last))
+    return fill_bytes(rows, cs, offset, stop), len(rows) == last - first + 1
+
+
+async def read_held(
+    accessor: SqlAccessor,
+    node: Inode,
+    path: PathSpec,
+    offset: int = 0,
+    length: int | None = None,
+) -> bytes:
+    """``read_window`` of a file a command reads: a missing row whose
+    inode has gone since the walk, removed or replaced, fails the read
+    (EIO), as a file replaced in the middle of a read does on an object
+    store, rather than read as zeros. Mirrors TypeScript's ``readHeld``.
+
+    Args:
+        accessor (SqlAccessor): the database.
+        node (Inode): the file as walked.
+        path (PathSpec): the path the command reads it by.
+        offset (int): where the window starts.
+        length (int | None): its length; None to the file's end.
+    """
+    data, whole = await read_window(accessor, node, offset, length)
+    if not whole and await inode_at(accessor, node.ino) is None:
+        raise fs_error(path, FsCondition.EIO)
+    return data
 
 
 def fill_bytes(

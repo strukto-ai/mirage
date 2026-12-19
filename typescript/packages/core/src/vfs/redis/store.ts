@@ -85,8 +85,11 @@ export interface RedisStoreLike {
    * streams to, expiring `STAGE_TTL` seconds after its last block. Answers its key.
    */
   openStage(path: string): Promise<string>
-  /** Add a block to the stage's end and put its expiry off. */
-  appendStage(stage: string, data: Uint8Array): Promise<void>
+  /**
+   * Put the stage's expiry off and add a block to its end
+   * (`APPEND_STAGE_SCRIPT`); false, with nothing added, once it expired.
+   */
+  appendStage(stage: string, data: Uint8Array): Promise<boolean>
   /**
    * Name the stage in the file's place at once and stamp it `ts`
    * (`COMMIT_STAGE_SCRIPT`); false, with nothing changed, once it expired or

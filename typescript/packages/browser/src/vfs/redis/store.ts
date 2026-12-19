@@ -535,11 +535,15 @@ export class UpstashRedisStore implements RedisStoreLike {
     return stage
   }
 
-  async appendStage(stage: string, data: Uint8Array): Promise<void> {
+  async appendStage(stage: string, data: Uint8Array): Promise<boolean> {
+    // A request carries one value's raw bytes, which a script cannot take, so
+    // the expiry is put off first: the stage then outlives these appends, and
+    // one that expired is not made again without an expiry.
     for (let offset = 0; offset < data.byteLength; offset += this.maxRequestBytes) {
+      if ((await this.integer(['EXPIRE', stage, STAGE_TTL])) === 0) return false
       await this.raw('append', stage, data.subarray(offset, offset + this.maxRequestBytes))
     }
-    await this.command(['EXPIRE', stage, STAGE_TTL])
+    return true
   }
 
   async commitStage(stage: string, path: string, ts: string, size: number): Promise<boolean> {

@@ -56,12 +56,13 @@ async def _land_staged(
             async for chunk in source:
                 pending.extend(chunk)
                 if len(pending) >= STAGE_BYTES:
-                    await store.append_stage(stage, bytes(pending))
+                    if not await store.append_stage(stage, bytes(pending)):
+                        raise fs_error(path_spec, FsCondition.EIO)
                     size += len(pending)
                     pending.clear()
-        if pending:
-            await store.append_stage(stage, bytes(pending))
-            size += len(pending)
+        if pending and not await store.append_stage(stage, bytes(pending)):
+            raise fs_error(path_spec, FsCondition.EIO)
+        size += len(pending)
         if not await store.commit_stage(stage, p, now_iso(), size):
             raise fs_error(path_spec, FsCondition.EIO)
     except BaseException:
