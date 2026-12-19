@@ -300,11 +300,13 @@ def type_fields(
     return spec
 
 
-# The credentials an entry takes exactly one of, by `kind/type`: a field,
-# or a block by its group. No one of them is required, so the field spec
-# alone would prompt for none. gh authenticates with a token or as an App.
-ONE_CREDENTIAL: dict[str, tuple[str, ...]] = {
+# The fields an entry takes exactly one of, by `kind/type`: a field, or a
+# block by its group. No one of them is required, so the field spec alone
+# would prompt for none. gh authenticates with a token or as an App; an
+# mcp tool names its server by URL or by command.
+ONE_OF: dict[str, tuple[str, ...]] = {
     "tool/gh": ("token", "app"),
+    "tool/mcp": ("url", "command"),
     "connection/github": ("token", "app"),
 }
 # The credentials an entry takes at most one of: asked at a terminal, where
@@ -392,7 +394,7 @@ def fill(
         while choice not in choices:
             choice = str(
                 typer.prompt(
-                    f"Authenticate {name} with {' or '.join(credentials)}{none}",
+                    f"Choose {' or '.join(credentials)} for {name}{none}",
                     default="" if optional else None,
                     show_default=False,
                 )
@@ -476,7 +478,7 @@ def format_types(types: dict[str, Any], kind: str) -> str:
     rows = [
         [
             name,
-            " or ".join(ONE_CREDENTIAL.get(f"{kind}/{name}", ()))
+            " or ".join(ONE_OF.get(f"{kind}/{name}", ()))
             or ", ".join(f["name"] for f in spec if f.get("required")),
             ", ".join(f["name"] for f in spec if f.get("secret")),
         ]
@@ -610,7 +612,7 @@ def kind_app(kind: Kind) -> typer.Typer:
                 draft.name,
                 spec,
                 interactive or not connection,
-                ONE_CREDENTIAL.get(key) or optional or (),
+                ONE_OF.get(key) or optional or (),
                 optional=optional is not None,
             )
             r = client.request(

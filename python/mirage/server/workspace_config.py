@@ -21,6 +21,7 @@ from mirage.config import (
     WorkspaceConfig,
     discover_tools,
     load_config,
+    machine_tools,
     resolve_secrets,
 )
 from mirage.connections.types import Connection
@@ -124,6 +125,8 @@ async def build_workspace_from_config(
     kwargs["on_ask"] = on_ask
     workspace = Workspace(**kwargs)
     try:
+        if tools := machine_tools(config):
+            await workspace.add_tools(tools)
         for prefix, (backend, mountpoint) in config.kernel_mounts().items():
             await run_blocking(
                 workspace.add_fuse_mount, prefix, mountpoint, backend=backend

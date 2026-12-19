@@ -22,7 +22,7 @@ from mirage.machine.constants import pipe_line
 from mirage.machine.handle import MachineHandle
 from mirage.machine.mixin import PipeTransportMixin
 from mirage.machine.program import open_program_pipe
-from mirage.machine.types import MachinePipe
+from mirage.machine.types import MachineMemory, MachinePipe
 from mirage.runtime.types import RunResult
 
 SERVER = """
@@ -47,7 +47,9 @@ class LocalMachine(MachineHandle, PipeTransportMixin):
     ``stopped`` counts the ones stopped, and ``ended`` is set once one
     is. With ``held``, a stop waits for that event before it ends its
     command, as a provider's stop waits before its final kill; ``env``
-    is the machine's own, as a ``machines:`` entry sets it."""
+    is the machine's own, as a ``machines:`` entry sets it. ``events``
+    lists in order the memory a workspace gave it and each pipe it
+    opened."""
 
     provider = "local"
 
@@ -63,9 +65,14 @@ class LocalMachine(MachineHandle, PipeTransportMixin):
         self.connected = False
         self.held = held
         self.ended = asyncio.Event()
+        self.events: list[str] = []
 
     async def connect(self) -> None:
         self.connected = True
+
+    def bind_memory(self, memory: MachineMemory) -> None:
+        super().bind_memory(memory)
+        self.events.append("memory")
 
     async def _exec_argv(self, argv, stdin, env, cwd, output, errors):
         return RunResult(exit_code=127)
@@ -79,6 +86,7 @@ class LocalMachine(MachineHandle, PipeTransportMixin):
         if not self.connected:
             raise ConnectionError(f"{self.name} is not connected")
         self.commands.append(command)
+        self.events.append("pipe")
         pipe = await open_program_pipe(
             "/bin/sh", ["-c", pipe_line(command, env, cwd)]
         )

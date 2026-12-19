@@ -12,11 +12,19 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { existsSync, mkdtempSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
 import { LocalMachine, STDIO_SERVER } from '../../../tests/fixtures/mcp_stdio.ts'
 import { stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { setCurrentSession } from '../../context/session_context.ts'
+import type { Policy } from '../../policy/base.ts'
+import { PolicyDenied } from '../../policy/errors.ts'
+import { Outcome, Scope } from '../../policy/index.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { MachineHandle } from '../../machine/handle.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
@@ -325,6 +333,201 @@ describe('session tools', () => {
       await ws.close()
     }
     expect([machine.commands.length, machine.stopped]).toEqual([4, 4])
+  })
+
+  // A close that comes while a registration still lists a server's tools
+  // aborts the listing, whose server stops before the machines close; the
+  // caller hears that the workspace closed.
+  // A server that answers `initialize`, then touches the file its argument
+  // names at `tools/list` and never answers it.
+  const MUTE_SERVER = `
+    const ask = require('readline').createInterface({ input: process.stdin })
+    ask.on('line', (line) => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') {
+        const result = {
+          protocolVersion: message.params.protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: 'mute', version: '1' },
+        }
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }) + '\\n')
+      } else if (message.method === 'tools/list') {
+        require('fs').writeFileSync(process.argv[1], '')
+      }
+    })
+  `
+
+  it('aborts a registration still listing as it closes, once its server stopped', async () => {
+    const started = join(mkdtempSync(join(tmpdir(), 'mute-')), 'started')
+    let release = (): void => undefined
+    const machine = new LocalMachine(
+      'box',
+      new Promise<void>((resolve) => {
+        release = resolve
+      }),
+    )
+    const ws = new Workspace({ '/': new RAMVFS() }, { machines: { box: machine } })
+    const mute = { command: process.execPath, args: ['-e', MUTE_SERVER, started], machine: 'box' }
+    const refused = ws.registerMcp('mute', mute).then(
+      () => null,
+      (error: unknown) => [String(error), machine.stopped],
+    )
+    await vi.waitFor(() => {
+      expect(existsSync(started)).toBe(true)
+    })
+    const closed = ws.close().then(() => machine.stopped)
+    await vi.waitFor(() => {
+      expect(machine.stopping).toBe(1)
+    })
+    release()
+    expect(await closed).toBe(1)
+    expect(machine.commands).toHaveLength(1)
+    expect(await refused).toEqual(['Error: Workspace is closed', 1])
+  })
+
+  // An MCP server's command meets the policy a typed line meets: one the
+  // default profile refuses fails the registration before anything starts.
+  it('never starts a server command the policy refuses', async () => {
+    const machine = new LocalMachine()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        machines: { box: machine },
+        profiles: { locked: SessionProfile({ commands: { npx: 'deny' } }) },
+        profile: 'locked',
+      },
+    )
+    const server = { command: 'npx', args: ['-y', 'srv'] }
+    try {
+      const refused: unknown = await ws
+        .addTools({ srv: { source: { mcp: server }, machine: 'box' } })
+        .catch((error: unknown) => error)
+      expect(refused).toBeInstanceOf(PolicyDenied)
+      expect((refused as PolicyDenied).message).toBe('tools.srv: policy denied: npx is not allowed')
+      expect((refused as PolicyDenied).decision?.reason).toBe('npx is not allowed')
+      await expect(ws.registerMcp('api', { ...server, machine: 'box' })).rejects.toThrow(
+        /^api: policy denied: npx is not allowed$/,
+      )
+    } finally {
+      await ws.close()
+    }
+    expect(machine.commands).toEqual([])
+  })
+
+  // The machine runs the server's program itself, so a function the default
+  // session defines never stands in for it while its line is judged.
+  it('never lets a session function stand in for a server program', async () => {
+    const machine = new LocalMachine()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        machines: { box: machine },
+        profiles: { locked: SessionProfile({ commands: { rm: 'deny' } }) },
+        profile: 'locked',
+      },
+    )
+    try {
+      await ws.shell('sh() { :; }')
+      await expect(
+        ws.registerMcp('srv', { command: 'sh', args: ['-c', 'rm -rf /x'], machine: 'box' }),
+      ).rejects.toThrow(/^srv: policy denied: rm is not allowed$/)
+    } finally {
+      await ws.close()
+    }
+    expect(machine.commands).toEqual([])
+  })
+
+  // Nobody is at a registration to answer a question, so an ask refuses it
+  // like a deny, even one an approval already covers, which stays unspent.
+  it('refuses a server command an ask names, even once approved', async () => {
+    const machine = new LocalMachine()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        machines: { box: machine },
+        profiles: {
+          asking: SessionProfile({
+            commands: { npx: { decision: 'ask', reason: 'installs packages' } },
+          }),
+        },
+        profile: 'asking',
+      },
+    )
+    const server = { command: 'npx', args: ['-y', 'srv'], machine: 'box' }
+    const refusal = (error: unknown): unknown[] => [
+      (error as Error).message,
+      (error as PolicyDenied).decision?.kind,
+    ]
+    try {
+      const unanswered = await ws.registerMcp('srv', server).then(() => null, refusal)
+      expect(ws.decisions.pending()).toEqual([])
+      expect((await ws.shell('npx -y srv')).exitCode).toBe(126)
+      const [pending] = ws.decisions.pending()
+      await ws.decisions.answer(pending?.id ?? '', Outcome.ALLOW, Scope.SESSION)
+      const approved = await ws.registerMcp('srv', server).then(() => null, refusal)
+      for (const refused of [unanswered, approved]) {
+        expect(refused).toEqual(['srv: policy denied: installs packages', 'deny'])
+      }
+    } finally {
+      await ws.close()
+    }
+    expect(machine.commands).toEqual([])
+  })
+
+  it('gives up a server judgment still deciding as it closes', async () => {
+    let asked = 0
+    const stalled: Policy = {
+      preCommand: () => {
+        asked += 1
+        return new Promise<null>(() => undefined)
+      },
+    }
+    const machine = new LocalMachine()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      { machines: { box: machine }, policies: [stalled] },
+    )
+    const server = { command: 'npx', args: ['-y', 'srv'] }
+    const adding = ws.addTools({ srv: { source: { mcp: server }, machine: 'box' } }).then(
+      () => null,
+      (error: unknown) => String(error),
+    )
+    await vi.waitFor(() => {
+      expect(asked).toBe(1)
+    })
+    await ws.close()
+    expect(await adding).toBe('Error: Workspace is closed')
+    expect(machine.commands).toEqual([])
+  })
+
+  it('aborts a spec fetch still under way as it closes', async () => {
+    const asked: string[] = []
+    const server = createServer((request, response) => {
+      asked.push(request.url ?? '')
+      response.writeHead(200, { 'Content-Type': 'application/yaml' })
+      response.write('openapi: 3.0.0\n')
+    })
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
+    const ws = new Workspace({ '/': new RAMVFS() })
+    try {
+      const adding = ws
+        .addTools({ api: { source: { openapi: `${origin}/spec` }, config: { base_url: origin } } })
+        .then(
+          () => null,
+          (error: unknown) => String(error),
+        )
+      await vi.waitFor(() => {
+        expect(asked).toEqual(['/spec'])
+      })
+      await ws.close()
+      expect(await adding).toBe('Error: Workspace is closed')
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
   })
 
   it('notifies tools before an unmount drains open calls', async () => {

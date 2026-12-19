@@ -19,6 +19,7 @@ import { SOURCE_CLIS } from './commands/cli/constants.ts'
 import { functionsCli } from './commands/cli/functions/build.ts'
 import { buildCli as buildMcpCli, mcpSource } from './commands/cli/mcp/build.ts'
 import { MCPToolsError } from './commands/cli/mcp/errors.ts'
+import { parseMCPConfig, type MCPConfig } from './core/mcp/config.ts'
 import { openapiCli } from './commands/cli/openapi/build.ts'
 import { OpenAPISpecError } from './core/openapi/errors.ts'
 import { loadDocument } from './core/openapi/spec.ts'
@@ -62,9 +63,15 @@ import { validateDocument } from './rs/document.ts'
 import { Runtime } from './runtime/base.ts'
 import type { RuntimeOptions } from './runtime/config.ts'
 import { HOST, IN_PROCESS, REMOTE } from './runtime/constants.ts'
-import { buildEntry, splitMachines } from './runtime/table.ts'
+import { buildEntry } from './runtime/table.ts'
 import { type CodeMode, ScriptSource } from './runtime/types.ts'
-import { EnvVar, SecretSource, type EnvEntries, type SecretEntries } from './secrets/config.ts'
+import {
+  EnvVar,
+  SecretSource,
+  type EnvEntries,
+  type SecretEntries,
+  type SecretRef,
+} from './secrets/config.ts'
 import {
   configHoldsPointer,
   fetchedValues,
@@ -100,6 +107,7 @@ import type { BaseVFS } from './vfs/base.ts'
 import { HISTORY_PREFIX } from './vfs/history/history.ts'
 import { MACHINE_MARK } from './vfs/machine/constants.ts'
 import { DEV_PREFIX } from './workspace/mount/registry.ts'
+import { abortable } from './utils/abort.ts'
 import { getLogger } from './utils/log.ts'
 
 const logger = getLogger('mirage.config')
@@ -680,23 +688,33 @@ interface ToolSource {
 
 /**
  * An MCP source a machine runs over stdio, as its `command`, `args` and `cwd`
- * when set; null for any other source. Mirrors Python's `stdio_command`.
+ * when set; null for any other source. Each may name a saved tool's field
+ * (`{from: strukto, ref, key}`), which the server fills in before the
+ * workspace builds. Mirrors Python's `stdio_command`.
  */
-export function stdioCommand(
-  source: unknown,
-): { command: string; args: string[]; cwd?: string } | null {
+export function stdioCommand(source: unknown): {
+  command: string | SecretRef
+  args: string[] | SecretRef
+  cwd?: string | SecretRef
+} | null {
   const ref = isPlainObject(source) ? source.mcp : undefined
   if (!isPlainObject(ref) || !('command' in ref)) return null
   if (Object.keys(ref).some((key) => !['command', 'args', 'cwd'].includes(key)))
     throw new Error("an MCP server's command takes only command, args and cwd")
   const { command, args = [], cwd = '' } = ref
-  if (typeof command !== 'string' || command.trim() === '')
+  if (!saved(command) && (typeof command !== 'string' || command.trim() === ''))
     throw new Error("an MCP server's command must not be empty")
-  if (!Array.isArray(args) || !args.every((arg) => typeof arg === 'string'))
+  if (!saved(args) && (!Array.isArray(args) || !args.every((arg) => typeof arg === 'string')))
     throw new Error("an MCP server's args must be a list of strings")
-  if (typeof cwd !== 'string') throw new Error("an MCP server's cwd must be a string")
-  const found = { command, args: [...args] }
+  if (!saved(cwd) && typeof cwd !== 'string')
+    throw new Error("an MCP server's cwd must be a string")
+  const found = { command, args: saved(args) ? args : [...args] }
   return 'cwd' in ref ? { ...found, cwd } : found
+}
+
+/** Whether a value names a saved entry's field (`{from: strukto, ref, key}`). */
+function saved(value: unknown): value is SecretRef {
+  return isConfigPointer(value) && (value as { from: unknown }).from === STRUKTO
 }
 
 interface ToolInterfaces {
@@ -1158,22 +1176,11 @@ export async function configToWorkspaceArgs(
       throw error
     }
   }
-  const handles = new Map(Object.entries(splitMachines(machines)[0]))
-  let cliEntries: Record<string, ToolRegistration> | undefined
-  if (cfg.tools != null) {
-    try {
-      cliEntries = await discover(tools, sources, cfg.network ?? true, handles, host)
-    } catch (error) {
-      const closed = await Promise.allSettled([...handles.values()].map((handle) => handle.close()))
-      for (const [index, result] of closed.entries()) {
-        if (result.status === 'rejected') {
-          const name = [...handles.keys()][index] ?? ''
-          logger.debug?.(`machine ${name} did not close: ${String(result.reason)}`)
-        }
-      }
-      throw error
-    }
-  }
+  const listed = Object.fromEntries(Object.entries(tools).filter(([, block]) => !machineRun(block)))
+  const cliEntries =
+    cfg.tools != null
+      ? await discover(listed, sources, cfg.network ?? true, new Map(), host)
+      : undefined
   return {
     mounts,
     options: {
@@ -1309,25 +1316,47 @@ async function cliEntry(
   return value instanceof CLI ? value : new CLI(value as CLI)
 }
 
+/** Whether a machine runs the entry's MCP server. */
+function machineRun(block: ToolBlock): boolean {
+  return stdioCommand(block.source) !== null
+}
+
+/**
+ * The `tools` entries whose MCP server a machine runs, which
+ * `configToWorkspaceArgs` leaves out: the workspace's `addTools` lists them
+ * once it holds its machines, so a server reaches the machine the workspace
+ * records (an e2b sandbox it remembers). Mirrors Python's `machine_tools`.
+ */
+export function machineTools(cfg: WorkspaceConfig): Record<string, ToolBlock> {
+  return Object.fromEntries(
+    Object.entries(cfg.tools ?? {}).filter(([, block]) => machineRun(block)),
+  )
+}
+
 function toolSettings({
   source,
   config = {},
   machine = IN_PROCESS,
 }: ToolBlock<ToolSource>): Record<string, unknown> {
-  const stdio = stdioCommand(source)
-  if (stdio !== null) return { ...config, ...stdio, machine }
   if (
-    isConfigPointer(source.mcp) ||
-    isConfigPointer(source.openapi) ||
+    configHoldsPointer(source as Record<string, unknown>) ||
     (source.openapi !== undefined && isConfigPointer(config.base_url))
   )
     throw new Error('tool source must be public. Put credentials in config.auth')
+  const stdio = stdioCommand(source)
+  if (stdio !== null) return { ...config, ...stdio, machine }
   if (source.mcp !== undefined) return { ...config, url: source.mcp }
   if (source.openapi !== undefined) return { ...config, spec: source.openapi }
   return config
 }
 
-/** Build a live workspace's tools using the YAML registration rules. */
+/**
+ * Build a live workspace's tools using the YAML registration rules; its
+ * secret reads, an MCP server's listing and an OpenAPI spec's fetch stop
+ * when `signal` aborts. `admit` judges each MCP server, by its entry
+ * (`tools.<key>`) and the config it starts with, right before it starts; a
+ * judgment still deciding is a dry run, given up when `signal` aborts.
+ */
 export async function buildToolEntries(
   tools: Readonly<Record<string, ToolBlock>>,
   machines: ReadonlyMap<string, MachineHandle>,
@@ -1335,13 +1364,15 @@ export async function buildToolEntries(
   network: NetworkSetting,
   host?: ConfigHost,
   connections?: Readonly<Record<string, Connection>>,
+  signal?: AbortSignal,
+  admit?: (name: string, server: MCPConfig) => Promise<void>,
 ): Promise<Record<string, ToolRegistration>> {
   checkTools(tools, new Set(machines.keys()))
   const bound = bindTools(tools, connections)
   const blocks = Object.values(bound)
   if (!blocks.length) throw new Error('tools must be a nonempty mapping')
-  const sources = await resolveSourcesFor(secrets, blocks.map(toolSettings))
-  return discover(bound, sources, network, machines, host)
+  const sources = await abortable(resolveSourcesFor(secrets, blocks.map(toolSettings)), signal)
+  return discover(bound, sources, network, machines, host, signal, admit)
 }
 
 async function discover(
@@ -1350,6 +1381,8 @@ async function discover(
   network: NetworkSetting,
   machines: ReadonlyMap<string, MachineHandle>,
   host?: ConfigHost,
+  signal?: AbortSignal,
+  admit?: (name: string, server: MCPConfig) => Promise<void>,
 ): Promise<Record<string, ToolRegistration>> {
   const discovery = Object.values(tools).some(
     ({ source }) => source.mcp !== undefined || source.openapi !== undefined,
@@ -1358,7 +1391,9 @@ async function discover(
   const rule = discovery ? narrowed(bound, network) : bound
   if (rule !== null) host?.watchNetwork()
   try {
-    return await runWithNetwork(rule, () => registrations(tools, sources, machines, host))
+    return await runWithNetwork(rule, () =>
+      registrations(tools, sources, machines, host, signal, admit),
+    )
   } finally {
     if (rule !== null && rule !== bound) await host?.releaseNetwork(rule)
   }
@@ -1370,6 +1405,8 @@ async function registrations(
   sources: Readonly<Record<string, ResolvedSource>> | undefined,
   machines: ReadonlyMap<string, MachineHandle>,
   host?: ConfigHost,
+  signal?: AbortSignal,
+  admit?: (name: string, server: MCPConfig) => Promise<void>,
 ): Promise<Record<string, ToolRegistration>> {
   const out: Record<string, ToolRegistration> = Object.create(null) as Record<
     string,
@@ -1379,22 +1416,27 @@ async function registrations(
     const { source, interfaces: requested = {} } = block
     const interfaces = toolInterfaces(name, source, requested)
     const key = interfaces.alias
-    const config = await resolveConfigSecrets(toolSettings(block), sources, `tools.${name}.config`)
+    const config = await abortable(
+      resolveConfigSecrets(toolSettings(block), sources, `tools.${name}.config`),
+      signal,
+    )
     let spec: CLI
     if (source.mcp !== undefined) {
       try {
-        const server = await mcpSource(config, machines.get(block.machine ?? '') ?? null)
+        const server = parseMCPConfig(config)
+        if (admit !== undefined) await abortable(admit(`tools.${name}`, server), signal)
+        const listed = await mcpSource(server, machines.get(block.machine ?? '') ?? null, signal)
         if (!interfaces.shell) {
-          out[name] = { spec: server, config, interfaces }
+          out[name] = { spec: listed, config, interfaces }
           continue
         }
-        spec = buildMcpCli({ ...server, server: name })
+        spec = buildMcpCli({ ...listed, server: name })
       } catch (error) {
         throw named(name, error)
       }
     } else if (source.openapi !== undefined) {
       try {
-        spec = await sourceCli(config.spec as string, config, host)
+        spec = await sourceCli(config.spec as string, config, host, signal)
       } catch (error) {
         throw named(name, error)
       }
@@ -1426,8 +1468,9 @@ async function sourceCli(
   spec: string,
   config: Record<string, unknown>,
   host?: ConfigHost,
+  signal?: AbortSignal,
 ): Promise<CLI> {
-  if (/^https?:\/\//.test(spec)) return openapiCli(config)
+  if (/^https?:\/\//.test(spec)) return openapiCli(config, undefined, signal)
   if (!host) throw new Error('this host cannot read an OpenAPI file')
   let text: string
   try {

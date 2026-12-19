@@ -788,10 +788,12 @@ export class WorkspaceRegistry {
   }
 
   /**
-   * `fn` handed the server's policies, for a snapshot restore to meet as it
-   * reads the snapshot's saved values, as a live write meets them. The
-   * programs' runner is the restore's own, closed as it ends; `add` takes
-   * the list back as `restoredWith`. Mirrors Python's `restoring`.
+   * `fn` handed the server's policies, for a workspace being built to meet
+   * before it is registered, as a live call meets them: a snapshot restore
+   * as it reads the snapshot's saved values, a create as its machines start
+   * their MCP servers. The programs' runner is the build's own, closed as it
+   * ends; `add` takes the list back as `restoredWith`. Mirrors Python's
+   * `restoring`.
    */
   async restoring<T>(fn: (policies: readonly Policy[]) => Promise<T>): Promise<T> {
     const programs =
@@ -805,7 +807,7 @@ export class WorkspaceRegistry {
 
   /**
    * Wrap `ws` in a runner and register it. `restoredWith` is the list
-   * `restoring` gave the restore that built it, taken off before the
+   * `restoring` gave the build that made it, taken off before the
    * server's own policies are attached.
    */
   add(

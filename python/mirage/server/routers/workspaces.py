@@ -18,7 +18,7 @@ import io
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Coroutine, Iterable
+from collections.abc import AsyncIterator, Coroutine, Iterable, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, TypeVar
 from urllib.parse import quote
@@ -35,6 +35,7 @@ from mirage.config import (
     check_tools,
     config_state_store,
     discover_tools,
+    machine_tools,
     resolve_secrets,
 )
 from mirage.connections.bindings import mount_target, tool_target
@@ -141,7 +142,8 @@ T = TypeVar("T")
 
 def refused_build(exc: Exception, fixed: str) -> HttpError:
     """A build the caller's config or snapshot made fail, as a 400: the
-    project's own loaders word theirs for the caller; an OS or
+    project's own loaders word theirs for the caller, and a policy's
+    refusal (an MCP server's command) carries its record; an OS or
     interpreter error, which names the server's own paths and modules,
     answers ``fixed`` and goes to the log.
 
@@ -149,6 +151,12 @@ def refused_build(exc: Exception, fixed: str) -> HttpError:
         exc (Exception): what the build raised.
         fixed (str): the message for an error the caller may not read.
     """
+    if isinstance(exc, PolicyDenied):
+        return HttpError(
+            ErrorCode.POLICY_REFUSED,
+            str(exc),
+            decision=decision_to_dict(exc.decision),
+        )
     if isinstance(exc, (ValueError, TypeError, SecretsError)):
         return loader_error(exc)
     logger.info("mirage: %s: %s", fixed, exc)
@@ -368,10 +376,13 @@ async def _construct(
     *,
     ephemeral: bool = False,
     connections: dict[str, Connection] | None = None,
+    policies: Sequence[Policy] = (),
+    owner: str | None = None,
 ) -> Workspace:
     """Build a workspace from its config, on the loop that awaits this:
     its secrets are read, its mounts and machines constructed and their
-    backends imported there, not on the server's loop.
+    backends imported there, not on the server's loop. The server's
+    policies judge the MCP servers its machines run as they start.
 
     Machine entries construct their instances here, so a bad entry
     fails the create like any other config mistake. A secret the config
@@ -384,6 +395,11 @@ async def _construct(
     Args:
         config (WorkspaceConfig): the posted config.
         connections (dict[str, Connection] | None): credentials for named bindings.
+        policies (Sequence[Policy]): the server's policies, which
+            ``registry.add`` swaps for its own as it registers the
+            workspace.
+        owner (str | None): the creating account, which the policies
+            judge as they judge it once the workspace is registered.
         rule (NetworkRule | None): the network the workspace is held to.
         workspace_id (str): the id it is created under.
         state_root (str): where the default disk store keeps its state.
@@ -410,6 +426,7 @@ async def _construct(
     kwargs["workspace_id"] = workspace_id
     kwargs["daemon_id"] = daemon_id
     kwargs["ceilings"] = ceilings
+    kwargs["policies"] = list(policies)
     if ephemeral:
         kwargs["store"] = RAMWorkspaceStateStore()
         kwargs["owns_store"] = True
@@ -417,13 +434,15 @@ async def _construct(
         kwargs["store"] = DiskWorkspaceStateStore(state_root)
         kwargs["owns_store"] = True
     ws = Workspace(**kwargs)
-    if max_sessions is None:
-        return ws
+    ws.policies.account = owner
     try:
-        await ws.ensure_sessions_loaded()
-        past = _past_session_cap(ws, max_sessions, "the saved workspace")
-        if past is not None:
-            raise ValueError(past)
+        if tools := machine_tools(resolved):
+            await run_with_network(rule, ws.add_tools(tools))
+        if max_sessions is not None:
+            await ws.ensure_sessions_loaded()
+            past = _past_session_cap(ws, max_sessions, "the saved workspace")
+            if past is not None:
+                raise ValueError(past)
     except BaseException:
         await ws.close()
         raise
@@ -780,29 +799,41 @@ async def open_workspace(
         built, connections = await run_with_network(
             rule, _with_saved(request, config, written, targets)
         )
+        restored: list[Policy] = []
+
+        # The server's policies judge a machine-run MCP server's command
+        # at create as they judge it live, before any of it starts.
+        async def construct(daemon_id: str | None) -> Workspace:
+            async with registry.restoring() as policies:
+                restored.extend(policies)
+                return await _construct(
+                    built,
+                    rule,
+                    wid,
+                    str(request.app.state.state_root),
+                    daemon_id,
+                    registry.max_sessions,
+                    registry.ceilings,
+                    ephemeral=ephemeral,
+                    connections=connections,
+                    policies=policies,
+                    owner=request.state.account,
+                )
+
         async with _claimed(request, wid, ephemeral=ephemeral):
             try:
                 state_root = request.app.state.state_root
                 runner = await WorkspaceRunner.build(
-                    _construct(
-                        built,
-                        rule,
-                        wid,
-                        str(state_root),
-                        (
-                            None
-                            if ephemeral
-                            else await run_blocking(load_daemon_id, state_root)
-                        ),
-                        registry.max_sessions,
-                        registry.ceilings,
-                        ephemeral=ephemeral,
-                        connections=connections,
+                    construct(
+                        None
+                        if ephemeral
+                        else await run_blocking(load_daemon_id, state_root)
                     )
                 )
             except (
                 FileNotFoundError,
                 ImportError,
+                PolicyDenied,
                 SecretsError,
                 ValueError,
                 TypeError,
@@ -810,7 +841,8 @@ async def open_workspace(
                 # Config mistakes (a wasi build dir that does not exist, an
                 # unknown runtime option, a missing runtime extra, a
                 # `secrets:` block naming a source the host cannot resolve)
-                # are the caller's to fix, not a 500.
+                # are the caller's to fix, not a 500, and so is an MCP
+                # server's command the config's own policy refuses.
                 raise refused_build(e, "config could not be built")
             try:
                 for prefix, (
@@ -842,6 +874,7 @@ async def open_workspace(
                     runner,
                     workspace_id=wid,
                     owner=request.state.account,
+                    restored_with=restored,
                     ephemeral=ephemeral,
                 )
                 entry.track_connections(written)

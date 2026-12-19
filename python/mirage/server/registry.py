@@ -1025,11 +1025,12 @@ class WorkspaceRegistry:
 
     @asynccontextmanager
     async def restoring(self) -> AsyncIterator[Sequence[Policy]]:
-        """The server's policies, for a snapshot restore to meet as it
-        reads the snapshot's saved values, as a live write meets them.
-        The programs' runner is the restore's own, closed as it ends,
-        since its runtimes start on the request's loop; ``add`` takes
-        the list back as ``restored_with``.
+        """The server's policies, for a workspace being built to meet
+        before it is registered, as a live call meets them: a snapshot
+        restore as it reads the snapshot's saved values, a create as its
+        machines start their MCP servers. The programs' runner is the
+        build's own, closed as it ends, since its runtimes start on the
+        request's loop; ``add`` takes the list back as ``restored_with``.
         """
         programs = (
             ScriptPolicy(_Programs(self._programs)) if self._programs else None
@@ -1057,7 +1058,7 @@ class WorkspaceRegistry:
             workspace_id (str | None): explicit id, or None to auto-mint.
             owner (str | None): the creating caller's account.
             restored_with (Sequence[Policy]): the policies ``restoring``
-                gave the restore that built it, taken off before the
+                gave the build that made it, taken off before the
                 server's own are attached.
             ephemeral (bool): the workspace keeps no state across stops.
 

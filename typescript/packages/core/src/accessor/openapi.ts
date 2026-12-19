@@ -64,9 +64,9 @@ export class OpenAPIAccessor extends Accessor {
    * The spec's text from its URL, fetched without credentials, and with the
    * configured headers only on `baseUrl`'s origin, where a redirect is then
    * refused rather than followed with them; OpenAPIHTTPError for an error
-   * status or such a redirect.
+   * status or such a redirect. Stops when `signal` aborts.
    */
-  async fetchSpec(): Promise<string> {
+  async fetchSpec(signal?: AbortSignal): Promise<string> {
     const shared = new URL(this.config.spec).origin === new URL(this.config.baseUrl).origin
     const headers = shared ? this.headers() : {}
     const carried = Object.keys(headers).length > 0
@@ -75,6 +75,7 @@ export class OpenAPIAccessor extends Accessor {
       headers,
       read: 'bytes_response',
       maxBodyBytes: MAX_REPLY,
+      signal,
       ...(carried ? { redirect: 'manual' as const } : {}),
     })) as ApiResponse
     if (answer.status === 0 || (answer.status >= 300 && answer.status < 400)) {

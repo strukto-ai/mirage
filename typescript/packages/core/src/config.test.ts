@@ -8,6 +8,7 @@ import {
   checkWorkspaceConfig,
   configToWorkspaceArgs,
   loadWorkspaceConfig,
+  machineTools,
 } from './config.ts'
 import type { ConfigHost } from './config.ts'
 import { E2BMachine } from './machine/e2b/handle.ts'
@@ -433,6 +434,25 @@ it('rejects dynamic mounts nested around a canonical synced root', async () => {
 })
 
 describe('an MCP server a machine runs', () => {
+  it('is left for the workspace to list on its own machine', async () => {
+    const config = loadWorkspaceConfig({
+      mounts: {},
+      machines: { box: { provider: 'e2b' } },
+      tools: { local: { source: { mcp: STDIO_SERVER }, machine: 'box' } },
+    })
+    const host: ConfigHost = {
+      buildVfs: () => Promise.reject(new Error('no mounts')),
+      buildStateStore: () => undefined,
+      readScript: () => '',
+      loadRef: () => Promise.resolve(undefined),
+      watchNetwork: () => undefined,
+      releaseNetwork: () => Promise.resolve(),
+    }
+    const { options } = await configToWorkspaceArgs(config, host)
+    expect(options.tools).toEqual({})
+    expect(machineTools(config)).toEqual({ local: config.tools?.local })
+  })
+
   it('is listed on the machine it names', async () => {
     const machine = new LocalMachine()
     const entries = await buildToolEntries(

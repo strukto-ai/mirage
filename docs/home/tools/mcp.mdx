@@ -107,6 +107,14 @@ tools:
 - Mirage runs the command once to list the server's tools, and again on
   the first call, keeping that copy for later calls until the tool is
   removed or the workspace closes.
+- The tools are listed once the workspace holds its machines. A program
+  that loads `workspace.yaml` itself adds these entries after it builds
+  the workspace: `machine_tools(config)` (`machineTools`) returns them
+  for `add_tools` (`addTools`).
+- Before the server starts, its command line meets the default
+  profile's policy as if an agent had typed it. A profile with
+  `commands: {npx: deny}` refuses the entry above, and the registration
+  fails with `tools.everything: policy denied: npx is not allowed`.
 - The machine must hold a program's stdin and stdout open: `docker`,
   `e2b`, `cloudflare_container`, `ssh`, `kubernetes`, `smolvm`,
   `apple_container` and `microsandbox` do; `boxd` and `daytona` do not.
@@ -146,6 +154,27 @@ tools:
 The SDKs take the same entry in `add_tools` (`addTools`).
 `register_mcp` (`registerMcp`) takes the command as its config:
 `{"command": "npx", "args": [...], "cwd": "/workspace", "env": {...}, "machine": "sandbox"}`.
+
+A server can also save the command once as a
+[saved tool](/home/access/cli#saved-configurations). A saved `mcp` tool
+takes `command`, `args` and `cwd` in place of `url`:
+
+```bash
+mirage tool create github --type mcp --set command=npx \
+  --set 'args=["-y", "@modelcontextprotocol/server-github"]'
+```
+
+A workspace's entry then points at those fields and names the machine:
+
+```yaml workspace.yaml
+tools:
+  github:
+    source:
+      mcp:
+        command: {from: strukto, ref: github, key: command}
+        args: {from: strukto, ref: github, key: args}
+    machine: sandbox
+```
 
 ## Authentication
 

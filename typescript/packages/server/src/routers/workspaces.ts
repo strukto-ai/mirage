@@ -41,7 +41,7 @@ import { isSafeBlobPath } from '@struktoai/mirage-core/workspace/snapshot/utils'
 import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { ToolNotFoundError } from '@struktoai/mirage-core/workspace/tools/errors'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
-import { checkTools, type WorkspaceConfig } from '@struktoai/mirage-core/config'
+import { checkTools, machineTools, type WorkspaceConfig } from '@struktoai/mirage-core/config'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
@@ -237,12 +237,17 @@ async function readLoadBody(req: RouteRequest): Promise<[LoadWorkspaceRequest, U
 /**
  * What a build the caller's config or snapshot made fail answers: the
  * project's own loader errors (and a plain `Error`, which is how most of
- * them are thrown) word theirs for the caller; an OS error or a failed
+ * them are thrown) word theirs for the caller, and a policy's refusal (an
+ * MCP server's command) carries its record; an OS error or a failed
  * module import, which names the server's own paths and modules, answers
  * `fixed` and goes to the log; anything else is handed back to propagate.
  * Mirrors Python's `refused_build`.
  */
 function refusedBuild(err: unknown, fixed: string): unknown {
+  if (err instanceof PolicyDenied)
+    return new HttpError('policy_refused', err.message, {
+      decision: decisionToDict(err.decision),
+    })
   if (
     err instanceof InvalidConnection ||
     err instanceof SecretsError ||
@@ -715,33 +720,52 @@ function openWorkspace<T>(
       delete args.options.connections
       // The Mounts ride through whole; see workspace_config.ts.
       const vfsMap: Record<string, MountSpec> = { ...args.mounts }
-      let ws: Workspace
-      try {
-        // Every option the config produced rides through: enumerating
-        // them by hand silently dropped `tools` and `guards`, so a yaml
-        // tools block parsed, validated, and then installed nothing.
-        // Only identity and the store default are the daemon's to
-        // decide.
-        ws = new deps.host.Workspace(vfsMap, {
-          ...args.options,
-          workspaceId: wid,
-          // The workspace's lease names this daemon while it runs its
-          // lines, by the id it keeps across restarts.
-          ...(!ephemeral ? { daemonId: await deps.host.daemonId() } : {}),
-          // Daemon default is disk (a created workspace survives restart
-          // with zero infrastructure, like git init); the library default
-          // stays ram. An explicit store always wins.
-          store: ephemeral
-            ? new RAMWorkspaceStateStore()
-            : (args.options.store ?? deps.host.stateStore()),
-          ceilings: deps.registry.ceilings,
-          // Whichever of the two built it, no sibling workspace shares
-          // it, so this workspace is the one that closes it.
-          ownsStore: true,
-        })
-      } catch (e) {
-        throw refusedBuild(e, 'config could not be built')
-      }
+      const daemonId = ephemeral ? undefined : await deps.host.daemonId()
+      let restoredWith: readonly Policy[] = []
+      // The server's policies judge a machine-run MCP server's command at
+      // create as they judge it live, before any of it starts.
+      const ws = await deps.registry.restoring(async (policies) => {
+        restoredWith = policies
+        let made: Workspace
+        try {
+          // Every option the config produced rides through: enumerating
+          // them by hand silently dropped `tools` and `guards`, so a yaml
+          // tools block parsed, validated, and then installed nothing.
+          // Only identity and the store default are the daemon's to
+          // decide.
+          made = new deps.host.Workspace(vfsMap, {
+            ...args.options,
+            workspaceId: wid,
+            // The workspace's lease names this daemon while it runs its
+            // lines, by the id it keeps across restarts.
+            ...(daemonId !== undefined ? { daemonId } : {}),
+            // Daemon default is disk (a created workspace survives restart
+            // with zero infrastructure, like git init); the library default
+            // stays ram. An explicit store always wins.
+            store: ephemeral
+              ? new RAMWorkspaceStateStore()
+              : (args.options.store ?? deps.host.stateStore()),
+            ceilings: deps.registry.ceilings,
+            // Whichever of the two built it, no sibling workspace shares
+            // it, so this workspace is the one that closes it.
+            ownsStore: true,
+            policies,
+          })
+        } catch (e) {
+          throw refusedBuild(e, 'config could not be built')
+        }
+        made.policies.account = account
+        const tools = machineTools(saved)
+        if (Object.keys(tools).length > 0) {
+          try {
+            await runWithNetwork(rule, () => made.addTools(tools))
+          } catch (e) {
+            await made.close()
+            throw refusedBuild(e, 'config could not be built')
+          }
+        }
+        return made
+      })
       // Under max_sessions the sessions its store saved are loaded, and
       // more than the cap refuse the create.
       const cap = deps.registry.maxSessions
@@ -777,7 +801,7 @@ function openWorkspace<T>(
           else if (!ephemeral) await deps.registry.dropConfig(wid)
           throw shuttingDown()
         }
-        entry = deps.registry.add(ws, wid, account, [], ephemeral)
+        entry = deps.registry.add(ws, wid, account, restoredWith, ephemeral)
         entry.trackConnections(config)
         entry.configDigest = digest
       } catch (e) {
