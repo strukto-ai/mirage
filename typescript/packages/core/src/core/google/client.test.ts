@@ -351,6 +351,36 @@ it.each([
   }
 })
 
+// A producer that writes into the buffer it handed on once pulled again:
+// `aaaa`, then the same buffer as `bbbb`.
+async function* reused(): AsyncGenerator<Uint8Array> {
+  const buf = new Uint8Array(4).fill(97)
+  yield await Promise.resolve(buf)
+  buf.fill(98)
+  yield buf
+}
+
+it('a resumable upload keeps each piece as it was pulled', async () => {
+  const tm = new TokenManager({ clientId: 'c', refreshToken: 'r' })
+  vi.spyOn(tm, 'getToken').mockResolvedValue('token')
+  const fake = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(null, { status: 200, headers: { Location: 'https://example.test/upload' } }),
+    )
+    .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'done' }), { status: 200 }))
+  const previous = globalThis.fetch
+  globalThis.fetch = fake
+  try {
+    const sent = googleResumable(tm, 'POST', 'https://example.test/start', {}, reused(), 'a/b', {})
+    await expect(sent).resolves.toEqual({ id: 'done' })
+    const calls = fake.mock.calls as [string, RequestInit][]
+    expect(new TextDecoder().decode(calls[1]?.[1].body as Uint8Array)).toBe('aaaabbbb')
+  } finally {
+    globalThis.fetch = previous
+  }
+})
+
 const FILES = 'https://drive.test/drive/v3/files'
 
 function reason(code: number, why: string): string {

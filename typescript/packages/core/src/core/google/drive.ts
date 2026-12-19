@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { chunks } from '../../io/cooperative.ts'
-import { asyncChain } from '../../io/stream.ts'
+import { asyncChain, closeQuietly } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { concat } from '../../utils/bytes.ts'
 import { sha256Hex } from '../../utils/hash.ts'
@@ -494,21 +494,27 @@ async function upload(
   while (size <= SIMPLE_UPLOAD_MAX) {
     const next = await source.next()
     if (next.done === true) break
-    head.push(next.value)
+    // Copied: the producer may write into what it handed on once pulled again.
+    head.push(next.value.slice())
     size += next.value.byteLength
   }
   if (size > SIMPLE_UPLOAD_MAX) {
     const rest = asyncChain([concat(head), source])
-    return (await googleResumable(
-      tm,
-      method,
-      url,
-      metadata,
-      rest,
-      mimeType,
-      params,
-      signal,
-    )) as DriveFile
+    try {
+      return (await googleResumable(
+        tm,
+        method,
+        url,
+        metadata,
+        rest,
+        mimeType,
+        params,
+        signal,
+      )) as DriveFile
+    } finally {
+      // A session that failed to open never read the rest.
+      await closeQuietly(rest)
+    }
   }
   const whole = concat(head)
   const multipart = Object.keys(metadata).length > 0

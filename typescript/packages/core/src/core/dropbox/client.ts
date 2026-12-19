@@ -193,7 +193,8 @@ export async function dropboxUpload(
   let session: string | null = null
   let offset = 0
   for await (const piece of chunks(data, signal)) {
-    held.push(piece)
+    // Copied: the producer may write into what it handed on once pulled again.
+    held.push(piece.slice())
     used += piece.byteLength
     while (used > UPLOAD_CHUNK) {
       const joined = concat(held)

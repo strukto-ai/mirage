@@ -239,6 +239,41 @@ async function* pieces(data: Uint8Array): AsyncIterable<Uint8Array> {
     yield await Promise.resolve(data.subarray(at, at + MIB))
 }
 
+// A producer that writes into the buffer it handed on once pulled again:
+// `aaaa`, then the same buffer as `bbbb`.
+async function* reused(): AsyncGenerator<Uint8Array> {
+  const buf = new Uint8Array(4).fill(97)
+  yield await Promise.resolve(buf)
+  buf.fill(98)
+  yield buf
+}
+
+describe('drive upload streams', () => {
+  it('keeps each piece as it was pulled, when the producer writes into it again', async () => {
+    vi.mocked(client.googleSendBytes).mockResolvedValue({ id: 'sent' })
+    await updateFileContent(STUB_TOKEN_MANAGER, 'f1', reused())
+    const body = vi.mocked(client.googleSendBytes).mock.calls[0]?.[3] ?? new Uint8Array()
+    expect(new TextDecoder().decode(body)).toBe('aaaabbbb')
+  })
+
+  it('closes the rest of the stream when the session fails to open', async () => {
+    let closed = false
+    async function* source(): AsyncGenerator<Uint8Array> {
+      try {
+        yield await Promise.resolve(new Uint8Array(5 * MIB).fill(97))
+        yield new Uint8Array(1)
+      } finally {
+        closed = true
+      }
+    }
+    vi.mocked(client.googleResumable).mockRejectedValue(new Error('no session'))
+    await expect(uploadFile(STUB_TOKEN_MANAGER, 'a.txt', 'p1', source())).rejects.toThrow(
+      'no session',
+    )
+    expect(closed).toBe(true)
+  })
+})
+
 // Drive takes at most 5 MB in one multipart or media request (its upload
 // guide, not probed), so past 4 MiB an upload goes resumable, from bytes or a
 // stream alike.

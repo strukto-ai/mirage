@@ -595,6 +595,17 @@ class Connection:
             return attr
 
         async def call(*args: Any, **kwargs: Any) -> Any:
+            # A body the caller streams is read before the request, as its
+            # bytes go out before the service answers, so the fake takes
+            # them at one instant.
+            args = tuple(
+                [
+                    await materialize(arg)
+                    if isinstance(arg, AsyncIterator)
+                    else arg
+                    for arg in args
+                ]
+            )
             return await self._network.request(
                 name,
                 _named(attr, args, kwargs),

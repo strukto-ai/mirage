@@ -75,7 +75,9 @@ async function uploadPrepared(
   const tm = accessor.tokenManager
   const apiPath = dropboxPathOf(accessor, path)
   let size = 0
+  let started = false as boolean
   async function* counted(): AsyncIterable<Uint8Array> {
+    started = true
     for await (const part of chunks(data, signal)) {
       size += part.byteLength
       yield part
@@ -95,8 +97,12 @@ async function uploadPrepared(
     } catch (err) {
       throw (await refused(path, err, cond, rev)) ?? err
     }
-  } finally {
-    await closeQuietly(data)
+  } catch (error) {
+    // A body the upload began reading is closed by that read (`chunks`),
+    // which leaves a pull an abort cut short unawaited; one never read is
+    // closed here.
+    if (!started) await closeQuietly(data)
+    throw error
   }
   const stored = uploadStat(entry as DropboxEntry | null, statFromEntry, path.virtual)
   record('write', path.virtual, 'dropbox', size, timer, {

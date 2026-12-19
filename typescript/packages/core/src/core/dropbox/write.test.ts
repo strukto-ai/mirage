@@ -271,6 +271,20 @@ describe('dropbox write', () => {
     expect(await account.names()).toEqual([])
   })
 
+  // An abort while the source is stuck mid-pull ends the write at once: the
+  // read that began closes the source without waiting on that pull.
+  it('ends at once when aborted while its source is stuck', async () => {
+    const controller = new AbortController()
+    async function* source(): AsyncGenerator<Uint8Array> {
+      yield await Promise.resolve(new Uint8Array(16).fill(120))
+      controller.abort()
+      await new Promise(() => undefined)
+    }
+    await expect(
+      write(account.accessor(), spec('/a'), source(), controller.signal),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+  }, 10_000)
+
   // A loaded world may hold upload sessions of its own; a new session takes
   // an id none of them has.
   it('opens a session under an id a loaded world does not hold', async () => {

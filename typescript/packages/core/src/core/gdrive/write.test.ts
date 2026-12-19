@@ -181,6 +181,20 @@ describe('gdrive write', () => {
     expect(await account.items()).toEqual([])
   })
 
+  // An abort while the source is stuck mid-pull ends the write at once: the
+  // read that began closes the source without waiting on that pull.
+  it('ends at once when aborted while its source is stuck', async () => {
+    const controller = new AbortController()
+    async function* source(): AsyncGenerator<Uint8Array> {
+      yield await Promise.resolve(new Uint8Array(16).fill(120))
+      controller.abort()
+      await new Promise(() => undefined)
+    }
+    await expect(
+      write(account.driveAccessor(), spec('/a'), source(), {}, controller.signal),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+  }, 10_000)
+
   it('missing parent raises ENOENT', async () => {
     await expect(written('/no/f.txt', 'x')).rejects.toMatchObject({ code: 'ENOENT' })
   })

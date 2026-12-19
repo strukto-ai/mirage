@@ -351,6 +351,31 @@ def test_sim_dropbox_spooled_upload():
     assert "dropbox:upload" in ops
 
 
+def test_sim_gdrive_streamed_upload():
+    """A copy from S3 to Drive hands the upload the S3 read as it goes,
+    several windows of it, which are read before Drive's request."""
+    blob = bytes(range(256)) * 1200
+    fake_gd = FakeGDrive()
+
+    async def scenario(sim: Sim):
+        actor = await sim.workspace().actor("a")
+        res = await actor.sh("cp /s3/blob.bin /gd/blob.bin")
+        assert res.exit_code == 0, res.stderr
+        res_cat = await actor.sh("cat /gd/blob.bin")
+        assert res_cat.stdout == blob
+
+    _, trace = simulate(
+        scenario,
+        files={"blob.bin": blob},
+        gdrive=fake_gd,
+        latency=Exponential(seed=112, mean=0.005),
+    )
+
+    ops = [e.op for e in trace.served()]
+    assert ops.count("get_object") > 1
+    assert "upload_file" in ops
+
+
 async def dropbox_stale_write_refused_scenario(sim: Sim):
     ws1 = sim.workspace()
     ws2 = sim.workspace()

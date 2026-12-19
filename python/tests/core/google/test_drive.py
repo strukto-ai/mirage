@@ -521,3 +521,23 @@ async def test_a_drive_upload_past_4_mib_goes_resumable(
         DEFAULT_UPLOAD_MIME,
         {"supportsAllDrives": "true", "fields": ITEM_FIELDS},
     )
+
+
+# A session that fails to open leaves no source half read: the rest of it
+# is closed.
+@pytest.mark.asyncio
+async def test_a_session_that_fails_to_open_closes_the_rest(token_manager):
+    closed: list[bool] = []
+
+    async def source() -> AsyncIterator[bytes]:
+        try:
+            yield b"a" * (5 * MIB)
+            yield b"b"
+        finally:
+            closed.append(True)
+
+    failing = AsyncMock(side_effect=RuntimeError("no session"))
+    with patch("mirage.core.google.drive.google_resumable", new=failing):
+        with pytest.raises(RuntimeError, match="no session"):
+            await upload_file(token_manager, "a.txt", "p1", source())
+    assert closed == [True]

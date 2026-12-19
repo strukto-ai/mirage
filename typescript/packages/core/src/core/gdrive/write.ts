@@ -40,7 +40,9 @@ export const write = eaccesOnDenied(async function writeImpl(
 ): Promise<FileStat | null> {
   const key = path.vfsPath
   let size = 0
+  let started = false as boolean
   async function* counted(): AsyncIterable<Uint8Array> {
+    started = true
     for await (const part of chunks(data, signal)) {
       size += part.byteLength
       yield part
@@ -65,8 +67,12 @@ export const write = eaccesOnDenied(async function writeImpl(
       const basename = key.includes('/') ? key.slice(key.lastIndexOf('/') + 1) : key
       reply = await drive.uploadFile(basename, parentId, counted())
     }
-  } finally {
-    await closeQuietly(data)
+  } catch (error) {
+    // A body the upload began reading is closed by that read (`chunks`),
+    // which leaves a pull an abort cut short unawaited; one never read is
+    // closed here.
+    if (!started) await closeQuietly(data)
+    throw error
   }
   const token = uploadToken(reply, statFromItem, path.virtual)
   record('write', path.virtual, 'gdrive', size, timer, { fingerprint: token })
