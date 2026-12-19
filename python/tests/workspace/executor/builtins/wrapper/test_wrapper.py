@@ -114,6 +114,62 @@ async def test_nice_prints_the_niceness_its_wrappers_gave_it(line, out):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "err", "code"),
+    [
+        (
+            "nohup /data/run.sh",
+            "nohup: failed to run command '/data/run.sh': Permission denied\n",
+            126,
+        ),
+        (
+            "nice /data/run.sh",
+            "nice: '/data/run.sh': Permission denied\n",
+            126,
+        ),
+        (
+            "stdbuf -oL /data/run.sh",
+            "stdbuf: failed to run command '/data/run.sh': Permission denied\n",
+            126,
+        ),
+        (
+            "setsid /data/run.sh",
+            "setsid: failed to execute /data/run.sh: Permission denied\n",
+            126,
+        ),
+        (
+            "ionice -c 3 /data/run.sh",
+            "ionice: failed to execute /data/run.sh: Permission denied\n",
+            126,
+        ),
+        (
+            "nohup /data/none.sh",
+            "nohup: failed to run command '/data/none.sh': "
+            "No such file or directory\n",
+            127,
+        ),
+        (
+            "nice /data/none.sh",
+            "nice: '/data/none.sh': No such file or directory\n",
+            127,
+        ),
+    ],
+)
+async def test_a_wrapper_names_itself_when_a_path_cannot_run(line, err, code):
+    # The wrapper hands a slash path to the loader itself, so the refusal
+    # is in its own words, as for a name PATH does not hold.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC)
+    try:
+        await ws.shell("printf 'echo ran\\n' > /data/run.sh")
+        io = await ws.shell(line)
+        assert await io.stdout_str() == ""
+        assert await io.stderr_str() == err
+        assert io.exit_code == code
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_shell_s_inner_wrapper_leaves_the_job_alone():
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC)
     try:

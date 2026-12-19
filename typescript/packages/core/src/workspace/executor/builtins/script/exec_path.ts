@@ -27,6 +27,8 @@ import { CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS } from '../../../../shell/const
 import { shellJoin } from '../../../../shell/join.ts'
 import { type EvaluationContext, childContext } from '../../../evaluation.ts'
 import { pathProgram } from '../../../lookup/lookup.ts'
+import { executable, statBy } from '../../../lookup/search.ts'
+import { resolvePath } from '../../../../utils/path.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { handleCommandBuiltin } from '../command/command.ts'
 import type { ExecuteNodeDeps } from '../../deps.ts'
@@ -83,11 +85,10 @@ function shebangWords(script: string): string[] {
  *
  * bash hands a word containing a slash straight to the loader: no
  * builtin, function, or install can claim it, and the file either runs
- * or the shell reports why not. Two deliberate divergences from bash,
- * both consequences of the VFS: there is no exec bit to check (`chmod`
- * is stored, not enforced), so an existing file runs without `+x`; and
- * the shell prefix bash puts on the diagnostic is dropped, matching
- * every other mirage diagnostic.
+ * or the shell reports why not. A file without an execute bit is
+ * `Permission denied` before its contents are looked at, as the loader
+ * refuses it and as a PATH search does; Mirage's own programs under
+ * `/usr/bin` always run.
  *
  * A shebang naming sh or bash (directly or via env) runs through the
  * nested-shell machinery, as does a script with none: the shell checks
@@ -119,12 +120,21 @@ export async function handleExecPath(
     if (strerror === null) throw exc
     const code = (exc as { code?: string }).code
     if (absent !== undefined && code === 'ENOENT') return absent()
+    const [lead, , fileLead] = missingProgram(path)
     return scriptError(
-      missingProgram(path)[0],
-      strerror,
+      lead,
+      // The loader refuses a directory as EACCES, which a program that
+      // execs it reports; only the shell names a directory.
+      code === 'EISDIR' && fileLead === '' ? 'Permission denied' : strerror,
       code === 'ENOENT' ? NOT_FOUND_STATUS : CANNOT_EXECUTE_STATUS,
       path,
     )
+  }
+  const name = pathProgram(path, session, registry, namespace.sessionLinks(session))
+  if (name === null) {
+    const row = await statBy(dispatch)(resolvePath(path, session.cwd))
+    if (row !== null && !executable(row))
+      return scriptError(missingProgram(path)[0], 'Permission denied', CANNOT_EXECUTE_STATUS, path)
   }
   if (isBinary(data))
     return scriptError(
@@ -134,7 +144,6 @@ export async function handleExecPath(
       path,
     )
   const script = decodeText(data)
-  const name = pathProgram(path, session, registry, namespace.sessionLinks(session))
   if (name !== null) {
     // The read enforces visibility and path policy; the target still passes
     // its command gate, without needing permission for the stub's helper. It

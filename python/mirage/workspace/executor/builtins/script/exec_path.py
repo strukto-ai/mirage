@@ -30,6 +30,7 @@ from mirage.shell.call_stack import CallStack
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS
 from mirage.shell.join import shell_join
 from mirage.shell.voice import shell_voice
+from mirage.utils.path import resolve_path
 from mirage.workspace.evaluation import EvaluationContext, child_context
 from mirage.workspace.executor.builtins.command.command import (
     handle_command_builtin,
@@ -42,6 +43,7 @@ from mirage.workspace.executor.builtins.script.script import (
 )
 from mirage.workspace.executor.deps import ExecuteNodeDeps
 from mirage.workspace.lookup.lookup import path_program
+from mirage.workspace.lookup.search import executable, stat_by
 from mirage.workspace.types import ExecutionNode
 
 
@@ -108,11 +110,10 @@ async def handle_exec_path(
 
     bash hands a word containing a slash straight to the loader: no
     builtin, function, or install can claim it, and the file either
-    runs or the shell reports why not. Two deliberate divergences from
-    bash, both consequences of the VFS: there is no exec bit to check
-    (``chmod`` is stored, not enforced), so an existing file runs
-    without ``+x``; and the shell prefix bash puts on the diagnostic is
-    dropped, matching every other mirage diagnostic.
+    runs or the shell reports why not. A file without an execute bit is
+    ``Permission denied`` before its contents are looked at, as the
+    loader refuses it and as a PATH search does; Mirage's own programs
+    under ``/usr/bin`` always run.
 
     A shebang naming sh or bash (directly or via env) runs through the
     nested-shell machinery, as does a script with none: the shell checks
@@ -160,8 +161,22 @@ async def handle_exec_path(
             if isinstance(exc, FileNotFoundError)
             else CANNOT_EXECUTE_STATUS
         )
-        lead, _, _ = missing_program(path)
+        lead, _, file_lead = missing_program(path)
+        if isinstance(exc, IsADirectoryError) and not file_lead:
+            # The loader refuses a directory as EACCES, which a program
+            # that execs it reports; only the shell names a directory.
+            strerror = "Permission denied"
         return script_error(lead, strerror, code, path)
+    name = path_program(
+        path, session, registry, deps.namespace.session_links(session)
+    )
+    if name is None:
+        row = await stat_by(dispatch)(resolve_path(path, session.cwd))
+        if row is not None and not executable(row):
+            lead, _, _ = missing_program(path)
+            return script_error(
+                lead, "Permission denied", CANNOT_EXECUTE_STATUS, path
+            )
     if is_binary(data):
         return script_error(
             f"{shell_voice()}{path}",
@@ -170,9 +185,6 @@ async def handle_exec_path(
             path,
         )
     script = decode_text(data)
-    name = path_program(
-        path, session, registry, deps.namespace.session_links(session)
-    )
     if name is not None:
         # The read above enforces visibility and path policy. Dispatch the
         # target through its own command gate, without requiring permission

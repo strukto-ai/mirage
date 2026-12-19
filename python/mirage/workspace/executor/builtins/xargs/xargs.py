@@ -89,7 +89,7 @@ from mirage.workspace.executor.builtins.shared import (
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.executor.fork import fork_command
 from mirage.workspace.lookup.lookup import execs, shell_program
-from mirage.workspace.lookup.search import exec_failure, stat_by
+from mirage.workspace.lookup.search import exec_failure, executable, stat_by
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
@@ -961,9 +961,9 @@ async def _unrunnable(
 ) -> tuple[str, int] | None:
     """What xargs says, and the status it stops with, when it cannot
     exec its command: 127 for nothing to run, 126 for a directory, a
-    file PATH finds without an execute bit, or a path exec refuses
-    (``./file/child`` is not a directory), as GNU's exec answers; None
-    when the command runs.
+    file PATH finds or a path names without an execute bit, or a path
+    exec refuses (``./file/child`` is not a directory), as GNU's exec
+    answers; None when the command runs.
 
     Args:
         name (str): the command word.
@@ -997,7 +997,10 @@ async def _unrunnable(
         if said is None:
             raise
         return f"xargs: {name}: {said}\n", CANNOT_EXECUTE_STATUS
-    if getattr(row, "type", None) == FileType.DIRECTORY:
+    kind = getattr(row, "type", None)
+    if kind == FileType.DIRECTORY or (
+        kind == FileType.FILE and not executable(row)
+    ):
         return f"xargs: {name}: Permission denied\n", CANNOT_EXECUTE_STATUS
     return None
 

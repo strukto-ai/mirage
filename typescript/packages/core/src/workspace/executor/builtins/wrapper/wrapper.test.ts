@@ -78,6 +78,38 @@ it.each([
   }
 })
 
+it.each([
+  ['nohup /data/run.sh', "nohup: failed to run command '/data/run.sh': Permission denied\n", 126],
+  ['nice /data/run.sh', "nice: '/data/run.sh': Permission denied\n", 126],
+  [
+    'stdbuf -oL /data/run.sh',
+    "stdbuf: failed to run command '/data/run.sh': Permission denied\n",
+    126,
+  ],
+  ['setsid /data/run.sh', 'setsid: failed to execute /data/run.sh: Permission denied\n', 126],
+  ['ionice -c 3 /data/run.sh', 'ionice: failed to execute /data/run.sh: Permission denied\n', 126],
+  [
+    'nohup /data/none.sh',
+    "nohup: failed to run command '/data/none.sh': No such file or directory\n",
+    127,
+  ],
+  ['nice /data/none.sh', "nice: '/data/none.sh': No such file or directory\n", 127],
+] as [string, string, number][])(
+  'names itself when a path cannot run: %s',
+  async (line, err, code) => {
+    // The wrapper hands a slash path to the loader itself, so the refusal is
+    // in its own words, as for a name PATH does not hold.
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC })
+    try {
+      await ws.shell("printf 'echo ran\\n' > /data/run.sh")
+      const io = await ws.shell(line)
+      expect([DEC.decode(io.stdout), DEC.decode(io.stderr), io.exitCode]).toEqual(['', err, code])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
 it("leaves the job alone where a shell's inner wrapper runs", async () => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC })
   try {

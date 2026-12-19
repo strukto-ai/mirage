@@ -35,15 +35,34 @@ function makeWs(): Workspace {
 describe('direct path execution', () => {
   it('runs a script written to a mount', async () => {
     const ws = makeWs()
-    await ws.shell("printf 'echo ran\\n' > /work/run.sh")
+    await ws.shell("printf 'echo ran\\n' > /work/run.sh; chmod +x /work/run.sh")
     const io = await ws.shell('/work/run.sh')
     expect(io.exitCode).toBe(0)
     expect(stdoutStr(io)).toBe('ran\n')
   })
 
+  // The loader refuses a file with no execute bit before it looks at what
+  // it holds, as a PATH search refuses one; chmod lets it run.
+  it.each([
+    ['/work/run.sh', '/work/run.sh'],
+    ['cd /work && ./run.sh', './run.sh'],
+    ['command /work/run.sh', '/work/run.sh'],
+    ['/work/binary', '/work/binary'],
+  ])('refuses `%s` without an execute bit', async (line, named) => {
+    const ws = makeWs()
+    await ws.shell("printf 'echo ran\\n' > /work/run.sh")
+    await ws.dispatch('write', '/work/binary', [Uint8Array.from([0x7f, 0x45, 0x4c, 0x46, 0])])
+    const io = await ws.shell(line)
+    expect(io.exitCode).toBe(126)
+    expect(stdoutStr(io)).toBe('')
+    expect(stderrStr(io)).toBe(`bash: line 1: ${named}: Permission denied\n`)
+    await ws.shell('chmod +x /work/run.sh')
+    expect(stdoutStr(await ws.shell('/work/run.sh'))).toBe('ran\n')
+  })
+
   it('resolves a relative path against the cwd', async () => {
     const ws = makeWs()
-    await ws.shell("printf 'echo rel\\n' > /work/run.sh")
+    await ws.shell("printf 'echo rel\\n' > /work/run.sh; chmod +x /work/run.sh")
     const io = await ws.shell('cd /work && ./run.sh')
     expect(stdoutStr(io)).toBe('rel\n')
   })
@@ -62,6 +81,7 @@ describe('direct path execution', () => {
     const ws = makeWs()
     await ws.shell("printf 'echo ran\\n' > /work/run.sh")
     await ws.shell("printf '#!/usr/bin/env python3\\nprint(1)\\n' > /work/run.py")
+    await ws.shell('chmod +x /work/run.sh /work/run.py')
     expect((await ws.shell('python3 /work/run.py')).exitCode).toBe(126)
     expect((await ws.shell('/work/run.py')).exitCode).toBe(126)
     const io = await ws.shell(line)
@@ -71,7 +91,7 @@ describe('direct path execution', () => {
 
   it('honors shebang interpreter options', async () => {
     const ws = makeWs()
-    await ws.shell("printf '#!/bin/bash -x\\necho traced\\n' > /work/t.sh")
+    await ws.shell("printf '#!/bin/bash -x\\necho traced\\n' > /work/t.sh; chmod +x /work/t.sh")
     const io = await ws.shell('/work/t.sh')
     expect(stdoutStr(io)).toBe('traced\n')
     expect(stderrStr(io)).toBe('+ echo traced\n')
@@ -85,16 +105,25 @@ describe('direct path execution', () => {
   })
 
   it('a directory is 126', async () => {
+    // The loader refuses a directory as EACCES: the shell names it a
+    // directory, a program that execs it says the loader's words.
     const ws = makeWs()
     await ws.shell('mkdir -p /work/adir')
     const io = await ws.shell('/work/adir')
     expect(io.exitCode).toBe(126)
     expect(stderrStr(io)).toBe('bash: line 1: /work/adir: Is a directory\n')
+    const run = await ws.shell('env /work/adir; echo $?; timeout 5 /work/adir')
+    expect(run.exitCode).toBe(126)
+    expect(stdoutStr(run)).toBe('126\n')
+    expect(stderrStr(run)).toBe(
+      "env: '/work/adir': Permission denied\n" +
+        "timeout: failed to run command '/work/adir': Permission denied\n",
+    )
   })
 
   it('an unknown interpreter reports command not found', async () => {
     const ws = makeWs()
-    await ws.shell("printf '#!/usr/bin/env ruby\\nputs 1\\n' > /work/r.rb")
+    await ws.shell("printf '#!/usr/bin/env ruby\\nputs 1\\n' > /work/r.rb; chmod +x /work/r.rb")
     const io = await ws.shell('/work/r.rb')
     expect(io.exitCode).toBe(127)
     expect(stderrStr(io)).toBe('bash: line 1: ruby: command not found\n')
@@ -102,7 +131,7 @@ describe('direct path execution', () => {
 
   it('child shell state does not leak', async () => {
     const ws = makeWs()
-    await ws.shell("printf 'cd /work\\nexit 3\\n' > /child.sh")
+    await ws.shell("printf 'cd /work\\nexit 3\\n' > /child.sh; chmod +x /child.sh")
     const io = await ws.shell('/child.sh; echo "$?:$(pwd)"')
     expect(stdoutStr(io)).toBe('3:/\n')
   })
@@ -111,7 +140,9 @@ describe('direct path execution', () => {
     // GNU env's -S is how a shebang passes interpreter options; the
     // option must never read as the interpreter itself.
     const ws = makeWs()
-    await ws.shell("printf '#!/usr/bin/env -S bash -x\\necho ok\\n' > /work/s.sh")
+    await ws.shell(
+      "printf '#!/usr/bin/env -S bash -x\\necho ok\\n' > /work/s.sh; chmod +x /work/s.sh",
+    )
     const io = await ws.shell('/work/s.sh')
     expect(stdoutStr(io)).toBe('ok\n')
     expect(stderrStr(io)).toBe('+ echo ok\n')
@@ -121,6 +152,7 @@ describe('direct path execution', () => {
     const ws = makeWs()
     await ws.shell("printf '#!/usr/bin/env -Sbash -x\\necho a\\n' > /work/a.sh")
     await ws.shell("printf '#!/usr/bin/env --split-string=bash -x\\necho b\\n' > /work/b.sh")
+    await ws.shell('chmod +x /work/a.sh /work/b.sh')
     const a = await ws.shell('/work/a.sh')
     expect(stdoutStr(a)).toBe('a\n')
     expect(stderrStr(a)).toBe('+ echo a\n')
@@ -155,6 +187,7 @@ describe('direct path execution', () => {
       expect(stderrStr(result)).toContain('No such file or directory')
       expect(stdoutStr(result)).toBe('')
     }
+    await ws.shell('chmod +x /data/ok.sh')
     const outside = await ws.shell('/data/ok.sh')
     expect(outside.exitCode).toBe(0)
     expect(stdoutStr(outside)).toBe('fine\n')
@@ -226,6 +259,7 @@ it.each([
   ]) {
     const ws = makeWs()
     await ws.dispatch('write', '/work/binary', [Uint8Array.from(data, (c) => c.charCodeAt(0))])
+    await ws.shell('chmod +x /work/binary')
     const result = await ws.shell(command)
     expect(result.exitCode).toBe(126)
     expect(stdoutStr(result)).toBe('')
@@ -246,6 +280,7 @@ it.each([
 ])('keeps shell text rules: %j', async (data, command, expected) => {
   const ws = makeWs()
   await ws.dispatch('write', '/work/text', [Uint8Array.from(data, (c) => c.charCodeAt(0))])
+  await ws.shell('chmod +x /work/text')
   const result = await ws.shell(command)
   expect(result.exitCode).toBe(0)
   expect(result.stdout).toEqual(Uint8Array.from(expected, (c) => c.charCodeAt(0)))

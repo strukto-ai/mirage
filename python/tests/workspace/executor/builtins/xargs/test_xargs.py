@@ -1568,5 +1568,10 @@ async def test_a_path_exec_refuses_stops_with_126_as_spelled():
             "xargs: ./a.txt/child: Not a directory\n"
         )
         assert result.exit_code == 126
+        result = await ws.shell("printf 'a\\nb\\n' | xargs -n1 /data/a.txt")
+        assert await result.stderr_str() == (
+            "xargs: /data/a.txt: Permission denied\n"
+        )
+        assert result.exit_code == 126
     finally:
         await ws.close()

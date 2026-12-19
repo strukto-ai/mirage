@@ -25,11 +25,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'echo ran from script\\n' > /data/run.sh && /data/run.sh",
+      "command": "printf 'echo ran from script\\n' > /data/run.sh && /data/run.sh; echo exit=$?; (exec /data/run.sh); echo exit=$?; printf 'a\\nb\\n' | xargs -n1 /data/run.sh; echo exit=$?; env /data/run.sh; echo exit=$?; chmod +x /data/run.sh && /data/run.sh",
       "expect": {
         "exit": 0,
-        "stdout": "ran from script\n",
-        "stderr": ""
+        "stdout": "exit=126\nexit=126\nexit=126\nexit=126\nran from script\n",
+        "stderr": "bash: line 1: /data/run.sh: Permission denied\nbash: line 1: /data/run.sh: Permission denied\nbash: line 1: exec: /data/run.sh: cannot execute: Permission denied\nxargs: /data/run.sh: Permission denied\nenv: '/data/run.sh': Permission denied\n"
       }
     },
     {
@@ -89,7 +89,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf '#!/bin/sh -x\\necho traced\\n' > /data/t.sh && /data/t.sh; /data/t.sh 2>&1 | cat",
+      "command": "printf '#!/bin/sh -x\\necho traced\\n' > /data/t.sh && chmod +x /data/t.sh && /data/t.sh; /data/t.sh 2>&1 | cat",
       "expect": {
         "exit": 0,
         "stdout": "traced\n+ echo traced\ntraced\n",
@@ -121,11 +121,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "/data/nope.sh; echo exit=$?",
+      "command": "/data/nope.sh; echo exit=$?; (exec /data/nope.sh); echo exit=$?; (cd /data && exec ./nope.sh); echo exit=$?",
       "expect": {
         "exit": 0,
-        "stdout": "exit=127\n",
-        "stderr": "bash: line 1: /data/nope.sh: No such file or directory\n"
+        "stdout": "exit=127\nexit=127\nexit=127\n",
+        "stderr": "bash: line 1: /data/nope.sh: No such file or directory\nbash: line 1: /data/nope.sh: No such file or directory\nbash: line 1: /data/nope.sh: No such file or directory\n"
       }
     },
     {
@@ -153,11 +153,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/adir && echo k > /data/adir/k.txt && /data/adir; echo exit=$?",
+      "command": "mkdir -p /data/adir && echo k > /data/adir/k.txt && /data/adir; echo exit=$?; (exec /data/adir); echo exit=$?; env /data/adir; echo exit=$?; find /data/adir -name k.txt -exec /data/adir {} \\; ; echo exit=$?",
       "expect": {
         "exit": 0,
-        "stdout": "exit=126\n",
-        "stderr": "bash: line 1: /data/adir: Is a directory\n"
+        "stdout": "exit=126\nexit=126\nexit=126\nexit=0\n",
+        "stderr": "bash: line 1: /data/adir: Is a directory\nbash: line 1: /data/adir: Is a directory\nbash: line 1: exec: /data/adir: cannot execute: Is a directory\nenv: '/data/adir': Permission denied\nfind: '/data/adir': Permission denied\n"
       }
     },
     {
@@ -185,7 +185,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf '#!/usr/bin/env ruby\\nputs 1\\n' > /data/r.rb && /data/r.rb; echo exit=$?",
+      "command": "printf '#!/usr/bin/env ruby\\nputs 1\\n' > /data/r.rb && chmod +x /data/r.rb && /data/r.rb; echo exit=$?",
       "expect": {
         "exit": 0,
         "stdout": "exit=127\n",
@@ -217,7 +217,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf '#!/usr/bin/env -S bash -x\\necho ok\\n' > /data/es.sh && /data/es.sh",
+      "command": "printf '#!/usr/bin/env -S bash -x\\necho ok\\n' > /data/es.sh && chmod +x /data/es.sh && /data/es.sh",
       "expect": {
         "exit": 0,
         "stdout": "ok\n",
@@ -249,7 +249,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'wait %%1 2>/dev/null; echo st=$?\\n' > /data/jw.sh; (sleep 0.2) & /data/jw.sh; wait; jobs > /dev/null; rm /data/jw.sh",
+      "command": "printf 'wait %%1 2>/dev/null; echo st=$?\\n' > /data/jw.sh; chmod +x /data/jw.sh; (sleep 0.2) & /data/jw.sh; wait; jobs > /dev/null; rm /data/jw.sh",
       "expect": {
         "exit": 0,
         "stdout": "st=127\n",
@@ -281,7 +281,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf '(sleep 0.2) &\\n' > /data/jb.sh; /data/jb.sh; jobs; echo done; rm /data/jb.sh",
+      "command": "printf '(sleep 0.2) &\\n' > /data/jb.sh; chmod +x /data/jb.sh; /data/jb.sh; jobs; echo done; rm /data/jb.sh",
       "expect": {
         "exit": 0,
         "stdout": "done\n",
@@ -313,7 +313,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'echo ran\\n' > /data/xmode.sh && printf '#!/usr/bin/env python3\\nprint(1)\\n' > /data/xmode.py && bash /data/xmode.sh && /data/xmode.sh && source /data/xmode.sh; python3 /data/xmode.py; echo py=$?; /data/xmode.py; echo direct=$?; rm /data/xmode.sh /data/xmode.py",
+      "command": "printf 'echo ran\\n' > /data/xmode.sh && printf '#!/usr/bin/env python3\\nprint(1)\\n' > /data/xmode.py && chmod +x /data/xmode.sh /data/xmode.py && bash /data/xmode.sh && /data/xmode.sh && source /data/xmode.sh; python3 /data/xmode.py; echo py=$?; /data/xmode.py; echo direct=$?; rm /data/xmode.sh /data/xmode.py",
       "expect": {
         "exit": 0,
         "stdout": "ran\nran\nran\npy=126\ndirect=126\n",

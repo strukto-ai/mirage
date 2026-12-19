@@ -41,6 +41,15 @@ const logger = getLogger('mirage.workspace.lookup.search')
 const EXECUTE_BITS = 0o111
 
 /**
+ * Whether the loader runs a file: it carries an execute bit, any of the
+ * three. A file whose backend keeps no mode shows `644` and has none until
+ * `chmod` gives it one. Mirrors Python's `executable`.
+ */
+export function executable(row: FileStat): boolean {
+  return row.mode !== null && (row.mode & EXECUTE_BITS) !== 0
+}
+
+/**
  * A stat through the op dispatcher, as the session sees each path,
  * answering null for a path that does not open. Mirrors Python's `stat_by`.
  */
@@ -183,8 +192,7 @@ async function fileAt(
     return null
   const found = await stat(target)
   if (found?.type !== FileType.FILE) return null
-  const executable = found.mode !== null && (found.mode & EXECUTE_BITS) !== 0
-  return { path: spelledAs, executable, program: null, pastDot: false }
+  return { path: spelledAs, executable: executable(found), program: null, pastDot: false }
 }
 
 /** A path with the session's links followed, null for a link loop. */

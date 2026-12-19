@@ -1697,11 +1697,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/fs/d && printf A > /data/fs/d/a.txt && printf '#!/bin/sh\\necho ran $1\\n' > /data/fs/check.sh && cd /data/fs && find d -name a.txt -exec ./check.sh {} \\; -print; find d -name a.txt -exec /data/fs/check.sh {} \\; ; find d -name a.txt -exec ./missing.sh {} \\; -print; echo rc=$?; cd / && rm -r /data/fs",
+      "command": "mkdir -p /data/fs/d && printf A > /data/fs/d/a.txt && printf '#!/bin/sh\\necho ran $1\\n' > /data/fs/check.sh && cd /data/fs && find d -name a.txt -exec ./check.sh {} \\; -print; echo rc=$?; chmod +x check.sh; find d -name a.txt -exec ./check.sh {} \\; -print; find d -name a.txt -exec /data/fs/check.sh {} \\; ; find d -name a.txt -exec ./missing.sh {} \\; -print; echo rc=$?; cd / && rm -r /data/fs",
       "expect": {
         "exit": 0,
-        "stdout": "ran d/a.txt\nd/a.txt\nran d/a.txt\nrc=0\n",
-        "stderr": "find: './missing.sh': No such file or directory\n"
+        "stdout": "rc=0\nran d/a.txt\nd/a.txt\nran d/a.txt\nrc=0\n",
+        "stderr": "find: './check.sh': Permission denied\nfind: './missing.sh': No such file or directory\n"
       }
     },
     {

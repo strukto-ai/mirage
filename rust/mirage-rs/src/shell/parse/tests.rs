@@ -131,6 +131,18 @@ fn a_replacement_takes_operator_bytes_literally() {
 }
 
 #[test]
+fn a_replacement_takes_a_leading_hash_literally() {
+    // A `#` that starts a word of the replacement starts no comment; read
+    // as one, the body would fail the grammar and stay one raw word.
+    assert_eq!(
+        read("echo ${x/1/#}"),
+        "(program (command name: (command_name (word=echo)) argument: (expansion (variable_name=x) \
+         (regex=1) (word=#))))"
+    );
+    assert!(read("echo ${x/1/a #b}").contains("(regex=1)"));
+}
+
+#[test]
 fn a_redirect_takes_one_word() {
     // The words after it are the command's; redirects that end it wrap it.
     assert_eq!(

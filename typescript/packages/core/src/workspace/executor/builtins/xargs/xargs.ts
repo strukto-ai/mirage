@@ -59,10 +59,10 @@ import { mergeSignals } from '../../../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../../../utils/async_context.ts'
 import { concat, findBytes } from '../../../../utils/bytes.ts'
 import { shellQuote } from '../../../../utils/quote.ts'
-import { FileType, PathSpec } from '../../../../types.ts'
+import { type FileStat, FileType, PathSpec } from '../../../../types.ts'
 import type { EvaluationContext } from '../../../evaluation.ts'
 import { execs, shellProgram } from '../../../lookup/lookup.ts'
-import { execFailure, statBy } from '../../../lookup/search.ts'
+import { execFailure, executable, statBy } from '../../../lookup/search.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import { VarAttr } from '../../../../shell/variable.ts'
 import type { SessionState } from '../../../session/session.ts'
@@ -953,9 +953,9 @@ function notRun(name: string, status: number, said: Uint8Array): boolean {
 /**
  * What xargs says, and the status it stops with, when it cannot exec its
  * command: 127 for nothing to run, 126 for a directory, a file PATH finds
- * without an execute bit, or a path exec refuses (`./file/child` is not a
- * directory), as GNU's exec answers; null when the command runs. Mirrors
- * Python's _unrunnable.
+ * or a path names without an execute bit, or a path exec refuses
+ * (`./file/child` is not a directory), as GNU's exec answers; null when the
+ * command runs. Mirrors Python's _unrunnable.
  */
 async function unrunnable(
   name: string,
@@ -984,7 +984,8 @@ async function unrunnable(
     if (said === null) throw err
     return [`xargs: ${name}: ${said}\n`, CANNOT_EXECUTE_STATUS]
   }
-  if ((row as { type?: string } | null)?.type === FileType.DIRECTORY) {
+  const kind = (row as { type?: string } | null)?.type
+  if (kind === FileType.DIRECTORY || (kind === FileType.FILE && !executable(row as FileStat))) {
     return [`xargs: ${name}: Permission denied\n`, CANNOT_EXECUTE_STATUS]
   }
   return null

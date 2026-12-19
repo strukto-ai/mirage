@@ -399,6 +399,24 @@ fn pattern_operators() {
 }
 
 #[test]
+fn a_replacement_may_start_with_a_hash() {
+    // A `#` leading a word of the replacement is text, as everywhere in a
+    // word but its start: `${line/#/# }` comments a line out.
+    let mut sh = shell();
+    sh.vars.seed("x", Value::Scalar(b"a1b2".to_vec()));
+    sh.vars.seed("y", Value::Scalar(b"Y".to_vec()));
+    assert_eq!(
+        ok(
+            &mut sh,
+            r##"echo ${x/1/#} ${x//[0-9]/#} "${x/1/a #b}" "${x/#/# }" "${x/%/ #}" ${x/1/##} ${x/1/#$y} ${x/1/#'q'}"##
+        ),
+        [
+            "a#b2", "a#b#", "aa #bb2", "# a1b2", "a1b2 #", "a##b2", "a#Yb2", "a#qb2"
+        ]
+    );
+}
+
+#[test]
 fn a_refused_default_ends_a_paren_subshell_with_two() {
     let mut sh = shell();
     sh.vars.seed("q", Value::Scalar(Vec::new()));

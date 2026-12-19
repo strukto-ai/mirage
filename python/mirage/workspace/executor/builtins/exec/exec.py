@@ -74,7 +74,7 @@ from mirage.shell.join import shell_join
 from mirage.shell.types import NodeType as NT
 from mirage.shell.types import Redirect, RedirectKind, TSNodeLike
 from mirage.shell.voice import shell_voice
-from mirage.types import PathSpec
+from mirage.types import FileType, PathSpec
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.exec.constants import (
@@ -139,12 +139,15 @@ async def handle_exec_command(
     replaced shell's actions go with it, EXIT included. A head no
     program answers to (a builtin of the shell's own, a function,
     nothing) is `exec: NAME: not found`, which ends the shell with 127
-    and runs its EXIT action, as bash's does; a file PATH finds without
-    an execute bit ends it with 126, as the loader refuses it. `-c` runs
-    CMD with an empty environment; `-a` and `-l` name an argv[0] that
-    mirage's programs do not read, and are refused. The redirect-only
-    form (`exec > file`) never reaches here: it is a redirected
-    statement, handled where redirects are applied.
+    and runs its EXIT action, as bash's does; a path that names no file
+    is the loader's `No such file or directory` under the path it
+    resolves to, also 127, and a file PATH finds or a path names
+    without an execute bit ends it with 126, as the loader refuses it,
+    as does a directory, which bash names one (`Is a directory`).
+    `-c` runs CMD with an empty environment; `-a` and `-l` name an
+    argv[0] that mirage's programs do not read, and are refused. The
+    redirect-only form (`exec > file`) never reaches here: it is a
+    redirected statement, handled where redirects are applied.
 
     CMD writes where the statement writes, as it runs, the way `eval`'s
     line does: `exec yes | head -n1` ends once head has read its line,
@@ -189,19 +192,27 @@ async def handle_exec_command(
     )
     if answer.failure == "Permission denied" and answer.file is not None:
         refused = answer.file
+        row = await stat_path(refused) if stat_path is not None else None
+        why = (
+            "Is a directory"
+            if row is not None and row.type is FileType.DIRECTORY
+            else answer.failure
+        )
         raise ExitSignal(
             CANNOT_EXECUTE_STATUS,
-            stderr=encode_text(
-                f"{shell_voice()}{refused}: Permission denied\n"
-            )
-            + builtin_error(
-                "exec", f"{refused}: cannot execute: Permission denied"
-            ),
+            stderr=encode_text(f"{shell_voice()}{refused}: {why}\n")
+            + builtin_error("exec", f"{refused}: cannot execute: {why}"),
         )
     if answer.failure is not None:
         raise ExitSignal(
             NOT_FOUND_STATUS,
-            stderr=builtin_error("exec", f"{head}: not found"),
+            stderr=(
+                encode_text(
+                    f"{shell_voice()}{answer.file}: {answer.failure}\n"
+                )
+                if "/" in head and answer.file is not None
+                else builtin_error("exec", f"{head}: not found")
+            ),
         )
     if answer.file is not None:
         # The file bash's search found runs by its path, as bash execs it.

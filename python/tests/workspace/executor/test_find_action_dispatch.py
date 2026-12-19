@@ -816,12 +816,17 @@ async def test_a_repeated_print_prints_every_row_twice():
 @pytest.mark.asyncio
 async def test_exec_runs_a_slash_head_through_the_loader():
     # bash hands a slash-carrying head to the loader, so a workspace
-    # script runs; one that is not there is GNU's execvp line, per
-    # match, with find's exit status untouched.
+    # script with an execute bit runs; one without it, a directory, or
+    # one that is not there, is GNU's execvp line, per match, with
+    # find's exit status untouched.
     ws = await _exec_ws()
     await ws.shell(
         "printf '#!/bin/sh\\necho ran $1\\n' > /w/check.sh", session_id="s"
     )
+    assert await _run_line(
+        ws, r"find d -name a.txt -exec ./check.sh {} \; -print"
+    ) == ("", "find: './check.sh': Permission denied\n", 0)
+    await ws.shell("chmod +x /w/check.sh", session_id="s")
     assert await _run_line(
         ws, r"find d -name a.txt -exec ./check.sh {} \; -print"
     ) == ("ran d/a.txt\nd/a.txt\n", "", 0)
@@ -831,6 +836,9 @@ async def test_exec_runs_a_slash_head_through_the_loader():
     assert await _run_line(
         ws, r"find d -name a.txt -exec ./missing.sh {} \; -print"
     ) == ("", "find: './missing.sh': No such file or directory\n", 0)
+    assert await _run_line(
+        ws, r"find d -name a.txt -exec ./d {} \; -print"
+    ) == ("", "find: './d': Permission denied\n", 0)
 
 
 @pytest.mark.asyncio
