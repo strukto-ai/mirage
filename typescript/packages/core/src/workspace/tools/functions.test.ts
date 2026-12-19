@@ -1341,7 +1341,7 @@ describe('callFunction', () => {
 
   it('validates declared MCP results before wrapping the JSON', async () => {
     if (ack === undefined) throw new Error('no function')
-    const count = ack.withRegistration({ outputSchema: { type: 'integer' } })
+    const count = ack.withRegistration({ outputSchema: Object.freeze({ type: 'integer' }) })
     expect((await count.mcpResult('0', false)).structuredContent).toEqual({ result: 0 })
     const detail = ack.withRegistration({
       outputSchema: {

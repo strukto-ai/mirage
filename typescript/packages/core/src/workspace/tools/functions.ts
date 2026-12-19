@@ -217,7 +217,9 @@ export class ToolFunction {
       if (schema !== null) {
         const { CfWorkerJsonSchemaValidator } =
           await import('@modelcontextprotocol/client/validators/cf-worker')
-        const check = new CfWorkerJsonSchemaValidator().getValidator(schema as JsonSchemaType)
+        const check = new CfWorkerJsonSchemaValidator().getValidator(
+          structuredClone(schema) as JsonSchemaType,
+        )
         if (!check(value).valid) throw new Error('output does not match the result schema')
       }
     } catch (error) {

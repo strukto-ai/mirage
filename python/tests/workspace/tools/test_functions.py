@@ -19,6 +19,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from unittest.mock import patch
 
 import pytest
@@ -1514,7 +1515,7 @@ GIVEN = {"incident_id": "INC-1", "by": "sam"}
 
 def test_declared_mcp_results_validate_the_json_before_wrapping() -> None:
     ack = functions_of(CLIInstall("pager", PAGER))[0]
-    count = replace(ack, output_schema={"type": "integer"})
+    count = replace(ack, output_schema=MappingProxyType({"type": "integer"}))
     assert count.mcp_result("0", False)["structuredContent"] == {"result": 0}
     detail = replace(
         ack,
