@@ -314,6 +314,31 @@ describe('MountEntry.readMany and the stored listings', () => {
   })
 })
 
+// A mount whose batch leaves missing files out, as readMany may, and whose
+// stat of one waits, a bounded number of scheduler turns, until the stats of
+// all three have been in flight at once.
+class StatsTogetherVFS extends GroupedVFS {
+  inFlight = 0
+  most = 0
+  readonly alone: string[] = []
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    this.inFlight += 1
+    this.most = Math.max(this.most, this.inFlight)
+    try {
+      let turns = 0
+      while (this.most < 3 && turns < 1000) {
+        await Promise.resolve()
+        turns += 1
+      }
+      if (this.most < 3) this.alone.push(path.vfsPath)
+      return await super.stat(path)
+    } finally {
+      this.inFlight -= 1
+    }
+  }
+}
+
 describe('confirmed absence through Workspace.shell', () => {
   it.each([true, false])('uses one batch with or without a file (%s)', async (withFile) => {
     const vfs = new GroupedVFS('missing')
@@ -328,6 +353,32 @@ describe('confirmed absence through Workspace.shell', () => {
     expect(vfs.stats).toEqual([])
     expect(vfs.listings).toEqual([])
   })
+
+  // Missing files the batch left out are stat'ed in one round and never
+  // read, rather than read or stat'ed one after another.
+  it.each([
+    ['cat', 'cat: ', '', 1],
+    ['jq .', 'jq: error: Could not open file ', '', 2],
+    ['grep -c x', 'grep: ', '', 2],
+    ['md5sum', 'md5sum: ', '', 1],
+    ['wc -l', 'wc: ', '0 total\n', 1],
+  ] as const)(
+    'checks the files a batch leaves out together (%s)',
+    async (command, prefix, stdout, code) => {
+      const vfs = new StatsTogetherVFS()
+      const operands = ['/db/m1', '/db/m2', '/db/m3']
+      expect(await run(vfs, `${command} ${operands.join(' ')}`)).toEqual([
+        stdout,
+        operands.map((path) => `${prefix}${path}: No such file or directory\n`).join(''),
+        code,
+      ])
+      expect(vfs.groups).toEqual([[['m1', 'm2', 'm3'], undefined, undefined]])
+      expect([...vfs.stats].sort()).toEqual(['m1', 'm2', 'm3'])
+      expect(vfs.alone).toEqual([])
+      expect(vfs.reads).toEqual([])
+      expect(vfs.listings).toEqual([])
+    },
+  )
 
   it.each(['duplicate_missing', 'wrong_missing', 'partial_missing'])(
     'falls back for an ambiguous missing member (%s)',
@@ -466,14 +517,18 @@ describe('confirmed absence through Workspace.shell', () => {
     expect(vfs.stats).toEqual([])
   })
 
+  // jq's batch asks for every input, and the files it leaves out are stat'ed
+  // together, so three missing inputs cost one round, not a read each in
+  // turn; under -n there is no batch, and an input the program never reads is
+  // never asked for.
   it.each([
-    ['', 'jq . /db/p/a /db/q/b /db/r/c', ['p/a', 'q/b', 'r/c'], true],
-    ['missing', 'jq . /db/p/a /db/q/b /db/r/c', [], true],
-    ['missing', 'jq -n 1 /db/missing', [], false],
-    ['', "jq -n 'first(inputs)' /db/value /db/missing", ['value'], false],
+    ['', 'jq . /db/p/a /db/q/b /db/r/c', [], ['p/a', 'q/b', 'r/c'], true],
+    ['missing', 'jq . /db/p/a /db/q/b /db/r/c', [], [], true],
+    ['missing', 'jq -n 1 /db/missing', [], [], false],
+    ['', "jq -n 'first(inputs)' /db/value /db/missing", ['value'], [], false],
   ] as const)(
-    'lets jq learn absence from demanded reads (%s, %s)',
-    async (issue, command, reads, batched) => {
+    'lets jq learn absence only of inputs it asks for (%s, %s)',
+    async (issue, command, reads, stats, batched) => {
       const vfs = new ConfirmedVFS(issue)
       const result = await run(vfs, command)
       if (command.startsWith('jq . ')) {
@@ -490,8 +545,8 @@ describe('confirmed absence through Workspace.shell', () => {
         expect(result).toEqual(['1\n', '', 0])
       }
       expect(vfs.reads).toEqual(reads)
+      expect([...vfs.stats].sort()).toEqual(stats)
       expect(vfs.groups.length > 0).toBe(batched)
-      expect(vfs.stats).toEqual([])
       expect(vfs.listings).toEqual([])
     },
   )

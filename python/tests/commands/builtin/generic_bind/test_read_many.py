@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 
 import pytest
@@ -287,6 +288,66 @@ async def test_missing_batch_needs_no_followup(with_file: bool) -> None:
     assert not vfs.reads and not vfs.stats and not vfs.listings
 
 
+class StatsTogetherVFS(GroupedVFS):
+    """A mount whose batch leaves missing files out, as ``read_many``
+    may, and whose stat of one waits, a bounded number of scheduler
+    turns, until the stats of all three have been in flight at once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.in_flight = 0
+        self.most = 0
+        self.alone: list[str] = []
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        self.in_flight += 1
+        self.most = max(self.most, self.in_flight)
+        try:
+            for _ in range(100):
+                if self.most == 3:
+                    break
+                await asyncio.sleep(0)
+            else:
+                self.alone.append(path.vfs_path)
+            return await super().stat(path)
+        finally:
+            self.in_flight -= 1
+
+
+@pytest.mark.parametrize(
+    ("command", "name", "stdout", "code"),
+    [
+        ("cat", "cat", "", 1),
+        ("jq .", "jq: error: Could not open file", "", 2),
+        ("grep -c x", "grep", "", 2),
+        ("md5sum", "md5sum", "", 1),
+        ("wc -l", "wc", "0 total\n", 1),
+    ],
+)
+async def test_files_a_batch_leaves_out_are_checked_together(
+    command: str, name: str, stdout: str, code: int
+) -> None:
+    """Missing files the batch left out are stat'ed in one round and
+    never read, rather than read or stat'ed one after another."""
+    vfs = StatsTogetherVFS()
+    operands = ["/db/m1", "/db/m2", "/db/m3"]
+    out = await _run(vfs, f"{command} {' '.join(operands)}")
+    assert out == (
+        stdout,
+        "".join(
+            f"{name} {path}: No such file or directory\n"
+            if name.startswith("jq")
+            else f"{name}: {path}: No such file or directory\n"
+            for path in operands
+        ),
+        code,
+    )
+    assert vfs.groups == [(["m1", "m2", "m3"], None, None)]
+    assert sorted(vfs.stats) == ["m1", "m2", "m3"]
+    assert vfs.alone == []
+    assert not vfs.reads and not vfs.listings
+
+
 @pytest.mark.parametrize(
     "issue", ["duplicate_missing", "wrong_missing", "partial_missing"]
 )
@@ -496,17 +557,37 @@ async def test_mount_without_listings_sends_every_path() -> None:
 
 
 @pytest.mark.parametrize(
-    ("issue", "command", "reads", "batched"),
+    ("issue", "command", "reads", "stats", "batched"),
     [
-        ("", "jq . /db/p/a /db/q/b /db/r/c", ["p/a", "q/b", "r/c"], True),
-        ("missing", "jq . /db/p/a /db/q/b /db/r/c", [], True),
-        ("missing", "jq -n 1 /db/missing", [], False),
-        ("", "jq -n 'first(inputs)' /db/value /db/missing", ["value"], False),
+        (
+            "",
+            "jq . /db/p/a /db/q/b /db/r/c",
+            [],
+            ["p/a", "q/b", "r/c"],
+            True,
+        ),
+        ("missing", "jq . /db/p/a /db/q/b /db/r/c", [], [], True),
+        ("missing", "jq -n 1 /db/missing", [], [], False),
+        (
+            "",
+            "jq -n 'first(inputs)' /db/value /db/missing",
+            ["value"],
+            [],
+            False,
+        ),
     ],
 )
-async def test_jq_learns_absence_only_from_demanded_reads(
-    issue: str, command: str, reads: list[str], batched: bool
+async def test_jq_learns_absence_only_of_inputs_it_asks_for(
+    issue: str,
+    command: str,
+    reads: list[str],
+    stats: list[str],
+    batched: bool,
 ) -> None:
+    """jq's batch asks for every input, and the files it leaves out are
+    stat'ed together, so three missing inputs cost one round, not a read
+    each in turn; under -n there is no batch, and an input the program
+    never reads is never asked for."""
     vfs = ConfirmedVFS(issue)
     out = await _run(vfs, command)
     if command.startswith("jq . "):
@@ -518,8 +599,9 @@ async def test_jq_learns_absence_only_from_demanded_reads(
     else:
         assert out == ("1\n", "", 0)
     assert vfs.reads == reads
+    assert sorted(vfs.stats) == stats
     assert bool(vfs.groups) == batched
-    assert not vfs.stats and not vfs.listings
+    assert not vfs.listings
 
 
 async def test_file_test_uses_definitive_stat() -> None:
