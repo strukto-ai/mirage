@@ -306,7 +306,7 @@ describe('mirage vfs against a daemon', () => {
     expect(r.err).toContain('missing required fields: spec, base_url')
     const mcp = await run(['tool', 'create', 'm', '--type', 'mcp'])
     expect(mcp.code).toBe(2)
-    expect(mcp.err).toContain('mcp takes exactly one of url or command; got neither')
+    expect(mcp.err).toContain('missing required fields: url or command')
     const gh = await run(['tool', 'create', 'g', '--type', 'gh'])
     expect(gh.code).toBe(2)
     expect(gh.err).toContain('missing required fields: token or app')

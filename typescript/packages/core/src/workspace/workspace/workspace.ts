@@ -146,7 +146,7 @@ import { literalTree } from '../../shell/literal.ts'
 import { ParseScope } from '../../shell/parse/scope.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { makeVar, VarAttr } from '../../shell/variable.ts'
-import type { FileEvent, JsonObject, JsonValue, Visibility } from '../../types.ts'
+import type { FileEvent, JsonObject, JsonValue, PolicyDecision, Visibility } from '../../types.ts'
 import {
   DEFAULT_READ_SPEC,
   DriftPolicy,
@@ -1303,8 +1303,14 @@ export class Workspace {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     for (const [name, block] of Object.entries(tools)) {
       const stdio = stdioCommand(block.source)
-      if (stdio !== null && typeof stdio.command === 'string' && Array.isArray(stdio.args))
-        await this.admitServer(`tools.${name}`, stdio.command, stdio.args)
+      if (stdio === null) continue
+      const { command, args, cwd } = stdio
+      if (
+        typeof command === 'string' &&
+        Array.isArray(args) &&
+        (cwd === undefined || typeof cwd === 'string')
+      )
+        await this.admitServer(`tools.${name}`, command, args, cwd)
     }
     const entries = await this.registering((signal) =>
       buildToolEntries(
@@ -1326,23 +1332,36 @@ export class Workspace {
 
   /**
    * Refuse an MCP server whose command line the default session's policy
-   * refuses as a typed line (`explain`), before it starts: the server is a
-   * program on a machine like any the agent types. A line still naming a
-   * saved tool's field is never judged: the build refuses a source holding a
-   * pointer before anything starts. `name` is what the refusal
-   * names (`tools.<key>` or the server's name). Mirrors Python's
-   * `Workspace._admit_server`.
+   * would not run as typed (`explain`), before it starts: the server is a
+   * program on a machine like any the agent types. The line is read as a
+   * new shell started from the default session reads it, from the server's
+   * `cwd` (where the machine starts a command when undefined), with none of
+   * the session's functions, since the machine runs the program itself. An
+   * ask refuses like a deny, approved or not, as at every entry point that
+   * cannot ask. A line still naming a saved tool's field is never judged:
+   * the build refuses a source holding a pointer before anything starts.
+   * `name` is what the refusal names (`tools.<key>` or the server's name).
+   * Mirrors Python's `Workspace._admit_server`.
    *
    * @throws PolicyDenied a policy refuses the line or asks about it.
    */
-  private async admitServer(name: string, command: string, args: readonly string[]): Promise<void> {
-    const explained = await this.explain(shellJoin([command, ...args]))
-    if (explained.decision !== null)
-      throw new PolicyDenied(
-        `${name}: ${describeDecision(explained.decision)}`,
-        '',
-        explained.decision,
-      )
+  private async admitServer(
+    name: string,
+    command: string,
+    args: readonly string[],
+    cwd?: string,
+  ): Promise<void> {
+    await this.ensureSessionsLoaded()
+    const shell = this.getSession(this.defaultSessionId).newShell()
+    shell.functions = {}
+    if (cwd !== undefined) shell.cwd = cwd
+    const explained = await this.dryRun(shellJoin([command, ...args]), shell)
+    if (explained.outcome === Outcome.ALLOW) return
+    const decision: PolicyDecision =
+      explained.decision === null || explained.decision.kind === 'pending'
+        ? { kind: 'deny', reason: explained.reason, policy: '', askId: null }
+        : explained.decision
+    throw new PolicyDenied(`${name}: ${describeDecision(decision)}`, '', decision)
   }
 
   /**
@@ -1414,7 +1433,12 @@ export class Workspace {
     if (cli === undefined) this.registry.tools.checkName(name, 'MCP server')
     const validated = parseMCPConfig(config)
     if (typeof validated.command === 'string')
-      await this.admitServer(name, validated.command, validated.args ?? [])
+      await this.admitServer(
+        name,
+        validated.command,
+        validated.args ?? [],
+        validated.cwd ?? undefined,
+      )
     const source = await this.registering((signal) =>
       runWithNetwork(this.registry.network, () =>
         mcpSource(validated, this.registry.tools.machineFor(validated), signal),
@@ -2471,20 +2495,24 @@ export class Workspace {
    */
   async explain(line: string, sessionId = ''): Promise<ShellExplanation> {
     await this.ensureSessionsLoaded()
+    return this.dryRun(line, this.getSession(sessionId === '' ? this.defaultSessionId : sessionId))
+  }
+
+  /** `explain` of a line as `session` reads it. */
+  private async dryRun(line: string, session: SessionState): Promise<ShellExplanation> {
     // Without task isolation the bindings would reach other tasks' ops; there
     // the deciding mark rides each method's own files and program alone.
-    if (!asyncContextIsolatesTasks) return this.explained(line, sessionId)
+    if (!asyncContextIsolatesTasks) return this.explained(line, session)
     // Judged inside a line, as the line runs: an ask a deciding policy's
     // read meets refuses like a deny and records nothing.
     return setDecisionSink(
       () => undefined,
-      () => setExplaining(DryRun.DECIDING, () => this.explained(line, sessionId)),
+      () => setExplaining(DryRun.DECIDING, () => this.explained(line, session)),
     )
   }
 
   /** `explain`'s judging, run with its policies deciding. */
-  private async explained(line: string, sessionId: string): Promise<ShellExplanation> {
-    const session = this.getSession(sessionId === '' ? this.defaultSessionId : sessionId)
+  private async explained(line: string, session: SessionState): Promise<ShellExplanation> {
     const parser = new ParseScope()
     try {
       const aliases = expandingAliases(session)

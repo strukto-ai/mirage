@@ -153,7 +153,7 @@ export function buildCli(source: OpenAPISource): CLI {
 /**
  * Read an API's spec and build its CLI. Install it with
  * `ws.registerCli(name, cli, config)`. Without `document`, `spec` must be an
- * http(s) URL and is fetched.
+ * http(s) URL and is fetched, until `signal` aborts.
  *
  * Throws OpenAPISpecError when the spec cannot be read or made into a CLI,
  * and ZodError for a config OpenAPIConfig refuses.
@@ -161,6 +161,7 @@ export function buildCli(source: OpenAPISource): CLI {
 export async function openapiCli(
   config: OpenAPIConfig | Record<string, unknown>,
   document?: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<CLI> {
   const validated = parseOpenAPIConfig(config as Record<string, unknown>)
   let parsed = document
@@ -172,7 +173,7 @@ export async function openapiCli(
     }
     let text: string
     try {
-      text = await new OpenAPIAccessor(validated).fetchSpec()
+      text = await new OpenAPIAccessor(validated).fetchSpec(signal)
     } catch (error) {
       const reason = error instanceof Error ? error.message || error.name : String(error)
       throw new OpenAPISpecError(`cannot read the spec: ${reason}`, { cause: error })

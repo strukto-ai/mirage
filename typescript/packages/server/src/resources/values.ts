@@ -77,7 +77,9 @@ function textOf(value: JsonValue): string {
 
 /**
  * Check one field against its type. A connection can reference a host
- * secret only for a credential, never for its destination.
+ * secret only for a credential, never for its destination. A list holds
+ * strings none of which is empty, but for a tool's `args`, an MCP server's
+ * argv, where a word may be empty.
  */
 export function valueOf(kind: EntryKind, field: Field, raw: unknown, at: string): JsonValue {
   const bad = (what: string) => invalid(`${at} must be ${what}`)
@@ -94,7 +96,8 @@ export function valueOf(kind: EntryKind, field: Field, raw: unknown, at: string)
   }
   let value: JsonValue
   if (field.type === 'list') {
-    if (!Array.isArray(raw) || !raw.every((v) => typeof v === 'string' && v !== '')) {
+    const argv = kind === 'tool' && field.name === 'args'
+    if (!Array.isArray(raw) || !raw.every((v) => typeof v === 'string' && (argv || v !== ''))) {
       throw bad('a list of strings')
     }
     value = raw as string[]
@@ -124,6 +127,9 @@ function checkRules(
       throw invalid('auth and oauth go with a url, not a command')
     if (!command && (given.has('args') || given.has('cwd')))
       throw invalid('args and cwd go with a command')
+    const program = config.command
+    if (typeof program === 'string' && program.trim() === '')
+      throw invalid('command must not be empty')
   }
   const url = config.url
   if (kind === 'tool' && type === 'mcp' && typeof url === 'string') {

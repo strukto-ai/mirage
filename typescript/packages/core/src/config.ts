@@ -1350,7 +1350,7 @@ function toolSettings({
 
 /**
  * Build a live workspace's tools using the YAML registration rules; an MCP
- * server's listing stops when `signal` aborts.
+ * server's listing and an OpenAPI spec's fetch stop when `signal` aborts.
  */
 export async function buildToolEntries(
   tools: Readonly<Record<string, ToolBlock>>,
@@ -1421,7 +1421,7 @@ async function registrations(
       }
     } else if (source.openapi !== undefined) {
       try {
-        spec = await sourceCli(config.spec as string, config, host)
+        spec = await sourceCli(config.spec as string, config, host, signal)
       } catch (error) {
         throw named(name, error)
       }
@@ -1453,8 +1453,9 @@ async function sourceCli(
   spec: string,
   config: Record<string, unknown>,
   host?: ConfigHost,
+  signal?: AbortSignal,
 ): Promise<CLI> {
-  if (/^https?:\/\//.test(spec)) return openapiCli(config)
+  if (/^https?:\/\//.test(spec)) return openapiCli(config, undefined, signal)
   if (!host) throw new Error('this host cannot read an OpenAPI file')
   let text: string
   try {

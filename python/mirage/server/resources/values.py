@@ -120,7 +120,9 @@ def value_of(
     kind: EntryKind, field: Field, raw: JsonValue, at: str
 ) -> JsonValue:
     """Check one field against its type. A connection can reference
-    a host secret only for a credential, never for its destination.
+    a host secret only for a credential, never for its destination. A
+    list holds strings none of which is empty, but for a tool's ``args``,
+    an MCP server's argv, where a word may be empty.
 
     Args:
         kind (EntryKind): the entry's kind.
@@ -134,8 +136,9 @@ def value_of(
         if kind not in ("store", "connection"):
             return pointer_of(field, raw, at)
     if field["type"] == "list":
+        argv = kind == "tool" and field["name"] == "args"
         if not isinstance(raw, list) or not all(
-            isinstance(v, str) and v != "" for v in raw
+            isinstance(v, str) and (argv or v != "") for v in raw
         ):
             raise invalid(f"{at} must be a list of strings")
     elif not isinstance(raw, TYPEOF[field["type"]]) or (
@@ -173,6 +176,9 @@ def check_rules(
             raise invalid("auth and oauth go with a url, not a command")
         if not command and named & {"args", "cwd"}:
             raise invalid("args and cwd go with a command")
+        program = config.get("command")
+        if isinstance(program, str) and not program.strip():
+            raise invalid("command must not be empty")
     url = config.get("url")
     if kind == "tool" and type == "mcp" and isinstance(url, str):
         parsed = urlparse(url)

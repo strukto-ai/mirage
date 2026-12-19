@@ -30,8 +30,9 @@ export const STDIO_SERVER = {
 
 /**
  * A machine whose commands run on this host, each one's stdin and stdout
- * held open; `commands` keeps what it was asked to run and `stopped` counts
- * the ones stopped. With `held`, a stop waits for that promise before it
+ * held open; `commands` keeps what it was asked to run, `stopping` counts
+ * the stops begun and `stopped` the ones done. With `held`, a stop waits for
+ * that promise before it
  * ends its command, as a provider's stop waits before its final kill; `env`
  * is the machine's own, as a `machines:` entry sets it. `events` lists in
  * order the memory a workspace gave it and each pipe it opened.
@@ -41,6 +42,7 @@ export class LocalMachine extends MachineHandle implements PipeTransport {
   readonly [PIPE_TRANSPORT] = true as const
   readonly commands: string[] = []
   readonly events: string[] = []
+  stopping = 0
   stopped = 0
   connected = false
 
@@ -90,6 +92,7 @@ export class LocalMachine extends MachineHandle implements PipeTransport {
         },
       },
       stop: async () => {
+        this.stopping += 1
         if (this.held !== null) await this.held
         child.stdin.end()
         child.kill()

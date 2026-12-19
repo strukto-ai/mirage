@@ -18,7 +18,7 @@ import io
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Coroutine, Iterable
+from collections.abc import AsyncIterator, Coroutine, Iterable, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, TypeVar
 from urllib.parse import quote
@@ -376,10 +376,12 @@ async def _construct(
     *,
     ephemeral: bool = False,
     connections: dict[str, Connection] | None = None,
+    policies: Sequence[Policy] = (),
 ) -> Workspace:
     """Build a workspace from its config, on the loop that awaits this:
     its secrets are read, its mounts and machines constructed and their
-    backends imported there, not on the server's loop.
+    backends imported there, not on the server's loop. The server's
+    policies judge the MCP servers its machines run as they start.
 
     Machine entries construct their instances here, so a bad entry
     fails the create like any other config mistake. A secret the config
@@ -392,6 +394,9 @@ async def _construct(
     Args:
         config (WorkspaceConfig): the posted config.
         connections (dict[str, Connection] | None): credentials for named bindings.
+        policies (Sequence[Policy]): the server's policies, which
+            ``registry.add`` swaps for its own as it registers the
+            workspace.
         rule (NetworkRule | None): the network the workspace is held to.
         workspace_id (str): the id it is created under.
         state_root (str): where the default disk store keeps its state.
@@ -418,6 +423,7 @@ async def _construct(
     kwargs["workspace_id"] = workspace_id
     kwargs["daemon_id"] = daemon_id
     kwargs["ceilings"] = ceilings
+    kwargs["policies"] = list(policies)
     if ephemeral:
         kwargs["store"] = RAMWorkspaceStateStore()
         kwargs["owns_store"] = True
@@ -789,24 +795,34 @@ async def open_workspace(
         built, connections = await run_with_network(
             rule, _with_saved(request, config, written, targets)
         )
+        restored: list[Policy] = []
+
+        # The server's policies judge a machine-run MCP server's command
+        # at create as they judge it live, before any of it starts.
+        async def construct(daemon_id: str | None) -> Workspace:
+            async with registry.restoring() as policies:
+                restored.extend(policies)
+                return await _construct(
+                    built,
+                    rule,
+                    wid,
+                    str(request.app.state.state_root),
+                    daemon_id,
+                    registry.max_sessions,
+                    registry.ceilings,
+                    ephemeral=ephemeral,
+                    connections=connections,
+                    policies=policies,
+                )
+
         async with _claimed(request, wid, ephemeral=ephemeral):
             try:
                 state_root = request.app.state.state_root
                 runner = await WorkspaceRunner.build(
-                    _construct(
-                        built,
-                        rule,
-                        wid,
-                        str(state_root),
-                        (
-                            None
-                            if ephemeral
-                            else await run_blocking(load_daemon_id, state_root)
-                        ),
-                        registry.max_sessions,
-                        registry.ceilings,
-                        ephemeral=ephemeral,
-                        connections=connections,
+                    construct(
+                        None
+                        if ephemeral
+                        else await run_blocking(load_daemon_id, state_root)
                     )
                 )
             except (
@@ -853,6 +869,7 @@ async def open_workspace(
                     runner,
                     workspace_id=wid,
                     owner=request.state.account,
+                    restored_with=restored,
                     ephemeral=ephemeral,
                 )
                 entry.track_connections(written)

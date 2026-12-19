@@ -2411,6 +2411,56 @@ async def test_a_posted_mcp_command_the_policy_refuses_never_starts(
     assert [machine.commands for machine in machines] == [[], []]
 
 
+class NoNpx(Policy):
+    async def pre_command(self, ctx: CommandContext) -> Deny | None:
+        return Deny("no npx here") if ctx.command == "npx" else None
+
+
+# The server's own policies judge a machine-run server's command at create
+# as they judge it on a live add, before the workspace is registered.
+@pytest.mark.asyncio
+async def test_the_server_policies_judge_a_server_command_at_create(
+    tmp_path, monkeypatch
+):
+    machines: list[LocalMachine] = []
+
+    def built(name, entry):
+        machines.append(LocalMachine(name))
+        return machines[-1], None
+
+    monkeypatch.setattr(config_module, "build_entry", built)
+    config = _minimal_config()["config"]
+    config["machines"] = {"box": {"provider": "docker", "container": "box"}}
+    tools = {
+        "srv": {
+            "source": {"mcp": {"command": "npx", "args": ["-y", "srv"]}},
+            "machine": "box",
+        }
+    }
+    app = build_app(
+        idle_grace_seconds=10.0,
+        state_root=tmp_path / "state",
+        policies=[NoNpx()],
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        created = await client.post(
+            "/v1/workspaces", json={"config": {**config, "tools": tools}}
+        )
+        made = await client.post("/v1/workspaces", json={"config": config})
+        added = await client.post(
+            f"/v1/workspaces/{made.json()['id']}/tools", json={"tools": tools}
+        )
+    await app.state.registry.close_all()
+    for refused in (created, added):
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"]["message"] == (
+            "tools.srv: policy denied: no npx here"
+        )
+    assert [machine.commands for machine in machines] == [[], []]
+
+
 @pytest.mark.asyncio
 async def test_set_profile_defines_and_replaces_a_name(tmp_path):
     app = build_app(idle_grace_seconds=10.0, state_root=tmp_path / "state")

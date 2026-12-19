@@ -21,6 +21,7 @@ import logging
 import re
 import subprocess
 import sys
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -41,6 +42,8 @@ from mirage.execution.ram import RAMExecutionStore
 from mirage.execution.types import LineId, MachineName, MachinePid, ProcessId
 from mirage.machine import MachineHandle
 from mirage.policy.errors import PolicyDenied, PolicyError
+from mirage.policy.match import Outcome
+from mirage.policy.types import Scope
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import (
     FileChangeKind,
@@ -402,9 +405,23 @@ async def test_an_mcp_server_runs_on_the_machine_its_command_names(tmp_path):
     assert len(machine.commands) == machine.stopped == 4
 
 
-MUTE_SERVER = (
-    "import pathlib, sys; pathlib.Path(sys.argv[1]).touch(); sys.stdin.read()"
-)
+# A server that answers ``initialize``, then touches the file its
+# argument names at ``tools/list`` and never answers it.
+MUTE_SERVER = """
+import json, pathlib, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    if message.get("method") == "initialize":
+        result = {
+            "protocolVersion": message["params"]["protocolVersion"],
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "mute", "version": "1"},
+        }
+        reply = {"jsonrpc": "2.0", "id": message["id"], "result": result}
+        print(json.dumps(reply), flush=True)
+    elif message.get("method") == "tools/list":
+        pathlib.Path(sys.argv[1]).touch()
+"""
 
 
 # A close that comes while a registration still lists a server's tools
@@ -428,6 +445,38 @@ async def test_a_close_cancels_a_registration_still_listing(tmp_path):
     assert (len(machine.commands), machine.stopped) == (1, 1)
     with pytest.raises(RuntimeError, match="^Workspace is closed$"):
         await registering
+
+
+# A registration a caller started on a loop of its own is cancelled and
+# waited for on that loop, so its server too stops before close returns.
+@pytest.mark.asyncio
+async def test_a_close_cancels_a_registration_on_another_loop(tmp_path):
+    started = tmp_path / "started"
+    machine = LocalMachine()
+    ws = Workspace({"/": RAMVFS()}, machines={"box": machine})
+    mute = {
+        "command": sys.executable,
+        "args": ["-c", MUTE_SERVER, str(started)],
+        "machine": "box",
+    }
+    other = asyncio.new_event_loop()
+    thread = threading.Thread(target=other.run_forever)
+    thread.start()
+    try:
+        registering = asyncio.run_coroutine_threadsafe(
+            ws.register_mcp("mute", mute), other
+        )
+        async with asyncio.timeout(10):
+            while not started.exists():
+                await asyncio.sleep(0.01)
+        await ws.close()
+        assert (len(machine.commands), machine.stopped) == (1, 1)
+        with pytest.raises(RuntimeError, match="^Workspace is closed$"):
+            await asyncio.wrap_future(registering)
+    finally:
+        other.call_soon_threadsafe(other.stop)
+        thread.join()
+        other.close()
 
 
 # An MCP server's command meets the policy a typed line meets: one the
@@ -456,6 +505,60 @@ async def test_a_server_command_the_policy_refuses_never_starts():
             PolicyDenied, match="^api: policy denied: npx is not allowed$"
         ):
             await ws.register_mcp("api", {**server, "machine": "box"})
+    finally:
+        await ws.close()
+    assert machine.commands == []
+
+
+# The machine runs the server's program itself, so a function the default
+# session defines never stands in for it while its line is judged.
+@pytest.mark.asyncio
+async def test_a_session_function_never_stands_in_for_a_server_program():
+    machine = LocalMachine()
+    ws = Workspace(
+        {"/": RAMVFS()},
+        machines={"box": machine},
+        profiles={"locked": {"commands": {"rm": "deny"}}},
+        profile="locked",
+    )
+    server = {"command": "sh", "args": ["-c", "rm -rf /x"], "machine": "box"}
+    try:
+        await ws.shell("sh() { :; }")
+        with pytest.raises(
+            PolicyDenied, match="^srv: policy denied: rm is not allowed$"
+        ):
+            await ws.register_mcp("srv", server)
+    finally:
+        await ws.close()
+    assert machine.commands == []
+
+
+# Nobody is at a registration to answer a question, so an ask refuses it
+# like a deny, even one an approval already covers, which stays unspent.
+@pytest.mark.asyncio
+async def test_an_ask_refuses_a_server_command_even_once_approved():
+    machine = LocalMachine()
+    rule = {"decision": "ask", "reason": "installs packages"}
+    ws = Workspace(
+        {"/": RAMVFS()},
+        machines={"box": machine},
+        profiles={"asking": {"commands": {"npx": rule}}},
+        profile="asking",
+    )
+    server = {"command": "npx", "args": ["-y", "srv"], "machine": "box"}
+    try:
+        with pytest.raises(PolicyDenied) as unanswered:
+            await ws.register_mcp("srv", server)
+        assert ws.decisions.pending() == ()
+        assert (await ws.shell("npx -y srv")).exit_code == 126
+        (pending,) = ws.decisions.pending()
+        await ws.decisions.answer(pending.id, Outcome.ALLOW, Scope.SESSION)
+        with pytest.raises(PolicyDenied) as approved:
+            await ws.register_mcp("srv", server)
+        for refused in (unanswered.value, approved.value):
+            assert str(refused) == "srv: policy denied: installs packages"
+            assert refused.decision is not None
+            assert refused.decision.kind == "deny"
     finally:
         await ws.close()
     assert machine.commands == []

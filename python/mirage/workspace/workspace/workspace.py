@@ -209,6 +209,7 @@ from mirage.types import (
     MountBackend,
     MountMode,
     PathSpec,
+    PolicyDecision,
     ReadSpec,
     Visibility,
     WritePolicy,
@@ -1146,25 +1147,38 @@ class Workspace:
             ShellExplanation: the line's verdict and tree.
         """
         await self.ensure_sessions_loaded()
+        return await self._dry_run(
+            line, self.get_session(session_id or self.default_session_id)
+        )
+
+    async def _dry_run(
+        self, line: str, session: SessionState
+    ) -> ShellExplanation:
+        """:meth:`explain` of a line as ``session`` reads it.
+
+        Args:
+            line (str): the line to judge.
+            session (SessionState): the shell that reads it.
+        """
         # Judged inside a line, as the line runs: an ask a deciding
         # policy's read meets refuses like a deny and records nothing.
         sink_token = set_decision_sink(lambda decision: None)
         token = set_explaining(DryRun.DECIDING)
         try:
-            return await self._explained(line, session_id)
+            return await self._explained(line, session)
         finally:
             reset_caller(token)
             reset_caller(sink_token)
 
-    async def _explained(self, line: str, session_id: str) -> ShellExplanation:
+    async def _explained(
+        self, line: str, session: SessionState
+    ) -> ShellExplanation:
         """:meth:`explain`'s judging, run with its policies deciding.
 
         Args:
             line (str): the line to judge.
-            session_id (str): whose profile to judge it under; the
-                default session when empty.
+            session (SessionState): the shell that reads it.
         """
-        session = self.get_session(session_id or self.default_session_id)
         aliases = expanding_aliases(session)
         ast = parse(line, aliases)
         verdicts = await explain_line(
@@ -1718,14 +1732,19 @@ class Workspace:
         ).validate_python(tools)
         for name, block in blocks.items():
             stdio = stdio_command(block.source)
+            if stdio is None:
+                continue
+            command, args, cwd = (
+                stdio["command"],
+                stdio["args"],
+                stdio.get("cwd"),
+            )
             if (
-                stdio is not None
-                and isinstance(stdio["command"], str)
-                and isinstance(stdio["args"], list)
+                isinstance(command, str)
+                and isinstance(args, list)
+                and (cwd is None or isinstance(cwd, str))
             ):
-                await self._admit_server(
-                    f"tools.{name}", stdio["command"], stdio["args"]
-                )
+                await self._admit_server(f"tools.{name}", command, args, cwd)
         entries = await self._registering(
             build_tool_entries(
                 blocks,
@@ -1741,29 +1760,48 @@ class Workspace:
         self._tools_changed()
 
     async def _admit_server(
-        self, name: str, command: str, args: Sequence[str]
+        self,
+        name: str,
+        command: str,
+        args: Sequence[str],
+        cwd: str | None,
     ) -> None:
         """Refuse an MCP server whose command line the default session's
-        policy refuses as a typed line (:meth:`explain`), before it starts:
-        the server is a program on a machine like any the agent types. A
-        line still naming a saved tool's field is never judged: the build
-        refuses a source holding a pointer before anything starts.
+        policy would not run as typed (:meth:`explain`), before it starts:
+        the server is a program on a machine like any the agent types.
+        The line is read as a new shell started from the default session
+        reads it, from the server's ``cwd``, with none of the session's
+        functions, since the machine runs the program itself. An ask
+        refuses like a deny, approved or not, as at every entry point
+        that cannot ask. A line still naming a saved tool's field is
+        never judged: the build refuses a source holding a pointer
+        before anything starts.
 
         Args:
             name (str): what the refusal names (``tools.<key>`` or the
                 server's name).
             command (str): the server's program.
             args (Sequence[str]): its arguments.
+            cwd (str | None): where it starts; None where the machine
+                starts a command.
 
         Raises:
             PolicyDenied: a policy refuses the line or asks about it.
         """
-        explained = await self.explain(shell_join([command, *args]))
-        if explained.decision is not None:
-            raise PolicyDenied(
-                f"{name}: {describe_decision(explained.decision)}",
-                decision=explained.decision,
-            )
+        await self.ensure_sessions_loaded()
+        shell = self.get_session(self.default_session_id).new_shell()
+        shell.functions = {}
+        if cwd is not None:
+            shell.cwd = cwd
+        explained = await self._dry_run(shell_join([command, *args]), shell)
+        if explained.outcome is Outcome.ALLOW:
+            return
+        decision = explained.decision
+        if decision is None or decision.kind == "pending":
+            decision = PolicyDecision(kind="deny", reason=explained.reason)
+        raise PolicyDenied(
+            f"{name}: {describe_decision(decision)}", decision=decision
+        )
 
     async def _registering(self, work: Coroutine[Any, Any, T]) -> T:
         """Run a registration's discovery as a task the workspace's close
@@ -1876,7 +1914,7 @@ class Workspace:
         validated = MCPConfig.model_validate(config)
         if validated.command is not None:
             await self._admit_server(
-                name, validated.command, validated.args or []
+                name, validated.command, validated.args or [], validated.cwd
             )
         source = await self._registering(
             run_with_network(
@@ -2628,17 +2666,28 @@ class Workspace:
         executions = list(self._shell_executions)
         for execution in executions:
             execution.cancel()
+        # A registration is cancelled on the loop it runs on, and joined
+        # there unless a sync ``with`` block is exiting inside that loop.
+        registrations: dict[asyncio.AbstractEventLoop, list[asyncio.Task[Any]]]
+        registrations = {}
+        for task in self._registrations:
+            registrations.setdefault(task.get_loop(), []).append(task)
         here = asyncio.get_running_loop()
-        registrations = [
-            task for task in self._registrations if task.get_loop() is here
-        ]
-        for task in registrations:
-            task.cancel()
+        for loop, tasks in registrations.items():
+            for task in tasks:
+                if loop is here:
+                    task.cancel()
+                elif loop.is_running():
+                    loop.call_soon_threadsafe(task.cancel)
         execution_results = await asyncio.gather(
             *(execution.aclose() for execution in executions),
             return_exceptions=True,
         )
-        await asyncio.gather(*registrations, return_exceptions=True)
+        for loop, tasks in registrations.items():
+            if loop is here or (
+                loop is not blocked_loop and loop.is_running()
+            ):
+                await on_loop(asyncio.wait(tasks), loop)
         # A stream the garbage collector closed handed its close to this
         # loop (``mirage.bridge.sync.soon``); it lands before the mounts go.
         await handed()

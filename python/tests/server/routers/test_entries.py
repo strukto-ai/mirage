@@ -462,6 +462,8 @@ async def test_a_saved_mcp_tool_takes_a_url_or_a_command(client):
             "args and cwd go with a command",
         ),
         ({"command": "npx", "machine": "box"}, "mcp has no field machine"),
+        ({"command": "   "}, "command must not be empty"),
+        ({"command": "npx", "args": ["-y", 1]}, "args must be a list"),
     ]
     for fields, message in cases:
         r = await client.post(
@@ -469,7 +471,7 @@ async def test_a_saved_mcp_tool_takes_a_url_or_a_command(client):
         )
         assert r.status_code == 400, fields
         assert r.json()["error"]["message"].startswith(message), r.json()
-    command = {"command": "npx", "args": ["-y", "srv"], "cwd": "/w"}
+    command = {"command": "npx", "args": ["-y", "srv", ""], "cwd": "/w"}
     r = await client.post(
         "/v1/tools", json={"name": "m", "type": "mcp", "fields": command}
     )

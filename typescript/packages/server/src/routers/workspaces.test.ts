@@ -2403,6 +2403,49 @@ describe('an MCP server a machine runs in a create', () => {
     ])
   })
 
+  // The server's own policies judge a machine-run server's command at
+  // create as they judge it on a live add, before the workspace registers.
+  it('judges a server command by the server policies at create', async () => {
+    registerMachine('piped', Piped)
+    const before = Piped.built.length
+    const config = { ...RAM, machines: { box: { provider: 'piped', captures: [] } } }
+    const tools = {
+      srv: { source: { mcp: { command: 'npx', args: ['-y', 'srv'] } }, machine: 'box' },
+    }
+    const noNpx: Policy = {
+      preCommand: (ctx: CommandContext): Deny | null =>
+        ctx.command === 'npx' ? { kind: 'deny', reason: 'no npx here' } : null,
+    }
+    const app = buildApp({ policies: [noNpx] })
+    let created: Awaited<ReturnType<typeof app.inject>>
+    let added: Awaited<ReturnType<typeof app.inject>>
+    try {
+      created = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { config: { ...config, tools } },
+      })
+      const made = await app.inject({ method: 'POST', url: '/v1/workspaces', payload: { config } })
+      added = await app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${made.json<{ id: string }>().id}/tools`,
+        payload: { tools },
+      })
+    } finally {
+      await app.close()
+    }
+    for (const refused of [created, added]) {
+      expect(refused.statusCode, refused.body).toBe(403)
+      expect(refused.json<{ error: { message: string } }>().error.message).toBe(
+        'tools.srv: policy denied: no npx here',
+      )
+    }
+    expect(Piped.built.slice(before).map((machine) => machine.events)).toEqual([
+      ['memory'],
+      ['memory'],
+    ])
+  })
+
   // A saved mcp tool can hold a server's command: the workspace's tool block
   // points at its fields and names the machine that runs it.
   it.each(['create', 'live'])('runs a saved command (%s)', async (when) => {
