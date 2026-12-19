@@ -2611,6 +2611,8 @@ async function main(): Promise<void> {
       check('a range that does not parse is 400', (await refused('bytes=8-11/12', 'once')) === 400)
       check('a range longer than its body is 400', (await refused('bytes 8-12/13', 'once')) === 400)
       check('a total short of what is held is 400', (await refused('bytes */4', '')) === 400)
+      check('a status question with a body is 400', (await refused('bytes */12', 'x')) === 400)
+      check('a reversed range is 400', (await refused('bytes 9-8/12', '')) === 400)
       const last = await api(session, T, {
         method: 'PUT',
         body: 'once',

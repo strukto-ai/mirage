@@ -279,7 +279,8 @@ function badRange(): Reply {
 // One PUT to a resumable session, answered only to whoever opened it. A
 // chunk is placed at the offset its Content-Range names, so a resent one is
 // not stored twice, and one whose range disagrees with its body or its total
-// is refused with the session left as it was. Until the bytes held reach
+// (a status question that carries a body included) is refused with the
+// session left as it was. Until the bytes held reach
 // the total a range declares (`*` declares none yet), the answer is 308 with
 // what is held, and the PUT that reaches it makes or changes the file. An
 // empty PUT ranged `bytes */<total>` asks how far the session is, and
@@ -305,10 +306,12 @@ function uploadChunk(ctx: GwsCtx): Reply {
     const declared = (asked ?? chunk)?.at(-1)
     if (declared === undefined) return badRange()
     total = declared === '*' ? null : Number(declared)
-    if (chunk !== null) {
+    if (chunk === null) {
+      if (ctx.body.length > 0) return badRange()
+    } else {
       const start = Number(chunk[1])
       const end = Number(chunk[2])
-      if (end - start + 1 !== ctx.body.length || (total !== null && end >= total)) {
+      if (end < start || end - start + 1 !== ctx.body.length || (total !== null && end >= total)) {
         return badRange()
       }
       if (start <= held.length) held = Buffer.concat([held, ctx.body.subarray(held.length - start)])
