@@ -62,6 +62,7 @@ export {
   checkWorkspaceConfig,
   interpolateEnv,
   loadWorkspaceConfig,
+  machineTools,
   readProcessEnv,
   type MountBlock,
   type WorkspaceConfig,

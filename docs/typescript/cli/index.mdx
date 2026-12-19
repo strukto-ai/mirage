@@ -52,7 +52,24 @@ For a CLI already built in TypeScript, use [`ws.registerCli`](/typescript/cli/ne
 `mirage workspace create workspace.yaml` builds the tools on the server.
 A program that loads the file itself gets them from
 `configToWorkspaceArgs`, which lists each MCP server's tools and reads
-each spec as it loads the file.
+each spec as it loads the file. An MCP server a machine runs starts on
+the workspace's own machine, so it is added once the workspace exists:
+`machineTools` returns those entries for `addTools`.
+
+```ts
+import {
+  Workspace,
+  configToWorkspaceArgs,
+  loadWorkspaceConfigFile,
+  machineTools,
+} from '@struktoai/mirage-node'
+
+const config = loadWorkspaceConfigFile('workspace.yaml')
+const { mounts, options } = await configToWorkspaceArgs(config)
+const ws = new Workspace(mounts, options)
+const tools = machineTools(config)
+if (Object.keys(tools).length > 0) await ws.addTools(tools)
+```
 
 ## Find and call a tool
 

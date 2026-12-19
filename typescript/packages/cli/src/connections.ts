@@ -303,12 +303,14 @@ async function typeFields(client: DaemonClient, kind: Kind, type: string): Promi
 }
 
 /**
- * The credentials an entry takes exactly one of, by `kind/type`: a field, or
- * a block by its group. No one of them is required, so the field spec alone
- * would prompt for none. gh authenticates with a token or as an App.
+ * The fields an entry takes exactly one of, by `kind/type`: a field, or a
+ * block by its group. No one of them is required, so the field spec alone
+ * would prompt for none. gh authenticates with a token or as an App; an mcp
+ * tool names its server by URL or by command.
  */
-const ONE_CREDENTIAL: Readonly<Record<string, readonly string[]>> = {
+const ONE_OF: Readonly<Record<string, readonly string[]>> = {
   'tool/gh': ['token', 'app'],
+  'tool/mcp': ['url', 'command'],
   'connection/github': ['token', 'app'],
 }
 
@@ -372,9 +374,7 @@ async function fill(
     const none = optional ? ' (empty for none)' : ''
     let choice: string
     do {
-      choice = (
-        await prompt(`Authenticate ${name} with ${credentials.join(' or ')}${none}`, false)
-      ).trim()
+      choice = (await prompt(`Choose ${credentials.join(' or ')} for ${name}${none}`, false)).trim()
     } while (!choices.includes(choice))
     const block = spec.filter((f) => f.group === choice && f.required === true)
     if (choice !== '') {
@@ -444,7 +444,7 @@ function formatTypes(types: Record<string, Spec>, kind: string): string {
     ['TYPE', 'REQUIRED', 'SECRET'],
     Object.entries(types).map(([name, spec]) => [
       name,
-      ONE_CREDENTIAL[`${kind}/${name}`]?.join(' or ') ??
+      ONE_OF[`${kind}/${name}`]?.join(' or ') ??
         spec
           .filter((f) => f.required === true)
           .map((f) => f.name)
@@ -569,7 +569,7 @@ function registerKindCommands(program: Command, kind: Kind): void {
       entry,
       spec,
       opts.interactive === true || !connection,
-      ONE_CREDENTIAL[key] ?? optional,
+      ONE_OF[key] ?? optional,
       optional !== undefined,
     )
     const r = await c.request('POST', kind.route, {

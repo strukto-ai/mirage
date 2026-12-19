@@ -40,6 +40,7 @@ from moto.server import ThreadedMotoServer
 from pydantic import BaseModel
 
 from mirage import MountMode, Workspace
+from mirage import config as config_module
 from mirage.execution.line.types import LineState
 from mirage.policy.base import Policy
 from mirage.policy.types import (
@@ -64,6 +65,7 @@ from mirage.workspace.snapshot.tar_io import write_tar
 from mirage.workspace.snapshot.utils import BLOB_REF_KEY
 from mirage.workspace.store import DiskWorkspaceStateStore
 from tests.fixtures.mcp_server import TOKEN, TOOLS, served_mcp
+from tests.fixtures.mcp_stdio import LocalMachine, stdio_server
 from tests.fixtures.openapi_server import served_openapi
 from tests.fixtures.runner import HoldPwd
 
@@ -2330,6 +2332,149 @@ async def test_add_tools_is_atomic_and_only_changes_the_live_workspace(
 
 
 @pytest.mark.asyncio
+async def test_a_posted_mcp_command_starts_once_its_machine_is_remembered(
+    tmp_path, monkeypatch
+):
+    machines: list[LocalMachine] = []
+
+    def built(name, entry):
+        machines.append(LocalMachine(name))
+        return machines[-1], None
+
+    monkeypatch.setattr(config_module, "build_entry", built)
+    config = _minimal_config()["config"]
+    config["machines"] = {"box": {"provider": "docker", "container": "box"}}
+    config["tools"] = {
+        "loud": {
+            "source": {"mcp": stdio_server(tmp_path)},
+            "machine": "box",
+            "interfaces": {"cli": True},
+        }
+    }
+    app = build_app(idle_grace_seconds=10.0, state_root=tmp_path / "state")
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        r = await client.post("/v1/workspaces", json={"config": config})
+        assert r.status_code == 201, r.text
+        result = await _run(client, r.json()["id"], "loud shout --text hi")
+    await app.state.registry.close_all()
+    assert (result["stdout"], result["exit_code"]) == ("HI\n", 0)
+    assert [machine.events for machine in machines] == [
+        ["memory", "pipe", "pipe"]
+    ]
+
+
+# A server command the workspace's policy refuses as a typed line is
+# refused as a create's or an add's tools, and never starts.
+@pytest.mark.asyncio
+async def test_a_posted_mcp_command_the_policy_refuses_never_starts(
+    tmp_path, monkeypatch
+):
+    machines: list[LocalMachine] = []
+
+    def built(name, entry):
+        machines.append(LocalMachine(name))
+        return machines[-1], None
+
+    monkeypatch.setattr(config_module, "build_entry", built)
+    config = _minimal_config()["config"]
+    config["machines"] = {"box": {"provider": "docker", "container": "box"}}
+    config["profiles"] = {"locked": {"commands": {"npx": "deny"}}}
+    config["profile"] = "locked"
+    tools = {
+        "srv": {
+            "source": {"mcp": {"command": "npx", "args": ["-y", "srv"]}},
+            "machine": "box",
+        }
+    }
+    app = build_app(idle_grace_seconds=10.0, state_root=tmp_path / "state")
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        created = await client.post(
+            "/v1/workspaces", json={"config": {**config, "tools": tools}}
+        )
+        made = await client.post("/v1/workspaces", json={"config": config})
+        added = await client.post(
+            f"/v1/workspaces/{made.json()['id']}/tools", json={"tools": tools}
+        )
+    await app.state.registry.close_all()
+    for refused in (created, added):
+        assert refused.status_code == 403, refused.text
+        error = refused.json()["error"]
+        assert (error["code"], error["message"]) == (
+            "policy_refused",
+            "tools.srv: policy denied: npx is not allowed",
+        )
+        assert error["decision"]["reason"] == "npx is not allowed"
+    assert [machine.commands for machine in machines] == [[], []]
+
+
+class NoNpx(Policy):
+    async def pre_command(self, ctx: CommandContext) -> Deny | None:
+        if ctx.command != "npx":
+            return None
+        account = ctx.caller.account if ctx.caller else None
+        return Deny(f"no npx for {account}")
+
+
+# The server's own policies judge a machine-run server's command at create
+# as they judge it on a live add, before the workspace is registered, with
+# the creating account as the caller.
+@pytest.mark.asyncio
+async def test_the_server_policies_judge_a_server_command_at_create(
+    tmp_path, monkeypatch
+):
+    machines: list[LocalMachine] = []
+
+    def built(name, entry):
+        machines.append(LocalMachine(name))
+        return machines[-1], None
+
+    monkeypatch.setattr(config_module, "build_entry", built)
+    config = _minimal_config()["config"]
+    config["machines"] = {"box": {"provider": "docker", "container": "box"}}
+    tools = {
+        "srv": {
+            "source": {"mcp": {"command": "npx", "args": ["-y", "srv"]}},
+            "machine": "box",
+        }
+    }
+    secret = "s" * 32
+    app = build_app(
+        idle_grace_seconds=10.0,
+        state_root=tmp_path / "state",
+        policies=[NoNpx()],
+        auth_config=AuthConfig(
+            mode="jwt", jwt=JWTConfig(key=secret, algorithm="HS256")
+        ),
+    )
+    token = pyjwt.encode(
+        {"sub": "alice", "exp": int(time.time()) + 60}, secret, "HS256"
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {token}"},
+    ) as client:
+        created = await client.post(
+            "/v1/workspaces", json={"config": {**config, "tools": tools}}
+        )
+        made = await client.post("/v1/workspaces", json={"config": config})
+        added = await client.post(
+            f"/v1/workspaces/{made.json()['id']}/tools", json={"tools": tools}
+        )
+    await app.state.registry.close_all()
+    for refused in (created, added):
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"]["message"] == (
+            "tools.srv: policy denied: no npx for alice"
+        )
+    assert [machine.commands for machine in machines] == [[], []]
+
+
+@pytest.mark.asyncio
 async def test_set_profile_defines_and_replaces_a_name(tmp_path):
     app = build_app(idle_grace_seconds=10.0, state_root=tmp_path / "state")
     async with AsyncClient(
@@ -3075,6 +3220,65 @@ async def test_a_saved_mcp_cli_installs_at_create_or_live(tmp_path, live):
         listed = await _run(client, wid, "fx list-items")
         assert listed["stdout"] == "apple\nbanana\n"
     await app.state.registry.close_all()
+
+
+# A saved mcp tool can hold a server's command: the workspace's tool block
+# points at its fields and names the machine that runs it.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("live", [False, True])
+async def test_a_saved_mcp_command_runs_at_create_or_live(
+    tmp_path, monkeypatch, live
+):
+    monkeypatch.setattr(
+        config_module,
+        "build_entry",
+        lambda name, entry: (LocalMachine(name), None),
+    )
+    app = build_app(
+        idle_grace_seconds=10.0,
+        state_root=tmp_path / "state",
+        resource_store=memory_resource_store(),
+    )
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        saved = await client.post(
+            "/v1/tools",
+            json={
+                "name": "items",
+                "type": "mcp",
+                "fields": stdio_server(tmp_path),
+            },
+        )
+        assert saved.status_code == 201, saved.text
+        body = _minimal_config()
+        body["config"]["machines"] = {
+            "box": {"provider": "docker", "container": "box"}
+        }
+        tools = {
+            "loud": {
+                "source": {
+                    "mcp": {
+                        "command": _saved("command"),
+                        "args": _saved("args"),
+                    }
+                },
+                "machine": "box",
+                "interfaces": {"cli": True},
+            }
+        }
+        if not live:
+            body["config"]["tools"] = tools
+        r = await client.post("/v1/workspaces", json=body)
+        assert r.status_code == 201, r.text
+        wid = r.json()["id"]
+        if live:
+            route = f"/v1/workspaces/{wid}/tools"
+            r = await client.post(route, json={"tools": tools})
+            assert r.status_code == 204, r.text
+        result = await _run(client, wid, "loud shout --text hi")
+    await app.state.registry.close_all()
+    assert (result["stdout"], result["exit_code"]) == ("HI\n", 0)
 
 
 @pytest.mark.asyncio

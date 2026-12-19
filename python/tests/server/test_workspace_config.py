@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mirage import Connection
+from mirage import config as config_module
+from mirage.commands.cli.mcp import MCPToolsError
 from mirage.config import load_config
 from mirage.policy import Decision, Outcome
 from mirage.secrets.types import ResolvedSecret
@@ -16,6 +18,7 @@ from mirage.server.workspace_config import (
 )
 from mirage.workspace.workspace import Workspace
 from tests.fixtures.mcp_server import TITLE, TOKEN, served_mcp
+from tests.fixtures.mcp_stdio import LocalMachine, stdio_server
 
 MINIMAL = "mounts:\n  /:\n    vfs: ram\n    mode: WRITE\n"
 
@@ -272,3 +275,72 @@ async def test_a_yaml_mcp_entry_builds_its_cli(tmp_path, monkeypatch):
             await ws.close()
     assert result.exit_code == 0
     assert TITLE in result.stdout.decode()
+
+
+@pytest.mark.asyncio
+async def test_a_yaml_mcp_command_starts_once_its_machine_is_remembered(
+    tmp_path, monkeypatch
+):
+    machines: list[LocalMachine] = []
+
+    def built(name, entry):
+        machines.append(LocalMachine(name))
+        return machines[-1], None
+
+    monkeypatch.setattr(config_module, "build_entry", built)
+    config = load_config(
+        {
+            "mounts": {},
+            "machines": {"box": {"provider": "docker", "container": "box"}},
+            "tools": {
+                "loud": {
+                    "source": {"mcp": stdio_server(tmp_path)},
+                    "machine": "box",
+                    "interfaces": {"cli": True},
+                }
+            },
+        }
+    )
+    ws = await build_workspace_from_config(config)
+    try:
+        result = await ws.shell("loud shout --text hi")
+        assert (await result.stdout_str(), result.exit_code) == ("HI\n", 0)
+    finally:
+        await ws.close()
+    assert [machine.events for machine in machines] == [
+        ["memory", "pipe", "pipe"]
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_yaml_mcp_command_closes_the_workspace(
+    tmp_path, monkeypatch
+):
+    closed: list[Workspace] = []
+    close = Workspace.close
+
+    async def closing(self):
+        closed.append(self)
+        await close(self)
+
+    monkeypatch.setattr(
+        config_module,
+        "build_entry",
+        lambda name, entry: (LocalMachine(name), None),
+    )
+    monkeypatch.setattr(Workspace, "close", closing)
+    config = load_config(
+        {
+            "mounts": {},
+            "machines": {"box": {"provider": "docker", "container": "box"}},
+            "tools": {
+                "gone": {
+                    "source": {"mcp": {"command": str(tmp_path / "gone")}},
+                    "machine": "box",
+                }
+            },
+        }
+    )
+    with pytest.raises(MCPToolsError, match=r"^tools\.gone: "):
+        await build_workspace_from_config(config)
+    assert len(closed) == 1

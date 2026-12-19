@@ -416,6 +416,32 @@ describe('entries router', () => {
     expect(anonymous.status).toBe(201)
   })
 
+  // A saved mcp tool names its server by URL or by command, as a tools entry
+  // does; the workspace's tool block names the machine.
+  it('takes a url or a command for a saved mcp tool', async () => {
+    const { app } = setup()
+    const cases: [Record<string, unknown>, string][] = [
+      [{ url: 'https://a.b', command: 'npx' }, 'mcp takes exactly one of url or command; got both'],
+      [{}, 'mcp takes exactly one of url or command; got neither'],
+      [
+        { command: 'npx', 'auth.type': 'bearer', 'auth.token': 't' },
+        'auth and oauth go with a url, not a command',
+      ],
+      [{ url: 'https://a.b', args: ['-y'] }, 'args and cwd go with a command'],
+      [{ command: 'npx', machine: 'box' }, 'mcp has no field machine'],
+      [{ command: '   ' }, 'command must not be empty'],
+      [{ command: 'npx', args: ['-y', 1] }, 'args must be a list'],
+    ]
+    for (const [fields, message] of cases) {
+      const r = await call(app, 'POST', '/v1/tools', { name: 'm', type: 'mcp', fields })
+      expect(r.status).toBe(400)
+      expect(r.body.error.message.startsWith(message), r.body.error.message).toBe(true)
+    }
+    const command = { command: 'npx', args: ['-y', 'srv', ''], cwd: '/w' }
+    const r = await call(app, 'POST', '/v1/tools', { name: 'm', type: 'mcp', fields: command })
+    expect(r.status).toBe(201)
+  })
+
   it('refuses a pointer until its store is saved', async () => {
     const { app } = setup()
     const pointer = { from: 'aws', ref: 'gh', key: 'token' }

@@ -51,16 +51,25 @@ For a CLI already built in Python, use [`ws.register_cli`](/python/cli/new#insta
 `mirage workspace create workspace.yaml` builds the tools on the server.
 A program that loads the file itself discovers its tools first: each
 MCP server's tool list and each spec's operations. `to_workspace_kwargs`
-raises `ValueError` without them.
+raises `ValueError` without them. An MCP server a machine runs starts on
+the workspace's own machine, so it is added once the workspace exists:
+`machine_tools` returns those entries for `add_tools`.
 
 ```python
 from mirage import Workspace
-from mirage.config import discover_tools, load_config, resolve_secrets
+from mirage.config import (
+    discover_tools,
+    load_config,
+    machine_tools,
+    resolve_secrets,
+)
 
 config = await resolve_secrets(load_config("workspace.yaml"))
 ws = Workspace(
     **config.to_workspace_kwargs(discovered=await discover_tools(config))
 )
+if tools := machine_tools(config):
+    await ws.add_tools(tools)
 ```
 
 ## Find and call a tool

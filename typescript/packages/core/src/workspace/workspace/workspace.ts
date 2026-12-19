@@ -24,7 +24,7 @@ import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { KeyLock } from '../../cache/lock.ts'
 import { buildToolEntries, type ConfigHost, type ToolBlock } from '../../config.ts'
 import { buildCli as buildMcpCli, mcpSource } from '../../commands/cli/mcp/build.ts'
-import { parseMCPConfig } from '../../core/mcp/config.ts'
+import { parseMCPConfig, type MCPConfig } from '../../core/mcp/config.ts'
 import type { MCPSource } from '../../commands/cli/mcp/types.ts'
 import { CLI } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
@@ -61,7 +61,7 @@ import { checkCommandLimits } from '../../policy/builtin/output_cap.ts'
 import { PermissionsPolicy } from '../../policy/builtin/permissions.ts'
 import { RoutePolicy } from '../../policy/builtin/route.ts'
 import { Decisions } from '../../policy/decisions.ts'
-import { PolicyError } from '../../policy/errors.ts'
+import { PolicyDenied, PolicyError, describeDecision } from '../../policy/errors.ts'
 import type { Policies } from '../../policy/index.ts'
 import {
   folderMountKey,
@@ -146,7 +146,7 @@ import { literalTree } from '../../shell/literal.ts'
 import { ParseScope } from '../../shell/parse/scope.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
 import { makeVar, VarAttr } from '../../shell/variable.ts'
-import type { FileEvent, JsonObject, JsonValue, Visibility } from '../../types.ts'
+import type { FileEvent, JsonObject, JsonValue, PolicyDecision, Visibility } from '../../types.ts'
 import {
   DEFAULT_READ_SPEC,
   DriftPolicy,
@@ -370,6 +370,7 @@ export class Workspace {
   private readonly reads = new Map<string, FileVersionTracker>()
   private readonly diffPool = new DiffPool()
   private readonly shellExecutions = new Set<ShellExecution>()
+  private readonly registrations = new Map<AbortController, Promise<unknown>>()
   private readonly toolListeners = new Set<() => void>()
   private closed = false
   readonly documents: Documents
@@ -1300,19 +1301,73 @@ export class Workspace {
     } = {},
   ): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    const entries = await buildToolEntries(
-      tools,
-      this.registry.tools.machines,
-      { ...this.declaredSources, ...options.secrets },
-      this.network,
-      this.toolHost(),
-      this.#connections.forRegistration(options.connections),
+    const entries = await this.registering((signal) =>
+      buildToolEntries(
+        tools,
+        this.registry.tools.machines,
+        { ...this.declaredSources, ...options.secrets },
+        this.network,
+        this.toolHost(),
+        this.#connections.forRegistration(options.connections),
+        signal,
+        (name, server) => this.admitServer(name, server),
+      ),
     )
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     await this.registry.tools.extend(entries, () => {
       this.treesChanged()
     })
     this.toolsChanged()
+  }
+
+  /**
+   * Refuse an MCP server whose command line the default session's policy
+   * would not run as typed (`explain`), before it starts: the server is a
+   * program on a machine like any the agent types, judged by the config it
+   * starts with. The line is read as a new shell started from the default
+   * session reads it, from the server's `cwd` or else the session's, as a
+   * typed line runs, with none of the session's functions, since the machine
+   * runs the program itself. An ask refuses like a deny, approved or not, as
+   * at every entry point that cannot ask. A server reached by URL starts
+   * nothing and passes. `name` is what the refusal names (`tools.<key>` or
+   * the server's name). Mirrors Python's `Workspace._admit_server`.
+   *
+   * @throws PolicyDenied a policy refuses the line or asks about it.
+   */
+  private async admitServer(name: string, server: MCPConfig): Promise<void> {
+    if (typeof server.command !== 'string') return
+    await this.ensureSessionsLoaded()
+    const shell = this.getSession(this.defaultSessionId).newShell()
+    shell.functions = {}
+    if (typeof server.cwd === 'string') shell.cwd = server.cwd
+    const explained = await this.dryRun(shellJoin([server.command, ...(server.args ?? [])]), shell)
+    if (explained.outcome === Outcome.ALLOW) return
+    const decision: PolicyDecision =
+      explained.decision === null || explained.decision.kind === 'pending'
+        ? { kind: 'deny', reason: explained.reason, policy: '', askId: null }
+        : explained.decision
+    throw new PolicyDenied(`${name}: ${describeDecision(decision)}`, '', decision)
+  }
+
+  /**
+   * Run a registration's discovery with a signal the workspace's close aborts
+   * and waits out, so no listing reaches a machine once the machines close; a
+   * caller the close cut off gets `Workspace is closed`. Mirrors Python's
+   * `Workspace._registering`.
+   */
+  private async registering<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    const controller = new AbortController()
+    const running = work(controller.signal)
+    this.registrations.set(controller, running)
+    try {
+      return await running
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('Workspace is closed')
+      throw error
+    } finally {
+      this.registrations.delete(controller)
+    }
   }
 
   /** Remove a source by its tools key, including every exposed interface. */
@@ -1362,8 +1417,11 @@ export class Workspace {
     checkInterfaces(name, cli !== undefined, codeMode, mcp)
     if (cli === undefined) this.registry.tools.checkName(name, 'MCP server')
     const validated = parseMCPConfig(config)
-    const source = await runWithNetwork(this.registry.network, () =>
-      mcpSource(validated, this.registry.tools.machineFor(validated)),
+    await this.admitServer(name, validated)
+    const source = await this.registering((signal) =>
+      runWithNetwork(this.registry.network, () =>
+        mcpSource(validated, this.registry.tools.machineFor(validated), signal),
+      ),
     )
     if (cli !== undefined)
       return this.registerCli(cli, buildMcpCli({ ...source, server: name }), config, {
@@ -2416,20 +2474,24 @@ export class Workspace {
    */
   async explain(line: string, sessionId = ''): Promise<ShellExplanation> {
     await this.ensureSessionsLoaded()
+    return this.dryRun(line, this.getSession(sessionId === '' ? this.defaultSessionId : sessionId))
+  }
+
+  /** `explain` of a line as `session` reads it. */
+  private async dryRun(line: string, session: SessionState): Promise<ShellExplanation> {
     // Without task isolation the bindings would reach other tasks' ops; there
     // the deciding mark rides each method's own files and program alone.
-    if (!asyncContextIsolatesTasks) return this.explained(line, sessionId)
+    if (!asyncContextIsolatesTasks) return this.explained(line, session)
     // Judged inside a line, as the line runs: an ask a deciding policy's
     // read meets refuses like a deny and records nothing.
     return setDecisionSink(
       () => undefined,
-      () => setExplaining(DryRun.DECIDING, () => this.explained(line, sessionId)),
+      () => setExplaining(DryRun.DECIDING, () => this.explained(line, session)),
     )
   }
 
   /** `explain`'s judging, run with its policies deciding. */
-  private async explained(line: string, sessionId: string): Promise<ShellExplanation> {
-    const session = this.getSession(sessionId === '' ? this.defaultSessionId : sessionId)
+  private async explained(line: string, session: SessionState): Promise<ShellExplanation> {
     const parser = new ParseScope()
     try {
       const aliases = expandingAliases(session)
@@ -3700,9 +3762,12 @@ export class Workspace {
     this.diffPool.stop()
     const executions = [...this.shellExecutions]
     for (const execution of executions) execution.cancel()
+    const registrations = [...this.registrations]
+    for (const [controller] of registrations) controller.abort()
     const executionResults = await Promise.allSettled(
       executions.map((execution) => execution.close()),
     )
+    await Promise.allSettled(registrations.map(([, running]) => running))
     this.toolsChanged()
     this.toolListeners.clear()
     const executionErrors: unknown[] = []

@@ -443,6 +443,41 @@ async def test_fields_are_checked_against_the_type(client):
     assert r.status_code == 201, r.text
 
 
+# A saved mcp tool names its server by URL or by command, as a tools
+# entry does; the workspace's tool block names the machine.
+@pytest.mark.asyncio
+async def test_a_saved_mcp_tool_takes_a_url_or_a_command(client):
+    cases = [
+        (
+            {"url": "https://a.b", "command": "npx"},
+            "mcp takes exactly one of url or command; got both",
+        ),
+        ({}, "mcp takes exactly one of url or command; got neither"),
+        (
+            {"command": "npx", "auth.type": "bearer", "auth.token": "t"},
+            "auth and oauth go with a url, not a command",
+        ),
+        (
+            {"url": "https://a.b", "args": ["-y"]},
+            "args and cwd go with a command",
+        ),
+        ({"command": "npx", "machine": "box"}, "mcp has no field machine"),
+        ({"command": "   "}, "command must not be empty"),
+        ({"command": "npx", "args": ["-y", 1]}, "args must be a list"),
+    ]
+    for fields, message in cases:
+        r = await client.post(
+            "/v1/tools", json={"name": "m", "type": "mcp", "fields": fields}
+        )
+        assert r.status_code == 400, fields
+        assert r.json()["error"]["message"].startswith(message), r.json()
+    command = {"command": "npx", "args": ["-y", "srv", ""], "cwd": "/w"}
+    r = await client.post(
+        "/v1/tools", json={"name": "m", "type": "mcp", "fields": command}
+    )
+    assert r.status_code == 201, r.text
+
+
 @pytest.mark.asyncio
 async def test_a_pointer_is_refused_until_its_store_is_saved(client):
     pointer = {"from": "aws", "ref": "gh", "key": "token"}

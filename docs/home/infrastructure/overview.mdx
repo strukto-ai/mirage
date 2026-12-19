@@ -163,7 +163,12 @@ argument, as each store's page shows.
     import asyncio
 
     from mirage import Workspace
-    from mirage.config import discover_tools, load_config, resolve_secrets
+    from mirage.config import (
+        discover_tools,
+        load_config,
+        machine_tools,
+        resolve_secrets,
+    )
 
 
     async def main():
@@ -171,6 +176,8 @@ argument, as each store's page shows.
         # Discover MCP servers and load OpenAPI operations.
         config = await resolve_secrets(load_config("workspace.yaml"))
         ws = Workspace(**config.to_workspace_kwargs(discovered=await discover_tools(config)))
+        if tools := machine_tools(config):
+            await ws.add_tools(tools)
 
 
     asyncio.run(main())
@@ -178,10 +185,18 @@ argument, as each store's page shows.
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { Workspace, configToWorkspaceArgs, loadWorkspaceConfigFile } from '@struktoai/mirage-node'
+    import {
+      Workspace,
+      configToWorkspaceArgs,
+      loadWorkspaceConfigFile,
+      machineTools,
+    } from '@struktoai/mirage-node'
 
-    const { mounts, options } = await configToWorkspaceArgs(loadWorkspaceConfigFile('workspace.yaml'))
+    const config = loadWorkspaceConfigFile('workspace.yaml')
+    const { mounts, options } = await configToWorkspaceArgs(config)
     const ws = new Workspace(mounts, options)
+    const tools = machineTools(config)
+    if (Object.keys(tools).length > 0) await ws.addTools(tools)
     ```
   </Tab>
 </Tabs>

@@ -72,7 +72,7 @@ export async function buildWorkspaceFromConfig(
   configPath: string,
   options: { onAsk?: AskHandler; connections?: Readonly<Record<string, Connection>> } = {},
 ): Promise<Workspace> {
-  const { Workspace, configToWorkspaceArgs, loadWorkspaceConfigFile } =
+  const { Workspace, configToWorkspaceArgs, loadWorkspaceConfigFile, machineTools } =
     await import('@struktoai/mirage-node')
   const config = loadWorkspaceConfigFile(configPath)
   const args = await configToWorkspaceArgs(config, options.connections)
@@ -89,6 +89,8 @@ export async function buildWorkspaceFromConfig(
     ...(options.onAsk !== undefined ? { onAsk: options.onAsk } : {}),
   })
   try {
+    const tools = machineTools(config)
+    if (Object.keys(tools).length > 0) await workspace.addTools(tools)
     for (const [prefix, [backend, mountpoint]] of Object.entries(args.kernelMounts)) {
       await workspace.addFuseMount(prefix, mountpoint, undefined, backend)
     }

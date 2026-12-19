@@ -115,16 +115,18 @@ export function buildCli(source: MCPSource): CLI {
  *
  * @param config the server's URL and auth, or its command.
  * @param machine the machine that runs the server's command.
+ * @param signal stops the listing.
  */
 export async function mcpSource(
   config: MCPConfig | Record<string, unknown>,
   machine: MachineHandle | null = null,
+  signal?: AbortSignal,
 ): Promise<MCPSource> {
   const validated = parseMCPConfig(config as Record<string, unknown>)
   const accessor = new MCPAccessor(validated, machine)
   let listed: [string, Tool[], ReadonlySet<string>]
   try {
-    listed = await accessor.listTools()
+    listed = await accessor.listTools(signal)
   } catch (error) {
     const reason =
       refusal(error) ??

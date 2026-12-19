@@ -41,6 +41,7 @@ from mirage.config import (
     build_tool_entries,
     discover_tools,
     load_config,
+    machine_tools,
     resolve_secrets,
 )
 from mirage.core.openapi.errors import OpenAPISpecError
@@ -1139,21 +1140,23 @@ def test_bad_tool_is_rejected_before_discovery(block):
         )
 
 
-def test_a_conversion_hands_over_its_machines_once_it_succeeds(tmp_path):
-    script = tmp_path / "route.py"
+@pytest.mark.asyncio
+async def test_an_mcp_command_waits_for_the_workspace_s_machines(tmp_path):
     config = load_config(
         {
             "mounts": {},
             "machines": {"box": {"provider": "docker", "container": "box"}},
-            "route_policy": {"script": str(script), "runtime": "monty"},
+            "tools": {
+                "local": {
+                    "source": {"mcp": stdio_server(tmp_path)},
+                    "machine": "box",
+                }
+            },
         }
     )
-    built = config.built_machines()["box"]
-    with pytest.raises(FileNotFoundError):
-        config.to_workspace_kwargs()
-    script.write_text("print('{}')")
-    assert config.to_workspace_kwargs()["machines"]["box"] is built
-    assert config.to_workspace_kwargs()["machines"]["box"] is not built
+    assert await discover_tools(config) == {}
+    assert config.to_workspace_kwargs()["tools"] == {}
+    assert machine_tools(config) == {"local": config.tools["local"]}
 
 
 @pytest.mark.asyncio

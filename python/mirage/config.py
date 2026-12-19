@@ -12,11 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import asyncio
 import logging
 import os
 import re
-from collections.abc import Callable, Mapping, Set
+from collections.abc import Awaitable, Callable, Mapping, Set
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
@@ -56,6 +55,7 @@ from mirage.connections.config import (
     resolve_connections,
 )
 from mirage.connections.types import Connection
+from mirage.core.mcp.config import MCPConfig
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.spec import load_document
 from mirage.execution.process.config import ProcessPermissions
@@ -327,7 +327,9 @@ class ToolSource(TypedDict, total=False):
 
 def stdio_command(source: Mapping[str, Any] | str) -> dict[str, Any] | None:
     """An MCP source a machine runs over stdio, as its ``command``,
-    ``args`` and ``cwd`` when set; None for any other source.
+    ``args`` and ``cwd`` when set; None for any other source. Each may
+    name a saved tool's field (``{from: strukto, ref, key}``), which the
+    server fills in before the workspace builds.
 
     Args:
         source (Mapping[str, Any] | str): a tool block's source.
@@ -343,14 +345,29 @@ def stdio_command(source: Mapping[str, Any] | str) -> dict[str, Any] | None:
             "an MCP server's command takes only command, args and cwd"
         )
     command, args = ref["command"], ref.get("args", [])
-    if not isinstance(command, str) or not command.strip():
+    if not _saved(command) and (
+        not isinstance(command, str) or not command.strip()
+    ):
         raise ValueError("an MCP server's command must not be empty")
-    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+    if not _saved(args) and (
+        not isinstance(args, list) or not all(isinstance(a, str) for a in args)
+    ):
         raise ValueError("an MCP server's args must be a list of strings")
-    if not isinstance(ref.get("cwd", ""), str):
+    cwd = ref.get("cwd", "")
+    if not _saved(cwd) and not isinstance(cwd, str):
         raise ValueError("an MCP server's cwd must be a string")
-    found = {"command": command, "args": list(args)}
-    return found if "cwd" not in ref else {**found, "cwd": ref["cwd"]}
+    found = {"command": command, "args": args if _saved(args) else list(args)}
+    return found if "cwd" not in ref else {**found, "cwd": cwd}
+
+
+def _saved(value: Any) -> bool:
+    """Whether a value names a saved entry's field (``{from: strukto, ref,
+    key}``).
+
+    Args:
+        value (Any): a config value.
+    """
+    return is_config_pointer(value) and value["from"] == STRUKTO
 
 
 class ToolInterfaces(TypedDict, total=False):
@@ -452,6 +469,15 @@ class ToolBlock(BaseModel):
     @property
     def shell(self) -> str | bool:
         return self.interfaces.get("cli", "mcp" not in self.source)
+
+
+def _machine_run(block: ToolBlock) -> bool:
+    """Whether a machine runs the entry's MCP server.
+
+    Args:
+        block (ToolBlock): one tool registration.
+    """
+    return stdio_command(block.source) is not None
 
 
 def tool_settings(block: ToolBlock) -> dict[str, Any]:
@@ -1055,11 +1081,6 @@ class WorkspaceConfig(BaseModel):
     _machine_secrets: dict[str, tuple[str, ...]] = PrivateAttr(
         default_factory=dict
     )
-    # The `machines:` block built once, so the discovery of an MCP server a
-    # machine runs and the workspace share each machine.
-    _built: dict[str, MachineHandle | Runtime[Any]] | None = PrivateAttr(
-        default=None
-    )
     # The route policy, a program the way a profile's policy names one:
     # {script: route.py, runtime: monty}. The script is embedded at load;
     # it prints {"kind": "route", "machine": ...} to place a line, or
@@ -1226,21 +1247,6 @@ class WorkspaceConfig(BaseModel):
         for name, profile in (self.profiles or {}).items():
             validate_sync_profile(name, profile, roots)
 
-    def built_machines(self) -> dict[str, MachineHandle | Runtime[Any]]:
-        """The ``machines:`` block built once for the next workspace: its
-        tools are discovered on the handles it gets, and
-        ``to_workspace_kwargs`` hands them over, so a later conversion
-        builds its own.
-
-        Raises:
-            ValueError: an entry ``build_entry`` refuses.
-        """
-        if self._built is None:
-            self._built = _build_machines(
-                self.machines or {}, self._machine_secrets
-            )
-        return self._built
-
     def to_workspace_kwargs(
         self, discovered: Mapping[str, CLI | MCPSource] | None = None
     ) -> dict[str, Any]:
@@ -1340,7 +1346,9 @@ class WorkspaceConfig(BaseModel):
             kwargs["store"] = _build_state_store(self.store)
             kwargs["owns_store"] = True
         if self.machines is not None:
-            kwargs["machines"] = self.built_machines()
+            kwargs["machines"] = _build_machines(
+                self.machines, self._machine_secrets
+            )
         if self.route_policy is not None:
             kwargs["route_policy"] = _load_program(self.route_policy)
         if self.profiles is not None:
@@ -1362,8 +1370,14 @@ class WorkspaceConfig(BaseModel):
             kwargs["secrets"] = self.secrets
 
         if self.tools is not None:
-            kwargs["tools"] = _registrations(self.tools, discovered or {})
-        self._built = None
+            kwargs["tools"] = _registrations(
+                {
+                    name: block
+                    for name, block in self.tools.items()
+                    if not _machine_run(block)
+                },
+                discovered or {},
+            )
         return kwargs
 
     def kernel_mounts(self) -> dict[str, tuple[MountBackend, str | None]]:
@@ -1607,8 +1621,8 @@ async def discover_tools(
     Args:
         config (WorkspaceConfig): a config whose pointers are resolved.
 
-    An MCP server a machine runs is listed on that machine, built here
-    once and kept for the workspace; a failed discovery closes it again.
+    An MCP server a machine runs is left out: the workspace lists it on
+    its own machine (:func:`machine_tools`).
 
     Raises:
         ValidationError: an entry's config is not its CLI's config.
@@ -1617,25 +1631,29 @@ async def discover_tools(
         OpenAPISpecError: a spec could not be read, its network refused
             it, or it cannot be made into a CLI.
     """
-    tools = config.tools or {}
-    if not any(stdio_command(block.source) for block in tools.values()):
-        return await _discover(tools, config.network, {})
-    machines = {
-        name: handle
-        for name, handle in config.built_machines().items()
-        if isinstance(handle, MachineHandle)
+    tools = {
+        name: block
+        for name, block in (config.tools or {}).items()
+        if not _machine_run(block)
     }
-    try:
-        return await _discover(tools, config.network, machines)
-    except BaseException:
-        closed = await asyncio.gather(
-            *(handle.close() for handle in machines.values()),
-            return_exceptions=True,
-        )
-        for name, result in zip(machines, closed):
-            if isinstance(result, BaseException):
-                logger.debug("machine %s did not close: %s", name, result)
-        raise
+    return await _discover(tools, config.network, {})
+
+
+def machine_tools(config: "WorkspaceConfig") -> dict[str, ToolBlock]:
+    """The ``tools`` entries whose MCP server a machine runs, which
+    ``to_workspace_kwargs`` leaves out: the workspace's ``add_tools`` lists
+    them once it holds its machines, so a server reaches the machine the
+    workspace records (an e2b sandbox it remembers). Mirrors the
+    TypeScript ``machineTools``.
+
+    Args:
+        config (WorkspaceConfig): a config whose pointers are resolved.
+    """
+    return {
+        name: block
+        for name, block in (config.tools or {}).items()
+        if _machine_run(block)
+    }
 
 
 async def build_tool_entries(
@@ -1645,6 +1663,7 @@ async def build_tool_entries(
     secrets: Mapping[str, SecretSource],
     network: NetworkSetting,
     connections: Mapping[str, Connection] | None = None,
+    admit: Callable[[str, MCPConfig], Awaitable[None]] | None = None,
 ) -> dict[str, ToolRegistration]:
     """Build a live workspace's tools using the YAML registration rules.
 
@@ -1655,6 +1674,9 @@ async def build_tool_entries(
         secrets (Mapping[str, SecretSource]): workspace secret declarations.
         network (NetworkSetting): workspace discovery restrictions.
         connections (Mapping[str, Connection] | None): host credentials by name.
+        admit (Callable[[str, MCPConfig], Awaitable[None]] | None): judges
+            each MCP server, by its entry (``tools.<key>``) and the config
+            it starts with, right before it starts; None judges none.
     """
     blocks = TypeAdapter(
         dict[str, ToolBlock], config=ConfigDict(hide_input_in_errors=True)
@@ -1671,7 +1693,7 @@ async def build_tool_entries(
         for name, block in blocks.items()
     }
     return _registrations(
-        resolved, await _discover(resolved, network, machines)
+        resolved, await _discover(resolved, network, machines, admit)
     )
 
 
@@ -1679,6 +1701,7 @@ async def _discover(
     tools: Mapping[str, ToolBlock],
     network: NetworkSetting,
     machines: Mapping[str, MachineHandle],
+    admit: Callable[[str, MCPConfig], Awaitable[None]] | None = None,
 ) -> dict[str, CLI | MCPSource]:
     blocks = {
         name: block
@@ -1692,7 +1715,7 @@ async def _discover(
     for name, block in blocks.items():
         try:
             built[name] = await run_with_network(
-                rule, _source_cli(name, block, machines)
+                rule, _source_cli(name, block, machines, admit)
             )
         except (MCPToolsError, OpenAPISpecError) as error:
             raise _named(name, error) from error
@@ -1713,11 +1736,17 @@ def _named(
 
 
 async def _source_cli(
-    name: str, block: ToolBlock, machines: Mapping[str, MachineHandle]
+    name: str,
+    block: ToolBlock,
+    machines: Mapping[str, MachineHandle],
+    admit: Callable[[str, MCPConfig], Awaitable[None]] | None = None,
 ) -> CLI | MCPSource:
     config = tool_settings(block)
     if "mcp" in block.source:
-        source = await mcp.mcp_source(config, machines.get(block.machine))
+        server = MCPConfig.model_validate(config)
+        if admit is not None:
+            await admit(f"tools.{name}", server)
+        source = await mcp.mcp_source(server, machines.get(block.machine))
         return (
             mcp.build_cli(replace(source, server=name))
             if block.shell
