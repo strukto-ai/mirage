@@ -49,6 +49,7 @@ from mirage.types import (
 )
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.box.config import BoxConfig
+from mirage.vfs.types import ReadDirOptions
 
 VFS_MD = """\
 ```text
@@ -107,9 +108,10 @@ class BoxVFS(BaseVFS):
         self,
         path: PathSpec,
         entry: FileStat | None = None,
-        limit: int | None = None,
+        *,
+        options: ReadDirOptions = ReadDirOptions(),
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, entry, limit)
+        return await _readdir(self.accessor, path, entry, options.limit)
 
     async def read(
         self,

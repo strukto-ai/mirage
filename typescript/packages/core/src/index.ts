@@ -73,7 +73,7 @@ export {
 } from './types.ts'
 export type { FileEntry, FileRead, FileSearchQuery, ReadSpec, SearchQuery } from './types.ts'
 export { SearchMode, SearchSyntax } from './types.ts'
-export type { FileSearchControls } from './vfs/types.ts'
+export type { FileSearchControls, ReadDirOptions } from './vfs/types.ts'
 export { configureLogging } from './utils/log.ts'
 export type { LogSink } from './utils/log.ts'
 export { snakeToCamel } from './utils/normalize.ts'

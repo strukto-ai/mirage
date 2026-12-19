@@ -52,8 +52,9 @@ from mirage.types import (
     Follow,
     LineFacts,
     PathSpec,
+    ReaddirFn,
 )
-from mirage.utils.path import respell_one, respell_raw
+from mirage.utils.path import resolve_path, respell_one, respell_raw
 from mirage.utils.quote import quote_arg
 
 logger = logging.getLogger(__name__)
@@ -353,6 +354,7 @@ async def find_generic(
     read_tree: ReadTree | None = None,
     whole: bool = False,
     walk_tree: WalkTree | None = None,
+    hint_depth: bool = False,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run find by walking readdir/stat; mirrors findGeneric.
 
@@ -380,6 +382,7 @@ async def find_generic(
             whole, as far as the limit lets it, which a stream read in
             the walk's order cannot do without reading the folders it
             skips.
+        hint_depth (bool): the bound listings accept traversal depth advice.
     """
     parsed = parse_flags(ctx.flags)
     flags = FlagView(ctx.flags, spec=SPECS["find"])
@@ -593,6 +596,27 @@ async def find_generic(
                 return lines
 
             budget = WalkBudget(search, mounts)
+            # An operand can arrive with a link in its spelling already followed.
+            listing_depth = (
+                args.maxdepth
+                if hint_depth
+                and batch
+                and not follows_operands
+                and resolve_path(search.raw_path, ctx.cwd.virtual)
+                == (search.virtual.rstrip("/") or "/")
+                else None
+            )
+
+            async def listing(
+                read: ReaddirFn, path: PathSpec, depth: int
+            ) -> list[str]:
+                remaining_depth = (
+                    1 if listing_depth is None else listing_depth - depth
+                )
+                return await budget.listing(
+                    read, path, remaining_depth=remaining_depth
+                )
+
             reached: dict[str, tuple[int, ...]] = {}
             reads = SiblingReads(
                 mounts.concurrent_reads if batch and mounts else None
@@ -647,7 +671,7 @@ async def find_generic(
                 root=start,
                 loops=loops,
                 enters=stays if home is not None else None,
-                listing=budget.listing,
+                listing=listing,
                 links=links,
                 stopped=stopped,
                 reached=reached,

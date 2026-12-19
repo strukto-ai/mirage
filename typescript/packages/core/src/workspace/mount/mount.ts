@@ -140,9 +140,10 @@ import {
   type Handed,
   type MountCommand,
   type MountCommandSpec,
+  type ReadDirOptions,
   type WriteResult,
 } from '../../vfs/types.ts'
-import type { OpKwargs, SessionAccess } from '../../view/types.ts'
+import { WALK_REMAINING_DEPTH, type OpKwargs, type SessionAccess } from '../../view/types.ts'
 import {
   answered,
   cliVoice,
@@ -1109,7 +1110,20 @@ export class MountEntry {
     if (!vfs.supports(name)) return []
     switch (name) {
       case 'readdir':
-        return [(scope, _args, kw) => vfs.readdir(scope, handedOf(kw))]
+        return [
+          (scope, _args, kw) => {
+            const advice = kw[WALK_REMAINING_DEPTH]
+            const remainingDepth =
+              typeof advice === 'function' &&
+              (kw.index ?? this.index) === this.index &&
+              this.index.ttl > 0
+                ? advice()
+                : 1
+            currentCaller().fileSignal?.throwIfAborted()
+            const options: ReadDirOptions = Object.freeze({ ...handedOf(kw), remainingDepth })
+            return vfs.readdir(scope, options)
+          },
+        ]
       case 'stat':
         return [(scope, _args, kw) => vfs.stat(scope, handedOf(kw))]
       case 'pwrite':
@@ -1638,7 +1652,7 @@ export class MountEntry {
     if (seeded !== null) return seeded
     const refill = await index.refillToken()
     currentCaller().fileSignal?.throwIfAborted()
-    const listed = await this.vfs.readdir(path, handed)
+    const listed = await this.vfs.readdir(path, Object.freeze({ ...handed, remainingDepth: 1 }))
     currentCaller().fileSignal?.throwIfAborted()
     return keepListing(index, key, listed, refill, fetched)
   }
@@ -1656,6 +1670,7 @@ export class MountEntry {
   private async level(
     virtual: string,
     limit: number | undefined,
+    advice: OpKwargs[typeof WALK_REMAINING_DEPTH],
     access?: SessionAccess,
   ): Promise<Map<string, FileStat> | null> {
     const index = this.index
@@ -1664,7 +1679,10 @@ export class MountEntry {
       'readdir',
       virtual,
       [],
-      limit === undefined ? {} : { limit },
+      {
+        ...(limit === undefined ? {} : { limit }),
+        ...(advice === undefined ? {} : { [WALK_REMAINING_DEPTH]: advice }),
+      },
       access,
     )) as string[]
     const listing = await index.listDir(indexKey(this.prefix, this.scope(virtual)))
@@ -1851,7 +1869,12 @@ export class MountEntry {
     access?: SessionAccess,
   ): Promise<unknown> {
     if (name === 'read_tree' && kwargs.level === true) {
-      return this.level(scope.virtual, kwargs.limit as number | undefined, access)
+      return this.level(
+        scope.virtual,
+        kwargs.limit as number | undefined,
+        kwargs[WALK_REMAINING_DEPTH],
+        access,
+      )
     }
     const named = kwargs.filetype === undefined ? getExtension(scope.virtual) : kwargs.filetype
     const filetype =

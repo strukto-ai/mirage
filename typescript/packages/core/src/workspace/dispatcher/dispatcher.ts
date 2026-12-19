@@ -169,7 +169,7 @@ import { declared } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
 import { Effect, Target, type VfsCall } from '../../vfs/types.ts'
 import { mergeReaddir, namespaceListing } from '../../view/namespace_view.ts'
-import type { OpKwargs, SessionAccess } from '../../view/types.ts'
+import { WALK_REMAINING_DEPTH, type OpKwargs, type SessionAccess } from '../../view/types.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
 import { keepsVersions } from '../mount/write_policy.ts'
@@ -3829,6 +3829,53 @@ export class Dispatcher {
     )
   }
 
+  private async admitDirectoryDepth(
+    call: Call,
+    mount: MountEntry,
+    scope: PathSpec,
+    requested: number,
+  ): Promise<(() => number) | null> {
+    const path = scope.virtual
+    const gate = call.caller?.ruleGate ?? call.caller?.gate ?? call.ruleGate
+    if (
+      !(call.name === 'readdir' || (call.name === 'read_tree' && call.kwargs?.level === true)) ||
+      call.fresh ||
+      mount.index.ttl <= 0 ||
+      this.explaining() !== null ||
+      scope.pattern !== null ||
+      call.typed.virtual !== path ||
+      hiddenUnder(call.vis, path) ||
+      gate?.scopes(path) === true
+    )
+      return null
+    const generation = this.policies.generation
+    if (
+      (await this.policies.wantsFor('preVfs', this.sessionId(), gate !== null)) ||
+      (await this.policies.wantsFor('postVfs', this.sessionId()))
+    )
+      return null
+
+    return () => {
+      const stage = call.caller?.stage
+      const links = this.namespace.symlinkTargets()
+      const directory = normDir(path)
+      if (
+        generation !== this.policies.generation ||
+        mount.retiring ||
+        this.namespace.tryMountFor(path) !== mount ||
+        sessionVisibility(this.access) !== call.vis ||
+        (stage?.open === true && stage.under(path).length > 0) ||
+        links.size !== this.namespace.nodes.size ||
+        this.namespace.registry
+          .allMounts()
+          .some((other) => other !== mount && other.prefix.startsWith(directory))
+      )
+        return 1
+      for (const link of links.keys()) if (underPath(link, path)) return 1
+      return requested
+    }
+  }
+
   /**
    * Run the op on its mount and stamp what it moved.
    *
@@ -3874,6 +3921,17 @@ export class Dispatcher {
     // so under a hide it could come back short of the limit and read as the
     // whole folder: the walk then lists in full.
     if (DIRECTORY_OPEN_OPS.has(name) && hiddenUnder(call.vis, p.virtual)) delete fullKwargs.limit
+    const advice = (kwargs as OpKwargs | undefined)?.[WALK_REMAINING_DEPTH] ?? null
+    if (
+      typeof advice === 'object' &&
+      advice !== null &&
+      advice.path === call.typed &&
+      Number.isSafeInteger(advice.depth) &&
+      advice.depth > 1
+    ) {
+      const onMiss = await this.admitDirectoryDepth(call, mount, scope, advice.depth)
+      if (onMiss !== null) fullKwargs[WALK_REMAINING_DEPTH] = onMiss
+    }
     const dst =
       DESTINATION_OPS.has(name) && call.args?.[0] instanceof PathSpec ? call.args[0] : null
     const fullArgs = (call.args ?? []).map(keyed)

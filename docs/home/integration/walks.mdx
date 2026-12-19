@@ -221,9 +221,63 @@ subdirectory. It can list sibling directories concurrently.
 If your backend can fetch multiple directory listings in one request,
 return them together using `DirListing.seeds`.
 
+On a cache miss, `readdir` can use `ReadDirOptions` to decide how far to
+fetch. For the command above, a provider may receive a depth of 2 at
+`/notes` and 1 at each subdirectory. The default of 1 asks for immediate
+children only. Mirage can also send 1 on a deeper walk, for example when
+there is a nested mount. Providers can ignore the hint.
+
+Suppose the catalog above can fetch `guides` and its only file, `start.md`,
+in one query. The root listing can then include the listing for `guides`.
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    from mirage import FileStat, FileType, ReadDirOptions
+    from mirage.types import DirListing
+
+
+    def root_listing(options: ReadDirOptions) -> DirListing:
+        guides = FileStat(name="guides", type=FileType.DIRECTORY)
+        if options.remaining_depth < 2:
+            return DirListing(entries=[guides])
+
+        start = FileStat(name="start.md", type=FileType.FILE)
+        return DirListing(entries=[guides], seeds={"guides": [start]})
+    ```
+
+    Declare `*, options: ReadDirOptions = ReadDirOptions()` on `readdir`.
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { FileStat, FileType, type ReadDirOptions } from '@struktoai/mirage-node'
+    import { DirListing } from '@struktoai/mirage-core/types'
+
+    function rootListing(options?: ReadDirOptions) {
+      const guides = new FileStat({ name: 'guides', type: FileType.DIRECTORY })
+      if ((options?.remainingDepth ?? 1) < 2) return new DirListing({ entries: [guides] })
+
+      const start = new FileStat({ name: 'start.md', type: FileType.FILE })
+      return new DirListing({ entries: [guides], seeds: new Map([['guides', [start]]]) })
+    }
+    ```
+
+    Accept `options?: ReadDirOptions` as the second parameter of `readdir`.
+  </Tab>
+</Tabs>
+
+Use relative paths for `seeds`. Include an empty list only for a directory
+you know is empty. Omit incomplete or unknown listings, including those
+at the depth cutoff. Mirage requests them if needed.
+
+You can omit expensive groups of `seeds`. The walk may reach its limit
+before using them.
+
 <Accordion title="What if the directory is too large?">
-  `limit` (`handed.limit`) is one past the remaining
+  For `read_tree`, `limit` (`handed.limit`) is one past the remaining
   [walk limit](/home/integration/search#walk_limit). Decline if the tree
-  is larger. Mark incomplete `readdir` results as `partial` in `DirListing`
-  so Mirage won't cache them as complete.
+  is larger. For `readdir`, read the cap on immediate children from
+  `options.limit`. This replaces the Python `limit` keyword on `readdir`.
+  Mark incomplete direct listings as `partial` in `DirListing` so Mirage
+  won't cache them as complete.
 </Accordion>

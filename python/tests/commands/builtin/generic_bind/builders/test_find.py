@@ -17,11 +17,24 @@ from typing import Any
 
 import pytest
 
+from mirage import ReadDirOptions
+from mirage.cache.index import IndexConfig
 from mirage.core.object_store.readdir import walk_key
-from mirage.types import FileStat, FileType, PathSpec
+from mirage.policy.base import Policy
+from mirage.policy.types import VfsContext
+from mirage.types import (
+    DirListing,
+    FileStat,
+    FileType,
+    MountMode,
+    PathSpec,
+    ReadPolicy,
+    ReadSpec,
+)
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.mount.spec import Mount
 from tests.fixtures.answers import Answers, run_generic
 
 TREE = {
@@ -175,8 +188,8 @@ class AskedRAM(RAMVFS):
         for name in ("a", "b", "c"):
             self._store.files[f"/d/{name}"] = b""
 
-    async def readdir(self, path, limit=None):
-        self.asked.append(limit)
+    async def readdir(self, path, *, options=ReadDirOptions()):
+        self.asked.append(options.limit)
         return await super().readdir(path)
 
 
@@ -187,6 +200,193 @@ async def test_a_walk_hands_its_listing_the_limit(line):
     with Workspace({"/ram/": vfs}) as ws:
         await ws.shell(line)
     assert vfs.asked == [3]
+
+
+class DepthRAM(RAMVFS):
+    walk_limit = 1000
+
+    def __init__(self, *, seed: bool = False) -> None:
+        super().__init__()
+        self.seed = seed
+        self.asked: list[tuple[str, ReadDirOptions]] = []
+        self._store.dirs.update(
+            {"/d", "/d/a", "/d/a/deep", "/d/b", "/d/c", "/d/c/deep"}
+        )
+        self._store.files.update({"/d/a/deep/end": b"", "/d/c/deep/end": b""})
+
+    async def readdir(
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
+    ) -> list[FileStat] | DirListing:
+        self.asked.append((path.virtual, options))
+        rows = await super().readdir(path)
+        if self.seed and path.vfs_path == "d" and options.remaining_depth > 1:
+            children = await super().readdir(
+                PathSpec.from_str_path(path.child("a"), "d/a")
+            )
+            return DirListing(rows, seeds={"a": children, "b": []})
+        return rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", [None, ReadSpec(policy=ReadPolicy.FRESH)])
+async def test_find_hands_each_missed_directory_its_frame_depth(read):
+    provider = DepthRAM()
+    mount = Mount(provider, index=IndexConfig(ttl=600), read=read)
+    with Workspace({"/m": mount}) as ws:
+        output = await ws.shell("find /m/d -maxdepth 0")
+        assert (output.stdout, output.stderr, output.exit_code) == (
+            b"/m/d\n",
+            None,
+            0,
+        )
+        assert provider.asked == []
+        await ws.readdir("/m/d")
+        assert provider.asked == [("/m/d", ReadDirOptions())]
+        provider.asked.clear()
+
+        output = await ws.shell("find /m/d -maxdepth 3")
+        assert (output.stdout, output.stderr, output.exit_code) == (
+            b"/m/d\n/m/d/a\n/m/d/a/deep\n/m/d/a/deep/end\n/m/d/b\n"
+            b"/m/d/c\n/m/d/c/deep\n/m/d/c/deep/end\n",
+            None,
+            0,
+        )
+        expected = {
+            "/m/d/a": 2,
+            "/m/d/a/deep": 1,
+            "/m/d/b": 2,
+            "/m/d/c": 2,
+            "/m/d/c/deep": 1,
+        }
+        if read is not None:
+            expected["/m/d"] = 3
+        assert {
+            path: opts.remaining_depth for path, opts in provider.asked
+        } == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", [None, ReadSpec(policy=ReadPolicy.FRESH)])
+async def test_find_reuses_only_the_complete_descendant_listings(read):
+    provider = DepthRAM(seed=True)
+    mount = Mount(provider, index=IndexConfig(ttl=600), read=read)
+    with Workspace({"/m": mount}) as ws:
+        output = await ws.shell("find /m/d -maxdepth 2")
+        assert (output.stdout, output.stderr, output.exit_code) == (
+            b"/m/d\n/m/d/a\n/m/d/a/deep\n/m/d/b\n/m/d/c\n/m/d/c/deep\n",
+            None,
+            0,
+        )
+        assert provider.asked[0] == (
+            "/m/d",
+            ReadDirOptions(limit=1001, remaining_depth=2),
+        )
+        assert [path for path, _ in provider.asked] == ["/m/d", "/m/d/c"]
+
+        output = await ws.shell("find /m/d -maxdepth 3 -name end")
+        assert (output.stdout, output.stderr, output.exit_code) == (
+            b"/m/d/a/deep/end\n/m/d/c/deep/end\n",
+            None,
+            0,
+        )
+        deeper = {path for path, _ in provider.asked[2:]}
+        assert {"/m/d/a/deep", "/m/d/c/deep"} <= deeper
+        if read is None:
+            assert len(deeper) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line, ttl",
+    [
+        ("ls /m/d", 600),
+        ("find /m/d -maxdepth 1", 600),
+        ("find -H /m/d -maxdepth 3", 600),
+        ("find -L /m/d -maxdepth 3", 600),
+        ("find /m/d -xdev -maxdepth 3", 600),
+        ("find /m/d -maxdepth 3 -empty", 600),
+        ("find /m/d -maxdepth 3 -name b -prune", 600),
+        ("find /m/d -maxdepth 3 -name deep -quit", 600),
+        ("find /m/d -maxdepth 3 -print", 600),
+        ("find /m/d -maxdepth 3", 0),
+    ],
+)
+async def test_find_uses_ordinary_options_without_safe_depth(line, ttl):
+    provider = DepthRAM()
+    with Workspace({"/m": Mount(provider, index=IndexConfig(ttl=ttl))}) as ws:
+        output = await ws.shell(line)
+    assert (output.stderr, output.exit_code) == (None, 0)
+    assert provider.asked and all(
+        opts.remaining_depth == 1 for _, opts in provider.asked
+    )
+
+
+class ObserveReads(Policy):
+    async def pre_vfs(self, ctx: VfsContext) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy", [None, ObserveReads()])
+async def test_find_hints_respect_session_visibility_and_listing_policies(
+    policy,
+):
+    provider = DepthRAM()
+    with Workspace(
+        {"/m": Mount(provider, index=IndexConfig(ttl=600))},
+        policies=[] if policy is None else [policy],
+    ) as ws:
+        if policy is None:
+            ws.create_session(
+                "veiled", profile={"paths": {"hide": ["/m/d/a"]}}
+            )
+        output = await ws.shell(
+            "find /m/d -maxdepth 2",
+            session_id="veiled" if policy is None else None,
+        )
+    visible = b"" if policy is None else b"/m/d/a\n/m/d/a/deep\n"
+    assert (output.stdout, output.stderr, output.exit_code) == (
+        b"/m/d\n" + visible + b"/m/d/b\n/m/d/c\n/m/d/c/deep\n",
+        None,
+        0,
+    )
+    assert provider.asked[0] == (
+        "/m/d",
+        ReadDirOptions(limit=None if policy is None else 1001),
+    )
+    assert all(opts.remaining_depth == 1 for _, opts in provider.asked)
+
+
+@pytest.mark.asyncio
+async def test_find_keeps_namespace_boundaries_and_resets_at_a_new_operand():
+    parent = DepthRAM()
+    child = DepthRAM()
+    parent._store.dirs.update({"/else", "/else/deep"})
+    with Workspace(
+        {
+            "/m": Mount(
+                parent, mode=MountMode.WRITE, index=IndexConfig(ttl=600)
+            ),
+            "/m/d/nested": Mount(child, index=IndexConfig(ttl=600)),
+        }
+    ) as ws:
+        output = await ws.shell("find /m/d -maxdepth 3")
+        assert (output.stderr, output.exit_code) == (None, 0)
+        assert b"/m/d/nested/d/a\n" in output.stdout
+        assert parent.asked[0] == ("/m/d", ReadDirOptions(limit=1001))
+        assert child.asked[0][0] == "/m/d/nested"
+        assert child.asked[0][1].remaining_depth == 2
+        assert (await ws.shell("ln -s /m/else /m/alias")).exit_code == 0
+
+        child.asked.clear()
+        output = await ws.shell("find /m/alias/deep /m/d/nested/d -maxdepth 3")
+        assert (output.stderr, output.exit_code) == (None, 0)
+        assert b"/m/alias/deep\n" in output.stdout
+        assert ("/m/else/deep", ReadDirOptions(limit=1001)) in parent.asked
+        assert b"/m/d/nested/d/a/deep/end\n" in output.stdout
+        assert ("/m/d/nested/d/a", 2) in [
+            (path, opts.remaining_depth) for path, opts in child.asked
+        ]
 
 
 class WalkedRAM(RAMVFS):

@@ -24,6 +24,7 @@ from mirage.events.base import DeltaHook
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
+from mirage.vfs.types import ReadDirOptions
 
 VFS_MD = """\
 ```text
@@ -65,9 +66,9 @@ class SharePointVFS(BaseVFS):
         self.accessor = SharePointAccessor(self.config)
 
     async def readdir(
-        self, path: PathSpec, limit: int | None = None
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, limit)
+        return await _readdir(self.accessor, path, options.limit)
 
     async def read(
         self,

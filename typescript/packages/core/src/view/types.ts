@@ -17,6 +17,14 @@ import type { ByteSource, IOResult, OpReport } from '../io/types.ts'
 import { type ShellValue, type VarAttr } from '../shell/variable.ts'
 import type { FileStat, Limit, MountMode, PathSpec, SetAttrFields, Visibility } from '../types.ts'
 
+/** Internal advice from a walk frame, subject to dispatch admission at the named path. */
+export const WALK_REMAINING_DEPTH = Symbol('walk remaining depth')
+
+interface DirectoryReadDepth {
+  readonly path: PathSpec
+  readonly depth: number
+}
+
 /**
  * The keywords an op carries through the dispatcher: the mount's index, the
  * filetype a read resolves by (null asks for the stored bytes), and the
@@ -25,6 +33,7 @@ import type { FileStat, Limit, MountMode, PathSpec, SetAttrFields, Visibility } 
 export interface OpKwargs {
   index?: IndexCacheStore
   filetype?: string | null
+  [WALK_REMAINING_DEPTH]?: DirectoryReadDepth | (() => number)
   [k: string]: unknown
 }
 

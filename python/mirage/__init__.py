@@ -123,7 +123,7 @@ if TYPE_CHECKING:
         check_read_contract,
         run_with_versions,
     )
-    from mirage.vfs.types import FileSearchControls
+    from mirage.vfs.types import FileSearchControls, ReadDirOptions
     from mirage.workspace import (
         ExecutionNode,
         Session,
@@ -158,7 +158,7 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
         "FlagView",
     ),
     "mirage.errors.fs": ("MissingPathError",),
-    "mirage.vfs.types": ("FileSearchControls",),
+    "mirage.vfs.types": ("FileSearchControls", "ReadDirOptions"),
     "mirage.types": (
         "SearchMode",
         "SearchSyntax",
@@ -280,6 +280,7 @@ __all__ = [
     "Mount",
     "MountBackend",
     "MountMode",
+    "ReadDirOptions",
     "ReadPolicy",
     "ReadSpec",
     "WritePolicy",

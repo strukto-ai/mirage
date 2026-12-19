@@ -26,6 +26,7 @@ import { type GenericCommand } from '../adapter.ts'
 import { type CommandFiles, commandFiles, resolveOrEmpty } from '../files.ts'
 import { isEacces, isEnoent, isEnotdir } from '../../../../errors/fs.ts'
 import { getLogger } from '../../../../utils/log.ts'
+import { norm, resolvePath } from '../../../../utils/path.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.builders.find')
 
@@ -59,7 +60,8 @@ export function findWalk(
   const bounded = flags.asBool('xdev') || flags.asBool('mount')
   // The last of -H, -L and -P decides, as in GNU; only -L follows the links
   // the walk meets, and -follow is -L wherever it is.
-  const follow = flags.typedOrder('H', 'L', 'P').at(-1) === 'L' || flags.asBool('follow')
+  const followMode = flags.typedOrder('H', 'L', 'P').at(-1)
+  const follow = followMode === 'L' || flags.asBool('follow')
   const loops: [string, string][] = []
   const mounts = mountsOf(ctx)
   const links = linksOf(ctx) ?? null
@@ -85,13 +87,19 @@ export function findWalk(
       const expression = argsToTree(options)
       const prunes = treeHas(expression, ['prune']) && options.depthFirst !== true
       const whole = files.answers('read_tree') && options.maxDepth == null && !prunes
-      const concurrentReads =
+      const mayBatch =
         options.maxDepth != null &&
         !follow &&
         !bounded &&
         !treeHas(expression, ['empty', 'action', 'prune', 'quit'])
-          ? mounts?.concurrentReads
-          : undefined
+      const concurrentReads = mayBatch ? mounts?.concurrentReads : undefined
+      const depthBound = options.maxDepth ?? 0
+      const advisesDepth =
+        mayBatch &&
+        followMode !== 'H' &&
+        Number.isSafeInteger(depthBound) &&
+        depthBound > 1 &&
+        resolvePath(root.rawPath || root.virtual, ctx.cwd.virtual) === norm(root.virtual)
       const stop = concurrentReads === undefined ? undefined : new AbortController()
       const [readdir, stat] = treeWalk<string[], FileStat>(
         files.readTree,
@@ -140,7 +148,8 @@ export function findWalk(
             stopped: quit,
             reached,
             loops,
-            listing: (read, p) => budget.listing(read, p),
+            listing: (read, p, depth) =>
+              budget.listing(read, p, advisesDepth ? depthBound - depth : undefined),
             root: start,
             ...(cursor === null
               ? {}
