@@ -157,6 +157,14 @@ describe('utf8Locale', () => {
   ])('follows setlocale precedence for %j', (env, expected) => {
     expect(utf8Locale(env)).toBe(expected)
   })
+
+  it('answers unset only when no locale is set', () => {
+    expect(utf8Locale(undefined, true)).toBe(true)
+    expect(utf8Locale({ LC_ALL: '' }, true)).toBe(true)
+    expect(utf8Locale({ LC_ALL: 'C' }, true)).toBe(false)
+    expect(utf8Locale({ LANG: 'POSIX' }, true)).toBe(false)
+    expect(utf8Locale({ LANG: 'C.UTF-8' }, true)).toBe(true)
+  })
 })
 
 describe('a UTF-8 view', () => {

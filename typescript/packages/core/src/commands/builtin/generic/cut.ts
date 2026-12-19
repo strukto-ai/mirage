@@ -20,7 +20,7 @@ import type { CommandFnResult, Context } from '../../config.ts'
 import { closeStream, openStream, openStreamSync } from '../../../rs/stream.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused } from '../../../rs/scan.ts'
-import { byteView } from '../../../shell/bytes.ts'
+import { byteView, utf8Locale } from '../../../shell/bytes.ts'
 import { resolveSource, streamOutput } from '../utils/stream.ts'
 import { inOrder, operandsIo, reportedStream, splitInOrder } from '../utils/operands.ts'
 import type { FlagView } from '../../spec/flag_view.ts'
@@ -47,10 +47,14 @@ export const OPTIONS: readonly string[] = [
  * cut's engine config, refused by the engine before any operand is resolved:
  * every option as typed, in typed order, a switch as the empty text. A
  * `--whitespace-delimited` without `=` goes as null, since
- * `--whitespace-delimited=` reads as a prefix of `trimmed`. Mirrors Python's
- * `cut_config`.
+ * `--whitespace-delimited=` reads as a prefix of `trimmed`. The locale says
+ * whether a character is UTF-8 or a byte; with none set it is UTF-8. Mirrors
+ * Python's `cut_config`.
  */
-export function cutConfig(fl: FlagView): Record<string, JsonValue> | IOResult {
+export function cutConfig(
+  fl: FlagView,
+  env: Readonly<Record<string, string>> | undefined,
+): Record<string, JsonValue> | IOResult {
   const options: JsonValue[] = fl
     .occurrences(...OPTIONS)
     .filter(([, value]) => value !== false)
@@ -58,7 +62,7 @@ export function cutConfig(fl: FlagView): Record<string, JsonValue> | IOResult {
       name,
       value !== true ? byteView(String(value)) : name === 'whitespace_delimited' ? null : '',
     ])
-  const config = { options }
+  const config = { options, utf8: utf8Locale(env, true) }
   try {
     openStreamSync('cut', config).close()
   } catch (error) {
@@ -76,11 +80,11 @@ export function cutConfig(fl: FlagView): Record<string, JsonValue> | IOResult {
 export function filterStream(
   fl: FlagView,
   operands: readonly (string | PathSpec)[],
-  _env: Readonly<Record<string, string>>,
+  env: Readonly<Record<string, string>>,
   _cwd: string,
 ): FilterStream | null {
   if (operands.length > 0) return null
-  const config = cutConfig(fl)
+  const config = cutConfig(fl, env)
   if (config instanceof IOResult) return null
   return { kind: 'cut', config, requests: false }
 }

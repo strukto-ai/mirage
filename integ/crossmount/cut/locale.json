@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "id": "xm_cut_takes_the_session_locale",
+      "seq": 963113,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'h\\303\\251\\n' > /data/xm_cut_locale; printf 'h\\303\\251\\n' > /data2/xm_cut_locale; export LC_ALL=C; cut -c2 /data/xm_cut_locale /data2/xm_cut_locale | od -An -tx1",
+      "expect": {
+        "exit": 0,
+        "stdout": " c3 0a c3 0a\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

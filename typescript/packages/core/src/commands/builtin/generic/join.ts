@@ -23,7 +23,7 @@ import type { CommandFnResult, Context } from '../../config.ts'
 import { UsageError } from '../../errors.ts'
 import { missingOperandError } from '../../spec/usage.ts'
 import { CommandName } from '../../spec/types.ts'
-import { byteView, encodeText } from '../../../shell/bytes.ts'
+import { byteView, encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { closeStream, mergeOutput, openStream, type OpenStream } from '../../../rs/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
@@ -98,6 +98,7 @@ function options(
   flags: Context['flags'],
   operands: readonly string[],
   argv: readonly string[],
+  utf8 = false,
 ): Record<string, JsonValue> {
   const tape = new FlagView(flags, specOf(CommandName.JOIN)).occurrences(
     OPERAND,
@@ -111,6 +112,7 @@ function options(
     ]),
     operands: operands.map((word) => byteView(word)),
     argv: argv.map((word) => byteView(word)),
+    utf8,
   }
 }
 
@@ -296,7 +298,9 @@ async function* joinStream(
 /**
  * The builder's entry point: parse the line's flags, then `join`. Each operand's
  * glob expands on its own, so the option loop sees its matches where the
- * word was typed (`join -j1 2 *.txt`). Mirrors join_generic in join.py.
+ * word was typed (`join -j1 2 *.txt`). Under a UTF-8 locale `-t` may be one
+ * character of several bytes; otherwise, and with no locale set, it is one
+ * byte. Mirrors join_generic in join.py.
  */
 export async function joinGeneric(
   paths: PathSpec[],
@@ -318,6 +322,7 @@ export async function joinGeneric(
         flags,
         resolved.map((path) => path.rawPath),
         ctx.argv ?? [],
+        utf8Locale(ctx.env),
       ),
     )
     try {

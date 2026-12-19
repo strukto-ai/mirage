@@ -1,0 +1,36 @@
+{
+  "cases": [
+    {
+      "id": "xm_fold_takes_the_session_locale",
+      "seq": 963111,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf '\\303\\251\\n' > /data/xm_fold_locale; printf '\\303\\251\\n' > /data2/xm_fold_locale; export LC_ALL=C; fold -b -w1 /data/xm_fold_locale /data2/xm_fold_locale | od -An -tx1",
+      "expect": {
+        "exit": 0,
+        "stdout": " c3 0a a9 0a c3 0a a9 0a\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

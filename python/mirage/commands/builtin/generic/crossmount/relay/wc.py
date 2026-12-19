@@ -86,6 +86,7 @@ async def recount(
     cwd: str,
     vfs: Files | None,
     stdin: ByteSource | None,
+    env: dict[str, str] | None,
 ) -> OperandRun:
     """The run as counted, recounting it through the dispatcher if needed.
 
@@ -100,6 +101,8 @@ async def recount(
         cwd (str): The session's working directory.
         vfs (Files | None): Mount ownership and link facts.
         stdin (ByteSource | None): The command's input.
+        env (dict[str, str] | None): The session's environment, whose
+            locale says what a character is.
     """
     if run.io.records is not None or run.io.exit_code != 0:
         return run
@@ -112,6 +115,7 @@ async def recount(
         cwd,
         vfs,
         stdin,
+        env=env,
     )
     return OperandRun(run.scope, b"", io)
 
@@ -124,6 +128,7 @@ async def run_wc(
     cwd: str = "/",
     vfs: Files | None = None,
     stdin: ByteSource | None = None,
+    env: dict[str, str] | None = None,
 ) -> CrossResult:
     """Count each operand on its own mount and lay the rows out together.
 
@@ -143,6 +148,8 @@ async def run_wc(
         cwd (str): The session's working directory.
         vfs (Files | None): Mount ownership and link facts.
         stdin (ByteSource | None): The command's input.
+        env (dict[str, str] | None): The session's environment, for a
+            recount.
     """
     try:
         flags = parse_flags(flag_kwargs)
@@ -156,7 +163,7 @@ async def run_wc(
     columns = columns or ["lines", "words", "bytes_"]
     each = {**flag_kwargs, "total": "never"}
     runs = [
-        await recount(run, each, dispatch, cwd, vfs, stdin)
+        await recount(run, each, dispatch, cwd, vfs, stdin, env)
         for run in await run_operands(run_single, Cmd.WC, scopes, [], each)
     ]
     rows: list[tuple[WCCounts, str | None]] = []

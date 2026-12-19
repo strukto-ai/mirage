@@ -37,7 +37,7 @@ from mirage.rs.stream import (
     merge_output,
     open_stream,
 )
-from mirage.shell.bytes import byte_view, encode_text
+from mirage.shell.bytes import byte_view, encode_text, utf8_locale
 from mirage.types import JsonValue, PathSpec, PolymorphicReadFn
 
 OPTION_DESTS = (
@@ -114,6 +114,7 @@ def _options(
     flags: Mapping[str, FlagValue],
     operands: Sequence[str],
     argv: Sequence[str],
+    utf8: bool = False,
 ) -> dict[str, JsonValue]:
     tape = FlagView(flags, SPECS[CommandName.JOIN]).occurrences(
         OPERAND, SPELLED, *OPTION_DESTS
@@ -132,6 +133,7 @@ def _options(
         ],
         "operands": [byte_view(word) for word in operands],
         "argv": [byte_view(word) for word in argv],
+        "utf8": utf8,
     }
 
 
@@ -328,7 +330,9 @@ async def join_generic(
     """The builder's entry point: parse the line's flags, then ``join``.
 
     Each operand's glob expands on its own, so the option loop sees its
-    matches where the word was typed (``join -j1 2 *.txt``).
+    matches where the word was typed (``join -j1 2 *.txt``). Under a
+    UTF-8 locale ``-t`` may be one character of several bytes; otherwise,
+    and with no locale set, it is one byte.
 
     Args:
         paths (list[PathSpec]): the operands, unresolved.
@@ -346,7 +350,12 @@ async def join_generic(
     try:
         engine = open_stream(
             "join",
-            _options(flags, [path.raw_path for path in resolved], ctx.argv),
+            _options(
+                flags,
+                [path.raw_path for path in resolved],
+                ctx.argv,
+                utf8_locale(ctx.env),
+            ),
         )
     except StreamRefusal as exc:
         raise UsageError(exc.message, 1) from exc

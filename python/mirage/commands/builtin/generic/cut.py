@@ -19,7 +19,7 @@ from mirage.io.types import ByteSource, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused
 from mirage.rs.stream import open_stream
-from mirage.shell.bytes import byte_view
+from mirage.shell.bytes import byte_view, utf8_locale
 from mirage.types import (
     FilterStream,
     JsonValue,
@@ -45,16 +45,21 @@ OPTIONS = (
 )
 
 
-def cut_config(fl: FlagView) -> dict[str, JsonValue] | IOResult:
+def cut_config(
+    fl: FlagView, env: Mapping[str, str] | None
+) -> dict[str, JsonValue] | IOResult:
     """cut's engine config, refused by the engine before any operand is
     resolved.
 
     Every option goes as typed, in typed order, a switch as the empty
     text. A ``--whitespace-delimited`` without ``=`` goes as null, since
-    ``--whitespace-delimited=`` reads as a prefix of ``trimmed``.
+    ``--whitespace-delimited=`` reads as a prefix of ``trimmed``. The
+    locale says whether a character is UTF-8 or a byte; with none set it
+    is UTF-8.
 
     Args:
         fl (FlagView): the line's flags.
+        env (Mapping[str, str] | None): the command's environment.
 
     Returns:
         dict[str, JsonValue] | IOResult: the config, or cut's refusal.
@@ -65,7 +70,10 @@ def cut_config(fl: FlagView) -> dict[str, JsonValue] | IOResult:
         if value is not False
         for bare in [None if name == "whitespace_delimited" else ""]
     ]
-    config: dict[str, JsonValue] = {"options": options}
+    config: dict[str, JsonValue] = {
+        "options": options,
+        "utf8": utf8_locale(env, unset=True),
+    }
     try:
         open_stream("cut", config)
     except StreamRefusal as refusal:
@@ -90,7 +98,7 @@ def filter_stream(
     """
     if operands:
         return None
-    config = cut_config(fl)
+    config = cut_config(fl, env)
     if isinstance(config, IOResult):
         return None
     return FilterStream("cut", config, requests=False)

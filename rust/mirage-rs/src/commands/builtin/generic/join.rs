@@ -32,8 +32,8 @@ struct Config {
     /// standing for the join field.
     columns: Vec<[u64; 2]>,
     auto_columns: bool,
-    /// The `-t` byte; none parts fields at runs of blanks, and a newline
-    /// keeps each record whole.
+    /// The `-t` character's bytes; none parts fields at runs of blanks,
+    /// and a newline keeps each record whole.
     #[serde(deserialize_with = "crate::latin1_opt")]
     delimiter: Option<Vec<u8>>,
     #[serde(deserialize_with = "crate::latin1")]
@@ -55,8 +55,8 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     } else {
         parse_config(config)?
     };
-    if config.names.len() != 2 || config.delimiter.as_ref().is_some_and(|d| d.len() != 1) {
-        return Err(StreamError::new("join takes two names and a one-byte tab"));
+    if config.names.len() != 2 || config.delimiter.as_ref().is_some_and(Vec::is_empty) {
+        return Err(StreamError::new("join takes two names and a tab"));
     }
     let layout = (!config.columns.is_empty()).then(|| config.columns.clone());
     Ok(Box::new(Join {
@@ -89,6 +89,15 @@ struct RawOptions {
     options: Vec<(String, serde_json::Value)>,
     operands: Vec<String>,
     argv: Vec<String>,
+    /// The locale's characters are UTF-8, so a `-t` may be one of several
+    /// bytes; otherwise it is one byte.
+    #[serde(default)]
+    utf8: bool,
+}
+
+/// Whether `raw` is one whole UTF-8 character.
+fn one_utf8_character(raw: &[u8]) -> bool {
+    std::str::from_utf8(raw).is_ok_and(|text| text.chars().count() == 1)
 }
 
 fn option_bytes(text: &str) -> Vec<u8> {
@@ -141,14 +150,16 @@ struct Operand {
 }
 struct Reading {
     config: Config,
+    utf8: bool,
     keys: [Option<u64>; 2],
     names: Vec<Operand>,
     lone: Vec<(usize, bool)>,
     seen: usize,
 }
 impl Reading {
-    fn new() -> Self {
+    fn new(utf8: bool) -> Self {
         Self {
+            utf8,
             config: Config {
                 keys: [0, 0],
                 files: [0, 1],
@@ -274,10 +285,11 @@ impl Reading {
             "o" => self.items(&text)?,
             "t" => {
                 let raw = option_bytes(&text);
-                let byte = match raw.as_slice() {
-                    b"" => b'\n',
-                    b"\\0" => 0,
-                    [byte] => *byte,
+                let tab = match raw.as_slice() {
+                    b"" => b"\n".to_vec(),
+                    b"\\0" => vec![0],
+                    [_] => raw.clone(),
+                    _ if self.utf8 && one_utf8_character(&raw) => raw.clone(),
                     _ => {
                         return Err(refusal(format!(
                             "multi-character tab '{}'",
@@ -289,14 +301,14 @@ impl Reading {
                     .config
                     .delimiter
                     .as_ref()
-                    .is_some_and(|old| old != &[byte])
+                    .is_some_and(|old| *old != tab)
                 {
                     return Err(refusal("incompatible tabs"));
                 }
-                self.config.delimiter = Some(vec![byte]);
                 if !raw.is_empty() {
-                    self.config.separator = vec![byte];
+                    self.config.separator.clone_from(&tab);
                 }
+                self.config.delimiter = Some(tab);
             }
             "ignore_case" => self.config.fold_case = true,
             "zero_terminated" => self.config.zero_terminated = true,
@@ -310,7 +322,7 @@ impl Reading {
 }
 impl RawOptions {
     fn parse(self) -> Result<Config, StreamError> {
-        let mut reading = Reading::new();
+        let mut reading = Reading::new(self.utf8);
         let mut spelled: Option<String> = None;
         let mut fresh = None;
         let mut listing = false;
@@ -475,9 +487,9 @@ impl Join {
             Some(b"\n") => fields.push((0, text.len())),
             Some(delimiter) => {
                 let mut start = 0;
-                for at in memchr::memchr_iter(delimiter[0], &text) {
+                for at in memchr::memmem::find_iter(&text, delimiter) {
                     fields.push((start, at));
-                    start = at + 1;
+                    start = at + delimiter.len();
                 }
                 fields.push((start, text.len()));
             }
@@ -883,5 +895,35 @@ mod tests {
         let failed = join(r#"{"order":"fail"}"#, b"b 1\na 2\n", b"b x\n");
         let line = b"join: a:2: is not sorted: a 2\n";
         assert_eq!(failed, (vec![], line.to_vec(), 1));
+    }
+
+    #[test]
+    fn a_utf8_locale_takes_one_whole_character_as_the_tab() {
+        let tab = |utf8: bool, text: &str| {
+            let raw = super::RawOptions {
+                options: vec![("t".to_owned(), serde_json::Value::from(text))],
+                operands: vec!["a".to_owned(), "b".to_owned()],
+                argv: Vec::new(),
+                utf8,
+            };
+            raw.parse()
+                .map(|config| config.delimiter)
+                .map_err(|r| r.message)
+        };
+        assert_eq!(
+            tab(true, "\u{c3}\u{a9}"),
+            Ok(Some("\u{e9}".as_bytes().to_vec()))
+        );
+        assert_eq!(tab(true, "\u{ff}"), Ok(Some(vec![0xff])));
+        let refused = "join: multi-character tab '\\303\\251'";
+        assert_eq!(tab(false, "\u{c3}\u{a9}"), Err(refused.to_owned()));
+        assert!(tab(true, "ab").is_err());
+        let options = r#"{"delimiter":"\u00c3\u00a9","separator":"\u00c3\u00a9"}"#;
+        let joined = join(
+            options,
+            "1\u{e9}a\u{e9}\u{e9}\n".as_bytes(),
+            "1\u{e9}b\n".as_bytes(),
+        );
+        assert_eq!(joined.0, "1\u{e9}a\u{e9}\u{e9}\u{e9}b\n".as_bytes());
     }
 }

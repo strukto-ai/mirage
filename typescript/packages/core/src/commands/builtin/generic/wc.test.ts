@@ -80,7 +80,14 @@ it('requests only lines, words and bytes by default', async () => {
     expect(new TextDecoder().decode(await materialize(result?.[0] ?? null))).toBe('1 2 8\n')
     expect(run).toHaveBeenCalledWith(
       'wc',
-      { lines: true, words: true, bytes: true, chars: false, max_line_length: false },
+      {
+        lines: true,
+        words: true,
+        bytes: true,
+        chars: false,
+        max_line_length: false,
+        utf8: true,
+      },
       expect.anything(),
       ctx.signal,
     )

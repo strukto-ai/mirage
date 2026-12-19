@@ -27,6 +27,8 @@ struct Config {
     width: u64,
     spaces: bool,
     count: Count,
+    /// The locale's characters are UTF-8; otherwise every byte is one.
+    utf8: bool,
 }
 
 /// `-w` as GNU fold reads each one typed: a whole decimal from 1 to
@@ -54,6 +56,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         width: config.width,
         spaces: config.spaces,
         count: config.count,
+        utf8: config.utf8,
         line: Vec::new(),
         blank: None,
         started: false,
@@ -73,10 +76,15 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
 /// count one column, and a backspace steps back over the last printing
 /// character's width. With `spaces` the break goes after the line's last
 /// blank, and what follows it is counted again on the new line.
+///
+/// In a locale that is not UTF-8 every byte is a character of one column,
+/// as GNU 9.7 counts there, and a backspace steps back one column, as
+/// POSIX says.
 struct Fold {
     width: u64,
     spaces: bool,
     count: Count,
+    utf8: bool,
     /// The current line, kept only with `spaces`.
     line: Vec<u8>,
     /// One past the line's last blank, kept as the line grows.
@@ -105,11 +113,12 @@ impl Fold {
         let width = match (self.count, cp) {
             (Count::Bytes, _) => return (column + len as u64, last),
             (_, Some(0x09)) => return (column + TAB_WIDTH - column % TAB_WIDTH, last),
+            (_, Some(0x08)) if !self.utf8 => return (column.saturating_sub(1), last),
             (_, Some(0x08)) if column > 0 => return (column.wrapping_sub(last), last),
             (_, Some(0x08)) => return (0, last),
             (_, Some(0x0D)) => return (0, last),
             (Count::Columns, Some(cp)) => columns(cp),
-            (Count::Columns, None) => u64::from(!recount),
+            (Count::Columns, None) => u64::from(!recount || !self.utf8),
             (Count::Characters, _) => 1,
         };
         (column + width, width)
@@ -161,6 +170,17 @@ impl Fold {
         }
     }
 
+    /// The character `bytes` starts with in the locale: under UTF-8 as
+    /// decoded; otherwise one byte, ASCII as itself and any other byte as
+    /// one of no known width.
+    fn char_at(&self, bytes: &[u8]) -> Char {
+        match bytes[0] {
+            _ if self.utf8 => char_at(bytes),
+            byte if byte.is_ascii() => Char::Whole(1, u32::from(byte)),
+            _ => Char::Invalid,
+        }
+    }
+
     fn recount(&self) -> (u64, u64) {
         let mut state = (0, self.last);
         self.units(&self.line, |_, unit, cp| {
@@ -174,7 +194,7 @@ impl Fold {
     fn units(&self, bytes: &[u8], mut each: impl FnMut(usize, &[u8], Option<u32>)) {
         let mut at = 0;
         while at < bytes.len() {
-            let (len, cp) = match char_at(&bytes[at..]) {
+            let (len, cp) = match self.char_at(&bytes[at..]) {
                 Char::Whole(len, cp) => (len, Some(cp)),
                 Char::Partial | Char::Invalid => (1, None),
             };
@@ -208,7 +228,7 @@ impl Fold {
                 }
                 continue;
             }
-            let (len, cp) = match char_at(&input[at..]) {
+            let (len, cp) = match self.char_at(&input[at..]) {
                 Char::Whole(len, cp) => (len, Some(cp)),
                 Char::Partial if !eof => {
                     self.held.extend_from_slice(&input[at..]);
@@ -269,7 +289,8 @@ mod tests {
     use crate::run;
 
     fn fold(input: &[u8], width: u64, spaces: bool, count: &str) -> Vec<u8> {
-        let config = json!({"width": width, "spaces": spaces, "count": count}).to_string();
+        let config =
+            json!({"width": width, "spaces": spaces, "count": count, "utf8": true}).to_string();
         let whole = run("fold", &config, &[input]).0;
         for split in 0..=input.len() {
             let (output, error) = run("fold", &config, &[&input[..split], &input[split..]]);
@@ -285,7 +306,8 @@ mod tests {
             .stack_size(128 * 1024)
             .spawn(|| {
                 let input = "🦀".repeat(16 * 1024).into_bytes();
-                let config = json!({"width":80,"spaces":false,"count":"columns"}).to_string();
+                let config =
+                    json!({"width":80,"spaces":false,"count":"columns","utf8":true}).to_string();
                 let whole = run("fold", &config, &[&input]);
                 let split = run("fold", &config, &[&input[..2], &input[2..]]);
                 assert_eq!(split, whole);
@@ -386,6 +408,23 @@ mod tests {
                 "bytes"
             ),
             b"\xc3\xa9\xc3\xa9\n \n\xc3\xa9\xc3\xa9\n\xc3\xa9\n"
+        );
+    }
+
+    #[test]
+    fn the_c_locale_folds_bytes_and_backs_up_one_column() {
+        let c = |input: &[u8], width: u64, spaces: bool, count: &str| {
+            let config = json!({"width": width, "spaces": spaces, "count": count, "utf8": false});
+            run("fold", &config.to_string(), &[input]).0
+        };
+        let ee = "\u{e9}\u{e9}\u{e9}\n".as_bytes();
+        assert_eq!(c(ee, 3, false, "bytes"), b"\xc3\xa9\xc3\n\xa9\xc3\xa9\n");
+        assert_eq!(c(ee, 3, false, "columns"), b"\xc3\xa9\xc3\n\xa9\xc3\xa9\n");
+        assert_eq!(c(b"\t\x08X\n", 8, false, "columns"), b"\t\x08X\n");
+        assert_eq!(c(b"a \xffbcde\n", 4, true, "columns"), b"a \n\xffbcd\ne\n");
+        assert_eq!(
+            c(b"a\xc2\xa0bcd\n", 3, true, "columns"),
+            b"a\xc2\xa0\nbcd\n"
         );
     }
 }

@@ -23,6 +23,7 @@ import { perOperand } from '../utils/operands.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused, scan } from '../../../rs/scan.ts'
 import { runStream } from '../../../rs/stream.ts'
+import { utf8Locale } from '../../../shell/bytes.ts'
 
 // GNU fold's line width when -w names none.
 const WIDTH = 80
@@ -61,7 +62,8 @@ export function parseFlags(bag: Record<string, FlagValue>): FoldFlags | IOResult
   }
 }
 
-// Each operand is folded on its own, from column 0. Mirrors Python's
+// Each operand is folded on its own, from column 0. The locale says whether a
+// character is UTF-8 or a byte; with none set it is UTF-8. Mirrors Python's
 // fold_generic.
 export function foldGeneric(
   parsed: FoldFlags,
@@ -71,7 +73,7 @@ export function foldGeneric(
 ): CommandFnResult {
   stream = stdinStream(stream, ctx.stdin)
   const { width, breakSpaces, count } = parsed
-  const config = { width, spaces: breakSpaces, count }
+  const config = { width, spaces: breakSpaces, count, utf8: utf8Locale(ctx.env, true) }
   const io = new IOResult()
   const each = (source: ByteSource) => runStream('fold', config, source, ctx.signal)
   return [perOperand(paths, stream, ctx.stdin, io, 'fold', each), io]

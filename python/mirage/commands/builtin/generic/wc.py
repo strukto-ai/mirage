@@ -28,7 +28,12 @@ from mirage.errors.types import BadDescriptorError
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.types import ByteSource, IOResult, PathRecord, SizedInput
 from mirage.rs.stream import open_stream, reduce_stream
-from mirage.shell.bytes import byte_view, decode_text, encode_text
+from mirage.shell.bytes import (
+    byte_view,
+    decode_text,
+    encode_text,
+    utf8_locale,
+)
 from mirage.types import FileType, JsonValue, PathSpec, PolymorphicReadFn
 from mirage.utils.quote import shell_quote, shell_quote_always
 from mirage.view.types import MountView
@@ -140,18 +145,23 @@ _STDIN_NAME = "standard input"
 
 
 async def wc(
-    src: bytes | AsyncIterator[bytes], *, flags: WCFlags | None = None
+    src: bytes | AsyncIterator[bytes],
+    *,
+    flags: WCFlags | None = None,
+    utf8: bool = True,
 ) -> WCCounts:
     """GNU wc's counts of *src*, streamed through mirage-rs.
 
     Only ``-l`` and ``-c`` count without decoding; any other count decodes
     UTF-8, and a byte that decodes to no character is part of a word but
-    no character and no column.
+    no character and no column. In a locale that is not UTF-8 every byte
+    is a character.
 
     Args:
         src (bytes | AsyncIterator[bytes]): The input.
         flags (WCFlags | None): The command's count selectors, defaulting
             to lines, words and bytes. Passing None computes all five counts.
+        utf8 (bool): the locale's characters are UTF-8.
     """
     asked = flags or WCFlags()
     config: dict[str, JsonValue] = {
@@ -163,6 +173,7 @@ async def wc(
     }
     if flags is not None and not any(config.values()):
         config.update(lines=True, words=True, bytes=True)
+    config["utf8"] = utf8
     report = await reduce_stream("wc", config, src)
     lines, words, bytes_count, chars, max_len = (
         int(value) for value in report.split()
@@ -391,6 +402,7 @@ async def format_multi(
     stdin_size: int | None = None,
     stdin_rest: Callable[[], Awaitable[int | None]] | None = None,
     mounts: MountView | None = None,
+    utf8: bool = True,
 ) -> tuple[bytes, list[tuple[int, bytes]], list[PathRecord]]:
     """Format wc output for multiple already-resolved paths.
 
@@ -437,6 +449,7 @@ async def format_multi(
             None, reads it.
         mounts (MountView | None): the command's mounts, which say how
             many stats their mount takes at once.
+        utf8 (bool): the locale's characters are UTF-8.
 
     Returns:
         tuple[bytes, list[tuple[int, bytes]], list[PathRecord]]: Encoded
@@ -546,7 +559,7 @@ async def format_multi(
                 source = read(path)
                 if inspect.isawaitable(source):
                     source = await source
-                counts = await wc(source, flags=flags)
+                counts = await wc(source, flags=flags, utf8=utf8)
         except (IsADirectoryError, BadDescriptorError) as exc:
             # GNU opens a directory and fails only to read it, so it prints
             # a row of zeros, then the error, and pads as for a stream; a
@@ -673,7 +686,8 @@ async def wc_generic(
     report-and-continue via ``format_multi``, the total row, and the
     stdin fallback. A read is its own probe, so no separate stat is
     taken, except under ``-c`` alone, where the stat is the answer, and
-    several operands ask for theirs together.
+    several operands ask for theirs together. The locale says whether a
+    character is UTF-8 or a byte; with none set it is UTF-8.
 
     Args:
         paths (list[PathSpec]): Glob-resolved operands, empty for stdin.
@@ -701,6 +715,7 @@ async def wc_generic(
         )
     except ValueError as exc:
         return None, IOResult(exit_code=1, stderr=encode_text(str(exc) + "\n"))
+    utf8 = utf8_locale(ctx.env, unset=True)
     shortcut = shown_counts(parsed) == 1 and (
         (parsed.lines and line_count is not None)
         or (parsed.bytes_ and size_of is not None)
@@ -755,6 +770,7 @@ async def wc_generic(
                 counted_by_seek, ctx.stdin, mounts_of(ctx)
             ),
             mounts=mounts_of(ctx),
+            utf8=utf8,
         )
         io = IOResult(exit_code=1 if notes else 0)
         io.records = records
@@ -771,7 +787,7 @@ async def wc_generic(
         counts = (
             WCCounts(bytes_=left)
             if left is not None
-            else await wc(source, flags=parsed)
+            else await wc(source, flags=parsed, utf8=utf8)
         )
     except (IsADirectoryError, BadDescriptorError) as exc:
         if is_unopened(exc):
