@@ -38,7 +38,7 @@ from shlex import join as shell_join
 from types import TracebackType
 from typing import Any, BinaryIO, Literal, TypeVar, overload
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from mirage.bridge.sync import SyncBridge, blocking, handed, serving
 from mirage.cache.file.config import CacheConfig
@@ -52,7 +52,7 @@ from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import on_loop, run_blocking
-from mirage.config import build_tool_entries
+from mirage.config import ToolBlock, build_tool_entries, stdio_command
 from mirage.connections.registry import ConnectionRegistry
 from mirage.connections.types import Connection
 from mirage.context import (
@@ -139,10 +139,12 @@ from mirage.policy import (
     PermissionsPolicy,
     Policies,
     Policy,
+    PolicyDenied,
     PolicyError,
     ScriptPolicy,
     SessionProfile,
     ShellExplanation,
+    describe_decision,
 )
 from mirage.policy.builtin import RoutePolicy
 from mirage.policy.builtin.output_cap import check_command_limits
@@ -599,6 +601,7 @@ class Workspace:
         self._line_budget = YieldBudget()
         self._lines: dict[asyncio.Event, tuple[str | None, asyncio.Event]] = {}
         self._shell_executions: dict[ShellExecution, None] = {}
+        self._registrations: set[asyncio.Task[Any]] = set()
         self._tool_listeners: dict[int, Callable[[], None]] = {}
         self._tool_listener_lock = threading.Lock()
         self._admitting = asyncio.Event()
@@ -1710,17 +1713,80 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
-        entries = await build_tool_entries(
-            tools,
-            machines=self._registry.tools.machines,
-            secrets={**self.declared_sources, **(secrets or {})},
-            connections=self._connections.for_registration(connections),
-            network=self.network,
+        blocks = TypeAdapter(
+            dict[str, ToolBlock], config=ConfigDict(hide_input_in_errors=True)
+        ).validate_python(tools)
+        for name, block in blocks.items():
+            stdio = stdio_command(block.source)
+            if (
+                stdio is not None
+                and isinstance(stdio["command"], str)
+                and isinstance(stdio["args"], list)
+            ):
+                await self._admit_server(
+                    f"tools.{name}", stdio["command"], stdio["args"]
+                )
+        entries = await self._registering(
+            build_tool_entries(
+                blocks,
+                machines=self._registry.tools.machines,
+                secrets={**self.declared_sources, **(secrets or {})},
+                connections=self._connections.for_registration(connections),
+                network=self.network,
+            )
         )
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
         await self._registry.tools.extend(entries, self._trees_changed)
         self._tools_changed()
+
+    async def _admit_server(
+        self, name: str, command: str, args: Sequence[str]
+    ) -> None:
+        """Refuse an MCP server whose command line the default session's
+        policy refuses as a typed line (:meth:`explain`), before it starts:
+        the server is a program on a machine like any the agent types. A
+        line still naming a saved tool's field is never judged: the build
+        refuses a source holding a pointer before anything starts.
+
+        Args:
+            name (str): what the refusal names (``tools.<key>`` or the
+                server's name).
+            command (str): the server's program.
+            args (Sequence[str]): its arguments.
+
+        Raises:
+            PolicyDenied: a policy refuses the line or asks about it.
+        """
+        explained = await self.explain(shell_join([command, *args]))
+        if explained.decision is not None:
+            raise PolicyDenied(
+                f"{name}: {describe_decision(explained.decision)}",
+                decision=explained.decision,
+            )
+
+    async def _registering(self, work: Coroutine[Any, Any, T]) -> T:
+        """Run a registration's discovery as a task the workspace's close
+        cancels and waits out, so no listing reaches a machine once the
+        machines close; a caller the close cut off gets ``Workspace is
+        closed``.
+
+        Args:
+            work (Coroutine[Any, Any, T]): the discovery.
+        """
+        if self._shutting_down:
+            work.close()
+            raise RuntimeError("Workspace is closed")
+        task = asyncio.create_task(work)
+        self._registrations.add(task)
+        task.add_done_callback(self._registrations.discard)
+        try:
+            return await task
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if self._closing and (current is None or not current.cancelling()):
+                raise RuntimeError("Workspace is closed") from None
+            raise
 
     async def remove_tool(self, name: str) -> None:
         """Remove one source and all its interfaces from every session.
@@ -1808,11 +1874,17 @@ class Workspace:
         if cli is None:
             self._registry.tools.check_name(name, "MCP server")
         validated = MCPConfig.model_validate(config)
-        source = await run_with_network(
-            self._registry.network,
-            mcp_tools.mcp_source(
-                validated, self._registry.tools.machine_for(validated)
-            ),
+        if validated.command is not None:
+            await self._admit_server(
+                name, validated.command, validated.args or []
+            )
+        source = await self._registering(
+            run_with_network(
+                self._registry.network,
+                mcp_tools.mcp_source(
+                    validated, self._registry.tools.machine_for(validated)
+                ),
+            )
         )
         if cli is not None:
             return self.register_cli(
@@ -2556,10 +2628,17 @@ class Workspace:
         executions = list(self._shell_executions)
         for execution in executions:
             execution.cancel()
+        here = asyncio.get_running_loop()
+        registrations = [
+            task for task in self._registrations if task.get_loop() is here
+        ]
+        for task in registrations:
+            task.cancel()
         execution_results = await asyncio.gather(
             *(execution.aclose() for execution in executions),
             return_exceptions=True,
         )
+        await asyncio.gather(*registrations, return_exceptions=True)
         # A stream the garbage collector closed handed its close to this
         # loop (``mirage.bridge.sync.soon``); it lands before the mounts go.
         await handed()

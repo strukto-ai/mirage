@@ -527,10 +527,11 @@ export class MCPAccessor extends Accessor {
    * The server's title, every tool it lists, and the capabilities it declares
    * among `tools`, `resources` and `prompts`; a server that declares resources
    * or prompts but no tools lists none. The SDK reads every page, all held to
-   * one reply cap and one `TIMEOUT`.
+   * one reply cap and one `TIMEOUT`, and stops when `signal` aborts.
    */
-  async listTools(): Promise<[string, Tool[], ReadonlySet<string>]> {
-    const deadline = AbortSignal.timeout(TIMEOUT * 1000)
+  async listTools(signal?: AbortSignal): Promise<[string, Tool[], ReadonlySet<string>]> {
+    const timeout = AbortSignal.timeout(TIMEOUT * 1000)
+    const deadline = signal === undefined ? timeout : AbortSignal.any([timeout, signal])
     return this.session(
       async (client) => {
         const declared = client.getServerCapabilities() ?? {}

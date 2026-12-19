@@ -116,6 +116,15 @@ function checkRules(
   config: Fields,
   given: ReadonlySet<string>,
 ): void {
+  if (kind === 'tool' && type === 'mcp') {
+    const command = given.has('command')
+    if (command === given.has('url'))
+      throw invalid(`mcp takes exactly one of url or command; got ${command ? 'both' : 'neither'}`)
+    if (command && [...given].some((name) => ['auth', 'oauth'].includes(name.split('.')[0] ?? '')))
+      throw invalid('auth and oauth go with a url, not a command')
+    if (!command && (given.has('args') || given.has('cwd')))
+      throw invalid('args and cwd go with a command')
+  }
   const url = config.url
   if (kind === 'tool' && type === 'mcp' && typeof url === 'string') {
     let parsed: URL | undefined

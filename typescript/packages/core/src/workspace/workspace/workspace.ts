@@ -22,7 +22,7 @@ import {
 import { rowLimit } from '../../cache/index/factory.ts'
 import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { KeyLock } from '../../cache/lock.ts'
-import { buildToolEntries, type ConfigHost, type ToolBlock } from '../../config.ts'
+import { buildToolEntries, stdioCommand, type ConfigHost, type ToolBlock } from '../../config.ts'
 import { buildCli as buildMcpCli, mcpSource } from '../../commands/cli/mcp/build.ts'
 import { parseMCPConfig } from '../../core/mcp/config.ts'
 import type { MCPSource } from '../../commands/cli/mcp/types.ts'
@@ -61,7 +61,7 @@ import { checkCommandLimits } from '../../policy/builtin/output_cap.ts'
 import { PermissionsPolicy } from '../../policy/builtin/permissions.ts'
 import { RoutePolicy } from '../../policy/builtin/route.ts'
 import { Decisions } from '../../policy/decisions.ts'
-import { PolicyError } from '../../policy/errors.ts'
+import { PolicyDenied, PolicyError, describeDecision } from '../../policy/errors.ts'
 import type { Policies } from '../../policy/index.ts'
 import {
   folderMountKey,
@@ -370,6 +370,7 @@ export class Workspace {
   private readonly reads = new Map<string, FileVersionTracker>()
   private readonly diffPool = new DiffPool()
   private readonly shellExecutions = new Set<ShellExecution>()
+  private readonly registrations = new Map<AbortController, Promise<unknown>>()
   private readonly toolListeners = new Set<() => void>()
   private closed = false
   readonly documents: Documents
@@ -1300,19 +1301,69 @@ export class Workspace {
     } = {},
   ): Promise<void> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    const entries = await buildToolEntries(
-      tools,
-      this.registry.tools.machines,
-      { ...this.declaredSources, ...options.secrets },
-      this.network,
-      this.toolHost(),
-      this.#connections.forRegistration(options.connections),
+    for (const [name, block] of Object.entries(tools)) {
+      const stdio = stdioCommand(block.source)
+      if (stdio !== null && typeof stdio.command === 'string' && Array.isArray(stdio.args))
+        await this.admitServer(`tools.${name}`, stdio.command, stdio.args)
+    }
+    const entries = await this.registering((signal) =>
+      buildToolEntries(
+        tools,
+        this.registry.tools.machines,
+        { ...this.declaredSources, ...options.secrets },
+        this.network,
+        this.toolHost(),
+        this.#connections.forRegistration(options.connections),
+        signal,
+      ),
     )
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     await this.registry.tools.extend(entries, () => {
       this.treesChanged()
     })
     this.toolsChanged()
+  }
+
+  /**
+   * Refuse an MCP server whose command line the default session's policy
+   * refuses as a typed line (`explain`), before it starts: the server is a
+   * program on a machine like any the agent types. A line still naming a
+   * saved tool's field is never judged: the build refuses a source holding a
+   * pointer before anything starts. `name` is what the refusal
+   * names (`tools.<key>` or the server's name). Mirrors Python's
+   * `Workspace._admit_server`.
+   *
+   * @throws PolicyDenied a policy refuses the line or asks about it.
+   */
+  private async admitServer(name: string, command: string, args: readonly string[]): Promise<void> {
+    const explained = await this.explain(shellJoin([command, ...args]))
+    if (explained.decision !== null)
+      throw new PolicyDenied(
+        `${name}: ${describeDecision(explained.decision)}`,
+        '',
+        explained.decision,
+      )
+  }
+
+  /**
+   * Run a registration's discovery with a signal the workspace's close aborts
+   * and waits out, so no listing reaches a machine once the machines close; a
+   * caller the close cut off gets `Workspace is closed`. Mirrors Python's
+   * `Workspace._registering`.
+   */
+  private async registering<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.isShuttingDown()) throw new Error('Workspace is closed')
+    const controller = new AbortController()
+    const running = work(controller.signal)
+    this.registrations.set(controller, running)
+    try {
+      return await running
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('Workspace is closed')
+      throw error
+    } finally {
+      this.registrations.delete(controller)
+    }
   }
 
   /** Remove a source by its tools key, including every exposed interface. */
@@ -1362,8 +1413,12 @@ export class Workspace {
     checkInterfaces(name, cli !== undefined, codeMode, mcp)
     if (cli === undefined) this.registry.tools.checkName(name, 'MCP server')
     const validated = parseMCPConfig(config)
-    const source = await runWithNetwork(this.registry.network, () =>
-      mcpSource(validated, this.registry.tools.machineFor(validated)),
+    if (typeof validated.command === 'string')
+      await this.admitServer(name, validated.command, validated.args ?? [])
+    const source = await this.registering((signal) =>
+      runWithNetwork(this.registry.network, () =>
+        mcpSource(validated, this.registry.tools.machineFor(validated), signal),
+      ),
     )
     if (cli !== undefined)
       return this.registerCli(cli, buildMcpCli({ ...source, server: name }), config, {
@@ -3700,9 +3755,12 @@ export class Workspace {
     this.diffPool.stop()
     const executions = [...this.shellExecutions]
     for (const execution of executions) execution.cancel()
+    const registrations = [...this.registrations]
+    for (const [controller] of registrations) controller.abort()
     const executionResults = await Promise.allSettled(
       executions.map((execution) => execution.close()),
     )
+    await Promise.allSettled(registrations.map(([, running]) => running))
     this.toolsChanged()
     this.toolListeners.clear()
     const executionErrors: unknown[] = []

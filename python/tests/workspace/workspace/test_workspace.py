@@ -40,7 +40,7 @@ from mirage.execution.process.types import Process, ProcessState
 from mirage.execution.ram import RAMExecutionStore
 from mirage.execution.types import LineId, MachineName, MachinePid, ProcessId
 from mirage.machine import MachineHandle
-from mirage.policy.errors import PolicyError
+from mirage.policy.errors import PolicyDenied, PolicyError
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import (
     FileChangeKind,
@@ -400,6 +400,65 @@ async def test_an_mcp_server_runs_on_the_machine_its_command_names(tmp_path):
     finally:
         await ws.close()
     assert len(machine.commands) == machine.stopped == 4
+
+
+MUTE_SERVER = (
+    "import pathlib, sys; pathlib.Path(sys.argv[1]).touch(); sys.stdin.read()"
+)
+
+
+# A close that comes while a registration still lists a server's tools
+# cancels the listing, whose server stops before the machines close; the
+# caller hears that the workspace closed.
+@pytest.mark.asyncio
+async def test_a_close_cancels_a_registration_still_listing(tmp_path):
+    started = tmp_path / "started"
+    machine = LocalMachine()
+    ws = Workspace({"/": RAMVFS()}, machines={"box": machine})
+    mute = {
+        "command": sys.executable,
+        "args": ["-c", MUTE_SERVER, str(started)],
+        "machine": "box",
+    }
+    registering = asyncio.create_task(ws.register_mcp("mute", mute))
+    async with asyncio.timeout(10):
+        while not started.exists():
+            await asyncio.sleep(0.01)
+    await ws.close()
+    assert (len(machine.commands), machine.stopped) == (1, 1)
+    with pytest.raises(RuntimeError, match="^Workspace is closed$"):
+        await registering
+
+
+# An MCP server's command meets the policy a typed line meets: one the
+# default profile refuses fails the registration before anything starts.
+@pytest.mark.asyncio
+async def test_a_server_command_the_policy_refuses_never_starts():
+    machine = LocalMachine()
+    ws = Workspace(
+        {"/": RAMVFS()},
+        machines={"box": machine},
+        profiles={"locked": {"commands": {"npx": "deny"}}},
+        profile="locked",
+    )
+    server = {"command": "npx", "args": ["-y", "srv"]}
+    try:
+        with pytest.raises(PolicyDenied) as refused:
+            await ws.add_tools(
+                {"srv": {"source": {"mcp": server}, "machine": "box"}}
+            )
+        assert str(refused.value) == (
+            "tools.srv: policy denied: npx is not allowed"
+        )
+        assert refused.value.decision is not None
+        assert refused.value.decision.reason == "npx is not allowed"
+        with pytest.raises(
+            PolicyDenied, match="^api: policy denied: npx is not allowed$"
+        ):
+            await ws.register_mcp("api", {**server, "machine": "box"})
+    finally:
+        await ws.close()
+    assert machine.commands == []
 
 
 @pytest.mark.asyncio

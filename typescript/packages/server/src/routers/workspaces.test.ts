@@ -23,6 +23,13 @@ import { DiskWorkspaceStateStore, Workspace } from '@struktoai/mirage-node'
 import { readSnapshotTar, writeSnapshotTar } from '@struktoai/mirage-core/workspace/snapshot/tar_io'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode, type JsonValue } from '@struktoai/mirage-core/types'
+import { pipeLine } from '@struktoai/mirage-core/machine/constants'
+import { MachineHandle } from '@struktoai/mirage-core/machine/handle'
+import { PIPE_TRANSPORT, type PipeTransport } from '@struktoai/mirage-core/machine/mixin'
+import { registerMachine } from '@struktoai/mirage-core/machine/registry'
+import type { MachineMemory, MachinePipe } from '@struktoai/mirage-core/machine/types'
+import type { RunResult } from '@struktoai/mirage-core/runtime/types'
+import { openProgramPipe } from '@struktoai/mirage-node/machine/program'
 import { buildApp } from '../app.ts'
 import * as metrics from '../metrics.ts'
 import type * as multipart from '../multipart.ts'
@@ -2268,6 +2275,181 @@ describe('OpenAPI CLIs in a create', () => {
     } finally {
       await app.close()
       await fake.close()
+    }
+  })
+})
+
+/**
+ * A machine whose commands run on this host, each one's stdin and stdout
+ * held open; `events` lists in order the memory its workspace gave it and
+ * each pipe it opened.
+ */
+class Piped extends MachineHandle implements PipeTransport {
+  static override readonly provider = 'piped'
+  static readonly built: Piped[] = []
+  readonly [PIPE_TRANSPORT] = true as const
+  readonly events: string[] = []
+
+  constructor(name: string, config: Record<string, unknown> = {}) {
+    super(name, config)
+    Piped.built.push(this)
+  }
+
+  connect(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  protected override execArgv(): Promise<RunResult> {
+    return Promise.resolve({ exitCode: 127 })
+  }
+
+  override bindMemory(memory: MachineMemory): void {
+    super.bindMemory(memory)
+    this.events.push('memory')
+  }
+
+  openPipe(
+    command: string,
+    env: Record<string, string> = {},
+    cwd: string | null = null,
+  ): Promise<MachinePipe> {
+    this.events.push('pipe')
+    return openProgramPipe('/bin/sh', ['-c', pipeLine(command, env, cwd)])
+  }
+}
+
+// Mirrors test_workspaces.py's posted MCP command.
+describe('an MCP server a machine runs in a create', () => {
+  it('starts once the workspace remembers its machine', async () => {
+    registerMachine('piped', Piped)
+    const server = resolve(
+      fileURLToPath(import.meta.url),
+      '../../../../core/tests/fixtures/mcp_stdio_server.ts',
+    )
+    const app = buildApp()
+    try {
+      const made = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: {
+          config: {
+            ...RAM,
+            machines: { box: { provider: 'piped', captures: [] } },
+            tools: {
+              loud: {
+                source: { mcp: { command: process.execPath, args: [server] } },
+                machine: 'box',
+                expose: { cli: true },
+              },
+            },
+          },
+        },
+      })
+      expect(made.statusCode, made.body).toBe(201)
+      const result = await run(app, made.json<{ id: string }>().id, 'loud shout --text hi')
+      expect([result.stdout, result.exit_code]).toEqual(['HI\n', 0])
+    } finally {
+      await app.close()
+    }
+    expect(Piped.built.map((machine) => machine.events)).toEqual([['memory', 'pipe', 'pipe']])
+  })
+
+  // A server command the workspace's policy refuses as a typed line is
+  // refused as a create's or an add's tools, and never starts.
+  it('never starts a command the policy refuses', async () => {
+    registerMachine('piped', Piped)
+    const before = Piped.built.length
+    const config = {
+      ...RAM,
+      machines: { box: { provider: 'piped', captures: [] } },
+      profiles: { locked: { commands: { npx: 'deny' } } },
+      profile: 'locked',
+    }
+    const tools = {
+      srv: { source: { mcp: { command: 'npx', args: ['-y', 'srv'] } }, machine: 'box' },
+    }
+    const app = buildApp()
+    let created: Awaited<ReturnType<typeof app.inject>>
+    let added: Awaited<ReturnType<typeof app.inject>>
+    try {
+      created = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { config: { ...config, tools } },
+      })
+      const made = await app.inject({ method: 'POST', url: '/v1/workspaces', payload: { config } })
+      added = await app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${made.json<{ id: string }>().id}/tools`,
+        payload: { tools },
+      })
+    } finally {
+      await app.close()
+    }
+    for (const refused of [created, added]) {
+      expect(refused.statusCode, refused.body).toBe(403)
+      const { error } = refused.json<{
+        error: { code: string; message: string; decision: { reason: string } }
+      }>()
+      expect([error.code, error.message]).toEqual([
+        'policy_refused',
+        'tools.srv: policy denied: npx is not allowed',
+      ])
+      expect(error.decision.reason).toBe('npx is not allowed')
+    }
+    expect(Piped.built.slice(before).map((machine) => machine.events)).toEqual([
+      ['memory'],
+      ['memory'],
+    ])
+  })
+
+  // A saved mcp tool can hold a server's command: the workspace's tool block
+  // points at its fields and names the machine that runs it.
+  it.each(['create', 'live'])('runs a saved command (%s)', async (when) => {
+    registerMachine('piped', Piped)
+    const server = resolve(
+      fileURLToPath(import.meta.url),
+      '../../../../core/tests/fixtures/mcp_stdio_server.ts',
+    )
+    const app = buildApp({ resourceStore: memoryResourceStore() })
+    try {
+      const stored = await app.inject({
+        method: 'POST',
+        url: '/v1/tools',
+        payload: {
+          name: 'items',
+          type: 'mcp',
+          fields: { command: process.execPath, args: [server] },
+        },
+      })
+      expect(stored.statusCode, stored.body).toBe(201)
+      const config = { ...RAM, machines: { box: { provider: 'piped', captures: [] } } }
+      const tools = {
+        loud: {
+          source: { mcp: { command: saved('command'), args: saved('args') } },
+          machine: 'box',
+          expose: { cli: true },
+        },
+      }
+      const made = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { config: when === 'create' ? { ...config, tools } : config },
+      })
+      expect(made.statusCode, made.body).toBe(201)
+      const id = made.json<{ id: string }>().id
+      if (when === 'live') {
+        const added = await app.inject({
+          method: 'POST',
+          url: `/v1/workspaces/${id}/tools`,
+          payload: { tools },
+        })
+        expect(added.statusCode, added.body).toBe(204)
+      }
+      const result = await run(app, id, 'loud shout --text hi')
+      expect([result.stdout, result.exit_code]).toEqual(['HI\n', 0])
+    } finally {
+      await app.close()
     }
   })
 })

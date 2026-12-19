@@ -214,6 +214,7 @@ export {
   loadProfilePolicy,
   loadWorkspaceConfig,
   loadWorkspaceConfigFile,
+  machineTools,
   type MountBlock,
   type WorkspaceConfig,
 } from './config.ts'

@@ -12,11 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { existsSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
 import { LocalMachine, STDIO_SERVER } from '../../../tests/fixtures/mcp_stdio.ts'
 import { stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { setCurrentSession } from '../../context/session_context.ts'
+import { PolicyDenied } from '../../policy/errors.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { MachineHandle } from '../../machine/handle.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
@@ -325,6 +329,61 @@ describe('session tools', () => {
       await ws.close()
     }
     expect([machine.commands.length, machine.stopped]).toEqual([4, 4])
+  })
+
+  // A close that comes while a registration still lists a server's tools
+  // aborts the listing, whose server stops before the machines close; the
+  // caller hears that the workspace closed.
+  it('aborts a registration still listing as it closes', async () => {
+    const started = join(mkdtempSync(join(tmpdir(), 'mute-')), 'started')
+    const machine = new LocalMachine()
+    const ws = new Workspace({ '/': new RAMVFS() }, { machines: { box: machine } })
+    const mute = {
+      command: process.execPath,
+      args: [
+        '-e',
+        "require('fs').writeFileSync(process.argv[1], ''); process.stdin.resume()",
+        started,
+      ],
+      machine: 'box',
+    }
+    const registering = ws.registerMcp('mute', mute)
+    registering.catch(() => undefined)
+    await vi.waitFor(() => {
+      expect(existsSync(started)).toBe(true)
+    })
+    await ws.close()
+    expect([machine.commands.length, machine.stopped]).toEqual([1, 1])
+    await expect(registering).rejects.toThrow(/^Workspace is closed$/)
+  })
+
+  // An MCP server's command meets the policy a typed line meets: one the
+  // default profile refuses fails the registration before anything starts.
+  it('never starts a server command the policy refuses', async () => {
+    const machine = new LocalMachine()
+    const ws = new Workspace(
+      { '/': new RAMVFS() },
+      {
+        machines: { box: machine },
+        profiles: { locked: SessionProfile({ commands: { npx: 'deny' } }) },
+        profile: 'locked',
+      },
+    )
+    const server = { command: 'npx', args: ['-y', 'srv'] }
+    try {
+      const refused: unknown = await ws
+        .addTools({ srv: { source: { mcp: server }, machine: 'box' } })
+        .catch((error: unknown) => error)
+      expect(refused).toBeInstanceOf(PolicyDenied)
+      expect((refused as PolicyDenied).message).toBe('tools.srv: policy denied: npx is not allowed')
+      expect((refused as PolicyDenied).decision?.reason).toBe('npx is not allowed')
+      await expect(ws.registerMcp('api', { ...server, machine: 'box' })).rejects.toThrow(
+        /^api: policy denied: npx is not allowed$/,
+      )
+    } finally {
+      await ws.close()
+    }
+    expect(machine.commands).toEqual([])
   })
 
   it('notifies tools before an unmount drains open calls', async () => {

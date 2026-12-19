@@ -35,6 +35,7 @@ from mirage.config import (
     check_tools,
     config_state_store,
     discover_tools,
+    machine_tools,
     resolve_secrets,
 )
 from mirage.connections.bindings import mount_target, tool_target
@@ -141,7 +142,8 @@ T = TypeVar("T")
 
 def refused_build(exc: Exception, fixed: str) -> HttpError:
     """A build the caller's config or snapshot made fail, as a 400: the
-    project's own loaders word theirs for the caller; an OS or
+    project's own loaders word theirs for the caller, and a policy's
+    refusal (an MCP server's command) carries its record; an OS or
     interpreter error, which names the server's own paths and modules,
     answers ``fixed`` and goes to the log.
 
@@ -149,6 +151,12 @@ def refused_build(exc: Exception, fixed: str) -> HttpError:
         exc (Exception): what the build raised.
         fixed (str): the message for an error the caller may not read.
     """
+    if isinstance(exc, PolicyDenied):
+        return HttpError(
+            ErrorCode.POLICY_REFUSED,
+            str(exc),
+            decision=decision_to_dict(exc.decision),
+        )
     if isinstance(exc, (ValueError, TypeError, SecretsError)):
         return loader_error(exc)
     logger.info("mirage: %s: %s", fixed, exc)
@@ -417,13 +425,14 @@ async def _construct(
         kwargs["store"] = DiskWorkspaceStateStore(state_root)
         kwargs["owns_store"] = True
     ws = Workspace(**kwargs)
-    if max_sessions is None:
-        return ws
     try:
-        await ws.ensure_sessions_loaded()
-        past = _past_session_cap(ws, max_sessions, "the saved workspace")
-        if past is not None:
-            raise ValueError(past)
+        if tools := machine_tools(resolved):
+            await run_with_network(rule, ws.add_tools(tools))
+        if max_sessions is not None:
+            await ws.ensure_sessions_loaded()
+            past = _past_session_cap(ws, max_sessions, "the saved workspace")
+            if past is not None:
+                raise ValueError(past)
     except BaseException:
         await ws.close()
         raise
@@ -803,6 +812,7 @@ async def open_workspace(
             except (
                 FileNotFoundError,
                 ImportError,
+                PolicyDenied,
                 SecretsError,
                 ValueError,
                 TypeError,
@@ -810,7 +820,8 @@ async def open_workspace(
                 # Config mistakes (a wasi build dir that does not exist, an
                 # unknown runtime option, a missing runtime extra, a
                 # `secrets:` block naming a source the host cannot resolve)
-                # are the caller's to fix, not a 500.
+                # are the caller's to fix, not a 500, and so is an MCP
+                # server's command the config's own policy refuses.
                 raise refused_build(e, "config could not be built")
             try:
                 for prefix, (

@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 import { pipeLine } from '../../src/machine/constants.ts'
 import { MachineHandle } from '../../src/machine/handle.ts'
 import { PIPE_TRANSPORT, type PipeTransport } from '../../src/machine/mixin.ts'
-import type { MachinePipe } from '../../src/machine/types.ts'
+import type { MachineMemory, MachinePipe } from '../../src/machine/types.ts'
 import type { RunResult } from '../../src/runtime/types.ts'
 
 /** The command and args of a one-tool MCP server on stdio. */
@@ -33,12 +33,14 @@ export const STDIO_SERVER = {
  * held open; `commands` keeps what it was asked to run and `stopped` counts
  * the ones stopped. With `held`, a stop waits for that promise before it
  * ends its command, as a provider's stop waits before its final kill; `env`
- * is the machine's own, as a `machines:` entry sets it.
+ * is the machine's own, as a `machines:` entry sets it. `events` lists in
+ * order the memory a workspace gave it and each pipe it opened.
  */
 export class LocalMachine extends MachineHandle implements PipeTransport {
   static override readonly provider = 'local'
   readonly [PIPE_TRANSPORT] = true as const
   readonly commands: string[] = []
+  readonly events: string[] = []
   stopped = 0
   connected = false
 
@@ -55,6 +57,11 @@ export class LocalMachine extends MachineHandle implements PipeTransport {
     return Promise.resolve()
   }
 
+  override bindMemory(memory: MachineMemory): void {
+    super.bindMemory(memory)
+    this.events.push('memory')
+  }
+
   protected override execArgv(): Promise<RunResult> {
     return Promise.resolve({ exitCode: 127 })
   }
@@ -66,6 +73,7 @@ export class LocalMachine extends MachineHandle implements PipeTransport {
   ): Promise<MachinePipe> {
     if (!this.connected) return Promise.reject(new Error(`${this.name} is not connected`))
     this.commands.push(command)
+    this.events.push('pipe')
     const child = spawn('/bin/sh', ['-c', pipeLine(command, env, cwd)], {
       stdio: ['pipe', 'pipe', 'ignore'],
     })

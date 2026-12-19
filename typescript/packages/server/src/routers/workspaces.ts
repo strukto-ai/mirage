@@ -41,7 +41,7 @@ import { isSafeBlobPath } from '@struktoai/mirage-core/workspace/snapshot/utils'
 import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { ToolNotFoundError } from '@struktoai/mirage-core/workspace/tools/errors'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
-import { checkTools, type WorkspaceConfig } from '@struktoai/mirage-core/config'
+import { checkTools, machineTools, type WorkspaceConfig } from '@struktoai/mirage-core/config'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
@@ -237,12 +237,17 @@ async function readLoadBody(req: RouteRequest): Promise<[LoadWorkspaceRequest, U
 /**
  * What a build the caller's config or snapshot made fail answers: the
  * project's own loader errors (and a plain `Error`, which is how most of
- * them are thrown) word theirs for the caller; an OS error or a failed
+ * them are thrown) word theirs for the caller, and a policy's refusal (an
+ * MCP server's command) carries its record; an OS error or a failed
  * module import, which names the server's own paths and modules, answers
  * `fixed` and goes to the log; anything else is handed back to propagate.
  * Mirrors Python's `refused_build`.
  */
 function refusedBuild(err: unknown, fixed: string): unknown {
+  if (err instanceof PolicyDenied)
+    return new HttpError('policy_refused', err.message, {
+      decision: decisionToDict(err.decision),
+    })
   if (
     err instanceof InvalidConnection ||
     err instanceof SecretsError ||
@@ -741,6 +746,15 @@ function openWorkspace<T>(
         })
       } catch (e) {
         throw refusedBuild(e, 'config could not be built')
+      }
+      const tools = machineTools(saved)
+      if (Object.keys(tools).length > 0) {
+        try {
+          await runWithNetwork(rule, () => ws.addTools(tools))
+        } catch (e) {
+          await ws.close()
+          throw refusedBuild(e, 'config could not be built')
+        }
       }
       // Under max_sessions the sessions its store saved are loaded, and
       // more than the cap refuse the create.

@@ -160,6 +160,19 @@ def check_rules(
         named (set[str]): every field given a value, sealed and kept
             ones included.
     """
+    if kind == "tool" and type == "mcp":
+        command = "command" in named
+        if command == ("url" in named):
+            got = "both" if command else "neither"
+            raise invalid(
+                f"mcp takes exactly one of url or command; got {got}"
+            )
+        if command and any(
+            name.split(".")[0] in ("auth", "oauth") for name in named
+        ):
+            raise invalid("auth and oauth go with a url, not a command")
+        if not command and named & {"args", "cwd"}:
+            raise invalid("args and cwd go with a command")
     url = config.get("url")
     if kind == "tool" and type == "mcp" and isinstance(url, str):
         parsed = urlparse(url)
