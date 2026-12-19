@@ -279,8 +279,8 @@ export class StreamHost {
         const served = await this.pathOp(request.op, path)
         // A scratch file stays named until it is gone, so a refused or
         // withdrawn unlink is tried again at close.
-        const errno = served.reply.errno
-        if (request.op === 'unlink' && (errno === undefined || errno === 'ENOENT'))
+        const reply = served.reply
+        if (request.op === 'unlink' && (!('error' in reply) || reply.errno === 'ENOENT'))
           this.scratch.delete(path)
         return served
       }

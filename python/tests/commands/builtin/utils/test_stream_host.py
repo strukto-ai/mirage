@@ -330,7 +330,7 @@ async def test_a_scratch_file_the_stream_left_goes_at_close() -> None:
         "/out/ziB": b"done",
         "/out/ziD": b"held",
     }
-    # The store refuses the first unlink of ziD, as a busy file is refused.
+    # The first unlink of ziD fails with no errno to name.
     refused = {"/out/ziD"}
     calls: list[str] = []
 
@@ -345,7 +345,7 @@ async def test_a_scratch_file_the_stream_left_goes_at_close() -> None:
         calls.append(f"{name} {path.virtual}")
         if name == "unlink" and path.virtual in refused:
             refused.discard(path.virtual)
-            raise PermissionError(errno.EACCES, "Permission denied")
+            raise ValueError("busy")
         if name == "unlink":
             if path.virtual not in files:
                 raise FileNotFoundError(
@@ -368,7 +368,8 @@ async def test_a_scratch_file_the_stream_left_goes_at_close() -> None:
     )
     await host.serve({"op": "unlink", "path": "/out/ziC"}, b"")
     busy = await host.serve({"op": "unlink", "path": "/out/ziD"}, b"")
-    assert busy.reply["errno"] == "EACCES"
+    assert "error" in busy.reply
+    assert "errno" not in busy.reply
     await host.close()
     assert files == {"/out/z.zip": b"done"}
     assert [call for call in calls if call.startswith("unlink")] == [
