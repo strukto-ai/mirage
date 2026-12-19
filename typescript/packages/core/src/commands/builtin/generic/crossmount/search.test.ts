@@ -643,9 +643,12 @@ class InFlightStatRAM extends RAMVFS {
     this.counts[0] += 1
     this.counts[1] = Math.max(this.counts[1], this.counts[0])
     try {
-      // Microtask turns, no timer: until the other operand's stat is under way
-      // too, or long past when it would be.
-      for (let turn = 0; turn < 1000 && this.counts[0] < 2; turn++) await Promise.resolve()
+      // Loop turns, no timer: until the other operand's stat is under way
+      // too, or long past when it would be. A command's op waits a turn of
+      // the loop once the command's time budget is spent, and a wait in
+      // microtasks would be over before that turn comes.
+      for (let turn = 0; turn < 100 && this.counts[0] < 2; turn++)
+        await new Promise<void>((resolve) => setImmediate(resolve))
       return await super.stat(path)
     } finally {
       this.counts[0] -= 1
@@ -740,9 +743,12 @@ class LateStatRAM extends RAMVFS {
 
   override async stat(path: PathSpec): Promise<FileStat> {
     if (path.virtual === '/b/d') {
-      // Microtask turns, no timer: until the earlier operand is read, or long
-      // past when it would be.
-      for (let turn = 0; turn < 1000 && !this.seen[0]; turn++) await Promise.resolve()
+      // Loop turns, no timer: until the earlier operand is read, or long past
+      // when it would be. A command's op waits a turn of the loop once the
+      // command's time budget is spent, and a wait in microtasks would be over
+      // before that turn comes.
+      for (let turn = 0; turn < 200 && !this.seen[0]; turn++)
+        await new Promise<void>((resolve) => setImmediate(resolve))
       this.waited.push(this.seen[0])
     }
     return await super.stat(path)
