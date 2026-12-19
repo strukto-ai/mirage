@@ -205,6 +205,10 @@ class FakeDropbox:
                     409,
                     summary="path/conflict/file/..",
                 )
+        elif mode == "add" and p in self.files:
+            raise DropboxFakeError(
+                f"conflict: {p}", 409, summary="path/conflict/file/.."
+            )
         self.files[p] = data
         self._mint(p)
         return self._file_entry(p)

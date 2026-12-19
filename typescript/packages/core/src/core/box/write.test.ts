@@ -236,6 +236,26 @@ describe('box write ops', () => {
     expect(await account.names(ids.data)).toEqual(['a.txt', 'dst', 'sub'])
   })
 
+  // Twin of test_a_create_lands_in_the_folder_at_the_parent_path_now: the
+  // listing named /data/sub; another client then renamed it and made a new
+  // sub. A create asks for the folder at the parent path live, so the file
+  // lands in the new sub, not in the one the listed row names.
+  it('lands a create in the folder at the parent path now', async () => {
+    const ids = await data()
+    const accessor = account.accessor()
+    const listed = await handed(accessor, spec('/data/sub/new.txt'))
+    await account.run.call('PUT', `/2.0/folders/${ids.sub}`, { json: { name: 'moved' } })
+    const now = await account.mkdir('sub', ids.data)
+    await replace(
+      accessor,
+      { path: spec('/data/sub/new.txt'), body: ENC.encode('ours'), condition: { kind: 'absent' } },
+      listed,
+    )
+    const made = await account.child(now, 'new.txt')
+    expect(text(await account.read(made.id))).toBe('ours')
+    expect(await account.names(ids.sub)).toEqual([])
+  })
+
   it('lands a write on the file at the path now', async () => {
     // The listing named a.txt; another client then renamed it to b.txt and
     // made a new a.txt. The write goes to the new one.

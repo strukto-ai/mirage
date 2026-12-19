@@ -217,6 +217,28 @@ async def test_write_existing_file_uploads_version(account):
 
 
 @pytest.mark.asyncio
+async def test_a_create_lands_in_the_folder_at_the_parent_path_now(account):
+    # The listing named /data/sub; another client then renamed it and made
+    # a new sub. A create asks for the folder at the parent path live, so the
+    # file lands in the new sub, not in the one the listed row names.
+    ids = await _data(account)
+    accessor = account.accessor()
+    listed = await entry_at(readdir, accessor, _spec("/data/sub"))
+    await account.run.call(
+        "PUT", f"/2.0/folders/{ids['sub']}", json={"name": "moved"}
+    )
+    now = await account.mkdir("sub", ids["data"])
+    await replace(
+        accessor,
+        ReplaceRequest(_spec("/data/sub/new.txt"), b"ours", ABSENT_WRITE),
+        parent=listed,
+    )
+    made = await account.child(now, "new.txt")
+    assert await account.read(made["id"]) == b"ours"
+    assert await account.names(ids["sub"]) == []
+
+
+@pytest.mark.asyncio
 async def test_a_write_lands_on_the_file_at_the_path_now(account):
     # The listing named a.txt; another client then renamed it to b.txt and
     # made a new a.txt. The write goes to the new one.

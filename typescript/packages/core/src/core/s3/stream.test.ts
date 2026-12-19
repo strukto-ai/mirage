@@ -476,6 +476,18 @@ describe('core/s3 readRange on the presigned browser path', () => {
     expect(DEC.decode(got)).toBe('789')
   })
 
+  // The presigned GET carries no If-Match, so the ETag its answer names is
+  // held to the version instead: a window of another version fails (EIO)
+  // before any of its bytes go out, and the GET stays header-free.
+  it('fails a window held to another version than the answer names', async () => {
+    const served = serve(text(BODY))
+    expect(DEC.decode(await readRange(browserAccessor(), PATH, 2, 3, 'tag'))).toBe('234')
+    await expect(readRange(browserAccessor(), PATH, 2, 3, 'other')).rejects.toMatchObject({
+      code: 'EIO',
+    })
+    expect(served.requests.every((r) => r.headers === undefined)).toBe(true)
+  })
+
   it('is empty for a window that starts past the end', async () => {
     serve(text(BODY))
     expect(await readRange(browserAccessor(), PATH, 99, 4)).toEqual(new Uint8Array(0))

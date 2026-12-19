@@ -34,6 +34,7 @@ from mirage.core.box.resolve import (
     item_of,
     live_item,
     live_item_of,
+    live_parent_folder,
     parent_folder,
     path_parts,
 )
@@ -189,7 +190,7 @@ async def upload_prepared(
         else:
             reply = await upload_new_file(
                 tm,
-                parent_folder(accessor, path, parent),
+                await live_parent_folder(accessor, path, parent),
                 path_parts(path)[-1],
                 data,
             )

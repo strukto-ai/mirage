@@ -295,5 +295,10 @@ export async function readRange(
   if (accessor.config.presignedUrlProvider === undefined) {
     return read(accessor, path, size === null ? { offset } : { offset, size }, version)
   }
-  return materialize(sliceStream(readStream(accessor, path), offset, size))
+  // A presigned GET carries no If-Match, so the ETag its answer names is
+  // held to `version` before any of its bytes go out.
+  const held = (seen: string | null): void => {
+    if (version !== null && seen !== null && seen !== version) throw fsError(path, 'EIO')
+  }
+  return materialize(sliceStream(readStream(accessor, path, held), offset, size))
 }

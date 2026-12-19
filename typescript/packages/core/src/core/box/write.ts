@@ -31,7 +31,14 @@ import { BoxApiError } from './client.ts'
 import { CONFLICT_STATUS } from './constants.ts'
 import { liveOf } from './fingerprint.ts'
 import { statFromItem } from './readdir.ts'
-import { itemOf, liveItem, liveItemOf, parentFolder, pathParts } from './resolve.ts'
+import {
+  itemOf,
+  liveItem,
+  liveItemOf,
+  liveParentFolder,
+  parentFolder,
+  pathParts,
+} from './resolve.ts'
 
 /**
  * Upload `data` as a new file at `path`, plainly. The listing named nothing
@@ -148,7 +155,7 @@ async function uploadPrepared(
     } else {
       reply = await uploadNewFile(
         tm,
-        parentFolder(accessor, path, handed.parent),
+        await liveParentFolder(accessor, path, handed.parent),
         parts[parts.length - 1] ?? '',
         data,
       )
