@@ -79,6 +79,17 @@ function updateRev(ctx: Ctx): string | null {
   return str(obj(mode)['.tag']) === 'update' ? str(obj(mode).update) : null
 }
 
+// An add-mode upload's strict_conflict, or null for an update or overwrite
+// upload. The mode comes as a bare tag or as {".tag": ...}.
+function addMode(ctx: Ctx): { strict: boolean } | null {
+  const raw = ctx.headers['dropbox-api-arg']
+  const one = Array.isArray(raw) ? raw[0] : raw
+  if (one === undefined) return null
+  const arg = obj(JSON.parse(one) as JsonValue)
+  const mode = typeof arg.mode === 'string' ? arg.mode : str(obj(arg.mode)['.tag'])
+  return mode === 'add' ? { strict: arg.strict_conflict === true } : null
+}
+
 // The rev a file is at, as entryFor renders it, or null for a folder.
 function revOf(item: Parameters<typeof entryFor>[0]): string | null {
   const rev = obj(entryFor(item)).rev
@@ -234,6 +245,15 @@ async function upload(ctx: Ctx): Promise<Reply> {
   const want = updateRev(ctx)
   if (want !== null && (at === null || revOf(at) !== want)) {
     return apiError('path/conflict/file/...')
+  }
+  // Add mode never overwrites: a file at the path is a conflict, unless it
+  // holds the same bytes and strict_conflict is off, which answers the file
+  // as it is (Dropbox's files/upload reference).
+  const add = addMode(ctx)
+  if (add !== null && at !== null) {
+    const same = Buffer.compare(Buffer.from(at.content ?? []), ctx.body) === 0
+    if (add.strict || !same) return apiError('path/conflict/file/...')
+    return { status: 200, body: entryFor(at) }
   }
   // Uploads stamp the run clock, which is anchored at /reset rather than
   // pinned in the past, so `find -mtime -1` sees a just-written file as fresh
