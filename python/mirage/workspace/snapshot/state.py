@@ -938,12 +938,25 @@ def build_mount_args(
         else:
             spec = cli_spec_from_entry(e)
             config = override if override is not None else e[ToolKey.CONFIG]
+        if (
+            ToolKey.CODE_MODE not in e
+            and ToolKey.MCP_ENABLED not in e
+            and ToolKey.SHELL_ENABLED not in e
+            and ToolKey.ALIAS not in e
+        ):
+            cli_args[e[ToolKey.NAME]] = ToolRegistration(
+                spec=spec, config=config
+            )
+            continue
         native = isinstance(spec, MCPSource)
         cli_args[e[ToolKey.NAME]] = ToolRegistration(
             spec=spec,
             config=config,
             interfaces=ResolvedToolInterfaces(
-                code_mode=e.get(ToolKey.CODE_MODE, True),
+                code_mode=e.get(
+                    ToolKey.CODE_MODE,
+                    not isinstance(spec, CLI) or spec.program is None,
+                ),
                 mcp=e.get(ToolKey.MCP_ENABLED, native),
                 shell=e.get(ToolKey.SHELL_ENABLED, not native),
                 alias=e.get(ToolKey.ALIAS, e[ToolKey.NAME]),

@@ -309,6 +309,25 @@ async def test_a_modelless_cli_override_refuses_a_pointer():
 
 
 @pytest.mark.asyncio
+async def test_a_program_override_requires_code_mode_opt_in():
+    plain = CLI(
+        spec=CommandSpec(name="reports"), handlers={"": CLIHandler(fn=_echo)}
+    )
+    program = CLI(spec=plain.spec, program="/opt/reports", machine="sandbox")
+    with Workspace({}) as ws:
+        ws.register_cli("reports", plain)
+        ws.register_cli("shared", plain, mcp=True)
+        ws.register_cli("yearly", program, code_mode=True)
+        state = await to_state_dict(ws)
+    overrides = {"reports": (program, None), "shared": (program, None)}
+    with await Workspace._from_state(state, tools=overrides) as restored:
+        assert restored.clis()["reports"].cli is program
+        session = await restored.session("agent")
+        assert set(session.cli_functions("code")) == {"mcp__yearly__yearly"}
+        assert set(session.cli_functions("mcp")) == {"mcp__shared__shared"}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "code_mode,mcp,shell",
     [

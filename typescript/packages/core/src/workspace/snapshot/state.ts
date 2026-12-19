@@ -740,12 +740,21 @@ export function buildMountArgs(
     const [spec, config] = Array.isArray(override)
       ? override
       : [cliSpecFromEntry(e), override ?? e.config]
+    if (
+      e.code_mode === undefined &&
+      e.mcp_enabled === undefined &&
+      e.shell_enabled === undefined &&
+      e.alias === undefined
+    ) {
+      cliArgs[e.name] = { spec, config }
+      continue
+    }
     const native = typeof spec !== 'string' && 'tools' in spec
     cliArgs[e.name] = {
       spec,
       config,
       interfaces: {
-        codeMode: e.code_mode ?? true,
+        codeMode: e.code_mode ?? (!(spec instanceof CLI) || spec.program === null),
         mcp: e.mcp_enabled ?? native,
         shell: e.shell_enabled ?? !native,
         alias: e.alias ?? e.name,

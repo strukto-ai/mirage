@@ -212,6 +212,41 @@ describe('a functions CLI and the code mode', () => {
 describe('resolveToolOverrides', () => {
   const pointer = { from: 'fake-cli', ref: 'r', key: 'TOKEN' }
 
+  it('requires Code Mode opt-in for a replacement program', async () => {
+    const plain = new CLI({
+      spec: new CommandSpec({ name: 'reports' }),
+      handlers: { '': new CLIHandler({ fn: echo }) },
+    })
+    const program = new CLI({ spec: plain.spec, program: '/opt/reports', machine: 'sandbox' })
+    const src = new Workspace({})
+    let state: WorkspaceStateDict
+    try {
+      src.registerCli('reports', plain)
+      src.registerCli('shared', plain, null, { mcp: true })
+      src.registerCli('yearly', program, null, { codeMode: true })
+      state = await toStateDict(src)
+    } finally {
+      await src.close()
+    }
+    const restored = await Workspace.fromState(
+      state,
+      {},
+      {},
+      {
+        reports: [program, null],
+        shared: [program, null],
+      },
+    )
+    try {
+      expect(restored.clis().get('reports')?.cli).toBe(program)
+      const session = await restored.session('agent')
+      expect([...session.cliFunctions('code').keys()]).toEqual(['mcp__yearly__yearly'])
+      expect([...session.cliFunctions('mcp').keys()]).toEqual(['mcp__shared__shared'])
+    } finally {
+      await restored.close()
+    }
+  })
+
   it.each(['url', 'spec', 'base_url'])('refuses a secret tool endpoint through %s', async (key) => {
     const source =
       key === 'url'
