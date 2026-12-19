@@ -165,6 +165,31 @@ describe('dropbox write', () => {
     expect(await account.run.bodies('POST', UPLOAD_ROUTE)).toEqual([])
   })
 
+  // Twin of test_an_add_upload_onto_a_file_is_a_conflict: Dropbox's
+  // files/upload reference: add mode never overwrites. A file at the path is
+  // a conflict (409 path/conflict), the same bytes too under strict_conflict;
+  // the same bytes without it answer the file as it is.
+  it('answers an add upload onto a file with a conflict', async () => {
+    await account.put('/a.txt', ENC.encode('hello'))
+    const add = (data: string, strict: boolean): Promise<unknown> =>
+      account.run.call('POST', UPLOAD_ROUTE, {
+        body: ENC.encode(data),
+        headers: {
+          'Dropbox-API-Arg': JSON.stringify({
+            path: '/a.txt',
+            mode: 'add',
+            autorename: false,
+            strict_conflict: strict,
+          }),
+          'Content-Type': 'application/octet-stream',
+        },
+      })
+    await expect(add('other', false)).rejects.toThrow('path/conflict')
+    await expect(add('hello', true)).rejects.toThrow('path/conflict')
+    expect(await add('hello', false)).toMatchObject({ name: 'a.txt' })
+    expect(text(await account.read('/a.txt'))).toBe('hello')
+  })
+
   it('uploads through the subfolder mount root', async () => {
     await account.mkdir('/Team/data')
     await write(account.accessor('/Team/data'), spec('/note.txt'), new Uint8Array([104]))

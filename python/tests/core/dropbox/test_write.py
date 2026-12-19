@@ -126,6 +126,38 @@ async def test_rejected_replacement_closes_started_source(account):
     assert closed == [True]
 
 
+# Dropbox's files/upload reference: add mode never overwrites. A file at the
+# path is a conflict (409 path/conflict), the same bytes too under
+# strict_conflict; the same bytes without it answer the file as it is.
+@pytest.mark.asyncio
+async def test_an_add_upload_onto_a_file_is_a_conflict(account):
+    await account.put("/a.txt", b"hello")
+
+    async def add(data, strict):
+        arg = {
+            "path": "/a.txt",
+            "mode": "add",
+            "autorename": False,
+            "strict_conflict": strict,
+        }
+        return await account.run.call(
+            "POST",
+            UPLOAD_ROUTE,
+            data=data,
+            headers={
+                "Dropbox-API-Arg": json.dumps(arg),
+                "Content-Type": "application/octet-stream",
+            },
+        )
+
+    with pytest.raises(AssertionError, match="path/conflict"):
+        await add(b"other", strict=False)
+    with pytest.raises(AssertionError, match="path/conflict"):
+        await add(b"hello", strict=True)
+    assert (await add(b"hello", strict=False))["name"] == "a.txt"
+    assert await account.read("/a.txt") == b"hello"
+
+
 @pytest.mark.asyncio
 async def test_write_uploads_through_subfolder_root(account):
     await account.mkdir("/Team/data")
