@@ -400,10 +400,12 @@ impl Listing {
 }
 
 /// Bury `names` in `folder`'s tombstones, each marked a folder where its
-/// listing, a listing of its own or its row says so.
+/// listing, a listing of its own, a shed that dropped one or its row says
+/// so.
 fn bury<'n, R>(
     listings: &Map<Held, Listing>,
     entries: &Entries<R>,
+    shed: &Set<Held>,
     tombstones: &mut Map<Held, Names>,
     folder: &[u8],
     names: impl IntoIterator<Item = &'n [u8]>,
@@ -427,6 +429,7 @@ fn bury<'n, R>(
             .and_then(|listing| listing.flag(name))
             .unwrap_or(false)
             || listings.contains_key(&key[..])
+            || shed.contains(&key[..])
             || entries.get(&key).is_some_and(|row| row.dir);
         match at {
             Some(at) => buried.folders[at] = folder_child,
@@ -700,11 +703,24 @@ impl<R> RAMIndex<R> {
     fn drop_row(&mut self, key: &[u8]) {
         if let Some(old) = self.entries.remove(key) {
             self.released.push(old.row);
+            self.lower_shed_past();
         }
     }
 
+    /// After rows go, bring the shed threshold back toward the limit: the
+    /// allowance a shed gave an oversized folder lasts only while the rows
+    /// that needed it remain.
+    fn lower_shed_past(&mut self) {
+        if let Some(limit) = self.limit {
+            let room = limit.max(self.entries.table.len() + limit / 4);
+            self.shed_past = self.shed_past.min(room);
+        }
+    }
+
+    /// Whether `key` is known as a folder: its row says so, or a shed
+    /// dropped its listing.
     fn is_folder(&self, key: &[u8]) -> bool {
-        self.entries.get(key).is_some_and(|row| row.dir)
+        self.entries.get(key).is_some_and(|row| row.dir) || self.shed.contains(key)
     }
 
     /// Bury `names` in `folder`'s tombstones.
@@ -712,6 +728,7 @@ impl<R> RAMIndex<R> {
         bury(
             &self.listings,
             &self.entries,
+            &self.shed,
             &mut self.tombstones,
             folder,
             names,
@@ -727,6 +744,7 @@ impl<R> RAMIndex<R> {
         bury(
             &self.listings,
             &self.entries,
+            &self.shed,
             &mut self.tombstones,
             folder,
             listing.children.names(),
@@ -986,15 +1004,18 @@ impl<R> RAMIndex<R> {
         let mut gone = Vec::new();
         if partial {
             self.bury_listed(path);
+            let (listings, entries, shed) = (&self.listings, &self.entries, &self.shed);
             let folders = kids.names().filter(|name| {
                 key.truncate(prefix.len());
                 key.extend_from_slice(name);
-                self.listings.contains_key(&key[..])
-                    || self.entries.get(&key).is_some_and(|row| row.dir)
+                listings.contains_key(&key[..])
+                    || shed.contains(&key[..])
+                    || entries.get(&key).is_some_and(|row| row.dir)
             });
             bury(
                 &self.listings,
                 &self.entries,
+                &self.shed,
                 &mut self.tombstones,
                 path,
                 folders,
@@ -1251,9 +1272,30 @@ impl<R> RAMIndex<R> {
         }
     }
 
-    /// Drop one folder's listing and its children's rows, burying them.
+    /// Drop the rows of the children `folder`'s tombstones name, the
+    /// rows a listing a shed dropped named.
+    fn drop_buried_rows(&mut self, folder: &[u8]) {
+        let Some(buried) = self.tombstones.get(folder) else {
+            return;
+        };
+        let prefix = prefix_of(folder);
+        let keys: Vec<Text> = buried
+            .names()
+            .map(|name| [prefix.as_slice(), name].concat())
+            .collect();
+        for key in keys {
+            self.drop_row(&key);
+        }
+    }
+
+    /// Drop one folder's listing and its children's rows, burying them. A
+    /// folder a shed dropped loses the rows of the names it had listed,
+    /// and no longer counts as held.
     pub fn invalidate_dir(&mut self, path: &[u8]) {
         self.bury_listed(path);
+        if self.shed.remove(path) {
+            self.drop_buried_rows(path);
+        }
         let Some(listing) = self.listings.remove(path) else {
             return;
         };
@@ -1304,6 +1346,7 @@ impl<R> RAMIndex<R> {
         self.listings.retain(|key, _| !doomed(key));
         self.used.retain(|key, _| !doomed(key));
         self.shed.retain(|key| !doomed(key));
+        self.lower_shed_past();
     }
 
     /// Expire every listing without dropping it, so a lookup tells an
@@ -1424,6 +1467,61 @@ mod tests {
         assert!(store.shed.contains(&b"/c"[..]));
         store.invalidate_prefix(b"/c", &[], false);
         assert!(!store.holds_subtree(b"/c"));
+    }
+
+    #[test]
+    fn a_shed_folder_still_reads_as_a_folder() {
+        let mut store = RAMIndex::new(10.0);
+        store.set_limit(Some(4));
+        set(
+            &mut store,
+            "/d/a",
+            &[("1", false), ("2", false), ("3", false), ("4", false)],
+            0.0,
+        );
+        store.put(b"/z/1", 0, false);
+        assert!(store.shed.contains(&b"/d/a"[..]));
+        let gone = set(&mut store, "/d", &[("a", false)], 1.0);
+        assert_eq!(
+            gone,
+            [Evicted {
+                path: b"/d/a".to_vec(),
+                folder: true
+            }]
+        );
+    }
+
+    #[test]
+    fn invalidating_a_shed_folder_drops_what_came_back_and_its_marker() {
+        let mut store = RAMIndex::new(10.0);
+        store.set_limit(Some(4));
+        set(&mut store, "/a", &[("x", false), ("y", false)], 0.0);
+        let four: Vec<String> = (0..4).map(|at| format!("f{at}")).collect();
+        let rows: Vec<(&str, bool)> = four.iter().map(|name| (name.as_str(), false)).collect();
+        set(&mut store, "/b", &rows, 0.0);
+        assert!(store.shed.contains(&b"/a"[..]));
+        store.put(b"/a/x", 9, false);
+        store.invalidate_dir(b"/a");
+        assert!(store.get(b"/a/x").is_none());
+        assert!(!store.holds_subtree(b"/a"));
+    }
+
+    #[test]
+    fn the_shed_threshold_comes_back_once_an_oversized_folder_goes() {
+        let mut store = RAMIndex::new(10.0);
+        store.set_limit(Some(4));
+        let eight: Vec<String> = (0..8).map(|at| format!("f{at}")).collect();
+        let rows: Vec<(&str, bool)> = eight.iter().map(|name| (name.as_str(), false)).collect();
+        set(&mut store, "/big", &rows, 0.0);
+        store.put(b"/x/1", 0, false);
+        assert!(store.shed_past > 4);
+        store.invalidate_prefix(b"/big", &[], false);
+        assert_eq!(store.shed_past, 4);
+        let four: Vec<String> = (0..4).map(|at| format!("f{at}")).collect();
+        let rows: Vec<(&str, bool)> = four.iter().map(|name| (name.as_str(), false)).collect();
+        set(&mut store, "/a", &rows, 1.0);
+        set(&mut store, "/b", &rows, 1.0);
+        assert_eq!(store.list_dir(b"/a", None, 2.0), Listed::Missing);
     }
 
     #[test]
