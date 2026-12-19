@@ -474,7 +474,8 @@ async def format_multi(
     unsized = False
     # Sizes taken from stats are asked together, as many as the mount
     # takes at once, so operands no batch read answered (missing ones)
-    # cost one round.
+    # cost one round; a file whose stat gives no size is read and counted
+    # in it.
     together = (
         mounts.concurrent_reads(paths[0].virtual)
         if paths and mounts is not None and mounts.concurrent_reads is not None
@@ -497,7 +498,13 @@ async def format_multi(
             if is_stdin(path):
                 return None
             try:
-                return await size_of_path(path), None
+                size = await size_of_path(path)
+                if size is None:
+                    source = read(path)
+                    if inspect.isawaitable(source):
+                        source = await source
+                    size = (await wc(source, flags=flags)).bytes_
+                return size, None
             except FS_ERRORS as exc:
                 return None, exc
 

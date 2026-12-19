@@ -18,6 +18,8 @@ import { REFUSED } from '../../spec/constants.ts'
 import type { ParsedFlagValue } from '../../spec/types.ts'
 import { mountKey, mountPrefixOf, underPath } from '../../../utils/key_prefix.ts'
 import { atOffsets, say } from '../utils/operands.ts'
+import { OPERAND_CONCURRENCY } from '../constants.ts'
+import { boundedMap } from '../../../concurrency/limiter.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import {
   LINK_TARGET_KEY,
@@ -958,8 +960,11 @@ async function sortOperands(
   timeKind: LsTimeKind,
   quote: Quote | null,
 ): Promise<Operand[]> {
-  const keys: FileStat[] = []
-  for (const operand of operands) keys.push(await operandKey(operand, sortBy, stat))
+  const keys = await boundedMap(
+    operands,
+    (operand) => operandKey(operand, sortBy, stat),
+    OPERAND_CONCURRENCY,
+  )
   const order = await orderRows(keys, sortBy, reverse, timeKind, false, quote)
   return order.flatMap((i) => operands[i] ?? [])
 }
@@ -1465,8 +1470,13 @@ export async function lsGeneric(
     // -d turns every operand into a plain row, sorted together and printed
     // with no headers.
     const collected: { row: FileStat; href: string }[] = []
-    for (const p of targets) {
-      const row = await operandRow(p, stat, links, childMounts, ctx.stdin ?? null, deref)
+    const foundRows = await boundedMap(
+      targets,
+      async (p) =>
+        [p, await operandRow(p, stat, links, childMounts, ctx.stdin ?? null, deref)] as const,
+      OPERAND_CONCURRENCY,
+    )
+    for (const [p, row] of foundRows) {
       if (row instanceof FileStat) collected.push({ row, href: p.virtual })
       else warnings.push(row)
     }
@@ -1523,10 +1533,21 @@ export async function lsGeneric(
   }
   const probed: Operand[] = []
   const budgets = new Map<Operand, WalkBudget>()
-  for (const p of targets) {
-    const budget = recursive ? new WalkBudget(p, walkOpts.mounts) : undefined
-    const opts = budget === undefined ? walkOpts : { ...walkOpts, budget }
-    const operand = await probeOperand(readdir, stat, p, opts, warnings, true)
+  // The operands are probed together, OPERAND_CONCURRENCY at once, and
+  // reported in operand order.
+  const probes = await boundedMap(
+    targets,
+    async (p) => {
+      const budget = recursive ? new WalkBudget(p, walkOpts.mounts) : undefined
+      const opts = budget === undefined ? walkOpts : { ...walkOpts, budget }
+      const said: LsWarning[] = []
+      const operand = await probeOperand(readdir, stat, p, opts, said, true)
+      return { operand, said, budget }
+    },
+    OPERAND_CONCURRENCY,
+  )
+  for (const { operand, said, budget } of probes) {
+    warnings.push(...said)
     if (budget !== undefined) budgets.set(operand, budget)
     probed.push(operand)
   }

@@ -333,20 +333,22 @@ async function formatMulti(
   let unsized = false
   const stdinSized = paths.some((p) => isStdin(p)) ? await stdinSize(ctx.stdin) : null
   // Sizes taken from stats are asked together, as many as the mount takes at
-  // once, so operands no batch read answered (missing ones) cost one round.
+  // once, so operands no batch read answered (missing ones) cost one round; a
+  // file whose stat gives no size is read and counted in it.
   const together =
     paths[0] === undefined ? 1 : (mountsOf(ctx)?.concurrentReads?.(paths[0].virtual) ?? 1)
   const presized =
     sized !== null && listedFrom === null && paths.length > 1 && together > 1
       ? await boundedMap(
           paths,
-          (p): Promise<{ size: number | null } | { error: unknown } | null> =>
-            isStdin(p)
-              ? Promise.resolve(null)
-              : sized(p).then(
-                  (size) => ({ size }),
-                  (error: unknown) => ({ error }),
-                ),
+          async (p): Promise<{ size: number | null } | { error: unknown } | null> => {
+            if (isStdin(p)) return null
+            try {
+              return { size: (await sized(p)) ?? (await wc(stream(p), ctx, parsed)).bytes }
+            } catch (error) {
+              return { error }
+            }
+          },
           together,
         )
       : null

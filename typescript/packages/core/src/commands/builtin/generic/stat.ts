@@ -17,6 +17,8 @@ import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { matchWord } from '../../spec/word_choice.ts'
 import { atOffsets, operandStat } from '../utils/operands.ts'
+import { OPERAND_CONCURRENCY } from '../constants.ts'
+import { boundedMap } from '../../../concurrency/limiter.ts'
 import { MemoryExhausted } from '../../../io/errors.ts'
 import { checkMemory } from '../../../io/memory.ts'
 import { IOResult } from '../../../io/types.ts'
@@ -656,22 +658,36 @@ async function fileSystems(
   statfs: StatfsFn | null,
   warnings: [number, string][] | null = null,
 ): Promise<CommandFnResult> {
+  const found = async (
+    p: PathSpec,
+  ): Promise<{ system: [string, CapacityResult] } | { error: unknown } | null> => {
+    if (p.rawPath === '-') return null
+    try {
+      await probe(p)
+      return { system: statfs !== null ? await statfs(p) : NO_FILE_SYSTEM }
+    } catch (e) {
+      if (!isFsError(e)) throw e
+      return { error: e }
+    }
+  }
   const lines: string[] = []
   const notes: [number, number, string][] = []
   let failed = false
-  for (const p of paths) {
-    if (p.rawPath === '-') {
+  // The operands are asked about together, OPERAND_CONCURRENCY at once, and
+  // reported in operand order.
+  const answers = await boundedMap(
+    paths,
+    async (p) => [p, await found(p)] as const,
+    OPERAND_CONCURRENCY,
+  )
+  for (const [p, answer] of answers) {
+    if (answer === null) {
       notes.push([lines.length, 0, `stat: ${FS_STDIN}\n`])
       failed = true
       continue
     }
-    let found: [string, CapacityResult]
-    try {
-      await probe(p)
-      found = statfs !== null ? await statfs(p) : NO_FILE_SYSTEM
-    } catch (e) {
-      if (!isFsError(e)) throw e
-      const strerror = fsStrerror(e)
+    if ('error' in answer) {
+      const strerror = fsStrerror(answer.error)
       notes.push([
         lines.length,
         0,
@@ -681,7 +697,7 @@ async function fileSystems(
       failed = true
       continue
     }
-    const [kind, cap] = found
+    const [kind, cap] = answer.system
     report(
       lines,
       notes,
@@ -760,48 +776,50 @@ export async function statGeneric(
   let failed = false
   const links = parsed.deref ? null : (linksOf(ctx) ?? null)
   const identity = identityOf(ctx)
-  for (const p of paths) {
-    // An operand `-` reports what standard input is attached to, as fstat
-    // answers it, and so does `/dev/stdin` (or `/dev/fd/0`) under -L, which
-    // follows the link to it.
-    if (p.rawPath === '-' || (parsed.deref && isStdin(p, false))) {
-      let attached: FileStat
-      try {
-        attached = await stdinFstat(ctx.stdin ?? null)
-      } catch (e) {
-        if (!isFsError(e)) throw e
-        const line =
-          p.rawPath === '-'
-            ? `stat: cannot stat standard input: ${String(fsStrerror(e))}\n`
-            : fsErrorLine('stat', p, enoent(p))
-        notes.push([lines.length, 0, line])
-        failed = true
-        continue
-      }
-      report(lines, notes, renderOne(attached, p.rawPath, fmt, identity, warnings), warnings)
-      continue
-    }
-    // GNU stat lstats: a symlink operand reports the link itself, not
-    // its target, unless -L asks to dereference. A link has no backend
-    // inode, so the namespace is the only authority for it.
-    const linked = parsed.deref
-      ? null
-      : (stdinLink(p, ctx.stdin ?? null) ?? links?.statAt(p.virtual) ?? null)
-    if (linked !== null) {
-      report(lines, notes, renderOne(linked, p.rawPath, fmt, identity, warnings), warnings)
-      continue
-    }
-    let s: FileStat
+  const found = async (p: PathSpec): Promise<{ stat: FileStat } | { error: unknown }> => {
     try {
-      s = await operandStat(p, stat, statPath, mountsOf(ctx), linksOf(ctx), parsed.deref)
+      // An operand `-` reports what standard input is attached to, as fstat
+      // answers it, and so does `/dev/stdin` (or `/dev/fd/0`) under -L,
+      // which follows the link to it.
+      if (p.rawPath === '-' || (parsed.deref && isStdin(p, false))) {
+        return { stat: await stdinFstat(ctx.stdin ?? null) }
+      }
+      // GNU stat lstats: a symlink operand reports the link itself, not
+      // its target, unless -L asks to dereference. A link has no backend
+      // inode, so the namespace is the only authority for it.
+      const linked = parsed.deref
+        ? null
+        : (stdinLink(p, ctx.stdin ?? null) ?? links?.statAt(p.virtual) ?? null)
+      if (linked !== null) return { stat: linked }
+      return {
+        stat: await operandStat(p, stat, statPath, mountsOf(ctx), linksOf(ctx), parsed.deref),
+      }
     } catch (e) {
-      // GNU stat keeps reporting the remaining operands, exit 1.
       if (!isFsError(e)) throw e
-      notes.push([lines.length, 0, fsErrorLine('stat', p, e)])
+      return { error: e }
+    }
+  }
+  // The operands are stat'ed together, OPERAND_CONCURRENCY at once, and
+  // reported in operand order.
+  const stats = await boundedMap(
+    paths,
+    async (p) => [p, await found(p)] as const,
+    OPERAND_CONCURRENCY,
+  )
+  for (const [p, s] of stats) {
+    if ('error' in s) {
+      // GNU stat keeps reporting the remaining operands, exit 1.
+      const line =
+        p.rawPath === '-'
+          ? `stat: cannot stat standard input: ${String(fsStrerror(s.error))}\n`
+          : parsed.deref && isStdin(p, false)
+            ? fsErrorLine('stat', p, enoent(p))
+            : fsErrorLine('stat', p, s.error)
+      notes.push([lines.length, 0, line])
       failed = true
       continue
     }
-    report(lines, notes, renderOne(s, p.rawPath, fmt, identity, warnings), warnings)
+    report(lines, notes, renderOne(s.stat, p.rawPath, fmt, identity, warnings), warnings)
   }
   return noted(lines, notes, parsed.printf, failed)
 }

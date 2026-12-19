@@ -15,8 +15,10 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { materialize } from '../../../io/types.ts'
 import * as rs from '../../../rs/stream.ts'
-import type { FileStat } from '../../../types.ts'
-import { MountMode, PathSpec } from '../../../types.ts'
+import { enoent } from '../../../errors/fs.ts'
+import { type FileRead, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
+import { BaseVFS } from '../../../vfs/base.ts'
+import type { Handed } from '../../../vfs/types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { Context } from '../../config.ts'
@@ -398,6 +400,78 @@ it('asks the sizes of operands no batch read answered together', async () => {
         'wc: /m/y: No such file or directory\n' +
         'wc: /m/z: No such file or directory\n',
     )
+    expect(vfs.most).toBe(3)
+  } finally {
+    await ws.close()
+  }
+})
+
+const UNSIZED = new Map([
+  ['a', 'x'],
+  ['b', 'xx'],
+  ['c', 'xxx'],
+])
+
+// A mount whose stat knows no size and whose batch read answers stats alone,
+// so `wc -c` reads each file; a read yields a turn first, counting how many
+// run at once.
+class UnsizedVFS extends BaseVFS {
+  running = 0
+  most = 0
+
+  constructor() {
+    super({ name: 'unsized' })
+  }
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    if (path.vfsPath === '') {
+      return Promise.resolve(new FileStat({ name: '/', type: FileType.DIRECTORY }))
+    }
+    if (!UNSIZED.has(path.vfsPath)) return Promise.reject(enoent(path))
+    return Promise.resolve(new FileStat({ name: path.vfsPath, type: FileType.FILE }))
+  }
+
+  override async read(
+    path: PathSpec,
+    _handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<Uint8Array> {
+    this.running += 1
+    this.most = Math.max(this.most, this.running)
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const data = new TextEncoder().encode(UNSIZED.get(path.vfsPath) ?? '')
+      return data.slice(offset, size === null ? undefined : offset + size)
+    } finally {
+      this.running -= 1
+    }
+  }
+
+  override readMany(
+    paths: readonly PathSpec[],
+    { firstLines }: { firstLines?: number; lastLines?: number },
+  ): Promise<AsyncIterable<FileRead> | null> {
+    if (firstLines !== 0) return Promise.resolve(null)
+    return Promise.resolve(this.stats(paths))
+  }
+
+  private async *stats(paths: readonly PathSpec[]): AsyncIterable<FileRead> {
+    for (const path of paths) {
+      if (UNSIZED.has(path.vfsPath)) {
+        yield { path, data: new Uint8Array(), stat: await this.stat(path) }
+      }
+    }
+  }
+}
+
+it('reads the files a stat gives no size together', async () => {
+  const vfs = new UnsizedVFS()
+  const ws = new Workspace({ '/m': vfs })
+  try {
+    const result = await ws.shell('wc -c /m/a /m/b /m/c')
+    expect(result.exitCode).toBe(0)
+    expect(new TextDecoder().decode(result.stdout)).toBe('1 /m/a\n2 /m/b\n3 /m/c\n6 total\n')
     expect(vfs.most).toBe(3)
   } finally {
     await ws.close()

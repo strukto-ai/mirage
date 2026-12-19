@@ -283,6 +283,63 @@ async def test_ls_stats_directory_operands_only_for_metadata_sorts(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "options,asked,out",
+    [
+        (
+            {"sort_by": LsSortBy.NONE},
+            "readdir",
+            b"/a:\nitem\n\n/b:\nitem\n\n/c:\nitem\n",
+        ),
+        (
+            {"sort_by": LsSortBy.NONE, "list_dir": True},
+            "stat",
+            b"/a\n/b\n/c\n",
+        ),
+        (
+            {"sort_by": LsSortBy.TIME},
+            "stat",
+            b"/c:\nitem\n\n/b:\nitem\n\n/a:\nitem\n",
+        ),
+    ],
+    ids=["listing", "list_dir", "time_sort"],
+)
+async def test_ls_asks_for_its_operands_together(options, asked, out):
+    # The first operand's answer comes last; what ls prints still
+    # follows the operands.
+    paths = ["/a", "/b", "/c"]
+    tree = {
+        path: replace(_dir(path[1:]), modified=f"2026-01-0{day}T00:00:00Z")
+        for path, day in zip(paths, (1, 2, 3))
+    }
+    tree.update({f"{path}/item": _file("item") for path in paths})
+    readdir, stat = _make_fs_backend(tree)
+    flight = {"now": 0, "peak": 0}
+
+    def tracked(call, name):
+        async def run(p: PathSpec, *args, **kwargs):
+            if name == asked and p.virtual in paths:
+                flight["now"] += 1
+                flight["peak"] = max(flight["peak"], flight["now"])
+                for _ in range(len(paths) - paths.index(p.virtual)):
+                    await asyncio.sleep(0)
+                flight["now"] -= 1
+            return await call(p, *args, **kwargs)
+
+        return run
+
+    output, io = await ls(
+        [_spec(p) for p in paths],
+        readdir=tracked(readdir, "readdir"),
+        stat=tracked(stat, "stat"),
+        **options,
+    )
+    assert await materialize(output) == out
+    assert (io.exit_code, io.stderr or b"") == (LS_OK, b"")
+    assert flight["peak"] == len(paths)
+
+
+@pytest.mark.asyncio
 async def test_ls_all_measures_each_name_once_for_width_sort():
     tree = {"/": _dir("/")}
     for name in ("apple.txt", "Banana.txt", "CHERRY.txt"):

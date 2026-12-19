@@ -17,6 +17,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
+from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic.sort import engine_config
 from mirage.commands.builtin.utils import formatting
 from mirage.commands.builtin.utils.identity import Identity, identity_of
@@ -39,6 +40,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import REFUSED
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.concurrency.limiter import bounded_map
 from mirage.errors.classify import is_entry_error
 from mirage.errors.constants import MISS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import enoent, fs_strerror, strerror_of
@@ -1453,9 +1455,11 @@ async def _sort_operands(
     time_kind: LsTimeKind = LsTimeKind.MTIME,
     quote: Quote | None = None,
 ) -> list[Operand]:
-    keys = [
-        await _operand_key(o, sort_by=sort_by, stat=stat) for o in operands
-    ]
+    keys = await bounded_map(
+        operands,
+        functools.partial(_operand_key, sort_by=sort_by, stat=stat),
+        OPERAND_CONCURRENCY,
+    )
     return [
         operands[i]
         for i in _order_rows(
@@ -1818,10 +1822,19 @@ async def ls(
         # printed with no headers.
         rows: list[FileStat] = []
         row_hrefs: list[str] = []
-        for p in paths:
-            row = await _operand_row(
-                p, stat, links, child_mounts, stdin, deref
-            )
+        found_rows = await bounded_map(
+            paths,
+            functools.partial(
+                _operand_row,
+                stat=stat,
+                links=links,
+                child_mounts=child_mounts,
+                stdin=stdin,
+                deref=deref,
+            ),
+            OPERAND_CONCURRENCY,
+        )
+        for p, row in zip(paths, found_rows, strict=True):
             if isinstance(row, LsWarning):
                 warnings.append(row)
                 continue
@@ -1889,9 +1902,19 @@ async def ls(
     )
     operands: list[Operand] = []
     budgets: dict[int, WalkBudget] = {}
-    for p in paths:
+
+    async def probed(
+        p: PathSpec,
+    ) -> tuple[Operand, list[LsWarning], WalkBudget | None]:
         budget = WalkBudget(p, mounts) if recursive else None
         operand, p_ws = await probe(p, budget=budget)
+        return operand, p_ws, budget
+
+    # The operands are probed together, OPERAND_CONCURRENCY at once, and
+    # reported in operand order.
+    for operand, p_ws, budget in await bounded_map(
+        paths, probed, OPERAND_CONCURRENCY
+    ):
         warnings.extend(p_ws)
         if budget is not None:
             budgets[id(operand)] = budget

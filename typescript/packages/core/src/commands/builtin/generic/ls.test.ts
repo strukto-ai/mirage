@@ -253,6 +253,46 @@ describe('lsGeneric', () => {
     },
   )
 
+  // The first operand's answer comes last; what ls prints still follows the
+  // operands.
+  it.each([
+    ['listing', { U: true }, 'readdir', '/a:\nitem\n\n/b:\nitem\n\n/c:\nitem\n'],
+    ['list_dir', { U: true, directory: true }, 'stat', '/a\n/b\n/c\n'],
+    ['time_sort', { t: true }, 'stat', '/c:\nitem\n\n/b:\nitem\n\n/a:\nitem\n'],
+  ] as const)('asks for its operands together (%s)', async (_case, flags, asked, out) => {
+    const paths = ['/a', '/b', '/c']
+    const flight = { now: 0, peak: 0 }
+    const tracked = async <T>(name: string, p: PathSpec, answer: T): Promise<T> => {
+      const at = paths.indexOf(key(p))
+      if (name === asked && at >= 0) {
+        flight.now += 1
+        flight.peak = Math.max(flight.peak, flight.now)
+        for (let turn = at; turn < paths.length; turn++) await Promise.resolve()
+        flight.now -= 1
+      }
+      return answer
+    }
+    const [body, io] = await drained(
+      lsGeneric(
+        paths.map(spec),
+        ctx(flags),
+        (p) => tracked('readdir', p, paths.includes(key(p)) ? [`${key(p)}/item`] : []),
+        (p) =>
+          tracked(
+            'stat',
+            p,
+            new FileStat({
+              name: key(p).split('/').pop() ?? '',
+              type: paths.includes(key(p)) ? FileType.DIRECTORY : FileType.FILE,
+              modified: `2026-01-0${String(paths.indexOf(key(p)) + 2)}T00:00:00Z`,
+            }),
+          ),
+      ),
+    )
+    expect([io.exitCode, DEC.decode(body)]).toEqual([LS_OK, out])
+    expect(flight.peak).toBe(paths.length)
+  })
+
   // On a mount that keeps no listing index each entry's stat is a
   // backend request; a whole directory's worth at once is a burst.
   it('stats one entry at a time', async () => {

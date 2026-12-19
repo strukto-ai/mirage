@@ -1,3 +1,4 @@
+import asyncio
 from functools import partial
 
 import pytest
@@ -292,6 +293,45 @@ async def test_long_incomplete_directive_is_linear():
 async def test_missing_operand_raises():
     with pytest.raises(ValueError, match="missing operand"):
         await stat([], stat_fn=partial(_const_stat, _fs()), c="%n")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "f,refusal",
+    [
+        (False, "cannot statx '/data/gone'"),
+        (True, "cannot read file system information for '/data/gone'"),
+    ],
+    ids=["stat", "file_system"],
+)
+async def test_stat_asks_for_its_operands_together(f, refusal):
+    # The first operand's answer comes last; the report still follows
+    # the operands, the missing one's line in its place.
+    names = ["/data/a", "/data/gone", "/data/c"]
+    flight = {"now": 0, "peak": 0}
+
+    async def slow_stat(p: PathSpec) -> FileStat:
+        flight["now"] += 1
+        flight["peak"] = max(flight["peak"], flight["now"])
+        for _ in range(len(names) - names.index(p.virtual)):
+            await asyncio.sleep(0)
+        flight["now"] -= 1
+        if p.virtual == "/data/gone":
+            raise FileNotFoundError(p.virtual)
+        return _fs(name=p.virtual.rsplit("/", 1)[-1])
+
+    out, io = await stat(
+        [PathSpec.from_str_path(name) for name in names],
+        stat_fn=slow_stat,
+        c="%n",
+        f=f,
+    )
+    assert await materialize(out) == b"/data/a\n/data/c\n"
+    assert (io.exit_code, io.stderr) == (
+        1,
+        f"stat: {refusal}: No such file or directory\n".encode(),
+    )
+    assert flight["peak"] == len(names)
 
 
 async def _quota_fs(_p: PathSpec) -> tuple[str, CapacityResult]:
