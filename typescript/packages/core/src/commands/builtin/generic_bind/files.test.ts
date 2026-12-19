@@ -19,6 +19,8 @@ import { GlobLimitError } from '../../../errors/types.ts'
 import { yieldBytes } from '../../../io/stream.ts'
 import { type ByteSource, IOResult, materialize, OpReport } from '../../../io/types.ts'
 import { RecentChanges } from '../../../mount/changes.ts'
+import type { Policy } from '../../../policy/base.ts'
+import type { VfsContext } from '../../../policy/types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { BatchedRAM, HeldRAM, readers } from '../../../test-utils.ts'
 import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../types.ts'
@@ -355,6 +357,45 @@ it.each([
   expect(DEC.decode(out.stdout)).toBe('x\n'.repeat(12))
   expect(vfs.reads).toEqual(['/r/f00'])
   expect(vfs.batches).toEqual([names.slice(1).map((name) => `/r${name}`)])
+})
+
+const denyC: Policy = {
+  preVfs: (ctx: VfsContext) =>
+    ctx.call.name === 'read' && ctx.path.virtual === '/r/c'
+      ? { kind: 'deny', reason: 'sealed' }
+      : null,
+}
+
+// Installs a policy refusing reads of c as its read-ahead reads c.
+class SealingRAM extends RAMVFS {
+  ws: Workspace | null = null
+
+  override async read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<ByteSource> {
+    if (path.virtual === '/r/c' && this.ws !== null) this.ws.policies.add(denyC)
+    return await (super.read(path, handed, offset, size) as Promise<ByteSource>)
+  }
+}
+
+// Twin of test_a_held_file_meets_a_policy_installed_after_it_was_read_ahead: c
+// is read ahead while a policy refusing it is installed, so its read meets that
+// policy instead of being answered from the held bytes.
+it('makes a held file meet a policy installed after it was read ahead', async () => {
+  const vfs = new SealingRAM()
+  for (const name of ['a', 'b', 'c']) vfs.store.files.set(`/${name}`, ENC.encode(`${name}\n`))
+  const ws = new Workspace({ '/r': vfs })
+  open.push(ws)
+  vfs.ws = ws
+  const out = await ws.shell('cat /r/a /r/b /r/c')
+  expect([out.exitCode, DEC.decode(out.stdout), DEC.decode(out.stderr)]).toEqual([
+    1,
+    'a\nb\n',
+    'cat: /r/c: Permission denied\n',
+  ])
 })
 
 // A live source that reads each file on its own, two at once; the read of f02

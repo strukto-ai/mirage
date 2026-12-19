@@ -2679,6 +2679,9 @@ export class Dispatcher {
     const gate = this.caller?.ruleGate ?? null
     const changes = this.namespace.registry.changes
     const count = changes.count
+    const generation = this.policies.generation
+    const access = this.access
+    const vis = access?.visibility ?? null
     const links = this.namespace.symlinkTargets()
     const judged = await this.policies.wantsFor('postVfs', this.sessionId())
     let holdable = false
@@ -2753,6 +2756,10 @@ export class Dispatcher {
       count,
       links: held.size > 0 ? links : null,
       currentLinks: held.size > 0 ? () => this.namespace.symlinkTargets() : null,
+      checksStand:
+        held.size > 0
+          ? () => this.policies.generation === generation && (access?.visibility ?? null) === vis
+          : null,
       concurrentReads:
         batches.size > 0 || alone.length > 0
           ? Math.min(...[...batches.values()].map(([mount]) => mount.vfs.concurrentReads), ...alone)

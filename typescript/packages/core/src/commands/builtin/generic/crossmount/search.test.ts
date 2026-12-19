@@ -766,3 +766,42 @@ it('walks an operand of a search across mounts before later stats land', async (
     await ws.close()
   }
 })
+
+// Twin of test_a_reader_that_stops_waits_on_no_later_operand_stat: the later
+// operand's stat, asked ahead, never answers; the reader stops after the first
+// operand's output and is not held up by it.
+it('waits on no later operand stat once its reader stops', async () => {
+  const stalled = deferred<undefined>()
+  const dispatch: DispatchFn = async (op, path) => {
+    if (op === 'stat' && path.virtual === '/m2/b') await stalled.promise
+    return [new FileStat({ name: path.virtual, type: FileType.FILE }), new IOResult()]
+  }
+  const native: RunSingle = (_cmd, operands) => {
+    const virtual = operands[0]?.virtual ?? ''
+    // eslint-disable-next-line @typescript-eslint/require-await
+    async function* out(): AsyncGenerator<Uint8Array> {
+      yield new TextEncoder().encode(`${virtual}:x\n`)
+    }
+    return Promise.resolve([out(), new IOResult()])
+  }
+  const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
+  const [stream] = await runSearch(
+    { name: 'grep', paths, texts: ['x'], flags: { recursive: true } },
+    {
+      dispatch,
+      runNative: native,
+      files: undefined,
+      cwd: '/',
+      utf8: false,
+      signal: undefined,
+    },
+  )
+  const output = (stream as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+  try {
+    const first = await output.next()
+    expect(new TextDecoder().decode(first.value as Uint8Array)).toBe('/m1/a:x\n')
+    await output.return?.()
+  } finally {
+    stalled.resolve(undefined)
+  }
+})

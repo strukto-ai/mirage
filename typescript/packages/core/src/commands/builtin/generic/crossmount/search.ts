@@ -53,7 +53,7 @@ import { Totals, splitFooter, type RgFlags } from '../../rg_search.ts'
 import { formatTotals, openRg } from '../../rg_stream.ts'
 import { formatRecords } from '../../utils/output.ts'
 import { concat } from '../../../../utils/bytes.ts'
-import { makeAbortError } from '../../../../utils/abort.ts'
+import { abortable, makeAbortError } from '../../../../utils/abort.ts'
 import { chunks } from '../../../../io/cooperative.ts'
 import { currentCaller, withCaller } from '../../../../context/session_context.ts'
 import { LinkResolver, linkView, mountView } from '../../utils/links.ts'
@@ -114,9 +114,10 @@ function operandStats(
   }
   return boundedMapStream(
     asked,
-    async (path): Promise<FileStat | Error> => {
+    async (path, stop): Promise<FileStat | Error> => {
       try {
-        const [info] = await dispatch('stat', path, [], { nofollow: true })
+        // A search closed early stops waiting on a stat nothing will use.
+        const [info] = await abortable(dispatch('stat', path, [], { nofollow: true }), stop)
         return info as FileStat
       } catch (err) {
         if (!isFsError(err) || !(err instanceof Error)) throw err

@@ -75,6 +75,10 @@ class ReadBatch:
         current_links (Callable[[], Mapping[str, str]] | None): answers
             the namespace's links as they stand, a new table once one
             changed; None while nothing is held.
+        checks_stand (Callable[[], bool] | None): answers whether the
+            policies and the session's visibility the reads were checked
+            against still stand, as a reused answer must; None while
+            nothing is held.
         concurrent_reads (int | None): how many files the mounts it
             warmed, and the live sources it reads file by file, read at
             once, the fewest any of them does
@@ -88,13 +92,15 @@ class ReadBatch:
     count: int = 0
     links: Mapping[str, str] | None = None
     current_links: Callable[[], Mapping[str, str]] | None = None
+    checks_stand: Callable[[], bool] | None = None
     concurrent_reads: int | None = None
 
     def take(self, virtual: str) -> bytes | None:
         """The bytes held for ``virtual``, handed out once; None when none
-        are held, a change has reached the file or a link has changed
-        since they were read, or the caller's unit holds a write of it,
-        which its read is served from instead.
+        are held, a change has reached the file, a link, a policy or the
+        session's visibility has changed since they were read, or the
+        caller's unit holds a write of it, which its read is served from
+        instead. A read left to make meets every check in force then.
 
         Args:
             virtual (str): the path as the caller names it.
@@ -108,6 +114,8 @@ class ReadBatch:
         ):
             return None
         if self.changes.reached_since(self.count, (virtual, held.followed)):
+            return None
+        if self.checks_stand is not None and not self.checks_stand():
             return None
         stage = current_caller().stage
         if (
