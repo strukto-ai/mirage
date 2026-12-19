@@ -195,8 +195,9 @@ from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import declared
 from mirage.vfs.constants import WRITE_EFFECTS
 from mirage.vfs.types import Effect, Target, VfsCall
+from mirage.view.constants import WALK_REMAINING_DEPTH
 from mirage.view.namespace_view import merge_readdir, namespace_listing
-from mirage.view.types import WALK_REMAINING_DEPTH, _DirectoryReadDepth
+from mirage.view.types import _DirectoryReadDepth
 from mirage.workspace.dispatcher.constants import (
     CALLS,
     COPY_OPS,

@@ -143,7 +143,8 @@ import {
   type ReadDirOptions,
   type WriteResult,
 } from '../../vfs/types.ts'
-import { WALK_REMAINING_DEPTH, type OpKwargs, type SessionAccess } from '../../view/types.ts'
+import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
+import type { OpKwargs, SessionAccess } from '../../view/types.ts'
 import {
   answered,
   cliVoice,

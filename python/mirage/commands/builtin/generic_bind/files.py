@@ -81,8 +81,8 @@ from mirage.types import (
 from mirage.utils.glob_walk import ResolveGlobFn, make_resolve_glob
 from mirage.utils.hidden import move_reveals
 from mirage.utils.path import CycleError
+from mirage.view.constants import WALK_REMAINING_DEPTH
 from mirage.view.types import (
-    WALK_REMAINING_DEPTH,
     MountView,
     SessionAccess,
     _DirectoryReadDepth,

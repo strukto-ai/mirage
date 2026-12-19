@@ -16,9 +16,7 @@ import type { IndexCacheStore } from '../cache/index/store.ts'
 import type { ByteSource, IOResult, OpReport } from '../io/types.ts'
 import { type ShellValue, type VarAttr } from '../shell/variable.ts'
 import type { FileStat, Limit, MountMode, PathSpec, SetAttrFields, Visibility } from '../types.ts'
-
-/** Internal advice from a walk frame, subject to dispatch admission at the named path. */
-export const WALK_REMAINING_DEPTH = Symbol('walk remaining depth')
+import type { WALK_REMAINING_DEPTH } from './constants.ts'
 
 interface DirectoryReadDepth {
   readonly path: PathSpec

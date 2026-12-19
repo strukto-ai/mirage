@@ -22,8 +22,6 @@ from mirage.types import FileStat, Limit, MountMode, PathSpec, Visibility
 
 T = TypeVar("T")
 
-WALK_REMAINING_DEPTH = "_directory_read_depth"
-
 
 @dataclass(frozen=True, slots=True)
 class _DirectoryReadDepth:

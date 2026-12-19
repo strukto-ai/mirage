@@ -41,7 +41,8 @@ import { moveReveals } from '../../../utils/hidden.ts'
 import { CycleError } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import { WALK_REMAINING_DEPTH, type MountView, type SessionAccess } from '../../../view/types.ts'
+import { WALK_REMAINING_DEPTH } from '../../../view/constants.ts'
+import type { MountView, SessionAccess } from '../../../view/types.ts'
 import {
   READ_AHEAD_BYTES,
   READ_AHEAD_HELD,

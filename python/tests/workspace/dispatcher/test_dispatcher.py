@@ -4223,6 +4223,10 @@ async def test_direct_readdir_rejects_provider_options():
     assert vfs.asked == []
 
 
+def _unexpected_read_depth() -> int:
+    pytest.fail("raw dispatcher forwarded an internal callback")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "name,level", [("readdir", {}), ("read_tree", {"level": True})]
@@ -4230,9 +4234,6 @@ async def test_direct_readdir_rejects_provider_options():
 async def test_raw_directory_dispatch_cannot_request_deeper_provider_work(
     name, level
 ):
-    def unexpected():
-        pytest.fail("raw dispatcher forwarded an internal callback")
-
     vfs = KeywordRAM()
     path = _path("/ram/d")
     with Workspace({"/ram": Mount(vfs, index=IndexConfig(ttl=600))}) as ws:
@@ -4241,7 +4242,7 @@ async def test_raw_directory_dispatch_cannot_request_deeper_provider_work(
             path,
             limit=2,
             _directory_read_depth={"path": path, "depth": 5},
-            _read_depth=unexpected,
+            _read_depth=_unexpected_read_depth,
             **level,
         )
     assert vfs.asked == [ReadDirOptions(limit=2)]

@@ -28,11 +28,13 @@ from mirage import (
     IOResult,
     MountMode,
     PathSpec,
+    ReadDirOptions,
     Workspace,
     command,
     register_vfs,
 )
 from mirage.io.types import ByteSource, materialize
+from mirage.types import DirListing
 from mirage.utils.key_prefix import mounted_path
 
 # A whole custom backend in one script: a BaseVFS whose methods answer
@@ -98,12 +100,24 @@ class PagesVFS(BaseVFS):
 
     # Each child is listed as its stat answers it, so a listing also
     # answers the stats of what it names.
-    async def readdir(self, path: PathSpec) -> list[FileStat]:
+    async def readdir(
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
+    ) -> DirListing:
         node = _node(self.accessor.pages, path.vfs_path)
         if not isinstance(node, dict):
             raise NotADirectoryError(path.virtual)
         known = self.accessor.known_sizes
-        return [_row(name, child, known) for name, child in node.items()]
+
+        def rows(folder: dict) -> list[FileStat]:
+            return [_row(name, child, known) for name, child in folder.items()]
+
+        # A bounded walk can reuse complete listings one level deeper.
+        seeds = {}
+        if options.remaining_depth > 1:
+            for name, child in node.items():
+                if isinstance(child, dict):
+                    seeds[name] = rows(child)
+        return DirListing(entries=rows(node), seeds=seeds)
 
     # reads_ranges stays False, so a byte window is cut from the whole page
     # for us and read takes no offset or size.
@@ -245,10 +259,10 @@ async def main():
     )
 
     for line in (
+        "find /wiki -maxdepth 2 -name '*.md'",
         "ls /wiki/guides",
         "cat /wiki/notes.md",
         "grep -r Quickstart /wiki/",
-        "find /wiki -name '*.md'",
         "wc -l /wiki/guides/quickstart.md",
         "wiki_titles",
         "cat /wiki/missing.md",
