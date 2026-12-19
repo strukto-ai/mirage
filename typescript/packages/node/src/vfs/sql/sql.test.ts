@@ -733,6 +733,30 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     expect(await stages()).toEqual([[ino], [`stage:${String(ino)}`]])
   })
 
+  it('fails a stream whose stage a sweep dropped, leaving none of its bytes', async () => {
+    // At its next block (EIO), rather than land them where nothing will name them.
+    await ops(vfs).write(at('/f'), enc.encode('old'))
+    async function* parts(): AsyncIterable<Uint8Array> {
+      yield new Uint8Array(FLUSH_BYTES + 1).fill(120)
+      const [row] = await driver.query("SELECT key FROM fs_config WHERE key LIKE 'stage:%'")
+      const ino = Number(String(row?.key).split(':')[1])
+      await driver.batch([
+        { sql: "DELETE FROM fs_config WHERE key LIKE 'stage:%'" },
+        { sql: `DELETE FROM fs_data WHERE ino = ${String(ino)}` },
+        { sql: `DELETE FROM fs_inode WHERE ino = ${String(ino)}` },
+      ])
+      yield new Uint8Array(FLUSH_BYTES + 1).fill(121)
+    }
+    await expect(vfs.write(at('/f'), parts(), undefined, undefined, true)).rejects.toMatchObject({
+      code: 'EIO',
+    })
+    expect(dec.decode(await bytes(vfs, '/f'))).toBe('old')
+    expect(await stages()).toEqual([[], []])
+    expect(
+      await driver.query('SELECT ino FROM fs_data WHERE ino NOT IN (SELECT ino FROM fs_inode)'),
+    ).toEqual([])
+  })
+
   it('drops a stage that was not handed back at once', async () => {
     // Its row lost on the way, rather than wait an hour for the sweep.
     const query = driver.query.bind(driver)

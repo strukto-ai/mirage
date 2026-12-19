@@ -28,16 +28,17 @@ redis.call('APPEND', KEYS[1], ARGV[1])
 return 1
 """
 
-# Name a stage in a file's place: its key renamed over the file's, kept
-# past the stage's expiry, and the file's time set. KEYS: stage, file,
-# modified. ARGV: the time, the bytes the writer sent. Returns 0, with
-# nothing changed, once the stage has expired, or holds other than those
-# bytes, as one a later block made again after it expired does.
+# Name a stage in a file's place: its expiry cleared first, so a refused
+# step never leaves a file that expires, then its key renamed over the
+# file's, and the file's time set. KEYS: stage, file, modified. ARGV: the
+# time, the bytes the writer sent. Returns 0, with nothing changed, once
+# the stage has expired, or holds other than those bytes, as one a later
+# block made again after it expired does.
 COMMIT_STAGE_SCRIPT = """
 if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
 if redis.call('STRLEN', KEYS[1]) ~= tonumber(ARGV[2]) then return 0 end
+redis.call('PERSIST', KEYS[1])
 redis.call('RENAME', KEYS[1], KEYS[2])
-redis.call('PERSIST', KEYS[2])
 redis.call('SET', KEYS[3], ARGV[1])
 return 1
 """

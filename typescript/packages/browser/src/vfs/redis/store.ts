@@ -580,7 +580,7 @@ export class UpstashRedisStore implements RedisStoreLike {
   }
 
   async dropStage(stage: string): Promise<void> {
-    await this.command(['DEL', stage])
+    await this.command(['DEL', stage, `${stage}:block`])
   }
 
   async truncateFile(

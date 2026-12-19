@@ -1111,6 +1111,40 @@ async def test_the_sweep_keeps_a_stage_its_writer_moved_on(vfs: SqlVFS):
     assert await _stages(vfs) == ([ino], [f"stage:{ino}"])
 
 
+# A stream that stood still while a sweep dropped its stage fails at its
+# next block (EIO) and leaves none of its bytes, rather than land them
+# where nothing will name them.
+@pytest.mark.asyncio
+async def test_a_stream_whose_stage_a_sweep_dropped_fails(vfs: SqlVFS):
+    accessor = vfs.accessor
+    await vfs.write(at("/f"), b"old")
+
+    async def parts() -> AsyncIterator[bytes]:
+        yield b"x" * (FLUSH_BYTES + 1)
+        rows = await accessor.query(
+            "SELECT key FROM fs_config WHERE key LIKE 'stage:%'"
+        )
+        ino = int(str(rows[0]["key"]).split(":")[1])
+        await accessor.batch(
+            [
+                SqlStatement("DELETE FROM fs_config WHERE key LIKE 'stage:%'"),
+                SqlStatement(f"DELETE FROM fs_data WHERE ino = {ino}"),
+                SqlStatement(f"DELETE FROM fs_inode WHERE ino = {ino}"),
+            ]
+        )
+        yield b"y" * (FLUSH_BYTES + 1)
+
+    with pytest.raises(OSError) as raised:
+        await vfs.write(at("/f"), parts(), atomic=True)
+    assert raised.value.errno == errno.EIO
+    assert await whole(vfs, "/f") == b"old"
+    assert await _stages(vfs) == ([], [])
+    stray = await accessor.query(
+        "SELECT ino FROM fs_data WHERE ino NOT IN (SELECT ino FROM fs_inode)"
+    )
+    assert stray == []
+
+
 # A stage made but not handed back, its row lost on the way, goes at once
 # rather than wait an hour for the sweep.
 @pytest.mark.asyncio

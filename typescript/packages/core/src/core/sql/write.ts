@@ -34,6 +34,7 @@ import {
   resizedFrom,
   touched,
   type Inode,
+  type InoRef,
   type Stamp,
 } from './inode.ts'
 import {
@@ -157,23 +158,19 @@ function stageValue(token: string): string {
   return `${String(wallSeconds())} ${token}`
 }
 
-// The statements that drop a stage, claimed through its row first: while
-// the row holds `value` (any, when null) it is marked as going, and only
-// on that mark does the stage's inode go, with its bytes, and only while no
-// entry names it. Every batch of its writer touches the row first, so a
-// database that runs batches side by side (Postgres) holds one until the
-// other has ended, and a stage is never dropped under a write that landed.
-function reapStage(
-  accessor: SqlAccessor,
-  key: string,
-  ino: number,
-  value: string | null,
-): SqlStatement[] {
+// The statements by which a sweep drops a stage a crash left, claimed
+// through its row first: while the row still holds the `value` the sweep
+// read, it is marked as going, and only on that mark does the stage's inode
+// go, with its bytes, and only while no entry names it. Every batch of a
+// writer touches its row first, so a database that runs batches side by side
+// (Postgres) holds one until the other has ended, and a sweep never drops a
+// stage whose writer landed a block since.
+function reapStage(accessor: SqlAccessor, key: string, ino: number, value: string): SqlStatement[] {
   const claimed = `EXISTS (SELECT 1 FROM fs_config c WHERE c.key = ? AND c.value = '${REAPING}')`
   return [
     {
-      sql: `UPDATE fs_config SET value = '${REAPING}' WHERE key = ?${value === null ? '' : ' AND value = ?'}`,
-      params: value === null ? [key] : [key, value],
+      sql: `UPDATE fs_config SET value = '${REAPING}' WHERE key = ? AND value = ?`,
+      params: [key, value],
     },
     ...dropInodes(accessor, [ino]).map((statement) => ({
       sql: `${statement.sql} AND ${claimed}`,
@@ -181,6 +178,26 @@ function reapStage(
     })),
     { sql: `DELETE FROM fs_config WHERE key = ? AND value = '${REAPING}'`, params: [key] },
   ]
+}
+
+// The statements by which a writer drops its own stage: its row, then its
+// inode and bytes while no entry names it, whether or not a sweep took the
+// row first, so a write that fails leaves none of its bytes.
+function dropStage(accessor: SqlAccessor, stage: Stage): SqlStatement[] {
+  return [
+    { sql: 'DELETE FROM fs_config WHERE key = ?', params: [stage.key] },
+    ...dropInodes(accessor, [stage.ino]),
+  ]
+}
+
+// The stage's inode as a statement names it while the stage's row stands:
+// none once a sweep dropped the stage, so a block written to it then fails
+// its batch rather than land where nothing will name it.
+function stageRef(stage: Stage): InoRef {
+  return {
+    sql: '(SELECT ino FROM fs_inode WHERE ino = ? AND EXISTS (SELECT 1 FROM fs_config WHERE key = ?))',
+    params: [stage.ino, stage.key],
+  }
 }
 
 // The stage whose row holds `value`, null for none.
@@ -228,7 +245,7 @@ async function openStage(accessor: SqlAccessor, path: PathSpec): Promise<Stage> 
   } catch (err) {
     try {
       const left = await registered(accessor, value, token)
-      if (left !== null) await accessor.batch(reapStage(accessor, left.key, left.ino, null))
+      if (left !== null) await accessor.batch(dropStage(accessor, left))
     } catch (dropped) {
       logger.debug?.('could not drop a stage that was not handed back', dropped)
     }
@@ -237,8 +254,15 @@ async function openStage(accessor: SqlAccessor, path: PathSpec): Promise<Stage> 
 }
 
 // Land `data` on the stage `FLUSH_BYTES` at a time, each block with the
-// second it landed on the stage's row; the bytes it holds.
-async function fillStage(accessor: SqlAccessor, stage: Stage, data: ByteSource): Promise<number> {
+// second it landed on the stage's row; the bytes it holds. A block that finds
+// the stage gone, dropped by a sweep while the stream stood still an hour,
+// fails the write (EIO).
+async function fillStage(
+  accessor: SqlAccessor,
+  path: PathSpec,
+  stage: Stage,
+  data: ByteSource,
+): Promise<number> {
   let size = 0
   let pending: Uint8Array[] = []
   let held = 0
@@ -249,13 +273,21 @@ async function fillStage(accessor: SqlAccessor, stage: Stage, data: ByteSource):
     held = 0
     const node: Inode | null =
       size === 0 ? null : { ino: stage.ino, mode: FILE, size, mtime: 0, mtimeNsec: 0 }
-    await accessor.batch([
-      {
-        sql: 'UPDATE fs_config SET value = ? WHERE key = ?',
-        params: [stageValue(stage.token), stage.key],
-      },
-      ...(await placeBytes(accessor, byIno(stage.ino), node, size, block)),
-    ])
+    try {
+      await accessor.batch([
+        {
+          sql: 'UPDATE fs_config SET value = ? WHERE key = ?',
+          params: [stageValue(stage.token), stage.key],
+        },
+        ...(await placeBytes(accessor, stageRef(stage), node, size, block)),
+      ])
+    } catch (err) {
+      const [row] = await accessor.query('SELECT 1 AS hit FROM fs_config WHERE key = ?', [
+        stage.key,
+      ])
+      if (row === undefined) throw fsError(path, 'EIO')
+      throw err
+    }
     size += block.byteLength
   }
   for await (const chunk of chunks(data)) {
@@ -347,12 +379,12 @@ async function landStaged(
 ): Promise<number> {
   const stage = await openStage(accessor, path)
   try {
-    const size = await fillStage(accessor, stage, data)
+    const size = await fillStage(accessor, path, stage, data)
     await nameStage(accessor, path, w, stage, size)
     return size
   } catch (err) {
     try {
-      await accessor.batch(reapStage(accessor, stage.key, stage.ino, null))
+      await accessor.batch(dropStage(accessor, stage))
     } catch (dropped) {
       logger.debug?.('could not drop the stage of a failed write', dropped)
     }

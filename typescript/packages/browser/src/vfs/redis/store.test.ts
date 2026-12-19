@@ -148,6 +148,14 @@ describe('UpstashRedisStore', () => {
     expect(await store.getFile('/f')).toBeNull()
   })
 
+  it('drops a stage with the block a failed move left beside it', async () => {
+    const { fake, store } = make()
+    const stage = await store.openStage('/f')
+    fake.exec(['SETEX', `${stage}:block`, '3600', 'piece'])
+    await store.dropStage(stage)
+    expect(fake.keys().filter((k) => k.includes(':tmp:'))).toEqual([])
+  })
+
   it('setFile and getFile round-trip every byte value', async () => {
     const { store } = make()
     await store.setFile('/a.bin', ALL_BYTES)

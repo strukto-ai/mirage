@@ -23,6 +23,7 @@ from mirage.core.sql.constants import FILE, FLUSH_BYTES, LAST_INO, SQL
 from mirage.core.sql.data import place_bytes
 from mirage.core.sql.inode import (
     Inode,
+    InoRef,
     by_entry,
     by_ino,
     drop_inodes,
@@ -181,31 +182,32 @@ def _stage_value(token: str) -> str:
 
 
 def _reap_stage(
-    accessor: SqlAccessor, key: str, ino: int, value: str | None
+    accessor: SqlAccessor, key: str, ino: int, value: str
 ) -> list[SqlStatement]:
-    """The statements that drop a stage, claimed through its row first:
-    while the row holds ``value`` (any, when None) it is marked as going,
-    and only on that mark does the stage's inode go, with its bytes, and
-    only while no entry names it. Every batch of its writer touches the
-    row first, so a database that runs batches side by side (Postgres)
-    holds one until the other has ended, and a stage is never dropped
-    under a write that landed.
+    """The statements by which a sweep drops a stage a crash left,
+    claimed through its row first: while the row still holds the
+    ``value`` the sweep read, it is marked as going, and only on that
+    mark does the stage's inode go, with its bytes, and only while no
+    entry names it. Every batch of a writer touches its row first, so a
+    database that runs batches side by side (Postgres) holds one until
+    the other has ended, and a sweep never drops a stage whose writer
+    landed a block since.
 
     Args:
         accessor (SqlAccessor): the database.
         key (str): the stage's row.
         ino (int): the stage's inode.
-        value (str | None): what the row must hold; None for any.
+        value (str): what the sweep read the row to hold.
     """
     claimed = (
         "EXISTS (SELECT 1 FROM fs_config c"
         f" WHERE c.key = ? AND c.value = '{_REAPING}')"
     )
-    guard = "" if value is None else " AND value = ?"
     return [
         SqlStatement(
-            f"UPDATE fs_config SET value = '{_REAPING}' WHERE key = ?{guard}",
-            (key,) if value is None else (key, value),
+            f"UPDATE fs_config SET value = '{_REAPING}'"
+            " WHERE key = ? AND value = ?",
+            (key, value),
         ),
         *(
             SqlStatement(
@@ -218,6 +220,37 @@ def _reap_stage(
             (key,),
         ),
     ]
+
+
+def _drop_stage(accessor: SqlAccessor, stage: _Stage) -> list[SqlStatement]:
+    """The statements by which a writer drops its own stage: its row,
+    then its inode and bytes while no entry names it, whether or not a
+    sweep took the row first, so a write that fails leaves none of its
+    bytes.
+
+    Args:
+        accessor (SqlAccessor): the database.
+        stage (_Stage): the stage.
+    """
+    return [
+        SqlStatement("DELETE FROM fs_config WHERE key = ?", (stage.key,)),
+        *drop_inodes(accessor, [stage.ino]),
+    ]
+
+
+def _stage_ref(stage: _Stage) -> InoRef:
+    """The stage's inode as a statement names it while the stage's row
+    stands: none once a sweep dropped the stage, so a block written to it
+    then fails its batch rather than land where nothing will name it.
+
+    Args:
+        stage (_Stage): the stage.
+    """
+    return InoRef(
+        "(SELECT ino FROM fs_inode WHERE ino = ?"
+        " AND EXISTS (SELECT 1 FROM fs_config WHERE key = ?))",
+        (stage.ino, stage.key),
+    )
 
 
 async def _registered(
@@ -282,9 +315,7 @@ async def _open_stage(accessor: SqlAccessor, path: PathSpec) -> _Stage:
         try:
             left = await _registered(accessor, value, token)
             if left is not None:
-                await accessor.batch(
-                    _reap_stage(accessor, left.key, left.ino, None)
-                )
+                await accessor.batch(_drop_stage(accessor, left))
         except Exception as exc:
             logger.debug(
                 "could not drop a stage that was not handed back: %s", exc
@@ -293,13 +324,16 @@ async def _open_stage(accessor: SqlAccessor, path: PathSpec) -> _Stage:
 
 
 async def _fill_stage(
-    accessor: SqlAccessor, stage: _Stage, data: ByteSource
+    accessor: SqlAccessor, path: PathSpec, stage: _Stage, data: ByteSource
 ) -> int:
     """Land ``data`` on the stage ``FLUSH_BYTES`` at a time, each block
-    with the second it landed on the stage's row; the bytes it holds.
+    with the second it landed on the stage's row; the bytes it holds. A
+    block that finds the stage gone, dropped by a sweep while the stream
+    stood still an hour, fails the write (EIO).
 
     Args:
         accessor (SqlAccessor): the database.
+        path (PathSpec): the file the stage replaces.
         stage (_Stage): the stage.
         data (ByteSource): the stream, consumed once.
     """
@@ -319,17 +353,25 @@ async def _fill_stage(
                 ino=stage.ino, mode=FILE, size=size, mtime=0, mtime_nsec=0
             )
         )
-        await accessor.batch(
-            [
-                SqlStatement(
-                    "UPDATE fs_config SET value = ? WHERE key = ?",
-                    (_stage_value(stage.token), stage.key),
-                ),
-                *await place_bytes(
-                    accessor, by_ino(stage.ino), node, size, block
-                ),
-            ]
-        )
+        try:
+            await accessor.batch(
+                [
+                    SqlStatement(
+                        "UPDATE fs_config SET value = ? WHERE key = ?",
+                        (_stage_value(stage.token), stage.key),
+                    ),
+                    *await place_bytes(
+                        accessor, _stage_ref(stage), node, size, block
+                    ),
+                ]
+            )
+        except Exception:
+            rows = await accessor.query(
+                "SELECT 1 AS hit FROM fs_config WHERE key = ?", (stage.key,)
+            )
+            if not rows:
+                raise fs_error(path, FsCondition.EIO) from None
+            raise
         size += len(block)
 
     async with aclosing(chunks(data)) as source:
@@ -444,13 +486,11 @@ async def _land_staged(
     """
     stage = await _open_stage(accessor, path)
     try:
-        size = await _fill_stage(accessor, stage, data)
+        size = await _fill_stage(accessor, path, stage, data)
         await _name_stage(accessor, path, w, stage, size)
     except BaseException:
         try:
-            await accessor.batch(
-                _reap_stage(accessor, stage.key, stage.ino, None)
-            )
+            await accessor.batch(_drop_stage(accessor, stage))
         except Exception as exc:
             logger.debug("could not drop the stage of a failed write: %s", exc)
         raise
