@@ -58,11 +58,9 @@ impl<T: DeserializeOwned> Members<T> {
     pub(crate) async fn next(&mut self, host: &Host) -> Option<T> {
         while self.batch.is_empty() && !self.ended {
             let (reply, data) = host.ask(Request::Members).await;
-            let batch: Vec<T> = if data.is_empty() {
-                Vec::new()
-            } else {
-                serde_json::from_slice(&data).expect("the host plans members as a JSON list")
-            };
+            assert!(!failed(&reply), "the host could not hand over its plan");
+            let batch: Vec<T> =
+                serde_json::from_slice(&data).expect("the host plans members as a JSON list");
             self.ended = reply.end || batch.is_empty();
             self.batch.extend(batch);
         }

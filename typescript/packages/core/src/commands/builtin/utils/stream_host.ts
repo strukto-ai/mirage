@@ -372,14 +372,15 @@ export class StreamHost {
         checkMemory(Number(request.size))
         return { reply: {} }
       case 'members': {
+        const planned = this.planned
+        if (planned === null) throw new Error('the stream asked for a plan the command never gave')
         const batch: util.JSONType[] = []
-        let ended = this.planned === null
+        let ended = false
         while (!ended && batch.length < MEMBER_BATCH) {
-          const next = await this.planned?.next()
-          if (next === undefined || next.done === true) ended = true
+          const next = await planned.next()
+          if (next.done === true) ended = true
           else batch.push(next.value)
         }
-        if (ended) this.planned = null
         return { reply: { end: ended }, data: encodeText(JSON.stringify(batch)) }
       }
       case 'walls': {
@@ -879,11 +880,14 @@ export class StreamHost {
   }
 
   /**
-   * Let go of every input, spool and uncommitted write, and remove every
-   * scratch file the stream left, as a run cancelled or failed partway
-   * leaves them.
+   * Let go of the plan and every input, spool and uncommitted write, and
+   * remove every scratch file the stream left, as a run cancelled or failed
+   * partway leaves them.
    */
   async close(): Promise<void> {
+    const planned = this.planned
+    this.planned = null
+    await planned?.return?.(undefined)
     const writers = [...this.outputs.values()]
     this.outputs.clear()
     for (const writer of writers) await writer.abort()

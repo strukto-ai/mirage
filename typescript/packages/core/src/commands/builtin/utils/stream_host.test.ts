@@ -92,6 +92,27 @@ describe('StreamHost', () => {
     expect(await ask()).toEqual([{ end: true }, []])
   })
 
+  it('refuses to hand over a plan the command never gave', async () => {
+    await expect(host({}).serve({ op: 'members' }, new Uint8Array())).rejects.toThrow('never gave')
+  })
+
+  it('lets go of a plan the stream left unfinished when it closes', async () => {
+    const h = host({})
+    let released = false
+    h.plan(
+      (async function* () {
+        try {
+          for (let i = 0; i < 1500; i++) yield await Promise.resolve(i)
+        } finally {
+          released = true
+        }
+      })(),
+    )
+    await h.serve({ op: 'members' }, new Uint8Array())
+    await h.close()
+    expect(released).toBe(true)
+  })
+
   it('reads an operand as typed through the mount', async () => {
     const h = host({ '/a.txt': 'one\n' })
     const first = await h.serve({ op: 'read', fd: 1, path: '/a.txt', operand: 1 }, new Uint8Array())

@@ -209,6 +209,38 @@ fn zip_refuses_names_two_paths_share() {
 }
 
 #[test]
+fn a_repeated_name_is_refused_before_an_archive_that_cannot_be_made() {
+    let mut host = Host::with(&[("a/x", "1"), ("b/x", "2")], "");
+    let config = json!({"archive": "/missing/j.zip", "output": "/missing/j.zip", "junk": true,
+        "found": [file("a/x", 2), file("b/x", 3)]});
+    let (status, _, err) = run(&mut host, "zip", config);
+    assert_eq!(status, 16, "{err}");
+    assert!(
+        err.ends_with("(cannot repeat names in zip file)\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_delete_refuses_the_names_a_refresh_would_repeat() {
+    let mut host = Host::with(&[("a/x", "1"), ("b/x", "2")], "");
+    assert_eq!(
+        zip(&mut host, "z.zip", json!([file("a/x", 2), file("b/x", 3)])).0,
+        0
+    );
+    for refresh in ["update", "freshen"] {
+        let config = json!({"archive": "z.zip", "output": "z.zip", refresh: true,
+            "delete": true, "junk": true, "refresh_all": true});
+        let (status, _, err) = run(&mut host, "zip", config);
+        assert_eq!(status, 16, "{refresh}: {err}");
+        assert!(
+            err.ends_with("(cannot repeat names in zip file)\n"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
 fn extraction_asks_before_it_replaces() {
     let mut host = sample();
     host.stdin = b"n\n".to_vec();

@@ -214,7 +214,8 @@ export async function zipGeneric(
   // A member is stamped and described as the stream asks for its batch, and
   // the file it reads joins the host's operands then.
   async function* found(): AsyncGenerator<util.JSONType> {
-    for (let next = scans.shift(); next !== undefined; next = scans.shift()) {
+    scans.reverse()
+    for (let next = scans.pop(); next !== undefined; next = scans.pop()) {
       const [scan, base, spelling] = next
       for (const entry of scan.entries) {
         const read = entry.read ?? null

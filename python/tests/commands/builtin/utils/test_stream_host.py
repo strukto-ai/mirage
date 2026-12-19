@@ -168,6 +168,31 @@ async def test_the_plan_goes_over_a_batch_at_a_time_made_as_it_goes() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_plan_the_command_never_gave_is_refused() -> None:
+    with pytest.raises(RuntimeError, match="never gave"):
+        await _host({}).serve({"op": "members"}, b"")
+
+
+@pytest.mark.asyncio
+async def test_closing_lets_go_of_a_plan_the_stream_left_unfinished() -> None:
+    host = _host({})
+    released = False
+
+    async def members() -> AsyncIterator[JsonValue]:
+        nonlocal released
+        try:
+            for i in range(1500):
+                yield i
+        finally:
+            released = True
+
+    host.plan(members())
+    await host.serve({"op": "members"}, b"")
+    await host.close()
+    assert released
+
+
+@pytest.mark.asyncio
 async def test_a_spool_goes_to_the_output_once() -> None:
     host = _host({})
     await host.serve({"op": "spool", "fd": 3}, b"held")

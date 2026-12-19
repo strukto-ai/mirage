@@ -108,6 +108,8 @@ def write_tar(
         ) -> tuple[dict[str, JsonValue], bytes]:
             if request["op"] == "write":
                 sink.write(data)
+            if request["op"] == "members":
+                return {"end": True}, json.dumps(members).encode()
             if request["op"] != "read":
                 return {}, b""
             fd = cast(int, request["fd"])
@@ -130,7 +132,6 @@ def write_tar(
                 "archive": _ARCHIVE,
                 "output": _ARCHIVE,
                 "codec": _CODECS[compress],
-                "members": members,
             },
             serve,
         )

@@ -223,8 +223,9 @@ async def zip_generic(
     async def found() -> AsyncIterator[JsonValue]:
         # A member is stamped and described as the stream asks for its
         # batch, and the file it reads joins the host's operands then.
+        scans.reverse()
         while scans:
-            scan, base, spelling = scans.pop(0)
+            scan, base, spelling = scans.pop()
             for entry in scan.entries:
                 read = entry.read
                 # Info-ZIP never stores the archive it is writing.

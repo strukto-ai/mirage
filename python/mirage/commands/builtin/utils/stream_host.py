@@ -15,10 +15,12 @@
 import json
 import logging
 from collections.abc import (
+    AsyncGenerator,
     AsyncIterable,
     AsyncIterator,
     Awaitable,
     Callable,
+    Generator,
     Iterable,
     Iterator,
     Mapping,
@@ -429,9 +431,13 @@ class StreamHost:
             return Served({})
         if op == "members":
             planned = self.planned
+            if planned is None:
+                raise RuntimeError(
+                    "the stream asked for a plan the command never gave"
+                )
             batch: list[JsonValue] = []
-            ended = planned is None
-            while planned is not None and len(batch) < MEMBER_BATCH:
+            ended = False
+            while not ended and len(batch) < MEMBER_BATCH:
                 try:
                     batch.append(
                         next(planned)
@@ -440,9 +446,6 @@ class StreamHost:
                     )
                 except (StopIteration, StopAsyncIteration):
                     ended = True
-                    break
-            if ended:
-                self.planned = None
             return Served({"end": ended}, json.dumps(batch).encode())
         if op == "walls":
             times = request.get("times")
@@ -915,9 +918,14 @@ class StreamHost:
         return Served(reply, output=stdout)
 
     async def close(self) -> None:
-        """Let go of every input, spool and uncommitted write, and remove
-        every scratch file the stream left, as a run cancelled or failed
-        partway leaves them."""
+        """Let go of the plan and every input, spool and uncommitted write,
+        and remove every scratch file the stream left, as a run cancelled or
+        failed partway leaves them."""
+        planned, self.planned = self.planned, None
+        if isinstance(planned, AsyncGenerator):
+            await planned.aclose()
+        elif isinstance(planned, Generator):
+            planned.close()
         writers = list(self.outputs.values())
         self.outputs.clear()
         for writer in writers:

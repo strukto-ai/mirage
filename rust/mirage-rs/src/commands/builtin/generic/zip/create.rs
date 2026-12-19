@@ -1010,6 +1010,10 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         )
     };
     if config.delete {
+        let (_, repeated) = plan(&config, Members::new().rest(&host).await, stored);
+        if !repeated.is_empty() {
+            return refuse_repeated(repeated);
+        }
         return delete(&host, &config, archive, old, &warnings).await;
     }
     let held: HashMap<Vec<u8>, (u64, Option<i64>)> =
@@ -1103,6 +1107,10 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
             };
             let (reply, _) = host.ask(open).await;
             if failed(&reply) {
+                let repeated = source.named_out(&host).await;
+                if !repeated.is_empty() {
+                    return refuse_repeated(repeated);
+                }
                 return create_error(&reply, true);
             }
             Some(temp)
