@@ -33,6 +33,7 @@ vi.mock('../../observe/context.ts', async (importOriginal) => {
 import { runWithWriteContext, writeCondition } from '../../cache/context.ts'
 import { recordingScope } from '../../observe/context.ts'
 import { PathSpec } from '../../types.ts'
+import type { JsonValue } from '../../types.ts'
 import { DropboxAccount } from '../../../tests/core/dropbox/account.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { DropboxApiError } from './client.ts'
@@ -166,27 +167,25 @@ describe('dropbox write', () => {
   })
 
   // Twin of test_an_add_upload_onto_a_file_is_a_conflict: Dropbox's
-  // files/upload reference: add mode never overwrites. A file at the path is
-  // a conflict (409 path/conflict), the same bytes too under strict_conflict;
-  // the same bytes without it answer the file as it is.
+  // files/upload reference: add mode, the default, never overwrites. A file
+  // at the path is a conflict (409 path/conflict), the same bytes too under
+  // strict_conflict; the same bytes without it answer the file as it is.
   it('answers an add upload onto a file with a conflict', async () => {
     await account.put('/a.txt', ENC.encode('hello'))
-    const add = (data: string, strict: boolean): Promise<unknown> =>
+    const upload = (data: string, arg: Record<string, JsonValue>): Promise<unknown> =>
       account.run.call('POST', UPLOAD_ROUTE, {
         body: ENC.encode(data),
         headers: {
-          'Dropbox-API-Arg': JSON.stringify({
-            path: '/a.txt',
-            mode: 'add',
-            autorename: false,
-            strict_conflict: strict,
-          }),
+          'Dropbox-API-Arg': JSON.stringify({ path: '/a.txt', ...arg }),
           'Content-Type': 'application/octet-stream',
         },
       })
-    await expect(add('other', false)).rejects.toThrow('path/conflict')
-    await expect(add('hello', true)).rejects.toThrow('path/conflict')
-    expect(await add('hello', false)).toMatchObject({ name: 'a.txt' })
+    await expect(upload('other', { mode: 'add' })).rejects.toThrow('path/conflict')
+    await expect(upload('other', {})).rejects.toThrow('path/conflict')
+    await expect(upload('hello', { mode: 'add', strict_conflict: true })).rejects.toThrow(
+      'path/conflict',
+    )
+    expect(await upload('hello', { mode: 'add' })).toMatchObject({ name: 'a.txt' })
     expect(text(await account.read('/a.txt'))).toBe('hello')
   })
 

@@ -80,13 +80,14 @@ function updateRev(ctx: Ctx): string | null {
 }
 
 // An add-mode upload's strict_conflict, or null for an update or overwrite
-// upload. The mode comes as a bare tag or as {".tag": ...}.
+// upload. The mode comes as a bare tag or as {".tag": ...}, and an upload
+// that names none adds, Dropbox's default.
 function addMode(ctx: Ctx): { strict: boolean } | null {
   const raw = ctx.headers['dropbox-api-arg']
   const one = Array.isArray(raw) ? raw[0] : raw
   if (one === undefined) return null
   const arg = obj(JSON.parse(one) as JsonValue)
-  const mode = typeof arg.mode === 'string' ? arg.mode : str(obj(arg.mode)['.tag'])
+  const mode = typeof arg.mode === 'string' ? arg.mode : str(obj(arg.mode)['.tag'], 'add')
   return mode === 'add' ? { strict: arg.strict_conflict === true } : null
 }
 
