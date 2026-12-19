@@ -669,9 +669,12 @@ class RuntimeFiles:
             perm (int | None): the mode bits a create gives the file;
                 None takes the mount's default.
         """
-        mount = self.mount_of(self.walked(path))
+        # The links are followed first, so a cycle fails before a handle
+        # opens; the mount is asked once the open is done, so one added
+        # while it ran is the one the file is on.
+        name = self.walked(path)
         fh = await self._on_core(lambda core: core.open(path, mode, perm))
-        self._opened_on[fh] = mount
+        self._opened_on[fh] = self.mount_of(name)
         return fh
 
     async def pread(self, fh: int, offset: int, size: int) -> bytes:
@@ -708,8 +711,9 @@ class RuntimeFiles:
         Args:
             fh (int): the core's handle.
         """
+        mount = self._opened_on.get(fh)
         row = stat_row(await self._on_core(lambda core: core.fstat(fh)))
-        return dataclasses.replace(row, mount=self._opened_on.get(fh))
+        return dataclasses.replace(row, mount=mount)
 
     def unlinked(self, fh: int) -> bool:
         """Whether the name an open handle's file had went, so the file

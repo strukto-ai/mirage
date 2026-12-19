@@ -418,8 +418,12 @@ export class RuntimeFiles {
    * mode bits a create gives the file; null takes the mount's default.
    */
   async open(path: string, mode: OpenMode, perm: number | null = null): Promise<number> {
-    const mount = this.mountOf(this.walked(path))
+    // The links are followed first, so a cycle fails before a handle
+    // opens; the mount is asked once the open is done, so one added while
+    // it ran is the one the file is on.
+    const name = this.walked(path)
     const fd = await this.onCore((core) => core.open(path, mode, perm))
+    const mount = this.mountOf(name)
     if (mount !== null) this.openedOn.set(fd, mount)
     return fd
   }
@@ -446,8 +450,8 @@ export class RuntimeFiles {
    * device the mount its file was on as it opened, which a rename, an
    * unlink or a mount added since leaves as it was. */
   async fstat(fd: number): Promise<VFSStat> {
-    const row = statRow(await this.onCore((core) => core.fstat(fd)))
     const mount = this.openedOn.get(fd)
+    const row = statRow(await this.onCore((core) => core.fstat(fd)))
     return mount === undefined ? row : { ...row, mount }
   }
 
