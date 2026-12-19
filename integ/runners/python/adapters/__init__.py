@@ -143,6 +143,7 @@ from mirage.vfs.wasabi import WasabiConfig, WasabiVFS
 from mirage.workspace.mount.spec import Mount
 from mirage.workspace.store import RAMWorkspaceStateStore, WorkspaceStateStore
 from mirage.workspace.store.redis import RedisWorkspaceStateStore
+from mirage.workspace.tools.types import ToolRegistration
 from mirage.workspace.workspace.types import VFSMount
 
 from .commands import CLI as COMMAND_CLI
@@ -1914,6 +1915,21 @@ def integ_oauth(target: dict, name: str) -> dict[str, JsonValue]:
     return dict(INTEG_OAUTH)
 
 
+async def configured_cli_installs(
+    tools: dict,
+) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
+    config = await resolve_secrets(load_config({"mounts": {}, "tools": tools}))
+    kwargs = config.to_workspace_kwargs(await discover_tools(config))
+    registrations: dict[str, ToolRegistration] = kwargs["tools"]
+    installs = {}
+    for name, entry in registrations.items():
+        spec = entry["spec"]
+        if not isinstance(spec, CLI):
+            raise TypeError(f"{name}: expected a generated CLI")
+        installs[name] = (spec, entry.get("config") or {})
+    return installs
+
+
 class MCPService:
     """Builds the mcp installs from the shared fake MCP server.
 
@@ -1948,23 +1964,15 @@ class MCPService:
                     }
                 }
             )
-            config = await resolve_secrets(
-                load_config(
-                    {
-                        "mounts": {},
-                        "tools": {
-                            name: {
-                                "source": {"mcp": url},
-                                "interfaces": {"cli": True, "mcp": False},
-                                "config": credential,
-                            }
-                            for name in names
-                        },
-                    }
-                )
-            )
-            kwargs = config.to_workspace_kwargs(await discover_tools(config))
-            return cls(kwargs["tools"])
+            tools = {
+                name: {
+                    "source": {"mcp": url},
+                    "interfaces": {"cli": True, "mcp": False},
+                    "config": credential,
+                }
+                for name in names
+            }
+            return cls(await configured_cli_installs(tools))
         install: dict[str, JsonValue] = {
             "url": url,
             "auth": {"type": "bearer", "token": "integ-token"},
@@ -2031,25 +2039,14 @@ class OpenAPIService:
                     }
                 }
 
-            config = await resolve_secrets(
-                load_config(
-                    {
-                        "mounts": {},
-                        "tools": {
-                            name: {
-                                "source": {"openapi": spec},
-                                "config": {
-                                    "base_url": url,
-                                    **credential(name),
-                                },
-                            }
-                            for name in names
-                        },
-                    }
-                )
-            )
-            kwargs = config.to_workspace_kwargs(await discover_tools(config))
-            return cls(kwargs["tools"])
+            tools = {
+                name: {
+                    "source": {"openapi": spec},
+                    "config": {"base_url": url, **credential(name)},
+                }
+                for name in names
+            }
+            return cls(await configured_cli_installs(tools))
         install: dict[str, JsonValue] = {
             "spec": spec,
             "base_url": url,

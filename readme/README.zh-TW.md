@@ -89,7 +89,7 @@ ws = Workspace(
         "/gmail": (GmailVFS(GmailConfig(**google_credentials)), MountMode.READ),
     },
     # 安裝 Slack CLI，依名稱執行，並像其他程式一樣出現在 `man` 和 `which` 中
-    tools={"slack": (SLACK, {"token": slack_bot_token})},
+    tools={"slack": {"spec": SLACK, "config": {"token": slack_bot_token}}},
     # analyst Profile 隱藏 /s3/secrets，並禁止向 Slack 發文和使用 curl
     profiles={
         "analyst": {
