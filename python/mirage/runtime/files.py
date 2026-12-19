@@ -584,7 +584,10 @@ class RuntimeFiles:
                 if forget is not None:
                     forget()
                 if releases:
-                    await core.release(fh)
+                    try:
+                        await core.release(fh)
+                    finally:
+                        self._opened_on.pop(fh, None)
 
         call = (
             finish if self._caller is None else awaits_as(self._caller, finish)
