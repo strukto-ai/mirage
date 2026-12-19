@@ -51,7 +51,7 @@ async def test_deferred_tools_load_matches_on_the_next_model_turn(
         provider = deferred_tools(ws)
         await provider.connect()
         await ws.add_tools(
-            {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+            {"repo": {"source": {"cli": "git"}, "interfaces": {"mcp": True}}}
         )
         name = "mcp__repo__version"
         model = scripted_model(

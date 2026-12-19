@@ -67,6 +67,8 @@ class OpenAPIOperation:
         body (str | None): the body's media type as the spec writes it:
             JSON, a form, multipart, or any other, whose bytes come from
             standard input; None for an operation without one.
+        output_schema (Mapping[str, JsonValue] | None): the schema of an
+            unambiguous JSON success response, when declared.
     """
 
     name: str
@@ -77,6 +79,7 @@ class OpenAPIOperation:
     input_schema: Mapping[str, JsonValue]
     bindings: tuple[OpenAPIBinding, ...]
     body: str | None
+    output_schema: Mapping[str, JsonValue] | None = None
 
 
 @dataclass(frozen=True)

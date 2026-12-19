@@ -157,6 +157,7 @@ export function buildSource(
   const built: OpenAPIOperation[] = []
   const skipped: [string, string][] = []
   let spent = 0
+  let outputBudget = MAX_SPEC_NODES
   for (const [path, method, item, op] of selected) {
     const name = commandName(operationIdOf(op), method, path)
     const budget = { left: MAX_SCHEMA_NODES }
@@ -169,6 +170,13 @@ export function buildSource(
       )
     }
     if (typeof made !== 'string') {
+      if (outputBudget > 0) {
+        const before = Math.min(outputBudget, MAX_SCHEMA_NODES)
+        const budget = { left: before }
+        const outputSchema = responseSchema(document, op, budget)
+        outputBudget -= before - budget.left
+        if (outputSchema) made = { ...made, outputSchema }
+      }
       built.push(made)
       continue
     }
@@ -186,6 +194,32 @@ export function buildSource(
   }
   for (const [skip, reason] of skipped) logger.debug?.(`skipping operation '${skip}': ${reason}`)
   return { title: textOf(docOf(document.info).title), operations: built }
+}
+
+/** Read one unambiguous JSON success schema without requiring it for CLI use. */
+function responseSchema(
+  document: Doc,
+  op: Doc,
+  budget: { left: number },
+): Record<string, JsonValue> | null {
+  const replies = Object.entries(docOf(op.responses)).filter(([key]) =>
+    /^2(?:[0-9]{2}|XX)$/.test(key),
+  )
+  if (replies.length !== 1) return null
+  let reply: Doc
+  try {
+    reply = docOf(expand(document, replies[0]?.[1], [], budget))
+  } catch (error) {
+    if (!(error instanceof OpenAPISpecError || error instanceof TooLarge)) throw error
+    logger.debug?.('skipping unsupported OpenAPI response schema')
+    return null
+  }
+  const content = Object.entries(docOf(reply.content))
+  if (content.length !== 1 || !content[0] || bodyKind(content[0][0]) !== 'json') return null
+  const { schema } = docOf(content[0][1])
+  if (!isDoc(schema)) return null
+  if (textOf(document.openapi).startsWith('3.0.')) normalizeV30(schema, false)
+  return schema as Record<string, JsonValue>
 }
 
 /** Translate OpenAPI 3.0 keywords, retaining explicit nulls through JSON body options. */

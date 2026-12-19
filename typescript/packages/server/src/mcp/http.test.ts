@@ -179,7 +179,7 @@ describe('the MCP endpoint over HTTP', () => {
     const url = `${base}/v1/workspaces/${await createWorkspace(base)}/mcp`
     const manager = await connect(`${url}?calls=all&manage_tools=true`)
     const reader = await connect(`${url}?calls=all`)
-    const repo = { source: { cli: 'git' }, expose: { cli: 'vcs', mcp: true } }
+    const repo = { source: { cli: 'git' }, interfaces: { cli: 'vcs', mcp: true } }
     const add = { name: 'tools_add', arguments: { tools: { repo } } }
     const remove = { name: 'tools_remove', arguments: { name: 'repo' } }
     const names = (await manager.listTools()).tools.map((t) => t.name)
@@ -259,7 +259,7 @@ describe('the MCP endpoint over HTTP', () => {
       })
     const name = 'mcp__repo__version'
     expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain(name)
-    const repo = { source: { cli: 'git' }, expose: { cli: false, mcp: true } }
+    const repo = { source: { cli: 'git' }, interfaces: { cli: false, mcp: true } }
     const added = changed()
     const res = await fetch(`${root}/tools`, {
       method: 'POST',
@@ -285,7 +285,7 @@ describe('the MCP endpoint over HTTP', () => {
     const git = { source: { cli: 'git' } }
     const config = {
       ...CONFIG.config,
-      tools: { git: { ...git, expose: { mcp: true } }, other: git },
+      tools: { git: { ...git, interfaces: { mcp: true } }, other: git },
     }
     const created = await fetch(`${base}/v1/workspaces`, {
       method: 'POST',

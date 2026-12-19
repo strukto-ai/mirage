@@ -242,7 +242,7 @@ MANAGEMENT_TOOLS = [
                     "type": "object",
                     "description": (
                         "Entries keyed by source name, e.g. "
-                        '{"repo":{"source":{"cli":"git"},"expose":{"mcp":true}}}.'
+                        '{"repo":{"source":{"cli":"git"},"interfaces":{"mcp":true}}}.'
                     ),
                     "minProperties": 1,
                     "additionalProperties": {
@@ -258,12 +258,22 @@ MANAGEMENT_TOOLS = [
                                 "minProperties": 1,
                                 "maxProperties": 1,
                             },
-                            "expose": {
+                            "interfaces": {
                                 "type": "object",
                                 "description": (
-                                    "Set cli (boolean or alias), mcp or "
-                                    "code_mode."
+                                    "Choose how agents can call this source."
                                 ),
+                                "properties": {
+                                    "cli": {
+                                        "type": ["boolean", "string"],
+                                        "description": (
+                                            "Enable the command or set its alias."
+                                        ),
+                                    },
+                                    "mcp": {"type": "boolean"},
+                                    "code_mode": {"type": "boolean"},
+                                },
+                                "additionalProperties": False,
                             },
                             "config": {"type": "object"},
                             "machine": {"type": "string"},

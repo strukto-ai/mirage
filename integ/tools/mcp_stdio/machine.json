@@ -26,7 +26,7 @@
                 ]
               }
             },
-            "expose": {
+            "interfaces": {
               "cli": "box"
             }
           }
@@ -69,7 +69,7 @@
                 ]
               }
             },
-            "expose": {
+            "interfaces": {
               "cli": "box"
             }
           }
@@ -112,7 +112,7 @@
                 ]
               }
             },
-            "expose": {
+            "interfaces": {
               "cli": "box"
             }
           }
@@ -155,7 +155,7 @@
                 ]
               }
             },
-            "expose": {
+            "interfaces": {
               "cli": "box"
             }
           }
@@ -199,7 +199,7 @@
                 "cwd": "/etc"
               }
             },
-            "expose": {
+            "interfaces": {
               "cli": "box"
             },
             "config": {

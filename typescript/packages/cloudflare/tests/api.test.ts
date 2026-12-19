@@ -810,7 +810,7 @@ describe('the server API in workerd', () => {
           tools: {
             wiki: {
               source: { mcp: base },
-              expose: { cli: true },
+              interfaces: { cli: true },
               config: { auth: { type: 'bearer', token: 'mcp-cloudflare' } },
             },
           },

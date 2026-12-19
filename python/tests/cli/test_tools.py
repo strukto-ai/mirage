@@ -73,7 +73,7 @@ def test_add_rebases_paths_and_interpolates_env(client, tmp_path, monkeypatch):
         "tools:\n"
         "  orders:\n"
         "    source: {functions: ./orders.py}\n"
-        "    expose: {cli: shop, mcp: true, code_mode: false}\n"
+        "    interfaces: {cli: shop, mcp: true, code_mode: false}\n"
         "  catalog:\n"
         "    source: {openapi: ./spec.yaml}\n"
         "    config: {base_url: '${MIRAGE_CATALOG_URL}'}\n"
@@ -90,7 +90,11 @@ def test_add_rebases_paths_and_interpolates_env(client, tmp_path, monkeypatch):
         "tools": {
             "orders": {
                 "source": {"functions": str(tmp_path.resolve() / "orders.py")},
-                "expose": {"cli": "shop", "mcp": True, "code_mode": False},
+                "interfaces": {
+                    "cli": "shop",
+                    "mcp": True,
+                    "code_mode": False,
+                },
             },
             "catalog": {
                 "source": {"openapi": str(tmp_path.resolve() / "spec.yaml")},

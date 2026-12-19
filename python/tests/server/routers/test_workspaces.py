@@ -1929,7 +1929,7 @@ async def test_a_load_takes_fresh_configs_for_redacted_clis():
         created["config"]["tools"] = {
             "fx": {
                 "source": {"mcp": config["url"]},
-                "expose": {"cli": True},
+                "interfaces": {"cli": True},
                 "config": {"auth": config["auth"]},
             }
         }
@@ -2606,7 +2606,7 @@ def _cancelled(*args, **kwargs):
 def _mcp_entry(url: str, token: JsonValue = TOKEN) -> dict[str, JsonValue]:
     return {
         "source": {"mcp": url},
-        "expose": {"cli": True},
+        "interfaces": {"cli": True},
         "config": {"auth": {"type": "bearer", "token": token}},
     }
 
@@ -3051,7 +3051,7 @@ async def test_a_saved_mcp_cli_installs_at_create_or_live(tmp_path, live):
         tools = {
             "fx": {
                 "source": {"mcp": _saved("url")},
-                "expose": {"cli": True},
+                "interfaces": {"cli": True},
                 "config": {
                     "auth": {
                         "type": _saved("auth.type"),

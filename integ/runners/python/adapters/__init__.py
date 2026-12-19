@@ -1955,7 +1955,7 @@ class MCPService:
                         "tools": {
                             name: {
                                 "source": {"mcp": url},
-                                "expose": {"cli": True, "mcp": False},
+                                "interfaces": {"cli": True, "mcp": False},
                                 "config": credential,
                             }
                             for name in names

@@ -159,6 +159,69 @@ function sample(schema: Readonly<Record<string, JsonValue>>): JsonValue {
 }
 
 describe('functionsOf', () => {
+  it('binds the source independently of the command name', () => {
+    for (const cli of [PAGER, ITEMS, openapiCliOf(buildSource(OPENAPI_SPEC))]) {
+      const first = { ...installOf('one', cli), sourceName: 'catalog' }
+      const second = { ...installOf('two', cli), sourceName: 'catalog' }
+      const original = functionsOf(first)
+      const renamed = functionsOf(second)
+      expect(original.length).toBeGreaterThan(0)
+      expect(original.map((fn) => fn.name)).toEqual(renamed.map((fn) => fn.name))
+      for (const [install, operations] of [
+        [first, original],
+        [second, renamed],
+      ] as const) {
+        for (const fn of operations) {
+          expect(fn.sourceName).toBe('catalog')
+          expect(fn.words[0]).toBe(install.name)
+          expect(fn.owner).toBe(install.activity)
+        }
+      }
+    }
+  })
+
+  it('keeps the static effect and identity alongside the registered result schema', () => {
+    const outputSchema = { type: 'object', properties: { id: { type: 'integer' } } }
+    const pager = installOf(
+      'pager',
+      new CLI({
+        spec: PAGER.spec,
+        handlers: {
+          ack: new CLIHandler({ fn: acknowledge, write: true, outputSchema }),
+          list: new CLIHandler({ fn: listed, outputSchema }),
+          raw: new CLIHandler({ fn: listed, writeWhen: ['-v'], outputSchema }),
+        },
+      }),
+    )
+    const tools = Object.entries({
+      inspect_items: { readOnlyHint: true },
+      unset: {},
+      ambiguous: { readOnlyHint: true, destructiveHint: true },
+    }).map(([name, annotations]) => ({
+      name,
+      annotations,
+      description: 'List items.',
+      inputSchema: { type: 'object' },
+      definition: { outputSchema },
+    }))
+    const remote = installOf('server', buildCli({ title: 'Items', tools }))
+    const table = installedFunctions(
+      new Map([
+        ['pager', pager],
+        ['server', remote],
+      ]),
+    )
+    for (const fn of table.values()) expect(fn.outputSchema).toEqual(outputSchema)
+    expect([...table.values()].filter((fn) => fn.readOnly).map((fn) => fn.name)).toEqual([
+      'mcp__pager__list',
+      'inspect_items',
+    ])
+    expect(table.get('mcp__pager__list')?.kind).toBe('cli')
+    expect(table.get('mcp__pager__list')?.owner).toBe(pager.activity)
+    expect(table.get('inspect_items')?.kind).toBe('mcp')
+    expect(table.get('inspect_items')?.owner).toBe(remote.activity)
+  })
+
   it('names a CLI function after its install and verbs and keeps the MCP tool name', () => {
     expect(functionsOf(installOf('pager-eng', PAGER)).map((one) => one.name)).toEqual([
       'mcp__pager_eng__ack',
@@ -349,12 +412,12 @@ describe('functionsOf', () => {
             fruit: {
               source: { mcp: fruit.url },
               config: { auth: fruit.auth },
-              expose: { cli: 'market' },
+              interfaces: { cli: 'market' },
             },
             catalog: {
               source: { openapi: catalog.spec },
               config: { base_url: catalog.base_url },
-              expose: { cli: shell, mcp: true },
+              interfaces: { cli: shell, mcp: true },
             },
           })
         } else {
@@ -940,7 +1003,8 @@ except NameError:
         }),
       },
     })
-    const ws = new Workspace({}, { tools: { probe: [cli, null, false, true, false] } })
+    const ws = new Workspace({})
+    ws.registerCli('probe', cli, null, { codeMode: false, mcp: true, shell: false })
     try {
       const direct = ws.tools.mcp.get('mcp__probe__probe')
       if (!direct) throw new Error('missing mcp__probe__probe')
@@ -1197,11 +1261,13 @@ print((await mcp__west__list_items())["content"][0]["text"])
       const name = `mcp__a_b__${verb}`
       const direct = installedFunctions(aliases, 'mcp')
       expect(direct.get(name)?.words[0]).toBe('first')
+      expect(direct.get(name)?.sourceName).toBe('a-b')
       expect(direct.has(`${name}__2`)).toBe(false)
       for (const target of ['code', 'codex'] as const) {
         const code = installedFunctions(aliases, target)
         expect(code.has(name)).toBe(false)
         expect(code.get(`${name}__2`)?.words[0]).toBe('second')
+        expect(code.get(`${name}__2`)?.sourceName).toBe('a_b')
       }
     }
   })
@@ -1210,8 +1276,8 @@ print((await mcp__west__list_items())["content"][0]["text"])
     const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
     try {
       await ws.addTools({
-        a_b: { source: { cli: 'git' }, expose: { cli: 'second', mcp: true, code_mode: true } },
-        'a-b': { source: { cli: 'git' }, expose: { cli: 'first', mcp: true, code_mode: true } },
+        a_b: { source: { cli: 'git' }, interfaces: { cli: 'second', mcp: true, code_mode: true } },
+        'a-b': { source: { cli: 'git' }, interfaces: { cli: 'first', mcp: true, code_mode: true } },
       })
       const name = 'mcp__a_b__version'
       for (const [alias, key, tool] of [

@@ -27,7 +27,7 @@ For a standalone tool, put settings such as `auth` or `base_url` in
 
 ## Three ways to call a tool
 
-An agent can reach the same operation in three ways:
+An agent can reach the same operation through three interfaces.
 
 | Way | What the agent does |
 | --- | --- |
@@ -42,16 +42,16 @@ Which ways a tool gets depends on its source:
   command and Code Mode functions.
 - A program on a machine becomes a shell command.
 
-`expose` changes that for one entry: `true` adds a way and `false`
-removes it, for each of `cli`, `mcp` and `code_mode`. `cli` also takes a
-name for the command. This gives DeepWiki the shell command `wiki` and
-keeps it out of Code Mode:
+Use `interfaces` to override the defaults for one entry. Set each interface
+to `true` to enable it or `false` to disable it. You can also give `cli`
+a command name. This example makes DeepWiki available as `wiki` in the
+shell and keeps it out of Code Mode.
 
 ```yaml
 tools:
   deepwiki:
     source: {mcp: https://mcp.deepwiki.com/mcp}
-    expose: {cli: wiki, code_mode: false}
+    interfaces: {cli: wiki, code_mode: false}
 ```
 
 ## Try it
@@ -67,7 +67,7 @@ machines:
 tools:
   deepwiki:
     source: {mcp: https://mcp.deepwiki.com/mcp}
-    expose: {cli: wiki}
+    interfaces: {cli: wiki}
 ```
 
 ```bash

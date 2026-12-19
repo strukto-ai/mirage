@@ -169,6 +169,7 @@ def build_cli(source: OpenAPISource) -> CLI:
             op.name: CLIHandler(
                 fn=functools.partial(call_operation, op, inputs, pages),
                 write=op.method not in READ_METHODS,
+                output_schema=op.output_schema,
             )
             for op, (_, inputs, pages) in zip(source.operations, leaves)
         },

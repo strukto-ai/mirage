@@ -65,7 +65,7 @@ it('loads only the matching operation for the next model turn', async () => {
   try {
     const provider = deferredTools(ws)
     await provider.connect()
-    await ws.addTools({ repo: { source: { cli: 'git' }, expose: { mcp: true } } })
+    await ws.addTools({ repo: { source: { cli: 'git' }, interfaces: { mcp: true } } })
     const name = 'mcp__repo__version'
     const model = new ScriptedModel([
       [functionCall('tools_search', { query: 'git version', limit: 1 }, { callId: 'find' })],

@@ -6,7 +6,7 @@ from mirage.workspace.workspace import Workspace
 
 @pytest.mark.parametrize("name", [".", "..", "a/b"])
 def test_tool_source_name_must_fit_the_removal_path(name):
-    tools = {name: {"source": {"cli": "git"}, "expose": {"cli": "vcs"}}}
+    tools = {name: {"source": {"cli": "git"}, "interfaces": {"cli": "vcs"}}}
     with pytest.raises(ValueError, match="invalid tool source name"):
         WorkspaceConfig.model_validate({"mounts": {}, "tools": tools})
 
@@ -16,27 +16,27 @@ def test_tool_source_name_must_fit_the_removal_path(name):
     [
         {
             "source": {"cli": "git"},
-            "expose": {"cli": False, "code_mode": False},
+            "interfaces": {"cli": False, "code_mode": False},
         },
         {
             "source": {"mcp": "https://example.test/mcp"},
-            "expose": {"mcp": False, "code_mode": False},
+            "interfaces": {"mcp": False, "code_mode": False},
         },
         {
             "source": {"program": "reports"},
             "machine": "box",
-            "expose": {"cli": False},
+            "interfaces": {"cli": False},
         },
     ],
 )
 @pytest.mark.asyncio
-async def test_tool_exposure_is_checked_before_discovery(tool):
+async def test_tool_interfaces_are_checked_before_discovery(tool):
     tools = {"hidden": tool}
-    with pytest.raises(ValueError, match="expose at least one"):
+    with pytest.raises(ValueError, match="enable at least one"):
         WorkspaceConfig.model_validate({"mounts": {}, "tools": tools})
     ws = Workspace({})
     try:
-        with pytest.raises(ValueError, match="expose at least one"):
+        with pytest.raises(ValueError, match="enable at least one"):
             await ws.add_tools(tools)
     finally:
         await ws.close()

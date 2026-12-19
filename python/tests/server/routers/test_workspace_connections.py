@@ -36,7 +36,7 @@ REPO = {
     "config": {"owner": "acme", "repo": "tools"},
 }
 GH = {"source": {"cli": "gh"}, "connection": "work"}
-REVIEWS = {**GH, "expose": {"cli": "pulls"}}
+REVIEWS = {**GH, "interfaces": {"cli": "pulls"}}
 
 
 @pytest.fixture

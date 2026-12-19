@@ -1458,7 +1458,7 @@
       }
     },
     {
-      "name": "tools entry: an unknown exposure setting is refused",
+      "name": "tools entry: an unknown interface setting is refused",
       "config": {
         "mounts": {},
         "tools": {
@@ -1466,7 +1466,7 @@
             "source": {
               "cli": "git"
             },
-            "expose": {
+            "interfaces": {
               "codeMode": true
             }
           }

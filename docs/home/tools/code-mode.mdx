@@ -52,7 +52,7 @@ sends only `code`:
 {"code": "print(6 * 7)"}
 ```
 
-To keep DeepWiki's tools inside programs only, add `expose: {mcp: false}`
+To keep DeepWiki's tools inside programs only, add `interfaces: {mcp: false}`
 under `tools.deepwiki`.
 
 ## Find tools inside a program
@@ -149,7 +149,7 @@ turns. OpenAI Agents has ready adapters for
 ## What becomes a function
 
 Every source under [`tools`](/home/configuration/workspace#tools) appears
-in programs unless its `expose.code_mode` is `false`.
+in programs unless its `interfaces.code_mode` is `false`.
 
 | Source | Python | JavaScript |
 | --- | --- | --- |

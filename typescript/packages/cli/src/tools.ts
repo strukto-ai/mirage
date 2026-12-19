@@ -140,7 +140,10 @@ export function registerToolCommands(parent: Command): void {
   program
     .command('add')
     .description('Add tools to a running workspace.')
-    .requiredOption('-f, --file <file>', 'YAML or JSON file containing a tools mapping')
+    .requiredOption(
+      '-f, --file <file>',
+      'YAML or JSON tools mapping with a source and optional interfaces for each tool',
+    )
     .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
     .action(addCmd)
   program

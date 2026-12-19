@@ -216,7 +216,7 @@ async def test_discovery_and_calls_follow_live_registrations_and_profiles():
                 "tools": {
                     "repo": {
                         "source": {"cli": "git"},
-                        "expose": {
+                        "interfaces": {
                             "cli": False,
                             "mcp": True,
                             "code_mode": False,
@@ -224,7 +224,7 @@ async def test_discovery_and_calls_follow_live_registrations_and_profiles():
                     },
                     "private": {
                         "source": {"cli": "git"},
-                        "expose": {
+                        "interfaces": {
                             "cli": False,
                             "mcp": False,
                             "code_mode": True,
@@ -328,7 +328,11 @@ async def test_cli_alias_keeps_the_source_name_for_search_and_calls():
         route = f"/v1/workspaces/{wid}/tools"
         repo = {
             "source": {"cli": "git"},
-            "expose": {"cli": "vcs", "mcp": True, "code_mode": False},
+            "interfaces": {
+                "cli": "vcs",
+                "mcp": True,
+                "code_mode": False,
+            },
         }
         added = await client.post(route, json={"tools": {"repo": repo}})
         assert added.status_code == 204, added.text
@@ -381,7 +385,9 @@ async def test_a_reinstalled_source_cannot_receive_a_resolved_call(
     ) as client:
         wid = await _create_workspace(client)
         runner = app.state.registry.get(wid).runner
-        tools = {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+        tools = {
+            "repo": {"source": {"cli": "git"}, "interfaces": {"mcp": True}}
+        }
         await runner.call(runner.ws.add_tools(tools))
         resolve = tools_router.resolve_tool
 

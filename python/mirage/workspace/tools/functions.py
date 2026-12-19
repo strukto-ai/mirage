@@ -17,7 +17,7 @@ import functools
 import json
 import logging
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Literal
 
@@ -133,9 +133,13 @@ class ToolFunction:
             commands that take options; None when none does.
         owner (Activity | None): registration bound to a tool call, without
             retaining its accessor or credentials in the catalog.
-        source_name (str | None): source key for qualifying native names.
+        source_name (str): stable registration key, independent of the
+            command name in ``words``. Empty on unbound functions.
         python_containers (bool): the Python function restores containers
             from their JSON arrays before running.
+        kind (str): the installed source's kind, shared by discovery surfaces.
+        output_schema (Mapping[str, JsonValue] | None): declared JSON result.
+        read_only (bool): the operation is read-only for all arguments.
     """
 
     name: str
@@ -147,8 +151,11 @@ class ToolFunction:
 
     tool: MCPTool | None = None
     owner: Activity | None = None
-    source_name: str | None = None
+    source_name: str = ""
     python_containers: bool = False
+    kind: str = "cli"
+    output_schema: Mapping[str, JsonValue] | None = None
+    read_only: bool = False
 
     @property
     def definition(self) -> dict[str, JsonValue] | None:
@@ -556,6 +563,7 @@ def _sourced(
     schema: Mapping[str, JsonValue],
     flags: bool,
     *,
+    tool: MCPTool | None = None,
     python_containers: bool = False,
 ) -> ToolFunction:
     """A subcommand built from a schema (an MCP tool, an OpenAPI operation,
@@ -569,6 +577,7 @@ def _sourced(
         description (str): what it does.
         schema (Mapping[str, JsonValue]): the JSON schema of its object.
         flags (bool): its line takes options.
+        tool (MCPTool | None): original MCP definition for a command alias.
         python_containers (bool): the function converts JSON containers.
     """
     properties = schema.get("properties")
@@ -596,6 +605,7 @@ def _sourced(
         description,
         schema,
         lower,
+        tool=tool,
         python_containers=python_containers,
     )
 
@@ -613,56 +623,103 @@ def _flag_schema(
     return (flat, True) if takes_flags(flat) else (schema, False)
 
 
+def _source_kind(install: CLIInstall | MCPInstall) -> str:
+    if isinstance(install, MCPInstall) or install.cli.mcp is not None:
+        return "mcp"
+    cli = install.cli
+    if cli.openapi is not None:
+        return "openapi"
+    if cli.functions is not None:
+        return "functions"
+    if cli.script is not None:
+        return "script"
+    if cli.program is not None:
+        return "program"
+    return "cli"
+
+
 def functions_of(install: CLIInstall | MCPInstall) -> list[ToolFunction]:
     """The native tools or generated functions of one registration.
 
     Args:
         install (CLIInstall | MCPInstall): the installed source.
     """
-    head = install.name
     key = tool_name(install)
+    kind = _source_kind(install)
+    result = []
+    for fn in _leaves_of(install, key):
+        output: Mapping[str, JsonValue] | None
+        if fn.tool is not None:
+            schema = (fn.tool.definition or {}).get("outputSchema")
+            output = schema if isinstance(schema, dict) else None
+            read_only = (
+                fn.tool.annotations.get("readOnlyHint") is True
+                and fn.tool.annotations.get("destructiveHint", False) is False
+            )
+        else:
+            assert isinstance(install, CLIInstall)
+            leaf = install.cli.handlers.get(" ".join(fn.words[1:]))
+            output = leaf.output_schema if leaf else None
+            read_only = (
+                kind in ("cli", "openapi")
+                and leaf is not None
+                and leaf.fn is not None
+                and not leaf.write
+                and not leaf.write_when
+                and leaf.write_if is None
+            )
+        result.append(
+            replace(
+                fn,
+                owner=install.activity,
+                source_name=key,
+                kind=kind,
+                output_schema=output,
+                read_only=read_only,
+            )
+        )
+    return result
+
+
+def _leaves_of(
+    install: CLIInstall | MCPInstall, key: str
+) -> Iterator[ToolFunction]:
+    head = install.name
     if isinstance(install, MCPInstall):
-        return [
-            ToolFunction(
+        for tool in install.source.tools:
+            yield ToolFunction(
                 tool.name,
                 (head, tool.name),
                 tool.description,
                 tool.input_schema,
                 json_words,
                 tool=tool,
-                source_name=key,
             )
-            for tool in install.source.tools
-        ]
+        return
     cli = install.cli
     if cli.mcp is not None:
-        return [
-            replace(
-                _sourced(
-                    tool.name,
-                    (head, command_word(tool.name)),
-                    tool.description,
-                    *_flag_schema(tool.input_schema),
-                ),
+        for tool in cli.mcp.tools:
+            yield _sourced(
+                tool.name,
+                (head, command_word(tool.name)),
+                tool.description,
+                *_flag_schema(tool.input_schema),
                 tool=tool,
-                source_name=key,
             )
-            for tool in cli.mcp.tools
-        ]
+        return
     if cli.openapi is not None:
-        return [
-            _sourced(
+        for operation in cli.openapi.operations:
+            yield _sourced(
                 identifier(PREFIX, key, operation.name),
                 (head, operation.name),
                 operation.description,
                 operation.input_schema,
                 True,
             )
-            for operation in cli.openapi.operations
-        ]
+        return
     if cli.functions is not None:
-        return [
-            _sourced(
+        for function in cli.functions.functions:
+            yield _sourced(
                 identifier(PREFIX, key, function.name),
                 (head, function.name.replace("_", "-")),
                 function.description,
@@ -670,27 +727,17 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[ToolFunction]:
                 True,
                 python_containers=bool(function.conversions),
             )
-            for function in cli.functions.functions
-        ]
-    found: list[ToolFunction] = []
+        return
+    raw = owns_argv(cli)
     for path, leaf in leaves(cli.spec):
         name = identifier(PREFIX, key, "_".join(path) if path else key)
         words = (head, *path)
-        if owns_argv(cli) or not takes_properties(leaf):
-            found.append(
-                ToolFunction(
-                    name,
-                    words,
-                    leaf.description or "",
-                    _WORDS_SCHEMA,
-                    typed_words,
-                )
+        if raw or not takes_properties(leaf):
+            yield ToolFunction(
+                name, words, leaf.description or "", _WORDS_SCHEMA, typed_words
             )
         else:
-            found.append(
-                spec_function(name, words, leaf, _parents_of(cli.spec, path))
-            )
-    return found
+            yield spec_function(name, words, leaf, _parents_of(cli.spec, path))
 
 
 def _parents_of(root: CommandSpec, path: tuple[str, ...]) -> list[CommandSpec]:
@@ -771,7 +818,7 @@ def resolve_functions(
             seen.add(fn.name)
         enabled = install.mcp if target == "mcp" else install.code_mode
         if enabled:
-            table[fn.name] = replace(fn, owner=install.activity)
+            table[fn.name] = fn
     return table
 
 

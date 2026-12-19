@@ -182,7 +182,7 @@ async def test_manage_tools_is_opt_in_and_scoped_to_the_connection(tmp_path):
         url = f"{base}/v1/workspaces/{await create_workspace(base)}/mcp"
         block = {
             "source": {"cli": "git"},
-            "expose": {"cli": "vcs", "mcp": True},
+            "interfaces": {"cli": "vcs", "mcp": True},
         }
         args = {"tools": {"repo": block}}
         async with (
@@ -354,7 +354,7 @@ async def test_an_existing_mcp_session_sees_live_registrations(tmp_path):
             ]
             block = {
                 "source": {"cli": "git"},
-                "expose": {"cli": False, "mcp": True},
+                "interfaces": {"cli": False, "mcp": True},
             }
             r = await http.post(
                 f"{root}/tools", json={"tools": {"repo": block}}
@@ -379,7 +379,7 @@ async def test_mcp_exposure_is_per_install_and_needs_no_sandbox(tmp_path):
     git = {"source": {"cli": "git"}}
     config = {
         **CONFIG["config"],
-        "tools": {"git": {**git, "expose": {"mcp": True}}, "other": git},
+        "tools": {"git": {**git, "interfaces": {"mcp": True}}, "other": git},
     }
     async with daemon(tmp_path) as (base, _):
         async with httpx.AsyncClient(base_url=base) as http:

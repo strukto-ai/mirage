@@ -89,8 +89,12 @@ const SCALARS: Readonly<Record<Exclude<FlagKind, 'json'>, string>> = {
  */
 export class ToolFunction {
   readonly owner: Activity | undefined
-  readonly sourceName: string | undefined
+  /** Stable registration key, independent of the command name in words. */
+  readonly sourceName: string
   readonly pythonContainers: boolean
+  readonly kind: string
+  readonly outputSchema: Readonly<Record<string, JsonValue>> | null
+  readonly readOnly: boolean
 
   /**
    * @param name what a program calls it by, `mcp__gh__pr_list`.
@@ -103,7 +107,7 @@ export class ToolFunction {
    * @param opening the words the line opens with in place of `words`, each
    *   command's own options after its word, for a subcommand under commands
    *   that take options; null when none does.
-   * @param options registration identities and Python container conversions.
+   * @param options registration identity, result schema, effect and Python container conversions.
    */
   constructor(
     readonly name: string,
@@ -113,11 +117,45 @@ export class ToolFunction {
     readonly lower: (given: Readonly<Record<string, JsonValue>>) => string[],
     readonly opening: ((given: Readonly<Record<string, JsonValue>>) => string[]) | null = null,
     readonly tool?: MCPTool,
-    options: Partial<Pick<ToolFunction, 'owner' | 'sourceName' | 'pythonContainers'>> = {},
+    options: Partial<
+      Pick<
+        ToolFunction,
+        'owner' | 'sourceName' | 'pythonContainers' | 'kind' | 'outputSchema' | 'readOnly'
+      >
+    > = {},
   ) {
     this.owner = options.owner
-    this.sourceName = options.sourceName
+    this.sourceName = options.sourceName ?? ''
     this.pythonContainers = options.pythonContainers ?? false
+    this.kind = options.kind ?? 'cli'
+    this.outputSchema = options.outputSchema ?? null
+    this.readOnly = options.readOnly ?? false
+  }
+
+  /** Preserve the original operation through aliasing and registration. */
+  withRegistration(
+    changes: Partial<
+      Pick<ToolFunction, 'name' | 'owner' | 'sourceName' | 'kind' | 'outputSchema' | 'readOnly'>
+    >,
+  ): ToolFunction {
+    return new ToolFunction(
+      changes.name ?? this.name,
+      this.words,
+      this.description,
+      this.inputSchema,
+      this.lower,
+      this.opening,
+      this.tool,
+      {
+        owner: this.owner,
+        sourceName: this.sourceName,
+        pythonContainers: this.pythonContainers,
+        kind: this.kind,
+        outputSchema: this.outputSchema,
+        readOnly: this.readOnly,
+        ...changes,
+      },
+    )
   }
 
   get definition(): Readonly<Record<string, JsonValue>> | undefined {
@@ -476,7 +514,7 @@ function sourced(
   description: string,
   schema: Readonly<Record<string, JsonValue>>,
   flags: boolean,
-  options: { tool?: MCPTool; sourceName?: string; pythonContainers?: boolean } = {},
+  options: { tool?: MCPTool; pythonContainers?: boolean } = {},
 ): ToolFunction {
   const inputs = flags ? flagLeaf('', '', schema)[1] : null
   const properties = isRecord(schema.properties) ? schema.properties : {}
@@ -503,68 +541,105 @@ function flagSchema(
   return takesFlags(flat) ? [flat, true] : [schema, false]
 }
 
+function sourceKind(install: CLIInstall | MCPInstall): string {
+  if ('source' in install || install.cli.mcp) return 'mcp'
+  const { cli } = install
+  if (cli.openapi) return 'openapi'
+  if (cli.functions) return 'functions'
+  if (cli.script) return 'script'
+  if (cli.program) return 'program'
+  return 'cli'
+}
+
 /** The native tools or generated functions of one registration. */
 export function functionsOf(install: CLIInstall | MCPInstall): ToolFunction[] {
-  const head = install.name
-  const key = toolName(install)
-  if ('source' in install)
-    return install.source.tools.map(
-      (tool) =>
-        new ToolFunction(
-          tool.name,
-          [head, tool.name],
-          tool.description,
-          tool.inputSchema,
-          jsonWords,
-          null,
-          tool,
-          { sourceName: key },
-        ),
-    )
-  const cli = install.cli
-  const mcp = cli.mcp
-  if (mcp !== null)
-    return mcp.tools.map((tool) => {
-      const [schema, flags] = flagSchema(tool.inputSchema)
-      return sourced(tool.name, [head, commandWord(tool.name)], tool.description, schema, flags, {
-        tool,
-        sourceName: key,
-      })
+  const sourceName = toolName(install)
+  const kind = sourceKind(install)
+  return Array.from(leavesOf(install, sourceName), (fn) => {
+    let outputSchema: ToolFunction['outputSchema']
+    let readOnly: boolean
+    if (fn.tool) {
+      const schema = fn.tool.definition?.outputSchema
+      outputSchema = isRecord(schema) ? schema : null
+      const { readOnlyHint, destructiveHint } = fn.tool.annotations
+      readOnly =
+        readOnlyHint === true && (destructiveHint === undefined || destructiveHint === false)
+    } else {
+      const leaf = 'cli' in install ? install.cli.handlers[fn.words.slice(1).join(' ')] : undefined
+      outputSchema = leaf?.outputSchema ?? null
+      readOnly =
+        (kind === 'cli' || kind === 'openapi') &&
+        !!leaf?.fn &&
+        !leaf.write &&
+        !leaf.writeWhen.length &&
+        leaf.writeIf === null
+    }
+    return fn.withRegistration({
+      owner: install.activity,
+      sourceName,
+      kind,
+      outputSchema,
+      readOnly,
     })
-  const openapi = cli.openapi
-  if (openapi !== null)
-    return openapi.operations.map((operation) =>
-      sourced(
+  })
+}
+
+function* leavesOf(install: CLIInstall | MCPInstall, key: string): Generator<ToolFunction> {
+  const head = install.name
+  if ('source' in install) {
+    for (const tool of install.source.tools)
+      yield new ToolFunction(
+        tool.name,
+        [head, tool.name],
+        tool.description,
+        tool.inputSchema,
+        jsonWords,
+        null,
+        tool,
+      )
+    return
+  }
+  const cli = install.cli
+  if (cli.mcp) {
+    for (const tool of cli.mcp.tools) {
+      const [schema, flags] = flagSchema(tool.inputSchema)
+      yield sourced(tool.name, [head, commandWord(tool.name)], tool.description, schema, flags, {
+        tool,
+      })
+    }
+    return
+  }
+  if (cli.openapi) {
+    for (const operation of cli.openapi.operations)
+      yield sourced(
         identifier(PREFIX, key, operation.name),
         [head, operation.name],
         operation.description,
         operation.inputSchema,
         true,
-      ),
-    )
-  const functions = cli.functions
-  if (functions !== null)
-    return functions.functions.map((one) =>
-      sourced(
+      )
+    return
+  }
+  if (cli.functions) {
+    for (const one of cli.functions.functions)
+      yield sourced(
         identifier(PREFIX, key, one.name),
         [head, one.name.replaceAll('_', '-')],
         one.description,
         one.inputSchema,
         true,
         { pythonContainers: Boolean(one.conversions?.size) },
-      ),
-    )
-  const found: ToolFunction[] = []
+      )
+    return
+  }
+  const raw = ownsArgv(cli)
   for (const [path, leaf] of leaves(cli.spec)) {
     const name = identifier(PREFIX, key, path.length > 0 ? path.join('_') : key)
     const words = [head, ...path]
-    found.push(
-      ownsArgv(cli) || !takesProperties(leaf)
-        ? new ToolFunction(name, words, leaf.description ?? '', WORDS_SCHEMA, typedWords)
-        : specFunction(name, words, leaf, parentsOf(cli.spec, path)),
-    )
+    yield raw || !takesProperties(leaf)
+      ? new ToolFunction(name, words, leaf.description ?? '', WORDS_SCHEMA, typedWords)
+      : specFunction(name, words, leaf, parentsOf(cli.spec, path))
   }
-  return found
 }
 
 function parentsOf(root: CommandSpec, path: readonly string[]): CommandSpec[] {
@@ -634,24 +709,8 @@ export function resolveFunctions(
   for (const { install, fn } of operations) {
     const one = fn.tool && (target === 'codex' || taken.has(fn.name)) ? qualified(fn, seen) : fn
     seen.add(one.name)
-    if (target === 'mcp' ? install.mcp === true : install.codeMode !== false)
-      table.set(
-        one.name,
-        new ToolFunction(
-          one.name,
-          one.words,
-          one.description,
-          one.inputSchema,
-          one.lower,
-          one.opening,
-          one.tool,
-          {
-            owner: install.activity,
-            sourceName: one.sourceName,
-            pythonContainers: one.pythonContainers,
-          },
-        ),
-      )
+    const enabled = target === 'mcp' ? install.mcp === true : install.codeMode !== false
+    if (enabled) table.set(one.name, one)
   }
   return table
 }
@@ -668,20 +727,11 @@ __import__`.split(/\s+/),
 )
 
 function qualified(fn: ToolFunction, taken: ReadonlySet<string>): ToolFunction {
-  const base = fn.tool ? identifier(PREFIX, fn.sourceName ?? fn.words[0] ?? '', fn.name) : fn.name
+  const base = fn.tool ? identifier(PREFIX, fn.sourceName || (fn.words[0] ?? ''), fn.name) : fn.name
   let name = base
   let index = 1
   while (taken.has(name)) name = `${base}__${String(++index)}`
-  return new ToolFunction(
-    name,
-    fn.words,
-    fn.description,
-    fn.inputSchema,
-    fn.lower,
-    fn.opening,
-    fn.tool,
-    fn,
-  )
+  return fn.withRegistration({ name })
 }
 
 /** Give tools that shadow builtins or lack a Python identifier a callable name. */

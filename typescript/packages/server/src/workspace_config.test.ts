@@ -95,7 +95,7 @@ tools:
   gh:
     source: {cli: gh}
     connection: work
-    expose: {cli: true, mcp: true, code_mode: true}
+    interfaces: {cli: true, mcp: true, code_mode: true}
 `,
     )
     for (const token of ['first-host', 'second-host']) {

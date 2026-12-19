@@ -143,8 +143,11 @@ from mirage.workspace.store import (
     RAMWorkspaceStateStore,
     WorkspaceStateStore,
 )
-from mirage.workspace.tools.registry import check_exposure, check_source_name
-from mirage.workspace.tools.types import ToolRegistration
+from mirage.workspace.tools.registry import check_interfaces, check_source_name
+from mirage.workspace.tools.types import (
+    ResolvedToolInterfaces,
+    ToolRegistration,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -350,7 +353,7 @@ def stdio_command(source: Mapping[str, Any] | str) -> dict[str, Any] | None:
     return found if "cwd" not in ref else {**found, "cwd": ref["cwd"]}
 
 
-class ToolExposure(TypedDict, total=False):
+class ToolInterfaces(TypedDict, total=False):
     cli: str | StrictBool
     mcp: StrictBool
     code_mode: StrictBool
@@ -366,7 +369,7 @@ class ToolBlock(BaseModel):
         default=None, exclude_if=lambda value: value is None
     )
     _v_connection = field_validator("connection")(check_connection_name)
-    expose: ToolExposure = Field(default_factory=ToolExposure)
+    interfaces: ToolInterfaces = Field(default_factory=ToolInterfaces)
     machine: str = IN_PROCESS
     runtime: str | None = None
     config: dict[str, Any] = Field(default_factory=dict)
@@ -448,7 +451,7 @@ class ToolBlock(BaseModel):
 
     @property
     def shell(self) -> str | bool:
-        return self.expose.get("cli", "mcp" not in self.source)
+        return self.interfaces.get("cli", "mcp" not in self.source)
 
 
 def tool_settings(block: ToolBlock) -> dict[str, Any]:
@@ -858,11 +861,15 @@ def _cli_entry(name: str, block: ToolBlock) -> str | CLI:
     return resolved if ":" in ref else ref
 
 
-def _tool_exposure(block: ToolBlock) -> tuple[str | bool, bool, bool]:
-    return (
-        block.shell,
-        block.expose.get("code_mode", "program" not in block.source),
-        block.expose.get("mcp", "mcp" in block.source),
+def _tool_interfaces(name: str, block: ToolBlock) -> ResolvedToolInterfaces:
+    shell = block.shell
+    return ResolvedToolInterfaces(
+        alias=shell if isinstance(shell, str) else name,
+        shell=shell is not False,
+        code_mode=block.interfaces.get(
+            "code_mode", "program" not in block.source
+        ),
+        mcp=block.interfaces.get("mcp", "mcp" in block.source),
     )
 
 
@@ -872,8 +879,8 @@ def _registrations(
 ) -> dict[str, ToolRegistration]:
     entries: dict[str, ToolRegistration] = {}
     for name, block in blocks.items():
-        shell, code, individual = _tool_exposure(block)
-        key = shell if isinstance(shell, str) else name
+        interfaces = _tool_interfaces(name, block)
+        key = interfaces.alias
         native = "mcp" in block.source
         spec: str | CLI | MCPSource
         if native or "openapi" in block.source:
@@ -885,22 +892,9 @@ def _registrations(
             spec = built[name]
         else:
             spec = _cli_entry(key, block)
-        config = tool_settings(block)
-        if shell is not True and not isinstance(spec, MCPSource):
-            entries[name] = (
-                spec,
-                config,
-                code,
-                individual,
-                shell is not False,
-                key,
-            )
-        elif individual or isinstance(spec, MCPSource):
-            entries[key] = (spec, config, code, individual)
-        elif not code or "program" in block.source:
-            entries[key] = (spec, config, code)
-        else:
-            entries[key] = (spec, config)
+        entries[name] = ToolRegistration(
+            spec=spec, config=tool_settings(block), interfaces=interfaces
+        )
     return entries
 
 
@@ -986,15 +980,20 @@ def check_tools(tools: Mapping[str, ToolBlock], machines: Set[str]) -> None:
     """
     names: set[str] = set()
     for name, block in tools.items():
-        shell, code, individual = _tool_exposure(block)
-        key = shell if isinstance(shell, str) else name
+        interfaces = _tool_interfaces(name, block)
+        key = interfaces.alias
         check_source_name(name)
         if not key or any(ch.isspace() for ch in key) or key in names:
             raise ValueError(
                 f"invalid or duplicate registration name: {key!r}"
             )
         names.add(key)
-        check_exposure(name, shell, code, individual)
+        check_interfaces(
+            name,
+            interfaces.shell,
+            interfaces.code_mode,
+            interfaces.mcp,
+        )
         if "program" in block.source and block.machine not in machines:
             raise ValueError(
                 f"program {name!r} requires a named sandbox machine"

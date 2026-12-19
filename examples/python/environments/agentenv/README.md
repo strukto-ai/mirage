@@ -6,7 +6,7 @@ An [agent-env](https://github.com/scaleapi/agentenv-framework) env, `vfs`, that 
 
 | agent-env                                           | Mirage                                                                                                                                                |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the gateway's MCP tools                             | `tools.gateway` with `source.mcp` set to the endpoint and `expose.cli` enabled, one subcommand per tool                                               |
+| the gateway's MCP tools                             | `tools.gateway` with `source.mcp` set to the endpoint and `interfaces.cli` enabled, one subcommand per tool                                           |
 | the caller's role (`AgentEnv-Role`)                 | the CLI's auth header, one workspace per user the CLI calls as                                                                                        |
 | `urn:agentenv:set-acting-user/v1`                   | the user the CLI calls as, and whose workspace the data plane works on                                                                                |
 | `urn:agentenv:clock/v1` (`sync_time`)               | `system_time` and `env.TZ`, read from the gateway on each call; a workspace the gateway's clock moved away from is cloned with `override.system_time` |

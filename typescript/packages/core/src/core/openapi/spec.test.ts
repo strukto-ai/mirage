@@ -70,6 +70,17 @@ function problems(doc: Doc, tags: readonly string[] | null = null): string {
 }
 
 describe('buildSource', () => {
+  it.each([
+    { '200': { $ref: 'https://elsewhere.test/response' } },
+    { '200': { $ref: '#/components/responses/missing' } },
+    { '200': { content: { 'text/plain': { schema: { type: 'string' } } } } },
+    { '200': { content: { 'application/json': { schema: { type: 'object' } } } }, '204': {} },
+  ])('keeps a command without an output schema for unsupported responses', (responses) => {
+    const doc = items()
+    at(doc, 'paths', '/items', 'get').responses = responses
+    expect(operation(doc, 'list-items').outputSchema).toBeUndefined()
+  })
+
   it('makes every operation a command in document order', () => {
     const source = buildSource(items())
     expect(source.title).toBe('Items')

@@ -44,7 +44,7 @@ async def test_relay_forwards_live_tool_changes():
         client.listen(tools_list_changed=True) as changes,
     ):
         await workspace.add_tools(
-            {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+            {"repo": {"source": {"cli": "git"}, "interfaces": {"mcp": True}}}
         )
         assert isinstance(await anext(changes), ToolsListChanged)
 
@@ -71,7 +71,7 @@ async def test_relay_forwards_tool_changes_to_legacy_stdio():
         assert client.server_capabilities.tools.list_changed
         await client.list_tools()
         await workspace.add_tools(
-            {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+            {"repo": {"source": {"cli": "git"}, "interfaces": {"mcp": True}}}
         )
         await changed.wait()
 

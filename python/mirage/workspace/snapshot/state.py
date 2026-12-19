@@ -170,6 +170,7 @@ from mirage.workspace.tools.registry import tool_name
 from mirage.workspace.tools.types import (
     CLIInstall,
     MCPInstall,
+    ResolvedToolInterfaces,
     ToolRegistration,
 )
 
@@ -355,6 +356,11 @@ def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
                     OpenAPIKey.METHOD: op.method,
                     OpenAPIKey.PATH: op.path,
                     OpenAPIKey.INPUT_SCHEMA: dict(op.input_schema),
+                    **(
+                        {OpenAPIKey.OUTPUT_SCHEMA: dict(op.output_schema)}
+                        if op.output_schema is not None
+                        else {}
+                    ),
                     OpenAPIKey.BINDINGS: [
                         [
                             b.key,
@@ -420,6 +426,7 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
                         method=str(op[OpenAPIKey.METHOD]),
                         path=str(op[OpenAPIKey.PATH]),
                         input_schema=op[OpenAPIKey.INPUT_SCHEMA],
+                        output_schema=op.get(OpenAPIKey.OUTPUT_SCHEMA),
                         bindings=tuple(
                             OpenAPIBinding(*binding)
                             for binding in op[OpenAPIKey.BINDINGS]
@@ -931,28 +938,17 @@ def build_mount_args(
         else:
             spec = cli_spec_from_entry(e)
             config = override if override is not None else e[ToolKey.CONFIG]
-        if not isinstance(spec, MCPSource) and (
-            ToolKey.SHELL_ENABLED in e or ToolKey.ALIAS in e
-        ):
-            cli_args[e[ToolKey.NAME]] = (
-                spec,
-                config,
-                e.get(ToolKey.CODE_MODE, True),
-                e.get(ToolKey.MCP_ENABLED, False),
-                e.get(ToolKey.SHELL_ENABLED, True),
-                e.get(ToolKey.ALIAS, e[ToolKey.NAME]),
-            )
-        elif isinstance(spec, MCPSource) or ToolKey.MCP_ENABLED in e:
-            cli_args[e[ToolKey.NAME]] = (
-                spec,
-                config,
-                e.get(ToolKey.CODE_MODE, True),
-                e.get(ToolKey.MCP_ENABLED, True),
-            )
-        elif ToolKey.CODE_MODE in e:
-            cli_args[e[ToolKey.NAME]] = (spec, config, e[ToolKey.CODE_MODE])
-        else:
-            cli_args[e[ToolKey.NAME]] = (spec, config)
+        native = isinstance(spec, MCPSource)
+        cli_args[e[ToolKey.NAME]] = ToolRegistration(
+            spec=spec,
+            config=config,
+            interfaces=ResolvedToolInterfaces(
+                code_mode=e.get(ToolKey.CODE_MODE, True),
+                mcp=e.get(ToolKey.MCP_ENABLED, native),
+                shell=e.get(ToolKey.SHELL_ENABLED, not native),
+                alias=e.get(ToolKey.ALIAS, e[ToolKey.NAME]),
+            ),
+        )
 
     saved_cache = state.get(StateKey.CACHE) or {}
     saved_default = state.get(StateKey.WRITE)

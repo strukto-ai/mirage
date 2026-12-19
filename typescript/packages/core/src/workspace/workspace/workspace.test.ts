@@ -286,8 +286,8 @@ describe('session tools', () => {
     })
     try {
       await ws.addTools({
-        fruit: { ...block, expose: { cli: 'market' } },
-        veg: { ...block, expose: { cli: 'stall' } },
+        fruit: { ...block, interfaces: { cli: 'market' } },
+        veg: { ...block, interfaces: { cli: 'stall' } },
       })
       await expect(ws.addTools({ spare: block, fruit: block })).rejects.toThrow(/already installed/)
       await expect(ws.unregisterCli('missing')).rejects.toThrow(/not installed/)
@@ -311,7 +311,7 @@ describe('session tools', () => {
     const ws = new Workspace({ '/': new RAMVFS() }, { machines: { box: machine } })
     try {
       await ws.addTools({
-        loud: { source: { mcp: STDIO_SERVER }, machine: 'box', expose: { cli: 'loud' } },
+        loud: { source: { mcp: STDIO_SERVER }, machine: 'box', interfaces: { cli: 'loud' } },
       })
       await ws.registerMcp('api', { ...STDIO_SERVER, machine: 'box' }, { cli: 'api' })
       for (const [head, text] of [
@@ -430,7 +430,7 @@ describe('session tools', () => {
         'apple\nbanana',
       )
       await expect(
-        ws.addTools({ other: { ...block, expose: { cli: 'shop' } }, fruit: block }),
+        ws.addTools({ other: { ...block, interfaces: { cli: 'shop' } }, fruit: block }),
       ).rejects.toThrow(/already installed/)
       expect(ws.clis().size).toBe(0)
       expect(session.tools.mcp.has('list_items')).toBe(true)

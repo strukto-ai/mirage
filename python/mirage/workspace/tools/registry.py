@@ -59,12 +59,16 @@ def check_source_name(name: str) -> None:
         raise ValueError(f"invalid tool source name: {name!r}")
 
 
-def check_exposure(
-    name: str, shell: str | bool, code_mode: bool, mcp: bool
+def check_interfaces(
+    name: str,
+    shell: str | bool,
+    code_mode: bool,
+    mcp: bool,
 ) -> None:
     if not (shell or code_mode or mcp):
         raise ValueError(
-            f"tools entry {name!r}: expose at least one of cli, mcp or code_mode"
+            f"tools entry {name!r}: enable at least one of "
+            "cli, mcp or code_mode in interfaces"
         )
 
 
@@ -143,37 +147,29 @@ class ToolRegistry:
         """Install prepared entries synchronously during setup or a live update.
 
         Args:
-            entries (Mapping[str, ToolRegistration]): installs by command
-                or server name.
+            entries (Mapping[str, ToolRegistration]): installs by source name.
         """
-        for cli_name, entry in entries.items():
-            spec_or_key, cli_config = entry[:2]
-            if isinstance(spec_or_key, MCPSource):
-                if len(entry) != 4:
-                    raise ValueError(
-                        "MCP registration requires exposure settings"
-                    )
+        for name, entry in entries.items():
+            spec = entry["spec"]
+            config = entry.get("config")
+            interfaces = entry.get("interfaces")
+            if isinstance(spec, MCPSource):
                 self.install_mcp(
-                    cli_name,
-                    spec_or_key,
-                    cli_config or {},
-                    code_mode=entry[2],
-                    mcp=entry[3],
+                    name,
+                    spec,
+                    config or {},
+                    code_mode=interfaces.code_mode if interfaces else True,
+                    mcp=interfaces.mcp if interfaces else True,
                 )
                 continue
-            cli_spec = (
-                spec_or_key
-                if isinstance(spec_or_key, CLI)
-                else cli_spec_for(spec_or_key)
-            )
             self.install(
-                entry[5] if len(entry) == 6 else cli_name,
-                cli_spec,
-                cli_config,
-                code_mode=None if len(entry) == 2 else entry[2],
-                mcp=entry[3] if len(entry) >= 4 else False,
-                shell_enabled=entry[4] if len(entry) >= 5 else True,
-                source_name=cli_name,
+                interfaces.alias if interfaces else name,
+                cli_spec_for(spec) if isinstance(spec, str) else spec,
+                config,
+                code_mode=interfaces.code_mode if interfaces else None,
+                mcp=interfaces.mcp if interfaces else False,
+                shell_enabled=interfaces.shell if interfaces else True,
+                source_name=name,
             )
 
     async def extend(
@@ -236,7 +232,7 @@ class ToolRegistry:
         )
         if not isinstance(shell_enabled, bool):
             raise ValueError(f"CLI {name!r}: shell must be a boolean")
-        check_exposure(name, shell_enabled, code_mode, mcp)
+        check_interfaces(name, shell_enabled, code_mode, mcp)
         validated = self._validate_config(name, spec, config)
         install = CLIInstall(
             name=name,
@@ -271,7 +267,7 @@ class ToolRegistry:
             mcp (bool): expose tools individually over MCP.
         """
         self._check_install(name, code_mode, mcp, native=True)
-        check_exposure(name, False, code_mode, mcp)
+        check_interfaces(name, False, code_mode, mcp)
         try:
             validated = MCPConfig.model_validate(config)
         except ValidationError as exc:

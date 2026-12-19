@@ -162,7 +162,7 @@ For example, use MCP `tools/call` with these names and arguments in order.
 
 | Name | Arguments |
 | --- | --- |
-| `tools_add` | `{"tools":{"repo":{"source":{"cli":"git"},"expose":{"cli":"vcs","mcp":true}}}}` |
+| `tools_add` | `{"tools":{"repo":{"source":{"cli":"git"},"interfaces":{"cli":"vcs","mcp":true}}}}` |
 | `tools_list` | `{}` |
 | `tools_search` | `{"query":"vcs version","mcp":true,"limit":1}` |
 | `mcp__repo__version` | `{}` |
@@ -186,7 +186,7 @@ can refresh manually. The `mirage mcp` stdio relay forwards changes.
 
 Beside the built-in tools, `tools/list` holds each operation a
 [tool entry](/home/tools/overview) exposes: an MCP server's tools by
-default, and those of other sources with `expose: {mcp: true}`.
+default, and those of other sources with `interfaces: {mcp: true}`.
 [MCP tools](/home/tools/mcp-tools) explains them and how to load them on
 demand.
 

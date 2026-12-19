@@ -485,7 +485,7 @@ async def test_program_cli_runs_argv_on_its_own_machine() -> None:
                 "sales": {
                     "source": {"program": "/usr/bin/reports"},
                     "machine": "sandbox",
-                    "expose": {"code_mode": True, "mcp": True},
+                    "interfaces": {"code_mode": True, "mcp": True},
                 }
             }
         )
@@ -530,8 +530,9 @@ async def test_program_snapshot_preserves_the_exact_machine() -> None:
     ws = Workspace(
         {"/": RAMVFS()},
         mode=MountMode.EXEC,
-        tools={"reports": (cli, None), "yearly": (cli, None, True)},
+        tools={"reports": {"spec": cli}},
     )
+    ws.register_cli("yearly", cli, code_mode=True)
     tar = BytesIO()
     try:
         assert not ws.clis()["reports"].code_mode

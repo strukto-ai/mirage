@@ -62,7 +62,7 @@ async def test_tool_changes_notify_current_subscribers(server, workspace):
     ):
         assert client.server_capabilities.tools.list_changed
         await workspace.add_tools(
-            {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+            {"repo": {"source": {"cli": "git"}, "interfaces": {"mcp": True}}}
         )
         assert isinstance(await anext(changes), ToolsListChanged)
         assert "mcp__repo__version" in {
@@ -102,7 +102,7 @@ async def test_tool_changes_ignore_hidden_sources(workspace):
         client.listen(tools_list_changed=True) as changes,
     ):
         await workspace.add_tools(
-            {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+            {"repo": {"source": {"cli": "git"}, "interfaces": {"mcp": True}}}
         )
         assert not any(
             t.name.startswith("mcp__repo__")

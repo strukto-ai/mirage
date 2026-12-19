@@ -33,16 +33,46 @@ async def test_invalid_source_fails_before_mcp_discovery() -> None:
 
 
 @pytest.mark.asyncio
+async def test_each_install_keeps_its_identity_under_command_policy() -> None:
+    ws = Workspace({})
+    try:
+        await ws.add_tools(
+            {
+                key: {"source": {"cli": "git"}, "interfaces": {"mcp": True}}
+                for key in ("work", "personal")
+            }
+        )
+        agent = await ws.session(
+            "agent", profile={"commands": {"personal": "deny"}}
+        )
+        assert [row["name"] for row in await agent.tools.list()] == ["work"]
+        for target in ("code", "mcp"):
+            visible = agent.cli_functions(target)
+            assert "mcp__personal__version" not in visible
+            version = visible["mcp__work__version"]
+            assert version.source_name == "work"
+            assert version.words == ("work", "version")
+            assert version.owner is ws.clis()["work"].activity
+        assert "mcp__personal__version" in ws.tools.mcp
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_search_returns_callable_names_and_schemas() -> None:
     ws = Workspace({})
     try:
-        with pytest.raises(ValueError, match="expose at least one"):
+        with pytest.raises(ValueError, match="enable at least one"):
             await ws.register_mcp("unused", {}, mcp=False, code_mode=False)
         await ws.add_tools(
             {
                 "repo": {
                     "source": {"cli": "git"},
-                    "expose": {"cli": "vcs", "mcp": True, "code_mode": False},
+                    "interfaces": {
+                        "cli": "vcs",
+                        "mcp": True,
+                        "code_mode": False,
+                    },
                 },
             }
         )
@@ -80,7 +110,7 @@ async def test_search_returns_callable_names_and_schemas() -> None:
                 {
                     "repo": {
                         "source": {"cli": "git"},
-                        "expose": {"cli": "other"},
+                        "interfaces": {"cli": "other"},
                     }
                 }
             )
@@ -100,7 +130,7 @@ async def test_search_returns_callable_names_and_schemas() -> None:
             {
                 "repo": {
                     "source": {"cli": "git"},
-                    "expose": {"cli": "new", "mcp": True},
+                    "interfaces": {"cli": "new", "mcp": True},
                 }
             }
         )
@@ -120,7 +150,9 @@ async def test_deferred_tools_are_local_to_a_conversation() -> None:
         search = "tools_search"
         (find,) = await tools.list()
         assert find.name == search
-        repo = {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+        repo = {
+            "repo": {"source": {"cli": "git"}, "interfaces": {"mcp": True}}
+        }
         await ws.add_tools(repo)
         name = "mcp__repo__version"
         query = {"query": name, "limit": 1}

@@ -104,21 +104,24 @@ describe('ToolRegistry', () => {
 
   it('requires a visible interface for a CLI or MCP server', () => {
     const reg = new ToolRegistry()
-    expect(() => reg.install('prog', tree(), null, false, false, false)).toThrow(
-      'expose at least one',
-    )
     expect(() =>
-      reg.installMcp('orders', { title: 'Orders', tools: [] }, null, false, false),
-    ).toThrow('expose at least one')
+      reg.install('prog', tree(), null, { codeMode: false, mcp: false, shell: false }),
+    ).toThrow('enable at least one')
+    expect(() =>
+      reg.installMcp('orders', { title: 'Orders', tools: [] }, null, {
+        codeMode: false,
+        mcp: false,
+      }),
+    ).toThrow('enable at least one')
     expect(reg.registrations().size).toBe(0)
   })
 
   it('requires boolean visibility flags before installation', () => {
     const reg = new ToolRegistry()
-    expect(() => reg.install('prog', tree(), null, true, 'false' as never)).toThrow(
+    expect(() => reg.install('prog', tree(), null, { mcp: 'false' as never })).toThrow(
       'mcp must be a boolean',
     )
-    expect(() => reg.install('prog', tree(), null, 1 as never)).toThrow(
+    expect(() => reg.install('prog', tree(), null, { codeMode: 1 as never })).toThrow(
       'codeMode must be a boolean',
     )
     expect(reg.items().size).toBe(0)
@@ -143,7 +146,7 @@ describe('ToolRegistry', () => {
     'checks source key "%s" independently of the command',
     (key) => {
       const reg = new ToolRegistry()
-      expect(() => reg.install('wiki', tree(), null, true, true, true, key)).toThrow(
+      expect(() => reg.install('wiki', tree(), null, { sourceName: key })).toThrow(
         'invalid tool source name',
       )
       expect(() => reg.installMcp(key, { title: 'Wiki', tools: [] }, null)).toThrow(
@@ -155,7 +158,7 @@ describe('ToolRegistry', () => {
 
   it('allows a shell builtin as a source key with a distinct alias', () => {
     const reg = new ToolRegistry()
-    const install = reg.install('wiki', tree(), null, true, true, true, 'cd')
+    const install = reg.install('wiki', tree(), null, { sourceName: 'cd' })
     expect(reg.bySource('cd')).toBe(install)
   })
 

@@ -2215,7 +2215,7 @@ async function fixture(): Promise<Fixture> {
 function mcpEntry(url: string, token: unknown): Record<string, unknown> {
   return {
     source: { mcp: url },
-    expose: { cli: true },
+    interfaces: { cli: true },
     config: { auth: { type: 'bearer', token } },
   }
 }
@@ -2632,7 +2632,7 @@ describe('MCP CLIs in a create', () => {
       const config = {
         auth: { type: saved('auth.type'), token: saved('auth.token') },
       }
-      const tools = { fx: { source: { mcp: saved('url') }, expose: { cli: true }, config } }
+      const tools = { fx: { source: { mcp: saved('url') }, interfaces: { cli: true }, config } }
       const res = await app.inject({
         method: 'POST',
         url: '/v1/workspaces',

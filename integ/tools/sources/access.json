@@ -8,7 +8,7 @@
     {"id": "creates", "accesses": ["inapp", "http", "cli"], "input": {"step": "create", "id": "w1"}, "expect": {"text": "w1"}},
     {"id": "management_is_opt_in", "accesses": ["mcp", "mcp_stdio"], "input": {"step": "mcp_catalog"}, "expect": {"names": ["tools_add", "tools_list", "tools_remove", "tools_search"]}},
     {"id": "before_add", "input": {"step": "list_tools", "id": "w1"}, "expect": {"items": []}},
-    {"id": "adds_tools", "input": {"step": "add_tools", "id": "w1", "tools": {"repo": {"source": {"cli": "git"}, "expose": {"cli": "vcs", "mcp": true, "code_mode": false}}}}, "expect": {"text": "added"}},
+    {"id": "adds_tools", "input": {"step": "add_tools", "id": "w1", "tools": {"repo": {"source": {"cli": "git"}, "interfaces": {"cli": "vcs", "mcp": true, "code_mode": false}}}}, "expect": {"text": "added"}},
     {"id": "lists_tool_sources", "input": {"step": "list_tools", "id": "w1"}, "expect": {"items": [{"name": "repo", "kind": "cli", "cli": "vcs", "mcp": true, "code_mode": false}]}},
     {"id": "uses_the_new_alias", "input": {"step": "shell", "id": "w1", "command": "vcs --help >/dev/null && echo ready"}, "expect": {"text": "ready\n", "is_error": false}},
     {"id": "finds_the_mcp_name", "input": {"step": "search_tools", "id": "w1", "query": "version"}, "expect": {"items": [{"source": "repo", "mcp": "mcp__repo__version", "input_type": "object"}]}},

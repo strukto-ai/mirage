@@ -76,10 +76,10 @@ def override_tools(override: dict[str, Any] | None) -> dict[str, Any]:
         ):
             raise ValueError("override tools entries need a config or source")
         source = entry.get("source", {})
-        expose = entry.get("expose", {})
-        if not isinstance(source, dict) or not isinstance(expose, dict):
+        interfaces = entry.get("interfaces", {})
+        if not isinstance(source, dict) or not isinstance(interfaces, dict):
             raise ValueError(
-                "override tool source and expose must be mappings"
+                "override tool source and interfaces must be mappings"
             )
         config = dict(entry.get("config", {}))
         stdio = stdio_command(source)

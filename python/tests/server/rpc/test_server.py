@@ -133,7 +133,9 @@ async def test_rpc_does_not_send_a_resolved_call_to_a_reinstalled_source(
     ws = Workspace({})
     try:
         rpc = MirageRpcServer(ws)
-        tools = {"repo": {"source": {"cli": "git"}, "expose": {"mcp": True}}}
+        tools = {
+            "repo": {"source": {"cli": "git"}, "interfaces": {"mcp": True}}
+        }
         await ws.add_tools(tools)
         resolve = rpc_server.resolve_tool
 

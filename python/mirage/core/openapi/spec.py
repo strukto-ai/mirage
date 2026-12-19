@@ -16,6 +16,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any, Literal
 from urllib.parse import unquote
 
@@ -151,6 +152,7 @@ def build_source(
     built: list[OpenAPIOperation] = []
     skipped: list[tuple[str, str]] = []
     spent = 0
+    output_budget = MAX_SPEC_NODES
     for path, method, item, op in selected:
         name = command_name(op.get("operationId"), method, path)
         budget = [MAX_SCHEMA_NODES]
@@ -166,6 +168,13 @@ def build_source(
                 f"{MAX_SPEC_NODES} nodes; narrow them with tags or operations"
             )
         if isinstance(made, OpenAPIOperation):
+            if output_budget > 0:
+                budget = [min(output_budget, MAX_SCHEMA_NODES)]
+                before = budget[0]
+                output = _response_schema(document, op, budget)
+                output_budget -= before - budget[0]
+                if output is not None:
+                    made = replace(made, output_schema=output)
             built.append(made)
             continue
         if _names_of(op, method, path) & wanted:
@@ -190,8 +199,38 @@ def build_source(
     )
 
 
+def _response_schema(
+    document: Mapping[str, Any], op: Mapping[str, Any], budget: list[int]
+) -> dict[str, JsonValue] | None:
+    """Read one unambiguous JSON success schema without requiring it for CLI use."""
+    replies = [
+        value
+        for key, value in _doc_of(op.get("responses")).items()
+        if re.fullmatch(r"2(?:[0-9]{2}|XX)", str(key))
+    ]
+    if len(replies) != 1:
+        return None
+    try:
+        reply = _doc_of(_expand(document, replies[0], (), budget))
+    except (OpenAPISpecError, _TooLarge):
+        logger.debug("skipping unsupported OpenAPI response schema")
+        return None
+    content = _doc_of(reply.get("content"))
+    if len(content) != 1:
+        return None
+    media, value = next(iter(content.items()))
+    if not isinstance(media, str) or body_kind(media) != "json":
+        return None
+    schema = _doc_of(value).get("schema")
+    if not isinstance(schema, dict):
+        return None
+    if document["openapi"].startswith("3.0."):
+        _normalize_v30(schema, False)
+    return schema
+
+
 def _normalize_v30(schema: Any, json_body: bool) -> None:
-    """Translate OpenAPI 3.0 keywords on the expanded input schema only.
+    """Translate OpenAPI 3.0 keywords on the expanded schema only.
 
     Args:
         schema (Any): a generated schema, independent of the source document.

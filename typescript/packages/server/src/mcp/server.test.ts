@@ -95,8 +95,8 @@ describe('createMirageMcpServer', () => {
       client.setNotificationHandler('notifications/tools/list_changed', update)
       await client.listTools()
       await client.listTools()
-      await ws.addTools({ hidden: { source: { cli: 'git' }, expose: { cli: true } } })
-      await ws.addTools({ repo: { source: { cli: 'git' }, expose: { mcp: true } } })
+      await ws.addTools({ hidden: { source: { cli: 'git' }, interfaces: { cli: true } } })
+      await ws.addTools({ repo: { source: { cli: 'git' }, interfaces: { mcp: true } } })
       expect((await client.listTools()).tools.map((tool) => tool.name)).toContain(
         'mcp__repo__version',
       )

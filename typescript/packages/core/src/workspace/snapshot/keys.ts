@@ -110,6 +110,7 @@ export const OpenAPIKey = Object.freeze({
   METHOD: 'method',
   PATH: 'path',
   INPUT_SCHEMA: 'input_schema',
+  OUTPUT_SCHEMA: 'output_schema',
   BINDINGS: 'bindings',
   BODY: 'body',
 } as const)

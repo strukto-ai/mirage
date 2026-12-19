@@ -78,7 +78,7 @@ class MirageWorkspace:
             "config": {
                 "auth": {"type": "header", "name": ROLE_HEADER, "token": user},
             },
-            "expose": {"cli": True, "mcp": False},
+            "interfaces": {"cli": True, "mcp": False},
         }
         tools = {GATEWAY: gateway}
         for name in self.services:

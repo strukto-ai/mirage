@@ -947,7 +947,7 @@ async def shared_connection(
     config = {"mounts": {"/repo": repo}, "tools": {"gh": gh}}
     redirected = {
         **gh,
-        "expose": {"cli": "pulls"},
+        "interfaces": {"cli": "pulls"},
         "config": {"base_url": "https://other.example"},
     }
     replies = {

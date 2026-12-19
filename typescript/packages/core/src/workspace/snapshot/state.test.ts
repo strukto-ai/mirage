@@ -20,6 +20,8 @@ import { Workspace } from '../workspace/workspace.ts'
 import * as z from 'zod'
 import { functionsCli } from '../../commands/cli/functions/build.ts'
 import { buildCli } from '../../commands/cli/mcp/build.ts'
+import { buildCli as openapiCliOf } from '../../commands/cli/openapi/build.ts'
+import { buildSource } from '../../core/openapi/spec.ts'
 import { registerCliSpec, unregisterCliSpec } from '../../commands/cli/specs.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
@@ -31,19 +33,66 @@ import { resolveToolOverrides, toStateDict } from './state.ts'
 import type { WorkspaceStateDict } from './types.ts'
 
 describe('toStateDict', () => {
-  it('keeps a hidden CLI alias and its command policy', async () => {
-    const cli = buildCli({
-      title: 'Fruit',
-      server: 'fruit',
-      tools: [
-        {
-          name: 'list_items',
-          description: 'List fruit',
-          inputSchema: { type: 'object' },
-          annotations: {},
+  it('keeps the resolved OpenAPI output schema', async () => {
+    const schema = { type: 'array', items: { $ref: '#/components/schemas/Item' } }
+    const doc = {
+      openapi: '3.0.3',
+      paths: {
+        '/items': {
+          get: {
+            summary: 'List items',
+            responses: { '200': { $ref: '#/components/responses/Items' } },
+          },
         },
-      ],
-    })
+      },
+      components: {
+        responses: { Items: { content: { 'application/json': { schema } } } },
+        schemas: {
+          Item: { type: 'object', properties: { id: { type: 'integer', nullable: true } } },
+        },
+      },
+    }
+    const ws = new Workspace({})
+    let state: WorkspaceStateDict
+    try {
+      ws.registerCli('catalog', openapiCliOf(buildSource(doc)), {
+        spec: 'catalog.json',
+        base_url: 'https://example.test',
+      })
+      state = await toStateDict(ws)
+    } finally {
+      await ws.close()
+    }
+    const restored = await Workspace.fromState(state)
+    try {
+      const session = await restored.session('agent')
+      const [fn] = session.cliFunctions('code').values()
+      expect(fn?.kind).toBe('openapi')
+      expect(fn?.readOnly).toBe(true)
+      expect(fn?.outputSchema).toEqual({
+        type: 'array',
+        items: { type: 'object', properties: { id: { type: ['integer', 'null'] } } },
+      })
+    } finally {
+      await restored.close()
+    }
+  })
+
+  const fruit = {
+    title: 'Fruit',
+    server: 'fruit',
+    tools: [
+      {
+        name: 'list_items',
+        description: 'List fruit',
+        inputSchema: { type: 'object' },
+        annotations: {},
+      },
+    ],
+  }
+
+  it('keeps a hidden CLI alias and its command policy', async () => {
+    const cli = buildCli(fruit)
     const ws = new Workspace({})
     let state: WorkspaceStateDict
     try {

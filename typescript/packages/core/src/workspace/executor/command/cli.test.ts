@@ -437,7 +437,7 @@ it('runs a program CLI with verbatim argv on its own machine', async () => {
       sales: {
         source: { program: '/usr/bin/reports' },
         machine: 'sandbox',
-        expose: { code_mode: true, mcp: true },
+        interfaces: { code_mode: true, mcp: true },
       },
     })
     expect([...ws.tools.mcp.keys()]).toEqual(['mcp__sales__sales'])
@@ -476,8 +476,9 @@ it('preserves the exact machine of a program CLI across snapshots', async () => 
   })
   const ws = new Workspace(
     { '/': new RAMVFS() },
-    { mode: MountMode.EXEC, tools: { reports: [cli, null], yearly: [cli, null, true] } },
+    { mode: MountMode.EXEC, tools: { reports: { spec: cli } } },
   )
+  ws.registerCli('yearly', cli, null, { codeMode: true })
   let tar: Uint8Array
   try {
     expect(ws.clis().get('reports')?.codeMode).toBe(false)

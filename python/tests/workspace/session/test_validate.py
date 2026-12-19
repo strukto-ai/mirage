@@ -125,7 +125,7 @@ def test_every_profile_is_checked_when_the_workspace_is_created():
     with pytest.raises(PolicyError, match="no subcommand walk"):
         Workspace(
             {"/data/": RAMVFS()},
-            tools={"prog": (_prog(), None)},
+            tools={"prog": {"spec": _prog()}},
             profiles={"unused": {"commands": {"prog": {"walk": "deny"}}}},
         )
 

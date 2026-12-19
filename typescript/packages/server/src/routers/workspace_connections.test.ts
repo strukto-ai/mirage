@@ -30,7 +30,7 @@ const REPO = {
   config: { owner: 'acme', repo: 'tools' },
 }
 const GH = { source: { cli: 'gh' }, connection: 'work' }
-const REVIEWS = { ...GH, expose: { cli: 'pulls' } }
+const REVIEWS = { ...GH, interfaces: { cli: 'pulls' } }
 
 let store: ReturnType<typeof memoryResourceStore>
 let root: string

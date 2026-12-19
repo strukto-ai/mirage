@@ -170,6 +170,66 @@ def test_a_cli_function_follows_its_install_and_an_mcp_tool_keeps_its_name() -> 
     ]
 
 
+def test_discovery_binds_the_source_independently_of_the_command() -> None:
+    for cli in (PAGER, ITEMS, openapi_cli_of(build_source(OPENAPI_SPEC))):
+        first = CLIInstall("one", cli, source_name="catalog")
+        second = CLIInstall("two", cli, source_name="catalog")
+        original = functions_of(first)
+        renamed = functions_of(second)
+        assert original
+        assert [fn.name for fn in original] == [fn.name for fn in renamed]
+        for install, operations in ((first, original), (second, renamed)):
+            for fn in operations:
+                assert fn.source_name == "catalog"
+                assert fn.words[0] == install.name
+                assert fn.owner is install.activity
+
+
+def test_registered_result_schemas_keep_static_effects_and_identity() -> None:
+    schema: dict[str, JsonValue] = {
+        "type": "object",
+        "properties": {"id": {"type": "integer"}},
+    }
+    cli = CLI(
+        spec=PAGER.spec,
+        handlers={
+            "ack": CLIHandler(
+                fn=acknowledge, write=True, output_schema=schema
+            ),
+            "list": CLIHandler(fn=listed, output_schema=schema),
+            "raw": CLIHandler(
+                fn=listed, write_when=("-v",), output_schema=schema
+            ),
+        },
+    )
+    pager = CLIInstall("pager", cli)
+    tools = tuple(
+        MCPTool(
+            name=name,
+            description="List items.",
+            input_schema={"type": "object"},
+            annotations=annotations,
+            definition={"outputSchema": schema},
+        )
+        for name, annotations in (
+            ("inspect_items", {"readOnlyHint": True}),
+            ("unset", {}),
+            ("ambiguous", {"readOnlyHint": True, "destructiveHint": True}),
+        )
+    )
+    remote = CLIInstall("server", build_cli(MCPSource("Items", tools)))
+    table = installed_functions({"pager": pager, "server": remote})
+    assert all(fn.output_schema == schema for fn in table.values())
+    assert {name for name, fn in table.items() if fn.read_only} == {
+        "mcp__pager__list",
+        "inspect_items",
+    }
+    assert table["mcp__pager__list"].kind == "cli"
+    assert table["mcp__pager__list"].owner is pager.activity
+    assert table["inspect_items"].kind == "mcp"
+    assert table["inspect_items"].owner is remote.activity
+
+
 def test_a_specs_options_and_operands_are_one_objects_properties() -> None:
     ack = functions_of(CLIInstall("pager", PAGER))[0]
     assert ack.description == "Acknowledge an incident."
@@ -437,12 +497,12 @@ async def test_one_registration_serves_the_shell_search_and_calls(
                         "fruit": {
                             "source": {"mcp": mcp.url},
                             "config": {"auth": fruit["auth"]},
-                            "expose": {"cli": "market"},
+                            "interfaces": {"cli": "market"},
                         },
                         "catalog": {
                             "source": {"openapi": api.spec_url},
                             "config": {"base_url": api.url},
-                            "expose": {"cli": shell, "mcp": True},
+                            "interfaces": {"cli": shell, "mcp": True},
                         },
                     }
                 )
@@ -1075,7 +1135,8 @@ async def test_hidden_cli_is_unavailable_in_a_nested_shell() -> None:
         return str(inner.exit_code).encode(), IOResult()
 
     cli = CLI(spec=CommandSpec(name=name), handlers={"": CLIHandler(fn=probe)})
-    ws = Workspace({}, tools={name: (cli, None, False, True, False)})
+    ws = Workspace({})
+    ws.register_cli(name, cli, code_mode=False, mcp=True, shell=False)
     try:
         direct = ws.tools.mcp["mcp__probe__probe"]
         assert (await direct.execute({})).text == "127"
@@ -1358,6 +1419,7 @@ def test_generated_names_are_disambiguated_before_exposure_filtering() -> None:
         name = f"mcp__a_b__{verb}"
         direct = installed_functions(aliases, "mcp")
         assert direct[name].words[0] == "first"
+        assert direct[name].source_name == "a-b"
         assert f"{name}__2" not in direct
         for code in (
             installed_functions(aliases),
@@ -1365,6 +1427,7 @@ def test_generated_names_are_disambiguated_before_exposure_filtering() -> None:
         ):
             assert name not in code
             assert code[f"{name}__2"].words[0] == "second"
+            assert code[f"{name}__2"].source_name == "a_b"
 
 
 @pytest.mark.asyncio
@@ -1375,7 +1438,11 @@ async def test_colliding_source_keys_keep_both_operations_callable() -> None:
             {
                 key: {
                     "source": {"cli": "git"},
-                    "expose": {"cli": alias, "mcp": True, "code_mode": True},
+                    "interfaces": {
+                        "cli": alias,
+                        "mcp": True,
+                        "code_mode": True,
+                    },
                 }
                 for key, alias in (("a_b", "second"), ("a-b", "first"))
             }

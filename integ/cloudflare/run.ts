@@ -369,7 +369,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
       tools: Object.fromEntries(
         (target.clis ?? []).map((name) => [
           name,
-          { source: { mcp: url }, expose: { cli: true, mcp: false }, config: { auth } },
+          { source: { mcp: url }, interfaces: { cli: true, mcp: false }, config: { auth } },
         ]),
       ),
     })

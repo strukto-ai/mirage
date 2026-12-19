@@ -391,7 +391,7 @@ async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
     const tools = Object.fromEntries(
       (target.clis ?? []).map((name) => [
         name,
-        { source: { mcp: url }, expose: { cli: true, mcp: false }, config: credential },
+        { source: { mcp: url }, interfaces: { cli: true, mcp: false }, config: credential },
       ]),
     )
     return installConfiguredClis(ws, tools)

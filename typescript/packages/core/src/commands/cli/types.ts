@@ -17,7 +17,7 @@ import { type Accessor, NOOPAccessor } from '../../accessor/base.ts'
 import type { FlagFact } from '../../policy/types.ts'
 import { HOST, IN_PROCESS, SCRIPT_MACHINES } from '../../runtime/constants.ts'
 import { type ScriptSource } from '../../runtime/types.ts'
-import type { Limit, PathSpec } from '../../types.ts'
+import type { JsonValue, Limit, PathSpec } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { CommandFn } from '../config.ts'
 import { argumentDest, compileSpec } from '../spec/compile.ts'
@@ -138,6 +138,8 @@ export class CLIHandler {
   readonly writeWhen: readonly string[]
   /** Additional write condition when an option's value determines the effect. */
   readonly writeIf: ((flags: readonly FlagFact[]) => boolean) | null
+  /** JSON schema for the successful response, when the handler returns JSON. */
+  readonly outputSchema: Readonly<Record<string, JsonValue>> | null
 
   constructor(
     init: {
@@ -147,6 +149,7 @@ export class CLIHandler {
       limit?: Limit | null
       writeWhen?: readonly string[]
       writeIf?: (flags: readonly FlagFact[]) => boolean
+      outputSchema?: Readonly<Record<string, JsonValue>> | null
     } = {},
   ) {
     this.fn = (init.fn ?? null) as CLIVerbFn | null
@@ -154,6 +157,7 @@ export class CLIHandler {
     this.limit = init.limit ?? null
     this.writeWhen = init.writeWhen ?? []
     this.writeIf = init.writeIf ?? null
+    this.outputSchema = init.outputSchema ?? null
     Object.freeze(this)
   }
 

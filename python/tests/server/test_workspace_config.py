@@ -127,7 +127,7 @@ tools:
   gh:
     source: {cli: gh}
     connection: work
-    expose: {cli: true, mcp: true, code_mode: true}
+    interfaces: {cli: true, mcp: true, code_mode: true}
 """)
     for token in ("first-host", "second-host"):
         accounts = {"work": Connection("github", {"token": token})}
@@ -261,7 +261,7 @@ async def test_a_yaml_mcp_entry_builds_its_cli(tmp_path, monkeypatch):
             "tools:\n"
             "  fx:\n"
             f"    source: {{mcp: {fake.url}}}\n"
-            "    expose: {cli: true}\n"
+            "    interfaces: {cli: true}\n"
             "    config:\n"
             "      auth: {type: bearer, token: {from: env, key: FX_TOKEN}}\n"
         )
