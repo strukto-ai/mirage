@@ -203,8 +203,8 @@ class VFSStat:
     fills an ``FSAttr``.
 
     Args:
-        size (int): rendered content bytes, 0 for a directory and for
-            an unknown size.
+        size (int): rendered content bytes, ``DIR_SIZE`` for a
+            directory and 0 for an unknown size.
         is_dir (bool): the path is a directory.
         mode (int): the full st_mode, type bits included, so a chmod
             the shell made is what a guest's stat reports. ``is_dir``

@@ -12,10 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from stat import S_IFDIR, S_IFMT, S_IFREG
+from stat import S_IFDIR, S_IFMT, S_IFREG, S_IMODE
 from typing import Any
 
 from mirage.runtime.python.monty.loader import load_monty_module
+from mirage.runtime.stat import posix_stat
 from mirage.runtime.types import VFSEntry, VFSStat
 
 
@@ -32,11 +33,28 @@ def is_dir_row(st: VFSStat | VFSEntry) -> bool:
     return file_type(st) == S_IFDIR
 
 
-def stat_result(st: VFSStat) -> Any:
-    # Monty reads a 0.0 as epoch zero rather than substituting the host
-    # clock, so an unknown mtime stays unknown instead of becoming now.
-    mtime = (st.mtime_ns or 0) / 1_000_000_000
-    stat = load_monty_module().StatResult
-    if is_dir_row(st):
-        return stat.dir_stat(mode=st.mode, mtime=mtime)
-    return stat.file_stat(size=st.size, mode=st.mode, mtime=mtime)
+def stat_result(st: VFSStat, path: str, prefix: str) -> Any:
+    """The guest's `os.stat_result` from the stat every runtime shares.
+
+    An unknown modification time reads as epoch zero, which monty keeps
+    rather than substituting the host clock.
+
+    Args:
+        st (VFSStat): the mount's row for the path.
+        path (str): the path, which names the inode when the row names
+            none of its own.
+        prefix (str): the owning mount's prefix, which names the device.
+    """
+    posix = posix_stat(st, path, prefix)
+    return load_monty_module().StatResult(
+        st_mode=file_type(st) | S_IMODE(posix.mode),
+        st_ino=posix.ino,
+        st_dev=posix.dev,
+        st_nlink=posix.nlink,
+        st_uid=posix.uid,
+        st_gid=posix.gid,
+        st_size=posix.size,
+        st_atime=posix.atime_ns / 1_000_000_000,
+        st_mtime=posix.mtime_ns / 1_000_000_000,
+        st_ctime=posix.ctime_ns / 1_000_000_000,
+    )

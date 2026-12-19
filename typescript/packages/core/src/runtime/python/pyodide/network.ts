@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { ErrnoCodes, FSHost } from './fs/types.ts'
+import type { ErrnoCodes, FSHost } from './types.ts'
 
 type SockOps = Record<'createPeer' | 'listen', (...args: never[]) => unknown>
 

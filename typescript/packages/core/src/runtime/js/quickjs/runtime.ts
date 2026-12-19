@@ -25,7 +25,7 @@ import { mergeSignals } from '../../../utils/abort.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { WasmExecution, workerUnavailable } from '../../wasm/execution.ts'
 import { loadWasm } from '../../wasm/loader.ts'
-import { WasmView } from '../../wasm/view.ts'
+import { WasiFiles } from '../../wasm/files.ts'
 import { JsRuntime } from '../base.ts'
 import { QuickJsUnavailableError } from './errors.ts'
 import { cwdPreamble, moduleSource, printedSource } from './execution.ts'
@@ -108,7 +108,7 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeMode
       ['qjs', '--version'],
       null,
       Object.entries(env),
-      new WasmView(),
+      new WasiFiles(),
       (data) => Promise.resolve(void said.push(data)),
       errors,
       signal,
@@ -185,7 +185,7 @@ export class QuickJsRuntime extends JsRuntime<WasmExecution> implements CodeMode
         argv,
         program.stdin,
         Object.entries(ctx.env ?? {}),
-        new WasmView(stop === undefined ? files : (files?.withSignal(stop) ?? null)),
+        new WasiFiles(stop === undefined ? files : (files?.withSignal(stop) ?? null)),
         output,
         errors,
         stop,

@@ -12,14 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { WorkspaceBinding } from '../../../binding.ts'
+import { WorkspaceBinding } from '../../binding.ts'
 import { expect, it, vi } from 'vitest'
-import { PyodideRuntime } from '../runtime.ts'
-import { PrefixResolver } from '../../../resolver.ts'
-import { PathSpec } from '../../../../types.ts'
-import type { BridgeDispatchFn } from '../../../types.ts'
-import { PyodideUnavailableError } from '../errors.ts'
-import { answerOf } from '../../../binding.ts'
+import { PyodideRuntime } from './runtime.ts'
+import { PrefixResolver } from '../../resolver.ts'
+import { PathSpec } from '../../../types.ts'
+import type { BridgeDispatchFn } from '../../types.ts'
+import { PyodideUnavailableError } from './errors.ts'
+import { answerOf } from '../../binding.ts'
 
 const state = vi.hoisted(() => ({ mode: 'construction', terminated: 0 }))
 vi.mock('node:worker_threads', () => ({

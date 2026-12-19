@@ -16,25 +16,21 @@ import { enoent } from '../../errors/fs.ts'
 import { Descriptor, type RuntimeFiles } from '../files.ts'
 import type { OpenMode } from '../handles/mode.ts'
 import type { VFSEntry, VFSStat } from '../types.ts'
-import { entryName } from '../../utils/remnants.ts'
-import { filetypeOf } from './stat.ts'
+import { typedNames } from './list.ts'
 
 /**
- * The filesystem a wasm guest sees: the workspace mounts, through the
- * runtimes' file API. Mirrors Python's `WasmView` for a guest that
+ * `RuntimeFiles` as a WASI guest reaches it, from its worker, by the same
+ * op names, with the rule every guest file adapter keeps: structure is
+ * open, content goes only through the runtime's view
+ * (`RuntimeFiles.serves`). Mirrors Python's `WasiFiles` for a guest that
  * carries no files of its own (qjs), which is the only one this host
  * runs: no interpreter build is routed beside the mounts.
- *
- * Its job is shape. `RuntimeFiles` answers in virtual paths and one
- * `VFSStat` per path; preview1 asks in `[name, filetype]` pairs and
- * errno, and its filestat record has no mode field at all, so the type
- * bits are read out of the mode and the rest is dropped.
  *
  * @param files - the shared mount op vocabulary, its calls stopped with
  *   the run (`RuntimeFiles.withSignal`); null when no workspace is
  *   attached, so the guest sees nothing.
  */
-export class WasmView {
+export class WasiFiles {
   constructor(private readonly files: RuntimeFiles | null = null) {}
 
   private requireFiles(): RuntimeFiles {
@@ -52,6 +48,11 @@ export class WasmView {
     const files = this.files
     if (files?.serves(path) !== true) throw enoent(path)
     return files
+  }
+
+  /** The mount serving `path` now, `/` included; null with no workspace attached. */
+  mountOf(path: string): string | null {
+    return this.files === null ? null : this.files.mountOf(path)
   }
 
   /** Stat a guest path. */
@@ -175,11 +176,6 @@ export class WasmView {
    * guest that reads `d_type` answers `is_symlink` without a call.
    */
   async readdir(path: string): Promise<[string, number][]> {
-    const entries = new Map<string, number>()
-    for (const entry of await this.requireFiles().readdir(path)) {
-      const base = entryName(entry.path)
-      if (base !== '') entries.set(base, filetypeOf(entry))
-    }
-    return [...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return typedNames(await this.requireFiles().readdir(path))
   }
 }

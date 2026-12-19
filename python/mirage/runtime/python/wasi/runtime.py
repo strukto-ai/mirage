@@ -31,7 +31,7 @@ from mirage.runtime.types import (
     RunResult,
     RuntimeReach,
 )
-from mirage.runtime.wasm import WasmExecution, WasmView
+from mirage.runtime.wasm import WasiFiles, WasmExecution
 from mirage.runtime.wasm.loader import wasmtime
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS
 
@@ -95,7 +95,7 @@ class WasiRuntime(PythonRuntime[WasmExecution]):
     version_suffix = " (wasi)"
     # Guest file I/O can only travel the workspace bridge; the one
     # host surface is the interpreter's own build directory, served
-    # read-only (mutations raise PermissionError in WasmView), so
+    # read-only (mutations raise PermissionError in WasiFiles), so
     # nothing goes around the gate.
     reach: RuntimeReach = "workspace"
     filesystem: ClassVar[tuple[FilesystemOperation, ...]] = (
@@ -166,7 +166,7 @@ class WasiRuntime(PythonRuntime[WasmExecution]):
         # Mount prefixes route to the workspace bridge; everything else
         # is served from the build directory, so a mount at "/" never
         # collides with the interpreter's own files.
-        fs = WasmView(str(self._root), files)
+        fs = WasiFiles(str(self._root), files)
         # The guest sees the mounts, so the script's own directory heads
         # sys.path, as it does on CPython.
         cwd = ctx.cwd

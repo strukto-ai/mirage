@@ -11,31 +11,31 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import '../../../engines.ts'
-import { CommandSpec } from '../../../../commands/spec/types.ts'
+import '../../engines.ts'
+import { CommandSpec } from '../../../commands/spec/types.ts'
 
 import { readFileSync } from 'node:fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { describe, expect, it, vi } from 'vitest'
-import { PyodideRuntime } from '../runtime.ts'
-import { PrefixResolver } from '../../../resolver.ts'
-import { FileStat, FileType, Limit, MountMode } from '../../../../types.ts'
-import type { Context } from '../../../../commands/config.ts'
-import type { BridgeDispatchFn, RunAnswer } from '../../../types.ts'
-import { CommandTimeoutError } from '../../../../errors/types.ts'
-import { CLI } from '../../../../commands/cli/types.ts'
-import { ScriptSource } from '../../../types.ts'
-import { Workspace } from '../../../../workspace/workspace/workspace.ts'
-import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { PyodideRuntime } from './runtime.ts'
+import { PrefixResolver } from '../../resolver.ts'
+import { FileStat, FileType, Limit, MountMode } from '../../../types.ts'
+import type { Context } from '../../../commands/config.ts'
+import type { BridgeDispatchFn, RunAnswer } from '../../types.ts'
+import { CommandTimeoutError } from '../../../errors/types.ts'
+import { CLI } from '../../../commands/cli/types.ts'
+import { ScriptSource } from '../../types.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
 
-import { getCurrentSession, setCurrentSession } from '../../../../context/session_context.ts'
-import { record, recordingScope, startOp } from '../../../../observe/context.ts'
-import { SessionState } from '../../../../workspace/session/session.ts'
-import type * as asyncContextModule from '../../../../utils/async_context.ts'
-import { bindOver, runContext } from '../../../../../tests/runtime/fixtures/bridge.ts'
-import { answerOf } from '../../../binding.ts'
+import { getCurrentSession, setCurrentSession } from '../../../context/session_context.ts'
+import { record, recordingScope, startOp } from '../../../observe/context.ts'
+import { SessionState } from '../../../workspace/session/session.ts'
+import type * as asyncContextModule from '../../../utils/async_context.ts'
+import { bindOver, runContext } from '../../../../tests/runtime/fixtures/bridge.ts'
+import { answerOf } from '../../binding.ts'
 
-vi.mock('../../../../utils/async_context.ts', async (importOriginal) => {
+vi.mock('../../../utils/async_context.ts', async (importOriginal) => {
   const real = await importOriginal<typeof asyncContextModule>()
   return {
     ...real,

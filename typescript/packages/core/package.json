@@ -150,7 +150,7 @@
     "mailparser": "^3.12.4",
     "nodemailer": "^10.1.4",
     "pg": "^8.13.0",
-    "pyodide": "^314.0.5",
+    "pyodide": "^314.0.8",
     "ssh2": "^1.16.0",
     "typescript": "^6.0.0",
     "vitest": "^4.1.12"

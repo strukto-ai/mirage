@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { loadPyodideRuntime, type PyodideInterface } from '../loader.ts'
-import { PrefixResolver } from '../../../resolver.ts'
-import { RuntimeFiles } from '../../../files.ts'
+import { loadPyodideRuntime, type PyodideInterface } from './loader.ts'
+import { PrefixResolver } from '../../resolver.ts'
+import { RuntimeFiles } from '../../files.ts'
 import {
   applyMutation,
   createJournal,
@@ -23,12 +23,12 @@ import {
   type MutationJournal,
 } from './journal.ts'
 import { changedAttrs, PyodideFs } from './fs.ts'
-import type { BridgeDispatchFn, VFSEntry, VFSStat } from '../../../types.ts'
+import type { BridgeDispatchFn, VFSEntry, VFSStat } from '../../types.ts'
 import { DIR_MODE, FILE_MODE } from './constants.ts'
 import type { FSNode, SyncVFS } from './types.ts'
-import { ContentType, FileStat, FileType, type SetAttrFields } from '../../../../types.ts'
-import { overlaid } from '../../../handles/file_handle.ts'
-import type { OpenMode } from '../../../handles/mode.ts'
+import { ContentType, FileStat, FileType, type SetAttrFields } from '../../../types.ts'
+import { overlaid } from '../../handles/file_handle.ts'
+import type { OpenMode } from '../../handles/mode.ts'
 
 const enc = new TextEncoder()
 
@@ -825,6 +825,24 @@ _isreg = stat.S_ISREG(_st.st_mode)
     expect(py.globals.get('_mode')).toBe(STORE_MODE)
     expect(py.globals.get('_mtime')).toBe(STORE_MTIME_S)
     expect(py.globals.get('_isreg')).toBe(true)
+  })
+
+  it('names a device made inside a mount by that mount', async () => {
+    const p = prefix()
+    store.set(`${p}f.txt`, enc.encode('x'))
+    await mountPrefix(p)
+    const emscripten = py.FS as typeof py.FS & {
+      mknod: (path: string, mode: number, dev: number) => void
+    }
+    emscripten.mknod(`${p}tty`, 0o020666, 0)
+    await py.runPythonAsync(`
+import os, stat
+_st = os.stat('${p}tty')
+_ischr = stat.S_ISCHR(_st.st_mode)
+_same = _st.st_dev == os.stat('${p}f.txt').st_dev
+`)
+    expect(py.globals.get('_ischr')).toBe(true)
+    expect(py.globals.get('_same')).toBe(true)
   })
 
   // lstat sizes a link at its target string, which is what every POSIX

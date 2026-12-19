@@ -12,17 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { WorkspaceBinding } from '../../../binding.ts'
-import { adoptModule } from '../../../../rs/stream.ts'
-import { PathSpec } from '../../../../types.ts'
-import { PrefixResolver } from '../../../resolver.ts'
-import type { BridgeDispatchFn } from '../../../types.ts'
-import type { VFSEntry, VFSStat } from '../../../types.ts'
-import { PyodideRuntime } from '../runtime.ts'
-import type { FlushFailure, SyncVFS } from '../fs/types.ts'
-import { failureText, requestOverBridge, requestSync } from '../../../wasm/transport.ts'
-import { signalled } from '../interrupt.ts'
-import { zoneFromEnv } from '../../../../utils/timezone.ts'
+import { WorkspaceBinding } from '../../binding.ts'
+import { adoptModule } from '../../../rs/stream.ts'
+import { PathSpec } from '../../../types.ts'
+import { PrefixResolver } from '../../resolver.ts'
+import type { BridgeDispatchFn } from '../../types.ts'
+import type { VFSEntry, VFSStat } from '../../types.ts'
+import { PyodideRuntime } from './runtime.ts'
+import type { FilesMethod, FlushFailure, SyncVFS } from './types.ts'
+import { failureText, requestOverBridge, requestSync } from '../../wasm/transport.ts'
+import { signalled } from './interrupt.ts'
+import { zoneFromEnv } from '../../../utils/timezone.ts'
 import { zonedDate } from './clock.ts'
 import type { ExecuteRequest, VfsRequest, WorkerMessage } from './types.ts'
 
@@ -54,6 +54,9 @@ const call = (request: Omit<VfsRequest, 'kind' | 'buffer' | 'id'>): unknown =>
           throw new Error('a signal handler ended the call')
       })
     : requestOverBridge(post, request, bridge)
+/** One `RuntimeFiles` op, by its own name and arguments. */
+const files = (method: FilesMethod, ...args: unknown[]): unknown =>
+  call({ op: 'files', path: typeof args[0] === 'string' ? args[0] : '', method, args })
 console.warn = (...messages: unknown[]) => {
   post({ kind: 'notice', message: messages.map(String).join(' ') })
 }
@@ -71,21 +74,21 @@ const sync: SyncVFS = {
   process: (payload) => call({ op: 'process', path: '', payload }) as string,
   stdin: (size) => call({ op: 'stdin', path: '', size }) as Uint8Array,
   output: (fd, bytes) => call({ op: 'output', path: '', fh: fd, bytes }) as boolean,
-  open: (path, mode) => call({ op: 'open', path, mode }) as number,
-  pread: (fh, offset, size) => call({ op: 'pread', path: '', fh, offset, size }) as Uint8Array,
+  open: (path, mode) => files('open', path, mode) as number,
+  pread: (fh, offset, size) => files('pread', fh, offset, size) as Uint8Array,
   pwrite: (fh, offset, bytes) => {
-    call({ op: 'pwrite', path: '', fh, offset, bytes })
+    files('pwrite', fh, offset, bytes)
   },
-  fstat: (fh) => call({ op: 'fstat', path: '', fh }) as VFSStat,
+  fstat: (fh) => files('fstat', fh) as VFSStat,
   ftruncate: (fh, size) => {
-    call({ op: 'ftruncate', path: '', fh, size })
+    files('ftruncate', fh, size)
   },
   close: (fh) => {
-    call({ op: 'close', path: '', fh })
+    files('close', fh)
   },
-  stat: (path) => call({ op: 'stat', path }) as VFSStat,
-  readdir: (path, classify = true) => call({ op: 'readdir', path, classify }) as VFSEntry[],
-  readlink: (path) => call({ op: 'readlink', path }) as string,
+  stat: (path) => files('stat', path, true) as VFSStat,
+  readdir: (path, classify = true) => files('readdir', path, classify) as VFSEntry[],
+  readlink: (path) => files('readlink', path) as string,
   flush: (mutations) => {
     if (mutations.length > 0)
       return call({ op: 'flush', path: '', mutations }) as FlushFailure | undefined

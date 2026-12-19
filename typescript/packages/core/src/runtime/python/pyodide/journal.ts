@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { type RuntimeFiles } from '../../../files.ts'
-import type { OpenMode } from '../../../handles/mode.ts'
-import type { SetAttrFields } from '../../../../types.ts'
+import { type RuntimeFiles } from '../../files.ts'
+import type { OpenMode } from '../../handles/mode.ts'
+import type { SetAttrFields } from '../../../types.ts'
 
 // What a create opens: a file made and never written still lands.
 const CREATE: OpenMode = Object.freeze({

@@ -14,14 +14,14 @@
 
 from mirage.runtime.wasm.build import BuildDir
 from mirage.runtime.wasm.execution import WasmExecution, epoch_engine
+from mirage.runtime.wasm.files import WasiFiles
 from mirage.runtime.wasm.fs import WasiFs, install_wasi_fs
-from mirage.runtime.wasm.view import WasmView
 
 __all__ = [
     "BuildDir",
     "WasiFs",
     "WasmExecution",
-    "WasmView",
+    "WasiFiles",
     "epoch_engine",
     "install_wasi_fs",
 ]

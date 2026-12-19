@@ -286,6 +286,7 @@
     {
       "id": "every_runtime_reports_one_inode_for_a_path",
       "runtimes": [
+        "monty",
         "pyodide",
         "wasi",
         "quickjs",

@@ -64,7 +64,7 @@
     "mongodb": "^7.8.0",
     "mongodb-memory-server": "^11.1.0",
     "nodemailer": "^10.1.4",
-    "pyodide": "^314.0.5",
+    "pyodide": "^314.0.8",
     "redis": "^5.0.0",
     "tsx": "^4.20.0",
     "typescript": "^6.0.0"

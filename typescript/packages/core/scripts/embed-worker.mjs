@@ -10,7 +10,7 @@ import { build } from 'esbuild'
 // its bytes too.
 const SOURCE_TYPES = 'declare const source: string\n\nexport default source\n'
 const workers = {
-  pyodide_worker: 'runtime/python/pyodide/worker/entry.ts',
+  pyodide_worker: 'runtime/python/pyodide/worker.ts',
   computation_worker: 'concurrency/worker_entry.ts',
   wasm_worker: 'runtime/wasm/worker.ts',
 }

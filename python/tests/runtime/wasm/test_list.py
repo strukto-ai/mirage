@@ -14,8 +14,9 @@
 
 import struct
 
-from mirage.runtime.wasm.constants import FT_DIR, FT_REG
-from mirage.runtime.wasm.list import pack_dirent
+from mirage.runtime.types import VFSEntry
+from mirage.runtime.wasm.constants import FT_DIR, FT_REG, FT_UNKNOWN
+from mirage.runtime.wasm.list import pack_dirent, typed_names
 
 
 def test_dirent_record_is_the_preview1_layout_plus_the_name():
@@ -28,3 +29,16 @@ def test_dirent_carries_cookie_name_and_type():
     )
     assert (d_next, d_ino, namelen, ftype) == (5, 5, 5, FT_REG)
     assert pack_dirent(4, b"f.txt", FT_REG)[24:] == b"f.txt"
+
+
+def test_a_listing_reads_as_sorted_names_with_their_types():
+    entries = [
+        VFSEntry(path="/d/b.txt", size=1, is_dir=False, mode=0o100644),
+        VFSEntry(path="/d/a/", size=0, is_dir=True, mode=0o40755),
+        VFSEntry(path="/d/c", size=0, is_dir=False),
+    ]
+    assert typed_names(entries) == [
+        ("a", FT_DIR),
+        ("b.txt", FT_REG),
+        ("c", FT_UNKNOWN),
+    ]

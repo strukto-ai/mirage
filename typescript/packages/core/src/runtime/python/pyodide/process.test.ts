@@ -13,12 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import type { Context } from '../../../../commands/config.ts'
-import { ChildProcess } from '../../../../execution/process/child.ts'
-import { ProcessInput, ProcessOutput } from '../../../../execution/process/stdio.ts'
-import { ProcessTable } from '../../../../execution/process/table.ts'
-import { PathSpec } from '../../../../types.ts'
-import type { RuntimeFiles } from '../../../files.ts'
+import type { Context } from '../../../commands/config.ts'
+import { ChildProcess } from '../../../execution/process/child.ts'
+import { ProcessInput, ProcessOutput } from '../../../execution/process/stdio.ts'
+import { ProcessTable } from '../../../execution/process/table.ts'
+import { PathSpec } from '../../../types.ts'
+import type { RuntimeFiles } from '../../files.ts'
 import { GuestProcessTable } from './process.ts'
 
 // A spawned command that ends once a stop with `ending` reaches it, as a

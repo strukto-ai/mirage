@@ -42,6 +42,7 @@ from mirage.runtime.wasm.constants import (
 )
 from mirage.runtime.wasm.errors import EINVAL, EIO, ENOENT
 from mirage.runtime.wasm.execution import epoch_engine
+from mirage.runtime.wasm.files import WasiFiles
 from mirage.runtime.wasm.fs import (
     FdEntry,
     WasiFs,
@@ -51,8 +52,7 @@ from mirage.runtime.wasm.fs import (
     install_wasi_fs,
     unpack_iovs,
 )
-from mirage.runtime.wasm.view import WasmView
-from mirage.utils.stat_view import mtime_ns
+from mirage.utils.stat_view import ident, mtime_ns
 from mirage.vfs.ram import RAMVFS
 
 # End-to-end host-function behavior (path_open buffering, fd table,
@@ -147,7 +147,7 @@ def test_install_wasi_fs_locks_the_callback_slab_before_its_funcs(monkeypatch):
     install_wasi_fs(
         linker,
         store,
-        WasiFs(WasmView(), None, output=_dropped, errors=_dropped),
+        WasiFs(WasiFiles(), None, output=_dropped, errors=_dropped),
     )
     assert order[0] == "lock"
     assert order.count("lock") == 1
@@ -162,7 +162,7 @@ def test_the_host_descriptor_keeps_no_more_than_its_room():
         return b"ok"
 
     host = WasiFs(
-        WasmView(), None, output=_dropped, errors=_dropped, ask=ask, room=10
+        WasiFiles(), None, output=_dropped, errors=_dropped, ask=ask, room=10
     )
     host._asked(b"abc\n")
     with pytest.raises(OSError) as full:
@@ -181,7 +181,7 @@ def test_an_answer_past_the_room_is_refused_with_the_lines_after_it():
         return b"x" * 9 if line == b"big" else b"ok"
 
     host = WasiFs(
-        WasmView(), None, output=_dropped, errors=_dropped, ask=ask, room=10
+        WasiFiles(), None, output=_dropped, errors=_dropped, ask=ask, room=10
     )
     with pytest.raises(OSError) as full:
         host._asked(b"a\nbig\nc\n")
@@ -201,7 +201,7 @@ def test_short_read_across_guest_buffers(monkeypatch, positioned):
     local = ChunkedHandle(
         "/f", len(body), lambda offset, size: body[offset : offset + size]
     )
-    wasi = WasiFs(WasmView(), None, output=_dropped, errors=_dropped)
+    wasi = WasiFs(WasiFiles(), None, output=_dropped, errors=_dropped)
     entry = FdEntry(kind="file", local=local, pos=1 if positioned else 2)
     fd = wasi._fds.add(entry)
     vectors = [(16, 2), (32, 0), (48, 3), (64, 1)]
@@ -250,7 +250,7 @@ def _wasi_over_ram(
     files = RuntimeFiles(
         ws.vfs.dispatch, asyncio.new_event_loop(), files=ws.vfs
     )
-    view = WasmView(files=files)
+    view = WasiFiles(files=files)
     wasi_fs = WasiFs(view, b"", output=_dropped, errors=_dropped)
     desc = view.open("/data/f.txt", _READ_WRITE)
     assert desc is not None
@@ -374,7 +374,7 @@ def test_wasi_open_wires_retained_read_checks(
         PrefixResolver(lambda: prefixes),
         files=ws.vfs,
     )
-    view = WasmView(files=files)
+    view = WasiFiles(files=files)
     wasi = WasiFs(
         view, io.BytesIO(b"stdin").read, output=_dropped, errors=_dropped
     )
@@ -423,6 +423,49 @@ def test_wasi_open_wires_retained_read_checks(
         assert wasi.fd_close(None, fd) == 0
     finally:
         wasi.close_all()
+        reset_caller(token)
+        loop.run_until_complete(ws.close())
+        loop.close()
+
+
+def test_a_stat_names_the_device_of_a_mount_added_mid_run(monkeypatch):
+    path = "/data/sub/f"
+    ws = Workspace({"/data/": RAMVFS()}, mode=MountMode.WRITE)
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(ws.vfs.mkdir("/data/sub"))
+    loop.run_until_complete(ws.vfs.write(path, b"x"))
+    token = set_current_session(ws.create_session("reader"))
+    prefixes = ["/data/"]
+    files = RuntimeFiles(
+        ws.vfs.dispatch,
+        loop,
+        PrefixResolver(lambda: prefixes),
+        files=ws.vfs,
+    )
+    wasi = WasiFs(
+        WasiFiles(files=files),
+        io.BytesIO().read,
+        output=_dropped,
+        errors=_dropped,
+    )
+    memory = {}
+    monkeypatch.setattr(wasi, "_path_arg", lambda *args: path)
+    monkeypatch.setattr(
+        wasi, "_store", lambda caller, at, data: memory.__setitem__(at, data)
+    )
+
+    def device() -> int:
+        assert (
+            wasi.path_filestat_get(None, 3, LOOKUP_SYMLINK_FOLLOW, 0, 0, 0)
+            == 0
+        )
+        return struct.unpack_from("<Q", memory[0])[0]
+
+    try:
+        assert device() == ident("/data/")
+        prefixes.insert(0, "/data/sub/")
+        assert device() == ident("/data/sub/")
+    finally:
         reset_caller(token)
         loop.run_until_complete(ws.close())
         loop.close()

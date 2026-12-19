@@ -42,7 +42,7 @@ from mirage.runtime.types import (
     RunResult,
     RuntimeReach,
 )
-from mirage.runtime.wasm import WasmExecution, WasmView
+from mirage.runtime.wasm import WasiFiles, WasmExecution
 from mirage.runtime.wasm.loader import wasmtime
 
 QUICKJS_HOME_ENV = "MIRAGE_QUICKJS_HOME"
@@ -139,7 +139,7 @@ class QuickJsRuntime(JsRuntime[WasmExecution], CodeModeMixin):
             ["qjs", "--version"],
             None,
             list(env.items()),
-            WasmView(),
+            WasiFiles(),
             keep,
             errors,
         )
@@ -211,7 +211,7 @@ class QuickJsRuntime(JsRuntime[WasmExecution], CodeModeMixin):
         if cwd.virtual != "/":
             source = cwd_preamble(cwd) + source
         argv += ["-e", source, "--", *named, *program.args]
-        fs = WasmView(files=RuntimeFiles.of(ctx, self._binding))
+        fs = WasiFiles(files=RuntimeFiles.of(ctx, self._binding))
         room = memory_room()
         calls = FunctionCalls(
             functions, placement.stored, placement.catalog, room

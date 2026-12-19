@@ -62,6 +62,7 @@ from mirage.utils.path import CycleError, norm, resolve_path
 from mirage.utils.remnants import entry_name
 from mirage.utils.stat_view import (
     DIR_MODE,
+    DIR_SIZE,
     atime_ns,
     block_count,
     content_size,
@@ -753,7 +754,7 @@ class RuntimeFiles:
         that cannot serve `/` says so itself (pyodide refuses it,
         because Emscripten already owns that mountpoint) and a runtime
         with a build tree of its own keeps `/` out of its own claim
-        table (`WasmView._prefixes`). Deciding it here instead made
+        table (`WasiFiles._prefixes`). Deciding it here instead made
         `mount_of` answer None for a workspace whose only mount was the
         root one, so the routing table disagreed with the world.
         """
@@ -907,7 +908,7 @@ class RuntimeFiles:
             return None
         if await self.listing_or_none(path) is None:
             return None
-        return VFSStat(size=0, is_dir=True, mode=DIR_MODE)
+        return VFSStat(size=DIR_SIZE, is_dir=True, mode=DIR_MODE)
 
     async def listing_or_none(self, path: str) -> list[VFSEntry] | None:
         """The directory's unclassified rows, or None when it is not one.

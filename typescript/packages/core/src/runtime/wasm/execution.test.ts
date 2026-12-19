@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { answerOf } from '../binding.ts'
 import type { RunAnswer } from '../types.ts'
 import { GuestHost, type GuestEnd } from './execution.ts'
-import { WasmView } from './view.ts'
+import { WasiFiles } from './files.ts'
 
 const DEC = new TextDecoder()
 
@@ -24,7 +24,7 @@ const DEC = new TextDecoder()
 function ended(end: GuestEnd): Promise<RunAnswer> {
   const halt = new AbortController().signal
   return answerOf(async (output, errors) => ({
-    exitCode: await new GuestHost(new WasmView(), null, output, errors, halt, 'probe').result(end),
+    exitCode: await new GuestHost(new WasiFiles(), null, output, errors, halt, 'probe').result(end),
   }))
 }
 

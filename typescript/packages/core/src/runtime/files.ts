@@ -20,6 +20,7 @@ import {
   blockCount,
   contentSize,
   DIR_MODE,
+  DIR_SIZE,
   deviceRdev,
   isCharDevice,
   isDir,
@@ -628,7 +629,7 @@ export class RuntimeFiles {
       return null
     }
     if ((await this.listingOrNull(path)) === null) return null
-    return { size: 0, isDir: true, mode: DIR_MODE }
+    return { size: DIR_SIZE, isDir: true, mode: DIR_MODE }
   }
 
   /**

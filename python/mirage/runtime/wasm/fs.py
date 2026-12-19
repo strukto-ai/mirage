@@ -28,7 +28,7 @@ from mirage.errors.wasi import errno_for
 from mirage.runtime.files import Descriptor
 from mirage.runtime.handles import ChunkedHandle, FileTable
 from mirage.runtime.handles.mode import OpenMode
-from mirage.runtime.stat import posix_stat
+from mirage.runtime.stat import PosixStat, posix_stat
 from mirage.runtime.types import VFSStat
 from mirage.runtime.wasm.constants import (
     FDFLAG_APPEND,
@@ -61,6 +61,7 @@ from mirage.runtime.wasm.errors import (
     LINK_REFUSAL,
     OK,
 )
+from mirage.runtime.wasm.files import WasiFiles
 from mirage.runtime.wasm.list import pack_dirent
 from mirage.runtime.wasm.loader import Func, FuncType, ValType, wasmtime
 from mirage.runtime.wasm.slab import install_slab_lock
@@ -70,7 +71,6 @@ from mirage.runtime.wasm.stat import (
     pack_filestat,
     pack_prestat,
 )
-from mirage.runtime.wasm.view import WasmView
 from mirage.shell.constants import INTERRUPTED_STATUS
 from mirage.utils.clock import system_now
 from mirage.utils.dates import timestamp_iso
@@ -266,17 +266,17 @@ class FdEntry:
 
 
 class WasiFs:
-    """Preview1 filesystem host functions over a WasmView router.
+    """Preview1 filesystem host functions over the files a WASI guest reaches.
 
     One instance per run: owns the guest fd table (stdin/stdout/stderr
     plus one preopen at "/"), keeps each open file's writes until its
     close (or the guest's exit), and translates the preview1 ABI
-    (iovecs, filestats, dirents) for the router. Installed over the
+    (iovecs, filestats, dirents) for those files. Installed over the
     linker's native WASI so only filesystem imports are shadowed;
     clocks, args, env, and randomness stay native.
 
     Args:
-        fs (WasmView): the files the guest sees.
+        fs (WasiFiles): the files the guest sees.
         stdin (Callable[[int], bytes] | None): reads the guest's input as
             a pipe does, as it reads it; None gives it none.
         cancelled (threading.Event | None): set once the run is
@@ -296,7 +296,7 @@ class WasiFs:
 
     def __init__(
         self,
-        fs: WasmView,
+        fs: WasiFiles,
         stdin: Callable[[int], bytes] | None,
         cancelled: threading.Event | None = None,
         *,
@@ -809,6 +809,18 @@ class WasiFs:
         self._store(caller, buf, pack_fdstat(filetype))
         return OK
 
+    def _posix(self, row: VFSStat, path: str) -> PosixStat:
+        """The stat every runtime shares for one row, its device the mount
+        the file is on.
+
+        Args:
+            row (VFSStat): the mount's row.
+            path (str): the path that names the inode when the row names
+                none.
+        """
+        named = row.name or path
+        return posix_stat(row, path, self._fs.mount_of(named) or "/")
+
     def fd_filestat_get(
         self, caller: "wasmtime.Caller", fd: int, buf: int
     ) -> int:
@@ -818,23 +830,20 @@ class WasiFs:
         if entry.kind == "file":
             file = entry.file
             if file is None:
-                posix = posix_stat(
-                    self._fs.stat(entry.path), entry.opened, "/"
-                )
+                posix = self._posix(self._fs.stat(entry.path), entry.opened)
             else:
                 # The core's row, its size the handle's, which counts what
                 # it wrote and has not landed.
-                posix = posix_stat(
+                posix = self._posix(
                     file.files.wait(file.files.fstat(file.fh)),
                     file.inode or file.opened,
-                    "/",
                 )
                 if file.files.unlinked(file.fh):
                     posix = dataclasses.replace(posix, nlink=0)
             packed = pack_filestat(posix, FT_REG)
         elif entry.kind == "dir":
             st = self._fs.stat(entry.path)
-            packed = pack_filestat(posix_stat(st, entry.path, "/"), FT_DIR)
+            packed = pack_filestat(self._posix(st, entry.path), FT_DIR)
         else:
             stream = VFSStat(size=0, is_dir=False, mode=CHAR_MODE)
             packed = pack_filestat(
@@ -862,7 +871,7 @@ class WasiFs:
         st = self._fs.stat(path) if follow else self._fs.lstat(path)
         if path.endswith("/") and not st.is_dir:
             return ENOTDIR
-        packed = pack_filestat(posix_stat(st, path, "/"), filetype_of(st))
+        packed = pack_filestat(self._posix(st, path), filetype_of(st))
         self._store(caller, buf, packed)
         return OK
 

@@ -12,11 +12,113 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { BridgeOpAttrs } from '../../../types.ts'
-import type { VFSEntry, VFSStat } from '../../../types.ts'
-import type { FsCondition } from '../../../../errors/types.ts'
-import type { OpenMode } from '../../../handles/mode.ts'
+import type { FlagValue } from '../../../commands/spec/types.ts'
+import type { FsCondition } from '../../../errors/types.ts'
+import type { OpenMode } from '../../handles/mode.ts'
+import type { BridgeOpAttrs, Program, RunResult, VFSEntry, VFSStat } from '../../types.ts'
+import type { PyodideConfig } from './config.ts'
 import type { MirageMutation } from './journal.ts'
+
+/** The numbers a program sees for itself and its parent. */
+export interface ProgramIds {
+  pid: number | null
+  ppid: number | null
+}
+
+/**
+ * A `RuntimeFiles` op the worker calls by its own name, with its own
+ * arguments: the vocabulary both worker channels speak, this and the WASI
+ * guest's (`GuestCall`), as `MontyFs` calls `RuntimeFiles` directly.
+ */
+export type FilesMethod =
+  | 'open'
+  | 'pread'
+  | 'pwrite'
+  | 'fstat'
+  | 'ftruncate'
+  | 'close'
+  | 'stat'
+  | 'readdir'
+  | 'readlink'
+
+export interface VfsRequest {
+  kind: 'vfs'
+  /** The memory a worker that shares it waits on for the answer. */
+  buffer?: SharedArrayBuffer
+  /** The request the service worker holds for a worker that shares none. */
+  id?: string
+  /**
+   * `files` calls a `RuntimeFiles` op (`method`, `args`); `stdin` reads
+   * the run's input and `output` writes its stdout or stderr; `started`
+   * holds the program until the heap it starts on is read.
+   */
+  op: 'files' | 'dispatch' | 'flush' | 'process' | 'stdin' | 'output' | 'started'
+  path: string
+  method?: FilesMethod
+  /** A `files` op's arguments, or a `dispatch`'s (`BridgeDispatchFn`). */
+  args?: unknown[]
+  mutations?: MirageMutation[]
+  payload?: string
+  /** The stream (1 or 2) an output names. */
+  fh?: number
+  /** How many bytes a stdin read asks for. */
+  size?: number
+  bytes?: Uint8Array
+}
+/**
+ * One run the main thread hands the worker: the program it resolved, and
+ * what of the run's context the guest reads (its working directory,
+ * environment, switches and limit). A PathSpec crosses as its fields,
+ * which structured clone keeps and the worker rebuilds.
+ */
+export interface ExecuteRequest {
+  kind: 'execute'
+  config: PyodideConfig
+  prefixes: string[]
+  program: Program
+  cwd: string
+  env: Record<string, string>
+  flags: Readonly<Record<string, FlagValue>>
+  // The numbers the program sees for itself and its parent.
+  ids: ProgramIds
+  timeoutSeconds?: number
+  interruptBuffer?: SharedArrayBuffer
+  /** The page URL the service worker bridges file calls at, where no memory is shared. */
+  bridge?: string
+  /** The mirage-rs module the page compiled, which a browser worker's bundle leaves out. */
+  wasm?: WebAssembly.Module
+  /** Seconds the guest's wall clock runs ahead of the host's: the workspace's system_time. */
+  offset?: number
+  /** What the workspace's max_memory has left: how far a run may grow once its program starts. */
+  room?: number
+}
+/**
+ * The run's standard streams on the main thread, which the guest's stdio
+ * calls reach. A stop ends a call still waiting.
+ */
+export interface HostStdio {
+  /** One read(2) of the run's input: what has arrived, up to `size` bytes; empty at its end. */
+  read(size: number, stop: AbortSignal): Promise<Uint8Array>
+  /** Hand one write to stdout (1) or stderr (2): false once its reader has gone. */
+  write(fd: 1 | 2, bytes: Uint8Array, stop: AbortSignal): Promise<boolean>
+}
+export type WorkerResult =
+  | { kind: 'notice'; message: string }
+  | { kind: 'result'; value: RunResult }
+  | { kind: 'error'; message: string; name: string; seconds?: number }
+export type WorkerMessage = VfsRequest | WorkerResult | { kind: 'ready' }
+export interface WorkerPort {
+  post(message: unknown): void
+  onMessage(receive: (message: WorkerMessage) => void): void
+  onError(receive: (error: unknown) => void): void
+  terminate(): void
+  /** The worker's memory in bytes, its heap included; absent where nothing can read it (a browser). */
+  memory?: () => Promise<number>
+  /** The page URL the service worker bridges file calls at; absent where memory is shared. */
+  bridge?: string
+  /** The mirage-rs module the worker runs on; absent where it loads its own (Node). */
+  wasm?: WebAssembly.Module
+}
 
 /** An inline flush stops at its first failure; skipped excludes that entry. */
 export interface FlushFailure {
