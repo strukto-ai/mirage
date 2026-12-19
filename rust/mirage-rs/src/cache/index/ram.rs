@@ -21,6 +21,10 @@ const SLASH: u8 = b'/';
 const OBSERVED_PATHS: usize = 4096;
 const OBSERVED_BYTES: usize = 256 * 1024;
 
+/// How many folder uses past twice the listings held the index keeps
+/// before it forgets those of folders holding no listing.
+const USED_SLACK: usize = 1024;
+
 /// The directory holding `key`; the root holds itself.
 pub fn folder_of(key: &[u8]) -> &[u8] {
     match key.iter().rposition(|c| *c == SLASH) {
@@ -555,10 +559,13 @@ pub struct RAMIndex<R> {
     /// shed that had to keep a folder holding more than it freed.
     shed_past: usize,
     /// When each folder holding rows or a listing was last listed or
-    /// written, as a count of uses.
+    /// written, as a count of uses; kept only under a limit.
     used: Map<Held, u64>,
     /// The last use counted.
     uses: u64,
+    /// The folders a shed dropped and nothing has listed since, which
+    /// `holds_subtree` still counts.
+    shed: Set<Held>,
 }
 
 impl<R> RAMIndex<R> {
@@ -578,6 +585,7 @@ impl<R> RAMIndex<R> {
             shed_past: usize::MAX,
             used: Map::default(),
             uses: 0,
+            shed: Set::default(),
         }
     }
 
@@ -591,15 +599,32 @@ impl<R> RAMIndex<R> {
         self.shed_past = rows.unwrap_or(usize::MAX);
     }
 
-    /// Count a use of `folder`, listed or written.
+    /// Count a use of `folder`, listed or written, under a limit. Past
+    /// twice the folders listed, the uses of folders holding no listing
+    /// are forgotten, which a shed reads as used longest ago, so a
+    /// folder's record never outlives the index's own size.
     fn use_folder(&mut self, folder: &[u8]) {
+        if self.limit.is_none() {
+            return;
+        }
         self.uses += 1;
         let at = self.uses;
         match self.used.get_mut(folder) {
             Some(last) => *last = at,
             None => {
                 self.used.insert(folder.into(), at);
+                if self.used.len() > 2 * self.listings.len() + USED_SLACK {
+                    let listings = &self.listings;
+                    self.used.retain(|key, _| listings.contains_key(key));
+                }
             }
+        }
+    }
+
+    /// A folder listed again is no longer one a shed dropped.
+    fn listed(&mut self, folder: &[u8]) {
+        if !self.shed.is_empty() {
+            self.shed.remove(folder);
         }
     }
 
@@ -644,7 +669,9 @@ impl<R> RAMIndex<R> {
         drop(held);
         for folder in &doomed {
             self.bury_listed(folder);
-            self.listings.remove(folder);
+            if self.listings.remove(folder).is_some() {
+                self.shed.insert(folder.clone());
+            }
             self.used.remove(folder);
         }
         for row in self
@@ -778,6 +805,7 @@ impl<R> RAMIndex<R> {
         }
         for (folder, _) in &children {
             self.remember_directory(folder);
+            self.listed(folder);
             self.use_folder(folder);
         }
         self.shed(b"");
@@ -845,6 +873,7 @@ impl<R> RAMIndex<R> {
                     ..Listing::default()
                 },
             );
+            self.listed(folder);
             self.touch(folder);
         } else if let Some(listing) = self.listings.get_mut(folder) {
             listing.stamp = stamp;
@@ -1002,6 +1031,7 @@ impl<R> RAMIndex<R> {
             },
         );
         self.remember_directory(path);
+        self.listed(path);
         self.use_folder(path);
         self.shed(path);
         Some(gone)
@@ -1257,9 +1287,11 @@ impl<R> RAMIndex<R> {
     }
 
     /// Whether a listing is held at `path` or anywhere below it, live or
-    /// not.
+    /// not, or was until a shed dropped it: the cleanup of a removed
+    /// folder asks this, and a shed changes no answer.
     pub fn holds_subtree(&self, path: &[u8]) -> bool {
         self.listings.keys().any(|key| under_path(key, path))
+            || self.shed.iter().any(|key| under_path(key, path))
     }
 
     fn prune(&mut self, keep_tombstones: bool, doomed: impl Fn(&[u8]) -> bool) {
@@ -1270,6 +1302,8 @@ impl<R> RAMIndex<R> {
             self.released.push(row.row);
         }
         self.listings.retain(|key, _| !doomed(key));
+        self.used.retain(|key, _| !doomed(key));
+        self.shed.retain(|key| !doomed(key));
     }
 
     /// Expire every listing without dropping it, so a lookup tells an
@@ -1378,12 +1412,42 @@ mod tests {
                 4
             );
         }
+        assert!(store.holds_subtree(b"/b"));
+        assert!(store.holds_subtree(b"/"));
         let gone = set(&mut store, "/b", &[("a", false)], 2.0);
         let paths: Vec<_> = gone.iter().map(|child| child.path.clone()).collect();
         assert_eq!(
             paths,
             [b"/b/b".to_vec(), b"/b/c".to_vec(), b"/b/d".to_vec()]
         );
+        assert!(!store.shed.contains(&b"/b"[..]));
+        assert!(store.shed.contains(&b"/c"[..]));
+        store.invalidate_prefix(b"/c", &[], false);
+        assert!(!store.holds_subtree(b"/c"));
+    }
+
+    #[test]
+    fn a_folder_s_use_is_forgotten_with_it_and_never_kept_unbounded() {
+        let row = |store: &mut RAMIndex<u32>, folder: &str| {
+            store.put(format!("{folder}/f").as_bytes(), 0, false);
+        };
+        let mut store = RAMIndex::new(10.0);
+        for at in 0..3000 {
+            row(&mut store, &format!("/n{at}"));
+        }
+        assert!(store.used.is_empty());
+        store.set_limit(Some(12));
+        for at in 0..3000 {
+            let folder = format!("/f{at}");
+            row(&mut store, &folder);
+            store.invalidate_prefix(folder.as_bytes(), &[], false);
+        }
+        assert!(store.used.len() <= 2 * store.listings.len() + USED_SLACK);
+        set(&mut store, "/kept", &[("a", false)], 0.0);
+        for at in 0..3000 {
+            row(&mut store, &format!("/g{at}"));
+        }
+        assert!(store.used.len() <= 2 * store.listings.len() + USED_SLACK);
     }
 
     #[test]

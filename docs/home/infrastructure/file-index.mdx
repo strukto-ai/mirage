@@ -16,13 +16,15 @@ The index keeps directory listings and file metadata, so `ls`, `find` and
 The key is `index`, beside `store`. A mount's own `index` replaces it for that
 mount.
 
-A `ram` index holds as many rows (one per file or folder it knows) as a
-quarter of the workspace's [`max_memory`](/home/limits#memory) pays for at
-1 KB a row: 24,576 rows a mount at the default 96 MB. Past that it drops the
-folders listed or written longest ago, each listing whole with its rows, and
-reads them from the backend again the next time they are asked for. Answers
-stay the same; only the number of backend calls changes. With `max_memory`
-lifted (`null`) it keeps every row.
+A `ram` index sheds rows (one per file or folder it knows) once it holds
+more than a quarter of the workspace's [`max_memory`](/home/limits#memory)
+pays for at 1 KB a row: 24,576 rows a mount at the default 96 MB. Past that
+threshold a write drops the folders listed or written longest ago, each
+listing whole with its rows, and the index reads them from the backend again
+the next time they are asked for. The folder being written stays, so one
+listing larger than the threshold is kept whole. Answers stay the same; only
+the number of backend calls changes. With `max_memory` lifted (`null`) it
+keeps every row.
 
 ## For the whole workspace
 
