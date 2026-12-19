@@ -1293,6 +1293,7 @@ impl<R> RAMIndex<R> {
     /// and no longer counts as held.
     pub fn invalidate_dir(&mut self, path: &[u8]) {
         self.bury_listed(path);
+        self.used.remove(path);
         if self.shed.remove(path) {
             self.drop_buried_rows(path);
         }
@@ -1546,6 +1547,16 @@ mod tests {
             row(&mut store, &format!("/g{at}"));
         }
         assert!(store.used.len() <= 2 * store.listings.len() + USED_SLACK);
+        store.clear();
+        let folders: Vec<String> = (0..2000).map(|at| format!("/e{at}")).collect();
+        for folder in &folders {
+            set(&mut store, folder, &[], 0.0);
+        }
+        assert_eq!(store.used.len(), 2000);
+        for folder in &folders {
+            store.invalidate_dir(folder.as_bytes());
+        }
+        assert!(store.used.is_empty());
     }
 
     #[test]
