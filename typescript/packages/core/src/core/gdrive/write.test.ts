@@ -138,6 +138,19 @@ describe('gdrive write', () => {
     expect((await account.find(name))?.mimeType).toBe(mime)
   })
 
+  // A loaded world may hold resumable sessions of its own; a new session
+  // takes an id none of them has and leaves theirs as they were.
+  it('opens a resumable session under an id a loaded world does not hold', async () => {
+    const held = Array.from({ length: 9 }, (_, n) => `upload${String(n + 1).padStart(4, '0')}`)
+    await account.run.addRows({ driveUploads: held.map((id) => ({ id })) })
+    const data = 'x'.repeat(5 * MIB)
+    await written('/a', data)
+    const item = await account.find('a')
+    expect((await account.content(item?.id ?? '')) === data).toBe(true)
+    const rows = await account.run.rows<{ id: string }>('driveUploads')
+    expect(rows.map((row) => row.id).sort()).toEqual(held)
+  })
+
   it('missing parent raises ENOENT', async () => {
     await expect(written('/no/f.txt', 'x')).rejects.toMatchObject({ code: 'ENOENT' })
   })

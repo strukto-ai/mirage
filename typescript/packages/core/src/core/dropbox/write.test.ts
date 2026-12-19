@@ -256,6 +256,36 @@ describe('dropbox write', () => {
     expect(Buffer.compare(await account.read('/big.bin'), ours)).toBe(0)
   })
 
+  // append_v2 takes bytes only at the offset the session holds, and none once
+  // a close ended its appends; a refused append changes nothing, and finish
+  // still commits a closed session.
+  it('refuses an append at another offset or after a close', async () => {
+    const session = (
+      action: string,
+      arg: Record<string, JsonValue>,
+      data: string,
+    ): Promise<unknown> =>
+      account.run.call('POST', `/2/files/upload_session/${action}`, {
+        body: ENC.encode(data),
+        headers: {
+          'Dropbox-API-Arg': JSON.stringify(arg),
+          'Content-Type': 'application/octet-stream',
+        },
+      })
+    const opened = (await session('start', { close: false }, 'ab')) as { session_id: string }
+    const at = { session_id: opened.session_id }
+    await expect(
+      session('append_v2', { cursor: { ...at, offset: 0 }, close: false }, 'x'),
+    ).rejects.toThrow('incorrect_offset')
+    await session('append_v2', { cursor: { ...at, offset: 2 }, close: true }, 'cd')
+    await expect(
+      session('append_v2', { cursor: { ...at, offset: 4 }, close: false }, 'x'),
+    ).rejects.toThrow('closed')
+    const commit = { path: '/s.txt', mode: 'add', strict_conflict: true }
+    await session('finish', { cursor: { ...at, offset: 4 }, commit }, '')
+    expect(text(await account.read('/s.txt'))).toBe('abcd')
+  })
+
   it('uploads through the subfolder mount root', async () => {
     await account.mkdir('/Team/data')
     await write(account.accessor('/Team/data'), spec('/note.txt'), new Uint8Array([104]))

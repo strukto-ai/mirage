@@ -2613,6 +2613,13 @@ async function main(): Promise<void> {
       check('a total short of what is held is 400', (await refused('bytes */4', '')) === 400)
       check('a status question with a body is 400', (await refused('bytes */12', 'x')) === 400)
       check('a reversed range is 400', (await refused('bytes 9-8/12', '')) === 400)
+      const asked = await api(session, T, {
+        method: 'PUT',
+        body: '',
+        headers: { 'Content-Range': 'bytes */12' },
+      })
+      check('a status question that names the total is 308', asked.status === 308)
+      check('a total other than the one named is 400', (await refused('bytes */8', '')) === 400)
       const last = await api(session, T, {
         method: 'PUT',
         body: 'once',
@@ -3238,9 +3245,14 @@ async function testSharedWorld(): Promise<void> {
 
     // A resumable session answers only whoever opened it: the sim counts its
     // ids, so another person could otherwise finish one they only guessed.
+    // The length it opened with is the file's, which a part cannot change.
     const opened = await fetch(`${home.endpoint}/upload/drive/v3/files?uploadType=resumable`, {
       method: 'POST',
-      headers: { Authorization: `Bearer default:${ana}`, 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: `Bearer default:${ana}`,
+        'Content-Type': 'application/json',
+        'X-Upload-Content-Length': '6',
+      },
       body: JSON.stringify({ name: 'Staged' }),
     })
     const session = opened.headers.get('location') ?? ''
@@ -3251,6 +3263,12 @@ async function testSharedWorld(): Promise<void> {
         body: 'staged',
       })
     assert.equal((await put(ben)).status, 404, "another's session is not there")
+    const shorter = await fetch(session, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer default:${ana}`, 'Content-Range': 'bytes 0-4/5' },
+      body: 'stage',
+    })
+    assert.equal(shorter.status, 400, 'a total other than the length it opened with')
     assert.equal((await put(ana)).status, 200, 'its opener finishes it')
     assert.ok((await names(ana)).includes('Staged'), 'as hers')
     assert.ok(!(await names(ben)).includes('Staged'), 'not shared with him')

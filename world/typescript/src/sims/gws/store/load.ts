@@ -229,6 +229,7 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
       id: row.id,
       ...(row.fileId === null ? {} : { fileId: row.fileId }),
       ...(row.viewer === null ? {} : { viewer: row.viewer }),
+      ...(row.total === null ? {} : { total: row.total }),
       metadata: obj(row.metadata),
       mimeType: row.mimeType,
       content: bytes(row.content),

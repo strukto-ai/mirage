@@ -110,6 +110,25 @@ async def test_a_write_past_4_mib_lands_through_a_resumable_session(
     assert puts == [2, 1]
 
 
+# A loaded world may hold resumable sessions of its own; a new session
+# takes an id none of them has and leaves theirs as they were.
+@pytest.mark.asyncio
+async def test_a_resumable_upload_skips_the_ids_a_loaded_world_holds(
+    google_account,
+):
+    held = [f"upload{n:04d}" for n in range(1, 10)]
+    await google_account.run.add_rows(
+        {"driveUploads": [{"id": upload} for upload in held]}
+    )
+    data = b"x" * (5 * MIB)
+    accessor = google_account.drive_accessor()
+    await call(write, readdir, accessor, spec("/a"), data)
+    item = await google_account.find("a")
+    assert await google_account.content(item["id"]) == data
+    rows = await google_account.run.rows("driveUploads")
+    assert sorted(row["id"] for row in rows) == held
+
+
 @pytest.mark.asyncio
 async def test_write_to_folder_raises(google_account):
     await google_account.folder("d")

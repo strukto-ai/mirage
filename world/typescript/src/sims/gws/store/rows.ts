@@ -111,6 +111,7 @@ export interface DriveUpload {
   id: string
   fileId: string | null
   viewer: string | null
+  total: number | null
   metadata: string
   mimeType: string
   content: Uint8Array

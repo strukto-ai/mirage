@@ -62,12 +62,13 @@ export interface DriveEntry {
 
 // A resumable upload between the request that opened it and its last chunk:
 // the file it changes (none for one that makes a file), who opened it, the
-// opening request's metadata, the media type it declared, and the bytes so
-// far.
+// file's length once a request has named it, the opening request's
+// metadata, the media type it declared, and the bytes so far.
 export interface DriveUpload {
   id: string
   fileId?: string
   viewer?: string
+  total?: number
   metadata: JsonObj
   mimeType: string
   content: Buffer

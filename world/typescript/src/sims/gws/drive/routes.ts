@@ -253,11 +253,15 @@ function openUpload(ctx: GwsCtx, item: DriveItem | undefined): Reply {
     const refused = refuseParents(ctx.db, bodyParents(metadata.parents) ?? [])
     if (refused !== null) return refused
   }
-  const id = ctx.db.nextId('upload')
+  // A loaded world may hold sessions of its own, whose ids are taken.
+  let id = ctx.db.nextId('upload')
+  while (ctx.db.uploads.has(id)) id = ctx.db.nextId('upload')
+  const length = header(ctx.headers, 'x-upload-content-length')
   ctx.db.uploads.set(id, {
     id,
     ...(item === undefined ? {} : { fileId: item.id }),
     ...(ctx.db.viewer === undefined ? {} : { viewer: ctx.db.viewer }),
+    ...(/^\d+$/.test(length) ? { total: Number(length) } : {}),
     metadata,
     mimeType: header(ctx.headers, 'x-upload-content-type'),
     content: Buffer.alloc(0),
@@ -278,9 +282,9 @@ function badRange(): Reply {
 
 // One PUT to a resumable session, answered only to whoever opened it. A
 // chunk is placed at the offset its Content-Range names, so a resent one is
-// not stored twice, and one whose range disagrees with its body or its total
-// (a status question that carries a body included) is refused with the
-// session left as it was. Until the bytes held reach
+// not stored twice, and one whose range disagrees with its body or with the
+// total named before (a status question that carries a body included) is
+// refused with the session left as it was. Until the bytes held reach
 // the total a range declares (`*` declares none yet), the answer is 308 with
 // what is held, and the PUT that reaches it makes or changes the file. An
 // empty PUT ranged `bytes */<total>` asks how far the session is, and
@@ -317,9 +321,13 @@ function uploadChunk(ctx: GwsCtx): Reply {
       if (start <= held.length) held = Buffer.concat([held, ctx.body.subarray(held.length - start)])
     }
   }
+  if (total !== null && session.total !== undefined && total !== session.total) {
+    return badRange()
+  }
   if (total !== null && held.length > total) return badRange()
   if (total === null || held.length < total) {
     session.content = held
+    if (total !== null) session.total = total
     const progress = held.length === 0 ? {} : { Range: `bytes=0-${String(held.length - 1)}` }
     return { status: 308, headers: progress }
   }

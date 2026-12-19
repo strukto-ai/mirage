@@ -231,6 +231,44 @@ async def test_a_session_skips_the_ids_a_loaded_world_holds(account):
     assert await account.read("/big.bin") == ours
 
 
+# append_v2 takes bytes only at the offset the session holds, and none once
+# a close ended its appends; a refused append changes nothing, and finish
+# still commits a closed session.
+@pytest.mark.asyncio
+async def test_a_session_refuses_an_append_at_another_offset_or_closed(
+    account,
+):
+    async def session(action, arg, data):
+        return await account.run.call(
+            "POST",
+            f"/2/files/upload_session/{action}",
+            data=data,
+            headers={
+                "Dropbox-API-Arg": json.dumps(arg),
+                "Content-Type": "application/octet-stream",
+            },
+        )
+
+    opened = await session("start", {"close": False}, b"ab")
+    at = {"session_id": opened["session_id"]}
+    with pytest.raises(AssertionError, match="incorrect_offset"):
+        await session(
+            "append_v2", {"cursor": {**at, "offset": 0}, "close": False}, b"x"
+        )
+    await session(
+        "append_v2", {"cursor": {**at, "offset": 2}, "close": True}, b"cd"
+    )
+    with pytest.raises(AssertionError, match="closed"):
+        await session(
+            "append_v2", {"cursor": {**at, "offset": 4}, "close": False}, b"x"
+        )
+    commit = {"path": "/s.txt", "mode": "add", "strict_conflict": True}
+    await session(
+        "finish", {"cursor": {**at, "offset": 4}, "commit": commit}, b""
+    )
+    assert await account.read("/s.txt") == b"abcd"
+
+
 @pytest.mark.asyncio
 async def test_write_uploads_through_subfolder_root(account):
     await account.mkdir("/Team/data")

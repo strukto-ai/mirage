@@ -429,6 +429,7 @@ export interface Rows {
     id: string
     fileId: string | null
     viewer: string | null
+    total: number | null
     metadata: string
     mimeType: string
     content: Uint8Array<ArrayBuffer>
@@ -737,6 +738,7 @@ export function buildRows(
       id: upload.id,
       fileId: orNull(upload.fileId),
       viewer: orNull(upload.viewer),
+      total: upload.total ?? null,
       metadata: JSON.stringify(upload.metadata),
       mimeType: upload.mimeType,
       content: blob(upload.content),
