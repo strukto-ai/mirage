@@ -17,7 +17,7 @@ import { FlagView } from '../../spec/flag_view.ts'
 import { REFUSED } from '../../spec/constants.ts'
 import type { ParsedFlagValue } from '../../spec/types.ts'
 import { mountKey, mountPrefixOf, underPath } from '../../../utils/key_prefix.ts'
-import { atOffsets, eachOperand, say } from '../utils/operands.ts'
+import { atOffsets, eachOperand, guarded, say } from '../utils/operands.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import {
   LINK_TARGET_KEY,
@@ -1530,19 +1530,19 @@ export async function lsGeneric(
   // reported in operand order.
   const probes = await eachOperand(targets, async (p, stop) => {
     const budget = recursive ? new WalkBudget(p, walkOpts.mounts) : undefined
-    const opts = budget === undefined ? walkOpts : { ...walkOpts, budget }
+    const { links: seen, statPath: mountStat } = walkOpts
+    // Once another operand has failed, this one asks for nothing more: not
+    // its listing, an entry's stat, a link's target, nor a child mount's row.
+    const stopping: WalkOpts = {
+      ...walkOpts,
+      links: seen === null ? null : { ...seen, targetStat: guarded(stop, seen.targetStat) },
+      statPath: mountStat === null ? null : guarded(stop, mountStat),
+    }
+    const opts = budget === undefined ? stopping : { ...stopping, budget }
     const said: LsWarning[] = []
-    // Once another operand has failed, this one asks the backend for nothing
-    // more: not its listing, nor a stat of an entry in it.
     const operand = await probeOperand(
-      (...args) => {
-        stop.throwIfAborted()
-        return readdir(...args)
-      },
-      (path) => {
-        stop.throwIfAborted()
-        return stat(path)
-      },
+      guarded(stop, readdir),
+      guarded(stop, stat),
       p,
       opts,
       said,

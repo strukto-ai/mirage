@@ -296,18 +296,23 @@ describe('lsGeneric', () => {
   })
 
   // An operand failing with an error ls does not report per operand fails the
-  // command; an operand whose listing lands after that stats none of its
-  // entries.
+  // command. After that, /b's listing lands but none of its entries is stat'ed,
+  // and /c's batch stat lands but its listing is never asked.
   it('asks nothing more about the other operands once one fails', async () => {
     let release!: () => void
     const held = new Promise<void>((resolve) => {
       release = resolve
     })
+    const listed: string[] = []
     const asked: string[] = []
     const failing = async (p: PathSpec): Promise<string[]> => {
-      if (key(p) === '/a') throw new Error('backend down')
+      listed.push(key(p))
+      if (key(p) === '/a') {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        throw new Error('backend down')
+      }
       await held
-      return ['/b/x', '/b/y']
+      return [`${key(p)}/x`, `${key(p)}/y`]
     }
     const counted = (p: PathSpec): Promise<FileStat> => {
       asked.push(key(p))
@@ -315,12 +320,25 @@ describe('lsGeneric', () => {
         new FileStat({ name: key(p).split('/').pop() ?? '', type: FileType.FILE }),
       )
     }
+    const batchStat = async (p: PathSpec): Promise<FileStat | null> => {
+      if (key(p) === '/c') await held
+      return null
+    }
     await expect(
-      lsGeneric(['/a', '/b'].map(spec), ctx({ classify: true }), failing, counted),
+      lsGeneric(
+        ['/a', '/b', '/c'].map(spec),
+        ctx({ classify: true }),
+        failing,
+        counted,
+        null,
+        undefined,
+        'ls',
+        batchStat,
+      ),
     ).rejects.toThrow('backend down')
     release()
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(asked).toEqual([])
+    expect([listed, asked]).toEqual([['/a', '/b'], []])
   })
 
   // On a mount that keeps no listing index each entry's stat is a

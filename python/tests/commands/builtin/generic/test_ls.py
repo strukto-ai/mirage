@@ -342,31 +342,42 @@ async def test_ls_asks_for_its_operands_together(options, asked, out):
 @pytest.mark.asyncio
 async def test_ls_asks_nothing_more_about_the_other_operands_once_one_fails():
     # An operand failing with an error ls does not report per operand fails
-    # the command; an operand whose listing would land after that stats
-    # none of its entries.
+    # the command. After that, /b's listing would land but none of its
+    # entries is stat'ed, and /c's batch stat would land but its listing is
+    # never asked.
     held = asyncio.Event()
+    listed: list[str] = []
     asked: list[str] = []
 
     async def failing(p: PathSpec, *args, **kwargs) -> list[str]:
+        listed.append(p.virtual)
         if p.virtual == "/a":
+            for _ in range(3):
+                await asyncio.sleep(0)
             raise RuntimeError("backend down")
         await held.wait()
-        return ["/b/x", "/b/y"]
+        return [f"{p.virtual}/x", f"{p.virtual}/y"]
 
     async def counted(p: PathSpec, *args, **kwargs) -> FileStat:
         asked.append(p.virtual)
         return _file(p.virtual.rsplit("/", 1)[-1])
 
+    async def batch_stat(p: PathSpec) -> FileStat | None:
+        if p.virtual == "/c":
+            await held.wait()
+        return None
+
     with pytest.raises(RuntimeError, match="backend down"):
         await ls(
-            [_spec("/a"), _spec("/b")],
+            [_spec("/a"), _spec("/b"), _spec("/c")],
             readdir=failing,
             stat=counted,
             indicator=LsIndicator.CLASSIFY,
+            batch_stat=batch_stat,
         )
     held.set()
     await asyncio.sleep(0)
-    assert asked == []
+    assert (listed, asked) == (["/a", "/b"], [])
 
 
 @pytest.mark.asyncio

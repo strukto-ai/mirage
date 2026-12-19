@@ -1184,6 +1184,11 @@
     "servingMount": "Reads the mount a command's files were said to run in (Files.servedBy) before the async context, which the browser's fallback storage does not isolate between tasks; Python's task context always isolates, so crosses_mounts and mount_root read it directly."
    }
   },
+  "commands/builtin/utils/operands": {
+   "typescript_only": {
+    "guarded": "A JavaScript promise cannot be cancelled, so an operand's work under eachOperand refuses each call it would make once eachOperand's stop has fired; Python's each_operand cancels the operand's task instead."
+   }
+  },
   "runtime/types": {
    "python_only": {
     "ByteReader": "Python stream readers and asyncssh implement readexactly; TypeScript transports expose Web ReadableStreams."

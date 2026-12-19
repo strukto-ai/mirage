@@ -24,7 +24,7 @@ import { fsErrorLine } from '../../../errors/render.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { boundedMap, boundedMapStream } from '../../../concurrency/limiter.ts'
-import { abortable } from '../../../utils/abort.ts'
+import { abortable, hasAborted, makeAbortError } from '../../../utils/abort.ts'
 import { OPERAND_CONCURRENCY } from '../constants.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -208,6 +208,19 @@ export async function eachOperand<T, R>(
     answers.push(answer)
   }
   return answers
+}
+
+/**
+ * `fn`, refused with `stop`'s abort instead of started once `stop` has fired,
+ * as the command's files refuse a call once the line's signal has: how an
+ * operand's work under `eachOperand` asks the backend for nothing more once
+ * told to stop.
+ */
+export function guarded<A extends unknown[], R>(
+  stop: AbortSignal,
+  fn: (...args: A) => Promise<R>,
+): (...args: A) => Promise<R> {
+  return (...args) => (hasAborted(stop) ? Promise.reject(makeAbortError(stop)) : fn(...args))
 }
 
 /**

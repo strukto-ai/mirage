@@ -16,7 +16,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { matchWord } from '../../spec/word_choice.ts'
-import { atOffsets, eachOperand, operandStat } from '../utils/operands.ts'
+import { atOffsets, eachOperand, guarded, operandStat } from '../utils/operands.ts'
 import { MemoryExhausted } from '../../../io/errors.ts'
 import { checkMemory } from '../../../io/memory.ts'
 import { IOResult } from '../../../io/types.ts'
@@ -652,7 +652,7 @@ function noted(
 async function fileSystems(
   paths: PathSpec[],
   fmt: string,
-  probe: (p: PathSpec) => Promise<FileStat>,
+  probe: (p: PathSpec, stop: AbortSignal) => Promise<FileStat>,
   statfs: StatfsFn | null,
   warnings: [number, string][] | null = null,
 ): Promise<CommandFnResult> {
@@ -662,7 +662,7 @@ async function fileSystems(
   ): Promise<{ system: [string, CapacityResult] } | { error: unknown } | null> => {
     if (p.rawPath === '-') return null
     try {
-      await probe(p)
+      await probe(p, stop)
       stop.throwIfAborted()
       return { system: statfs !== null ? await statfs(p) : NO_FILE_SYSTEM }
     } catch (e) {
@@ -761,8 +761,16 @@ export async function statGeneric(
   const statPath = vfsStatPath(ctx.vfs)
   if (parsed.fileSystem) {
     const dispatch = dispatchOf(ctx)
-    const probe = (p: PathSpec): Promise<FileStat> =>
-      operandStat(p, stat, statPath, mountsOf(ctx), linksOf(ctx))
+    // Once another operand has failed, this one asks for nothing more, its
+    // namespace stat included.
+    const probe = (p: PathSpec, stop: AbortSignal): Promise<FileStat> =>
+      operandStat(
+        p,
+        guarded(stop, stat),
+        statPath === undefined ? undefined : guarded(stop, statPath),
+        mountsOf(ctx),
+        linksOf(ctx),
+      )
     const statfs: StatfsFn | null =
       dispatch !== undefined ? (p) => dispatchedStatfs(dispatch, p) : null
     return fileSystems(paths, fmt ?? FS_LAYOUT, probe, statfs, warnings)
@@ -772,7 +780,10 @@ export async function statGeneric(
   let failed = false
   const links = parsed.deref ? null : (linksOf(ctx) ?? null)
   const identity = identityOf(ctx)
-  const found = async (p: PathSpec): Promise<{ stat: FileStat } | { error: unknown }> => {
+  const found = async (
+    p: PathSpec,
+    stop: AbortSignal,
+  ): Promise<{ stat: FileStat } | { error: unknown }> => {
     try {
       // An operand `-` reports what standard input is attached to, as fstat
       // answers it, and so does `/dev/stdin` (or `/dev/fd/0`) under -L,
@@ -788,7 +799,16 @@ export async function statGeneric(
         : (stdinLink(p, ctx.stdin ?? null) ?? links?.statAt(p.virtual) ?? null)
       if (linked !== null) return { stat: linked }
       return {
-        stat: await operandStat(p, stat, statPath, mountsOf(ctx), linksOf(ctx), parsed.deref),
+        // Once another operand has failed, this one asks for nothing more,
+        // its namespace stat included.
+        stat: await operandStat(
+          p,
+          guarded(stop, stat),
+          statPath === undefined ? undefined : guarded(stop, statPath),
+          mountsOf(ctx),
+          linksOf(ctx),
+          parsed.deref,
+        ),
       }
     } catch (e) {
       if (!isFsError(e)) throw e
@@ -797,7 +817,7 @@ export async function statGeneric(
   }
   // The operands are stat'ed together, OPERAND_CONCURRENCY at once, and
   // reported in operand order.
-  const stats = await eachOperand(paths, async (p) => [p, await found(p)] as const)
+  const stats = await eachOperand(paths, async (p, stop) => [p, await found(p, stop)] as const)
   for (const [p, s] of stats) {
     if ('error' in s) {
       // GNU stat keeps reporting the remaining operands, exit 1.
