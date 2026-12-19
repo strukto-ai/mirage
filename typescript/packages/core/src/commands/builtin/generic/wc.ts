@@ -306,7 +306,7 @@ async function formatMulti(
   paths: readonly PathSpec[],
   parsed: WcFlags,
   ctx: Context,
-  stream: ReadStreamFn,
+  stream: ReadStreamFn<[path: PathSpec, signal?: AbortSignal]>,
   listedFrom: string | null,
   lineCount?: (p: PathSpec) => Promise<number | null>,
   sizeOf?: (p: PathSpec) => Promise<number | null>,
@@ -343,10 +343,12 @@ async function formatMulti(
           async (p, stop): Promise<{ size: number | null } | { error: unknown } | null> => {
             if (isStdin(p)) return null
             try {
-              // Once another operand has failed, a read not yet started never
-              // starts and one under way stops at its next pull.
+              // Once another operand has failed, a read not yet sent is never
+              // sent, its own stat out or not, and one under way stops at its
+              // next pull.
               const size =
-                (await sized(p)) ?? (await wc(chunks(stream(p), stop, false), ctx, parsed)).bytes
+                (await sized(p)) ??
+                (await wc(chunks(stream(p, stop), stop, false), ctx, parsed)).bytes
               return { size }
             } catch (error) {
               if (!isFsError(error)) throw error
@@ -448,7 +450,7 @@ export async function wcGeneric(
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
-  stream: ReadStreamFn,
+  stream: ReadStreamFn<[path: PathSpec, signal?: AbortSignal]>,
   lineCount?: (p: PathSpec) => Promise<number | null>,
   sizeOf?: (p: PathSpec) => Promise<number | null>,
   statSize?: (p: PathSpec) => Promise<number | null>,

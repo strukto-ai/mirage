@@ -22,6 +22,7 @@ import { IOResult } from '../../../io/types.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { FileType, PathSpec } from '../../../types.ts'
 import { eisdir } from '../../../errors/fs.ts'
+import { hasAborted, makeAbortError } from '../../../utils/abort.ts'
 import type { DispatchFn, ShellFn } from '../../../runtime/types.ts'
 import { currentCaller, bindCaller, type Caller } from '../../../context/session_context.ts'
 import type { FollowOperands } from '../../../view/types.ts'
@@ -39,9 +40,12 @@ export async function* callerStream(
   dispatch: DispatchFn,
   caller: Caller,
   path: PathSpec,
+  signal?: AbortSignal,
 ): AsyncIterable<Uint8Array> {
   const data = await bindCaller(caller, async () => {
     if ((await dispatchStat(dispatch)(path)).type === FileType.DIRECTORY) throw eisdir(path)
+    // A stop that fired while the stat was out sends no read.
+    if (hasAborted(signal)) throw makeAbortError(signal)
     return (await dispatch('read', path, [], { stream: true }))[0] as ByteSource
   })
   yield* chunks(data)
