@@ -1,6 +1,10 @@
-;(function (argv, script) {
+;(function (argv, script, lazy) {
   'use strict'
   const g = globalThis
+  // The engine's own modules, held before the program runs: its top-level
+  // `const os = require('os')` is a global of its own, which every call
+  // below would find in their place.
+  const { os, std } = g
   const define = (name, value) => {
     if (!(name in g)) {
       Object.defineProperty(g, name, {
@@ -388,6 +392,12 @@
       if (value.length > 100) {
         parts.push('... ' + (value.length - 100) + ' more items')
       }
+    } else if (loaded !== null && value instanceof loaded.URL) {
+      start = 'URL '
+      parts = loaded.URL_FIELDS.map((k) => k + ': ' + at(value[k]))
+    } else if (loaded !== null && value instanceof loaded.URLSearchParams) {
+      start = 'URLSearchParams '
+      parts = Array.from(value, ([k, v]) => quote(k) + ' => ' + quote(v))
     } else if (value instanceof Map) {
       start = 'Map(' + value.size + ') '
       parts = Array.from(value, ([k, v]) => at(k) + ' => ' + at(v))
@@ -1154,6 +1164,10 @@
         throw raise(e)
       }
       removeTree(at, file, Boolean(options && options.force))
+    },
+    // cpSync as node's, in modules.js.
+    cpSync(src, dest, options) {
+      modules().cpSync(src, dest, options)
     },
   }
   for (const name of Object.keys(fs)) fs[name] = api(fs[name])
@@ -1926,14 +1940,320 @@
       return rl
     },
   }
+  // What node's ERR_INVALID_ARG_TYPE says it was handed.
+  function received(value) {
+    if (value === null || value === undefined) return String(value)
+    if (typeof value === 'function') return 'function ' + value.name
+    if (typeof value === 'object') {
+      const name = nameOf(value)
+      return name ? 'an instance of ' + name : inspect(value, { depth: -1 })
+    }
+    let shown = inspect(value)
+    if (shown.length > 28) shown = shown.slice(0, 25) + '...'
+    return 'type ' + typeof value + ' (' + shown + ')'
+  }
+  function argType(what, expected, value) {
+    const e = new TypeError(
+      'The ' + what + ' must be ' + expected + '. Received ' + received(value),
+    )
+    e.code = 'ERR_INVALID_ARG_TYPE'
+    return raise(e)
+  }
+
+  // events: node's EventEmitter, a constructor older code calls on its own
+  // instances (EventEmitter.call(this)) as well as a class to extend. The
+  // warning node prints past setMaxListeners is not printed: it names the
+  // process id, which a guest has none of.
+  const ERROR_MONITOR = Symbol('events.errorMonitor')
+  let defaultMaxListeners = 10
+  const listening = (fn) => {
+    if (typeof fn !== 'function') throw argType('"listener" argument', 'of type function', fn)
+  }
+  function EventEmitter(options) {
+    EventEmitter.init.call(this, options)
+  }
+  EventEmitter.init = function () {
+    if (this._events === undefined || this._events === Object.getPrototypeOf(this)._events) {
+      this._events = Object.create(null)
+      this._eventsCount = 0
+    }
+    this._maxListeners = this._maxListeners || undefined
+  }
+  function listen(target, type, listener, prepend) {
+    listening(listener)
+    if (target._events === undefined) EventEmitter.init.call(target)
+    if (target._events.newListener !== undefined) {
+      target.emit('newListener', type, listener.listener ? listener.listener : listener)
+    }
+    const all = target._events
+    const had = all[type]
+    if (had === undefined) {
+      all[type] = listener
+      target._eventsCount++
+    } else if (typeof had === 'function') {
+      all[type] = prepend ? [listener, had] : [had, listener]
+    } else if (prepend) {
+      had.unshift(listener)
+    } else {
+      had.push(listener)
+    }
+    return target
+  }
+  function onceOf(target, type, listener) {
+    let fired = false
+    const once = function (...args) {
+      if (fired) return undefined
+      target.removeListener(type, once)
+      fired = true
+      return listener.apply(target, args)
+    }
+    once.listener = listener
+    return once
+  }
+  function listenersOf(target, type, unwrap) {
+    const all = target._events
+    const list = all === undefined ? undefined : all[type]
+    if (list === undefined) return []
+    const fns = typeof list === 'function' ? [list] : list.slice()
+    return unwrap ? fns.map((fn) => fn.listener || fn) : fns
+  }
+  Object.assign(EventEmitter.prototype, {
+    _events: undefined,
+    _eventsCount: 0,
+    _maxListeners: undefined,
+    setMaxListeners(n) {
+      if (typeof n !== 'number') throw argType('"setMaxListeners" argument', 'of type number', n)
+      if (n < 0 || Number.isNaN(n)) throw outOfRange('setMaxListeners', '>= 0', n)
+      this._maxListeners = n
+      return this
+    },
+    getMaxListeners() {
+      return this._maxListeners === undefined ? defaultMaxListeners : this._maxListeners
+    },
+    emit(type, ...args) {
+      const all = this._events
+      if (type === 'error' && all !== undefined && all[ERROR_MONITOR] !== undefined) {
+        this.emit(ERROR_MONITOR, ...args)
+      }
+      const handler = all === undefined ? undefined : all[type]
+      if (handler === undefined) {
+        if (type !== 'error') return false
+        const er = args[0]
+        if (er instanceof Error) throw er
+        const e = new Error('Unhandled error. (' + inspect(er) + ')')
+        e.code = 'ERR_UNHANDLED_ERROR'
+        e.context = er
+        throw e
+      }
+      if (typeof handler === 'function') handler.apply(this, args)
+      else for (const fn of handler.slice()) fn.apply(this, args)
+      return true
+    },
+    addListener(type, listener) {
+      return listen(this, type, listener, false)
+    },
+    on(type, listener) {
+      return listen(this, type, listener, false)
+    },
+    prependListener(type, listener) {
+      return listen(this, type, listener, true)
+    },
+    once(type, listener) {
+      listening(listener)
+      return this.on(type, onceOf(this, type, listener))
+    },
+    prependOnceListener(type, listener) {
+      listening(listener)
+      return this.prependListener(type, onceOf(this, type, listener))
+    },
+    removeListener(type, listener) {
+      listening(listener)
+      const all = this._events
+      const list = all === undefined ? undefined : all[type]
+      if (list === undefined) return this
+      if (list === listener || list.listener === listener) {
+        if (--this._eventsCount === 0) {
+          this._events = Object.create(null)
+        } else {
+          delete all[type]
+          if (all.removeListener !== undefined) {
+            this.emit('removeListener', type, list.listener || listener)
+          }
+        }
+        return this
+      }
+      if (typeof list === 'function') return this
+      let at = -1
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i] === listener || list[i].listener === listener) {
+          at = i
+          break
+        }
+      }
+      if (at < 0) return this
+      list.splice(at, 1)
+      if (list.length === 1) all[type] = list[0]
+      if (all.removeListener !== undefined) this.emit('removeListener', type, listener)
+      return this
+    },
+    off(type, listener) {
+      return this.removeListener(type, listener)
+    },
+    removeAllListeners(type) {
+      const all = this._events
+      if (all === undefined) return this
+      if (all.removeListener === undefined) {
+        if (type === undefined) {
+          this._events = Object.create(null)
+          this._eventsCount = 0
+        } else if (all[type] !== undefined) {
+          if (--this._eventsCount === 0) this._events = Object.create(null)
+          else delete all[type]
+        }
+        return this
+      }
+      if (type === undefined) {
+        for (const key of Reflect.ownKeys(all)) {
+          if (key !== 'removeListener') this.removeAllListeners(key)
+        }
+        this.removeAllListeners('removeListener')
+        this._events = Object.create(null)
+        this._eventsCount = 0
+        return this
+      }
+      const list = all[type]
+      if (typeof list === 'function') this.removeListener(type, list)
+      else if (list !== undefined) {
+        for (let i = list.length - 1; i >= 0; i--) this.removeListener(type, list[i])
+      }
+      return this
+    },
+    listeners(type) {
+      return listenersOf(this, type, true)
+    },
+    rawListeners(type) {
+      return listenersOf(this, type, false)
+    },
+    listenerCount(type, listener) {
+      const fns = listenersOf(this, type, false)
+      if (listener === undefined || listener === null) return fns.length
+      return fns.filter((fn) => fn === listener || fn.listener === listener).length
+    },
+    eventNames() {
+      return this._eventsCount > 0 ? Reflect.ownKeys(this._events) : []
+    },
+  })
+  EventEmitter.EventEmitter = EventEmitter
+  EventEmitter.errorMonitor = ERROR_MONITOR
+  Object.defineProperty(EventEmitter, 'defaultMaxListeners', {
+    enumerable: true,
+    get: () => defaultMaxListeners,
+    set: (n) => {
+      if (typeof n !== 'number' || n < 0 || Number.isNaN(n)) {
+        throw outOfRange('defaultMaxListeners', 'a non-negative number', n)
+      }
+      defaultMaxListeners = n
+    },
+  })
+  EventEmitter.once = (emitter, name) =>
+    new Promise((resolve, reject) => {
+      const failed = (err) => {
+        emitter.removeListener(name, done)
+        reject(err)
+      }
+      const done = (...args) => {
+        if (name !== 'error') emitter.removeListener('error', failed)
+        resolve(args)
+      }
+      emitter.once(name, done)
+      if (name !== 'error') emitter.once('error', failed)
+    })
+  EventEmitter.listenerCount = (emitter, type) => emitter.listenerCount(type)
+  function inherits(ctor, superCtor) {
+    if (typeof ctor !== 'function') throw argType('"ctor" argument', 'of type function', ctor)
+    if (typeof superCtor !== 'function') {
+      throw argType('"superCtor" argument', 'of type function', superCtor)
+    }
+    if (superCtor.prototype === undefined) {
+      throw argType('"superCtor.prototype" property', 'of type object', superCtor.prototype)
+    }
+    Object.defineProperty(ctor, 'super_', {
+      value: superCtor,
+      writable: true,
+      configurable: true,
+    })
+    Object.setPrototypeOf(ctor.prototype, superCtor.prototype)
+  }
+
+  // The larger modules (modules.js: os, string_decoder, structuredClone,
+  // crypto, url, fs.cpSync), compiled the first time a program reaches
+  // one, so a program that uses none starts no slower for them.
+  let loaded = null
+  function modules() {
+    if (loaded === null) {
+      loaded = std.evalScript(lazy)({
+        os,
+        std,
+        g,
+        raise,
+        nameOf,
+        outOfRange,
+        argType,
+        knownEncoding,
+        textOf,
+        view,
+        Buffer,
+        bytesOf,
+        utf8Bytes,
+        utf8Text,
+        LONE,
+        HEX,
+        failure,
+        CODES,
+        posix,
+        process,
+        fs,
+        lstat,
+        kind,
+        listNames,
+        check,
+        write,
+        readBytes,
+      })
+    }
+    return loaded
+  }
+  // hrtime: a monotonic clock in nanoseconds, off qjs's microsecond one.
+  const nanos = () => BigInt(Math.round(os.now() * 1000)) * 1000n
+  function hrtime(time) {
+    const now = nanos()
+    if (time === undefined) return [Number(now / 1000000000n), Number(now % 1000000000n)]
+    if (!Array.isArray(time)) throw argType('"time" argument', 'an instance of Array', time)
+    if (time.length !== 2) throw outOfRange('time', 2, time.length)
+    const gone = now - (BigInt(time[0]) * 1000000000n + BigInt(time[1]))
+    return [Number(gone / 1000000000n), Number(gone % 1000000000n)]
+  }
+  hrtime.bigint = nanos
+  // process is an EventEmitter, as node's is. process.exit() emits
+  // 'exit'; a program that runs out of work ends without it, since qjs
+  // tells the shim nothing when its loop stops.
+  let exiting = false
   const process = {
     argv,
     argv0: argv[0],
     execArgv: [],
+    platform: 'linux',
+    arch: 'x64',
+    hrtime,
     env: std.getenviron(),
     exitCode: undefined,
     exit(code) {
-      std.exit((code === undefined ? process.exitCode : code) | 0)
+      if (code !== undefined) process.exitCode = code
+      if (!exiting) {
+        exiting = true
+        process.emit('exit', process.exitCode === undefined ? 0 : process.exitCode)
+      }
+      std.exit((process.exitCode === undefined ? 0 : process.exitCode) | 0)
     },
     cwd() {
       return os.getcwd()[0]
@@ -1948,6 +2268,8 @@
     stdout: writer(std.out, 1),
     stderr: writer(std.err, 2),
   }
+  Object.setPrototypeOf(process, EventEmitter.prototype)
+  EventEmitter.init.call(process)
 
   // Timers, which node keeps as globals and qjs keeps under os.
   const later = (repeat, fn, ms, args) => {
@@ -1977,13 +2299,22 @@
     }
   const builtins = {
     buffer: { Buffer },
+    events: EventEmitter,
     fs,
     'fs/promises': promises,
     path: posix,
     process,
     readline,
-    util: { format: (...args) => format(args), inspect, promisify },
+    util: { format: (...args) => format(args), inspect, inherits, promisify },
   }
+  // The modules modules.js holds, each made the first time it is required.
+  const onDemand = {
+    crypto: (m) => m.crypto,
+    os: (m) => m.machine,
+    string_decoder: (m) => ({ StringDecoder: m.StringDecoder }),
+    url: (m) => m.urlModule,
+  }
+  const owns = (table, name) => Object.prototype.hasOwnProperty.call(table, name)
   const cache = {}
   function locate(full, id) {
     const tries = [full, full + '.js', full + '.json', full + '/index.js']
@@ -2022,9 +2353,8 @@
     const require = api(function require(id) {
       id = String(id)
       const name = id.startsWith('node:') ? id.slice(5) : id
-      if (Object.prototype.hasOwnProperty.call(builtins, name)) {
-        return builtins[name]
-      }
+      if (!owns(builtins, name) && owns(onDemand, name)) builtins[name] = onDemand[name](modules())
+      if (owns(builtins, name)) return builtins[name]
       if (/^\.{0,2}\//.test(id)) {
         return load(locate(posix.resolve(dir, id), id), main)
       }
@@ -2032,7 +2362,7 @@
         "Cannot find module '" +
           id +
           "': quickjs has " +
-          Object.keys(builtins).join(', ') +
+          [...new Set([...Object.keys(builtins), ...Object.keys(onDemand)])].sort().join(', ') +
           ' and files by path, no npm',
       )
       e.code = 'MODULE_NOT_FOUND'
@@ -2056,6 +2386,28 @@
   define('Buffer', Buffer)
   define('TextEncoder', TextEncoder)
   define('TextDecoder', TextDecoder)
+  // A global modules.js holds is made the first time it is read.
+  const globalOnDemand = (name, pick) => {
+    if (name in g) return
+    const settle = (value) =>
+      Object.defineProperty(g, name, { value, writable: true, configurable: true })
+    Object.defineProperty(g, name, {
+      configurable: true,
+      get() {
+        const value = pick(modules())
+        settle(value)
+        return value
+      },
+      set: settle,
+    })
+  }
+  globalOnDemand('URL', (m) => m.URL)
+  globalOnDemand('URLSearchParams', (m) => m.URLSearchParams)
+  globalOnDemand('structuredClone', (m) => m.structuredClone)
+  globalOnDemand('crypto', (m) => ({
+    getRandomValues: m.getRandomValues,
+    randomUUID: m.randomUUID,
+  }))
   define('module', main)
   define('exports', main.exports)
   define('require', requirer(script === null ? process.cwd() : posix.dirname(script), main))

@@ -12,12 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import modules from '../../../generated/quickjs_modules.ts'
 import shim from '../../../generated/quickjs_shim.ts'
 
 // Node's common APIs over qjs's std and os, as a function that takes the
 // program's argv and script path. The build embeds the guest script
 // shipped by the Python package so it also runs in a browser.
 export const NODE_SHIM: string = shim
+// Node's larger modules (os, crypto, url, ...), which the shim compiles the
+// first time a program reaches one; embedded from the Python package too.
+export const NODE_MODULES: string = modules
 
 /**
  * The source that sets up Node's globals before a program runs.
@@ -29,5 +33,5 @@ export const NODE_SHIM: string = shim
  *   start from the working directory.
  */
 export function nodePreamble(argv: readonly string[], script: string | null): string {
-  return `std.evalScript(${JSON.stringify(NODE_SHIM)})(${JSON.stringify(argv)}, ${JSON.stringify(script)});`
+  return `std.evalScript(${JSON.stringify(NODE_SHIM)})(${JSON.stringify(argv)}, ${JSON.stringify(script)}, ${JSON.stringify(NODE_MODULES)});`
 }
