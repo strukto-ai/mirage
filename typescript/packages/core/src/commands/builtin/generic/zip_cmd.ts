@@ -20,6 +20,7 @@ import { type ByteSource, IOResult, materialize } from '../../../io/types.ts'
 import { byteView, decodeText } from '../../../shell/bytes.ts'
 import { Follow, LineFacts, PathSpec, type StatFn } from '../../../types.ts'
 import { localSeconds } from '../../../utils/dates.ts'
+import { SystemIdSource } from '../../../utils/ids.ts'
 import { respellOne } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { zoneFromEnv } from '../../../utils/timezone.ts'
@@ -121,7 +122,8 @@ async function stdinLines(stdin: ByteSource | null): Promise<string[]> {
  * archive. Info-ZIP's defaults are tar's inverted twice over: a directory
  * operand contributes only itself unless `-r` says to descend, and a symlink
  * is followed unless `-y` says to store the link; both are parameters of the
- * shared scan. Mirrors zip_cmd.py.
+ * shared scan. A new archive's temporary name is drawn from `ctx.ids`, the
+ * workspace's random source. Mirrors zip_cmd.py.
  */
 export async function zipGeneric(
   paths: PathSpec[],
@@ -231,6 +233,7 @@ export async function zipGeneric(
       found.push(item)
     }
   }
+  const ids = ctx.ids ?? new SystemIdSource()
   const config: Record<string, util.JSONType> = {
     archive: byteView(archive.rawPath),
     output: byteView(archive.virtual),
@@ -257,6 +260,7 @@ export async function zipGeneric(
     comment_members: flags.commentMembers,
     comment_archive: flags.commentArchive,
     stdin_lines: lines.map((line) => byteView(line)),
+    seed: [ids.randomU32(), ids.randomU32()],
   }
   const host = new StreamHost(reads, deps.stream, ctx, false)
   const io = new IOResult()

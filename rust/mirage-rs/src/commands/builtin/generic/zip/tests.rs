@@ -81,6 +81,29 @@ fn a_new_archive_is_written_beside_itself_and_moved_into_place() {
 }
 
 #[test]
+fn a_temporary_name_comes_from_the_seed_and_a_taken_one_is_drawn_again() {
+    let first = |seed: u64| {
+        let mut state = seed;
+        String::from_utf8(super::create::temp_name(b"", &mut state)).expect("ascii")
+    };
+    assert_ne!(first(7 << 32 | 11), first(7 << 32 | 12));
+    let taken = first(7 << 32 | 11);
+    let mut host = Host::with(&[("a.txt", "hello\n"), (taken.as_str(), "kept\n")], "");
+    let config = json!({
+        "archive": "z.zip", "output": "z.zip", "found": [file("a.txt", 2)],
+        "quiet": true, "seed": [7, 11],
+    });
+    assert_eq!(
+        run(&mut host, "zip", config),
+        (0, String::new(), String::new())
+    );
+    assert_eq!(host.files[&taken], b"kept\n");
+    let mut expected = ["a.txt", taken.as_str(), "z.zip"];
+    expected.sort_unstable();
+    assert_eq!(names(&host), expected);
+}
+
+#[test]
 fn a_new_archive_past_one_batch_holds_every_member() {
     let body = "x".repeat(600_000);
     let mut host = Host::with(&[("a", &body), ("b", &body), ("c", &body)], "");

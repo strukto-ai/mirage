@@ -55,6 +55,7 @@ async def zip_cmd(
         mounts=mount_view(ctx.vfs),
         stdin=ctx.stdin,
         zone=zone_from_env(ctx.env),
+        ids=ctx.ids,
     )
 
 

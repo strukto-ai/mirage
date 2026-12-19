@@ -186,6 +186,7 @@ async def run_relay(
             cwd,
             stdin,
             session_view.snapshot() if session_view is not None else None,
+            ids,
         )
     if cmd_name in DISPATCH_BUILDERS:
         return await run_dispatch(

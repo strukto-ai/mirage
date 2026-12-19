@@ -21,6 +21,7 @@ import { zipGeneric } from '../../zip_cmd.ts'
 import { crossOpts, fileStreamOp, flatScopes, statOp } from '../utils.ts'
 import type { CrossResult, DispatchFn } from '../types.ts'
 import type { ByteSource } from '../../../../../io/types.ts'
+import type { IdSource } from '../../../../../utils/ids.ts'
 import { Files } from '../../../../../workspace/files.ts'
 import { linkLocation, linkView, mountView, owedNames } from '../../../utils/links.ts'
 
@@ -44,6 +45,9 @@ export async function runZip(
   stdin: ByteSource | null = null,
   // The session's environment, whose TZ a member's DOS time is written in.
   env?: Record<string, string>,
+  // The workspace's random source, which a new archive's temporary name is
+  // drawn from.
+  ids?: IdSource,
 ): Promise<CrossResult> {
   const links = linkView(vfs)
   const tree =
@@ -63,6 +67,7 @@ export async function runZip(
       stdin,
       vfs: vfs ?? new Files(dispatch, null, null, { logOps: false }).servedBy(null),
       ...(env !== undefined ? { env } : {}),
+      ...(ids !== undefined ? { ids } : {}),
     },
     {
       stream: fileStreamOp(dispatch),

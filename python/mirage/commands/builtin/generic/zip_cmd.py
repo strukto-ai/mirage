@@ -32,6 +32,7 @@ from mirage.types import (
     StatFn,
 )
 from mirage.utils.dates import local_seconds
+from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.utils.path import respell_one
 from mirage.view.types import LinkView, MountView
 
@@ -120,6 +121,7 @@ async def zip_generic(
     mounts: MountView | None = None,
     stdin: ByteSource | None = None,
     zone: tzinfo = timezone.utc,
+    ids: IdSource | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Walk the operands and hand what they hold to mirage-rs's zip,
     which names each member, refuses a name two paths share, deflates
@@ -145,6 +147,9 @@ async def zip_generic(
             and -c and -z read comments from.
         zone (tzinfo): the session's zone, the local time a member's DOS
             stamp records and a file ``-u`` weighs is read in.
+        ids (IdSource | None): the workspace's random source, which a
+            new archive's temporary name is drawn from; None draws from
+            the system's.
     """
     if not paths:
         raise ValueError("zip: usage: zip archive.zip file1 [file2 ...]")
@@ -238,6 +243,7 @@ async def zip_generic(
                 item["path"] = byte_view(read.raw_path)
                 item["operand"] = len(reads)
             found.append(item)
+    source = SystemIdSource() if ids is None else ids
     config: dict[str, JsonValue] = {
         "archive": byte_view(archive.raw_path),
         "output": byte_view(archive.virtual),
@@ -266,6 +272,7 @@ async def zip_generic(
         "comment_members": flags.comment_members,
         "comment_archive": flags.comment_archive,
         "stdin_lines": [byte_view(line) for line in stdin_lines],
+        "seed": [source.random_u32(), source.random_u32()],
     }
     host = StreamHost(
         reads, stream, None, dispatch, cwd, dash=False, links=links, zone=zone
