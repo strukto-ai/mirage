@@ -618,6 +618,7 @@
     },
     {
       "id": "timeout_gives_a_handler_its_term",
+      "note": "timeout's clock starts with the interpreter, which Pyodide builds afresh for every run. That start takes about a second, and more than 6 s while the CLI battery shares a busy runner, so the window leaves room for it and the TERM reaches the handler.",
       "hosts": [
         "typescript"
       ],
@@ -648,7 +649,7 @@
       },
       "steps": [
         {
-          "command": "timeout 6 python3 /ram/term; echo $?",
+          "command": "timeout 15 python3 /ram/term; echo $?",
           "expect": {
             "exit": 0,
             "stdout": "caught 15\n124\n",
@@ -659,6 +660,7 @@
     },
     {
       "id": "timeout_ends_a_program_that_catches_its_term",
+      "note": "The window leaves room for the interpreter's start, as in timeout_gives_a_handler_its_term, so the TERM reaches the program's loop.",
       "hosts": [
         "typescript"
       ],
@@ -680,7 +682,7 @@
       },
       "steps": [
         {
-          "command": "timeout 6 python3 /ram/stays; echo $?",
+          "command": "timeout 15 python3 /ram/stays; echo $?",
           "expect": {
             "exit": 0,
             "stdout": "started\n124\n",
