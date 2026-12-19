@@ -373,9 +373,12 @@ def test_a_secret_file_loses_one_trailing_newline(daemon, store, tmp_path):
 
 
 def test_missing_required_fields_are_named_without_a_terminal(daemon):
+    r = run("tool", "create", "o", "--type", "openapi", stdin="")
+    assert r.exit_code == 2
+    assert "missing required fields: spec, base_url" in r.output
     r = run("tool", "create", "m", "--type", "mcp", stdin="")
     assert r.exit_code == 2
-    assert "missing required fields: url" in r.output
+    assert "mcp takes exactly one of url or command; got neither" in r.output
     r = run("tool", "create", "g", "--type", "gh", stdin="")
     assert r.exit_code == 2
     assert "missing required fields: token or app" in r.output
