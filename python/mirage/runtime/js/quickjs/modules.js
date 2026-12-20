@@ -184,7 +184,9 @@
   )
   const BUFFER_DETACHED = getter(ArrayBuffer.prototype, 'detached')
   const BUFFER_LENGTH = getter(ArrayBuffer.prototype, 'byteLength')
-  const { slice: BUFFER_SLICE, transfer: BUFFER_TRANSFER } = ArrayBuffer.prototype
+  const BUFFER_RESIZABLE = getter(ArrayBuffer.prototype, 'resizable')
+  const BUFFER_MAX = getter(ArrayBuffer.prototype, 'maxByteLength')
+  const BUFFER_TRANSFER = ArrayBuffer.prototype.transfer
   function cloneError(message) {
     const e = new Error(message)
     e.name = 'DataCloneError'
@@ -205,64 +207,117 @@
           : '#<' + nameOf(value) + '>'
     return cloneError(shown + ' could not be cloned.')
   }
-  function cloned(value, memory) {
+  // A buffer the clone copies keeps its bytes and, if it can grow, its
+  // most.
+  function bufferCopy(buffer) {
+    const size = BUFFER_LENGTH.call(buffer)
+    const copy = BUFFER_RESIZABLE.call(buffer)
+      ? new ArrayBuffer(size, { maxByteLength: BUFFER_MAX.call(buffer) })
+      : new ArrayBuffer(size)
+    new Uint8Array(copy).set(new Uint8Array(buffer))
+    return copy
+  }
+  // A clone reads the value once, as V8 serializes it, into records of
+  // what it found; the copy is built from them only after the moved
+  // buffers are taken, so it holds each as the reading left it (resized,
+  // or emptied by a getter that detached it), and a view that no longer
+  // fits in its buffer fails as V8's does.
+  function recorded(value, records, moved) {
     if (typeof value === 'symbol' || typeof value === 'function') throw cloneFailure(value)
-    if (typeof value !== 'object' || value === null) return value
-    if (memory.has(value)) return memory.get(value)
-    let out
-    const keep = (made) => {
-      memory.set(value, made)
-      return made
-    }
+    if (typeof value !== 'object' || value === null) return { kind: 'made', value }
+    if (records.has(value)) return records.get(value)
+    const record = { kind: 'object' }
+    records.set(value, record)
+    const made = (out) => Object.assign(record, { kind: 'made', value: out })
+    const read = (v) => recorded(v, records, moved)
     if (UNCLONEABLE.some((type) => value instanceof type)) throw cloneFailure(value)
     if (value instanceof Symbol) throw cloneError('[object Symbol] could not be cloned.')
-    if (value instanceof Boolean) return keep(Object(Boolean.prototype.valueOf.call(value)))
-    if (value instanceof Number) return keep(Object(Number.prototype.valueOf.call(value)))
-    if (value instanceof String) return keep(Object(String.prototype.valueOf.call(value)))
-    if (value instanceof BigInt) return keep(Object(BigInt.prototype.valueOf.call(value)))
-    if (value instanceof Date) return keep(new Date(value.getTime()))
-    if (value instanceof RegExp) return keep(new RegExp(value.source, value.flags))
+    if (value instanceof Boolean) return made(Object(Boolean.prototype.valueOf.call(value)))
+    if (value instanceof Number) return made(Object(Number.prototype.valueOf.call(value)))
+    if (value instanceof String) return made(Object(String.prototype.valueOf.call(value)))
+    if (value instanceof BigInt) return made(Object(BigInt.prototype.valueOf.call(value)))
+    if (value instanceof Date) return made(new Date(value.getTime()))
+    if (value instanceof RegExp) return made(new RegExp(value.source, value.flags))
     if (value instanceof ArrayBuffer) {
+      if (moved.includes(value)) return Object.assign(record, { kind: 'moved', buffer: value })
       if (BUFFER_DETACHED.call(value))
         throw cloneError('An ArrayBuffer is detached and could not be cloned.')
-      return keep(BUFFER_SLICE.call(value, 0))
+      return made(bufferCopy(value))
     }
     if (ArrayBuffer.isView(value)) {
-      const [buffer, offset, size] = value instanceof DataView ? DATA_VIEW : TYPED_VIEW
-      const copy = cloned(buffer.call(value), memory)
-      if (value instanceof DataView)
-        return keep(new DataView(copy, offset.call(value), size.call(value)))
-      const type = g[Object.prototype.toString.call(value).slice(8, -1)]
-      return keep(new type(copy, offset.call(value), size.call(value)))
+      const data = value instanceof DataView
+      const [buffer, offset, size] = data ? DATA_VIEW : TYPED_VIEW
+      const within = buffer.call(value)
+      return Object.assign(record, {
+        kind: 'view',
+        type: data ? DataView : g[Object.prototype.toString.call(value).slice(8, -1)],
+        buffer: read(within),
+        bounds: BUFFER_DETACHED.call(within) ? null : [offset.call(value), size.call(value)],
+      })
     }
     if (value instanceof Map) {
-      out = keep(new Map())
-      for (const [k, v] of value) out.set(cloned(k, memory), cloned(v, memory))
-      return out
+      Object.assign(record, { kind: 'map', entries: [] })
+      for (const [k, v] of value) record.entries.push([read(k), read(v)])
+      return record
     }
     if (value instanceof Set) {
-      out = keep(new Set())
-      for (const v of value) out.add(cloned(v, memory))
-      return out
+      Object.assign(record, { kind: 'set', entries: [] })
+      for (const v of value) record.entries.push(read(v))
+      return record
     }
+    record.fields = []
     if (value instanceof Error) {
-      const name = ERROR_NAMES.includes(value.name) ? value.name : 'Error'
-      out = keep(new g[name]())
+      record.kind = 'error'
+      record.name = ERROR_NAMES.includes(value.name) ? value.name : 'Error'
       for (const key of ['message', 'stack', 'cause']) {
         if (Object.prototype.hasOwnProperty.call(value, key)) {
-          const v = key === 'cause' ? cloned(value[key], memory) : String(value[key])
-          Object.defineProperty(out, key, { value: v, writable: true, configurable: true })
+          const v = key === 'cause' ? read(value[key]) : { kind: 'made', value: String(value[key]) }
+          record.fields.push([key, v])
         }
       }
+      return record
+    }
+    if (Array.isArray(value)) record.length = value.length
+    for (const key of Object.keys(value)) record.fields.push([key, read(value[key])])
+    return record
+  }
+  function built(record, made, taken) {
+    if (record.kind === 'made') return record.value
+    if (record.kind === 'moved') return taken.get(record.buffer)
+    if (made.has(record)) return made.get(record)
+    const keep = (out) => {
+      made.set(record, out)
       return out
     }
-    out = keep(Array.isArray(value) ? new Array(value.length) : {})
-    for (const key of Object.keys(value)) {
-      const v = cloned(value[key], memory)
+    const build = (r) => built(r, made, taken)
+    if (record.kind === 'view') {
+      const buffer = build(record.buffer)
+      const [offset, size] = record.bounds || [0, 0]
+      const unit = record.type.BYTES_PER_ELEMENT || 1
+      if (record.bounds === null || offset + size * unit > BUFFER_LENGTH.call(buffer)) {
+        throw raise(new Error('Unable to deserialize cloned data.'))
+      }
+      return keep(new record.type(buffer, offset, size))
+    }
+    if (record.kind === 'map') {
+      const out = keep(new Map())
+      for (const [k, v] of record.entries) out.set(build(k), build(v))
+      return out
+    }
+    if (record.kind === 'set') {
+      const out = keep(new Set())
+      for (const v of record.entries) out.add(build(v))
+      return out
+    }
+    const error = record.kind === 'error'
+    const out = keep(
+      error ? new g[record.name]() : 'length' in record ? new Array(record.length) : {},
+    )
+    for (const [key, v] of record.fields) {
       Object.defineProperty(out, key, {
-        value: v,
+        value: build(v),
         writable: true,
-        enumerable: true,
+        enumerable: !error,
         configurable: true,
       })
     }
@@ -298,17 +353,17 @@
       e.code = 'ERR_MISSING_ARGS'
       throw raise(e)
     }
-    // A transferred buffer clones as a new one of its size, filled once
-    // the clone is done, with what it held then, as the original detaches.
+    // A moved buffer is taken once the value is read, so the copy gets
+    // what it held then; one a getter detached comes back empty.
     const moved = transferred(options)
-    const memory = new Map(
-      moved.map((buffer) => [buffer, new ArrayBuffer(BUFFER_LENGTH.call(buffer))]),
+    const record = recorded(value, new Map(), moved)
+    const taken = new Map(
+      moved.map((buffer) => [
+        buffer,
+        BUFFER_DETACHED.call(buffer) ? new ArrayBuffer(0) : BUFFER_TRANSFER.call(buffer),
+      ]),
     )
-    const out = cloned(value, memory)
-    for (const buffer of moved) {
-      new Uint8Array(memory.get(buffer)).set(new Uint8Array(BUFFER_TRANSFER.call(buffer)))
-    }
-    return out
+    return built(record, new Map(), taken)
   }
 
   // crypto: digests worked out here from their published definitions

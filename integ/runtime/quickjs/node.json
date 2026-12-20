@@ -1331,7 +1331,7 @@
     },
     {
       "id": "string_decoder_replaces_each_broken_run",
-      "note": "A broken UTF-8 sequence decodes to one U+FFFD for each run the Encoding Standard cuts it into, in a StringDecoder's end() and a Buffer's text alike, and a cut-short one to a single U+FFFD; utf16le and ucs2 encode and decode, a read stream carrying a split code unit or surrogate pair to its next chunk. Expected output is Node 24's.",
+      "note": "A broken UTF-8 sequence decodes to one U+FFFD for each run the Encoding Standard cuts it into, in a StringDecoder's end() and a Buffer's text alike, and a cut-short one to a single U+FFFD; utf16le and ucs2 encode and decode, a read stream carrying a split code unit or surrogate pair to its next chunk, and a Buffer's toString cuts a fractional offset to a whole byte. Expected output is Node 24's.",
       "world": {
         "machines": {
           "quickjs": {
@@ -1343,7 +1343,7 @@
           "/data": {
             "vfs": "ram",
             "files": {
-              "decode.js": "const fs = require('fs')\nconst { StringDecoder } = require('string_decoder')\nconst shown = (s) => JSON.stringify(s)\nfor (const bytes of [[0xe0, 0x80], [0xe2, 0x82], [0xf0, 0x80]]) {\n  const d = new StringDecoder('utf8')\n  console.log(shown(d.write(Buffer.from(bytes))), shown(d.end()))\n}\nconsole.log(shown(Buffer.from([0xe0, 0x80, 0x41, 0xed, 0xa0, 0x80]).toString()))\nconst wide = Buffer.from('hé€', 'utf16le')\nconsole.log(wide.length, wide.toString('ucs2'), new StringDecoder('utf-16le').write(wide))\nfs.writeFileSync('/data/u16', Buffer.from('hé😀!', 'utf16le'))\nlet streamed = ''\nfs.createReadStream('/data/u16', { encoding: 'utf16le', highWaterMark: 1 })\n  .on('data', (d) => (streamed += d))\n  .on('end', () => console.log(shown(streamed)))\n"
+              "decode.js": "const fs = require('fs')\nconst { StringDecoder } = require('string_decoder')\nconst shown = (s) => JSON.stringify(s)\nfor (const bytes of [[0xe0, 0x80], [0xe2, 0x82], [0xf0, 0x80]]) {\n  const d = new StringDecoder('utf8')\n  console.log(shown(d.write(Buffer.from(bytes))), shown(d.end()))\n}\nconsole.log(shown(Buffer.from([0xe0, 0x80, 0x41, 0xed, 0xa0, 0x80]).toString()))\nconst wide = Buffer.from('hé€', 'utf16le')\nconsole.log(wide.length, wide.toString('ucs2'), new StringDecoder('utf-16le').write(wide))\nconst ab = Buffer.from('ABC', 'utf16le')\nconsole.log(shown(ab.toString('utf16le', 0.5)), shown(ab.toString('ucs2', 1.5, 4.9)), shown(ab.toString('hex', 0.5, 3.5)), shown(ab.toString('utf16le', NaN, 4)))\nfs.writeFileSync('/data/u16', Buffer.from('hé😀!', 'utf16le'))\nlet streamed = ''\nfs.createReadStream('/data/u16', { encoding: 'utf16le', highWaterMark: 1 })\n  .on('data', (d) => (streamed += d))\n  .on('end', () => console.log(shown(streamed)))\n"
             }
           }
         }
@@ -1353,7 +1353,7 @@
           "command": "node /data/decode.js",
           "expect": {
             "exit": 0,
-            "stdout": "\"\" \"��\"\n\"\" \"�\"\n\"\" \"��\"\n\"��A���\"\n6 hé€ hé€\n\"hé😀!\"\n",
+            "stdout": "\"\" \"��\"\n\"\" \"�\"\n\"\" \"��\"\n\"��A���\"\n6 hé€ hé€\n\"ABC\" \"䈀\" \"410042\" \"AB\"\n\"hé😀!\"\n",
             "stderr": ""
           }
         }
@@ -1391,7 +1391,7 @@
     },
     {
       "id": "structured_clone_keeps_keys_and_transfers",
-      "note": "structuredClone keeps an own __proto__ key as a key, reads a typed array's bounds from the array itself, and moves a transferred buffer as it is once the clone is done, detaching the original; a detached buffer, a boxed symbol and a transfer list holding a view fail with a DataCloneError. Expected output is Node 24's.",
+      "note": "structuredClone keeps an own __proto__ key as a key, reads a typed array's bounds from the array itself, and moves a transferred buffer as it is once the clone is done, detaching the original: one a getter detached comes back empty and one it resized at its new size, and a view that no longer fits fails; a resizable buffer stays resizable. A detached buffer, a boxed symbol and a transfer list holding a view fail with a DataCloneError. Expected output is Node 24's.",
       "world": {
         "machines": {
           "quickjs": {
@@ -1403,7 +1403,7 @@
           "/data": {
             "vfs": "ram",
             "files": {
-              "clone.js": "const parsed = structuredClone(JSON.parse('{\"__proto__\":{\"x\":1},\"y\":2}'))\nconsole.log(Object.keys(parsed), Object.getPrototypeOf(parsed) === Object.prototype)\nclass Short extends Uint8Array {\n  get length() {\n    return 0\n  }\n}\nconsole.log(Array.from(structuredClone(new Short([1, 2, 3]))))\nconst buffer = new ArrayBuffer(4)\nnew Uint8Array(buffer)[1] = 7\nconst moved = structuredClone({ buffer, view: new Uint16Array(buffer, 2, 1) }, { transfer: [buffer] })\nconsole.log(buffer.byteLength, moved.buffer.byteLength, moved.view.buffer === moved.buffer, new Uint8Array(moved.buffer)[1])\nconst late = new ArrayBuffer(1)\nnew Uint8Array(late)[0] = 1\nconst read = structuredClone({ get first() { new Uint8Array(late)[0] = 2; return 0 }, late }, { transfer: [late] })\nconsole.log(new Uint8Array(read.late)[0], late.byteLength)\nfor (const bad of [() => structuredClone(buffer), () => structuredClone(Object(Symbol('s'))), () => structuredClone(1, { transfer: [new Uint8Array(1)] })]) {\n  try {\n    bad()\n  } catch (e) {\n    console.log(e.name, e.message)\n  }\n}\n"
+              "clone.js": "const parsed = structuredClone(JSON.parse('{\"__proto__\":{\"x\":1},\"y\":2}'))\nconsole.log(Object.keys(parsed), Object.getPrototypeOf(parsed) === Object.prototype)\nclass Short extends Uint8Array {\n  get length() {\n    return 0\n  }\n}\nconsole.log(Array.from(structuredClone(new Short([1, 2, 3]))))\nconst buffer = new ArrayBuffer(4)\nnew Uint8Array(buffer)[1] = 7\nconst moved = structuredClone({ buffer, view: new Uint16Array(buffer, 2, 1) }, { transfer: [buffer] })\nconsole.log(buffer.byteLength, moved.buffer.byteLength, moved.view.buffer === moved.buffer, new Uint8Array(moved.buffer)[1])\nconst late = new ArrayBuffer(1)\nnew Uint8Array(late)[0] = 1\nconst read = structuredClone({ get first() { new Uint8Array(late)[0] = 2; return 0 }, late }, { transfer: [late] })\nconsole.log(new Uint8Array(read.late)[0], late.byteLength)\nfor (const bad of [() => structuredClone(buffer), () => structuredClone(Object(Symbol('s'))), () => structuredClone(1, { transfer: [new Uint8Array(1)] })]) {\n  try {\n    bad()\n  } catch (e) {\n    console.log(e.name, e.message)\n  }\n}\nconst gone = new ArrayBuffer(4)\nconst emptied = structuredClone({ get x() { gone.transfer(); return 1 }, gone }, { transfer: [gone] })\nconsole.log(emptied.x, emptied.gone.byteLength, emptied.gone.detached, gone.detached)\nconst grows = new ArrayBuffer(2, { maxByteLength: 8 })\nconst grown = structuredClone({ get x() { grows.resize(4); new Uint8Array(grows)[3] = 9; return 1 }, grows }, { transfer: [grows] })\nconsole.log(Array.from(new Uint8Array(grown.grows)), grown.grows.resizable, grown.grows.maxByteLength, structuredClone(new ArrayBuffer(1, { maxByteLength: 2 })).resizable)\nconst shrinks = new ArrayBuffer(4, { maxByteLength: 4 })\ntry {\n  structuredClone({ view: new Uint8Array(shrinks, 0, 4), get x() { shrinks.resize(2); return 1 } }, { transfer: [shrinks] })\n} catch (e) {\n  console.log(e.name, e.message, e.constructor === Error, shrinks.detached)\n}\n"
             }
           }
         }
@@ -1413,7 +1413,7 @@
           "command": "node /data/clone.js",
           "expect": {
             "exit": 0,
-            "stdout": "[ '__proto__', 'y' ] true\n[ 1, 2, 3 ]\n0 4 true 7\n2 0\nDataCloneError An ArrayBuffer is detached and could not be cloned.\nDataCloneError [object Symbol] could not be cloned.\nDataCloneError Found invalid value in transferList.\n",
+            "stdout": "[ '__proto__', 'y' ] true\n[ 1, 2, 3 ]\n0 4 true 7\n2 0\nDataCloneError An ArrayBuffer is detached and could not be cloned.\nDataCloneError [object Symbol] could not be cloned.\nDataCloneError Found invalid value in transferList.\n1 0 false true\n[ 0, 0, 0, 9 ] true 8 true\nError Unable to deserialize cloned data. true true\n",
             "stderr": ""
           }
         }

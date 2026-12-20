@@ -327,7 +327,7 @@ loads files by path: JavaScript as CommonJS, and JSON parsed. `process`,
     | `path` | POSIX: `join`, `resolve`, `normalize`, `dirname`, `basename`, `extname`, `relative`, `isAbsolute`, `parse`, `format`, `sep`, `delimiter` |
     | `process` | `argv`, `env`, `platform`, `arch`, `cwd()`, `chdir()`, `exit()`, `nextTick()`, `hrtime()`, `hrtime.bigint()`, the `events` calls (`on`, `once`, `off`, `emit`, with `exit` emitted by `exit()`), `stdout.write()`, `stderr.write()`, and `stdin` as events (`data`, `end`, `readable`), `read()`, `pipe()` and `for await`, each chunk as it arrives |
     | `readline` | `createInterface({ input })` over `process.stdin` or a file's `createReadStream()`, as `line` and `close` events (`on`, `once`, `off`) or `for await` |
-    | `buffer`, `Buffer` | `from`, `alloc`, `concat`, `isBuffer`, `byteLength`, `toString` in `utf8`, `base64`, `base64url`, `hex`, `latin1` and `ascii` |
+    | `buffer`, `Buffer` | `from`, `alloc`, `concat`, `isBuffer`, `byteLength`, `toString` in `utf8`, `utf16le`, `base64`, `base64url`, `hex`, `latin1` and `ascii` |
     | `util` | `format`, `inspect`, `inherits`, `promisify` |
     | `events` | `EventEmitter`, as a class to extend or a constructor to call: `on`, `once`, `prependListener`, `prependOnceListener`, `off`, `emit`, `removeAllListeners`, `listeners`, `rawListeners`, `listenerCount`, `eventNames`, `setMaxListeners`, `errorMonitor`, and `events.once()` as a promise |
     | `os` | `platform()`, `type()`, `arch()`, `machine()`, `release()`, `hostname()`, `homedir()`, `tmpdir()`, `endianness()`, `availableParallelism()`, `cpus()`, `loadavg()`, `totalmem()`, `freemem()`, `EOL`, `devNull` and `constants`, for the machine `uname`, `hostname` and `nproc` name: Linux on `x64`, one processor, named `mirage` |
@@ -345,6 +345,7 @@ loads files by path: JavaScript as CommonJS, and JSON parsed. `process`,
     | `process.on('exit')` | Emitted by `process.exit()` only; a program that runs out of work ends without it |
     | `os` | Memory, load and the processor model read as unknown (`0`, `[0, 0, 0]`, `unknown`); no `uptime()`, `userInfo()` or `networkInterfaces()` |
     | `crypto` | Digests, HMAC and random values only: no ciphers, keys, signatures or `crypto.subtle`, and a hash is not a stream. Random values are read from the workspace's `/dev/urandom`, so a workspace given a seeded `ids` source hands out the same ones on every run |
+    | `structuredClone` | A typed array or `DataView` that follows a resizable buffer's length comes back fixed at the length it had |
     | `url` | A host name outside ASCII is lower-cased and punycoded, without the rest of UTS #46; no legacy `url.parse()` or `url.format()` |
     | `EventEmitter` | No warning past `setMaxListeners()` |
     | `import` of `node:` modules in an ES module | ✗; `require()` works in both modes |

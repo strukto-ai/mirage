@@ -285,8 +285,10 @@
       return out
     }
     toString(encoding, start, end) {
-      const from = Math.max(0, start === undefined ? 0 : start)
-      const to = end === undefined ? this.length : Math.min(this.length, end)
+      const size = this.length
+      if (start > 0 && start >= size) return ''
+      const from = start > 0 ? Math.trunc(start) : 0
+      const to = end === undefined || end > size ? size : Math.trunc(end) || 0
       if (from >= to) return ''
       return textOf(this, encoding === undefined ? 'utf8' : encoding, from, to)
     }
