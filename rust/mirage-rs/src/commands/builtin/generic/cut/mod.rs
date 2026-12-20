@@ -253,6 +253,21 @@ pub(crate) fn intervals(
     Ok(merged)
 }
 
+/// `ranges` with the ones that touch made one, for output that writes
+/// nothing between them, so a run of them copies at once.
+fn join_touching(ranges: Vec<Interval>) -> Vec<Interval> {
+    let mut joined: Vec<Interval> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match joined.last_mut() {
+            Some(previous) if range.first == previous.last.saturating_add(1) => {
+                previous.last = range.last;
+            }
+            _ => joined.push(range),
+        }
+    }
+    joined
+}
+
 #[derive(Default)]
 struct Selection {
     interval: usize,
@@ -958,7 +973,7 @@ impl Stream for Cut {
 pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     let Config { options, utf8 } = parse_config(config)?;
     let selection = options::read(&options, utf8)?;
-    let ranges = intervals(&selection.list, selection.mode, "cut")?;
+    let mut ranges = intervals(&selection.list, selection.mode, "cut")?;
     // In the C locale a character is a byte, so -c is -b and -n keeps
     // nothing whole.
     let mode = match selection.mode {
@@ -974,6 +989,9 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             selection.delimiter.clone()
         }
     });
+    if output_delimiter.is_empty() {
+        ranges = join_touching(ranges);
+    }
     Ok(Box::new(Cut {
         options: Options {
             mode,

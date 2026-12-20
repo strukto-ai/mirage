@@ -106,6 +106,12 @@ struct RawOptions {
     utf8: bool,
 }
 
+/// Whether `byte` can be one of several bytes of a UTF-8 character: a lead
+/// or a continuation byte.
+fn in_some_character(byte: u8) -> bool {
+    matches!(byte, 0x80..=0xbf | 0xc2..=0xf4)
+}
+
 /// Whether `raw` is one whole UTF-8 character.
 fn one_utf8_character(raw: &[u8]) -> bool {
     std::str::from_utf8(raw).is_ok_and(|text| text.chars().count() == 1)
@@ -497,12 +503,13 @@ impl Join {
                 }
             }
             Some(b"\n") => fields.push((0, text.len())),
-            Some(&[byte]) if self.config.utf8 && !byte.is_ascii() => {
-                // A tab of one byte that starts no character matches only
-                // where it stands alone, so the search steps a character at
-                // a time and a byte inside one never matches. A whole
-                // multibyte tab starts with a lead byte, which no character
-                // holds inside it, so the byte search below finds it.
+            Some(&[byte]) if self.config.utf8 && in_some_character(byte) => {
+                // A tab of one byte that can be part of a character matches
+                // only where it stands alone, so the search steps a
+                // character at a time and a byte inside one never matches.
+                // A byte no character holds, or a whole multibyte tab, which
+                // starts with a lead byte no character holds inside it, is
+                // found by the byte search below.
                 let mut start = 0;
                 let mut at = 0;
                 while at < text.len() {
@@ -967,6 +974,8 @@ mod tests {
         assert_eq!(join(&options("\\u00c3"), left, right).0, b"");
         let joined = join(&options("\\u00a9"), b"1\xa9X\n", b"1\xa9Y\n");
         assert_eq!(joined.0, b"1\xa9X\xa9Y\n");
+        let joined = join(&options("\\u00ff"), b"1\xffX\n", b"1\xffY\n");
+        assert_eq!(joined.0, b"1\xffX\xffY\n");
         let ee = options("\\u00c3\\u00a9");
         let joined = join(&ee, "1\u{e9}a\n".as_bytes(), "1\u{e9}b\n".as_bytes());
         assert_eq!(joined.0, "1\u{e9}a\u{e9}b\n".as_bytes());
