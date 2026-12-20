@@ -240,11 +240,12 @@ impl Automata {
             return literal.find(resume, hay, from, to, budget);
         }
         // A short match may have searched the entire remaining suffix.
-        // Charge that span before taking another fast path, and never
-        // switch engines halfway through a paused search.
+        // Charge that span before taking another fast path. Allow up to
+        // a quarter of a fresh budget before building a second engine,
+        // and never switch engines halfway through a paused search.
         let span = to.saturating_sub(from) as u64;
         if let Some(large) = &mut self.large
-            && (large.scan.is_some() || span > (*budget).min(STEPS / 16))
+            && (large.scan.is_some() || span > (*budget).min(STEPS / 4))
         {
             if large.scan.is_none() {
                 large.scan = search::Automata::new(&large.hir, large.terminator).ok();

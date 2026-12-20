@@ -19,7 +19,7 @@ pub(crate) struct Literal {
 }
 
 enum Anchor {
-    Text(memmem::Finder<'static>),
+    Text(Box<memmem::Finder<'static>>),
     Pair(u8, u8),
 }
 
@@ -62,7 +62,8 @@ impl Anchor {
             })
             .max_by_key(|(_, text)| text.len())
         {
-            return Some((at, Self::Text(memmem::Finder::new(bytes).into_owned())));
+            let finder = memmem::Finder::new(bytes).into_owned();
+            return Some((at, Self::Text(Box::new(finder))));
         }
         // Folding can turn every letter of a literal into a two-way class.
         // Only use a pair when it covers the entire class in a single byte.
