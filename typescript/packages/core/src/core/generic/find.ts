@@ -189,11 +189,15 @@ export class TreeCursor {
     this.budget = new YieldBudget(signal)
   }
 
-  private async head(): Promise<[string, FileStat] | undefined> {
+  private async head(room?: number): Promise<[string, FileStat] | undefined> {
     while (this.at >= this.pending.length && !this.done) {
       const step = await this.iterator.next()
       if (step.done === true) this.done = true
-      else {
+      else if (room !== undefined && step.value.length > room + 1) {
+        await this.close()
+        this.done = true
+        throw Object.assign(new Error('walk batch exceeds lookahead'), { code: 'ENOTSUP' })
+      } else {
         this.pending = step.value
         this.at = 0
       }
@@ -257,7 +261,15 @@ export class TreeCursor {
       let overflow = false
       try {
         while (limit === undefined || rows.length < limit) {
-          const head = this.pending[this.at] ?? (await this.head())
+          if (
+            this.at >= this.pending.length &&
+            held > 0 &&
+            held + this.pending.length > lookahead
+          ) {
+            overflow = true
+            break
+          }
+          const head = this.pending[this.at] ?? (await this.head(lookahead - held))
           if (head === undefined) break
           const pause = this.budget.run()
           if (pause !== undefined) await pause
@@ -269,8 +281,11 @@ export class TreeCursor {
           }
           const parent = rel.substring(0, rel.lastIndexOf('/'))
           if (parent === folder) rows.push(head)
-          else if (held >= lookahead) {
-            overflow = true
+          else if (held + this.pending.length - this.at > lookahead) {
+            failed = true
+            this.pending = []
+            waiting.clear()
+            await this.close()
             break
           } else {
             let children = waiting.get(parent)

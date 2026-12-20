@@ -342,7 +342,7 @@ it('charges later siblings before descending into a long streamed folder', async
     ])
     expect(io.exitCode).toBe(1)
     expect(DEC.decode(io.stderr)).toContain(`stopped after ${String(WALK_ROWS + 1)} files`)
-    expect(vfs.pulled).toHaveLength(WALK_ROWS + 2)
+    expect(vfs.pulled).toHaveLength(WALK_ROWS + 1)
   } finally {
     await ws.close()
   }

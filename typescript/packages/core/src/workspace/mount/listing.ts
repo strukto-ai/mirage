@@ -19,6 +19,7 @@ import { closeQuietly } from '../../io/stream.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../types.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { WALK_ROWS } from '../planner/constants.ts'
 
 /**
  * The key a mount keeps `path` under in its index: the virtual path, the
@@ -188,14 +189,24 @@ async function keepListings(
 export function storedWalk(
   tree: ReadonlyMap<string, FileStat>,
 ): AsyncIterable<[string, FileStat][]> {
-  const rows = [...tree]
-    .filter(([rel]) => rel !== '')
-    .sort(([a], [b]) => compareCodePoints(walkKey(a), walkKey(b)))
-  const batches = rows.length > 0 ? [rows] : []
+  const names = [...tree.keys()]
+    .filter((rel) => rel !== '')
+    .sort((a, b) => compareCodePoints(walkKey(a), walkKey(b)))
   return {
     [Symbol.asyncIterator]: () => {
-      const left = batches[Symbol.iterator]()
-      return { next: () => Promise.resolve(left.next()) }
+      let at = 0
+      return {
+        next: () => {
+          if (at >= names.length) return Promise.resolve({ done: true, value: undefined })
+          const value: [string, FileStat][] = []
+          for (const rel of names.slice(at, at + WALK_ROWS)) {
+            const row = tree.get(rel)
+            if (row !== undefined) value.push([rel, row])
+          }
+          at += WALK_ROWS
+          return Promise.resolve({ done: false, value })
+        },
+      }
     },
   }
 }

@@ -60,6 +60,22 @@ async def _probe_dir(
     return await proves_directory(driver, conn, kp.apply_dir(kpfx, key), named)
 
 
+def _late_dirs(last: str, reached: str) -> list[str]:
+    """Prefixes of the last sibling whose slash can still follow the
+    listing cursor. Any unseen directory sorting before an earlier name
+    must also prefix the last one, since the keys form a contiguous run.
+
+    Args:
+        last (str): greatest sibling kept.
+        reached (str): first key beyond the cutoff.
+    """
+    return [
+        last[:at]
+        for at in range(last.rfind("/") + 2, len(last))
+        if last[at] < "/" and reached <= last[:at] + "/"
+    ]
+
+
 def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
     """Build a prefix listing over one driver.
 
@@ -94,7 +110,17 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
                     continue
                 key = "/" + kp.strip(kpfx, child.key)
                 if past is not None:
-                    if (key + "/" if child.kind == "d" else key) > past:
+                    reached = key + "/" if child.kind == "d" else key
+                    if reached > past:
+                        for folder in _late_dirs(max(names), reached):
+                            if folder not in dir_keys and (
+                                folder + "/" == reached
+                                or await _probe_dir(
+                                    driver, conn, kpfx, path_spec, folder
+                                )
+                            ):
+                                names.add(folder)
+                                dir_keys.add(folder)
                         cut = True
                         break
                     if key not in names:
@@ -127,6 +153,8 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
                     partial(_probe_dir, driver, conn, kpfx, path_spec),
                 )
         listed = sorted(names)
+        if limit is not None:
+            del listed[limit:]
         if len(names) > driver.scope_error:
             logger.warning(
                 "%s readdir: %s returned %d entries (limit %d)",
@@ -371,33 +399,47 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
 
         # A capped walk consumes a level at a time. Batch its settled
         # rows, keeping immediate delivery for a reader that can quit.
-        batch_size = 1 if limit is None else 128
+        batch_size = 128
         batch: list[tuple[str, FileStat]] = []
 
-        def settle(reached: str | None) -> None:
+        def settle(reached: str | None) -> bool:
             while held and (reached is None or held[0][1] <= reached):
                 _, _, _, rel, row = heapq.heappop(held)
                 if row.type is FileType.FILE and files.get(rel) is not row:
                     continue
                 files.pop(rel, None)
                 batch.append((rel, row))
+                if len(batch) == batch_size:
+                    return True
+            return limit is None and bool(batch)
+
+        absent: str | None = None
+
+        async def siblings(conn: C, key: str) -> bool:
+            if not files or len(held) != len(files):
+                return False
+            folder = key[: key.rfind("/") + 1]
+            if not all(
+                rel[: rel.rfind("/") + 1] == folder and key > rel + "/"
+                for rel in files
+            ):
+                return False
+            late = _late_dirs(max(files), key)
+            if len(late) != 1:
+                return not late
+            return late[0] == absent or not await proves_directory(
+                driver, conn, prefix + late[0] + "/", path
+            )
 
         async with driver.connect(accessor) as conn:
             async for entry in driver.list_subtree(conn, prefix):
                 key = entry.key[len(prefix) :]
                 if limit is not None:
                     if limit <= 0:
-                        # As in readdir, a capped run of sibling files is
-                        # usable once no later key can turn one into a
-                        # directory. A reader needing even one more row
-                        # must still list the level, never cache this prefix.
-                        folder = key[: key.rfind("/") + 1]
-                        if len(held) == len(files) and all(
-                            rel[: rel.rfind("/") + 1] == folder
-                            and key > rel + "/"
-                            for rel in files
-                        ):
-                            settle(None)
+                        if await siblings(conn, key):
+                            while settle(None):
+                                yield batch
+                                batch = []
                         if batch:
                             yield batch
                         raise enotsup(driver.vfs, "walk_tree", path)
@@ -426,11 +468,27 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
                     )
                     files[rel] = row
                     place(rel, row, False)
-                settle(key)
-                if len(batch) >= batch_size:
+                while settle(key):
                     yield batch
                     batch = []
-        settle(None)
+                # Check a stalled run once, before spending the whole
+                # budget on pages a level listing would have to reread.
+                if (
+                    limit is not None
+                    and len(held) >= batch_size
+                    and limit <= len(held) <= limit + 1
+                    and absent is None
+                ):
+                    late = _late_dirs(rel, key)
+                    if late:
+                        absent = late[0]
+                        if await proves_directory(
+                            driver, conn, prefix + absent + "/", path
+                        ):
+                            raise enotsup(driver.vfs, "walk_tree", path)
+        while settle(None):
+            yield batch
+            batch = []
         if batch:
             yield batch
         if listed and whole:

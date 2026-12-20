@@ -19,6 +19,7 @@ from mirage.cache.index.warm import entry_or_warm
 from mirage.core.object_store.fs.readdir import walk_key
 from mirage.io.stream import close_quietly
 from mirage.types import DirListing, FileStat, FileType, PathSpec
+from mirage.workspace.planner.constants import WALK_ROWS
 
 
 def index_key(prefix: str, path: PathSpec) -> str:
@@ -249,12 +250,9 @@ async def stored_walk(
         tree (dict[str, FileStat]): the kept read, keyed below its
             directory.
     """
-    rows = sorted(
-        ((rel, row) for rel, row in tree.items() if rel),
-        key=lambda item: walk_key(item[0]),
-    )
-    if rows:
-        yield rows
+    names = sorted((rel for rel in tree if rel), key=walk_key)
+    for at in range(0, len(names), WALK_ROWS):
+        yield [(rel, tree[rel]) for rel in names[at : at + WALK_ROWS]]
 
 
 async def kept_walk(

@@ -317,6 +317,45 @@ def test_walk_names_the_directories_above_an_empty_segment(
     assert [(rel, row.type) for rel, row in found] == rows
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("folder", ["a", "a!0"])
+async def test_later_prefix_precedes_a_capped_run(
+    accessor: FakeAccessor, folder: str
+) -> None:
+    keys = ["a!0-0", "a!0-1", "a!0-2", f"{folder}/x"]
+    driver = make_driver(FakeStore({f"d/{k}": b"" for k in keys}))
+    walk = make_walk_tree(driver)
+    with pytest.raises(OperationNotSupportedError):
+        await anext(walk(accessor, spec("/d"), 2))
+    listed = await make_readdir(driver)(accessor, spec("/d"), 2)
+    assert isinstance(listed, DirListing) and listed.partial
+    assert [(row.name, row.type) for row in listed.entries] == [
+        (folder, FileType.DIRECTORY),
+        ("a!0-0", FileType.FILE),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cutoff_checks_an_unseen_directory(
+    accessor: FakeAccessor,
+) -> None:
+    keys = ["a!0", "a!1", "a.0", "a/z"]
+    walk = make_walk_tree(make_driver(FakeStore({k: b"" for k in keys})))
+    with pytest.raises(OperationNotSupportedError):
+        await anext(walk(accessor, spec("/"), 2))
+
+
+@pytest.mark.asyncio
+async def test_capped_batches_stay_bounded_on_final_settlement(
+    accessor: FakeAccessor,
+) -> None:
+    store = FakeStore({f"a/!{n:04}": b"" for n in range(9999)})
+    walk = make_walk_tree(make_driver(store))
+    sizes = [len(batch) async for batch in walk(accessor, spec("/"), 10000)]
+    assert max(sizes) == 128
+    assert sum(sizes) == 10001
+
+
 def test_walk_bounds_unsettled_keys_without_proving_a_partial_tree(
     accessor: FakeAccessor,
 ) -> None:

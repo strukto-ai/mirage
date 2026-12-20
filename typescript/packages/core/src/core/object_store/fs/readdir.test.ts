@@ -207,6 +207,43 @@ async function walked(
 }
 
 describe('object_store makeWalkTree', () => {
+  it.each(['a', 'a!0'])('orders a late prefix %s before a capped run', async (folder) => {
+    const keys = ['a!0-0', 'a!0-1', 'a!0-2', folder + '/x']
+    const driver = makeDriver(new FakeStore(Object.fromEntries(keys.map((k) => ['d/' + k, '']))))
+    const walk = makeWalkTree(driver)
+    expect(await codeOf(walk(accessor, spec('/d'), 2)[Symbol.asyncIterator]().next())).toBe(
+      'ENOTSUP',
+    )
+    const listed = (await makeReaddir(driver)(accessor, spec('/d'), 2)) as DirListing
+    expect(listed.partial).toBe(true)
+    expect(listed.entries.map((row) => [row.name, row.type])).toEqual([
+      [folder, FileType.DIRECTORY],
+      ['a!0-0', FileType.FILE],
+    ])
+  })
+
+  it('checks for an unseen directory at the cutoff', async () => {
+    const keys = ['a!0', 'a!1', 'a.0', 'a/z']
+    const walk = makeWalkTree(
+      makeDriver(new FakeStore(Object.fromEntries(keys.map((k) => [k, ''])))),
+    )
+    expect(await codeOf(walk(accessor, spec('/'), 2)[Symbol.asyncIterator]().next())).toBe(
+      'ENOTSUP',
+    )
+  })
+
+  it('bounds capped batches on final settlement', async () => {
+    const keys = Array.from<unknown, [string, string]>({ length: 9999 }, (_, i) => [
+      'a/!' + String(i).padStart(4, '0'),
+      '',
+    ])
+    const walk = makeWalkTree(makeDriver(new FakeStore(Object.fromEntries(keys))))
+    const sizes = []
+    for await (const batch of walk(accessor, spec('/'), 10000)) sizes.push(batch.length)
+    expect(Math.max(...sizes)).toBe(128)
+    expect(sizes.reduce((total, n) => total + n, 0)).toBe(10001)
+  })
+
   it('bounds unsettled keys without proving a partial tree', async () => {
     const keys = ['item-0000', 'item-0001', 'item-0002', 'item-0003', 'item-0004']
     const store = new FakeStore(Object.fromEntries(keys.map((key) => [`many/${key}`, 'x'])))

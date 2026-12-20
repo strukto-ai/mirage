@@ -498,8 +498,8 @@ describe('walkFind over a streamed read', () => {
         [
           ['b', dir('b')],
           ['b/z', file('z')],
-          ['', dir('r')],
         ],
+        [['', dir('r')]],
       ),
     )
     const names = ['/r/a/', '/r/a.txt', '/r/b/']
@@ -511,6 +511,38 @@ describe('walkFind over a streamed read', () => {
     expect(await read(PathSpec.fromStrPath('/r/b'), false, 5)).toEqual(['/r/b/z'])
     expect(fallback).toHaveBeenCalledExactlyOnceWith(root, false, 10)
     expect(await cursor.stat(unwalked.stat)(PathSpec.fromStrPath('/r/a/y'))).toEqual(file('y'))
+    await cursor.close()
+  })
+
+  it('releases a batch too large for the remaining lookahead', async () => {
+    let closed = false
+    const cursor = new TreeCursor(
+      '/r',
+      (async function* (): AsyncGenerator<[string, FileStat][]> {
+        try {
+          yield [
+            ['a', dir('a')],
+            ['a/x', file('x')],
+          ]
+          yield await Promise.resolve(
+            Array.from<unknown, [string, FileStat]>({ length: 10 }, (_, i) => [
+              'a/' + String(i),
+              file(String(i)),
+            ]),
+          )
+        } finally {
+          closed = true
+        }
+      })(),
+    )
+    const fallback = vi
+      .fn<WalkFindDeps['readdir']>()
+      .mockResolvedValueOnce(['/r/a/'])
+      .mockResolvedValueOnce(['/r/a/current'])
+    const read = cursor.levels(fallback, 4)
+    expect(await read(PathSpec.fromStrPath('/r'), false)).toEqual(['/r/a/'])
+    expect(await read(PathSpec.fromStrPath('/r/a'), false)).toEqual(['/r/a/current'])
+    expect(closed).toBe(true)
     await cursor.close()
   })
 
