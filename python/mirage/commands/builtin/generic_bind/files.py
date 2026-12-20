@@ -287,6 +287,8 @@ class _Run:
     names: list[str]
     sent: int = 0
     latest: int = 0
+    unsized_bytes: int = 0
+    samples: int = 0
     last: int | None = None
     order: dict[str, int] | None = None
     warming: dict[str, asyncio.Future[ReadBatch]] = field(default_factory=dict)
@@ -570,7 +572,7 @@ class ReadAhead:
             }
             names = list(takewhile(lambda n: n not in run.warming, window))
             if held:
-                names = _fitting(names, found)
+                names = _fitting(names, found, run.unsized_bytes)
             run.sent = (
                 start + len(names)
                 if reads is None
@@ -619,7 +621,21 @@ class ReadAhead:
             if pending in self.unheld:
                 self._unhold(run, at)
                 return await self._warmed(path, served)
-        return batch.take(path.virtual) if served else None
+        data = batch.take(path.virtual) if served else None
+        if data is not None:
+            row = self.stats.get(path.virtual)
+            if row is None and run.rows is not None:
+                row = run.rows.get(path.virtual)
+            if row is None or row.size is None:
+                # Average the first half-batch, then give each new sample
+                # the same weight. Cap its size so one outlier cannot
+                # shrink an unsized batch below the initial width.
+                sample = min(len(data), READ_AHEAD_BYTES // READ_AHEAD)
+                run.samples = min(run.samples + 1, READ_AHEAD // 2)
+                run.unsized_bytes = (
+                    run.unsized_bytes * (run.samples - 1) + sample
+                ) // run.samples
+        return data
 
     def _unhold(self, run: _Run, at: int) -> None:
         """Forget what ``run`` sent before the command knew its mount holds
@@ -826,18 +842,24 @@ def _sent_past(
     return start if at is None else at + 1
 
 
-def _fitting(names: list[str], rows: Mapping[str, FileStat]) -> list[str]:
-    """The first of ``names`` whose sizes, where ``rows`` knows them, fit
-    in what one held batch reads (``READ_AHEAD_BYTES``); at least one.
+def _fitting(
+    names: list[str], rows: Mapping[str, FileStat], unsized_bytes: int
+) -> list[str]:
+    """The first of ``names`` that fit one held batch, at least one.
 
     Args:
         names (list[str]): the files, in the order they are read.
         rows (Mapping[str, FileStat]): what the command found at them.
+        unsized_bytes (int): estimated bytes for a file without a size.
     """
     room = READ_AHEAD_BYTES
     for i, name in enumerate(names):
         row = rows.get(name)
-        size = (row.size or 0) if row is not None else 0
+        size = (
+            row.size
+            if row is not None and row.size is not None
+            else unsized_bytes
+        )
         if i and size > room:
             return names[:i]
         room -= size
