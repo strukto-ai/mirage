@@ -993,6 +993,23 @@ describe('a streamed subtree read', () => {
     ['e.txt', new FileStat({ name: 'e.txt', type: FileType.FILE, size: 2 })],
   ]
 
+  it('pauses a cached walk at the descendant limit', async () => {
+    const tree = new Map([['d', new FileStat({ name: 'd', type: FileType.DIRECTORY })]])
+    for (let i = 0; i < 4200; i++) {
+      const name = String(i)
+      tree.set('d/' + name, new FileStat({ name, type: FileType.FILE }))
+    }
+    let rows = 0
+    const ends = []
+    for await (const batch of storedWalk(tree)) {
+      expect(batch.length).toBeLessThanOrEqual(4096)
+      rows += batch.length
+      ends.push(rows)
+    }
+    expect(rows).toBe(4201)
+    expect(ends).toContain(4097)
+  })
+
   it('is kept once its backend vouched for it and answers the next', async () => {
     const index = new RAMIndexCacheStore({ ttl: 600 })
     const own: [string, FileStat] = ['', new FileStat({ name: 'm', type: FileType.DIRECTORY })]

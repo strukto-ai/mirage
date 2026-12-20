@@ -14,7 +14,7 @@
 
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { entryOrWarm } from '../../cache/index/warm.ts'
-import { walkKey } from '../../core/object_store/fs/readdir.ts'
+import { walkBoundary, walkKey } from '../../core/object_store/fs/readdir.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../types.ts'
@@ -195,15 +195,19 @@ export function storedWalk(
   return {
     [Symbol.asyncIterator]: () => {
       let at = 0
+      const boundary = names.length > WALK_ROWS ? walkBoundary(WALK_ROWS) : undefined
       return {
         next: () => {
           if (at >= names.length) return Promise.resolve({ done: true, value: undefined })
           const value: [string, FileStat][] = []
-          for (const rel of names.slice(at, at + WALK_ROWS)) {
+          while (at < names.length) {
+            const rel = names[at++]
+            if (rel === undefined) break
             const row = tree.get(rel)
-            if (row !== undefined) value.push([rel, row])
+            if (row === undefined) continue
+            value.push([rel, row])
+            if (boundary?.(rel) === true || value.length === WALK_ROWS) break
           }
-          at += WALK_ROWS
           return Promise.resolve({ done: false, value })
         },
       }

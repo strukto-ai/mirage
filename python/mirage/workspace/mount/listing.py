@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 
 from mirage.cache.index.store import IndexCacheStore
 from mirage.cache.index.warm import entry_or_warm
-from mirage.core.object_store.fs.readdir import walk_key
+from mirage.core.object_store.fs.readdir import walk_boundary, walk_key
 from mirage.io.stream import close_quietly
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 from mirage.workspace.planner.constants import WALK_ROWS
@@ -251,8 +251,19 @@ async def stored_walk(
             directory.
     """
     names = sorted((rel for rel in tree if rel), key=walk_key)
-    for at in range(0, len(names), WALK_ROWS):
-        yield [(rel, tree[rel]) for rel in names[at : at + WALK_ROWS]]
+    if len(names) <= WALK_ROWS:
+        if names:
+            yield [(rel, tree[rel]) for rel in names]
+        return
+    boundary = walk_boundary(WALK_ROWS)
+    batch = []
+    for rel in names:
+        batch.append((rel, tree[rel]))
+        if boundary(rel) or len(batch) == WALK_ROWS:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
 
 
 async def kept_walk(

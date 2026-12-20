@@ -940,6 +940,22 @@ _WALKED = [
 
 
 @pytest.mark.asyncio
+async def test_cached_walk_pauses_at_the_descendant_limit():
+    tree = {"d": FileStat(name="d", type=FileType.DIRECTORY)}
+    for i in range(4200):
+        name = str(i)
+        tree[f"d/{name}"] = FileStat(name=name, type=FileType.FILE)
+    rows = 0
+    ends = []
+    async for batch in stored_walk(tree):
+        assert len(batch) <= 4096
+        rows += len(batch)
+        ends.append(rows)
+    assert rows == 4201
+    assert 4097 in ends
+
+
+@pytest.mark.asyncio
 async def test_a_walk_read_to_its_end_is_kept_and_answers_the_next():
     index = RAMIndexCacheStore(ttl=600)
     own = ("", FileStat(name="m", type=FileType.DIRECTORY))

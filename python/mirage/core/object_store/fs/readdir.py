@@ -15,7 +15,7 @@
 import heapq
 import itertools
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from functools import partial
 
 from mirage.core.object_store.driver import (
@@ -342,6 +342,35 @@ def _settles_at(rel: str, is_dir: bool) -> str:
     return rel if is_dir else rel + "0"
 
 
+def walk_boundary(size: int) -> Callable[[str], bool]:
+    """End a batch every `size` buffered descendants of any open level.
+
+    The cursor consumes a level's own children immediately. Its buffered
+    count is the number of rows sent since it opened minus those children.
+    Keep the offset for each level modulo the batch size.
+
+    Args:
+        size (int): rows in a full batch, a divisor of the walk lookahead.
+    """
+    ancestors: list[int] = []
+    sent = current = 0
+
+    def boundary(rel: str) -> bool:
+        nonlocal sent, current
+        depth = rel.count("/")
+        while depth > len(ancestors):
+            ancestors.append(current)
+            current = sent
+        if depth < len(ancestors):
+            current = ancestors[depth]
+            del ancestors[depth:]
+        current = (current + 1) % size
+        sent = (sent + 1) % size
+        return sent in ancestors
+
+    return boundary
+
+
 def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
     """Build ``walk_tree`` over one driver: the recursive listing
     ``read_tree`` takes, handed on as its pages arrive, in a walk's order.
@@ -405,24 +434,9 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
             name = rel.rsplit("/", 1)[-1]
             place(rel, FileStat(name=name, type=FileType.DIRECTORY), True)
 
-        # A level buffers descendants but consumes its own children. End
-        # a batch every 128 buffered rows for each open level, so the
-        # cursor can pause at its lookahead even in a nested tree.
         batch_size = 128
         batch: list[tuple[str, FileStat]] = []
-        offsets = [0]
-        sent = 0
-
-        def boundary(rel: str, row: FileStat) -> bool:
-            nonlocal sent
-            sent = (sent + 1) % batch_size
-            depth = rel.count("/")
-            del offsets[depth + 1 :]
-            offsets[depth] = (offsets[depth] + 1) % batch_size
-            split = sent in offsets[:-1]
-            if row.type is FileType.DIRECTORY:
-                offsets.append(sent)
-            return split
+        boundary = walk_boundary(batch_size) if limit is not None else None
 
         def settle(reached: str | None) -> bool:
             while held and (reached is None or held[0][1] <= reached):
@@ -431,9 +445,8 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
                     continue
                 files.pop(rel, None)
                 batch.append((rel, row))
-                if (limit is not None and boundary(rel, row)) or len(
-                    batch
-                ) == batch_size:
+                split = boundary is not None and boundary(rel)
+                if split or len(batch) == batch_size:
                     return True
             return limit is None and bool(batch)
 
