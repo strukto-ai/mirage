@@ -124,9 +124,8 @@ pub(super) struct Patch<'a> {
     pub(super) cut: bool,
 }
 
-/// The values a header number takes at most, so the placement arithmetic
-/// on one never overflows.
-const NUMBER: i64 = 1 << 48;
+/// Why the run stops at a hunk or hunk header it cannot read.
+const MALFORMED: &[u8] = b"malformed patch";
 
 /// A line GNU makes up where the patch ends inside a hunk: blank context.
 const BLANK: &[u8] = b" \n";
@@ -269,29 +268,73 @@ impl Side {
     }
 }
 
-fn number(digits: &[u8]) -> Option<(i64, &[u8])> {
-    let len = digits.iter().take_while(|b| b.is_ascii_digit()).count();
-    let value = digits[..len].iter().fold(0i64, |value, &digit| {
-        (value * 10 + i64::from(digit - b'0')).min(NUMBER)
-    });
-    (len > 0).then_some((value, &digits[len..]))
+/// A hunk header's starts and counts, old side first, and its note.
+type Header<'a> = (i64, i64, i64, i64, &'a [u8]);
+
+/// The text past the blanks (spaces and tabs) it starts with.
+fn unblank(text: &[u8]) -> &[u8] {
+    let blanks = text.iter().take_while(|&&b| b == b' ' || b == b'\t');
+    &text[blanks.count()..]
 }
 
-/// A side of a hunk header, `N` or `N,COUNT`; a count left out is 1.
-fn side(text: &[u8]) -> Option<(i64, i64, &[u8])> {
-    let (start, rest) = number(text)?;
-    match rest.strip_prefix(b",") {
-        Some(rest) => number(rest).map(|(count, rest)| (start, count, rest)),
-        None => Some((start, 1, rest)),
+/// A line number after any blanks, and what follows it, or why the run
+/// stops: no digit there, or a number past the largest `i64`, named as
+/// written.
+fn number(text: &[u8]) -> Result<(i64, &[u8]), Vec<u8>> {
+    let text = unblank(text);
+    let digits = &text[..text.iter().take_while(|b| b.is_ascii_digit()).count()];
+    if digits.is_empty() {
+        return Err(b"missing line number".to_vec());
+    }
+    let value = digits.iter().try_fold(0i64, |value, &digit| {
+        value.checked_mul(10)?.checked_add(i64::from(digit - b'0'))
+    });
+    match value {
+        Some(value) => Ok((value, &text[digits.len()..])),
+        None => Err([&b"line number "[..], digits, b" is too large"].concat()),
     }
 }
 
-/// A `@@ -A,B +C,D @@` line's starts and counts, and what follows it.
-fn header(line: &[u8]) -> Option<(i64, i64, i64, i64, &[u8])> {
-    let (old_start, old_count, rest) = side(line.strip_prefix(b"@@ -")?)?;
-    let (new_start, new_count, rest) = side(rest.strip_prefix(b" +")?)?;
-    let note = chomp(rest.strip_prefix(b" @@")?);
-    Some((old_start, old_count, new_start, new_count, note))
+/// A side of a hunk header, `N` or `N,COUNT`, and what follows it past
+/// any blanks; a count left out is 1. Blanks may stand on either side of
+/// the comma. A count written out must end the side before the largest
+/// `i64`.
+fn side(text: &[u8]) -> Result<(i64, i64, &[u8]), Vec<u8>> {
+    let (start, rest) = number(text)?;
+    let Some(rest) = unblank(rest).strip_prefix(b",") else {
+        return Ok((start, 1, unblank(rest)));
+    };
+    let (count, rest) = number(rest)?;
+    if start.checked_add(count).is_none_or(|end| end == i64::MAX) {
+        return Err(MALFORMED.to_vec());
+    }
+    Ok((start, count, unblank(rest)))
+}
+
+/// A hunk header, `@@ -A,B +C,D @@`, or None for a line that does not
+/// start like one. One that does is read left to right and stops the run
+/// at the first thing it cannot read (see `number` and `side`), or where
+/// its two counts add up to `i64::MAX - 1` or more. Blanks may come before
+/// each number and after each side, any `@` closes it, and its note is
+/// what follows a closing `@@ `, from the space on.
+fn header(line: &[u8]) -> Option<Result<Header<'_>, Vec<u8>>> {
+    line.strip_prefix(b"@@ -").map(sides)
+}
+
+/// A hunk header from its old side on, as `header` reads it.
+fn sides(text: &[u8]) -> Result<Header<'_>, Vec<u8>> {
+    let (old_start, old_count, rest) = side(text)?;
+    let rest = rest.strip_prefix(b"+").ok_or(MALFORMED)?;
+    let (new_start, new_count, rest) = side(rest)?;
+    let sum = old_count.checked_add(new_count);
+    if sum.is_none_or(|sum| sum >= i64::MAX - 1) || !rest.starts_with(b"@") {
+        return Err(MALFORMED.to_vec());
+    }
+    let note = rest
+        .strip_prefix(b"@@")
+        .filter(|note| note.starts_with(b" "));
+    let note = note.map_or(&b""[..], chomp);
+    Ok((old_start, old_count, new_start, new_count, note))
 }
 
 /// Take the newline from the line before a `\` line.
@@ -301,9 +344,11 @@ fn unterminate(body: &mut [Line<'_>]) {
     }
 }
 
-fn malformed(line: usize, text: &[u8], cut: bool) -> End {
-    let at = format!("malformed patch at line {line}: ");
-    End::Fatal([at.as_bytes(), text].concat(), cut)
+/// The end of a patch whose line `line` (1-based), `text`, cannot be read,
+/// for `why`.
+fn unreadable(why: &[u8], line: usize, text: &[u8], cut: bool) -> End {
+    let at = format!(" at line {line}: ");
+    End::Fatal([why, at.as_bytes(), text].concat(), cut)
 }
 
 /// The hunks that start at `lines[index]`, the index after them, and how
@@ -312,9 +357,11 @@ fn malformed(line: usize, text: &[u8], cut: bool) -> End {
 /// the next file's header, and a line past a side's count is malformed.
 /// Where the patch ends first, a hunk still wanting more than three new
 /// lines is cut off; otherwise one with a change whose sides want as many
-/// is filled with blank context, and any other is malformed. `cut` is
-/// whether a last line without a newline was left off the end of `lines`,
-/// and `crlf` whether a CRLF line is still to be read as its LF.
+/// is filled with blank context, and any other is malformed, whatever the
+/// counts: a count too large to make room for runs the reference out of
+/// memory instead. `cut` is whether a last line without a newline was left
+/// off the end of `lines`, and `crlf` whether a CRLF line is still to be
+/// read as its LF.
 fn hunks<'a>(
     lines: &[&'a [u8]],
     mut index: usize,
@@ -323,8 +370,12 @@ fn hunks<'a>(
 ) -> (Vec<Hunk<'a>>, usize, End) {
     let mut hunks = Vec::new();
     while let Some(&line) = lines.get(index) {
-        let Some((old_start, mut old_left, new_start, mut new_left, note)) = header(line) else {
+        let Some(header) = header(line) else {
             return (hunks, index, End::Done);
+        };
+        let (old_start, mut old_left, new_start, mut new_left, note) = match header {
+            Ok(header) => header,
+            Err(why) => return (hunks, index, unreadable(&why, index + 1, line, false)),
         };
         let mut hunk = Hunk {
             old_start,
@@ -342,7 +393,7 @@ fn hunks<'a>(
                     return (hunks, index, end);
                 }
                 if old_left != new_left || hunk.body.iter().all(|line| line.kind == b' ') {
-                    return (hunks, index, malformed(last, BLANK, cut));
+                    return (hunks, index, unreadable(MALFORMED, last, BLANK, cut));
                 }
                 hunk.cut = cut;
                 for _ in 0..old_left {
@@ -371,7 +422,7 @@ fn hunks<'a>(
                     index += 1;
                     continue;
                 }
-                _ => return (hunks, index, malformed(index + 1, line, false)),
+                _ => return (hunks, index, unreadable(MALFORMED, index + 1, line, false)),
             }
             let (kind, text) = match kind {
                 b'\n' => (b' ', line),

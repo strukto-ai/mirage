@@ -3,6 +3,8 @@
 //! with, so a last line without one matches only a hunk line a `\` line
 //! marks so.
 
+use std::ops::Range;
+
 use super::parse::{CUT, Hunk, Line};
 
 /// How hunks are placed: `-F`, `-l`, and what `-f` and `-t` do about a
@@ -88,6 +90,27 @@ fn compared_at(needle: &Needle<'_>, fuzz: i64) -> (usize, usize) {
     (keep(needle.lead), keep(needle.trail))
 }
 
+/// The indexes of the hunk's old side it still reads with `compared`.
+fn kept(needle: &Needle<'_>, compared: (usize, usize)) -> Range<usize> {
+    let (above, below) = compared;
+    needle.lead - above..needle.old.len() - needle.trail + below
+}
+
+/// The first and last 0-based lines a hunk reading `kept` of its old side
+/// can start at: the lines it reads must be in the file, and only what it
+/// leaves out may hang off either end. One that reads no line is held by
+/// the end alone (`first` is `i64::MIN`): it sits at any line up to
+/// `last`, however far above the file, so a search for it ends at its
+/// first try.
+fn starts(lines: &[&[u8]], kept: &Range<usize>) -> (i64, i64) {
+    let first = if kept.is_empty() {
+        i64::MIN
+    } else {
+        -(kept.start as i64)
+    };
+    (first, lines.len() as i64 - kept.end as i64)
+}
+
 /// Whether the hunk's old side, starting at 0-based line `at`, is there,
 /// reading only the context `compared` keeps. Lines left out above may
 /// hang off the top of the file, but nothing may run past its end except
@@ -107,19 +130,19 @@ fn sits(
     used: i64,
 ) -> bool {
     let (above, below) = compared;
-    let top = needle.lead - above;
-    let stop = needle.old.len() - needle.trail + below;
-    let len = lines.len() as i64;
-    if at + stop as i64 > len || (top < stop && at + (top as i64) < 0) {
+    let kept = kept(needle, compared);
+    let (first, last) = starts(lines, &kept);
+    if !(first..=last).contains(&at) {
         return false;
     }
+    let len = lines.len() as i64;
     if above > below && (at + needle.old.len() as i64 != len || at < used) {
         return false;
     }
     if above < below && needle.claimed <= 1 && (at != 0 || (needle.lead as i64) < used) {
         return false;
     }
-    (top..stop).all(|index| {
+    kept.into_iter().all(|index| {
         let (line, old) = (lines[(at + index as i64) as usize], needle.old[index]);
         line == old || (needle.loose && loosely_same(line, old))
     })
@@ -135,12 +158,8 @@ fn sits(
 /// lines between them in file order, then the lines after `used`: with 20
 /// lines used and a hunk expected at line 15 it tries 9, 21, 10, 11, ...,
 /// 20, 22, ... (1-based). There, a hunk expected past the last line it
-/// fits at (`last`) is not tried anywhere.
-///
-/// Probes are restricted to `[first, last]` so positions where `sits`
-/// cannot match are skipped in O(1); pass `first = i64::MIN` only when
-/// `found` accepts any `at <= last` immediately on its first probe (an
-/// empty compared slice `top == stop`).
+/// fits at (`last`) is not tried anywhere. `found` is asked only about the
+/// lines from `first` to `last`, those the hunk can start at (`starts`).
 pub(super) fn search(
     expected: i64,
     used: i64,
@@ -156,13 +175,11 @@ pub(super) fn search(
             return None;
         }
         let farthest = expected.saturating_mul(2).saturating_sub(used);
-        let start = farthest.saturating_add(1).max(first);
-        let after = used.saturating_add(1).max(first);
         return [farthest, used]
             .into_iter()
             .filter(|at| (first..=last).contains(at))
-            .chain(start..used.min(last.saturating_add(1)))
-            .chain(after..=last)
+            .chain((farthest + 1).max(first)..used.min(last + 1))
+            .chain((used + 1).max(first)..=last)
             .find(|&at| found(at));
     }
     let low = used.max(first);
@@ -178,19 +195,12 @@ pub(super) fn search(
     if found(expected) {
         return Some(expected);
     }
-    let max_step = last.abs_diff(expected).max(expected.abs_diff(low));
-    for step in 1..=max_step {
-        if let Some(at) = expected
-            .checked_add_unsigned(step)
-            .filter(|&at| at <= last && found(at))
-        {
-            return Some(at);
+    for step in 1..=(last - expected).max(expected - low) {
+        if expected + step <= last && found(expected + step) {
+            return Some(expected + step);
         }
-        if let Some(at) = expected
-            .checked_sub_unsigned(step)
-            .filter(|&at| at >= low && found(at))
-        {
-            return Some(at);
+        if expected - step >= low && found(expected - step) {
+            return Some(expected - step);
         }
     }
     None
@@ -206,7 +216,7 @@ pub(super) fn is_tried(at: i64, expected: i64, used: i64, first: i64, last: i64)
         return expected <= last
             && (at == farthest
                 || at == used
-                || (farthest < at && at < used.min(last.saturating_add(1)))
+                || (farthest < at && at < used.min(last + 1))
                 || (used < at && at <= last));
     }
     at >= used
@@ -225,10 +235,7 @@ fn seek(lines: &[&[u8]], needle: &Needle<'_>, fuzz: i64, expected: i64, used: i6
     if !needle.old.is_empty() {
         let compared = compared_at(needle, fuzz);
         let (above, below) = compared;
-        let top = needle.lead - above;
-        let stop = needle.old.len() - needle.trail + below;
-        let first = if top < stop { -(top as i64) } else { i64::MIN };
-        let last = lines.len() as i64 - stop as i64;
+        let (first, last) = starts(lines, &kept(needle, compared));
         let edge = if above > below {
             Some(lines.len() as i64 - needle.old.len() as i64)
         } else if above < below && needle.claimed <= 1 {
@@ -360,7 +367,11 @@ pub(super) struct Outcome<'a> {
 /// reversed). Lines are reported in the patched file's numbering; a failed
 /// hunk whose first line and the file's end differently, one in CRLF and
 /// the other not, says `(different line endings)`, and a hunk the patch
-/// ended inside is preceded by GNU's line saying so.
+/// ended inside is preceded by GNU's line saying so. A line reported past
+/// the largest `i64` wraps around, as the reference prints it. Where a
+/// placement would pass `i64`'s bounds instead, it stops at them: the line
+/// each misordered hunk reaches is twice as far as the last one's, and
+/// the reference, overflowing there, searches on without end.
 pub(super) fn section<'a>(
     lines: &[&'a [u8]],
     hunks: &[Hunk<'a>],
@@ -383,7 +394,7 @@ pub(super) fn section<'a>(
         let want = needle(&hunk, placing.loose);
         let swapped = (ordinal == 1 && !placing.force).then(|| hunk.swapped());
         let other = swapped.as_ref().map(|hunk| needle(hunk, placing.loose));
-        let expected = want.claimed - 1 + shift;
+        let expected = (want.claimed - 1).saturating_add(shift);
         let mut placed = None;
         for fuzz in fuzz_steps(&want, placing.fuzz) {
             if let Some(at) = seek(lines, &want, fuzz, expected, used) {
@@ -416,7 +427,7 @@ pub(super) fn section<'a>(
             let line = match placed {
                 Some((at, _)) => {
                     notes.push("misordered hunks! output would be garbled".to_owned());
-                    shift = at + 1 - want.claimed;
+                    shift = (at + 1).saturating_sub(want.claimed);
                     at + 1
                 }
                 None => want.claimed,
@@ -430,18 +441,20 @@ pub(super) fn section<'a>(
             };
             notes.push(format!(
                 "Hunk #{ordinal} FAILED at {}{endings}.",
-                line + grown
+                line.wrapping_add(grown)
             ));
             rejected.push((hunk, grown));
             exact = false;
             continue;
         };
-        shift = at + 1 - want.claimed;
+        let line = at.saturating_add(1);
+        shift = line - want.claimed;
         if fuzz != 0 || shift != 0 {
-            notes.push(placed_note(ordinal, at + 1 + grown, fuzz, shift));
+            notes.push(placed_note(ordinal, line.wrapping_add(grown), fuzz, shift));
             exact = false;
         } else if placing.verbose {
-            notes.push(format!("Hunk #{ordinal} succeeded at {}.", at + 1 + grown));
+            let line = line.wrapping_add(grown);
+            notes.push(format!("Hunk #{ordinal} succeeded at {line}."));
         }
         out.extend_from_slice(window(lines, used, at + want.lead as i64));
         used = emit(lines, &hunk, &want, at, &mut out);
@@ -458,7 +471,9 @@ pub(super) fn section<'a>(
 }
 
 /// The file's lines from `from` to `to`, as far as the file goes: a hunk
-/// with no old side goes where it is expected, past the end or not.
+/// with no old side goes where it is expected, past the end or not, and
+/// however far past it (the reference walks every line up to it, so one
+/// near the largest line number never finishes there).
 fn window<'s, 'a>(lines: &'s [&'a [u8]], from: i64, to: i64) -> &'s [&'a [u8]] {
     let clamp = |at: i64| usize::try_from(at.max(0)).map_or(lines.len(), |at| at.min(lines.len()));
     &lines[clamp(from)..clamp(to).max(clamp(from))]
@@ -486,13 +501,14 @@ fn span(start: i64, count: i64) -> String {
 }
 
 /// A hunk as GNU writes it back to a reject file: the `@@` line moved by
-/// `grown` (the lines the hunks placed before it added), and each run of
+/// `grown` (the lines the hunks placed before it added, wrapping past the
+/// largest `i64` as `section` reports a line), and each run of
 /// changes listing its removed lines before its added ones, every line as
 /// the patch ended it.
 pub(super) fn reject(hunk: &Hunk<'_>, grown: i64, out: &mut Vec<u8>) {
     let (old, new) = hunk.sizes();
-    let old = span(hunk.old_start + grown, old);
-    let new = span(hunk.new_start + grown, new);
+    let old = span(hunk.old_start.wrapping_add(grown), old);
+    let new = span(hunk.new_start.wrapping_add(grown), new);
     out.extend_from_slice(format!("@@ -{old} +{new} @@").as_bytes());
     out.extend_from_slice(hunk.note);
     out.push(b'\n');

@@ -753,35 +753,367 @@ fn a_huge_hunk_line_number_does_not_hang_search() {
         None
     );
     assert_eq!(lower_probes, vec![2, 0, 1, 3, 4, 5]);
+}
 
-    for line in [281_474_976_710_655i64, 281_474_976_710_656i64] {
-        let matching = format!("--- f\n+++ f\n@@ -{line},1 +1,1 @@\n-a\n+b\n");
-        let mut host = Host::with(&[("f", "a\n")], &matching);
-        assert_eq!(patch(&mut host, "{}").0, 0);
-        assert_eq!(file(&host, "f").as_deref(), Some("b\n"));
+/// What a run gives: its status, stdout and stderr, the file `f` after it
+/// and its reject file, if any.
+type Run<'a> = (i32, &'a str, &'a str, &'a str, Option<&'a str>);
 
-        let missing = format!("--- f\n+++ f\n@@ -{line},1 +1,1 @@\n-z\n+b\n");
-        let mut host = Host::with(&[("f", "a\n")], &missing);
-        assert_eq!(patch(&mut host, "{}").0, 1);
-
-        let shifted =
-            format!("--- f\n+++ f\n@@ -{line},1 +1,1 @@\n-a\n+A\n@@ -2,1 +2,1 @@\n-b\n+B\n");
-        let mut host = Host::with(&[("f", "a\nb\n")], &shifted);
-        assert_eq!(patch(&mut host, "{}").0, 0);
-        assert_eq!(file(&host, "f").as_deref(), Some("A\nB\n"));
+/// Run each case's patch, with its options, over a file `f` holding its
+/// text, and compare what the run gives with the run measured on
+/// debian:stable-slim.
+fn runs_as_measured(cases: &[(&str, &str, &str, &str, Run<'_>)]) {
+    for (name, text, diff, options, want) in cases {
+        let mut host = Host::with(&[("f", text)], diff);
+        let (status, out, err) = patch(&mut host, options);
+        let after = file(&host, "f").unwrap_or_default();
+        let rejects = file(&host, "f.rej");
+        let got = (status, &*out, &*err, &*after, rejects.as_deref());
+        assert_eq!(got, *want, "{name}");
     }
+}
 
-    let pure_ctx_upper = "--- f\n+++ f\n@@ -281474976710656,1 +1,2 @@\n x\n+ins\n";
-    let mut host = Host::with(&[("f", "a\n")], pure_ctx_upper);
-    assert_eq!(patch(&mut host, r#"{"fuzz": "2"}"#).0, 0);
-    assert_eq!(file(&host, "f").as_deref(), Some("a\nins\n"));
+#[test]
+fn line_numbers_up_to_the_largest_are_placed_and_reported_in_full() {
+    runs_as_measured(&[
+        (
+            "281474976710656 missing",
+            "a\n",
+            "--- f\n+++ f\n@@ -281474976710656,1 +1,1 @@\n-z\n+b\n",
+            r#"{"file": "f"}"#,
+            (
+                1,
+                "patching file f\nHunk #1 FAILED at 281474976710656.\n1 out of 1 hunk FAILED -- saving rejects to file f.rej\n",
+                "",
+                "a\n",
+                Some("--- f\n+++ f\n@@ -281474976710656 +1 @@\n-z\n+b\n"),
+            ),
+        ),
+        (
+            "281474976710656 shifted",
+            "a\nb\n",
+            "--- f\n+++ f\n@@ -281474976710656,1 +1,1 @@\n-a\n+A\n@@ -2,1 +2,1 @@\n-b\n+B\n",
+            r#"{"file": "f"}"#,
+            (
+                0,
+                "patching file f\nHunk #1 succeeded at 1 (offset -281474976710655 lines).\n",
+                "",
+                "A\nB\n",
+                None,
+            ),
+        ),
+        (
+            "281474976710656 nothing compared",
+            "a\n",
+            "--- f\n+++ f\n@@ -281474976710656,1 +1,2 @@\n x\n+ins\n",
+            r#"{"file": "f", "fuzz": "2"}"#,
+            (
+                0,
+                "patching file f\nHunk #1 succeeded at 1 with fuzz 1 (offset -281474976710655 lines).\n",
+                "",
+                "a\nins\n",
+                None,
+            ),
+        ),
+        (
+            "281474976710656 nothing compared, misordered",
+            "a\nb\n",
+            "--- f\n+++ f\n@@ -281474976710656,1 +1,1 @@\n-a\n+A\n@@ -2,1 +2,2 @@\n x\n+ins\n",
+            r#"{"file": "f", "fuzz": "2"}"#,
+            (
+                1,
+                "patching file f\nHunk #1 succeeded at 1 (offset -281474976710655 lines).\nmisordered hunks! output would be garbled\nHunk #2 FAILED at -562949953421308.\n1 out of 2 hunks FAILED -- saving rejects to file f.rej\n",
+                "",
+                "A\nb\n",
+                Some("--- f\n+++ f\n@@ -2 +2,2 @@\n x\n+ins\n"),
+            ),
+        ),
+        (
+            "10^18 match",
+            "a\n",
+            "--- f\n+++ f\n@@ -1000000000000000000,1 +1,1 @@\n-a\n+b\n",
+            r#"{"file": "f"}"#,
+            (
+                0,
+                "patching file f\nHunk #1 succeeded at 1 (offset -999999999999999999 lines).\n",
+                "",
+                "b\n",
+                None,
+            ),
+        ),
+        (
+            "2^62+1 nothing compared, misordered",
+            "a\nb\n",
+            "--- f\n+++ f\n@@ -4611686018427387905,1 +1,1 @@\n-a\n+A\n@@ -2,1 +2,2 @@\n x\n+ins\n",
+            r#"{"file": "f", "fuzz": "2"}"#,
+            (
+                1,
+                "patching file f\nHunk #1 succeeded at 1 (offset -4611686018427387904 lines).\nmisordered hunks! output would be garbled\nHunk #2 FAILED at -9223372036854775806.\n1 out of 2 hunks FAILED -- saving rejects to file f.rej\n",
+                "",
+                "A\nb\n",
+                Some("--- f\n+++ f\n@@ -2 +2,2 @@\n x\n+ins\n"),
+            ),
+        ),
+        (
+            "largest start missing",
+            "a\n",
+            "--- f\n+++ f\n@@ -9223372036854775805,1 +1,1 @@\n-z\n+b\n",
+            r#"{"file": "f"}"#,
+            (
+                1,
+                "patching file f\nHunk #1 FAILED at 9223372036854775805.\n1 out of 1 hunk FAILED -- saving rejects to file f.rej\n",
+                "",
+                "a\n",
+                Some("--- f\n+++ f\n@@ -9223372036854775805 +1 @@\n-z\n+b\n"),
+            ),
+        ),
+        (
+            "largest start shifted",
+            "a\nb\n",
+            "--- f\n+++ f\n@@ -9223372036854775805,1 +1,1 @@\n-a\n+A\n@@ -2,1 +2,1 @@\n-b\n+B\n",
+            r#"{"file": "f"}"#,
+            (
+                0,
+                "patching file f\nHunk #1 succeeded at 1 (offset -9223372036854775804 lines).\n",
+                "",
+                "A\nB\n",
+                None,
+            ),
+        ),
+        (
+            "omitted count at the largest i64",
+            "a\n",
+            "--- f\n+++ f\n@@ -9223372036854775807 +1 @@\n-a\n+b\n",
+            r#"{"file": "f"}"#,
+            (
+                0,
+                "patching file f\nHunk #1 succeeded at 1 (offset -9223372036854775806 lines).\n",
+                "",
+                "b\n",
+                None,
+            ),
+        ),
+        (
+            "reversed new side at the largest start",
+            "b\n",
+            "--- f\n+++ f\n@@ -1,1 +9223372036854775805,1 @@\n-a\n+b\n",
+            r#"{"file": "f", "reverse": true}"#,
+            (
+                0,
+                "patching file f\nHunk #1 succeeded at 1 (offset -9223372036854775804 lines).\n",
+                "",
+                "a\n",
+                None,
+            ),
+        ),
+        (
+            "grown lines wrap the failed line",
+            "a\n",
+            "--- f\n+++ f\n@@ -1,1 +1,4 @@\n-a\n+a\n+b\n+c\n+d\n@@ -9223372036854775805,1 +9223372036854775805,1 @@\n-z\n+Z\n",
+            r#"{"file": "f"}"#,
+            (
+                1,
+                "patching file f\nHunk #2 FAILED at -9223372036854775808.\n1 out of 2 hunks FAILED -- saving rejects to file f.rej\n",
+                "",
+                "a\nb\nc\nd\n",
+                Some("--- f\n+++ f\n@@ --9223372036854775808 +-9223372036854775808 @@\n-z\n+Z\n"),
+            ),
+        ),
+        (
+            "lost lines lower the failed line",
+            "a\nb\nc\n",
+            "--- f\n+++ f\n@@ -1,3 +1,1 @@\n-a\n-b\n-c\n+a\n@@ -9223372036854775805,1 +9223372036854775805,1 @@\n-z\n+Z\n",
+            r#"{"file": "f"}"#,
+            (
+                1,
+                "patching file f\nHunk #2 FAILED at 9223372036854775803.\n1 out of 2 hunks FAILED -- saving rejects to file f.rej\n",
+                "",
+                "a\n",
+                Some("--- f\n+++ f\n@@ -9223372036854775803 +9223372036854775803 @@\n-z\n+Z\n"),
+            ),
+        ),
+        (
+            "offset past the largest line",
+            "1\n2\n3\n4\n5\n6\n7\n8\n9\nX\n",
+            "--- f\n+++ f\n@@ -1,1 +1,1 @@\n-X\n+Y\n@@ -9223372036854775805,1 +9223372036854775805,1 @@\n-z\n+Z\n",
+            r#"{"file": "f"}"#,
+            (
+                1,
+                "patching file f\nHunk #1 succeeded at 10 (offset 9 lines).\nHunk #2 FAILED at 9223372036854775805.\n1 out of 2 hunks FAILED -- saving rejects to file f.rej\n",
+                "",
+                "1\n2\n3\n4\n5\n6\n7\n8\n9\nY\n",
+                Some("--- f\n+++ f\n@@ -9223372036854775805 +9223372036854775805 @@\n-z\n+Z\n"),
+            ),
+        ),
+    ]);
+}
 
-    let pure_ctx_shifted =
-        "--- f\n+++ f\n@@ -281474976710656,1 +1,1 @@\n-a\n+A\n@@ -2,1 +2,2 @@\n x\n+ins\n";
-    let mut host = Host::with(&[("f", "a\nb\n")], pure_ctx_shifted);
+#[test]
+fn a_hunk_header_is_read_left_to_right_and_stops_the_run_where_it_fails() {
+    let run = |header: &str| {
+        let diff = format!("--- f\n+++ f\n{header}\n-a\n+b\n");
+        let mut host = Host::with(&[("f", "a\n")], &diff);
+        let (status, out, err) = patch(&mut host, r#"{"file": "f"}"#);
+        (status, out, err, file(&host, "f").unwrap_or_default())
+    };
+    for header in [
+        "@@ - 1 + 1 @@",
+        "@@ -\t1 +1 @@",
+        "@@ -1 ,1 +1 @@",
+        "@@ -1,\t1 +1 @@",
+        "@@ -1,1  +1,1 @@",
+        "@@ -1+1 @@",
+        "@@ -1,1\t+1,1 @@",
+        "@@ -1 +1\t@@",
+    ] {
+        let want = (
+            0,
+            "patching file f\n".to_owned(),
+            String::new(),
+            "b\n".to_owned(),
+        );
+        assert_eq!(run(header), want, "{header}");
+    }
+    for (header, why) in [
+        (
+            "@@ -99999999999999999999,1 +1,1 @@",
+            "line number 99999999999999999999 is too large",
+        ),
+        (
+            "@@ -9223372036854775808,1 +1,1 @@",
+            "line number 9223372036854775808 is too large",
+        ),
+        (
+            "@@ -0009223372036854775808,1 +1,1 @@",
+            "line number 0009223372036854775808 is too large",
+        ),
+        (
+            "@@ -1,99999999999999999999x +1 @@",
+            "line number 99999999999999999999 is too large",
+        ),
+        (
+            "@@ -99999999999999999999 garbage",
+            "line number 99999999999999999999 is too large",
+        ),
+        (
+            "@@ -1 +99999999999999999999",
+            "line number 99999999999999999999 is too large",
+        ),
+        ("@@ -9223372036854775806,1 +1,1 @@", "malformed patch"),
+        (
+            "@@ -9223372036854775806,1 +18446744073709551616,1 @@",
+            "malformed patch",
+        ),
+        ("@@ -1,1 +9223372036854775806,1 @@", "malformed patch"),
+        ("@@ -9223372036854775807,0 +1 @@", "malformed patch"),
+        ("@@ -1,9223372036854775806 +1,1 @@", "malformed patch"),
+        ("@@ -1 +1,9223372036854775805 @@", "malformed patch"),
+        ("@@ -0,9223372036854775806 +0,0 @@", "malformed patch"),
+        ("@@ -1, +1 @@", "missing line number"),
+        ("@@ -1,1 +x @@", "missing line number"),
+        ("@@ -+1 +1 @@", "missing line number"),
+        ("@@ -", "missing line number"),
+        ("@@ -\u{b}1 +1 @@", "missing line number"),
+        ("@@ -1 @@", "malformed patch"),
+        ("@@ -1 +1", "malformed patch"),
+        ("@@ -1 +1 ", "malformed patch"),
+        ("@@ -1 +1x @@", "malformed patch"),
+        ("@@ -1 +1 x@@", "malformed patch"),
+        ("@@ -1;1 +1,1 @@", "malformed patch"),
+        ("@@ -1,1 -1,1 @@", "malformed patch"),
+        ("@@ -1\u{b}+1 @@", "malformed patch"),
+    ] {
+        let err = format!("patch: **** {why} at line 3: {header}\n\n");
+        let want = (2, "patching file f\n".to_owned(), err, "a\n".to_owned());
+        assert_eq!(run(header), want, "{header}");
+    }
+    runs_as_measured(&[
+        (
+            "@@  -1 +1 @@",
+            "a\n",
+            "--- f\n+++ f\n@@  -1 +1 @@\n-a\n+b\n",
+            r#"{"file": "f"}"#,
+            (
+                2,
+                "",
+                "patch: **** Only garbage was found in the patch input.\n",
+                "a\n",
+                None,
+            ),
+        ),
+        (
+            "second hunk too large",
+            "a\nb\n",
+            "--- f\n+++ f\n@@ -1,1 +1,1 @@\n-a\n+A\n@@ -99999999999999999999,1 +2,1 @@\n-b\n+B\n",
+            r#"{"file": "f"}"#,
+            (
+                2,
+                "patching file f\n",
+                "patch: **** line number 99999999999999999999 is too large at line 6: @@ -99999999999999999999,1 +2,1 @@\n\n",
+                "a\nb\n",
+                None,
+            ),
+        ),
+        (
+            "too large in a CRLF patch",
+            "a\n",
+            "--- f\r\n+++ f\r\n@@ -99999999999999999999,1 +1,1 @@\r\n-a\r\n+b\r\n",
+            r#"{"file": "f"}"#,
+            (
+                2,
+                "(Stripping trailing CRs from patch; use --binary to disable.)\npatching file f\n",
+                "patch: **** line number 99999999999999999999 is too large at line 3: @@ -99999999999999999999,1 +1,1 @@\n\n",
+                "a\n",
+                None,
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn a_reject_keeps_a_note_only_after_a_closing_at_pair_and_a_space() {
+    let failed = "patching file f\nHunk #1 FAILED at 1.\n1 out of 1 hunk FAILED -- saving rejects to file f.rej\n";
+    for (header, kept) in [
+        ("@@ -1,1 +1,1 @", "@@ -1 +1 @@"),
+        ("@@ -1,1 +1,1 @@@", "@@ -1 +1 @@"),
+        ("@@ -1,1 +1,1 @@x", "@@ -1 +1 @@"),
+        ("@@ -1,1 +1,1@@", "@@ -1 +1 @@"),
+        ("@@ -1,1 +1,1@@ tail", "@@ -1 +1 @@ tail"),
+        ("@@ -1,1 +1,1 @@ note here", "@@ -1 +1 @@ note here"),
+        ("@@ -1,1 +1,1 @  @@ odd", "@@ -1 +1 @@"),
+        ("@@ -1,1 +1,1 @@\t tab note", "@@ -1 +1 @@"),
+        ("@@ -1,1 +1,1 @@ ", "@@ -1 +1 @@ "),
+        ("@@ -1,1 +1,1 @@  x", "@@ -1 +1 @@  x"),
+    ] {
+        let diff = format!("--- f\n+++ f\n{header}\n-z\n+b\n");
+        let mut host = Host::with(&[("f", "a\n")], &diff);
+        let (status, out, _) = patch(&mut host, r#"{"file": "f"}"#);
+        let rejects = format!("--- f\n+++ f\n{kept}\n-z\n+b\n");
+        let got = (status, &*out, file(&host, "f.rej"));
+        assert_eq!(got, (1, failed, Some(rejects)), "{header}");
+    }
+}
+
+#[test]
+fn misordered_hunks_reach_twice_as_far_each_and_stop_at_the_bound() {
+    let hunks: String = (2..=72)
+        .map(|k| format!("@@ -{k},1 +{k},2 @@\n x\n+ins\n"))
+        .collect();
+    let diff = format!("--- f\n+++ f\n@@ -5,1 +5,1 @@\n-a\n+A\n{hunks}");
+    let mut host = Host::with(&[("f", "a\nb\n")], &diff);
     let (status, out, _) = patch(&mut host, r#"{"fuzz": "2"}"#);
-    assert_eq!(status, 1, "{out}");
-    assert!(out.contains("misordered hunks"), "{out}");
+    let mut want = String::from("patching file f\nHunk #1 succeeded at 1 (offset -4 lines).\n");
+    for k in 2..=72 {
+        let line = if k <= 62 {
+            -6i64 << (k - 2)
+        } else {
+            i64::MIN + 1
+        };
+        want += "misordered hunks! output would be garbled\n";
+        want += &format!("Hunk #{k} FAILED at {line}.\n");
+    }
+    want += "71 out of 72 hunks FAILED -- saving rejects to file f.rej\n";
+    assert_eq!((status, out), (1, want));
 }
 
 #[test]
