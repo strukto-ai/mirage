@@ -197,12 +197,13 @@ async def program_head(
 
     A head carrying a slash is a file the loader runs, which no
     builtin, function or CLI can claim, so it is statted where the
-    line would read it: one without an execute bit, or a directory, is
-    ``Permission denied``, as on PATH. Any other head is searched on PATH, as
-    ``execvp`` searches it: a file in the workspace runs, one without an
-    execute bit is ``Permission denied``, and a name PATH reaches none
-    of Mirage's programs for is missing. Where PATH leaves it to them,
-    it is looked up by name across the layers dispatch consults. A
+    line would read it: one the loader does not run (no execute bit, a
+    directory, a pipe) is ``Permission denied``, as on PATH. Any other
+    head is searched on PATH, as ``execvp`` searches it: a file in the
+    workspace runs, one without an execute bit is ``Permission
+    denied``, and a name PATH reaches none of Mirage's programs for is
+    missing. Where PATH leaves it to them, it is looked up by name
+    across the layers dispatch consults. A
     shell function is not found either, nor a builtin that is the
     shell's own: GNU execs the head through ``execvp``, which sees
     programs and nothing the shell defined, so ``f(){ :; }; find d
@@ -234,10 +235,7 @@ async def program_head(
         row = await stat_path(target) if stat_path is not None else None
         if stat_path is not None and row is None:
             return HeadAnswer(missing, target)
-        if row is not None and (
-            row.type is FileType.DIRECTORY
-            or (row.type is FileType.FILE and not executable(row))
-        ):
+        if row is not None and not executable(row):
             return HeadAnswer("Permission denied", target)
         return HeadAnswer(None)
     sess = session

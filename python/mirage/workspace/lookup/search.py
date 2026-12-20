@@ -54,14 +54,19 @@ EXECUTE_BITS = 0o111
 
 
 def executable(row: FileStat) -> bool:
-    """Whether the loader runs a file: it carries an execute bit, any of
-    the three. A file whose backend keeps no mode shows ``644`` and has
-    none until ``chmod`` gives it one.
+    """Whether the loader runs a file: a regular file carrying an execute
+    bit, any of the three. A directory, a pipe or a device never runs; a
+    file whose backend keeps no mode shows ``644`` and has no bit until
+    ``chmod`` gives it one.
 
     Args:
         row (FileStat): the file as the session stats it.
     """
-    return row.mode is not None and bool(row.mode & EXECUTE_BITS)
+    return (
+        row.type is FileType.FILE
+        and row.mode is not None
+        and bool(row.mode & EXECUTE_BITS)
+    )
 
 
 def stat_by(dispatch: DispatchFn) -> StatPath:

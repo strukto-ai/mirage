@@ -32,7 +32,11 @@ from mirage.commands.spec.usage import (
     input_fail_exit_code,
     read_fail_exit_code,
 )
-from mirage.context.session_context import session_access
+from mirage.context.session_context import (
+    clear_program_invocation,
+    reset_caller,
+    session_access,
+)
 from mirage.errors.fs import enoent, fs_strerror, walk_refusal
 from mirage.errors.render import format_fs_error
 from mirage.errors.types import (
@@ -214,7 +218,10 @@ def scalar_find_flags(
 def nested_shell(execute_fn: ExecuteFn, session_id: str) -> ShellFn:
     """The entry point a command handler runs a nested line through
     (``ctx.shell``): a line it asks for runs in the handler's session,
-    reading the input it is handed, None for the ambient one.
+    reading the input it is handed, None for the ambient one. It is the
+    shell's own line, as ``sh -c`` runs one, so a failure in it is not
+    reported in the words of the program that started the handler
+    (``nohup``, ``env``).
 
     Args:
         execute_fn (ExecuteFn): runs a line in a session.
@@ -222,7 +229,11 @@ def nested_shell(execute_fn: ExecuteFn, session_id: str) -> ShellFn:
     """
 
     async def shell(line: str, stdin: ByteSource | None = None) -> IOResult:
-        return await execute_fn(line, session_id=session_id, stdin=stdin)
+        token = clear_program_invocation()
+        try:
+            return await execute_fn(line, session_id=session_id, stdin=stdin)
+        finally:
+            reset_caller(token)
 
     return shell
 

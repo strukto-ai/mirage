@@ -53,11 +53,15 @@ def test_slash_head_word_runs_the_file(ws):
         ("cd /work && ./run.sh", "./run.sh"),
         ("command /work/run.sh", "/work/run.sh"),
         ("/work/binary", "/work/binary"),
+        ("<(echo echo hi)", "/dev/fd/63"),
+        ("<(yes)", "/dev/fd/63"),
     ],
 )
 def test_a_file_without_an_execute_bit_is_refused(ws, line, named):
     # The loader refuses a file with no execute bit before it looks at
-    # what it holds, as a PATH search refuses one; chmod lets it run.
+    # what it holds, as a PATH search refuses one; chmod lets it run. A
+    # process substitution's pipe is no regular file and never runs, and
+    # is refused before it is read, so an endless producer ends too.
     _run(ws, "printf 'echo ran\\n' > /work/run.sh")
     asyncio.run(
         ws.dispatch(
@@ -81,23 +85,27 @@ def test_relative_path_resolves_against_cwd(ws):
 
 
 @pytest.mark.parametrize(
-    "line",
+    "line,by_path",
     [
-        "bash /work/run.sh",
-        "sh /work/run.sh",
-        "/work/run.sh",
-        "cd /work && ./run.sh",
-        "source /work/run.sh",
-        ". /work/run.sh",
+        ("bash /work/run.sh", False),
+        ("sh /work/run.sh", False),
+        ("/work/run.sh", True),
+        ("cd /work && ./run.sh", True),
+        ("source /work/run.sh", False),
+        (". /work/run.sh", False),
     ],
 )
-def test_scripts_need_no_exec_mode(ws, line):
+def test_scripts_need_no_exec_mode(ws, line, by_path):
     # EXEC is the interpreters' grant: the shell runs a script itself
     # and checks each of its commands like a typed one, while a python3
-    # shebang hands the file to python3, which checks.
+    # shebang hands the file to python3, which checks. Only a run by
+    # path needs the execute bit: bash, sh, source and `.` read the
+    # file without one.
     _run(ws, "printf 'echo ran\\n' > /work/run.sh")
     _run(ws, "printf '#!/usr/bin/env python3\\nprint(1)\\n' > /work/run.py")
-    _run(ws, "chmod +x /work/run.sh /work/run.py")
+    _run(ws, "chmod +x /work/run.py")
+    if by_path:
+        _run(ws, "chmod +x /work/run.sh")
     assert _run(ws, "python3 /work/run.py").exit_code == 126
     assert _run(ws, "/work/run.py").exit_code == 126
     result = _run(ws, line)
@@ -121,6 +129,17 @@ def test_shebang_interpreter_options_apply(ws):
     result = _run(ws, "/work/t.sh")
     assert result.stdout == b"traced\n"
     assert result.stderr == b"+ echo traced\n"
+
+
+def test_a_pipe_with_an_execute_bit_is_refused(ws):
+    # Only a regular file runs: a process substitution's pipe given an
+    # execute bit is still no program.
+    result = _run(ws, 'f() { chmod 700 "$1"; "$1"; }; f <(echo echo hi)')
+    assert result.exit_code == 126
+    assert result.stdout == b""
+    assert result.stderr == (
+        b"environment: line 1: /dev/fd/63: Permission denied\n"
+    )
 
 
 def test_missing_file_is_127(ws):

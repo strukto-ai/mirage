@@ -988,7 +988,7 @@
           }
         },
         {
-          "command": "printf 'echo in-mirage\\n' > /ram/s.sh; /ram/s.sh",
+          "command": "printf 'echo in-mirage\\n' > /ram/s.sh; chmod +x /ram/s.sh; /ram/s.sh",
           "expect": {
             "exit": 0,
             "stdout": "in-mirage\n"

@@ -394,13 +394,16 @@ const CASES: [string, string, string, string, number][] = [
   [
     'exec_refuses_a_path_the_loader_refuses',
     "mkdir -p /data/dir; printf 'echo ran\\n' > /data/run.sh; " +
-      '(exec /data/nope.sh); (cd /data && exec ./run.sh); (exec /data/dir)',
+      '(exec /data/nope.sh); (cd /data && exec ./run.sh); (exec /data/dir); ' +
+      '(exec <(echo echo hi))',
     '',
     'bash: line 1: /data/nope.sh: No such file or directory\n' +
       'bash: line 1: /data/run.sh: Permission denied\n' +
       'bash: line 1: exec: /data/run.sh: cannot execute: Permission denied\n' +
       'bash: line 1: /data/dir: Is a directory\n' +
-      'bash: line 1: exec: /data/dir: cannot execute: Is a directory\n',
+      'bash: line 1: exec: /data/dir: cannot execute: Is a directory\n' +
+      'bash: line 1: /dev/fd/63: Permission denied\n' +
+      'bash: line 1: exec: /dev/fd/63: cannot execute: Permission denied\n',
     126,
   ],
   [

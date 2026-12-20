@@ -25,11 +25,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'echo ran from script\\n' > /data/run.sh && /data/run.sh; echo exit=$?; (exec /data/run.sh); echo exit=$?; printf 'a\\nb\\n' | xargs -n1 /data/run.sh; echo exit=$?; env /data/run.sh; echo exit=$?; chmod +x /data/run.sh && /data/run.sh",
+      "command": "printf 'echo ran from script\\n' > /data/run.sh && /data/run.sh; echo exit=$?; (exec /data/run.sh); echo exit=$?; printf 'a\\nb\\nc\\n' | xargs -P2 -n1 /data/run.sh; echo exit=$?; env /data/run.sh; echo exit=$?; command /data/run.sh; echo exit=$?; timeout 5 /data/run.sh; echo exit=$?; chmod +x /data/run.sh && /data/run.sh",
       "expect": {
         "exit": 0,
-        "stdout": "exit=126\nexit=126\nexit=126\nexit=126\nran from script\n",
-        "stderr": "bash: line 1: /data/run.sh: Permission denied\nbash: line 1: /data/run.sh: Permission denied\nbash: line 1: exec: /data/run.sh: cannot execute: Permission denied\nxargs: /data/run.sh: Permission denied\nenv: '/data/run.sh': Permission denied\n"
+        "stdout": "exit=126\nexit=126\nexit=126\nexit=126\nexit=126\nexit=126\nran from script\n",
+        "stderr": "bash: line 1: /data/run.sh: Permission denied\nbash: line 1: /data/run.sh: Permission denied\nbash: line 1: exec: /data/run.sh: cannot execute: Permission denied\nxargs: /data/run.sh: Permission denied\nenv: '/data/run.sh': Permission denied\nbash: line 1: /data/run.sh: Permission denied\ntimeout: failed to run command '/data/run.sh': Permission denied\n"
       }
     },
     {
@@ -153,11 +153,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/adir && echo k > /data/adir/k.txt && /data/adir; echo exit=$?; (exec /data/adir); echo exit=$?; env /data/adir; echo exit=$?; find /data/adir -name k.txt -exec /data/adir {} \\; ; echo exit=$?",
+      "command": "mkdir -p /data/adir && echo k > /data/adir/k.txt && /data/adir; echo exit=$?; (exec /data/adir); echo exit=$?; env /data/adir; echo exit=$?; nohup /data/adir; echo exit=$?; find /data/adir -name k.txt -exec /data/adir {} \\; ; echo exit=$?",
       "expect": {
         "exit": 0,
-        "stdout": "exit=126\nexit=126\nexit=126\nexit=0\n",
-        "stderr": "bash: line 1: /data/adir: Is a directory\nbash: line 1: /data/adir: Is a directory\nbash: line 1: exec: /data/adir: cannot execute: Is a directory\nenv: '/data/adir': Permission denied\nfind: '/data/adir': Permission denied\n"
+        "stdout": "exit=126\nexit=126\nexit=126\nexit=126\nexit=0\n",
+        "stderr": "bash: line 1: /data/adir: Is a directory\nbash: line 1: /data/adir: Is a directory\nbash: line 1: exec: /data/adir: cannot execute: Is a directory\nenv: '/data/adir': Permission denied\nnohup: failed to run command '/data/adir': Permission denied\nfind: '/data/adir': Permission denied\n"
       }
     },
     {

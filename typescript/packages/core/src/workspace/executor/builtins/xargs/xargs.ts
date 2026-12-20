@@ -59,7 +59,7 @@ import { mergeSignals } from '../../../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../../../utils/async_context.ts'
 import { concat, findBytes } from '../../../../utils/bytes.ts'
 import { shellQuote } from '../../../../utils/quote.ts'
-import { type FileStat, FileType, PathSpec } from '../../../../types.ts'
+import { FileStat, PathSpec } from '../../../../types.ts'
 import type { EvaluationContext } from '../../../evaluation.ts'
 import { execs, shellProgram } from '../../../lookup/lookup.ts'
 import { execFailure, executable, statBy } from '../../../lookup/search.ts'
@@ -952,10 +952,11 @@ function notRun(name: string, status: number, said: Uint8Array): boolean {
 
 /**
  * What xargs says, and the status it stops with, when it cannot exec its
- * command: 127 for nothing to run, 126 for a directory, a file PATH finds
- * or a path names without an execute bit, or a path exec refuses
- * (`./file/child` is not a directory), as GNU's exec answers; null when the
- * command runs. Mirrors Python's _unrunnable.
+ * command: 127 for nothing to run, 126 for a path the loader does not run (a
+ * directory, a pipe, a file without an execute bit), a file PATH finds
+ * without one, or a path exec refuses (`./file/child` is not a directory),
+ * as GNU's exec answers; null when the command runs. Mirrors Python's
+ * _unrunnable.
  */
 async function unrunnable(
   name: string,
@@ -984,8 +985,7 @@ async function unrunnable(
     if (said === null) throw err
     return [`xargs: ${name}: ${said}\n`, CANNOT_EXECUTE_STATUS]
   }
-  const kind = (row as { type?: string } | null)?.type
-  if (kind === FileType.DIRECTORY || (kind === FileType.FILE && !executable(row as FileStat))) {
+  if (row instanceof FileStat && !executable(row)) {
     return [`xargs: ${name}: Permission denied\n`, CANNOT_EXECUTE_STATUS]
   }
   return null
@@ -1166,6 +1166,9 @@ async function* runLines(
         ? await unrunnable(name, session, registry, opts.dispatch ?? null, opts.links ?? null)
         : null
     if (refused !== null) {
+      // Under -P another run's check may have refused first: xargs stops
+      // at the first command it cannot exec, and says so once.
+      if (stopped()) return { results: slot }
       const [line, code] = refused
       slot.push(new IOResult({ stderr: encodeText(line), exitCode: code }))
       stop = code

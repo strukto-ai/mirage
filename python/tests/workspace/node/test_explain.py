@@ -3542,6 +3542,7 @@ async def test_a_relative_path_after_a_cd_the_pass_lost_is_the_gate_s():
             "printf 'echo harmless\\n' > /data/python3; cd /usr/bin",
             session_id="s",
         )
+        await ws.shell("chmod +x /data/python3")
         r = await ws.shell('cd "$(echo /data)" && ./python3', session_id="s")
         assert (r.exit_code, r.stdout) == (0, b"harmless\n")
     finally:

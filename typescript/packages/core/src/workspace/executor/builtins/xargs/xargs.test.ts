@@ -364,7 +364,7 @@ describe('xargs exec refusals', () => {
       const result = await ws.shell('cd /data; echo a | xargs ./a.txt/child')
       expect(result.stderrText).toBe('xargs: ./a.txt/child: Not a directory\n')
       expect(result.exitCode).toBe(126)
-      const refused = await ws.shell("printf 'a\\nb\\n' | xargs -n1 /data/a.txt")
+      const refused = await ws.shell("printf 'a\\nb\\nc\\n' | xargs -P2 -n1 /data/a.txt")
       expect(refused.stderrText).toBe('xargs: /data/a.txt: Permission denied\n')
       expect(refused.exitCode).toBe(126)
     } finally {

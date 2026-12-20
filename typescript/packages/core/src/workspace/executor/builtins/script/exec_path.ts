@@ -30,6 +30,7 @@ import { pathProgram } from '../../../lookup/lookup.ts'
 import { executable, statBy } from '../../../lookup/search.ts'
 import { resolvePath } from '../../../../utils/path.ts'
 import { ExecutionNode } from '../../../types.ts'
+import { FileType } from '../../../../types.ts'
 import { handleCommandBuiltin } from '../command/command.ts'
 import type { ExecuteNodeDeps } from '../../deps.ts'
 import { handleBash } from './bash.ts'
@@ -85,10 +86,10 @@ function shebangWords(script: string): string[] {
  *
  * bash hands a word containing a slash straight to the loader: no
  * builtin, function, or install can claim it, and the file either runs
- * or the shell reports why not. A file without an execute bit is
- * `Permission denied` before its contents are looked at, as the loader
- * refuses it and as a PATH search does; Mirage's own programs under
- * `/usr/bin` always run.
+ * or the shell reports why not. A file without an execute bit, or a pipe
+ * or device (a process substitution's `/dev/fd/63`), is `Permission
+ * denied` before it is read, as the loader refuses it and as a PATH search
+ * does; Mirage's own programs under `/usr/bin` always run.
  *
  * A shebang naming sh or bash (directly or via env) runs through the
  * nested-shell machinery, as does a script with none: the shell checks
@@ -112,6 +113,12 @@ export async function handleExecPath(
 ): Promise<RedirectResult> {
   let session = context.session
   const { dispatch, executeFn, registry, namespace, sink, jobTable } = deps
+  const name = pathProgram(path, session, registry, namespace.sessionLinks(session))
+  if (name === null) {
+    const row = await statBy(dispatch)(resolvePath(path, session.cwd))
+    if (row !== null && row.type !== FileType.DIRECTORY && !executable(row))
+      return scriptError(missingProgram(path)[0], 'Permission denied', CANNOT_EXECUTE_STATUS, path)
+  }
   let data: Uint8Array
   try {
     data = await readScriptBytes(dispatch, path, session.cwd)
@@ -129,12 +136,6 @@ export async function handleExecPath(
       code === 'ENOENT' ? NOT_FOUND_STATUS : CANNOT_EXECUTE_STATUS,
       path,
     )
-  }
-  const name = pathProgram(path, session, registry, namespace.sessionLinks(session))
-  if (name === null) {
-    const row = await statBy(dispatch)(resolvePath(path, session.cwd))
-    if (row !== null && !executable(row))
-      return scriptError(missingProgram(path)[0], 'Permission denied', CANNOT_EXECUTE_STATUS, path)
   }
   if (isBinary(data))
     return scriptError(

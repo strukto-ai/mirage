@@ -810,6 +810,9 @@ async def test_a_path_s_name_grants_nothing_a_closed_tree_withholds():
     ws = _spelled(profiles={"default": closed})
     try:
         await ws.shell("echo 'echo hi' > /s.sh")
+        await ws.dispatch(
+            "setattr", PathSpec.from_str_path("/s.sh"), mode=0o755
+        )
         ran = await ws.shell("/s.sh")
         assert (ran.exit_code, ran.stdout) == (0, b"hi\n")
         assert (await ws.shell("/opt/ls")).exit_code == 126
@@ -1029,7 +1032,7 @@ async def test_a_path_mirage_holds_runs_in_mirage():
     box = Box()
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC, machines=[box])
     try:
-        await ws.shell("echo 'echo hi' > /data/s.sh")
+        await ws.shell("echo 'echo hi' > /data/s.sh; chmod +x /data/s.sh")
         r = await ws.shell("/data/s.sh")
         assert (r.exit_code, r.stdout) == (0, b"hi\n")
         assert box.ran == []

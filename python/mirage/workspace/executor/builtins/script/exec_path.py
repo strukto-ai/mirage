@@ -30,6 +30,7 @@ from mirage.shell.call_stack import CallStack
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS
 from mirage.shell.join import shell_join
 from mirage.shell.voice import shell_voice
+from mirage.types import FileType
 from mirage.utils.path import resolve_path
 from mirage.workspace.evaluation import EvaluationContext, child_context
 from mirage.workspace.executor.builtins.command.command import (
@@ -110,10 +111,11 @@ async def handle_exec_path(
 
     bash hands a word containing a slash straight to the loader: no
     builtin, function, or install can claim it, and the file either
-    runs or the shell reports why not. A file without an execute bit is
-    ``Permission denied`` before its contents are looked at, as the
-    loader refuses it and as a PATH search does; Mirage's own programs
-    under ``/usr/bin`` always run.
+    runs or the shell reports why not. A file without an execute bit,
+    or a pipe or device (a process substitution's ``/dev/fd/63``), is
+    ``Permission denied`` before it is read, as the loader refuses it
+    and as a PATH search does; Mirage's own programs under ``/usr/bin``
+    always run.
 
     A shebang naming sh or bash (directly or via env) runs through the
     nested-shell machinery, as does a script with none: the shell checks
@@ -148,6 +150,20 @@ async def handle_exec_path(
     registry = deps.registry
     sink = deps.sink
     session = context.session
+    name = path_program(
+        path, session, registry, deps.namespace.session_links(session)
+    )
+    if name is None:
+        row = await stat_by(dispatch)(resolve_path(path, session.cwd))
+        if (
+            row is not None
+            and row.type is not FileType.DIRECTORY
+            and not executable(row)
+        ):
+            lead, _, _ = missing_program(path)
+            return script_error(
+                lead, "Permission denied", CANNOT_EXECUTE_STATUS, path
+            )
     try:
         data = await read_script_bytes(dispatch, path, session.cwd)
     except FS_ERRORS as exc:
@@ -167,16 +183,6 @@ async def handle_exec_path(
             # that execs it reports; only the shell names a directory.
             strerror = "Permission denied"
         return script_error(lead, strerror, code, path)
-    name = path_program(
-        path, session, registry, deps.namespace.session_links(session)
-    )
-    if name is None:
-        row = await stat_by(dispatch)(resolve_path(path, session.cwd))
-        if row is not None and not executable(row):
-            lead, _, _ = missing_program(path)
-            return script_error(
-                lead, "Permission denied", CANNOT_EXECUTE_STATUS, path
-            )
     if is_binary(data):
         return script_error(
             f"{shell_voice()}{path}",

@@ -42,12 +42,16 @@ describe('direct path execution', () => {
   })
 
   // The loader refuses a file with no execute bit before it looks at what
-  // it holds, as a PATH search refuses one; chmod lets it run.
+  // it holds, as a PATH search refuses one; chmod lets it run. A process
+  // substitution's pipe is no regular file and never runs, and is refused
+  // before it is read, so an endless producer ends too.
   it.each([
     ['/work/run.sh', '/work/run.sh'],
     ['cd /work && ./run.sh', './run.sh'],
     ['command /work/run.sh', '/work/run.sh'],
     ['/work/binary', '/work/binary'],
+    ['<(echo echo hi)', '/dev/fd/63'],
+    ['<(yes)', '/dev/fd/63'],
   ])('refuses `%s` without an execute bit', async (line, named) => {
     const ws = makeWs()
     await ws.shell("printf 'echo ran\\n' > /work/run.sh")
@@ -69,19 +73,21 @@ describe('direct path execution', () => {
 
   // EXEC is the interpreters' grant: the shell runs a script itself and
   // checks each of its commands like a typed one, while a python3 shebang
-  // hands the file to python3, which checks.
+  // hands the file to python3, which checks. Only a run by path needs the
+  // execute bit: bash, sh, source and `.` read the file without one.
   it.each([
-    'bash /work/run.sh',
-    'sh /work/run.sh',
-    '/work/run.sh',
-    'cd /work && ./run.sh',
-    'source /work/run.sh',
-    '. /work/run.sh',
-  ])('runs `%s` without exec mode', async (line) => {
+    ['bash /work/run.sh', false],
+    ['sh /work/run.sh', false],
+    ['/work/run.sh', true],
+    ['cd /work && ./run.sh', true],
+    ['source /work/run.sh', false],
+    ['. /work/run.sh', false],
+  ] as [string, boolean][])('runs `%s` without exec mode', async (line, byPath) => {
     const ws = makeWs()
     await ws.shell("printf 'echo ran\\n' > /work/run.sh")
     await ws.shell("printf '#!/usr/bin/env python3\\nprint(1)\\n' > /work/run.py")
-    await ws.shell('chmod +x /work/run.sh /work/run.py')
+    await ws.shell('chmod +x /work/run.py')
+    if (byPath) await ws.shell('chmod +x /work/run.sh')
     expect((await ws.shell('python3 /work/run.py')).exitCode).toBe(126)
     expect((await ws.shell('/work/run.py')).exitCode).toBe(126)
     const io = await ws.shell(line)
@@ -95,6 +101,16 @@ describe('direct path execution', () => {
     const io = await ws.shell('/work/t.sh')
     expect(stdoutStr(io)).toBe('traced\n')
     expect(stderrStr(io)).toBe('+ echo traced\n')
+  })
+
+  it('refuses a pipe with an execute bit', async () => {
+    // Only a regular file runs: a process substitution's pipe given an
+    // execute bit is still no program.
+    const ws = makeWs()
+    const io = await ws.shell('f() { chmod 700 "$1"; "$1"; }; f <(echo echo hi)')
+    expect(io.exitCode).toBe(126)
+    expect(stdoutStr(io)).toBe('')
+    expect(stderrStr(io)).toBe('environment: line 1: /dev/fd/63: Permission denied\n')
   })
 
   it('a missing file is 127', async () => {

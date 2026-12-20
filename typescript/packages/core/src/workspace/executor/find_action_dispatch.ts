@@ -153,15 +153,15 @@ export function ranFile(path: string): string {
  * What `execvp` comes to for a head word (`find -exec`, `exec`): whether it
  * finds the program, and whether a shell function shadows it. A head
  * carrying a slash is a file the loader runs, which no builtin, function or
- * CLI can claim, so it is statted where the line would read it: one without
- * an execute bit, or a directory, is `Permission denied`, as on PATH. Any
- * other head is searched on PATH, as `execvp` searches it (`environ`: the
- * PATH the environment exports; the shell's own for its `exec`): a file in
- * the workspace runs, one without an execute bit is `Permission denied`, and
- * a name PATH reaches none of Mirage's programs for is missing. Where PATH
- * leaves it to them, it is looked up by name across the layers dispatch
- * consults, in `session`'s shell. Outside a workspace there is no stat and
- * the loader answers for itself.
+ * CLI can claim, so it is statted where the line would read it: one the
+ * loader does not run (no execute bit, a directory, a pipe) is `Permission
+ * denied`, as on PATH. Any other head is searched on PATH, as `execvp`
+ * searches it (`environ`: the PATH the environment exports; the shell's own
+ * for its `exec`): a file in the workspace runs, one without an execute bit
+ * is `Permission denied`, and a name PATH reaches none of Mirage's programs
+ * for is missing. Where PATH leaves it to them, it is looked up by name
+ * across the layers dispatch consults, in `session`'s shell. Outside a
+ * workspace there is no stat and the loader answers for itself.
  */
 export async function programHead(
   head: string,
@@ -178,10 +178,7 @@ export async function programHead(
     const row = statPath !== null ? await statPath(target) : null
     if (statPath !== null && row === null)
       return { failure: missing, file: target, shadowed: false }
-    if (
-      row !== null &&
-      (row.type === FileType.DIRECTORY || (row.type === FileType.FILE && !executable(row)))
-    )
+    if (row !== null && !executable(row))
       return { failure: 'Permission denied', file: target, shadowed: false }
     return { failure: null, file: null, shadowed: false }
   }

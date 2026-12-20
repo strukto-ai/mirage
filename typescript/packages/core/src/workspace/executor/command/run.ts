@@ -26,7 +26,7 @@ import { specOf } from '../../../commands/spec/builtins.ts'
 import { FlagView } from '../../../commands/spec/flag_view.ts'
 import type { CommandSpec, FlagValue } from '../../../commands/spec/types.ts'
 import { inputFailExitCode, readFailExitCode } from '../../../commands/spec/usage.ts'
-import { sessionAccess } from '../../../context/session_context.ts'
+import { clearProgramInvocation, sessionAccess } from '../../../context/session_context.ts'
 import { enoent, isWalkError, walkRefusal } from '../../../errors/fs.ts'
 import { formatFsError } from '../../../errors/render.ts'
 import { CommandTimeoutError, WalkLimitError } from '../../../errors/types.ts'
@@ -82,7 +82,9 @@ export interface RunOnMountCtx {
 /**
  * The entry point a command handler runs a nested line through (`opts.shell`):
  * the line runs in the calling command's own session, under its signal,
- * reading the input it is handed.
+ * reading the input it is handed. It is the shell's own line, as `sh -c` runs
+ * one, so a failure in it is not reported in the words of the program that
+ * started the handler (`nohup`, `env`). Mirrors Python's `nested_shell`.
  */
 export function nestedShell(
   executeFn: ExecuteFn,
@@ -90,12 +92,14 @@ export function nestedShell(
   signal: AbortSignal | undefined,
 ): ShellFn {
   return (line: string, stdin: ByteSource | null = null) =>
-    executeFn(line, {
-      sessionId: session.sessionId,
-      session,
-      stdin,
-      ...(signal !== undefined ? { signal } : {}),
-    })
+    clearProgramInvocation(() =>
+      executeFn(line, {
+        sessionId: session.sessionId,
+        session,
+        stdin,
+        ...(signal !== undefined ? { signal } : {}),
+      }),
+    )
 }
 
 /**

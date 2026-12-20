@@ -70,7 +70,7 @@ from mirage.shell.constants import (
 )
 from mirage.shell.join import shell_join
 from mirage.shell.variable import ShellVar, VarAttr
-from mirage.types import FileType, PathSpec
+from mirage.types import FileStat, PathSpec
 from mirage.utils.quote import shell_quote
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext
@@ -960,10 +960,11 @@ async def _unrunnable(
     links: NamespaceReader | None,
 ) -> tuple[str, int] | None:
     """What xargs says, and the status it stops with, when it cannot
-    exec its command: 127 for nothing to run, 126 for a directory, a
-    file PATH finds or a path names without an execute bit, or a path
-    exec refuses (``./file/child`` is not a directory), as GNU's exec
-    answers; None when the command runs.
+    exec its command: 127 for nothing to run, 126 for a path the loader
+    does not run (a directory, a pipe, a file without an execute bit),
+    a file PATH finds without one, or a path exec refuses
+    (``./file/child`` is not a directory), as GNU's exec answers; None
+    when the command runs.
 
     Args:
         name (str): the command word.
@@ -997,10 +998,7 @@ async def _unrunnable(
         if said is None:
             raise
         return f"xargs: {name}: {said}\n", CANNOT_EXECUTE_STATUS
-    kind = getattr(row, "type", None)
-    if kind == FileType.DIRECTORY or (
-        kind == FileType.FILE and not executable(row)
-    ):
+    if isinstance(row, FileStat) and not executable(row):
         return f"xargs: {name}: Permission denied\n", CANNOT_EXECUTE_STATUS
     return None
 

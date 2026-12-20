@@ -41,12 +41,13 @@ const logger = getLogger('mirage.workspace.lookup.search')
 const EXECUTE_BITS = 0o111
 
 /**
- * Whether the loader runs a file: it carries an execute bit, any of the
- * three. A file whose backend keeps no mode shows `644` and has none until
- * `chmod` gives it one. Mirrors Python's `executable`.
+ * Whether the loader runs a file: a regular file carrying an execute bit,
+ * any of the three. A directory, a pipe or a device never runs; a file whose
+ * backend keeps no mode shows `644` and has no bit until `chmod` gives it
+ * one. Mirrors Python's `executable`.
  */
 export function executable(row: FileStat): boolean {
-  return row.mode !== null && (row.mode & EXECUTE_BITS) !== 0
+  return row.type === FileType.FILE && row.mode !== null && (row.mode & EXECUTE_BITS) !== 0
 }
 
 /**
