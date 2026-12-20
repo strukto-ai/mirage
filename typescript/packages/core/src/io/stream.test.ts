@@ -224,13 +224,29 @@ function rejectEmptyChunkSize(): void {
   expect(rechunk.bind(null, new Uint8Array(1), 0)).toThrow(RangeError)
 }
 
-async function closeRechunkOnce(): Promise<void> {
+async function closeRechunkOnce(stop: 'early' | 'end'): Promise<void> {
   const source = yieldBytes(encode('abcdef'))
   const closed = vi.spyOn(source, 'return')
   const stream = rechunk(source, 4)
   expect((await stream.next()).value).toEqual(encode('abcd'))
-  await stream.return()
+  if (stop === 'end') expect(await collect(stream)).toBe('ef')
+  else await stream.return()
   expect(closed).toHaveBeenCalledTimes(1)
+}
+
+async function openRechunk(pull: boolean): Promise<void> {
+  const failure = new Error('cannot open the input')
+  const source = {
+    [Symbol.asyncIterator]: vi.fn(() => {
+      throw failure
+    }),
+    return: vi.fn().mockResolvedValue(undefined),
+  }
+  const stream = rechunk(source, 4)
+  if (pull) await expect(stream.next()).rejects.toBe(failure)
+  else await stream.return()
+  expect(source[Symbol.asyncIterator]).toHaveBeenCalledTimes(pull ? 1 : 0)
+  expect(source.return).toHaveBeenCalledTimes(1)
 }
 
 async function closeRechunkOwner(stop: 'early' | 'tail' | 'end'): Promise<void> {
@@ -243,7 +259,10 @@ async function closeRechunkOwner(stop: 'early' | 'tail' | 'end'): Promise<void> 
   const stream = rechunk(source, 4)
   expect((await stream.next()).value).toEqual(encode('abcd'))
   if (stop !== 'early') expect((await stream.next()).value).toEqual(encode('ef'))
-  if (stop === 'end') expect((await stream.next()).done).toBe(true)
+  if (stop === 'end') {
+    expect((await stream.next()).done).toBe(true)
+    expect(source.return).toHaveBeenCalledTimes(1)
+  }
   await stream.return()
   expect(closed).toHaveBeenCalledTimes(stop === 'early' ? 1 : 0)
   expect(source.return).toHaveBeenCalledTimes(1)
@@ -259,7 +278,8 @@ async function closeFailedRechunk(): Promise<void> {
 
 describe('rechunk', () => {
   it('rejects a size that would never advance', rejectEmptyChunkSize)
-  it('closes a partly consumed source once', closeRechunkOnce)
+  it.each(['early', 'end'] as const)('closes a self-iterating source once (%s)', closeRechunkOnce)
+  it.each([true, false])('owns the source before opening its iterator (pull=%s)', openRechunk)
   it.each(['early', 'tail', 'end'] as const)(
     'releases the owner and only cancels a live iterator on close (%s)',
     closeRechunkOwner,
