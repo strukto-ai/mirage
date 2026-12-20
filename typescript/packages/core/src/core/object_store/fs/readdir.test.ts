@@ -207,6 +207,31 @@ async function walked(
 }
 
 describe('object_store makeWalkTree', () => {
+  it('bounds unsettled keys without proving a partial tree', async () => {
+    const keys = ['item-0000', 'item-0001', 'item-0002', 'item-0003', 'item-0004']
+    const store = new FakeStore(Object.fromEntries(keys.map((key) => [`many/${key}`, 'x'])))
+    const walk = makeWalkTree(makeDriver(store))
+    const found: string[] = []
+    const read = async (limit: number): Promise<void> => {
+      for await (const batch of walk(accessor, spec('/many'), limit))
+        for (const [key] of batch) found.push(key)
+    }
+    expect(await codeOf(read(4))).toBe('ENOTSUP')
+    expect(found).toEqual(keys.slice(0, 4))
+    found.length = 0
+    await read(5)
+    expect(found).toEqual([...keys, ''])
+  })
+
+  it('does not promote a possible directory to a file at the cutoff', async () => {
+    const store = new FakeStore({ 'd/a': '', 'd/a.b': '', 'd/a/x': '' })
+    const walk = makeWalkTree(makeDriver(store))
+    const read = async (): Promise<void> => {
+      for await (const batch of walk(accessor, spec('/d'), 2)) expect(batch).toEqual([])
+    }
+    expect(await codeOf(read())).toBe('ENOTSUP')
+  })
+
   it("hands on entries in a walk's order", async () => {
     const names = ['a.txt', 'a/b', 'a-b/c', 'a b', 'dir/sub/f.txt', 'dir.txt', 'z']
     const store = new FakeStore(Object.fromEntries(names.map((name) => [name, 'x'])))

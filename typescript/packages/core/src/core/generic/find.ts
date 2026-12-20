@@ -41,6 +41,7 @@ import {
 } from './find_eval.ts'
 import { type FindArgs, type FindEntry, type PrintfKind } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
+import { walkKey } from '../object_store/fs/readdir.ts'
 
 const logger = getLogger('mirage.core.generic.find')
 
@@ -234,6 +235,73 @@ export class TreeCursor {
       if (row === undefined) return fallback(spec)
       this.rows.delete(spec.virtual)
       return row
+    }
+  }
+
+  /**
+   * Give a capped walk complete sibling lists before it descends. If more
+   * than `lookahead` descendants separate siblings, list just their parent.
+   * Keep the descendants and the stream for the next level.
+   */
+  levels(fallback: WalkFindDeps['readdir'], lookahead: number): WalkFindDeps['readdir'] {
+    const waiting = new Map<string, [string, FileStat][]>()
+    let held = 0
+    let failed = false
+    return async (path, nofollow, limit) => {
+      if (failed) return fallback(path, nofollow, limit)
+      const folder = rstripSlash(path.virtual).slice(this.root.length + 1)
+      const prefix = folder === '' ? '' : folder + '/'
+      const rows = waiting.get(folder) ?? []
+      waiting.delete(folder)
+      held -= rows.length
+      let overflow = false
+      try {
+        while (limit === undefined || rows.length < limit) {
+          const head = this.pending[this.at] ?? (await this.head())
+          if (head === undefined) break
+          const pause = this.budget.run()
+          if (pause !== undefined) await pause
+          const [rel] = head
+          if (rel === '' || !rel.startsWith(prefix)) {
+            if (rel !== '' && compareCodePoints(walkKey(rel), walkKey(prefix)) > 0) break
+            this.at++
+            continue
+          }
+          const parent = rel.substring(0, rel.lastIndexOf('/'))
+          if (parent === folder) rows.push(head)
+          else if (held >= lookahead) {
+            overflow = true
+            break
+          } else {
+            let children = waiting.get(parent)
+            if (children === undefined) {
+              children = []
+              waiting.set(parent, children)
+            }
+            children.push(head)
+            held++
+          }
+          this.at++
+        }
+      } catch (err) {
+        if (
+          !isEacces(err) &&
+          !isEnoent(err) &&
+          !isEnotdir(err) &&
+          (err as { code?: unknown }).code !== 'ENOTSUP'
+        )
+          throw err
+        logger.debug?.(`find: streamed listing of ${path.virtual} failed: ${String(err)}`)
+        failed = true
+        waiting.clear()
+      }
+      if (overflow || failed) return fallback(path, nofollow, limit)
+      return rows.map(([rel, row]) => {
+        const name = `${this.root}/${rel}`
+        if (row.type === FileType.DIRECTORY) return name + '/'
+        this.rows.set(name, row)
+        return name
+      })
     }
   }
 

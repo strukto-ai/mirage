@@ -17,7 +17,9 @@ from mirage.core.generic import types as find_types
 from mirage.core.generic.find_eval import (
     printf_kind,
 )
+from mirage.core.object_store.fs.readdir import walk_key
 from mirage.errors.classify import is_entry_error
+from mirage.errors.types import OperationNotSupportedError
 from mirage.io.stream import close_quietly
 from mirage.io.yield_budget import YieldBudget
 from mirage.types import FileStat, FileType, PathSpec, ReaddirFn
@@ -186,6 +188,87 @@ class TreeCursor:
             return row if row is not None else await fallback(path)
 
         return stat
+
+    def levels(self, fallback: ReaddirFn, lookahead: int) -> ReaddirFn:
+        """Give a capped walk complete sibling lists before it descends.
+
+        Hold at most `lookahead` descendants beyond the current listing.
+        If more separate two siblings, list just their parent through the
+        dispatcher. The next directory can still use the buffered rows
+        and resume the stream where it stopped.
+
+        Args:
+            fallback (ReaddirFn): ordinary one-level listing.
+            lookahead (int): maximum pending descendant rows.
+        """
+        waiting: dict[str, list[tuple[str, FileStat]]] = {}
+        held = 0
+        failed = False
+
+        async def listing(
+            path: PathSpec, *, limit: int | None = None
+        ) -> list[str]:
+            nonlocal held, failed
+            if failed:
+                return await fallback(path, limit=limit)
+            folder = path.virtual.rstrip("/")[len(self._root) + 1 :]
+            prefix = folder + "/" if folder else ""
+            rows = waiting.pop(folder, [])
+            held -= len(rows)
+            overflow = False
+            try:
+                while limit is None or len(rows) < limit:
+                    head = (
+                        self._pending[0]
+                        if self._pending
+                        else await self._head()
+                    )
+                    if head is None:
+                        break
+                    await self._budget.run()
+                    rel, _ = head
+                    if not rel or not rel.startswith(prefix):
+                        if rel and walk_key(rel) > walk_key(prefix):
+                            break
+                        self._pending.popleft()
+                        continue
+                    parent = rel.rpartition("/")[0]
+                    if parent == folder:
+                        rows.append(self._pending.popleft())
+                    elif held >= lookahead:
+                        overflow = True
+                        break
+                    else:
+                        waiting.setdefault(parent, []).append(
+                            self._pending.popleft()
+                        )
+                        held += 1
+            except (
+                PermissionError,
+                FileNotFoundError,
+                NotADirectoryError,
+                OperationNotSupportedError,
+            ) as exc:
+                logger.debug(
+                    "find: streamed listing of %s failed: %s",
+                    path.virtual,
+                    exc,
+                )
+                failed = True
+                waiting.clear()
+            if overflow or failed:
+                return await fallback(path, limit=limit)
+            names = []
+            for rel, row in rows:
+                name = f"{self._root}/{rel}"
+                if row.type == FileType.DIRECTORY:
+                    names.append(name + "/")
+                else:
+                    self._rows[name] = row
+                    names.append(name)
+            return names
+
+        return listing
 
     async def close(self) -> None:
         """Let go of the read, listing no further."""

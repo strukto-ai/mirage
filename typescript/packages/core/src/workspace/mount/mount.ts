@@ -248,6 +248,7 @@ function taken(name: string, kwargs: OpKwargs): void {
   const keywords: Readonly<Record<string, readonly string[]>> = {
     readdir: ['limit'],
     read_tree: ['limit'],
+    walk_tree: ['limit'],
     read: ['offset', 'size', 'version'],
     write: ['atomic'],
     mkdir: ['parents'],

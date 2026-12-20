@@ -203,9 +203,9 @@ class S3VFS(BaseVFS):
         return await _read_tree(self.accessor, path, limit)
 
     def walk_tree(
-        self, path: PathSpec
+        self, path: PathSpec, limit: int | None = None
     ) -> AsyncIterator[list[tuple[str, FileStat]]]:
-        return _walk_tree(self.accessor, path)
+        return _walk_tree(self.accessor, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False

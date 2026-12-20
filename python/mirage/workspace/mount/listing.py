@@ -199,20 +199,40 @@ async def keep_tree(
         key (str): the directory's key.
         tree (dict[str, FileStat]): the read, keyed below ``key``.
     """
+    listings: dict[str, list[FileStat]] = {"": []}
+    for relative in sorted(tree):
+        if relative:
+            _add_row(listings, relative, tree[relative])
+    await _keep_listings(index, key, listings, tree.get(""), refill)
+
+
+def _add_row(
+    listings: dict[str, list[FileStat]], relative: str, row: FileStat
+) -> None:
+    folder = relative.rpartition("/")[0]
+    children = listings.setdefault(folder, [])
+    if children and children[-1].name == row.name:
+        children[-1] = row
+    else:
+        children.append(row)
+    if row.type is FileType.DIRECTORY:
+        listings.setdefault(relative, [])
+
+
+async def _keep_listings(
+    index: IndexCacheStore,
+    key: str,
+    listings: dict[str, list[FileStat]],
+    root: FileStat | None,
+    refill: str | None,
+) -> None:
+    if root is not None:
+        await index.put(key, root)
     base = "" if key == "/" else key
-    listings: dict[str, list[tuple[str, FileStat]]] = {key: []}
-    for relative, row in sorted(tree.items()):
-        if not relative:
-            await index.put(key, row)
-            continue
-        folder, _, _ = relative.rpartition("/")
-        listings.setdefault(f"{base}/{folder}" if folder else key, []).append(
-            (row.name, row)
-        )
-        if row.type is FileType.DIRECTORY:
-            listings.setdefault(f"{base}/{relative}", [])
-    for folder, rows in listings.items():
+    for relative, entries in listings.items():
+        folder = f"{base}/{relative}" if relative else key
         if (await index.list_dir(folder)).entries is None:
+            rows = [(row.name, row) for row in entries]
             if refill is None:
                 await index.set_dir(folder, rows)
             else:
@@ -255,12 +275,19 @@ async def kept_walk(
         refill (str | None): the index's refill token, taken before the
             read began.
     """
-    seen: dict[str, FileStat] = {}
+    # Siblings already arrive in name order. Keep just their rows until
+    # the last batch proves the read complete, without a second tree map.
+    listings: dict[str, list[FileStat]] = {"": []}
+    root = None
     try:
         async for batch in batches:
-            seen.update(batch)
+            for relative, row in batch:
+                if relative:
+                    _add_row(listings, relative, row)
+                else:
+                    root = row
             yield batch
     finally:
         await close_quietly(batches)
-    if "" in seen:
-        await keep_tree(index, key, seen, refill)
+    if root is not None:
+        await _keep_listings(index, key, listings, root, refill)

@@ -17,7 +17,7 @@ import logging
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from mirage.errors.types import (
     OperationNotSupportedError,
@@ -35,10 +35,13 @@ from mirage.workspace.planner.constants import WALK_ROWS
 logger = logging.getLogger(__name__)
 
 ReadTree = Callable[..., Awaitable[dict[str, FileStat] | None]]
-WalkTree = Callable[
-    [PathSpec], Awaitable[AsyncIterator[list[tuple[str, FileStat]]] | None]
-]
 WalkCall = Callable[..., Awaitable[Any]]
+
+
+class WalkTree(Protocol):
+    def __call__(
+        self, path: PathSpec, limit: int | None = None
+    ) -> Awaitable[AsyncIterator[list[tuple[str, FileStat]]] | None]: ...
 
 
 def listing_options(
@@ -155,7 +158,7 @@ def dispatched_walk_tree(
     """
 
     async def walk_tree(
-        path: PathSpec,
+        path: PathSpec, limit: int | None = None
     ) -> AsyncIterator[list[tuple[str, FileStat]]] | None:
         at = _walk_landing(path, landing)
         if (
@@ -167,7 +170,12 @@ def dispatched_walk_tree(
         ):
             return None
         try:
-            result, _ = await dispatch("walk_tree", path, nofollow=True)
+            result, _ = await dispatch(
+                "walk_tree",
+                path,
+                nofollow=True,
+                **listing_options(path, limit),
+            )
             return cast(
                 AsyncIterator[list[tuple[str, FileStat]]] | None, result
             )

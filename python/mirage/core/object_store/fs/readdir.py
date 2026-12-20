@@ -28,7 +28,7 @@ from mirage.core.object_store.driver import (
     WalkFn,
 )
 from mirage.core.object_store.fs.stat import proves_directory
-from mirage.errors.fs import eacces, listing_error
+from mirage.errors.fs import eacces, enotsup, listing_error
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 from mirage.utils import key_prefix as kp
 from mirage.utils.filetype import content_type_for_path
@@ -315,7 +315,7 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
     """
 
     async def walk_tree(
-        accessor: A, path: PathSpec
+        accessor: A, path: PathSpec, limit: int | None = None
     ) -> AsyncIterator[list[tuple[str, FileStat]]]:
         """Every entry under ``path``, keyed below it, in a walk's order
         (``walk_key``), a batch at a time as the listing goes, so a walk
@@ -330,9 +330,14 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
         ``""``, as ``read_tree`` answers it: that row vouches for the
         walk as a whole read, which the mount keeps.
 
+        A run of keys sharing a prefix can delay the first settled row
+        until the end. Decline at the key budget so a capped walk can
+        finish by level without taking an unbounded read.
+
         Args:
             accessor (Accessor): backend accessor.
             path (PathSpec): the directory.
+            limit (int | None): maximum keys before falling back.
         """
         prefix = kp.apply_dir(driver.key_prefix_of(accessor), path.mount_path)
         dirs: set[str] = set()
@@ -364,35 +369,50 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
             name = rel.rsplit("/", 1)[-1]
             place(rel, FileStat(name=name, type=FileType.DIRECTORY), True)
 
-        def settled(reached: str | None) -> list[tuple[str, FileStat]]:
-            out: list[tuple[str, FileStat]] = []
+        # A capped walk consumes a level at a time. Batch its settled
+        # rows, keeping immediate delivery for a reader that can quit.
+        batch_size = 1 if limit is None else 128
+        batch: list[tuple[str, FileStat]] = []
+
+        def settle(reached: str | None) -> None:
             while held and (reached is None or held[0][1] <= reached):
                 _, _, _, rel, row = heapq.heappop(held)
                 if row.type is FileType.FILE and files.get(rel) is not row:
                     continue
                 files.pop(rel, None)
-                out.append((rel, row))
-            return out
+                batch.append((rel, row))
 
         async with driver.connect(accessor) as conn:
             async for entry in driver.list_subtree(conn, prefix):
-                listed = True
                 key = entry.key[len(prefix) :]
+                if limit is not None:
+                    if limit <= 0:
+                        # As in readdir, a capped run of sibling files is
+                        # usable once no later key can turn one into a
+                        # directory. A reader needing even one more row
+                        # must still list the level, never cache this prefix.
+                        folder = key[: key.rfind("/") + 1]
+                        if len(held) == len(files) and all(
+                            rel[: rel.rfind("/") + 1] == folder
+                            and key > rel + "/"
+                            for rel in files
+                        ):
+                            settle(None)
+                        if batch:
+                            yield batch
+                        raise enotsup(driver.vfs, "walk_tree", path)
+                    limit -= 1
+                listed = True
                 rel = key.rstrip("/")
                 parts = rel.split("/")
                 if not rel:
                     continue
-                if "" in parts:
-                    whole = False
-                    for depth in range(1, parts.index("") + 1):
-                        directory("/".join(parts[:depth]))
-                    batch = settled(key)
-                    if batch:
-                        yield batch
-                    continue
-                for depth in range(1, len(parts)):
+                parents = parts.index("") if "" in parts else len(parts) - 1
+                for depth in range(1, parents + 1):
                     directory("/".join(parts[:depth]))
-                if key.endswith("/"):
+                if parents < len(parts) - 1:
+                    whole = False
+                elif key.endswith("/"):
                     directory(rel)
                 elif rel in dirs:
                     whole = False
@@ -406,10 +426,11 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
                     )
                     files[rel] = row
                     place(rel, row, False)
-                batch = settled(key)
-                if batch:
+                settle(key)
+                if len(batch) >= batch_size:
                     yield batch
-        batch = settled(None)
+                    batch = []
+        settle(None)
         if batch:
             yield batch
         if listed and whole:

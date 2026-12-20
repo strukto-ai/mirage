@@ -308,7 +308,7 @@ def _taken(
     """The keywords of ``kwargs`` that ``fn`` takes.
 
     The mount hands every function its ``index``. A readdir must name
-    ``options``, and a read_tree must name ``limit``, to receive them.
+    ``options``, and a subtree read must name ``limit``, to receive them.
     Search overrides also have to name ``index``. Other keywords belong to
     the caller. An unexpected one raises the same TypeError as a direct call.
 
@@ -320,7 +320,11 @@ def _taken(
     bound = fn.func if isinstance(fn, functools.partial) else fn
     target = getattr(bound, "__func__", bound)
     names = _parameters(target)
-    hint = {"readdir": "options", "read_tree": "limit"}.get(name, "")
+    hint = {
+        "readdir": "options",
+        "read_tree": "limit",
+        "walk_tree": "limit",
+    }.get(name, "")
     if names is None:
         parameters = inspect.signature(target).parameters
         parameter = parameters.get(hint)

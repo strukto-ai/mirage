@@ -16,7 +16,7 @@ import { DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts
 import { contentTypeForPath } from '../../../utils/filetype.ts'
 import type { TreeEntry } from '../driver.ts'
 import type { Accessor } from '../../../accessor/base.ts'
-import { eacces, isEacces, listingError } from '../../../errors/fs.ts'
+import { eacces, enotsup, isEacces, listingError } from '../../../errors/fs.ts'
 import * as kp from '../../../utils/key_prefix.ts'
 import { rawPathOf } from '../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
@@ -284,7 +284,7 @@ function settlesAt(rel: string, isDir: boolean): string {
  * read, which the mount keeps. Mirrors Python's `make_walk_tree`.
  */
 export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): WalkFn<A> {
-  return async function* walkTree(accessor, path) {
+  return async function* walkTree(accessor, path, limit) {
     const prefix = kp.applyDir(driver.keyPrefixOf(accessor), path.mountPath)
     const dirs = new Set<string>()
     const files = new Map<string, FileStat>()
@@ -335,8 +335,10 @@ export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A,
       const name = rel.slice(rel.lastIndexOf('/') + 1)
       place(rel, new FileStat({ name, type: FileType.DIRECTORY }), true)
     }
-    const settled = (reached: string | null): [string, FileStat][] => {
-      const out: [string, FileStat][] = []
+    // Capped walks consume a level at a time. Keep immediate delivery for early exit.
+    const batchSize = limit === undefined ? 1 : 128
+    let batch: [string, FileStat][] = []
+    const settle = (reached: string | null): void => {
       for (
         let top = held[0];
         top !== undefined && (reached === null || compareCodePoints(top[1], reached) <= 0);
@@ -346,31 +348,40 @@ export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A,
         const [, , , rel, row] = top
         if (row.type === FileType.FILE && files.get(rel) !== row) continue
         files.delete(rel)
-        out.push([rel, row])
+        batch.push([rel, row])
       }
-      return out
     }
     const { conn, close } = await driver.connect(accessor)
     try {
       for await (const entry of driver.listSubtree(conn, prefix)) {
-        listed = true
         const key = entry.key.slice(prefix.length)
+        if (limit !== undefined && limit-- <= 0) {
+          // As in readdir, a capped run of siblings is usable once no later
+          // key can turn a file into a directory. Never cache this prefix.
+          const folder = key.slice(0, key.lastIndexOf('/') + 1)
+          if (
+            held.length === files.size &&
+            held.every(
+              ([, , , rel]) =>
+                rel.slice(0, rel.lastIndexOf('/') + 1) === folder &&
+                compareCodePoints(key, rel + '/') > 0,
+            )
+          )
+            settle(null)
+          if (batch.length > 0) yield batch
+          throw enotsup(driver.vfs, 'walk_tree', path)
+        }
+        listed = true
         const rel = rstripSlash(key)
         const parts = rel.split('/')
         if (rel === '') continue
-        if (parts.includes('')) {
-          whole = false
-          for (let depth = 1; depth <= parts.indexOf(''); depth++) {
-            directory(parts.slice(0, depth).join('/'))
-          }
-          const batch = settled(key)
-          if (batch.length > 0) yield batch
-          continue
-        }
-        for (let depth = 1; depth < parts.length; depth++) {
+        const empty = parts.indexOf('')
+        const parents = empty < 0 ? parts.length - 1 : empty
+        for (let depth = 1; depth <= parents; depth++) {
           directory(parts.slice(0, depth).join('/'))
         }
-        if (key.endsWith('/')) directory(rel)
+        if (empty >= 0) whole = false
+        else if (key.endsWith('/')) directory(rel)
         else if (dirs.has(rel)) whole = false
         else {
           whole &&= entry.size !== undefined
@@ -383,13 +394,16 @@ export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A,
           files.set(rel, row)
           place(rel, row, false)
         }
-        const batch = settled(key)
-        if (batch.length > 0) yield batch
+        settle(key)
+        if (batch.length >= batchSize) {
+          yield batch
+          batch = []
+        }
       }
     } finally {
       await close()
     }
-    const batch = settled(null)
+    settle(null)
     if (batch.length > 0) yield batch
     if (listed && whole) yield [['', rootRow(path)]]
   }

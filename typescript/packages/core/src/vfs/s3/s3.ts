@@ -115,8 +115,8 @@ export class S3VFS extends BaseVFS<S3Accessor> {
     return s3ReadTree(this.accessor, path, handed?.limit)
   }
 
-  override walkTree(path: PathSpec): AsyncIterable<[string, FileStat][]> {
-    return s3WalkTree(this.accessor, path)
+  override walkTree(path: PathSpec, handed?: Handed): AsyncIterable<[string, FileStat][]> {
+    return s3WalkTree(this.accessor, path, handed?.limit)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
