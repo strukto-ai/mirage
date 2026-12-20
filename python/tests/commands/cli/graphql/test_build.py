@@ -22,6 +22,7 @@ from mirage.core.graphql.errors import GraphQLSpecError
 from mirage.core.graphql.spec import build_source
 from mirage.secrets.config import SecretRef
 from mirage.workspace.snapshot.state import to_state_dict
+from mirage.workspace.tools.types import ResolvedToolInterfaces
 
 DOCUMENT = "query GetTeam($teamId: ID!) { team(id: $teamId) { name } }"
 CONFIG = {"base_url": "https://example.invalid/graphql"}
@@ -130,6 +131,31 @@ async def test_direct_source_schema_survives_unless_config_replaced(
     ) as restored:
         (hit,) = await restored.tools.search("Scores")
         assert hit["outputSchema"]["properties"]["score"] == expected
+
+
+@pytest.mark.asyncio
+async def test_copy_keeps_a_direct_source_schema_without_a_cli() -> None:
+    source = build_source(
+        "query Scores { score }", "type Query { score: Int! }"
+    )
+    with Workspace(
+        {},
+        tools={
+            "tracker": {
+                "spec": source,
+                "config": CONFIG,
+                "interfaces": ResolvedToolInterfaces(
+                    alias="tracker", shell=False, mcp=True, code_mode=True
+                ),
+            }
+        },
+    ) as ws:
+        with await ws.copy() as copied:
+            (hit,) = await copied.tools.search("Scores")
+            assert "cli" not in hit
+            assert hit["outputSchema"]["properties"]["score"] == {
+                "type": "integer"
+            }
 
 
 @pytest.mark.asyncio

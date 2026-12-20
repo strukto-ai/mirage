@@ -1631,7 +1631,10 @@ def reusable_tools(ws: WorkspaceLike) -> ToolOverrides:
     for install in ws.registry.tools.registrations().values():
         name = tool_name(install)
         if isinstance(install, StructuredInstall):
-            overrides[name] = revealed_config_dump(install.config)
+            config = revealed_config_dump(install.config)
+            if isinstance(install.source, GraphQLSource):
+                config["schema_sdl"] = install.source.schema_sdl
+            overrides[name] = config
         else:
             overrides[name] = (
                 install.cli,

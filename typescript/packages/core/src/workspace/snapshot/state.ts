@@ -1319,10 +1319,15 @@ export function reusableMounts(
 export function reusableTools(ws: WorkspaceLike): ToolOverrides {
   const overrides = Object.create(null) as ToolOverrides
   for (const install of ws.registry.tools.registrations().values()) {
-    overrides[toolName(install)] =
-      'source' in install
-        ? install.config
-        : [install.cli, install.config as Record<string, unknown> | null]
+    const name = toolName(install)
+    if ('source' in install) {
+      overrides[name] =
+        'document' in install.source
+          ? { ...install.config, schemaSdl: install.source.schemaSdl }
+          : install.config
+    } else {
+      overrides[name] = [install.cli, install.config as Record<string, unknown> | null]
+    }
   }
   return overrides
 }

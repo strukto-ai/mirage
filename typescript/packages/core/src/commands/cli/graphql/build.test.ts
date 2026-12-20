@@ -122,6 +122,36 @@ it.each([
   },
 )
 
+it('copies a direct source schema without a CLI', async () => {
+  const ws = new Workspace(
+    {},
+    {
+      tools: {
+        tracker: {
+          spec: buildSource('query Scores { score }', 'type Query { score: Int! }'),
+          config: CONFIG,
+          interfaces: { alias: 'tracker', shell: false, mcp: true, codeMode: true },
+        },
+      },
+    },
+  )
+  try {
+    const copy = await ws.copy()
+    try {
+      const [hit] = await copy.tools.search('Scores')
+      expect(hit).not.toHaveProperty('cli')
+      expect(hit?.outputSchema).toEqual({
+        type: 'object',
+        properties: { score: { type: 'integer' } },
+      })
+    } finally {
+      await copy.close()
+    }
+  } finally {
+    await ws.close()
+  }
+})
+
 it('refuses an ambiguous GraphQL schema in a snapshot', async () => {
   const ws = new Workspace({})
   let state
