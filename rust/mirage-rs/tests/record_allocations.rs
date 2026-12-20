@@ -108,13 +108,23 @@ fn short_records_bound_allocation_volume_and_live_input() {
     let rows = row.repeat(16);
     let unended = vec![255; 16 * 1024];
     for bytes in [4 * 1024 * 1024, 64 * 1024 * 1024] {
-        filter_memory(
-            "grep",
-            br#"{"patterns":["absent"],"syntax":"fixed","count":true,"invert":true}"#,
-            br#"{"label":"f"}"#,
-            &unended,
-            bytes,
-        );
+        for flag in [
+            "count",
+            "quiet",
+            "files_with_matches",
+            "files_without_match",
+        ] {
+            let config = serde_json::json!({
+                "patterns": ["absent"], "syntax": "fixed", "invert": true, flag: true
+            });
+            filter_memory(
+                "grep",
+                &serde_json::to_vec(&config).unwrap(),
+                br#"{"label":"f"}"#,
+                &unended,
+                bytes,
+            );
+        }
         let allocated = filter_memory(
             "rg",
             br#"{"pattern":"theta","fixed_string":true,"count_only":true}"#,
@@ -744,6 +754,15 @@ fn giant_record_capacity_is_released() {
 }
 
 fn grep_context_capacity_is_released() {
+    let data = [b"x\n".repeat(262144), b"hit\n".to_vec()].concat();
+    filter_memory(
+        "grep",
+        br#"{"patterns":["hit"],"syntax":"fixed","before":262144}"#,
+        br#"{"label":"in"}"#,
+        &data,
+        data.len(),
+    );
+    assert!(ALLOCATION_CALLS.load(Ordering::Relaxed) < 100);
     let mut stream = mirage_rs::open(
         "grep",
         br#"{"patterns":["hit"],"syntax":"basic","before":1}"#,

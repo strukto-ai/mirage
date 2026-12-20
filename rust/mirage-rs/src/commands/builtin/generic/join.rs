@@ -623,7 +623,11 @@ impl Join {
     }
 
     fn pump(&mut self, out: &mut Vec<u8>) {
+        let limit = out.len().saturating_add(OUTPUT);
         loop {
+            if out.len() >= limit && self.busy() {
+                return;
+            }
             match self.phase {
                 Phase::Open(side) | Phase::AfterHeader(side) => {
                     let header = matches!(self.phase, Phase::AfterHeader(_));
@@ -701,7 +705,7 @@ impl Join {
                     // are handed on as they fill.
                     let [left, right] = &self.groups;
                     while self.config.paired && i < left.len() {
-                        if out.len() >= OUTPUT {
+                        if out.len() >= limit {
                             self.phase = Phase::Pairs(i, j);
                             return;
                         }
@@ -795,7 +799,10 @@ impl Stream for Join {
     }
 
     fn busy(&self) -> bool {
-        matches!(self.phase, Phase::Pairs(..))
+        matches!(
+            self.phase,
+            Phase::Pairs(..) | Phase::Compare | Phase::Tail(_)
+        )
     }
 
     fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
@@ -871,6 +878,35 @@ mod tests {
         let left = b"k l\n".repeat(300);
         let right = b"k r\n".repeat(300);
         assert_eq!(join("{}", &left, &right).0, b"k l r\n".repeat(90000));
+    }
+
+    #[test]
+    fn expanded_unpaired_rows_yield_between_writes() {
+        let config = br#"{"options":[["a","1"],["o","0,2.2"],["e","0123456789abcdef"]],"operands":["a","b"],"argv":["a","b"]}"#;
+        for right in [b"z\n".as_slice(), b""] {
+            let mut stream = open(config).unwrap();
+            let mut out = Vec::new();
+            stream
+                .feed_input(0, &b"x\n".repeat(8192), &mut out)
+                .unwrap();
+            if right.is_empty() {
+                stream.end_input(1, &mut out).unwrap();
+            } else {
+                stream.feed_input(1, right, &mut out).unwrap();
+            }
+            let mut total = 0;
+            loop {
+                assert!(out.len() < OUTPUT + 19);
+                total += out.len();
+                if !stream.busy() {
+                    break;
+                }
+                out.clear();
+                stream.drain(&mut out).unwrap();
+            }
+            assert_eq!(total, 8192 * 19);
+            assert_eq!(stream.wants(), Some(0));
+        }
     }
 
     #[test]

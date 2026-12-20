@@ -66,10 +66,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/cfgA; printf 'hello\\nworld\\nfoo\\nbar\\nbaz\\n' > /data/cfgA/a.txt; printf 'a\\nb\\nc\\n' > /data/cfgA/g1; printf 'x\\na\\ny\\n' > /data/cfgA/g2; printf 'zzz\\n' > /data/cfgA/g0; grep -B -1 world /data/cfgA/a.txt; echo rc=$?; grep -B -0 world /data/cfgA/a.txt; echo rc=$?; grep -B1 a /data/cfgA/g1 /data/cfgA/g2; echo rc=$?",
+      "command": "mkdir -p /data/cfgA; printf 'hello\\nworld\\nfoo\\nbar\\nbaz\\n' > /data/cfgA/a.txt; printf 'a\\nb\\nc\\n' > /data/cfgA/g1; printf 'x\\na\\ny\\n' > /data/cfgA/g2; printf 'zzz\\n' > /data/cfgA/g0; grep -B -1 world /data/cfgA/a.txt; echo rc=$?; grep -B -0 world /data/cfgA/a.txt; echo rc=$?; grep -B1 a /data/cfgA/g1 /data/cfgA/g2; echo rc=$?; seq 1 22000 | grep -F -n -b -x -B18000 21000 | sed -n '1p;18000p;18001p;$='",
       "expect": {
         "exit": 0,
-        "stdout": "rc=2\nworld\nrc=0\n/data/cfgA/g1:a\n--\n/data/cfgA/g2-x\n/data/cfgA/g2:a\nrc=0\n",
+        "stdout": "rc=2\nworld\nrc=0\n/data/cfgA/g1:a\n--\n/data/cfgA/g2-x\n/data/cfgA/g2:a\nrc=0\n3000-13888-3000\n20999-114882-20999\n21000:114888:21000\n18001\n",
         "stderr": "grep: -1: invalid context length argument\n"
       },
       "flags": [
