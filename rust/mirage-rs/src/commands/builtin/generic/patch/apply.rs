@@ -136,50 +136,80 @@ fn sits(
 /// lines used and a hunk expected at line 15 it tries 9, 21, 10, 11, ...,
 /// 20, 22, ... (1-based). There, a hunk expected past the last line it
 /// fits at (`last`) is not tried anywhere.
+///
+/// Probes are restricted to `[first, last]` so positions where `sits`
+/// cannot match are skipped in O(1); pass `first = i64::MIN` only when
+/// `found` accepts any `at <= last` immediately on its first probe (an
+/// empty compared slice `top == stop`).
 pub(super) fn search(
     expected: i64,
     used: i64,
+    first: i64,
     last: i64,
     mut found: impl FnMut(i64) -> bool,
 ) -> Option<i64> {
+    if first > last {
+        return None;
+    }
     if expected < used {
         if expected > last {
             return None;
         }
-        let farthest = 2 * expected - used;
+        let farthest = expected.saturating_mul(2).saturating_sub(used);
+        let start = farthest.saturating_add(1).max(first);
+        let after = used.saturating_add(1).max(first);
         return [farthest, used]
             .into_iter()
-            .chain(farthest + 1..used.min(last + 1))
-            .chain(used + 1..=last)
+            .filter(|at| (first..=last).contains(at))
+            .chain(start..used.min(last.saturating_add(1)))
+            .chain(after..=last)
             .find(|&at| found(at));
+    }
+    let low = used.max(first);
+    if low > last {
+        return None;
+    }
+    if expected > last {
+        return (low..=last).rev().find(|&at| found(at));
+    }
+    if expected < low {
+        return (low..=last).find(|&at| found(at));
     }
     if found(expected) {
         return Some(expected);
     }
-    let mut step = 1;
-    while expected + step <= last || expected - step >= used {
-        if expected + step <= last && found(expected + step) {
-            return Some(expected + step);
+    let max_step = last.abs_diff(expected).max(expected.abs_diff(low));
+    for step in 1..=max_step {
+        if let Some(at) = expected
+            .checked_add_unsigned(step)
+            .filter(|&at| at <= last && found(at))
+        {
+            return Some(at);
         }
-        if expected - step >= used && found(expected - step) {
-            return Some(expected - step);
+        if let Some(at) = expected
+            .checked_sub_unsigned(step)
+            .filter(|&at| at >= low && found(at))
+        {
+            return Some(at);
         }
-        step += 1;
     }
     None
 }
 
 /// Whether `search` ever tries line `at`.
-pub(super) fn is_tried(at: i64, expected: i64, used: i64, last: i64) -> bool {
+pub(super) fn is_tried(at: i64, expected: i64, used: i64, first: i64, last: i64) -> bool {
+    if !(first..=last).contains(&at) {
+        return false;
+    }
     if expected < used {
-        let farthest = 2 * expected - used;
+        let farthest = expected.saturating_mul(2).saturating_sub(used);
         return expected <= last
             && (at == farthest
                 || at == used
-                || (farthest < at && at < used.min(last + 1))
+                || (farthest < at && at < used.min(last.saturating_add(1)))
                 || (used < at && at <= last));
     }
-    at == expected || (expected < at && at <= last) || (used <= at && at < expected)
+    at >= used
 }
 
 /// The 0-based line the hunk is found at with `fuzz`, or None. A hunk with
@@ -195,7 +225,10 @@ fn seek(lines: &[&[u8]], needle: &Needle<'_>, fuzz: i64, expected: i64, used: i6
     if !needle.old.is_empty() {
         let compared = compared_at(needle, fuzz);
         let (above, below) = compared;
-        let last = lines.len() as i64 - (needle.old.len() - needle.trail + below) as i64;
+        let top = needle.lead - above;
+        let stop = needle.old.len() - needle.trail + below;
+        let first = if top < stop { -(top as i64) } else { i64::MIN };
+        let last = lines.len() as i64 - stop as i64;
         let edge = if above > below {
             Some(lines.len() as i64 - needle.old.len() as i64)
         } else if above < below && needle.claimed <= 1 {
@@ -205,8 +238,10 @@ fn seek(lines: &[&[u8]], needle: &Needle<'_>, fuzz: i64, expected: i64, used: i6
         };
         let sits = |at| sits(lines, needle, at, compared, used);
         found = match edge {
-            None => search(expected, used, last, sits),
-            Some(edge) => (is_tried(edge, expected, used, last) && sits(edge)).then_some(edge),
+            None => search(expected, used, first, last, sits),
+            Some(edge) => {
+                (is_tried(edge, expected, used, first, last) && sits(edge)).then_some(edge)
+            }
         };
     }
     found.filter(|&at| at != -1)
