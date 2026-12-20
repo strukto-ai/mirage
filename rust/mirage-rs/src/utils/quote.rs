@@ -130,18 +130,70 @@ fn unprintable(c: Option<char>) -> bool {
     c.is_none() || escaped(c)
 }
 
+/// One byte the way `cmp -b` shows it: cat -v's alphabet, a tab as `^I`.
+pub(crate) fn visible(byte: u8, out: &mut Vec<u8>) {
+    let mut low = byte;
+    if low >= 128 {
+        out.extend_from_slice(b"M-");
+        low -= 128;
+    }
+    match low {
+        127 => out.extend_from_slice(b"^?"),
+        0..32 => out.extend_from_slice(&[b'^', low + 64]),
+        _ => out.push(low),
+    }
+}
+
+const NAMES: [&[u8]; 32] = [
+    b"nul", b"soh", b"stx", b"etx", b"eot", b"enq", b"ack", b"bel", b"bs", b"ht", b"lf", b"vt",
+    b"ff", b"cr", b"so", b"si", b"dle", b"dc1", b"dc2", b"dc3", b"dc4", b"nak", b"syn", b"etb",
+    b"can", b"em", b"sub", b"esc", b"fs", b"gs", b"rs", b"us",
+];
+
+/// A control character's ASCII name, or the byte itself.
+pub(crate) fn named_byte(byte: &u8) -> &[u8] {
+    match *byte {
+        0..=31 => NAMES[usize::from(*byte)],
+        127 => b"del",
+        _ => std::slice::from_ref(byte),
+    }
+}
+
+/// The C escapes for BEL through CR, in byte order.
+const ESCAPES: [&str; 7] = ["\\a", "\\b", "\\t", "\\n", "\\v", "\\f", "\\r"];
+
+fn octal(byte: u8) -> [u8; 3] {
+    [
+        b'0' + (byte >> 6),
+        b'0' + ((byte >> 3) & 7),
+        b'0' + (byte & 7),
+    ]
+}
+
+/// The byte displayed by od -c and hexdump %_c, at most three columns.
+pub(crate) fn dump_char(byte: u8, scratch: &mut [u8; 3]) -> &[u8] {
+    match byte {
+        0 => b"\\0",
+        7..=13 => ESCAPES[usize::from(byte - 7)].as_bytes(),
+        32..=126 => {
+            scratch[0] = byte;
+            &scratch[..1]
+        }
+        _ => {
+            *scratch = octal(byte);
+            scratch
+        }
+    }
+}
+
 fn escape(c: Option<char>, bytes: &[u8], out: &mut Vec<u8>) {
-    match c {
-        Some('\x07') => out.extend_from_slice(b"\\a"),
-        Some('\x08') => out.extend_from_slice(b"\\b"),
-        Some('\t') => out.extend_from_slice(b"\\t"),
-        Some('\n') => out.extend_from_slice(b"\\n"),
-        Some('\x0b') => out.extend_from_slice(b"\\v"),
-        Some('\x0c') => out.extend_from_slice(b"\\f"),
-        Some('\r') => out.extend_from_slice(b"\\r"),
-        _ => bytes
-            .iter()
-            .for_each(|byte| out.extend_from_slice(format!("\\{byte:03o}").as_bytes())),
+    if let Some(ch @ '\x07'..='\r') = c {
+        out.extend_from_slice(ESCAPES[ch as usize - 7].as_bytes());
+    } else {
+        for &byte in bytes {
+            out.push(b'\\');
+            out.extend_from_slice(&octal(byte));
+        }
     }
 }
 
@@ -152,17 +204,14 @@ pub(crate) fn quoted(text: &[u8]) -> String {
     let mut out = String::new();
     for &byte in text {
         match byte {
-            7 => out.push_str("\\a"),
-            8 => out.push_str("\\b"),
-            b'\t' => out.push_str("\\t"),
-            b'\n' => out.push_str("\\n"),
-            11 => out.push_str("\\v"),
-            12 => out.push_str("\\f"),
-            b'\r' => out.push_str("\\r"),
+            7..=13 => out.push_str(ESCAPES[usize::from(byte - 7)]),
             b'\'' => out.push_str("\\'"),
             b'\\' => out.push_str("\\\\"),
             32..=126 => out.push(char::from(byte)),
-            _ => out.push_str(&format!("\\{byte:03o}")),
+            _ => {
+                out.push('\\');
+                out.extend(octal(byte).map(char::from));
+            }
         }
     }
     out

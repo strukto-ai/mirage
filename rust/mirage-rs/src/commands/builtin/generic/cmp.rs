@@ -4,6 +4,7 @@ use serde_json::{Value as Json, json};
 
 use crate::commands::builtin::utils::number;
 use crate::commands::spec::scan_grammar::{Typed, Values, unknown};
+use crate::utils::quote::visible;
 use crate::{Stream, StreamError, constants::OUTPUT, latin1_list, parse_config};
 
 const INTMAX: u64 = i64::MAX as u64;
@@ -155,20 +156,6 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         cursor: 0,
         stderr: Vec::new(),
     }))
-}
-
-/// One byte the way `cmp -b` shows it: cat -v's alphabet, a tab as `^I`.
-fn visible(byte: u8, out: &mut Vec<u8>) {
-    let mut low = byte;
-    if low >= 128 {
-        out.extend_from_slice(b"M-");
-        low -= 128;
-    }
-    match low {
-        127 => out.extend_from_slice(b"^?"),
-        0..32 => out.extend_from_slice(&[b'^', low + 64]),
-        _ => out.push(low),
-    }
 }
 
 fn newlines(data: &[u8]) -> u64 {

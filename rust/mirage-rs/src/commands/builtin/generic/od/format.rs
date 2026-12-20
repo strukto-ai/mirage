@@ -9,6 +9,7 @@ use num_traits::One;
 
 use crate::commands::builtin::utils::integer::{decimal, digits};
 use crate::quoted;
+use crate::utils::quote::{dump_char, named_byte};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Kind {
@@ -33,12 +34,6 @@ pub(super) struct Format {
     /// `z`: the line's bytes in print after its values.
     pub(super) z: bool,
 }
-
-const NAMES: [&[u8]; 33] = [
-    b"nul", b"soh", b"stx", b"etx", b"eot", b"enq", b"ack", b"bel", b"bs", b"ht", b"nl", b"vt",
-    b"ff", b"cr", b"so", b"si", b"dle", b"dc1", b"dc2", b"dc3", b"dc4", b"nak", b"syn", b"etb",
-    b"can", b"em", b"sub", b"esc", b"fs", b"gs", b"rs", b"us", b"sp",
-];
 
 impl Format {
     pub(super) fn new(kind: Kind, size: usize) -> Format {
@@ -333,27 +328,13 @@ impl Column {
             Kind::Named => {
                 let byte = unit[0] & 0x7f;
                 let name = match byte {
-                    0..=32 => NAMES[usize::from(byte)],
-                    127 => b"del",
-                    _ => std::slice::from_ref(&byte),
+                    b'\n' => b"nl".as_slice(),
+                    b' ' => b"sp",
+                    _ => named_byte(&byte),
                 };
                 right(name, width, out);
             }
-            Kind::Char => {
-                let escape: &[u8] = match unit[0] {
-                    0 => b"\\0",
-                    7 => b"\\a",
-                    8 => b"\\b",
-                    9 => b"\\t",
-                    10 => b"\\n",
-                    11 => b"\\v",
-                    12 => b"\\f",
-                    13 => b"\\r",
-                    32..=126 => &unit[..1],
-                    byte => return digits(u64::from(byte), 8, 3, out),
-                };
-                right(escape, width, out);
-            }
+            Kind::Char => right(dump_char(unit[0], &mut [0; 3]), width, out),
             Kind::Signed => {
                 let shift = 64 - 8 * self.format.size as u32;
                 let value = ((raw << shift) as i64) >> shift;

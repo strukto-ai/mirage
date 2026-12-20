@@ -34,6 +34,41 @@
         "stdout": "a       1\nb       2\nc       3\nxa      1\nb       2\nc       3\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "expand_repeated_output_windows_preserve_column",
+      "seq": 17010012,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf '%032768dX\\tY\\n' 0 | tr 0 '\\t' | expand | sha256sum",
+      "expect": {
+        "exit": 0,
+        "stdout": "4f5f1f2ed9c7a6621c61be257d89915b8a4c7edf911d5aa11918a926f923aedf  -\n",
+        "stderr": ""
+      }
     }
   ]
 }
