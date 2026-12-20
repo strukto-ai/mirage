@@ -165,6 +165,33 @@ describe('a long search', () => {
 })
 
 describe('LineRegex', () => {
+  it('resumes counted extents with Unicode offsets', async () => {
+    const block = 'λ'.repeat(5000) + 'needle'
+    const regex = new LineRegex(['.{900}needle.{1600}'], 'extended', false, true)
+    expect(await regex.extents(block.repeat(209))).toEqual(
+      Array.from({ length: 208 }, (_, i) => {
+        const at = (i + 1) * block.length
+        return [at - 906, at + 1600]
+      }),
+    )
+    expect(await regex.extents('needle')).toEqual([])
+    const emojis = '🍐'.repeat(65)
+    const pair = new LineRegex(['🍐{2}x'], 'extended', false, true)
+    expect(await pair.extents(emojis + 'x' + emojis + 'x')).toEqual([
+      [126, 131],
+      [257, 262],
+    ])
+  })
+
+  it('cancels a long automata search and reuses the matcher', async () => {
+    const regex = new LineRegex(['^[a-z]+Q$'], 'extended', false, true)
+    const controller = new AbortController()
+    const search = regex.extents('a'.repeat(16 << 20), controller.signal)
+    controller.abort()
+    await expect(search).rejects.toMatchObject({ name: 'AbortError' })
+    expect(await regex.extents('abcQ')).toEqual([[0, 4]])
+  })
+
   it('selects and extends lines as grep does', async () => {
     const regex = new LineRegex(['ab|abcd', 'x'], 'extended', false, false, true)
     expect(await regex.matches('abcd y')).toBe(true)

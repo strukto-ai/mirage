@@ -860,7 +860,12 @@ impl Grep {
                 };
                 // The records before the first the gate passes hold
                 // no match, so none of them is tested on its own.
-                let Some(at) = self.regex.passes(hay, scan.test, edge) else {
+                let Step::Done(candidate) =
+                    self.regex.passes(hay, scan.test, edge, &mut self.budget)
+                else {
+                    return Step::Paused;
+                };
+                let Some(at) = candidate else {
                     self.spend(edge + 1 - scan.test);
                     scan.test = edge + 1;
                     continue;

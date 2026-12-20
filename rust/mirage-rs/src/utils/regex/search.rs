@@ -347,7 +347,19 @@ impl Automata {
         utf8: bool,
         budget: &mut u64,
     ) -> Result<Step<Option<(usize, usize)>>, ()> {
-        if from > hay.len() {
+        self.find_in(hay, from, hay.len(), utf8, true, budget)
+    }
+
+    pub(super) fn find_in(
+        &mut self,
+        hay: &[u8],
+        from: usize,
+        to: usize,
+        utf8: bool,
+        longest: bool,
+        budget: &mut u64,
+    ) -> Result<Step<Option<(usize, usize)>>, ()> {
+        if from > to {
             return Ok(Step::Done(None));
         }
         let mut search = self.cursor.take().unwrap_or(Search {
@@ -359,7 +371,7 @@ impl Automata {
             let (automaton, input, reverse) = match search.phase {
                 Phase::First => (
                     &mut self.first,
-                    Input::new(hay).span(search.from..hay.len()),
+                    Input::new(hay).span(search.from..to),
                     false,
                 ),
                 Phase::Reverse { end } => (
@@ -371,9 +383,7 @@ impl Automata {
                 ),
                 Phase::Longest { start, .. } => (
                     self.longest.as_mut().ok_or(())?,
-                    Input::new(hay)
-                        .span(start..hay.len())
-                        .anchored(Anchored::Yes),
+                    Input::new(hay).span(start..to).anchored(Anchored::Yes),
                     false,
                 ),
             };
@@ -405,6 +415,8 @@ impl Automata {
                         search.from = start + 1;
                         search.phase = Phase::First;
                         search.scan = Scan::new(search.from);
+                    } else if !longest {
+                        return Ok(Step::Done(Some((start, end))));
                     } else {
                         search.phase = Phase::Longest { start, end };
                         search.scan = Scan::new(start);

@@ -127,6 +127,31 @@ async def test_lines_select_and_extend_like_grep():
     assert regex.needles == (b"ab", b"abcd", b"x")
 
 
+@pytest.mark.asyncio
+async def test_counted_extents_resume_with_unicode_offsets() -> None:
+    block = "λ" * 5000 + "needle"
+    regex = LineRegex([".{900}needle.{1600}"], "extended", utf8=True)
+    line = block * 209
+    assert await regex.extents(line) == [
+        (i * len(block) - 906, i * len(block) + 1600) for i in range(1, 209)
+    ]
+    assert await regex.extents("needle") == []
+    emojis = "🍐" * 65
+    assert await LineRegex(["🍐{2}x"], "extended", utf8=True).extents(
+        emojis + "x" + emojis + "x"
+    ) == [(63, 66), (129, 132)]
+
+
+@pytest.mark.asyncio
+async def test_long_automata_search_cancels_and_reuses_the_matcher() -> None:
+    regex = LineRegex(["^[a-z]+Q$"], "extended", utf8=True)
+    task = asyncio.create_task(regex.extents("a" * (16 << 20)))
+    asyncio.get_running_loop().call_soon(task.cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await regex.extents("abcQ") == [(0, 4)]
+
+
 def test_lines_carry_greps_warnings_and_refusals():
     assert LineRegex(["*a"], "extended").warnings == (
         "* at start of expression",

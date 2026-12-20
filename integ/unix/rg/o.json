@@ -1152,6 +1152,23 @@
         "v",
         "c"
       ]
+    },
+    {
+      "id": "rg_o_counted_classes_around_literal",
+      "seq": 28160002,
+      "targets": [
+        "ram",
+        "disk"
+      ],
+      "command": "printf '%0900dNEEDLE%01600d%0900dNEEDLE%01600d\\n' 0 0 0 0 | rg -o '.{900}NEEDLE.{1600}' | wc -c",
+      "expect": {
+        "exit": 0,
+        "stdout": "5014\n",
+        "stderr": ""
+      },
+      "flags": [
+        "o"
+      ]
     }
   ]
 }

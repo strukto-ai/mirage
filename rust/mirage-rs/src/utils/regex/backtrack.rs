@@ -294,11 +294,14 @@ fn word_byte(b: u8) -> bool {
 }
 
 /// The unit that ends at `pos` of a record starting at `begin`.
-fn unit_before(hay: &[u8], begin: usize, pos: usize, utf8: bool) -> Option<Unit> {
+pub(super) fn unit_before(hay: &[u8], begin: usize, pos: usize, utf8: bool) -> Option<Unit> {
     if pos <= begin {
         return None;
     }
     if utf8 {
+        if hay[pos - 1].is_ascii() {
+            return Some(Unit::Char(char::from(hay[pos - 1])));
+        }
         for start in pos.saturating_sub(4).max(begin)..pos {
             if let Some((unit, len)) = unit_at(hay, start, pos, true) {
                 if start + len == pos && matches!(unit, Unit::Char(_)) {

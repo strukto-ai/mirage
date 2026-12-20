@@ -114,17 +114,24 @@ function words(data: Uint8Array): number[] {
   return out
 }
 
-function spans(subject: Subject, data: Uint8Array): Span[] {
+function spans(line: string, size: number, data: Uint8Array): Span[] {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   const out: Span[] = []
-  let previous = 0
-  let end = 0
+  // Ordered, non-overlapping extents only need one byte and UTF-16 cursor.
+  let pos = 0
+  let offset = 0
+  const index = (target: number): number => {
+    if (size === line.length) return target
+    while (offset < target) {
+      const code = line.codePointAt(pos)
+      if (code === undefined) break
+      offset += code > 0xffff ? 4 : byteLength(code)
+      pos += code > 0xffff ? 2 : 1
+    }
+    return pos
+  }
   for (let at = 0; at + 8 <= data.byteLength; at += 8) {
-    const start = view.getUint32(at, true)
-    const begin = start === previous ? end : subject.index(start)
-    previous = view.getUint32(at + 4, true)
-    end = subject.index(previous)
-    out.push([begin, end])
+    out.push([index(view.getUint32(at, true)), index(view.getUint32(at + 4, true))])
   }
   return out
 }
@@ -369,12 +376,12 @@ export class LineRegex {
    * matches found before it, when a -P search gives up at PCRE2's match limit.
    */
   async extents(line: string, signal?: AbortSignal): Promise<Span[]> {
-    const subject = new Subject(line, this.utf8)
+    const subject = fromByteView(line, this.utf8)
     try {
-      return spans(subject, await this.streams.ask({ op: 'extents' }, subject.data, signal))
+      return spans(line, subject.length, await this.streams.ask({ op: 'extents' }, subject, signal))
     } catch (err) {
       if (err instanceof StreamRefusal)
-        throw new SearchLimit(err.message, spans(subject, err.output))
+        throw new SearchLimit(err.message, spans(line, subject.length, err.output))
       throw err
     }
   }
