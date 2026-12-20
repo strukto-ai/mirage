@@ -14,7 +14,7 @@
 
 import { currentCaller } from '../../../context/session_context.ts'
 import { memoryRoom } from '../../../io/memory.ts'
-import { closeQuietly, ensureStream } from '../../../io/stream.ts'
+import { closeQuietly, ensureStream, OutputStream } from '../../../io/stream.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -25,7 +25,7 @@ import { CycleError, globPrefixMatch, parent, respellOne } from '../../../utils/
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
-import { isConfirmedMissing, isFsError } from '../../../errors/fs.ts'
+import { isConfirmedMissing, isFsError, isEnoent, isEnotdir, isEacces } from '../../../errors/fs.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import { PolicyDenied } from '../../../policy/errors.ts'
 import {
@@ -33,11 +33,13 @@ import {
   type FileStat,
   PathSpec,
   type ReadStreamFn,
+  type ReaddirFn,
+  type StatFn,
   type FileSearchQuery,
 } from '../../../types.ts'
 import { READ_AHEAD_BYTES } from '../../../workspace/dispatcher/read_batch.ts'
 import type { FileBatch } from '../../../workspace/dispatcher/search_batch.ts'
-import type { Context, WalkCharge } from '../../config.ts'
+import type { CommandFnResult, Context, WalkCharge } from '../../config.ts'
 import { WalkLimitError } from '../../../errors/types.ts'
 import type { LinkView, MountView } from '../../../view/types.ts'
 import { readerOf } from '../../../workspace/files.ts'
@@ -65,6 +67,8 @@ import {
   mountView,
   ownOutput,
 } from '../utils/links.ts'
+import { TreeCursor } from '../../../core/generic/find.ts'
+import { WALK_ROWS } from '../../../workspace/planner/constants.ts'
 import { deferSubtrees, treeWalk } from '../../../workspace/planner/walk.ts'
 import { dispatchedCall, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -773,18 +777,86 @@ function searchLookup(files: CommandFiles, ctx: Context): SearchLookup {
   return 'none'
 }
 
-export function searchBinding(
+class SearchWalk {
+  private cursor?: TreeCursor
+  enabled = false
+
+  async close(): Promise<void> {
+    await this.cursor?.close()
+  }
+
+  readers(
+    files: CommandFiles,
+    root: string,
+    limit: number,
+    readdir: ReaddirFn,
+    stat: StatFn,
+  ): [ReaddirFn, StatFn] {
+    this.enabled = true
+    let listed = readdir
+    let stated = stat
+    const listing = async (path: PathSpec) => {
+      if (path.virtual === root) {
+        if (this.cursor !== undefined) return readdir(path)
+        let batches
+        try {
+          batches = await files.walkTree(path, limit)
+        } catch (err) {
+          if (!isEacces(err) && !isEnoent(err) && !isEnotdir(err)) throw err
+          logger.debug?.(`no streamed search of ${root}`, err)
+          batches = null
+        }
+        if (batches !== null) {
+          const [level, levelStat] = treeWalk<string[], FileStat>(
+            (dir, bound, onlyLevel, depth) =>
+              !onlyLevel && dir.virtual === root
+                ? Promise.resolve(null)
+                : files.readTree(dir, bound, onlyLevel, depth),
+            files.readdir,
+            files.stat,
+            true,
+            files.signal,
+          )
+          this.cursor = new TreeCursor(root, batches, files.signal)
+          listed = this.cursor.levels(level, WALK_ROWS, false)
+          stated = this.cursor.stat(levelStat)
+        }
+      }
+      return listed(path)
+    }
+    return [listing, (path) => stated(path)]
+  }
+}
+
+export async function searchBinding(
   files: CommandFiles,
   paths: PathSpec[],
   ctx: Context,
-): SearchBinding | undefined {
-  if (paths.length === 0) return undefined
+  run: (binding: SearchBinding | undefined) => Promise<CommandFnResult>,
+): Promise<CommandFnResult> {
+  if (paths.length === 0) return run(undefined)
   const lookup = searchLookup(files, ctx)
-  return {
-    lookup,
-    inputs: (flags, hints, fixedPattern, originals) =>
-      searchInputs(files, paths, ctx, lookup, flags, hints, fixedPattern, originals),
+  const walk = new SearchWalk()
+  let result: CommandFnResult
+  try {
+    result = await run({
+      lookup,
+      inputs: (flags, hints, fixedPattern, originals) =>
+        searchInputs(files, paths, ctx, lookup, walk, flags, hints, fixedPattern, originals),
+    })
+  } catch (err) {
+    await walk.close()
+    throw err
   }
+  if (!walk.enabled) return result
+  if (result !== null) {
+    const [output, io] = result
+    if (output !== null && !(output instanceof Uint8Array)) {
+      return [new OutputStream(output[Symbol.asyncIterator](), () => walk.close()), io]
+    }
+  }
+  await walk.close()
+  return result
 }
 
 /**
@@ -799,6 +871,7 @@ async function searchInputs(
   paths: PathSpec[],
   ctx: Context,
   lookup: SearchLookup,
+  walk: SearchWalk,
   f: GrepFlags | RgFlags,
   hints: CompiledHints | null,
   fixedPattern: string | null,
@@ -838,8 +911,10 @@ async function searchInputs(
     listingFor?: (path: PathSpec) => string[] | null,
     refused: ReadonlySet<string> = new Set(),
   ): SearchInputs {
-    const [readdir, stat] = treeWalk<string[], FileStat>(
-      early && whole && subtreeLimit === undefined ? deferSubtrees(files.readTree) : files.readTree,
+    let [readdir, stat] = treeWalk<string[], FileStat>(
+      early && whole && subtreeLimit === undefined
+        ? deferSubtrees(files.readTree, files.answers('walk_tree') ? files.walkTree : undefined)
+        : files.readTree,
       files.readdir,
       files.stat,
       whole,
@@ -847,6 +922,24 @@ async function searchInputs(
       subtreeLimit,
       listingFor,
     )
+    const operand = paths.length === 1 ? paths[0] : undefined
+    if (
+      whole &&
+      !early &&
+      listingFor === undefined &&
+      operand !== undefined &&
+      subtreeLimit === undefined &&
+      files.answers('walk_tree') &&
+      operand.dotted === null &&
+      refusable(operand, linksOf(ctx))
+    ) {
+      const root = operand.virtual
+      const table = linksOf(ctx)
+      const limit = mountsOf(ctx)?.walkLimit?.(root) ?? -1
+      if (limit > WALK_ROWS && (table === undefined || table.subtree(root).length === 0)) {
+        ;[readdir, stat] = walk.readers(files, root, limit + 1, readdir, stat)
+      }
+    }
     return {
       read,
       readdir,

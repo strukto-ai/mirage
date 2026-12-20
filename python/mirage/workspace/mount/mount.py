@@ -376,6 +376,8 @@ def _takes_index(fn: Callable[..., Any]) -> bool:
 def _handed_on(
     fn: Callable[..., Any],
     index: IndexCacheStore,
+    consume_all: bool = False,
+    /,
     **stats: FileStat | str | None,
 ) -> dict[str, Any]:
     """The keywords a mount wrapper passes on to the backend function it
@@ -385,6 +387,7 @@ def _handed_on(
     Args:
         fn (Callable[..., Any]): the backend function.
         index (IndexCacheStore): the mount's index.
+        consume_all (bool): a streamed reader intends to consume every byte.
         **stats (FileStat | str | None): the stats the mount resolved,
             and the version a window is pinned to.
     """
@@ -397,6 +400,8 @@ def _handed_on(
     }
     if names is None or "index" in names:
         handed["index"] = index
+    if consume_all and names is not None and "consume_all" in names:
+        handed["consume_all"] = True
     return handed
 
 
@@ -2214,7 +2219,11 @@ class MountEntry:
         return latest_fingerprint(records, path.virtual)
 
     async def _answer(
-        self, index: IndexCacheStore, path: PathSpec
+        self,
+        index: IndexCacheStore,
+        path: PathSpec,
+        *,
+        consume_all: bool = False,
     ) -> Awaitable[ByteSource] | AsyncIterator[bytes]:
         """What the VFS's read of a whole file returns, called with the
         stats it declares.
@@ -2222,10 +2231,11 @@ class MountEntry:
         Args:
             index (IndexCacheStore): the mount's index.
             path (PathSpec): the file, keyed below the mount.
+            consume_all (bool): the reader intends to drain this stream.
         """
         read = self.vfs.read
         handed = await self._handed(read, path, {}, index)
-        return read(path, **_handed_on(read, index, **handed))
+        return read(path, **_handed_on(read, index, consume_all, **handed))
 
     async def _write(
         self, index: IndexCacheStore, path: PathSpec, data: ByteSource
@@ -3850,7 +3860,7 @@ class MountEntry:
         return pipe_below(accessor, key)
 
     async def _streamed(
-        self, scope: PathSpec, index: IndexCacheStore
+        self, scope: PathSpec, index: IndexCacheStore, consume_all: bool
     ) -> AsyncIterator[bytes]:
         """The VFS's read of ``scope`` as a stream, called on the first
         pull and handed the stats it declares.
@@ -3858,15 +3868,20 @@ class MountEntry:
         Args:
             scope (PathSpec): the file, keyed below the mount.
             index (IndexCacheStore): the mount's index.
+            consume_all (bool): the reader intends to drain this stream.
         """
-        source = _as_stream(await self._answer(index, scope))
+        source = _as_stream(
+            await self._answer(index, scope, consume_all=consume_all)
+        )
         try:
             async for chunk in source:
                 yield chunk
         finally:
             await close_quietly(source)
 
-    def read_stream(self, path: str) -> AsyncIterator[bytes]:
+    def read_stream(
+        self, path: str, *, consume_all: bool = False
+    ) -> AsyncIterator[bytes]:
         """The VFS's streamed read of ``path``, framed for later pulls.
 
         The backend runs on each pull, after this frame is gone, so every
@@ -3879,6 +3894,7 @@ class MountEntry:
 
         Args:
             path (str): virtual path.
+            consume_all (bool): the reader intends to drain this stream.
         """
         if self.retiring:
             raise ebusy(self.prefix)
@@ -3889,9 +3905,11 @@ class MountEntry:
         )
         read = self.vfs.read
         source = (
-            self._streamed(scope, self.index)
+            self._streamed(scope, self.index, consume_all)
             if _wants(read) or inspect.iscoroutinefunction(read)
-            else _as_stream(read(scope, **_handed_on(read, self.index)))
+            else _as_stream(
+                read(scope, **_handed_on(read, self.index, consume_all))
+            )
         )
         caller = self._on_mount(current_caller())
         return cast(

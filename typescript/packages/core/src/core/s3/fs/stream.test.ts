@@ -18,6 +18,7 @@ import type * as ClientModule from '../client.ts'
 import { S3Accessor } from '../../../accessor/s3.ts'
 import type { S3Config } from '../../../vfs/s3/config.ts'
 import { materialize } from '../../../io/types.ts'
+import { CHUNK_SIZE } from '../../../io/cooperative.ts'
 import { PathSpec } from '../../../types.ts'
 import { FIRST_WINDOW } from '../../../utils/ranges.ts'
 import { readRange, readStream } from './stream.ts'
@@ -138,11 +139,14 @@ class RangedStore {
   knowsTotal = true
   emptyPastEnd = false
   emptyFrom: number | null = null
+  wholeHeaders: Record<string, unknown>
   totalFrom: number | null = null
   constructor(
     readonly data: Uint8Array,
     public etag = '"e1"',
-  ) {}
+  ) {
+    this.wholeHeaders = { ContentLength: data.byteLength }
+  }
 
   send(cmd: { input: Record<string, unknown> }): Promise<unknown> {
     const input = cmd.input
@@ -161,6 +165,7 @@ class RangedStore {
         Body: this.body(this.data),
         ETag: this.etag,
         $metadata: { httpStatusCode: 200 },
+        ...this.wholeHeaders,
       })
     }
     const [first, wanted] = spelled.replace('bytes=', '').split('-').map(Number) as [number, number]
@@ -242,6 +247,57 @@ async function drain(source: AsyncIterable<Uint8Array>): Promise<number> {
 
 // Mirrors Python's tests/core/s3/fs/test_stream.py.
 describe('core/s3 readStream asks for an object a window at a time', () => {
+  it.each([0, FIRST_WINDOW, MIB])(
+    'streams %i bytes in one GET for a reader that needs EOF',
+    async (size) => {
+      const store = new RangedStore(new Uint8Array(size).fill(7))
+      expect(await drain(readStream(sdkAccessor(store), SPEC, undefined, true))).toBe(size)
+      expect(store.asked).toHaveLength(1)
+      expect(windows(store)).toEqual([])
+    },
+  )
+
+  it('lets a reader that needs EOF stop early', async () => {
+    const store = new RangedStore(new Uint8Array(MIB).fill(7))
+    const source = readStream(sdkAccessor(store), SPEC, undefined, true)[Symbol.asyncIterator]()
+    expect((await source.next()).value).toHaveLength(CHUNK_SIZE)
+    await source.return?.(undefined)
+    expect(store.closed).toBe(1)
+    expect(store.asked).toHaveLength(1)
+  })
+
+  it('fails on a truncated whole GET', async () => {
+    const store = new RangedStore(text('partial'))
+    store.wholeHeaders = { ContentLength: store.data.byteLength + 1 }
+    await expect(
+      drain(readStream(sdkAccessor(store), SPEC, undefined, true)),
+    ).rejects.toMatchObject({
+      code: 'EIO',
+    })
+    expect(store.asked).toHaveLength(1)
+  })
+
+  it.each([
+    { $metadata: { httpStatusCode: 206 } },
+    { ContentRange: 'bytes 0-2/9', ContentLength: 3 },
+    { ContentRange: 'bytes 0-2/*' },
+    { $metadata: { httpStatusCode: 206 }, ContentRange: 'bytes 0-2/9', ContentLength: 3 },
+  ])('rejects a partial answer %j before yielding a prefix', async (headers) => {
+    const store = new RangedStore(text('abc'))
+    store.wholeHeaders = headers
+    const source = readStream(sdkAccessor(store), SPEC, undefined, true)[Symbol.asyncIterator]()
+    await expect(source.next()).rejects.toMatchObject({ code: 'EIO' })
+    expect(store.closed).toBe(1)
+    expect(store.asked).toHaveLength(1)
+  })
+
+  it('drains a whole GET without a length to EOF', async () => {
+    const store = new RangedStore(new Uint8Array(FIRST_WINDOW).fill(7))
+    store.wholeHeaders = {}
+    expect(await drain(readStream(sdkAccessor(store), SPEC, undefined, true))).toBe(FIRST_WINDOW)
+    expect(store.asked).toHaveLength(1)
+  })
+
   it('asks windows that grow on a whole read', async () => {
     const store = new RangedStore(new Uint8Array(9 * MIB).fill(7))
     expect(await drain(readStream(sdkAccessor(store), SPEC))).toBe(9 * MIB)

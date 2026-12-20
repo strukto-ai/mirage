@@ -15,12 +15,13 @@
 import asyncio
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pytest
 
 from mirage.cache.file.config import CacheConfig
+from mirage.cache.index.scope import command_scope
 from mirage.commands.builtin.generic_bind.files import (
     CommandFiles,
     ReadAhead,
@@ -270,6 +271,84 @@ async def test_file_size_answers_a_store_files_unmoved_unpinned_size(
         caller.reset_caller(token)
 
 
+class ResizedRAM(RAMVFS):
+    async def stat(self, path: PathSpec) -> FileStat:
+        row = await super().stat(path)
+        self._store.files["/f"] = b"abcdefg"
+        return replace(row, fingerprint=f"v{row.size}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "expected"), [("tail -c 2", "fg"), ("wc -c", "7 /m/f\n")]
+)
+async def test_a_fingerprint_alone_cannot_pin_the_opened_size(
+    command, expected
+):
+    vfs = ResizedRAM()
+    vfs._store.files["/f"] = b"abcde"
+    with Workspace({"/m": vfs}) as ws:
+        result = await ws.shell(f"{command} /m/f")
+        assert result.exit_code == 0
+        assert await result.stdout_str() == expected
+
+
+class ProbedRAM(RAMVFS):
+    @property
+    def _pins_ranges(self) -> bool:
+        return True
+
+    def __init__(self, fingerprint: str | None) -> None:
+        super().__init__()
+        self._store.files["/f"] = b"abcde"
+        self.stamp = fingerprint
+        self.probes = 0
+        self.windows: list[tuple[int, int | None, str | None]] = []
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        self.probes += 1
+        return replace(await super().stat(path), fingerprint=self.stamp)
+
+    def read(self, path, offset=0, size=None, version=None):
+        assert version == self.stamp
+        self.windows.append((offset, size, version))
+        return super().read(path, offset, size)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("stamp", "requests"), [("v1", 1), (None, 2)])
+async def test_size_checks_reuse_only_this_commands_versioned_stat(
+    stamp, requests
+):
+    vfs = ProbedRAM(stamp)
+    with Workspace({"/m": vfs}) as ws:
+        result = await ws.shell("tail -c 2 /m/f")
+        assert await result.stdout_str() == "de"
+        assert vfs.probes == requests
+        assert vfs.windows == [(3, 2, stamp)]
+        result = await ws.shell("wc -c /m/f")
+        assert await result.stdout_str() == "5 /m/f\n"
+        assert vfs.probes == requests + 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("drop", [True, False])
+async def test_a_cache_drop_or_an_explicit_poll_requires_a_new_stat(drop):
+    vfs = ProbedRAM("v1")
+    path = _path("/m/f")
+    with Workspace({"/m": vfs}) as ws:
+        async with command_scope():
+            first, _ = await ws.dispatch("stat", path)
+            vfs._store.files["/f"] = b"abcdef"
+            vfs.stamp = "v2"
+            if drop:
+                await ws.namespace.registry.drop_caches()
+            second, _ = await ws.dispatch(
+                "stat", path, fresh=True, reuse_probe=drop
+            )
+            assert (first.size, second.size, vfs.probes) == (5, 6, 2)
+
+
 @pytest.mark.asyncio
 async def test_a_glob_read_warms_the_operands_after_it():
     vfs = BatchedRAM()
@@ -315,6 +394,33 @@ async def test_a_glob_read_on_a_live_source_reads_ahead_its_files(cache):
         assert await out.stdout_str() == "x\n" * 12
     assert vfs.reads == ["/r/f00"]
     assert vfs.batches == [[f"/r{name}" for name in names[1:]]]
+
+
+class ReadIntentRAM(RAMVFS):
+    def __init__(self) -> None:
+        super().__init__()
+        self.intent: list[bool] = []
+
+    async def read(self, path, offset=0, size=None, *, consume_all=False):
+        self.intent.append(consume_all)
+        return await super().read(path, offset, size)
+
+
+@pytest.mark.asyncio
+async def test_only_readers_that_need_eof_request_the_whole_stream():
+    vfs = ReadIntentRAM()
+    vfs._store.files["/f"] = b"one\ntwo\n"
+    with Workspace({"/r/": vfs}, cache=None) as ws:
+        for line in (
+            "wc -l /r/f",
+            "sha256sum /r/f",
+            "cat /r/f | head -c 1",
+            "grep -m1 one /r/f",
+            "wc -c /r/f",
+        ):
+            out = await ws.shell(line)
+            assert out.exit_code == 0 and not await out.stderr_str()
+    assert vfs.intent == [True, True, False, False]
 
 
 class DenyC(Policy):

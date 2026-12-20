@@ -32,7 +32,7 @@ async def md5(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    files = command_files(ctx, paths)
+    files = command_files(ctx, paths, consume_all=True)
     resolved = await resolve_or_empty(files, paths)
     if not files.answers("checksum"):
         await files.read_many(resolved)

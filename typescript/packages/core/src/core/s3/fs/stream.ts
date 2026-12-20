@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { rawPathOf } from '../../../utils/key_prefix.ts'
+import { chunks } from '../../../io/cooperative.ts'
 import { closeQuietly, rechunk, sliceStream } from '../../../io/stream.ts'
 import { materialize } from '../../../io/types.ts'
 import { recordStream, revisionFor } from '../../../observe/context.ts'
@@ -77,21 +78,28 @@ async function letGo(ahead: Promise<{ Body?: unknown }>, abort: AbortController)
       logger.debug?.(`s3 window asked ahead failed unread: ${String(err)}`)
     return
   }
-  const body = answer.Body as (AsyncIterable<Uint8Array> & { destroy?: () => void }) | undefined
-  if (body === undefined) return
-  if (typeof body.destroy === 'function') {
-    body.destroy()
-    return
-  }
-  if (typeof body[Symbol.asyncIterator] === 'function') {
+  await discardUnread(answer.Body)
+}
+
+/** A body can expose cleanup only on its iterator. */
+async function discardUnread(value: unknown): Promise<void> {
+  const body = value as AsyncIterable<Uint8Array> | null | undefined
+  if (
+    typeof body?.[Symbol.asyncIterator] === 'function' &&
+    !('destroy' in body || 'cancel' in body || 'return' in body)
+  ) {
     await closeQuietly(body[Symbol.asyncIterator]())
-  }
+  } else await discardBody(body)
 }
 
 /**
  * An S3 object's bytes, a window at a time.
  *
- * The object is asked for in ranged GETs of the sizes `windowSizes` gives, up
+ * A reader that expects to drain the stream gets one GET, still pulled in
+ * bounded chunks. A partial answer to that GET fails before any bytes are
+ * yielded. A complete answer may be chunked without a length.
+ * For other readers the object is asked for in ranged GETs
+ * of the sizes `windowSizes` gives, up
  * to LAST_WINDOW, so a reader that stops early (`head`, `grep -q`, `file`)
  * costs about what it read rather than all a whole-object GET had sent by the
  * time it let go, and a whole read costs a few more requests and no more
@@ -116,12 +124,14 @@ export async function* readStream(
   accessor: S3Accessor,
   path: PathSpec,
   onVersion?: (version: string | null) => void,
+  consumeAll = false,
 ): AsyncIterable<Uint8Array> {
   interface GetAnswer {
     Body?: unknown
     ETag?: string
     VersionId?: string
     ContentRange?: string
+    ContentLength?: number
     $metadata?: { httpStatusCode?: number }
   }
   const virtual = path.virtual
@@ -135,7 +145,9 @@ export async function* readStream(
       send: (cmd: unknown, options?: { abortSignal?: AbortSignal }) => Promise<GetAnswer>
     }
   ).send.bind(client)
-  const ranged = config.presignedUrlProvider === undefined
+  const presigned = config.presignedUrlProvider !== undefined
+  const drain = consumeAll && !presigned
+  const ranged = !drain && !presigned
 
   const pinnedRevision = revisionFor(virtual)
   const asked: Record<string, unknown> = { Bucket: config.bucket, Key: s3Key(rawPath, config) }
@@ -158,13 +170,23 @@ export async function* readStream(
       try {
         answer = await ask(ranged ? 0 : null, length)
       } catch (err) {
-        if (!isUnsatisfiableRange(err)) throw err
+        if (drain || !isUnsatisfiableRange(err)) throw err
         answer = await ask(null, 0)
       }
     } catch (err) {
       if (isNotFound(err)) throw enoent(path)
       if (isDenied(err)) throw eacces(path)
       throw err
+    }
+    if (
+      drain &&
+      (answer.$metadata?.httpStatusCode === 206 ||
+        answer.ContentRange !== undefined ||
+        typeof (answer.Body as AsyncIterable<Uint8Array> | undefined)?.[Symbol.asyncIterator] !==
+          'function')
+    ) {
+      await discardUnread(answer.Body)
+      throw fsError(path, 'EIO')
     }
     const rec = recordStream('read', virtual, VFSName.S3)
     const { fingerprint, revision } = fpRevFromS3Response(answer)
@@ -173,7 +195,7 @@ export async function* readStream(
     } catch (err) {
       // A version refused on the answer's headers ends the read before its
       // body is read, and the body's transfer with it.
-      await discardBody(answer.Body)
+      await discardUnread(answer.Body)
       throw err
     }
     if (rec !== null) {
@@ -203,13 +225,14 @@ export async function* readStream(
       const grown = sizes.next().value
       let following = at + length
       const more = known !== null && following < known
-      const wholeObject = whole(answer)
+      const wholeObject = drain || whole(answer)
       const prefetch = more && length >= PREFETCH_WINDOW && !wholeObject
       let skip = wholeObject ? at : 0
       let received = 0
       const body = answer.Body as AsyncIterable<Uint8Array> | undefined
       if (body !== undefined && typeof body[Symbol.asyncIterator] === 'function') {
-        for await (const piece of rechunk(body, DEFAULT_CHUNK_SIZE)) {
+        const pieces = drain ? chunks(body) : rechunk(body, DEFAULT_CHUNK_SIZE)
+        for await (const piece of pieces) {
           received += piece.byteLength
           if (rec !== null) rec.bytes += piece.byteLength
           if (skip > 0 && skip >= piece.byteLength) {
@@ -226,7 +249,11 @@ export async function* readStream(
           yield out
         }
       }
-      if (wholeObject) break
+      if (wholeObject) {
+        if (drain && answer.ContentLength !== undefined && received !== answer.ContentLength)
+          throw fsError(path, 'EIO')
+        break
+      }
       if (size === null) {
         if (!ranged) break
         // A short answer that names its range but no total proves no end: a

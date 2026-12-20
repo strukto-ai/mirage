@@ -302,11 +302,13 @@ export function walkKey(rel: string): string {
  * place in a walk's order: past every key that could still sort ahead of it
  * once `/` sorts first (`a/` keys come after `a.txt` but walk before it), and,
  * for a file, past every key it could prefix, which would make its name a
- * directory, as a readdir lists it. Mirrors Python's `_settles_at`.
+ * directory, as a readdir lists it. A separator at the start of a segment
+ * would create an empty name, so it cannot move a sibling ahead of this one.
+ * Mirrors Python's `_settles_at`.
  */
 function settlesAt(rel: string, isDir: boolean): string {
-  for (let at = 0; at < rel.length; at++) {
-    if ((rel[at] ?? '') < '/') return `${rel.slice(0, at)}0`
+  for (let at = 1; at < rel.length; at++) {
+    if ((rel[at] ?? '') < '/' && rel[at - 1] !== '/') return `${rel.slice(0, at)}0`
   }
   return isDir ? rel : `${rel}0`
 }

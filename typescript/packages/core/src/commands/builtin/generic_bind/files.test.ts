@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, it } from 'vitest'
+import { commandScope } from '../../../cache/index/scope.ts'
 import { currentCaller, bindCaller, setMountGate } from '../../../context/session_context.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { GlobLimitError } from '../../../errors/types.ts'
@@ -348,6 +349,95 @@ describe('fileSize', () => {
   })
 })
 
+class ResizedRAM extends RAMVFS {
+  override async stat(path: PathSpec): Promise<FileStat> {
+    const row = await super.stat(path)
+    this.store.files.set('/f', ENC.encode('abcdefg'))
+    return new FileStat({
+      name: row.name,
+      type: row.type,
+      size: row.size,
+      fingerprint: `v${String(row.size)}`,
+    })
+  }
+}
+
+it.each([
+  ['tail -c 2', 'fg'],
+  ['wc -c', '7 /m/f\n'],
+])('a fingerprint alone cannot pin the opened size for %s', async (command, expected) => {
+  const vfs = new ResizedRAM()
+  vfs.store.files.set('/f', ENC.encode('abcde'))
+  const ws = new Workspace({ '/m': vfs })
+  open.push(ws)
+  const result = await ws.shell(`${command} /m/f`)
+  expect([result.exitCode, DEC.decode(result.stdout)]).toEqual([0, expected])
+})
+
+class ProbedRAM extends RAMVFS {
+  override pinsRanges(): boolean {
+    return true
+  }
+  probes = 0
+  stamp: string | null
+  readonly windows: [number, number | null, string | undefined][] = []
+
+  constructor(stamp: string | null) {
+    super()
+    this.stamp = stamp
+    this.store.files.set('/f', ENC.encode('abcde'))
+  }
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    this.probes++
+    const row = await super.stat(path)
+    return new FileStat({ name: row.name, type: row.type, size: row.size, fingerprint: this.stamp })
+  }
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+    signal?: AbortSignal,
+  ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
+    expect(handed?.version ?? null).toBe(this.stamp)
+    this.windows.push([offset, size, handed?.version])
+    return super.read(path, handed, offset, size, signal)
+  }
+}
+
+it.each([
+  ['v1', 1],
+  [null, 2],
+] as const)('reuses only this command’s versioned stat (%s)', async (stamp, requests) => {
+  const vfs = new ProbedRAM(stamp)
+  const ws = new Workspace({ '/m': vfs })
+  open.push(ws)
+  expect(DEC.decode((await ws.shell('tail -c 2 /m/f')).stdout)).toBe('de')
+  expect(vfs.probes).toBe(requests)
+  expect(vfs.windows).toEqual([[3, 2, stamp ?? undefined]])
+  expect(DEC.decode((await ws.shell('wc -c /m/f')).stdout)).toBe('5 /m/f\n')
+  expect(vfs.probes).toBe(requests + 2)
+})
+
+it.each([true, false])('refreshes after a drop or explicit poll (drop=%s)', async (drop) => {
+  const vfs = new ProbedRAM('v1')
+  const ws = new Workspace({ '/m': vfs })
+  open.push(ws)
+  await commandScope(async () => {
+    const first = (await ws.dispatch('stat', '/m/f')) as FileStat
+    vfs.store.files.set('/f', ENC.encode('abcdef'))
+    vfs.stamp = 'v2'
+    if (drop) await ws.registry.dropCaches()
+    const second = (await ws.dispatch('stat', '/m/f', [], {
+      fresh: true,
+      reuse_probe: drop,
+    })) as FileStat
+    expect([first.size, second.size, vfs.probes]).toEqual([5, 6, 2])
+  })
+})
+
 it('warms the operands after a glob read', async () => {
   const vfs = new BatchedRAM()
   const names = Array.from({ length: 12 }, (_, i) => `/f${String(i).padStart(2, '0')}`)
@@ -400,6 +490,38 @@ it.each([
   expect(DEC.decode(out.stdout)).toBe('x\n'.repeat(12))
   expect(vfs.reads).toEqual(['/r/f00'])
   expect(vfs.batches).toEqual([names.slice(1).map((name) => `/r${name}`)])
+})
+
+class ReadIntentRAM extends RAMVFS {
+  readonly intent: boolean[] = []
+
+  override async read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<ByteSource> {
+    this.intent.push(handed?.consumeAll === true)
+    return await (super.read(path, handed, offset, size) as Promise<ByteSource>)
+  }
+}
+
+it('requests the whole stream only for readers that need EOF', async () => {
+  const vfs = new ReadIntentRAM()
+  vfs.store.files.set('/f', ENC.encode('one\ntwo\n'))
+  const ws = new Workspace({ '/r': vfs })
+  open.push(ws)
+  for (const line of [
+    'wc -l /r/f',
+    'sha256sum /r/f',
+    'cat /r/f | head -c 1',
+    'grep -m1 one /r/f',
+    'wc -c /r/f',
+  ]) {
+    const out = await ws.shell(line)
+    expect([out.exitCode, DEC.decode(out.stderr)]).toEqual([0, ''])
+  }
+  expect(vfs.intent).toEqual([true, true, false, false])
 })
 
 const denyC: Policy = {

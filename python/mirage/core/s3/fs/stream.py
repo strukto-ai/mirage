@@ -31,6 +31,7 @@ from mirage.core.s3.constants import LAST_WINDOW, PREFETCH_WINDOW
 from mirage.core.s3.fs.read import _fp_rev_from_s3_response, _total
 from mirage.errors.fs import eacces, enoent, fs_error
 from mirage.errors.types import FsCondition
+from mirage.io.cooperative import CHUNK_SIZE
 from mirage.observe.context import record_stream, revision_for
 from mirage.types import PathSpec
 from mirage.utils.ranges import (
@@ -85,13 +86,18 @@ def _whole(response: dict[str, Any]) -> bool:
 async def read_stream(
     accessor: S3Accessor,
     path_spec: PathSpec,
-    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    chunk_size: int | None = None,
     *,
     on_version: Callable[[str | None], None] | None = None,
+    consume_all: bool = False,
 ) -> AsyncIterator[bytes]:
     """Async generator yielding chunks of an S3 object, a window at a time.
 
-    The object is asked for in ranged GETs of the sizes ``window_sizes``
+    A reader that expects to drain the stream gets one GET, still pulled
+    in bounded chunks. A partial answer to that GET fails before any
+    bytes are yielded. A complete answer may be chunked without a length.
+    For other readers the object is asked for in
+    ranged GETs of the sizes ``window_sizes``
     gives, up to ``LAST_WINDOW``, so a reader that stops early (``head``,
     ``grep -q``, ``file``) costs about what it read rather than all a
     whole-object GET had sent by the time it let go, and a whole read
@@ -116,10 +122,14 @@ async def read_stream(
     Args:
         accessor (S3Accessor): S3 accessor.
         path_spec (PathSpec): Object path.
-        chunk_size (int): Size of each chunk in bytes.
+        chunk_size (int | None): Size of each chunk in bytes. A full
+            scan defaults to the command reader's cooperative chunk size.
         on_version (Callable | None): receive the token of this exact stream.
+        consume_all (bool): the reader expects to reach EOF.
     """
     virtual = path_spec.virtual
+    if chunk_size is None:
+        chunk_size = CHUNK_SIZE if consume_all else DEFAULT_CHUNK_SIZE
     pinned_revision = revision_for(virtual)
     config = accessor.config
     # The accessor's cached client, not a fresh one. It outlives this
@@ -136,11 +146,10 @@ async def read_stream(
     size = next(sizes)
     try:
         try:
-            response = await client.get_object(
-                **asked, Range=range_header(0, size)
-            )
+            first = {} if consume_all else {"Range": range_header(0, size)}
+            response = await client.get_object(**asked, **first)
         except Exception as exc:
-            if not is_unsatisfiable_range(exc):
+            if consume_all or not is_unsatisfiable_range(exc):
                 raise
             response = await client.get_object(**asked)
     except Exception as exc:
@@ -149,6 +158,15 @@ async def read_stream(
         if is_denied(exc):
             raise eacces(virtual) from exc
         raise
+    if consume_all:
+        meta = response.get("ResponseMetadata")
+        if (
+            response.get("Body") is None
+            or response.get("ContentRange") is not None
+            or (isinstance(meta, dict) and meta.get("HTTPStatusCode") == 206)
+        ):
+            await _discard_unread(response.get("Body"))
+            raise fs_error(virtual, FsCondition.EIO)
     rec = record_stream("read", virtual, "s3")
     fingerprint, revision = _fp_rev_from_s3_response(response)
     if on_version is not None:
@@ -184,7 +202,7 @@ async def read_stream(
             grown = next(sizes)
             following = at + size
             more = total is not None and following < total
-            whole = _whole(response)
+            whole = consume_all or _whole(response)
             prefetch = more and size >= PREFETCH_WINDOW and not whole
             skip = at if whole else 0
             received = 0
@@ -209,6 +227,10 @@ async def read_stream(
                         )
                     yield chunk
             if whole:
+                if consume_all:
+                    expected = response.get("ContentLength")
+                    if expected is not None and received != expected:
+                        raise fs_error(virtual, FsCondition.EIO)
                 break
             if total is None:
                 # A short answer that names its range but no total proves no
@@ -273,5 +295,14 @@ async def _let_go(ahead: asyncio.Future[dict[str, Any]]) -> None:
         if not isinstance(outcome, asyncio.CancelledError):
             logger.debug("s3 window asked ahead failed unread: %r", outcome)
         return
-    async with closing_body(outcome["Body"]):
+    await _discard_unread(outcome["Body"])
+
+
+async def _discard_unread(body: Any) -> None:
+    """Release a body without starting to consume it.
+
+    Args:
+        body (Any): the unopened GET body.
+    """
+    async with closing_body(body):
         pass

@@ -23,6 +23,8 @@ import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import type { MountView } from '../../view/types.ts'
 import { WALK_ROWS } from './constants.ts'
 import {
+  type ReadTree,
+  type WalkTree,
   WalkBudget,
   deferSubtrees,
   dispatchedReadTree,
@@ -252,6 +254,164 @@ describe('treeWalk', () => {
     ])
     expect(mount.calls).toEqual([])
   })
+
+  it('uses the remaining level budget for a single child on a paged walk', async () => {
+    const calls: [string, string, number | undefined][] = []
+    const streamed: WalkTree = (path, limit) => {
+      calls.push(['stream', path.virtual, limit])
+      return Promise.resolve(null)
+    }
+    const read: ReadTree = (path, limit, level) => {
+      expect(level).toBe(true)
+      calls.push(['level', path.virtual, limit])
+      return Promise.resolve(
+        path.virtual === '/m'
+          ? new Map([['a', new FileStat({ name: 'a', type: DIR })]])
+          : new Map([['x', new FileStat({ name: 'x', type: FILE, size: 2 })]]),
+      )
+    }
+    const mount = new Mount()
+    const [listing, stat] = treeWalk(deferSubtrees(read, streamed), mount.readdir, mount.stat)
+    await listing(at('/m'), false, 9000)
+    expect(await listing(at('/m/a'), false, 8999)).toEqual(['/m/a/x'])
+    expect((await stat(at('/m/a/x'))).size).toBe(2)
+    expect(calls).toEqual([
+      ['level', '/m', WALK_ROWS],
+      ['stream', '/m/a', 8999],
+      ['level', '/m/a', 8999],
+    ])
+    expect(mount.calls).toEqual([])
+  })
+
+  it('uses one single-child stream for the level and its subtrees', async () => {
+    const calls: ([string, number | undefined] | string)[] = []
+    const top = new FileStat({ name: 'src', type: DIR })
+    const leaf = new FileStat({ name: 'x', type: FILE, size: 2 })
+    async function* pages(): AsyncGenerator<[string, FileStat][]> {
+      try {
+        yield [
+          ['a', top.with({ name: 'a' })],
+          ['a/x', leaf],
+        ]
+        await Promise.resolve()
+        yield [
+          ['b', top.with({ name: 'b' })],
+          ['b/c', top.with({ name: 'c' })],
+        ]
+        yield [
+          ['b/c/x', leaf],
+          ['empty', top.with({ name: 'empty' })],
+        ]
+        yield [
+          ['x', leaf],
+          ['', top],
+        ]
+      } finally {
+        calls.push('closed')
+      }
+    }
+    const streamed: WalkTree = (path, limit) => {
+      calls.push([path.virtual, limit])
+      return Promise.resolve(pages())
+    }
+    const mount = new Mount(null, undefined, new Map([['src', top]]))
+    const [listing, stat] = treeWalk(
+      deferSubtrees(mount.readTree, streamed),
+      mount.readdir,
+      mount.stat,
+      true,
+      undefined,
+      3,
+    )
+    expect(await listing(at('/m'), false, 9000)).toEqual(['/m/src'])
+    expect(calls).toEqual([])
+    expect(await listing(at('/m/src'), false, 8999)).toEqual([
+      '/m/src/a',
+      '/m/src/b',
+      '/m/src/empty',
+      '/m/src/x',
+    ])
+    expect(calls).toEqual([['/m/src', 8999], 'closed'])
+    expect(await stat(at('/m/src/x'))).toEqual(leaf)
+    expect(await listing(at('/m/src/a'))).toEqual(['/m/src/a/x'])
+    expect(await listing(at('/m/src/b'))).toEqual(['/m/src/b/c'])
+    expect(await listing(at('/m/src/b/c'))).toEqual(['/m/src/b/c/x'])
+    expect(await stat(at('/m/src/b/c/x'))).toEqual(leaf)
+    expect(await listing(at('/m/src/empty'))).toEqual([])
+    expect(mount.levels).toEqual(['/m'])
+    expect(mount.asked).toEqual([])
+    expect(mount.calls).toEqual([])
+  })
+
+  it.each(['unavailable', 'refused', 'oversized'])(
+    'batches siblings below a single directory when the stream is %s',
+    async (fallback) => {
+      const calls: [string, number | undefined, boolean][] = []
+      const streams: ([string, number | undefined] | string)[] = []
+      const bound = 32
+      const folders = new Map<string, FileStat>()
+      for (let i = 0; i < 20; i++) {
+        const name = `d${String(i).padStart(2, '0')}`
+        folders.set(name, new FileStat({ name, type: DIR }))
+      }
+      const leaf = new FileStat({ name: 'x', type: FILE, size: 2 })
+      async function* pages(path: PathSpec): AsyncGenerator<[string, FileStat][]> {
+        try {
+          yield [
+            ['d00', new FileStat({ name: 'd00', type: DIR })],
+            ['d00/stale', leaf.with({ name: 'stale' })],
+          ]
+          await Promise.resolve()
+          if (fallback === 'refused') throw enotsup('ram', 'walk_tree', path)
+          yield Array.from({ length: bound }, (_, i) => {
+            const name = `f${String(i)}`
+            return [`d00/${name}`, leaf.with({ name })]
+          })
+          throw new Error('the walk read past the subtree bound')
+        } finally {
+          streams.push('closed')
+        }
+      }
+      const streamed: WalkTree = (path, limit) => {
+        streams.push([path.virtual, limit])
+        return Promise.resolve(fallback === 'unavailable' ? null : pages(path))
+      }
+      const read: ReadTree = (path, limit, level = false) => {
+        calls.push([path.virtual, limit, level])
+        if (path.virtual === '/m')
+          return Promise.resolve(new Map([['src', new FileStat({ name: 'src', type: DIR })]]))
+        expect(path.virtual).toBe('/m/src')
+        if (level) return Promise.resolve(folders)
+        return Promise.resolve(new Map([...folders.keys()].map((name) => [`${name}/x`, leaf])))
+      }
+      const mount = new Mount()
+      const [listing, stat] = treeWalk(
+        deferSubtrees(read, streamed),
+        mount.readdir,
+        mount.stat,
+        true,
+        undefined,
+        bound,
+      )
+      await listing(at('/m'), false, 9000)
+      expect(await listing(at('/m/src'), false, 8999)).toEqual(
+        [...folders.keys()].map((name) => `/m/src/${name}`),
+      )
+      expect(streams).toEqual([['/m/src', 8999], ...(fallback === 'unavailable' ? [] : ['closed'])])
+      expect(calls).toEqual([
+        ['/m', bound, true],
+        ['/m/src', 8999, true],
+      ])
+      for (const name of folders.keys()) {
+        const folder = `/m/src/${name}`
+        expect(await listing(at(folder), false, 2)).toEqual([`${folder}/x`])
+        expect(await stat(at(`${folder}/x`))).toEqual(leaf)
+      }
+      expect(calls.slice(2)).toEqual([['/m/src', bound, false]])
+      expect(streams).toHaveLength(fallback === 'unavailable' ? 1 : 2)
+      expect(mount.calls).toEqual([])
+    },
+  )
 
   it('does not retry a declined deferred batch for each child', async () => {
     const calls: [string, number | undefined, boolean][] = []

@@ -162,6 +162,61 @@ async function run(
   }
 }
 
+class PagedRAM extends RAMVFS {
+  calls: [string, number | undefined][] = []
+  closed = 0
+  constructor(private readonly refuse = false) {
+    super()
+  }
+
+  override async *walkTree(path: PathSpec, handed?: Handed): AsyncGenerator<[string, FileStat][]> {
+    this.calls.push([path.virtual, handed?.limit])
+    try {
+      const rows = await super.readTree(path)
+      if (rows === null) throw new Error('missing tree')
+      for (const row of [...rows].sort(([a], [b]) => compareCodePoints(a, b))) {
+        yield [row]
+        if (this.refuse) throw eacces(path)
+      }
+    } finally {
+      this.closed++
+    }
+  }
+}
+
+it.each([
+  'rg --files /d',
+  'rg -ac --include-zero ada /d',
+  'rg --files-without-match ada /d',
+  'grep -rL ada /d',
+  'grep -rc ada /d',
+])('preserves search rows and recovers after a refused page: %s', async (line) => {
+  for (const refuse of [false, true]) {
+    const vfs = new PagedRAM(refuse)
+    expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+    expect(vfs.calls).toEqual([['/d', vfs.walkLimit + 1]])
+    expect(vfs.closed).toBe(1)
+  }
+})
+
+it.each(['rg -q ada /d', 'grep -rq ada /d', 'rg --files --max-depth 1 /d'])(
+  'leaves early and depth-limited searches on direct listings: %s',
+  async (line) => {
+    const vfs = new PagedRAM()
+    expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+    expect(vfs.calls).toEqual([])
+  },
+)
+
+it('never streams a hidden subtree during search', async () => {
+  const vfs = new PagedRAM()
+  const hidden = ['/d/sub']
+  expect(await run(vfs, 'rg --files /d', hidden)).toEqual(
+    await run(new RAMVFS(), 'rg --files /d', hidden),
+  )
+  expect(vfs.calls).toEqual([])
+})
+
 const LINES = [
   'grep -r ada /d',
   'grep -rc ada /d',

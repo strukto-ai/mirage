@@ -97,6 +97,10 @@ class S3VFS(BaseVFS):
     reads_ranges: bool = True
     individual_stat_requests: bool = True
 
+    @property
+    def _pins_ranges(self) -> bool:
+        return getattr(self.read, "__func__", None) is S3VFS.read
+
     def __init__(self, config: S3Config) -> None:
         super().__init__()
         self.config = config
@@ -147,13 +151,15 @@ class S3VFS(BaseVFS):
         offset: int = 0,
         size: int | None = None,
         version: str | None = None,
+        *,
+        consume_all: bool = False,
     ) -> ByteSource:
         # The root names no object: a GET of the bare bucket answers its
         # listing.
         if not path.mount_path.strip("/"):
             raise eisdir(path)
         if not offset and size is None:
-            return _read_stream(self.accessor, path)
+            return _read_stream(self.accessor, path, consume_all=consume_all)
         return await _read(self.accessor, path, offset, size, version)
 
     async def stat(self, path: PathSpec) -> FileStat:

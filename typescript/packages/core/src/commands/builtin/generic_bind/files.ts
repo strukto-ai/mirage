@@ -367,12 +367,14 @@ export class ReadAhead {
    *   number; null caps nothing.
    * @param excluded whether the mount's `exclude` names a listed file; null
    *   names none.
+   * @param consumeAll each opened operand is read through EOF.
    */
   constructor(
     private readonly inner: DispatchFn,
     paths: readonly PathSpec[],
     private readonly walkLimit: ((folder: string) => number) | null = null,
     private readonly excluded: ((path: string) => boolean) | null = null,
+    private readonly consumeAll = false,
   ) {
     this.operands.sent = 1
     this.operands.order = new Map()
@@ -431,6 +433,7 @@ export class ReadAhead {
     const asked = (kwargs ?? {}) as {
       offset?: number
       size?: number | null
+      stream?: boolean
       warm?: boolean
       filetype?: string | null
       level?: boolean
@@ -452,6 +455,7 @@ export class ReadAhead {
       // being read needs its stat no more.
       this.stats.delete(path.virtual)
       if (held !== null) return [held, new IOResult()]
+      if (this.consumeAll && asked.stream === true) kwargs = { ...kwargs, consume_all: true }
     }
     const answer = await this.inner(name, path, args, kwargs, report)
     if (!this.kept) return answer
@@ -983,20 +987,21 @@ export function statSize(files: CommandFiles): (p: PathSpec) => Promise<number |
  * size the stat does not give; and for a stat `regularSize` takes no size
  * from (a device or a pipe, a size the stat does not know, a file on a store
  * that keeps permission bits). A directory fails with EISDIR as
- * `dirAwareStat` has it. A listing the index holds can be up to its TTL
- * old, so the size is checked against a stat that asks the backend now
- * (`fresh`), and a file whose size moved since the listing is read: whether
- * that read serves the listed version (a GitHub blob the listing named) or the
- * current one, it is what the command counts. A stat the command's batch read
- * took from the backend (`batchStat`) is that check already. The version that
- * stat from the backend names is kept in `files.versions`, so the windows the
- * command reads of the file are of that version. Mirrors Python's
- * `file_size`.
+ * `dirAwareStat` has it.
+ *
+ * A listing may be stale. Check its size against a fresh backend stat.
+ * A version-bound seek can use this command's live probe instead, since
+ * the range read checks its fingerprint. A batch stat from the
+ * backend (`batchStat`) already supplies that check. If the size changed,
+ * count the bytes the read serves, whether from the listed version (such as
+ * a GitHub blob) or the current one. Otherwise keep the fingerprint in
+ * `files.versions` to pin subsequent range reads. Mirrors Python's `file_size`.
  */
 export function fileSize(
   files: CommandFiles,
   ctx: Context,
   opened = false,
+  seeking = false,
 ): (p: PathSpec) => Promise<number | null> {
   return async (p) => {
     if (READINGS.get(ctx)?.stream != null || (opened && crossesMounts(ctx))) return null
@@ -1007,7 +1012,10 @@ export function fileSize(
     if (size === null) return null
     if (held === null) {
       if (ctx.vfs === undefined) return size
-      const [now] = await ctx.vfs.dispatch('stat', p, [], { fresh: true })
+      const [now] = await ctx.vfs.dispatch('stat', p, [], {
+        fresh: true,
+        reuse_probe: seeking && size > 0,
+      })
       if (!(now instanceof FileStat) || now.size !== size) return null
       held = now
     }
@@ -1084,9 +1092,14 @@ export function refuseReveal(src: PathSpec, dst: PathSpec, access?: SessionAcces
  * command that asked for it, through the path's renderer, after a stat that
  * refuses a directory, and lists with no boundary to stop at. Throws without
  * `ctx.vfs`: a builder outside a workspace has no files to read. Mirrors
- * Python's `command_files`.
+ * Python's `command_files`. A command that reads each opened operand through
+ * EOF before emitting its result (counts, digests) can set `consumeAll`.
  */
-export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): CommandFiles {
+export function commandFiles(
+  ctx: Context,
+  paths: readonly PathSpec[] = [],
+  { consumeAll = false }: { consumeAll?: boolean } = {},
+): CommandFiles {
   const vfs = ctx.vfs
   if (vfs === undefined) throw new TypeError(`${ctx.spec?.name ?? ''}: no workspace files`)
   const mounts = mountsOf(ctx)
@@ -1095,6 +1108,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
     paths,
     (folder) => mounts?.walkLimit?.(folder) ?? -1,
     excludedBy(mounts),
+    consumeAll,
   )
   const dispatch = ahead.dispatch
   const crossing = crossesMounts(ctx)
@@ -1237,9 +1251,16 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
     table === undefined ? null : (virtual) => linkLocation(table, virtual),
     crossing,
   )
+  const walkTree = guard(
+    dispatchedWalkTree(
+      dispatch,
+      crossing ? undefined : mountView(vfs),
+      table === undefined ? null : (virtual) => linkLocation(table, virtual),
+    ),
+  )
   const expr = ctx.find
   if (expr?.maxDepth === null && !expr.depthFirst && treeHas(expr.tree, ['quit', 'prune']))
-    readTree = deferSubtrees(readTree)
+    readTree = deferSubtrees(readTree, answers('walk_tree') ? walkTree : undefined)
   return {
     ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     stat,
@@ -1321,13 +1342,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
         (await call('follow', path, [n, interval])) as AsyncIterable<Uint8Array> | null,
     ),
     readTree: guard(readTree),
-    walkTree: guard(
-      dispatchedWalkTree(
-        dispatch,
-        crossing ? undefined : mountView(vfs),
-        table === undefined ? null : (virtual) => linkLocation(table, virtual),
-      ),
-    ),
+    walkTree,
     filesContaining: async (path, text, opts) => {
       if (opts.prune && (crossing || reading?.stream != null)) return null
       if (

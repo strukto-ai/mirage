@@ -70,7 +70,7 @@ def _checksum(command: str) -> CommandFn:
         parsed = parse(ctx.flags)
         if isinstance(parsed, IOResult):
             return None, parsed
-        files = command_files(ctx, paths)
+        files = command_files(ctx, paths, consume_all=not parsed.check)
         resolved = await resolve_or_empty(files, paths)
         if not files.answers("checksum"):
             await files.read_many(resolved)

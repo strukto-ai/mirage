@@ -22,6 +22,7 @@ import pytest
 from mirage.accessor.s3 import S3Accessor
 from mirage.core.s3.fs import stream as stream_module
 from mirage.core.s3.fs.stream import read_stream
+from mirage.io.cooperative import CHUNK_SIZE
 from mirage.types import PathSpec
 from mirage.utils.ranges import FIRST_WINDOW
 from mirage.vfs.s3.config import S3Config
@@ -68,6 +69,7 @@ class RangedStore:
         self.knows_total = True
         self.empty_past_end = False
         self.empty_from: int | None = None
+        self.whole_headers: dict[str, Any] = {"ContentLength": len(data)}
         self.total_from: int | None = None
 
     async def get_object(self, **kwargs: Any) -> dict[str, Any]:
@@ -83,6 +85,7 @@ class RangedStore:
                 "Body": FakeBody(self.data, self),
                 "ETag": self.etag,
                 "ResponseMetadata": {"HTTPStatusCode": 200},
+                **self.whole_headers,
             }
         first, last = (
             int(n) for n in spelled.removeprefix("bytes=").split("-")
@@ -130,6 +133,76 @@ def _accessor(store: RangedStore) -> S3Accessor:
 
 def _windows(store: RangedStore) -> list[str]:
     return [asked["Range"] for asked in store.asked if "Range" in asked]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [0, FIRST_WINDOW, MIB])
+async def test_a_reader_that_needs_eof_streams_one_get(size):
+    store = RangedStore(b"f" * size)
+    data = b"".join(
+        [
+            c
+            async for c in read_stream(
+                _accessor(store), SPEC, consume_all=True
+            )
+        ]
+    )
+    assert data == store.data
+    assert store.closed == len(store.asked) == 1
+    assert not _windows(store)
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_needs_eof_can_still_stop():
+    store = RangedStore(b"f" * MIB)
+    source = read_stream(_accessor(store), SPEC, consume_all=True)
+    assert len(await anext(source)) == CHUNK_SIZE
+    await source.aclose()
+    assert store.closed == len(store.asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_truncated_whole_get_fails():
+    store = RangedStore(b"partial")
+    store.whole_headers = {"ContentLength": len(store.data) + 1}
+    with pytest.raises(OSError) as raised:
+        async for _ in read_stream(_accessor(store), SPEC, consume_all=True):
+            pass
+    assert raised.value.errno == errno.EIO
+    assert store.closed == len(store.asked) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"ResponseMetadata": {"HTTPStatusCode": 206}},
+        {"ContentRange": "bytes 0-2/9", "ContentLength": 3},
+        {"ContentRange": "bytes 0-2/*"},
+        {
+            "ResponseMetadata": {"HTTPStatusCode": 206},
+            "ContentRange": "bytes 0-2/9",
+            "ContentLength": 3,
+        },
+    ],
+)
+async def test_partial_answer_to_a_whole_get_never_yields_a_prefix(headers):
+    store = RangedStore(b"abc")
+    store.whole_headers = headers
+    source = read_stream(_accessor(store), SPEC, consume_all=True)
+    with pytest.raises(OSError) as raised:
+        await anext(source)
+    assert raised.value.errno == errno.EIO
+    assert store.closed == len(store.asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_whole_get_without_a_length_drains_to_eof():
+    store = RangedStore(b"f" * FIRST_WINDOW)
+    store.whole_headers = {}
+    source = read_stream(_accessor(store), SPEC, consume_all=True)
+    assert b"".join([c async for c in source]) == store.data
+    assert store.closed == len(store.asked) == 1
 
 
 @pytest.mark.asyncio

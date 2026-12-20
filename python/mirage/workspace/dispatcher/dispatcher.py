@@ -1179,6 +1179,7 @@ class _Call:
         write (bool): whether policy judges the op a write: its POSIX
             name, or the effect the mount's VFS declares for it.
         stream (bool): whether a read is answered as it is pulled.
+        consume_all (bool): the reader intends to drain this stream.
         direct (bool): whether a read skips the file cache, neither
             served from it nor kept in it.
         warm (bool): whether a read only asks whether the file cache
@@ -1189,6 +1190,8 @@ class _Call:
             does, with the index's rows only as hints, and reconciles the
             index and file cache with the answer; it runs under its path's
             writer hold, so no write to the path lands between the two.
+        reuse_probe (bool): a size check may use this command's live
+            fingerprinted stat under the same writer hold.
         walked (PathSpec | None): the path before a link at its final
             name was followed, the one a listing's names are spelled
             under; None when nothing was followed.
@@ -1224,9 +1227,11 @@ class _Call:
     no_follow: bool
     write: bool
     stream: bool = False
+    consume_all: bool = False
     direct: bool = False
     warm: bool = False
     fresh: bool = False
+    reuse_probe: bool = False
     walked: PathSpec | None = None
     read_records: list[OpRecord] = dataclasses.field(default_factory=list)
     seat: WriteSeat | None = None
@@ -1322,17 +1327,27 @@ def _probed(call: _Call, mount: MountEntry) -> FileStat | None:
 
     Under ``read: fresh`` the probe already asked the backend about the
     command's operand; asking again resolves through listings the command
-    has not re-checked. A stat that asks for what the backend holds now
-    (``fresh``) is the probe's own question, so it is asked.
+    has not re-checked. A fresh stat asks again unless a size check can
+    pin the read to this command's probe. A cache drop or a write
+    retires that probe before it can answer.
 
     Args:
         call (_Call): the admitted op.
         mount (MountEntry): the mount serving its path.
     """
     manager = mount.cache_manager
-    if call.name != "stat" or call.fresh or manager is None:
+    if call.name != "stat" or manager is None:
         return None
-    return manager.probed_stat(call.path)
+    if call.fresh and not (
+        call.reuse_probe
+        and mount.vfs._pins_ranges
+        and mount.reads_ranges(call.path.virtual)
+    ):
+        return None
+    row = manager.probed_stat(call.path)
+    if call.fresh and row is not None and not row.fingerprint:
+        return None
+    return row
 
 
 async def _fill_alone(
@@ -1932,9 +1947,13 @@ class Dispatcher:
         )
         seat: WriteSeat | None = kwargs.pop("batch", None)
         stream = name == "read" and bool(kwargs.pop("stream", False))
+        consume_all = stream and kwargs.pop("consume_all", False) is True
         direct = name == "read" and bool(kwargs.pop("direct", False))
         warm = name == "read" and bool(kwargs.pop("warm", False))
         fresh = name == "stat" and bool(kwargs.pop("fresh", False))
+        reuse_probe = (
+            name == "stat" and kwargs.pop("reuse_probe", False) is True
+        )
         depth = kwargs.pop(WALK_REMAINING_DEPTH, None)
         if name == "readdir" and "options" in kwargs:
             raise TypeError(
@@ -1991,9 +2010,11 @@ class Dispatcher:
             name, path, kwargs, rule_gate, report, caller, fresh
         )
         call.stream = stream
+        call.consume_all = consume_all
         call.direct = direct
         call.warm = warm
         call.fresh = fresh
+        call.reuse_probe = fresh and reuse_probe
         call.seat = seat if name == "write" else None
         if (
             listing
@@ -4579,7 +4600,10 @@ class Dispatcher:
 
         def opener() -> tuple[AsyncIterator[bytes], list[OpRecord]]:
             with command_records() as records:
-                return mount.read_stream(call.path.virtual), records
+                source = mount.read_stream(
+                    call.path.virtual, consume_all=call.consume_all
+                )
+                return source, records
 
         if filler is not None and mount.live_pipe(call.path.virtual) is None:
             stream, call.read_records, joined = filler.fill_stream(

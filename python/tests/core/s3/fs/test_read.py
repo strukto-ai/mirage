@@ -326,6 +326,47 @@ async def test_windows_keep_a_body_sent_whole_only_when_it_fits(
     assert rows["/a.txt"].data == b"a3\n"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "changed", "code", "expected"),
+    [
+        ("tail -c 2", False, 0, "de"),
+        ("tail -c 2", True, 1, ""),
+        ("wc -c", True, 0, "7 /d/sized.txt\n"),
+    ],
+)
+async def test_only_a_version_bound_seek_reuses_the_first_head(
+    s3_mount, monkeypatch, command, changed, code, expected
+):
+    vfs = s3_mount()
+    config = vfs.accessor.config
+    client = await vfs.accessor.cached_client(lambda: create_s3_client(config))
+    key = "sized.txt"
+    await client.put_object(Bucket=BUCKET, Key=key, Body=b"abcde")
+    head = client.head_object
+    probes = 0
+
+    async def probe(**kwargs):
+        nonlocal probes
+        probes += 1
+        row = await head(**kwargs)
+        if changed and probes == 1:
+            await client.put_object(Bucket=BUCKET, Key=key, Body=b"abcdefg")
+        return row
+
+    monkeypatch.setattr(client, "head_object", probe)
+    with Workspace({"/d": vfs}) as ws:
+        result = await ws.shell(f"{command} /d/{key}")
+        assert (result.exit_code, await result.stdout_str()) == (
+            code,
+            expected,
+        )
+        if code:
+            assert "Input/output error" in await result.stderr_str()
+        if not changed:
+            assert probes == 1
+
+
 # A window read with the version its reader sized the file by goes out with
 # If-Match, so the object replaced since fails the read (EIO), as one
 # replaced in the middle of a stream does, and no window of another version

@@ -351,12 +351,21 @@ def _settles_at(rel: str, is_dir: bool) -> str:
     ahead of it once ``/`` sorts first (``a/`` keys come after ``a.txt``
     but walk before it), and, for a file, past every key it could prefix,
     which would make its name a directory, as a readdir lists it.
+    A separator in place of the first character of a segment would
+    create an empty name. It cannot move a sibling ahead of this one.
 
     Args:
         rel (str): the entry's path below the walk's root.
         is_dir (bool): the entry is a directory.
     """
-    cut = next((at for at, char in enumerate(rel) if char < "/"), None)
+    cut = next(
+        (
+            at
+            for at, char in enumerate(rel)
+            if char < "/" and at and rel[at - 1] != "/"
+        ),
+        None,
+    )
     if cut is not None:
         return rel[:cut] + "0"
     return rel if is_dir else rel + "0"

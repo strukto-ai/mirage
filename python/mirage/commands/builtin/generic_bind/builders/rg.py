@@ -32,15 +32,20 @@ async def rg(
     files = command_files(ctx, paths)
     if paths:
         paths = await files.resolve_glob(paths)
-    return await rg_generic(
+    return await search_binding(
+        files,
         paths,
-        texts,
         ctx,
-        readdir=files.readdir,
-        stat=files.stat,
-        read=files.read,
-        stdin=ctx.stdin,
-        binding=search_binding(files, paths, ctx),
+        lambda binding: rg_generic(
+            paths,
+            texts,
+            ctx,
+            readdir=files.readdir,
+            stat=files.stat,
+            read=files.read,
+            stdin=ctx.stdin,
+            binding=binding,
+        ),
     )
 
 

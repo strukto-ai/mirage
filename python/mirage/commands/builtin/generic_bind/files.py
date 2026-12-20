@@ -373,6 +373,7 @@ class ReadAhead:
             lists below a folder, -1 for any number; None caps nothing.
         excluded (Callable[[str], bool] | None): whether the mount's
             ``exclude`` names a listed file; None names none.
+        consume_all (bool): each opened operand is read through EOF.
     """
 
     def __init__(
@@ -381,8 +382,11 @@ class ReadAhead:
         paths: Sequence[PathSpec],
         walk_limit: Callable[[str], int] | None = None,
         excluded: Callable[[str], bool] | None = None,
+        *,
+        consume_all: bool = False,
     ):
         self.inner = dispatch
+        self.consume_all = consume_all
         self.walk_limit = walk_limit
         self.excluded = excluded
         self.operands = _Run([], sent=1, order={})
@@ -473,6 +477,8 @@ class ReadAhead:
             self.stats.pop(path.virtual, None)
             if held is not None:
                 return held, IOResult()
+            if self.consume_all and options.get("stream"):
+                options["consume_all"] = True
         result, io = await self.inner(name, path, **options)
         if not self.kept:
             return result, io
@@ -1086,7 +1092,11 @@ def stat_size(
 
 
 def file_size(
-    files: CommandFiles, ctx: Context, *, opened: bool = False
+    files: CommandFiles,
+    ctx: Context,
+    *,
+    opened: bool = False,
+    seeking: bool = False,
 ) -> Callable[[PathSpec], Awaitable[int | None]]:
     """A regular file's size from its stat, ``size(path)``, for a command
     whose answer is the size alone (``wc -c``), as GNU takes it from
@@ -1097,22 +1107,22 @@ def file_size(
     pinned to an older revision, whose size the stat does not give; and
     for a stat ``regular_size`` takes no size from (a device or a pipe, a
     size the stat does not know, a file on a store that keeps permission
-    bits). A directory fails with EISDIR as ``dir_aware_stat`` has it. A
-    listing the index holds can
-    be up to its TTL old, so the size is checked against a stat that
-    asks the backend now (``fresh``), and a file whose size moved since
-    the listing is read: whether that read serves the listed version (a
-    GitHub blob the listing named) or the current one, it is what the
-    command counts. A stat the command's batch read took from the
-    backend (``batch_stat``) is that check already. The version that
-    stat from the backend names is kept in ``files.versions``, so the
-    windows the command reads of the file are of that version.
+    bits). A directory fails with EISDIR as ``dir_aware_stat`` has it.
+
+    A listing may be stale. Check its size against a fresh backend stat.
+    A version-bound seek can use this command's live probe instead, since
+    the range read checks its fingerprint. A batch stat from the
+    backend (``batch_stat``) already supplies that check. If the size
+    changed, count the bytes the read serves, whether from the listed
+    version (such as a GitHub blob) or the current one. Otherwise keep
+    the fingerprint in ``files.versions`` to pin subsequent range reads.
 
     Args:
         files (CommandFiles): the command's files.
         ctx (Context): the invocation's context.
         opened (bool): the caller has opened the input, so permission bits
             do not preclude using a nonzero regular-file size.
+        seeking (bool): a nonzero size leads to a ranged read.
     """
 
     reading = _READINGS.get()
@@ -1138,7 +1148,9 @@ def file_size(
         if held is None:
             if ctx.vfs is None:
                 return size
-            now, _ = await ctx.vfs.dispatch("stat", path, fresh=True)
+            now, _ = await ctx.vfs.dispatch(
+                "stat", path, fresh=True, reuse_probe=seeking and size > 0
+            )
             if not isinstance(now, FileStat) or now.size != size:
                 return None
             held = now
@@ -1220,7 +1232,7 @@ def refuse_reveal(
 
 
 def command_files(
-    ctx: Context, paths: Sequence[PathSpec] = ()
+    ctx: Context, paths: Sequence[PathSpec] = (), *, consume_all: bool = False
 ) -> CommandFiles:
     """The files of the command ``ctx`` runs, its operands ``paths``.
 
@@ -1237,6 +1249,8 @@ def command_files(
     Args:
         ctx (Context): the invocation's context.
         paths (Sequence[PathSpec]): the command's path operands.
+        consume_all (bool): each opened operand is read through EOF
+            before its result is emitted, as for counts or digests.
 
     Raises:
         TypeError: the command ran outside a workspace, with no files to
@@ -1252,6 +1266,7 @@ def command_files(
         paths,
         None if mounts is None else mounts.walk_limit,
         excluded_by(mounts),
+        consume_all=consume_all,
     )
     dispatch = ahead.dispatch
     crossing = crosses_mounts(ctx)
@@ -1615,6 +1630,11 @@ def command_files(
         None if table is None else functools.partial(link_location, table),
         crossing,
     )
+    walk_tree = dispatched_walk_tree(
+        dispatch,
+        None if crossing else mount_view(vfs),
+        None if table is None else functools.partial(link_location, table),
+    )
     expr = ctx.find
     if (
         expr is not None
@@ -1622,7 +1642,9 @@ def command_files(
         and not expr.depth_first
         and find_eval.tree_has(expr.tree, (find_types.Quit, find_types.Prune))
     ):
-        read_tree = defer_subtrees(read_tree)
+        read_tree = defer_subtrees(
+            read_tree, streamed=walk_tree if answers("walk_tree") else None
+        )
     return CommandFiles(
         stat=raw_stat,
         exists=exists,
@@ -1650,11 +1672,7 @@ def command_files(
         checksum=checksum,
         follow=follow,
         read_tree=read_tree,
-        walk_tree=dispatched_walk_tree(
-            dispatch,
-            None if crossing else mount_view(vfs),
-            None if table is None else functools.partial(link_location, table),
-        ),
+        walk_tree=walk_tree,
         files_containing=files_containing,
         search_files=search_files,
         lines_containing=lines_containing,

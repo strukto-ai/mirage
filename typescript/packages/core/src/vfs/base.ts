@@ -259,6 +259,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
    */
   readonly readsRanges: boolean = false
 
+  /** @internal Whether a ranged read refuses a different version than the
+   * fingerprint of the stat that sized the file. */
+  pinsRanges(): boolean {
+    return false
+  }
+
   /** A stat-only readMany sends one request per operand. Names-only
    * listings can then avoid speculative stats. */
   readonly individualStatRequests: boolean = false
@@ -402,7 +408,9 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * as one chunk. A window reaches this only when `readsRanges` is set: the
    * mount otherwise takes the window from the bytes or stream. Release
    * resources in a finally block so a consumer can stop before EOF.
-   * The workspace handles the caller's stream option.
+   * The workspace handles the caller's stream option. A read receives
+   * `handed.consumeAll` when the reader expects to consume every byte.
+   * It may still be cancelled.
    * A window comes with `handed.version`, the fingerprint of the stat its
    * reader sized the file by. A read that checks it fails with EIO if the
    * version has changed so a reader never combines windows from different

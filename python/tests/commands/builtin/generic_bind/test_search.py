@@ -170,6 +170,64 @@ def _run(
     return asyncio.run(run())
 
 
+class PagedRAM(RAMVFS):
+    def __init__(self, *, refuse=False):
+        super().__init__()
+        self.refuse = refuse
+        self.calls = []
+        self.closed = 0
+
+    async def walk_tree(self, path, limit=None):
+        self.calls.append((path.virtual, limit))
+        try:
+            rows = await super().read_tree(path)
+            assert rows
+            for key in sorted(rows):
+                yield [(key, rows[key])]
+                if self.refuse:
+                    raise eacces(path)
+        finally:
+            self.closed += 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "rg --files /d",
+        "rg -ac --include-zero ada /d",
+        "rg --files-without-match ada /d",
+        "grep -rL ada /d",
+        "grep -rc ada /d",
+    ],
+)
+@pytest.mark.parametrize("refuse", [False, True])
+def test_streamed_search_preserves_rows_and_recovers_after_a_page(
+    line, refuse
+):
+    vfs = PagedRAM(refuse=refuse)
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert vfs.calls == [("/d", vfs.walk_limit + 1)]
+    assert vfs.closed == 1
+
+
+@pytest.mark.parametrize(
+    "line", ["rg -q ada /d", "grep -rq ada /d", "rg --files --max-depth 1 /d"]
+)
+def test_early_and_depth_limited_search_skip_the_stream(line):
+    vfs = PagedRAM()
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert vfs.calls == []
+
+
+def test_hidden_search_rows_never_enter_a_stream():
+    vfs = PagedRAM()
+    hidden = ["/d/sub"]
+    assert _run(vfs, "rg --files /d", hide=hidden) == _run(
+        RAMVFS(), "rg --files /d", hide=hidden
+    )
+    assert vfs.calls == []
+
+
 LINES = [
     "grep -r ada /d",
     "grep -rc ada /d",

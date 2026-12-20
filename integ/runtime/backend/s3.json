@@ -156,6 +156,75 @@
       ]
     },
     {
+      "id": "s3_search_counts_and_streamed_reads",
+      "world": {
+        "command_limits": {
+          "rg": {
+            "walk_limit": 10000
+          },
+          "grep": {
+            "walk_limit": 10000
+          }
+        },
+        "mounts": {
+          "/s3": {
+            "vfs": "s3",
+            "scoped": true
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "mkdir /s3/docs /s3/docs/z && printf 'needle\\n' > /s3/docs/a.txt && printf 'other\\n' > /s3/docs/z/b.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg -acF --include-zero needle /s3/docs",
+          "expect": {
+            "exit": 0,
+            "stdout": "/s3/docs/a.txt:1\n/s3/docs/z/b.txt:0\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "grep -rL needle /s3/docs",
+          "expect": {
+            "exit": 0,
+            "stdout": "/s3/docs/z/b.txt\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "head -c 2 /s3/docs/a.txt && tail -c 2 /s3/docs/a.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "nee\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "wc -l < /s3/docs/a.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "1\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "sha256sum /s3/docs/a.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "d29210777777dac0b3d12f6a656a073c9ba717cf6932dbc01b0cc6dc1e7779b8  /s3/docs/a.txt\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "s3_cache_invalidate",
       "world": {
         "machines": {

@@ -16,7 +16,7 @@ import { bindCaller, currentCaller } from '../../context/session_context.ts'
 import { abortable, mergeSignals } from '../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
-import { isEnotdir } from '../../errors/fs.ts'
+import { isEacces, isEnoent, isEnotdir } from '../../errors/fs.ts'
 import { type WalkDeclinedError, WalkLimitError } from '../../errors/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
@@ -659,22 +659,104 @@ export function treeWalk<D, S>(
   return [treeReaddir, treeStat]
 }
 
-/** Read one level first, sharing a parent batch only when the walk descends
- * into one of several sibling directories. Mirrors Python's defer_subtrees. */
-export function deferSubtrees(read: ReadTree): ReadTree {
+/** Read a full level, keeping at most one batch of descendants. */
+async function streamedLevel(
+  walk: WalkTree,
+  path: PathSpec,
+  limit: number | undefined,
+  bound: number | undefined,
+): Promise<[Map<string, FileStat>, Map<string, Map<string, FileStat>>] | null> {
+  const direct = new Map<string, FileStat>()
+  const descendants = new Map<string, Map<string, FileStat>>()
+  const base = rstripSlash(path.virtual) + '/'
+  let room = Math.min(bound ?? WALK_ROWS, WALK_ROWS)
+  try {
+    const batches = await walk(path, limit)
+    if (batches === null) return null
+    for await (const batch of batches) {
+      for (const [rel, row] of batch) {
+        if (rel === '') continue
+        const slash = rel.indexOf('/')
+        if (slash < 0) {
+          direct.set(rel, row)
+          if (row.type === FileType.DIRECTORY && !descendants.has(base + rel)) {
+            descendants.set(base + rel, new Map())
+          }
+          continue
+        }
+        if (room === 0) return null
+        room--
+        const child = base + rel.slice(0, slash)
+        const rows = descendants.get(child) ?? new Map<string, FileStat>()
+        rows.set(rel.slice(slash + 1), row)
+        descendants.set(child, rows)
+      }
+    }
+  } catch (err) {
+    if (
+      (err as Partial<WalkDeclinedError>).declined !== true &&
+      (err as { code?: unknown }).code !== 'ENOTSUP' &&
+      !isEnotdir(err) &&
+      !isEnoent(err) &&
+      !isEacces(err)
+    )
+      throw err
+    logger.debug?.(`no streamed level for ${path.virtual}`, err)
+    return null
+  }
+  return [direct, descendants]
+}
+
+/** Read one level before a walk that can quit or prune descends.
+ * Siblings share one subtree read on first descent. An only child can
+ * stream its own level, keeping its descendants under the same subtree
+ * budget. Mirrors Python's defer_subtrees. */
+export function deferSubtrees(read: ReadTree, streamed?: WalkTree): ReadTree {
   const first = new Map<string, [Map<string, FileStat>, number | undefined]>()
   const parents = new Map<string, [PathSpec, number | undefined]>()
+  const single = new Map<string, number | undefined>()
   const children = new Set<string>()
   const ready = new Map<string, Map<string, FileStat>>()
+  function remember(path: PathSpec, rows: Map<string, FileStat>, bound: number | undefined) {
+    const key = rstripSlash(path.virtual) || '/'
+    const base = rstripSlash(key) + '/'
+    const direct: string[] = []
+    for (const [name, row] of rows) {
+      if (!name.includes('/') && row.type === FileType.DIRECTORY) direct.push(base + name)
+    }
+    if (streamed && direct.length === 1 && direct[0] !== undefined) {
+      single.set(direct[0], bound)
+      return
+    }
+    for (const child of direct) children.add(child)
+    if (direct.length > 1) parents.set(key, [path, bound])
+  }
   return async (path, limit, level = false, remainingDepth) => {
     const key = rstripSlash(path.virtual) || '/'
     if (level) {
       const prior = first.get(key)
       first.delete(key)
       if (prior !== undefined && !needsMore(prior[1], limit)) return prior[0]
-      return read(path, limit, true, remainingDepth)
+      if (!single.has(key) || streamed === undefined || (remainingDepth ?? 1) > 1) {
+        single.delete(key)
+        return read(path, limit, true, remainingDepth)
+      }
+      const childBound = single.get(key)
+      single.delete(key)
+      const listed = await streamedLevel(streamed, path, limit, childBound)
+      if (listed !== null) {
+        for (const [child, rows] of listed[1]) ready.set(child, rows)
+        return listed[0]
+      }
+      const rows = await read(path, limit, true)
+      if (rows !== null) remember(path, rows, childBound)
+      return rows
     }
     if (!answerable(path) || path.pattern !== null) return read(path, limit)
+    if (single.has(key)) {
+      single.set(key, limit)
+      return null
+    }
     const hit = ready.get(key)
     if (hit !== undefined) {
       children.delete(key)
@@ -684,7 +766,7 @@ export function deferSubtrees(read: ReadTree): ReadTree {
     if (children.delete(key)) {
       const parent = key.slice(0, key.lastIndexOf('/')) || '/'
       const pending = parents.get(parent)
-      if (pending === undefined) return read(path, limit)
+      if (pending === undefined) return streamed ? null : read(path, limit)
       parents.delete(parent)
       const rows = await read(...pending)
       if (rows === null) return null
@@ -717,15 +799,7 @@ export function deferSubtrees(read: ReadTree): ReadTree {
       rows = null
     }
     if (rows === null) return read(path, limit)
-    const base = rstripSlash(key) + '/'
-    let dirs = 0
-    for (const [name, row] of rows) {
-      if (!name.includes('/') && row.type === FileType.DIRECTORY) {
-        children.add(base + name)
-        dirs++
-      }
-    }
-    if (dirs > 1) parents.set(key, [path, limit])
+    remember(path, rows, limit)
     first.set(key, [rows, cutoff(rows, limit)])
     return null
   }

@@ -1387,10 +1387,11 @@ export class MountEntry {
     index: IndexCacheStore,
     path: PathSpec,
     signal?: AbortSignal,
+    consumeAll = false,
   ): Promise<ByteSource> {
     const handed = await this.handedFor('read', path, null, index)
     currentCaller().fileSignal?.throwIfAborted()
-    return vfs.read(path, handed, 0, null, signal)
+    return vfs.read(path, consumeAll ? { ...handed, consumeAll } : handed, 0, null, signal)
   }
 
   /** The VFS's write of a whole file, handed what is at its path and the directory it goes in. */
@@ -1868,8 +1869,9 @@ export class MountEntry {
     scope: PathSpec,
     index: IndexCacheStore,
     signal: AbortSignal | undefined,
+    consumeAll: boolean,
   ): AsyncIterable<Uint8Array> {
-    yield* asStream(this.answer(vfs, index, scope, signal))
+    yield* asStream(this.answer(vfs, index, scope, signal, consumeAll))
   }
 
   /**
@@ -2044,15 +2046,23 @@ export class MountEntry {
    * it binds (a pipe) is bound before the path can be released. Mirrors
    * Python's `read_stream`.
    */
-  readStream(scope: PathSpec, access?: SessionAccess): AsyncIterable<Uint8Array> {
+  readStream(
+    scope: PathSpec,
+    access?: SessionAccess,
+    consumeAll = false,
+  ): AsyncIterable<Uint8Array> {
     const vfs = this.viewFor(access)
     this.checkActive()
     const caller = this.onMount(currentCaller())
     const signal = callerSignal()
     const stream =
       this.wants('read').length > 0 || vfs.read.constructor.name === 'AsyncFunction'
-        ? this.streamed(vfs, scope, this.index, signal)
-        : asStream(bindCaller(caller, async () => vfs.read(scope, {}, 0, null, signal)))
+        ? this.streamed(vfs, scope, this.index, signal, consumeAll)
+        : asStream(
+            bindCaller(caller, async () =>
+              vfs.read(scope, consumeAll ? { consumeAll } : {}, 0, null, signal),
+            ),
+          )
     return this.activity.hold(
       withEgress(withCaller(this.observeStream(scope, this.index, stream), caller)),
     ) as AsyncIterable<Uint8Array>
