@@ -2309,7 +2309,7 @@ wheels = [
 
 [[package]]
 name = "langfuse"
-version = "5.0.4"
+version = "5.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "backoff" },
@@ -2322,9 +2322,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "wrapt" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/75/b3/6694c5edf351a01f85aae48a867fd34979865062cda808630aae86a99768/langfuse-5.0.4.tar.gz", hash = "sha256:f9f13a7a0bf0aad4d75287411cece3172c717d9440e73b4b84255ffffb549c31", size = 367328, upload-time = "2026-10-21T07:36:07.896Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/bf/34/09a0cecfa40ccd932ec8047f23d1ffefdba38f774b9fd484b71c336a6729/langfuse-5.3.0.tar.gz", hash = "sha256:be20e84c01e4b1fd9a38116160ec5fe1c925f8e79d79006913575a84e08af669", size = 410152, upload-time = "2026-12-02T09:07:02.366Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/42/f4/de90215c074ddde1849a60a939f75f9ceaf656c019501b5cac7cdb63b2fc/langfuse-5.0.4-py3-none-any.whl", hash = "sha256:6ab4ddcbc4b33efbd9c7f5feb405bfb0060949e7a170f7410f8fcc52984887a7", size = 637544, upload-time = "2026-10-21T07:36:06.457Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/6a/0c9bc8f9d07b1172203076036728b38e2d605e4e0985b419aec18d366368/langfuse-5.3.0-py3-none-any.whl", hash = "sha256:06a9c8971116227394d44f4d616b3c4c21508213b72d4802f0eaa8da96badbce", size = 713944, upload-time = "2026-12-02T09:07:04.268Z" },
 ]
 
 [[package]]

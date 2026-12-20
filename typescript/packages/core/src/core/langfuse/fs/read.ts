@@ -13,18 +13,21 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { LangfuseAccessor } from '../../../accessor/langfuse.ts'
+import { materialize } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { makeRead } from '../../hierarchy/fs/read.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { jsonBytes, jsonlBytes } from '../../render/json.ts'
 import {
-  fetchDatasetItems,
+  datasetItemPages,
+  LangfuseApiError,
   fetchDatasetRuns,
   fetchOrEnoent,
   fetchPrompt,
   fetchTrace,
 } from '../client.ts'
+import { PAGE_SIZE } from '../constants.ts'
 import { detectScope } from '../scope.ts'
 
 function inSession(trace: Record<string, unknown>, sessionId: string): boolean {
@@ -78,18 +81,6 @@ async function readPromptVersion(
   return jsonBytes(data)
 }
 
-async function readDatasetItems(
-  accessor: LangfuseAccessor,
-  match: ScopeMatch,
-  path: PathSpec,
-): Promise<Uint8Array> {
-  const items = await fetchOrEnoent(
-    fetchDatasetItems(accessor.transport, match.slots.dataset_name ?? ''),
-    path,
-  )
-  return jsonlBytes(items)
-}
-
 async function readDatasetRun(
   accessor: LangfuseAccessor,
   match: ScopeMatch,
@@ -109,10 +100,49 @@ async function readDatasetRun(
   return jsonlBytes([first])
 }
 
-export const read = makeRead(detectScope, {
+const readFile = makeRead(detectScope, {
   trace: readTrace,
   session_trace: readTrace,
   prompt_version: readPromptVersion,
-  dataset_items: readDatasetItems,
   dataset_run: readDatasetRun,
 })
+
+export async function* readStream(
+  accessor: LangfuseAccessor,
+  path: PathSpec,
+  limit?: number,
+): AsyncGenerator<Uint8Array> {
+  const match = detectScope(path)
+  if (match.kind !== 'dataset_items') {
+    yield await readFile(accessor, path)
+    return
+  }
+  try {
+    for await (const page of datasetItemPages(
+      accessor.transport,
+      match.slots.dataset_name ?? '',
+      limit,
+    ))
+      yield jsonlBytes(page)
+  } catch (err) {
+    if (err instanceof LangfuseApiError && err.status === 404) throw enoent(path)
+    throw err
+  }
+}
+
+export function read(
+  accessor: LangfuseAccessor,
+  path: PathSpec,
+  limit?: number,
+): Promise<Uint8Array> {
+  return materialize(readStream(accessor, path, limit))
+}
+
+export async function firstLines(
+  accessor: LangfuseAccessor,
+  path: PathSpec,
+  n: number,
+): Promise<Uint8Array | null> {
+  if (n > PAGE_SIZE || detectScope(path).kind !== 'dataset_items') return null
+  return read(accessor, path, n)
+}

@@ -61,7 +61,7 @@
       "command": "find /lf/datasets -type f -name '*.jsonl' | sort",
       "expect": {
         "exit": 0,
-        "stdout": "/lf/datasets/eval-basic/items.jsonl\n/lf/datasets/eval-basic/runs/run-alpha.jsonl\n/lf/datasets/eval-empty/items.jsonl\n",
+        "stdout": "/lf/datasets/eval-basic/items.jsonl\n/lf/datasets/eval-basic/runs/run-alpha.jsonl\n/lf/datasets/eval-empty/items.jsonl\n/lf/datasets/eval-paged/items.jsonl\n",
         "stderr": ""
       }
     },

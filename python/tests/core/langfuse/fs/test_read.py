@@ -13,13 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from mirage.accessor.langfuse import LangfuseAccessor
 from mirage.core.langfuse.client import LangfuseApiError
-from mirage.core.langfuse.fs.read import read
+from mirage.core.langfuse.fs.read import first_lines, read, read_stream
 from mirage.types import PathSpec
 from mirage.vfs.langfuse.config import LangfuseConfig
 
@@ -78,30 +79,77 @@ async def test_read_prompt_version(accessor):
     assert parsed["version"] == 1
 
 
-@pytest.mark.asyncio
-async def test_read_dataset_items(accessor):
-    items = [
-        {"id": "item1", "input": "q1", "output": "a1"},
-        {"id": "item2", "input": "q2", "output": "a2"},
-    ]
-    with patch(
-        "mirage.core.langfuse.fs.read.fetch_dataset_items",
-        new_callable=AsyncMock,
-        return_value=items,
-    ):
-        result = await read(
-            accessor,
-            PathSpec(
-                vfs_path="datasets/qa-eval/items.jsonl",
-                virtual="/datasets/qa-eval/items.jsonl",
-                directory="/datasets/qa-eval/items.jsonl",
-            ),
-        )
+def _item_page(page, total, *ids):
+    return SimpleNamespace(
+        meta=SimpleNamespace(page=page, total_pages=total),
+        data=[SimpleNamespace(id=i) for i in ids],
+    )
 
-    lines = result.decode().strip().split("\n")
-    assert len(lines) == 2
-    assert json.loads(lines[0])["id"] == "item1"
-    assert json.loads(lines[1])["id"] == "item2"
+
+def _items():
+    return PathSpec(
+        vfs_path="datasets/qa/items.jsonl",
+        virtual="/datasets/qa/items.jsonl",
+        directory="/datasets/qa/items.jsonl",
+    )
+
+
+@pytest.mark.asyncio
+async def test_dataset_items_stop_before_second_page_and_restart(accessor):
+    start = _item_page(1, 2, "one", "two")
+    end = _item_page(2, 2, "three")
+    fetch = AsyncMock(side_effect=[start, start, end])
+    accessor.api.dataset_items.list = fetch
+    stream = read_stream(accessor, _items())
+    assert (await anext(stream)).splitlines() == [
+        b'{"id":"one"}',
+        b'{"id":"two"}',
+    ]
+    await stream.aclose()
+    assert fetch.await_count == 1
+    raw = await read(accessor, _items())
+    assert [json.loads(row)["id"] for row in raw.splitlines()] == [
+        "one",
+        "two",
+        "three",
+    ]
+    assert [call.kwargs["page"] for call in fetch.await_args_list] == [1, 1, 2]
+
+
+@pytest.mark.asyncio
+async def test_dataset_head_only_requests_one_item(accessor):
+    fetch = AsyncMock(return_value=_item_page(1, 101, "one"))
+    accessor.api.dataset_items.list = fetch
+    assert await first_lines(accessor, _items(), 1) == b'{"id":"one"}\n'
+    assert await first_lines(accessor, _items(), 101) is None
+    fetch.assert_awaited_once_with(page=1, limit=1, dataset_name="qa")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "second",
+    [
+        _item_page(1, 2, "a"),
+        _item_page(2, 2),
+        LangfuseApiError("unavailable", 503),
+    ],
+)
+async def test_failed_dataset_page_is_not_eof(accessor, second):
+    accessor.api.dataset_items.list = AsyncMock(
+        side_effect=[_item_page(1, 2, "a"), second]
+    )
+    with pytest.raises(LangfuseApiError):
+        await read(accessor, _items())
+
+
+@pytest.mark.asyncio
+async def test_empty_and_missing_dataset_are_distinct(accessor):
+    accessor.api.dataset_items.list = AsyncMock(
+        side_effect=[_item_page(1, 0), LangfuseApiError("missing", 404)]
+    )
+    assert await read(accessor, _items()) == b""
+    with pytest.raises(FileNotFoundError):
+        await read(accessor, _items())
 
 
 @pytest.mark.asyncio

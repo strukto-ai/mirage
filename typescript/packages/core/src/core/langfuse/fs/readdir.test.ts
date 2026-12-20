@@ -67,6 +67,7 @@ describe('langfuse readdir prompt versions', () => {
     // `versions` array; reading a scalar `version` yielded a single 0.json.
     const transport = new RecordingTransport({
       '/api/public/v2/prompts': {
+        meta: { page: 1, totalPages: 1 },
         data: [
           { name: 'greeting', versions: [1, 2], type: 'text' },
           { name: 'qa-template', versions: [1], type: 'chat' },
@@ -80,6 +81,7 @@ describe('langfuse readdir prompt versions', () => {
   it('lists prompt names once regardless of version count', async () => {
     const transport = new RecordingTransport({
       '/api/public/v2/prompts': {
+        meta: { page: 1, totalPages: 1 },
         data: [
           { name: 'greeting', versions: [1, 2, 3], type: 'text' },
           { name: 'qa-template', versions: [1], type: 'chat' },
@@ -181,15 +183,12 @@ describe('langfuse readdir sessions', () => {
 })
 
 describe('langfuse readdir dataset sizes', () => {
-  it('sizes items.jsonl from one dataset-items call per dataset entered', async () => {
-    const items = [
-      { id: 'i-1', input: 'a' },
-      { id: 'i-2', input: 'b' },
-    ]
-    const transport = new RecordingTransport({ '/api/public/dataset-items': { data: items } })
+  it('lists the dataset without reading its items', async () => {
+    const transport = new RecordingTransport({ '/api/public/v2/datasets/qa-eval': { id: 'ds-1' } })
     const entries = rowsOf(await readdir(accessor(transport), spec('/datasets/qa-eval')))
     expect(entries.map((row) => row.name)).toEqual(['items.jsonl', 'runs'])
-    expect(entries[0]?.size).toBe(jsonlBytes(items).byteLength)
+    expect(entries[0]?.size).toBeNull()
+    expect(transport.calls.map((c) => c.path)).toEqual(['/api/public/v2/datasets/qa-eval'])
   })
 
   it('stores the rendered run size on each run listing entry', async () => {
@@ -263,8 +262,6 @@ describe('langfuse bounded trace listing', () => {
 describe('langfuse single-page listings', () => {
   it.each([
     ['/sessions', { '/api/public/v2/observations': { data: [{ sessionId: 'session-1' }] } }],
-    ['/prompts', { '/api/public/v2/prompts': { data: [{ name: 'summarize', versions: [1] }] } }],
-    ['/datasets', { '/api/public/v2/datasets': { data: [{ name: 'qa-eval' }] } }],
     [
       '/datasets/qa-eval/runs',
       {
@@ -307,4 +304,57 @@ it('compares trace starts as instants, not text', () => {
     ]),
   ).toBe('2026-12-16T01:00:00+01:00')
   expect(latestStart([{}])).toBeNull()
+})
+
+it.each(['datasets', 'prompts'])('paginates %s within the walk budget', async (kind) => {
+  const pages: number[] = []
+  const sizes: number[] = []
+  const over = accessor({
+    request(_path, { page, limit } = {}) {
+      pages.push(Number(page))
+      sizes.push(Number(limit))
+      return Promise.resolve({
+        meta: { page, totalPages: 2 },
+        data: [{ name: page === 1 ? 'one' : 'two' }],
+      })
+    },
+  })
+  const path = spec('/' + kind)
+  const limited = await readdir(over, path, null, null, 1)
+  expect((limited as DirListing).partial).toBe(true)
+  expect(names(limited)).toEqual(['one'])
+  expect(sizes).toEqual([1])
+  const complete = await readdir(over, path)
+  expect(names(complete)).toEqual(['one', 'two'])
+  expect((complete as DirListing).partial).toBe(false)
+  expect((complete as DirListing).window).toBe(false)
+  expect(pages).toEqual([1, 1, 2])
+})
+
+it('reads a one-row prefix without caching an incomplete file', async () => {
+  const requests: [number, number][] = []
+  const transport: LangfuseTransport = {
+    request(path, { page, limit } = {}) {
+      if (path === '/api/public/v2/datasets/qa') return Promise.resolve({ id: 'd' })
+      requests.push([Number(page), Number(limit)])
+      return Promise.resolve({ data: [{ id: page }], meta: { page, totalPages: 2 } })
+    },
+  }
+  const vfs = mountedVfs(accessor(transport))
+  const ws = new Workspace({ '/lf/': vfs })
+  try {
+    const file = '/lf/datasets/qa/items.jsonl'
+    const prefix = await ws.shell('head -n 1 ' + file)
+    expect(prefix.stdoutText).toBe('{"id":1}\n')
+    expect(requests).toEqual([[1, 1]])
+    const result = await ws.shell('cat ' + file)
+    expect(result.stdoutText).toBe('{"id":1}\n{"id":2}\n')
+    expect(requests).toEqual([
+      [1, 1],
+      [1, 100],
+      [2, 100],
+    ])
+  } finally {
+    await ws.close()
+  }
 })

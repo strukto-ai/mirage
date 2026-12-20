@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
 from contextlib import aclosing
 from datetime import UTC, datetime
 from typing import Any, TypeVar, cast
@@ -24,6 +24,7 @@ from langfuse.api.core.pydantic_utilities import UniversalBaseModel
 
 from mirage.core.api.errors import ApiError
 from mirage.core.api.paginate import cursor_pages
+from mirage.core.langfuse.constants import PAGE_SIZE
 from mirage.errors.fs import enoent
 
 T = TypeVar("T")
@@ -119,7 +120,6 @@ SCORE_FIELDS = "details,subject"
 EXPERIMENT_FIELDS = "core,metadata,scores"
 # The experiments endpoint requires a lower bound; the epoch asks for all.
 EXPERIMENTS_FROM = datetime(1970, 1, 1, tzinfo=UTC)
-PAGE_SIZE = 100
 
 
 async def _collect(
@@ -241,9 +241,41 @@ async def fetch_sessions(
     )
 
 
-async def fetch_prompts(api: AsyncLangfuseAPI) -> list[dict[str, Any]]:
-    result = await _answer(api.prompts.list())
-    return _get_data(result.data)
+async def _numbered_pages(
+    request: Callable[..., Awaitable[Any]],
+    limit: int | None = None,
+    **kwargs: Any,
+) -> AsyncGenerator[list[dict[str, Any]], None]:
+    if limit is not None and limit <= 0:
+        return
+    # The service calculates the page offset from the requested page size.
+    # Keep it fixed even when the final page only needs one more item.
+    size = PAGE_SIZE if limit is None else min(limit, PAGE_SIZE)
+    page = 1
+    while True:
+        result = await _answer(request(page=page, limit=size, **kwargs))
+        total = result.meta.total_pages
+        if result.meta.page != page:
+            raise LangfuseApiError("invalid Langfuse pagination")
+        if not result.data and page == 1 and total in (0, 1):
+            return
+        if total < page or not result.data:
+            raise LangfuseApiError("invalid Langfuse pagination")
+        yield _get_data(result.data if limit is None else result.data[:limit])
+        if page >= total:
+            return
+        if limit is not None:
+            limit -= len(result.data)
+            if limit <= 0:
+                return
+        page += 1
+
+
+async def fetch_prompts(
+    api: AsyncLangfuseAPI, name: str | None = None, limit: int | None = None
+) -> list[dict[str, Any]]:
+    pages = _numbered_pages(api.prompts.list, limit, name=name)
+    return [row async for page in pages for row in page]
 
 
 async def fetch_prompt(
@@ -258,20 +290,27 @@ async def fetch_prompt(
     return _to_dict(result)
 
 
-async def fetch_datasets(api: AsyncLangfuseAPI) -> list[dict[str, Any]]:
-    result = await _answer(api.datasets.list())
-    return _get_data(result.data)
-
-
-async def fetch_dataset_items(
-    api: AsyncLangfuseAPI,
-    dataset_name: str,
-    limit: int = 100,
+async def fetch_datasets(
+    api: AsyncLangfuseAPI, limit: int | None = None
 ) -> list[dict[str, Any]]:
-    result = await _answer(
-        api.dataset_items.list(dataset_name=dataset_name, limit=limit)
+    pages = _numbered_pages(api.datasets.list, limit)
+    return [row async for page in pages for row in page]
+
+
+def dataset_item_pages(
+    api: AsyncLangfuseAPI, dataset_name: str, limit: int | None = None
+) -> AsyncGenerator[list[dict[str, Any]], None]:
+    return _numbered_pages(
+        api.dataset_items.list, limit, dataset_name=dataset_name
     )
-    return _get_data(result.data)
+
+
+async def fetch_dataset_id(api: AsyncLangfuseAPI, dataset_name: str) -> str:
+    dataset = await _answer(api.datasets.get(dataset_name))
+    dataset_id = dataset.id
+    if not isinstance(dataset_id, str) or not dataset_id:
+        raise LangfuseApiError("invalid Langfuse dataset")
+    return dataset_id
 
 
 async def fetch_dataset_runs(
@@ -289,10 +328,10 @@ async def fetch_dataset_runs(
     Returns:
         list[dict[str, Any]]: experiments, latest activity first.
     """
-    dataset = await _answer(api.datasets.get(dataset_name))
+    dataset_id = await fetch_dataset_id(api, dataset_name)
     kwargs: dict[str, Any] = {
         "from_start_time": EXPERIMENTS_FROM,
-        "dataset_id": dataset.id,
+        "dataset_id": dataset_id,
         "fields": EXPERIMENT_FIELDS,
     }
     # The name parameter splits on commas; the filter matches whole names.

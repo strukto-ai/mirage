@@ -65,7 +65,7 @@
       "seq": 600008,
       "targets": ["langfuse"],
       "command": "ls /lf/datasets",
-      "expect": { "exit": 0, "stdout": "eval-basic\neval-empty\n", "stderr": "" }
+      "expect": { "exit": 0, "stdout": "eval-basic\neval-empty\neval-paged\n", "stderr": "" }
     },
     {
       "id": "lf_dataset_children_ls",

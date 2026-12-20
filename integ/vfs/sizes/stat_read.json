@@ -1002,10 +1002,11 @@
       "targets": [
         "langfuse"
       ],
-      "command": "test \"$(stat -c %s /lf/datasets/eval-basic/items.jsonl)\" = \"$(cat /lf/datasets/eval-basic/items.jsonl | wc -c)\" && echo same",
+      "clear_cache": true,
+      "command": "set -o pipefail; f=/lf/datasets/eval-basic/items.jsonl; echo \"cold=$(stat -c %s \"$f\")\"; bytes=$(cat \"$f\" | wc -c) && test \"$bytes\" -gt 0 && test \"$(stat -c %s \"$f\")\" = \"$bytes\" && echo warm=read",
       "expect": {
         "exit": 0,
-        "stdout": "same\n",
+        "stdout": "cold=-\nwarm=read\n",
         "stderr": ""
       }
     },
@@ -1015,7 +1016,8 @@
       "targets": [
         "langfuse"
       ],
-      "command": "stat -c %s /lf/datasets/eval-empty/items.jsonl",
+      "clear_cache": true,
+      "command": "f=/lf/datasets/eval-empty/items.jsonl; cat \"$f\" && stat -c %s \"$f\"",
       "expect": {
         "exit": 0,
         "stdout": "0\n",
@@ -1368,10 +1370,11 @@
       "targets": [
         "langfuse"
       ],
-      "command": "n=0; t=0; for f in $(find /lf -name \"*.jsonl\"); do t=$((t+1)); test \"$(stat -c %s \"$f\")\" = \"$(cat \"$f\" | wc -c)\" && n=$((n+1)); done; echo \"$n/$t\"",
+      "clear_cache": true,
+      "command": "n=0; t=0; for f in $(find /lf -name \"*.jsonl\"); do t=$((t+1)); test \"$(cat \"$f\" | wc -c)\" = \"$(stat -c %s \"$f\")\" && n=$((n+1)); done; echo \"$n/$t\"",
       "expect": {
         "exit": 0,
-        "stdout": "3/3\n",
+        "stdout": "4/4\n",
         "stderr": ""
       }
     },
