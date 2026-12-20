@@ -1946,6 +1946,10 @@
       e.path = to
       throw raise(e)
     }
+    // The removal of a name the stat found nothing at is not checked: a
+    // refusal (a read-only mount, a policy that allows no removal) comes
+    // before the name is looked up, so it says nothing of a link being
+    // there, and the write after it is judged on its own.
     if (there !== null) fs.unlinkSync(to)
     else if (!fresh) os.remove(to)
     write(to, copiedBytes(from), null, 'w')
