@@ -387,7 +387,7 @@ impl Program {
             nfa: NFA::never_match(),
             automata: None,
             filters: LiteralFilters::default(),
-            exact: None,
+            exact: Literal::perl(&compiled),
             backtracker: None,
             many_lines: false,
             selects_with_terminator: false,
@@ -1133,7 +1133,7 @@ impl Walk {
 }
 
 pub(crate) struct Search {
-    literal_at: Option<usize>,
+    literal_at: Option<crate::utils::regex::literal::Cursor>,
     haystack: Vec<u8>,
     all: bool,
     phase: Phase,
@@ -1330,7 +1330,9 @@ impl Search {
     }
 
     pub(crate) fn step(&mut self, program: &Program, budget: &mut usize) -> bool {
-        if let Some(pcre) = &program.pcre {
+        if let Some(pcre) = &program.pcre
+            && program.exact.is_none()
+        {
             return self.step_pcre(pcre, budget);
         }
         if let Some(finder) = &program.exact {
@@ -2351,7 +2353,7 @@ mod tests {
     #[test]
     fn an_automaton_that_builds_a_state_a_byte_gives_the_search_to_the_nfa() {
         let program = rg_matcher::Program::with_options(
-            &["a[ab]{2000}c".to_owned()],
+            &["a[ab]{1999,2000}c".to_owned()],
             rg_matcher::Options::default(),
         )
         .unwrap();

@@ -185,6 +185,45 @@
       "flags": [
         "separator"
       ]
+    },
+    {
+      "id": "tac_reverse_regex_across_polls",
+      "seq": 28160006,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'Az%070000dbB' 0 | tac -r -s 'z0*b' | head -c 3",
+      "expect": {
+        "exit": 0,
+        "stdout": "BAz",
+        "stderr": ""
+      },
+      "flags": [
+        "regex",
+        "separator"
+      ]
     }
   ]
 }

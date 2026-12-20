@@ -7,7 +7,9 @@ use regex_syntax::hir::{Hir, literal};
 
 use regex_automata::hybrid;
 
-use super::{Step, parse::TOO_BIG, splits_char};
+use super::literal::{Cursor, Literal};
+use super::step::{STEPS, Step};
+use super::{parse::TOO_BIG, splits_char};
 
 /// What lets a forward walk skip to where a match could start: the
 /// literals every match begins with, and whether the start state holds
@@ -34,6 +36,7 @@ fn restart(
 }
 
 pub(super) struct Automata {
+    fixed: Option<Box<(Literal, Option<Cursor>)>>,
     first: (dfa::DFA, dfa::Cache),
     skip: Option<Skip>,
     reverse: (dfa::DFA, dfa::Cache),
@@ -70,6 +73,40 @@ impl Scan {
         }
     }
 
+    /// Charge new lazy states as well as input bytes. A transition in a
+    /// large counted expression can visit thousands of NFA states. Check
+    /// the cache in short stretches so that work also yields to the host.
+    fn run(
+        &mut self,
+        automaton: &mut (dfa::DFA, dfa::Cache),
+        input: &Input<'_>,
+        reverse: bool,
+        earliest: bool,
+        prefilter: Option<&Skip>,
+        budget: &mut u64,
+    ) -> Result<Step<Option<usize>>, ()> {
+        const STRETCH: u64 = 256;
+        if automaton.0.get_nfa().states().len() <= STRETCH as usize {
+            return self.advance(automaton, input, reverse, earliest, prefilter, budget);
+        }
+        loop {
+            let held = automaton.1.memory_usage();
+            let clears = automaton.1.clear_count();
+            let room = (*budget).min(STRETCH);
+            let mut left = room;
+            let result = self.advance(automaton, input, reverse, earliest, prefilter, &mut left);
+            let built = if automaton.1.clear_count() == clears {
+                automaton.1.memory_usage().saturating_sub(held) as u64
+            } else {
+                STEPS
+            };
+            *budget = (*budget - (room - left)).saturating_sub(built);
+            if *budget == 0 || !matches!(result, Ok(Step::Paused)) {
+                return result;
+            }
+        }
+    }
+
     /// Walk the automaton from where the scan stands to the edge of
     /// `input` or a dead state, a step for each byte and one for the edge,
     /// keeping where the last match ended; `earliest` stops at the first.
@@ -83,7 +120,7 @@ impl Scan {
     /// state and has no match pending, to the next place a match could
     /// start, a step for each place passed over, reading no further than
     /// its steps reach.
-    fn run(
+    fn advance(
         &mut self,
         automaton: &mut (dfa::DFA, dfa::Cache),
         input: &Input<'_>,
@@ -273,6 +310,9 @@ impl Automata {
             .build_from_nfa(reverse_nfa)
             .map_err(|_| TOO_BIG)?;
         Ok(Automata {
+            fixed: Literal::new(hir)
+                .filter(|literal| literal.plain().is_none())
+                .map(|literal| Box::new((literal, None))),
             first: {
                 let cache = first.create_cache();
                 (first, cache)
@@ -293,6 +333,9 @@ impl Automata {
 
     pub(super) fn reset(&mut self) {
         self.cursor = None;
+        if let Some(fixed) = &mut self.fixed {
+            fixed.1 = None;
+        }
     }
 
     /// Whether every match consumes at least one byte.
@@ -304,6 +347,12 @@ impl Automata {
     /// that stops where the first match ends, with no search for where
     /// it starts or how far it reaches.
     pub(super) fn test(&mut self, hay: &[u8], budget: &mut u64) -> Result<Step<bool>, ()> {
+        if let Some(fixed) = &mut self.fixed {
+            return Ok(fixed
+                .0
+                .find(&mut fixed.1, hay, 0, hay.len(), budget)
+                .map(|found| found.is_some()));
+        }
         let mut search = self.cursor.take().unwrap_or(Search {
             phase: Phase::First,
             scan: Scan::new(0),
@@ -340,6 +389,35 @@ impl Automata {
         })
     }
 
+    pub(super) fn anchored(
+        &mut self,
+        hay: &[u8],
+        at: usize,
+        budget: &mut u64,
+    ) -> Result<Step<Option<usize>>, ()> {
+        let mut scan = self
+            .cursor
+            .take()
+            .map_or_else(|| Scan::new(at), |search| search.scan);
+        let input = Input::new(hay).span(at..hay.len()).anchored(Anchored::Yes);
+        let answer = scan.run(
+            self.longest.as_mut().ok_or(())?,
+            &input,
+            false,
+            false,
+            None,
+            budget,
+        )?;
+        if answer == Step::Paused {
+            self.cursor = Some(Search {
+                phase: Phase::Longest { start: at, end: at },
+                scan,
+                from: at,
+            });
+        }
+        Ok(answer)
+    }
+
     pub(super) fn find(
         &mut self,
         hay: &[u8],
@@ -361,6 +439,9 @@ impl Automata {
     ) -> Result<Step<Option<(usize, usize)>>, ()> {
         if from > to {
             return Ok(Step::Done(None));
+        }
+        if let Some(fixed) = &mut self.fixed {
+            return Ok(fixed.0.find(&mut fixed.1, hay, from, to, budget));
         }
         let mut search = self.cursor.take().unwrap_or(Search {
             phase: Phase::First,

@@ -23,14 +23,8 @@ use self::hir::{Lower, wrap};
 use self::parse::has_raw_byte;
 use self::parse::{Ast, Dialect, TOO_BIG};
 pub(crate) use self::search::RecordScan;
-pub(crate) use self::step::Step;
+pub(crate) use self::step::{STEPS, Step};
 use crate::utils::pcre::{self, Pcre};
-
-/// The work one `feed`, `drain` or `finish` may do, under a millisecond of
-/// it: a step is a backtracking instruction or a byte searched. A search
-/// that needs more is `busy`, and the host yields between the `drain`
-/// calls that finish it.
-pub(crate) const STEPS: u64 = 1 << 16;
 
 /// What a search given every step it asks for finds: it never pauses.
 #[cfg(test)]
@@ -69,7 +63,7 @@ pub(crate) struct Options {
 }
 
 enum First {
-    Literal(Box<literal::Literal>, Option<usize>),
+    Literal(Box<literal::Literal>, Option<literal::Cursor>),
     Regex(Box<(meta::Regex, meta::Cache)>),
 }
 
@@ -112,7 +106,13 @@ pub(crate) struct Regex {
 
 enum Matcher {
     Posix(Box<Engines>),
-    Perl(Box<Pcre>),
+    Perl(Box<Perl>),
+}
+
+struct Perl {
+    compiled: Pcre,
+    fixed: Option<Box<literal::Literal>>,
+    resume: Option<literal::Cursor>,
 }
 
 /// The automata and backtracker grep's own dialects run on.
@@ -239,11 +239,12 @@ impl Automata {
         if let First::Literal(literal, resume) = &mut self.first {
             return literal.find(resume, hay, from, to, budget);
         }
-        // Keep the meta engine's fast search on short records. A long
-        // record uses the same resumable forward, reverse and anchored
-        // walks as sed, including the real context outside the span.
-        if to.saturating_sub(from) > STEPS as usize
-            && let Some(large) = &mut self.large
+        // A short match may have searched the entire remaining suffix.
+        // Charge that span before taking another fast path, and never
+        // switch engines halfway through a paused search.
+        let span = to.saturating_sub(from) as u64;
+        if let Some(large) = &mut self.large
+            && (large.scan.is_some() || span > (*budget).min(STEPS / 16))
         {
             if large.scan.is_none() {
                 large.scan = search::Automata::new(&large.hir, large.terminator).ok();
@@ -255,6 +256,7 @@ impl Automata {
             }
             self.large = None;
         }
+        *budget = budget.saturating_sub(span);
         Step::Done(self.first(hay, from, to, utf8).map(|(start, end)| {
             (
                 start,
@@ -605,7 +607,11 @@ impl Regex {
             .flatten();
         Ok(Compiled {
             regex: Regex {
-                matcher: Matcher::Perl(Box::new(compiled)),
+                matcher: Matcher::Perl(Box::new(Perl {
+                    fixed: literal::Literal::perl(&compiled),
+                    compiled,
+                    resume: None,
+                })),
                 utf8: options.utf8,
                 exceeded: false,
             },
@@ -747,6 +753,9 @@ impl Regex {
 
     /// Forgets a search left paused, so the next one starts over.
     pub(crate) fn forget(&mut self) {
+        if let Matcher::Perl(perl) = &mut self.matcher {
+            perl.resume = None;
+        }
         if let Matcher::Posix(posix) = &mut self.matcher {
             if let Some(gate) = &mut posix.gate {
                 gate.reset();
@@ -768,7 +777,7 @@ impl Regex {
     /// The length of the unit at `pos`, for stepping past an empty match.
     pub(crate) fn unit_len(&self, hay: &[u8], pos: usize, to: usize) -> usize {
         match &self.matcher {
-            Matcher::Perl(pcre) => pcre.unit_len(&hay[..to], pos),
+            Matcher::Perl(perl) => perl.compiled.unit_len(&hay[..to], pos),
             Matcher::Posix(_) => unit_at(hay, pos, to, self.utf8).map_or(1, |(_, len)| len),
         }
     }
@@ -786,7 +795,7 @@ pub(crate) fn perl_needles(regular: &str, ignore_case: bool, utf8: bool) -> Opti
 /// taken; one that gives up at the backtracking limit sets `exceeded` and
 /// finds nothing.
 fn perl_extent(
-    pcre: &Pcre,
+    perl: &mut Perl,
     exceeded: &mut bool,
     hay: &[u8],
     begin: usize,
@@ -797,7 +806,10 @@ fn perl_extent(
     if *budget == 0 {
         return Step::Paused;
     }
-    let (found, steps) = pcre.find(&hay[begin..to], at - begin);
+    if let Some(fixed) = &perl.fixed {
+        return fixed.find(&mut perl.resume, hay, at, to, budget);
+    }
+    let (found, steps) = perl.compiled.find(&hay[begin..to], at - begin);
     *budget = budget.saturating_sub(u64::try_from(steps).unwrap_or(u64::MAX));
     match found {
         Ok(found) => Step::Done(found.map(|(start, end)| (begin + start, begin + end))),
@@ -855,6 +867,37 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn counted_perl_searches_use_only_exact_translations() {
+        for flags in ["", "u", "ui"] {
+            for pattern in [
+                ".{2}X.{2}",
+                "[ab]{2}X[ab]{2}",
+                "(.{2})X.{2}",
+                "(?=a).{2}X.{2}",
+            ] {
+                let regex = compile(&[pattern], Syntax::Perl, flags);
+                let Matcher::Perl(perl) = regex.matcher else {
+                    unreachable!()
+                };
+                if pattern.starts_with('(') {
+                    assert!(perl.fixed.is_none());
+                    continue;
+                }
+                let literal = perl.fixed.unwrap();
+                for hay in ["aaxbbXbb", "α🐚Xαx", "xxXaaXb", "aaa\nXbb", "abbXaa"] {
+                    let bytes = hay.as_bytes();
+                    let expected = perl.compiled.find(bytes, 0).0.unwrap();
+                    assert_eq!(
+                        done(literal.find(&mut None, bytes, 0, bytes.len(), &mut unlimited())),
+                        expected,
+                        "{pattern} {flags} {hay}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

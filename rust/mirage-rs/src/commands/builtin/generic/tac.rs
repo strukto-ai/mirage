@@ -241,6 +241,9 @@ impl Stream for Tac {
 
     fn begin(&mut self, config: &[u8]) -> Result<(), StreamError> {
         let Input { size } = parse_config(config)?;
+        if let Separator::Regex(regex) = &mut self.separator {
+            regex.release();
+        }
         (self.start, self.end, self.limit, self.tried) = (size, size, size, size);
         self.held.clear();
         (self.ask, self.asked) = (None, None);
@@ -322,6 +325,36 @@ mod tests {
         stream.take_stderr(&mut err);
         assert_eq!((out.len(), stream.status()), (0, 1));
         assert_eq!(err, b"tac: memory exhausted\n");
+    }
+
+    #[test]
+    fn beginning_another_input_discards_a_paused_separator() {
+        let config = br#"{"separator":"xa*b","before":false,"regex":true,"utf8":false}"#;
+        let mut stream = open(config).expect("opens");
+        let mut out = Vec::new();
+        // Both attempts start at zero. The first spends most of its
+        // budget finding x from the end, then pauses inside the run of a.
+        let mut skipped = vec![b'a'; 40_000];
+        skipped[0] = b'x';
+        let mut next = vec![b'y'; skipped.len()];
+        next[..2].copy_from_slice(b"xb");
+        let size = format!(r#"{{"size":{}}}"#, skipped.len());
+        for (input, abandon) in [(&skipped, true), (&next, false)] {
+            stream.begin(size.as_bytes()).unwrap();
+            stream.drain(&mut out).unwrap();
+            stream.request(&mut Vec::new()).expect("reads");
+            stream.respond(b"{}", input, &mut out).unwrap();
+            stream.drain(&mut out).unwrap();
+            if abandon {
+                assert!(stream.busy());
+                assert!(out.is_empty());
+            }
+        }
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        next.rotate_left(2);
+        assert!(out == next);
     }
 
     #[test]
