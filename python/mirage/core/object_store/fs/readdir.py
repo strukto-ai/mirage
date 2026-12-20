@@ -62,18 +62,20 @@ async def _probe_dir(
 
 def _late_dirs(last: str, reached: str) -> list[str]:
     """Prefixes of the last sibling whose slash can still follow the
-    listing cursor. Any unseen directory sorting before an earlier name
-    must also prefix the last one, since the keys form a contiguous run.
+    listing cursor. Stop at two: a single prefix can be probed, but for
+    multiple prefixes we scan through the shortest one's slash instead.
 
     Args:
         last (str): greatest sibling kept.
         reached (str): first key beyond the cutoff.
     """
-    return [
-        last[:at]
-        for at in range(last.rfind("/") + 2, len(last))
-        if last[at] < "/" and reached <= last[:at] + "/"
-    ]
+    late = []
+    for at in range(last.rfind("/") + 2, len(last)):
+        if last[at] < "/" and reached <= last[:at] + "/":
+            late.append(last[:at])
+            if len(late) == 2:
+                break
+    return late
 
 
 def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
@@ -103,6 +105,7 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
         saw_key = False
         cut = False
         past: str | None = None
+        last = ""
         async with driver.connect(accessor) as conn:
             async for child in driver.list_children(conn, pfx):
                 saw_key = True
@@ -112,20 +115,24 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
                 if past is not None:
                     reached = key + "/" if child.kind == "d" else key
                     if reached > past:
-                        for folder in _late_dirs(max(names), reached):
-                            if folder not in dir_keys and (
-                                folder + "/" == reached
+                        late = _late_dirs(last, reached)
+                        cut = True
+                        if len(late) > 1:
+                            past = late[0] + "/"
+                        else:
+                            if late and (
+                                reached == late[0] + "/"
                                 or await _probe_dir(
-                                    driver, conn, kpfx, path_spec, folder
+                                    driver, conn, kpfx, path_spec, late[0]
                                 )
                             ):
-                                names.add(folder)
-                                dir_keys.add(folder)
-                        cut = True
-                        break
+                                names.add(late[0])
+                                dir_keys.add(late[0])
+                            break
                     if key not in names:
                         cut = True
-                        continue
+                        if child.kind != "d" or key > last:
+                            continue
                 names.add(key)
                 if child.kind == "d":
                     dir_keys.add(key)
@@ -134,6 +141,7 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
                     times[key] = child.modified
                     prints[key] = child.fingerprint
                 if past is None and limit is not None and len(names) >= limit:
+                    last = max(names)
                     past = max(
                         (k + "/" for k in names if k not in dir_keys),
                         default="",
@@ -397,10 +405,24 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
             name = rel.rsplit("/", 1)[-1]
             place(rel, FileStat(name=name, type=FileType.DIRECTORY), True)
 
-        # A capped walk consumes a level at a time. Batch its settled
-        # rows, keeping immediate delivery for a reader that can quit.
+        # A level buffers descendants but consumes its own children. End
+        # a batch every 128 buffered rows for each open level, so the
+        # cursor can pause at its lookahead even in a nested tree.
         batch_size = 128
         batch: list[tuple[str, FileStat]] = []
+        offsets = [0]
+        sent = 0
+
+        def boundary(rel: str, row: FileStat) -> bool:
+            nonlocal sent
+            sent = (sent + 1) % batch_size
+            depth = rel.count("/")
+            del offsets[depth + 1 :]
+            offsets[depth] = (offsets[depth] + 1) % batch_size
+            split = sent in offsets[:-1]
+            if row.type is FileType.DIRECTORY:
+                offsets.append(sent)
+            return split
 
         def settle(reached: str | None) -> bool:
             while held and (reached is None or held[0][1] <= reached):
@@ -409,7 +431,9 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
                     continue
                 files.pop(rel, None)
                 batch.append((rel, row))
-                if len(batch) == batch_size:
+                if (limit is not None and boundary(rel, row)) or len(
+                    batch
+                ) == batch_size:
                     return True
             return limit is None and bool(batch)
 

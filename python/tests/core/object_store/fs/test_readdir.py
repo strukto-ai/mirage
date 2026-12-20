@@ -15,6 +15,7 @@
 import asyncio
 import errno
 from dataclasses import replace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -336,6 +337,25 @@ async def test_later_prefix_precedes_a_capped_run(
 
 
 @pytest.mark.asyncio
+async def test_many_late_prefixes_share_one_listing(
+    accessor: FakeAccessor,
+) -> None:
+    stem = "a" + "-" * 1000
+    keys = [stem + str(n) for n in range(4)] + [stem[:900] + "/x", "a/x"]
+    store = FakeStore({k: b"" for k in keys})
+    probe = AsyncMock(side_effect=AssertionError)
+    driver = replace(make_driver(store), probe_prefix=probe)
+    listed = await make_readdir(driver)(accessor, spec("/"), 3)
+    assert isinstance(listed, DirListing) and listed.partial
+    assert [(row.name, row.type) for row in listed.entries] == [
+        ("a", FileType.DIRECTORY),
+        (stem[:900], FileType.DIRECTORY),
+        (stem + "0", FileType.FILE),
+    ]
+    probe.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_cutoff_checks_an_unseen_directory(
     accessor: FakeAccessor,
 ) -> None:
@@ -343,6 +363,26 @@ async def test_cutoff_checks_an_unseen_directory(
     walk = make_walk_tree(make_driver(FakeStore({k: b"" for k in keys})))
     with pytest.raises(OperationNotSupportedError):
         await anext(walk(accessor, spec("/"), 2))
+
+
+@pytest.mark.asyncio
+async def test_capped_batches_pause_at_each_levels_lookahead(
+    accessor: FakeAccessor,
+) -> None:
+    keys = ["first", "a/a", "a/b", "a/c"] + [
+        f"b/c/d/{n:04}" for n in range(4200)
+    ]
+    walk = make_walk_tree(make_driver(FakeStore({k: b"" for k in keys})))
+    for prefix in ("", "b/", "b/c/"):
+        held = 0
+        async for batch in walk(accessor, spec("/"), 5000):
+            held += sum(
+                rel.startswith(prefix) and "/" in rel[len(prefix) :]
+                for rel, _ in batch
+            )
+            if held >= 4096:
+                break
+        assert held == 4096
 
 
 @pytest.mark.asyncio

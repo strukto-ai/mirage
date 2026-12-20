@@ -261,6 +261,32 @@ async def test_streamed_levels_resume_after_a_parent_listing() -> None:
 
 
 @pytest.mark.asyncio
+async def test_consumed_batch_uses_no_lookahead() -> None:
+    cursor = TreeCursor(
+        "/r",
+        _streamed(
+            [],
+            [
+                ("a", _dir("a")),
+                ("a/x", _file("x")),
+                ("b", _file("b")),
+                ("c", _file("c")),
+            ],
+            [("d", _file("d"))],
+        ),
+    )
+    read = cursor.levels(AsyncMock(side_effect=AssertionError), 4)
+    assert await read(PathSpec.from_str_path("/r")) == [
+        "/r/a/",
+        "/r/b",
+        "/r/c",
+        "/r/d",
+    ]
+    assert await read(PathSpec.from_str_path("/r/a")) == ["/r/a/x"]
+    await cursor.close()
+
+
+@pytest.mark.asyncio
 async def test_oversized_batch_releases_the_stream() -> None:
     closed = False
 

@@ -261,11 +261,7 @@ export class TreeCursor {
       let overflow = false
       try {
         while (limit === undefined || rows.length < limit) {
-          if (
-            this.at >= this.pending.length &&
-            held > 0 &&
-            held + this.pending.length > lookahead
-          ) {
+          if (this.at >= this.pending.length && held > 0 && held === lookahead) {
             overflow = true
             break
           }

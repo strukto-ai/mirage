@@ -28,14 +28,16 @@ import { getLogger } from '../../../utils/log.ts'
 const logger = getLogger('mirage.core.object_store.fs.readdir')
 
 /** An unseen directory preceding a kept name must also prefix the last
- * sibling in that run. Mirrors Python's _late_dirs. */
+ * sibling in that run. Stop at two distinct candidates. */
 function lateDirs(keys: Iterable<string>, reached: string): string[] {
   let last = ''
   for (const key of keys) if (compareCodePoints(key, last) > 0) last = key
   const late: string[] = []
   for (let at = last.lastIndexOf('/') + 2; at < last.length; at++) {
-    if (last.charAt(at) < '/' && compareCodePoints(reached, last.slice(0, at) + '/') <= 0)
+    if (last.charAt(at) < '/' && compareCodePoints(reached, last.slice(0, at) + '/') <= 0) {
       late.push(last.slice(0, at))
+      if (late.length === 2) break
+    }
   }
   return late
 }
@@ -85,6 +87,7 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
     let sawKey = false
     let cut = false
     let past: string | null = null
+    let last = ''
     const { conn, close } = await driver.connect(accessor)
     try {
       for await (const child of driver.listChildren(conn, pfx)) {
@@ -94,21 +97,23 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
         if (past !== null) {
           const reached = child.kind === 'd' ? key + '/' : key
           if (compareCodePoints(reached, past) > 0) {
-            for (const folder of lateDirs(names, reached)) {
+            const [folder, another] = lateDirs([last], reached)
+            cut = true
+            if (folder !== undefined && another !== undefined) past = folder + '/'
+            else {
               if (
-                !dirKeys.has(folder) &&
+                folder !== undefined &&
                 (folder + '/' === reached || (await probeDir(driver, conn, kpfx, path, folder)))
               ) {
                 names.add(folder)
                 dirKeys.add(folder)
               }
+              break
             }
-            cut = true
-            break
           }
           if (!names.has(key)) {
             cut = true
-            continue
+            if (child.kind !== 'd' || compareCodePoints(key, last) > 0) continue
           }
         }
         names.add(key)
@@ -122,6 +127,7 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
         if (past === null && limit !== undefined && names.size >= limit) {
           past = ''
           for (const k of names) {
+            if (compareCodePoints(k, last) > 0) last = k
             if (!dirKeys.has(k) && compareCodePoints(k + '/', past) > 0) past = k + '/'
           }
         }
@@ -359,9 +365,22 @@ export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A,
       const name = rel.slice(rel.lastIndexOf('/') + 1)
       place(rel, new FileStat({ name, type: FileType.DIRECTORY }), true)
     }
-    // Capped walks consume a level at a time. Keep immediate delivery for early exit.
+    // A level buffers descendants but consumes its own children. End
+    // a batch every 128 buffered rows for each open level.
     const batchSize = 128
     let batch: [string, FileStat][] = []
+    const offsets = [0]
+    let sent = 0
+    const boundary = (rel: string, row: FileStat): boolean => {
+      sent = (sent + 1) % batchSize
+      let depth = 0
+      for (let at = rel.indexOf('/'); at !== -1; at = rel.indexOf('/', at + 1)) depth++
+      offsets.length = depth + 1
+      offsets[depth] = ((offsets[depth] ?? 0) + 1) % batchSize
+      const first = offsets.indexOf(sent)
+      if (row.type === FileType.DIRECTORY) offsets.push(sent)
+      return first >= 0 && first < depth
+    }
     const settle = (reached: string | null): boolean => {
       for (
         let top = held[0];
@@ -373,7 +392,7 @@ export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A,
         if (row.type === FileType.FILE && files.get(rel) !== row) continue
         files.delete(rel)
         batch.push([rel, row])
-        if (batch.length === batchSize) return true
+        if ((limit !== undefined && boundary(rel, row)) || batch.length === batchSize) return true
       }
       return limit === undefined && batch.length > 0
     }

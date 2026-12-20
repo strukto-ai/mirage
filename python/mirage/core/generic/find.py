@@ -130,7 +130,6 @@ class TreeCursor:
         self._root = root.rstrip("/")
         self._batches = batches
         self._pending: deque[tuple[str, FileStat]] = deque()
-        self._batch_size = 0
         self._rows: dict[str, FileStat] = {}
         self._done = False
         self._budget = YieldBudget()
@@ -149,7 +148,6 @@ class TreeCursor:
                     "walk batch exceeds lookahead"
                 )
             else:
-                self._batch_size = len(batch)
                 self._pending.extend(batch)
         return self._pending[0] if self._pending else None
 
@@ -228,11 +226,7 @@ class TreeCursor:
             overflow = False
             try:
                 while limit is None or len(rows) < limit:
-                    if (
-                        not self._pending
-                        and held
-                        and held + self._batch_size > lookahead
-                    ):
+                    if not self._pending and held and held == lookahead:
                         overflow = True
                         break
                     head = (

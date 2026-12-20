@@ -514,6 +514,26 @@ describe('walkFind over a streamed read', () => {
     await cursor.close()
   })
 
+  it('charges no lookahead for a consumed batch', async () => {
+    const cursor = new TreeCursor(
+      '/r',
+      streamed(
+        [],
+        [
+          ['a', dir('a')],
+          ['a/x', file('x')],
+          ['b', file('b')],
+          ['c', file('c')],
+        ],
+        [['d', file('d')]],
+      ),
+    )
+    const read = cursor.levels(unwalked.readdir, 4)
+    expect(await read(PathSpec.fromStrPath('/r'), false)).toEqual(['/r/a/', '/r/b', '/r/c', '/r/d'])
+    expect(await read(PathSpec.fromStrPath('/r/a'), false)).toEqual(['/r/a/x'])
+    await cursor.close()
+  })
+
   it('releases a batch too large for the remaining lookahead', async () => {
     let closed = false
     const cursor = new TreeCursor(
