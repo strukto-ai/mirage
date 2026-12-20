@@ -39,6 +39,32 @@ def _run(ws: Workspace, line: str):
     return asyncio.run(ws.shell(line))
 
 
+@pytest.mark.parametrize(
+    "line,cleanup",
+    [
+        ("exec /work/binary", False),
+        ("exec /work/missing", False),
+        ("exec nosuch_zz", True),
+    ],
+)
+def test_a_failed_exec_keeps_the_exit_action_only_for_a_name_it_finds_no_file_for(
+    ws, line, cleanup
+):
+    # bash lets go of the shell's actions once it has a file to run, so an
+    # exec it then refuses ends the shell without its EXIT action; a name
+    # it finds no file for keeps it.
+    asyncio.run(
+        ws.dispatch(
+            "write",
+            PathSpec.from_str_path("/work/binary"),
+            data=b"\x7fELF\x02\x01\x01\0binary",
+        )
+    )
+    _run(ws, "chmod +x /work/binary")
+    result = _run(ws, f"(trap 'echo CLEANUP' EXIT; {line}); echo rc=$?")
+    assert (b"CLEANUP\n" in result.stdout) is cleanup
+
+
 def test_a_program_named_by_its_path_writes_as_it_runs(ws):
     # Mirage's own program under /usr/bin writes where the statement does,
     # so `yes` there ends once head has read its line.

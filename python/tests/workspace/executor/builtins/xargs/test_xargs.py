@@ -166,6 +166,24 @@ async def test_a_run_that_fails_after_the_reader_left_is_said_once():
     assert await materialize(io.stderr) == b"e\n"
 
 
+@pytest.mark.asyncio
+async def test_a_command_that_raises_while_xargs_waits_for_input_ends_it():
+    # The input stays open after `a`; the command for `a` raises, and its
+    # error goes on at once rather than once more input comes.
+    async def input_stream():
+        yield b"a\n"
+        await asyncio.Event().wait()
+
+    out, _, _ = await stream_xargs(
+        _out_then_fails,
+        ["-P2", "-n1", "echo"],
+        EvaluationContext(make_session()),
+        input_stream(),
+    )
+    with pytest.raises(RuntimeError, match="run gone"):
+        await asyncio.wait_for(materialize(out), 10)
+
+
 async def _out_then_fails(line, session_id, stdin=None, sink=None) -> IOResult:
     await sink.emit(Channel.STDOUT, b"x\n")
     await sink.emit(Channel.STDERR, b"e\n")
@@ -992,6 +1010,26 @@ async def test_the_reader_goes_on_while_a_command_runs():
 
 
 @pytest.mark.asyncio
+async def test_commands_that_end_at_once_end_in_the_order_they_started():
+    # A command xargs starts gets its turn before xargs starts the next, as
+    # GNU's children run while it forks: one that takes a turn before it
+    # writes still ends before the one started after it.
+    async def execute(line, session_id, stdin=None, sink=None):
+        if line == "echo c":
+            await asyncio.sleep(0)
+        return IOResult(stdout=f"{line[-1]}\n".encode())
+
+    out, io, _ = await handle_xargs(
+        execute,
+        ["-P4", "-n1", "echo"],
+        EvaluationContext(make_session()),
+        b"a b c d",
+    )
+    assert out == b"a\nb\nc\nd\n"
+    assert io.exit_code == 0
+
+
+@pytest.mark.asyncio
 async def test_max_procs_starts_nothing_after_a_command_aborts():
     shell = SlowShell(delays={"nope b": 0.05}, exit_codes={"nope a": 255})
     _, io, _ = await handle_xargs(
@@ -1735,26 +1773,25 @@ async def test_commands_are_tried_in_turn_so_the_first_refusal_stops():
 
 
 @pytest.mark.asyncio
-async def test_a_program_its_machine_has_no_file_for_stops_with_127():
+@pytest.mark.parametrize("name", ["tool", "工具"])
+async def test_a_program_its_machine_has_no_file_for_stops_with_127(name):
     # A machine reports a program it has no file for in the words xargs
     # handed the run (`xargs: NAME: No such file or directory`) and 127,
-    # which stops xargs with GNU's 127 as an exec failure does.
+    # which stops xargs with GNU's 127 as an exec failure does, whatever
+    # bytes the name takes.
     lines: list[str] = []
+    said = f"xargs: {name}: No such file or directory\n".encode()
 
     async def execute(line, session_id, stdin=None, sink=None):
         lines.append(line)
-        await sink.emit(
-            Channel.STDERR, b"xargs: tool: No such file or directory\n"
-        )
+        await sink.emit(Channel.STDERR, said)
         return IOResult(exit_code=127)
 
     _, io, _ = await handle_xargs(
-        execute, ["-n1", "tool"], EvaluationContext(make_session()), b"a b"
+        execute, ["-n1", name], EvaluationContext(make_session()), b"a b"
     )
-    assert lines == ["tool a"]
-    assert await materialize(io.stderr) == (
-        b"xargs: tool: No such file or directory\n"
-    )
+    assert lines == [shell_join([name, "a"])]
+    assert await materialize(io.stderr) == said
     assert io.exit_code == 127
 
 

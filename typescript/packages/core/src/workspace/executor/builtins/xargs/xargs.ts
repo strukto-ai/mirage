@@ -39,6 +39,7 @@ import {
 } from '../../../../errors/fs.ts'
 import { ProcessTable } from '../../../../execution/process/table.ts'
 import { chunks } from '../../../../io/cooperative.ts'
+import { runFirst } from '../../../../io/yield_budget.ts'
 import { PipeClosed } from '../../../../io/errors.ts'
 import { OutputStream, SharedStdin, yieldBytes } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
@@ -1084,7 +1085,9 @@ async function drainChild(
  * on a fork of the session, so one cannot see another's variables; its slot
  * is free once xargs has seen it end. A command starts once the reader has
  * taken what the ones before it wrote, so one started after the reader left
- * writes into the closed pipe. Where the async context cannot keep
+ * writes into the closed pipe, and once those still running have had their
+ * turn, so commands that end at once end in the order they started. Where the
+ * async context cannot keep
  * concurrent forks apart (a browser without AsyncLocalStorage) the lines run
  * one at a time. An input that fails ends the reading: the commands it
  * started end first, and its error goes on after them. Answers the status
@@ -1128,6 +1131,14 @@ async function runLines(
   const running = new Map<Ran, [string, number, ChildConsole]>()
   const ended: Ran[] = []
   let wake = null as (() => void) | null
+  // Settled once a command raises, so what it raised goes on at once, even
+  // while xargs waits for input.
+  let crash = (): void => undefined
+  const crashed = new Promise<undefined>((resolve) => {
+    crash = () => {
+      resolve(undefined)
+    }
+  })
   const say = (text: string): Promise<void> => out.emit(Channel.STDERR, encodeText(text))
   // The command's status and the signal that ended it, null for one that
   // exited.
@@ -1218,11 +1229,17 @@ async function runLines(
   let failure = null as { error: unknown } | null
   try {
     for (;;) {
-      let next: IteratorResult<XargsEvent>
+      let next: IteratorResult<XargsEvent> | undefined
       try {
-        next = await source.next()
+        next = await Promise.race([source.next(), crashed])
       } catch (error) {
         failure = { error }
+        break
+      }
+      if (next === undefined) {
+        // A command raised while xargs waited for input: its error goes on
+        // now, not once more input comes.
+        await reap()
         break
       }
       if (next.done === true) break
@@ -1250,8 +1267,10 @@ async function runLines(
       }
       // The reader takes what the commands wrote before this one starts, as
       // a reader waiting on the pipe takes it before a forked command gets to
-      // write.
+      // write, and the commands still running get their turn first, as they
+      // run while xargs forks.
       await out.drain()
+      await runFirst()
       let slot = 0
       while (taken.has(slot)) slot += 1
       taken.add(slot)
@@ -1262,7 +1281,10 @@ async function runLines(
         ended.push(finished)
         wake?.()
       }
-      finished.then(settle, settle)
+      finished.then(settle, () => {
+        settle()
+        crash()
+      })
     }
     while (running.size > 0) await oneEnds()
   } catch (error) {

@@ -28,11 +28,11 @@
     {
       "id": "exec_path_refuses_elf",
       "seq": 10000006,
-      "command": "printf '\\177ELF\\002\\001\\001\\000binarydata' > /data/issue1556-elf; chmod +x /data/issue1556-elf; /data/issue1556-elf; echo rc=$?; (exec /data/issue1556-elf); echo rc=$?; (cd /data && exec -c ./issue1556-elf); echo rc=$?; echo alive",
+      "command": "printf '\\177ELF\\002\\001\\001\\000binarydata' > /data/issue1556-elf; chmod +x /data/issue1556-elf; /data/issue1556-elf; echo rc=$?; (exec /data/issue1556-elf); echo rc=$?; (cd /data && exec -c ./issue1556-elf); echo rc=$?; (trap 'echo CLEANUP' EXIT; exec /data/issue1556-elf); echo rc=$?; echo alive",
       "expect": {
         "exit": 0,
-        "stdout": "rc=126\nrc=126\nrc=126\nalive\n",
-        "stderr": "bash: line 1: /data/issue1556-elf: cannot execute binary file: Exec format error\nbash: line 1: /data/issue1556-elf: cannot execute binary file: Exec format error\nbash: line 1: /data/issue1556-elf: Success\nbash: line 1: /data/issue1556-elf: cannot execute binary file: Exec format error\nbash: line 1: /data/issue1556-elf: Exec format error\n"
+        "stdout": "rc=126\nrc=126\nrc=126\nrc=126\nalive\n",
+        "stderr": "bash: line 1: /data/issue1556-elf: cannot execute binary file: Exec format error\nbash: line 1: /data/issue1556-elf: cannot execute binary file: Exec format error\nbash: line 1: /data/issue1556-elf: Success\nbash: line 1: /data/issue1556-elf: cannot execute binary file: Exec format error\nbash: line 1: /data/issue1556-elf: Exec format error\nbash: line 1: /data/issue1556-elf: cannot execute binary file: Exec format error\nbash: line 1: /data/issue1556-elf: Success\n"
       }
     },
     {

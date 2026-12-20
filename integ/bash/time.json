@@ -23,10 +23,10 @@
         "opfs",
         "disk"
       ],
-      "command": "TIMEFORMAT=timed; time { x=kept; echo hi; }; echo $x; { time sh -c 'echo err >&2; echo out; echo err2 >&2'; } 2>&1",
+      "command": "TIMEFORMAT=timed; time { x=kept; echo hi; }; echo $x; { time sh -c 'echo err >&2; echo out; echo err2 >&2'; } 2>&1; { time echo first; echo after; } 2>&1",
       "expect": {
         "exit": 0,
-        "stdout": "hi\nkept\nerr\nout\nerr2\ntimed\n",
+        "stdout": "hi\nkept\nerr\nout\nerr2\ntimed\nfirst\ntimed\nafter\n",
         "stderr": "timed\n"
       }
     },

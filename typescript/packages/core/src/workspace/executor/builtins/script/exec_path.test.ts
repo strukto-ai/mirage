@@ -33,6 +33,26 @@ function makeWs(): Workspace {
 }
 
 describe('direct path execution', () => {
+  it.each([
+    ['exec /work/binary', false],
+    ['exec /work/missing', false],
+    ['exec nosuch_zz', true],
+  ])(
+    'keeps the EXIT action of a failed %s only for a name it finds no file for',
+    async (line, cleanup) => {
+      // bash lets go of the shell's actions once it has a file to run, so an
+      // exec it then refuses ends the shell without its EXIT action; a name it
+      // finds no file for keeps it.
+      const ws = makeWs()
+      await ws.dispatch('write', '/work/binary', [
+        Uint8Array.from('\x7fELF\x02\x01\x01\0binary', (c) => c.charCodeAt(0)),
+      ])
+      await ws.shell('chmod +x /work/binary')
+      const result = await ws.shell(`(trap 'echo CLEANUP' EXIT; ${line}); echo rc=$?`)
+      expect(stdoutStr(result).includes('CLEANUP\n')).toBe(cleanup)
+    },
+  )
+
   it('runs a program named by its path as it writes', async () => {
     // Mirage's own program under /usr/bin writes where the statement does, so
     // `yes` there ends once head has read its line.

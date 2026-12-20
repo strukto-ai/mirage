@@ -152,6 +152,25 @@ describe('xargs past its reader', () => {
     expect(new TextDecoder().decode(await materialize(io.stderr))).toBe('err echo a\n')
   })
 
+  // The input stays open after `a`; the command for `a` raises, and its error
+  // goes on at once rather than once more input comes.
+  it('ends when a command raises while it waits for input', async () => {
+    async function* input(): AsyncGenerator<Uint8Array> {
+      yield text('a\n')
+      await new Promise<void>(() => undefined)
+    }
+    const fn = async (
+      _line: string,
+      opts?: { sink?: JobConsole | undefined },
+    ): Promise<IOResult> => {
+      await opts?.sink?.emit(Channel.STDOUT, text('x\n'))
+      throw new Error('run gone')
+    }
+    const context = new EvaluationContext(new SessionState({ sessionId: 'raised' }))
+    const [out] = await handleXargs(fn, ['-P2', '-n1', 'echo'], context, input())
+    await expect(materialize(out)).rejects.toThrow('run gone')
+  })
+
   // A run that fails after the reader left has its stderr said once, and
   // its failure goes on as the reader closes.
   it('says once the stderr of a run that fails after the reader left', async () => {
@@ -473,6 +492,24 @@ describe('xargs reads on and reaps as GNU does', () => {
     }
   })
 
+  it('ends commands that end at once in the order they started', async () => {
+    // A command xargs starts gets its turn before xargs starts the next, as
+    // GNU's children run while it forks: one that takes a turn of the loop
+    // before it writes still ends before the one started after it.
+    const fn = async (line: string): Promise<IOResult> => {
+      if (line === 'echo c') await new Promise((resolve) => setImmediate(resolve))
+      return new IOResult({ stdout: text(`${line.slice(-1)}\n`) })
+    }
+    const [out, io] = await handleXargs(
+      fn,
+      ['-P4', '-n1', 'echo'],
+      new EvaluationContext(new SessionState({ sessionId: 'turns' })),
+      text('a b c d'),
+    )
+    expect(new TextDecoder().decode(await materialize(out))).toBe('a\nb\nc\nd\n')
+    expect(io.exitCode).toBe(0)
+  })
+
   it('says what the reader finds while a command runs', async () => {
     // GNU reads its input on while a command runs, so what the reader says
     // about the next command goes out before the running one's output.
@@ -489,29 +526,32 @@ describe('xargs reads on and reaps as GNU does', () => {
 })
 
 describe('xargs says each command that stops it', () => {
-  it('stops with 127 for a program its machine has no file for', async () => {
-    // A machine reports a program it has no file for in the words xargs
-    // handed the run (`xargs: NAME: No such file or directory`) and 127,
-    // which stops xargs with GNU's 127 as an exec failure does.
-    const lines: string[] = []
-    const fn = async (line: string, opts?: { sink?: JobConsole }): Promise<IOResult> => {
-      lines.push(line)
-      await opts?.sink?.emit(Channel.STDERR, text('xargs: tool: No such file or directory\n'))
-      return new IOResult({ exitCode: 127 })
-    }
-    const [out, io] = await handleXargs(
-      fn,
-      ['-n1', 'tool'],
-      new EvaluationContext(new SessionState({ sessionId: 'unfound' })),
-      text('a b'),
-    )
-    await materialize(out)
-    expect(lines).toEqual(['tool a'])
-    expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(
-      'xargs: tool: No such file or directory\n',
-    )
-    expect(io.exitCode).toBe(127)
-  })
+  it.each(['tool', '工具'])(
+    'stops with 127 for a program its machine has no file for: %s',
+    async (name) => {
+      // A machine reports a program it has no file for in the words xargs
+      // handed the run (`xargs: NAME: No such file or directory`) and 127,
+      // which stops xargs with GNU's 127 as an exec failure does, whatever
+      // bytes the name takes.
+      const lines: string[] = []
+      const said = `xargs: ${name}: No such file or directory\n`
+      const fn = async (line: string, opts?: { sink?: JobConsole }): Promise<IOResult> => {
+        lines.push(line)
+        await opts?.sink?.emit(Channel.STDERR, text(said))
+        return new IOResult({ exitCode: 127 })
+      }
+      const [out, io] = await handleXargs(
+        fn,
+        ['-n1', name],
+        new EvaluationContext(new SessionState({ sessionId: 'unfound' })),
+        text('a b'),
+      )
+      await materialize(out)
+      expect(lines).toEqual([shellJoin([name, 'a'])])
+      expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(said)
+      expect(io.exitCode).toBe(127)
+    },
+  )
 
   // Both commands run at once and each that exits 255 or dies of a signal is
   // said as it ends, so the second waits a moment past the first's end; a

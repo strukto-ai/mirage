@@ -810,6 +810,10 @@ async function runTimed(
   context: EvaluationContext,
   stdin: ByteSource | null,
   callStack: CallStack,
+  // Where the statement writes: the pipeline writes there as it runs, and the
+  // report follows what it wrote before the next statement runs. Unset
+  // returns the report on the result.
+  sink?: JobConsole,
 ): Promise<RedirectResult> {
   const session = context.session
   const started = performance.now()
@@ -845,6 +849,7 @@ async function runTimed(
   }
   const [stdout, io, execNode] = ran
   if (portable !== null) io.stderr = reported(await io.materializeStderr(), portable)
+  if (sink !== undefined) return drained(sink, stdout, io, execNode)
   return [stdout, io, execNode]
 }
 
@@ -1348,7 +1353,7 @@ async function executeNodeBody(
     )
 
   if (kind === NodeKind.TIMED) {
-    return runTimed(stream, node, context, stdin, callStack)
+    return runTimed(stream, node, context, stdin, callStack, sink)
   }
 
   if (kind === NodeKind.COMMENT) {

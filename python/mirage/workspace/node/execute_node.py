@@ -950,8 +950,12 @@ async def _run_timed(
     context: EvaluationContext,
     stdin: ByteSource | None,
     cs: CallStack,
+    sink: JobConsole | None = None,
 ) -> RedirectResult:
     """Run a ``time`` pipeline and report how long it took.
+
+    With a sink the pipeline writes there as it runs, and the report
+    follows what it wrote before the next statement runs.
 
     Args:
         stream (Callable[..., Awaitable[RedirectResult]]): runs the timed pipeline.
@@ -959,6 +963,8 @@ async def _run_timed(
         context (EvaluationContext): the evaluation's session and frame.
         stdin (ByteSource | None): input stream.
         cs (CallStack): shell call stack.
+        sink (JobConsole | None): where the statement writes; None
+            returns the report on the result.
     """
     session = context.session
     started = time.monotonic()
@@ -993,6 +999,8 @@ async def _run_timed(
         raise
     if portable is not None:
         io.stderr = (await io.materialize_stderr()) + report(portable)
+    if sink is not None:
+        return await drained(sink, stdout, io, exec_node)
     return stdout, io, exec_node
 
 
@@ -1534,7 +1542,7 @@ async def _execute_node_body(
         )
 
     if kind == NodeKind.TIMED:
-        return await _run_timed(stream, node, context, stdin, cs)
+        return await _run_timed(stream, node, context, stdin, cs, sink)
 
     if kind == NodeKind.COMMENT:
         return None, IOResult(), ExecutionNode(command="", exit_code=0)

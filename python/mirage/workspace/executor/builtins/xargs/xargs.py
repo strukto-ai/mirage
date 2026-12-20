@@ -57,6 +57,7 @@ from mirage.io.types import (
     DeviceInput,
     OutputState,
 )
+from mirage.io.yield_budget import run_first
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.console.job_console import JobConsole
@@ -1116,7 +1117,8 @@ async def _run_lines(
     see another's variables; its slot is free once xargs has seen it end.
     A command starts once the reader has taken what the ones before it
     wrote, so one started after the reader left writes into the closed
-    pipe.
+    pipe, and once those still running have had their turn, so commands
+    that end at once end in the order they started.
 
     Args:
         execute_fn (Callable): shell evaluator for each line.
@@ -1154,6 +1156,9 @@ async def _run_lines(
     ] = {}
     ended: list[asyncio.Task[tuple[int, int | None]]] = []
     settled = asyncio.Event()
+    # Done once a command raises, so what it raised goes on at once, even
+    # while xargs waits for input.
+    crashed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
 
     async def say(text: str) -> None:
         await out.emit(Channel.STDERR, encode_text(text))
@@ -1212,6 +1217,12 @@ async def _run_lines(
     def done(task: asyncio.Task[tuple[int, int | None]]) -> None:
         ended.append(task)
         settled.set()
+        if (
+            not task.cancelled()
+            and task.exception() is not None
+            and not crashed.done()
+        ):
+            crashed.set_result(None)
 
     async def reap() -> None:
         # Each command that ended since xargs last looked, in the order
@@ -1233,6 +1244,9 @@ async def _run_lines(
                 if stop != _SIGNALED_STATUS:
                     stop = 124
 
+    async def next_event() -> str | list[bytes]:
+        return await anext(events)
+
     async def one_ends() -> None:
         while not ended:
             settled.clear()
@@ -1244,8 +1258,24 @@ async def _run_lines(
     failure: Exception | None = None
     try:
         while True:
+            # The read runs at once, as one of input that is ready does,
+            # before a command started just now; only one that has to wait
+            # races a command that raises.
+            pull = asyncio.Task(
+                next_event(), loop=asyncio.get_running_loop(), eager_start=True
+            )
+            if not pull.done():
+                racing: set[asyncio.Future[Any]] = {pull, crashed}
+                await asyncio.wait(racing, return_when=asyncio.FIRST_COMPLETED)
+            if not pull.done():
+                # A command raised while xargs waited for input: its error
+                # goes on now, not once more input comes.
+                pull.cancel()
+                await asyncio.gather(pull, return_exceptions=True)
+                await reap()
+                break
             try:
-                event = await anext(events)
+                event = pull.result()
             except StopAsyncIteration:
                 break
             except Exception as exc:
@@ -1275,11 +1305,15 @@ async def _run_lines(
                 break
             # The reader takes what the commands wrote before this one
             # starts, as a reader waiting on the pipe takes it before a
-            # forked command gets to write.
+            # forked command gets to write, and the commands still running
+            # get their turn first, as they run while xargs forks.
             await out.drain()
+            await run_first()
             slot = next(n for n in range(len(taken) + 1) if n not in taken)
             taken.add(slot)
-            console = _ChildConsole(out, len(xargs_missing(words[0])) + 1)
+            console = _ChildConsole(
+                out, len(encode_text(xargs_missing(words[0]))) + 1
+            )
             task = asyncio.ensure_future(run(words, slot, console))
             running[task] = (words[0], slot, console)
             task.add_done_callback(done)

@@ -25,7 +25,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'echo ran from script\\n' > /data/run.sh && /data/run.sh; echo exit=$?; (exec /data/run.sh); echo exit=$?; printf 'a\\nb\\nc\\n' | xargs -t -P2 -n1 /data/run.sh; echo exit=$?; env /data/run.sh; echo exit=$?; command /data/run.sh; echo exit=$?; timeout 5 /data/run.sh; echo exit=$?; chmod +x /data/run.sh && /data/run.sh; printf '#!/bin/sh\\necho ran $1; chmod -x /data/xchmod.sh; sleep 0.4; echo done $1\\n' > /data/xchmod.sh; chmod +x /data/xchmod.sh; { echo a; sleep 0.2; echo b; } | xargs -t -P2 -n1 /data/xchmod.sh 2>&1; echo exit=$?; rm /data/xchmod.sh",
+      "command": "printf 'echo ran from script\\n' > /data/run.sh && /data/run.sh; echo exit=$?; (exec /data/run.sh); echo exit=$?; printf 'a\\nb\\nc\\n' | xargs -t -P2 -n1 /data/run.sh; echo exit=$?; env /data/run.sh; echo exit=$?; command /data/run.sh; echo exit=$?; timeout 5 /data/run.sh; echo exit=$?; chmod +x /data/run.sh && /data/run.sh; printf '#!/bin/sh\\necho ran $1; chmod -x /data/xchmod.sh; touch /data/xchmod.go; sleep 1.5; echo done $1\\n' > /data/xchmod.sh; chmod +x /data/xchmod.sh; { echo a; until [ -e /data/xchmod.go ]; do sleep 0.05; done; echo b; } | xargs -t -P2 -n1 /data/xchmod.sh 2>&1; echo exit=$?; rm /data/xchmod.sh /data/xchmod.go",
       "expect": {
         "exit": 0,
         "stdout": "exit=126\nexit=126\nexit=126\nexit=126\nexit=126\nexit=126\nran from script\n/data/xchmod.sh a\nran a\n/data/xchmod.sh b\nxargs: /data/xchmod.sh: Permission denied\ndone a\nexit=126\n",
@@ -121,11 +121,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "/data/nope.sh; echo exit=$?; (exec /data/nope.sh); echo exit=$?; (cd /data && exec ./nope.sh); echo exit=$?",
+      "command": "/data/nope.sh; echo exit=$?; (exec /data/nope.sh); echo exit=$?; (cd /data && exec ./nope.sh); echo exit=$?; (trap 'echo CLEANUP' EXIT; exec /data/nope.sh); echo exit=$?; (trap 'echo CLEANUP' EXIT; exec nosuch_zz); echo exit=$?",
       "expect": {
         "exit": 0,
-        "stdout": "exit=127\nexit=127\nexit=127\n",
-        "stderr": "bash: line 1: /data/nope.sh: No such file or directory\nbash: line 1: /data/nope.sh: No such file or directory\nbash: line 1: /data/nope.sh: No such file or directory\n"
+        "stdout": "exit=127\nexit=127\nexit=127\nexit=127\nCLEANUP\nexit=127\n",
+        "stderr": "bash: line 1: /data/nope.sh: No such file or directory\nbash: line 1: /data/nope.sh: No such file or directory\nbash: line 1: /data/nope.sh: No such file or directory\nbash: line 1: /data/nope.sh: No such file or directory\nbash: line 1: exec: nosuch_zz: not found\n"
       }
     },
     {
@@ -153,11 +153,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/adir && echo k > /data/adir/k.txt && /data/adir; echo exit=$?; (exec /data/adir); echo exit=$?; env /data/adir; echo exit=$?; nohup /data/adir; echo exit=$?; find /data/adir -name k.txt -exec /data/adir {} \\; ; echo exit=$?",
+      "command": "mkdir -p /data/adir && echo k > /data/adir/k.txt && /data/adir; echo exit=$?; (exec /data/adir); echo exit=$?; env /data/adir; echo exit=$?; nohup /data/adir; echo exit=$?; find /data/adir -name k.txt -exec /data/adir {} \\; ; echo exit=$?; (trap 'echo CLEANUP' EXIT; exec /data/adir); echo exit=$?",
       "expect": {
         "exit": 0,
-        "stdout": "exit=126\nexit=126\nexit=126\nexit=126\nexit=0\n",
-        "stderr": "bash: line 1: /data/adir: Is a directory\nbash: line 1: /data/adir: Is a directory\nbash: line 1: exec: /data/adir: cannot execute: Is a directory\nenv: '/data/adir': Permission denied\nnohup: failed to run command '/data/adir': Permission denied\nfind: '/data/adir': Permission denied\n"
+        "stdout": "exit=126\nexit=126\nexit=126\nexit=126\nexit=0\nexit=126\n",
+        "stderr": "bash: line 1: /data/adir: Is a directory\nbash: line 1: /data/adir: Is a directory\nbash: line 1: exec: /data/adir: cannot execute: Is a directory\nenv: '/data/adir': Permission denied\nnohup: failed to run command '/data/adir': Permission denied\nfind: '/data/adir': Permission denied\nbash: line 1: /data/adir: Is a directory\nbash: line 1: exec: /data/adir: cannot execute: Is a directory\n"
       }
     },
     {

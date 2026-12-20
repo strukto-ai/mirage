@@ -150,7 +150,9 @@ async def handle_exec_command(
     is the loader's `No such file or directory` under the path it
     resolves to, also 127, and a file PATH finds or a path names
     without an execute bit ends it with 126, as the loader refuses it,
-    as does a directory, which bash names one (`Is a directory`). A
+    as does a directory, which bash names one (`Is a directory`); bash
+    has let go of the shell's actions by then, so each of these ends it
+    without its EXIT action. A
     binary file is 126 too, which bash's exec says twice: the loader's
     `cannot execute binary file` and the file again with the errno it is
     left with, `Success`, or `Exec format error` under `-c`. `-c` runs
@@ -210,12 +212,17 @@ async def handle_exec_command(
             if row is not None and row.type is FileType.DIRECTORY
             else answer.failure
         )
+        # bash lets go of the shell's actions once it has a file to run, so
+        # the exec it refuses ends the shell without its EXIT action.
+        clear_traps(session)
         raise ExitSignal(
             CANNOT_EXECUTE_STATUS,
             stderr=encode_text(f"{shell_voice()}{refused}: {why}\n")
             + builtin_error("exec", f"{refused}: cannot execute: {why}"),
         )
     if answer.failure is not None:
+        if "/" in head and answer.file is not None:
+            clear_traps(session)
         raise ExitSignal(
             NOT_FOUND_STATUS,
             stderr=(
@@ -236,6 +243,7 @@ async def handle_exec_command(
             logger.debug("exec: %s reads as %r", loaded, exc)
             data = b""
         if is_binary(data):
+            clear_traps(session)
             voice = shell_voice()
             left = "Exec format error" if "c" in scan.letters else "Success"
             raise ExitSignal(

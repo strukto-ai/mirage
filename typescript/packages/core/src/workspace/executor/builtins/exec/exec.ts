@@ -129,7 +129,8 @@ const logger = getLogger('mirage.workspace.executor.builtins.exec.exec')
  * file PATH finds or a path names without an execute bit ends it with 126,
  * as the loader refuses it, as does a directory, which bash names one (`Is a
  * directory`) (`statPath` searches PATH for CMD as the loader does; null
- * leaves it to the name). A binary file is 126 too, which bash's exec says
+ * leaves it to the name); bash has let go of the shell's actions by then, so
+ * each of these ends it without its EXIT action. A binary file is 126 too, which bash's exec says
  * twice: the loader's `cannot execute binary file` and the file again with
  * the errno it is left with, `Success`, or `Exec format error` under `-c`
  * (`dispatch` reads the file; null runs it unread). `-c` runs CMD with an
@@ -180,6 +181,9 @@ export async function handleExecCommand(
     const refusedFile = answer.file
     const row = statPath !== null ? await statPath(refusedFile) : null
     const why = row !== null && row.type === FileType.DIRECTORY ? 'Is a directory' : answer.failure
+    // bash lets go of the shell's actions once it has a file to run, so the
+    // exec it refuses ends the shell without its EXIT action.
+    clearTraps(session)
     throw new ExitSignal(
       CANNOT_EXECUTE_STATUS,
       concat([
@@ -189,6 +193,7 @@ export async function handleExecCommand(
     )
   }
   if (answer.failure !== null) {
+    if (head.includes('/') && answer.file !== null) clearTraps(session)
     throw new ExitSignal(
       NOT_FOUND_STATUS,
       head.includes('/') && answer.file !== null
@@ -208,6 +213,7 @@ export async function handleExecCommand(
       logger.debug?.(`exec: ${loaded} reads as ${String(err)}`)
     }
     if (isBinary(data)) {
+      clearTraps(session)
       const voice = shellVoice()
       const left = scan.letters.includes('c') ? 'Exec format error' : 'Success'
       throw new ExitSignal(
