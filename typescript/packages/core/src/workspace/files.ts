@@ -36,6 +36,13 @@ import {
 import type { FollowOperands, OpKwargs, SessionAccess, SessionBind } from '../view/types.ts'
 import { NamespaceReader } from './dispatcher/reader.ts'
 
+interface ReadOptions {
+  raw?: boolean
+  offset?: number
+  size?: number | null
+  stream?: boolean
+}
+
 /** What a derived facade carries over and a constructor may set. */
 export interface FilesOptions {
   bind?: SessionBind | null
@@ -498,9 +505,9 @@ export class Files {
 
   /**
    * Read file content, whole or as the caller pulls it. `raw` skips the
-   * filetype cascade: an explicit null filetype stops the dispatcher from
-   * stamping the path's extension, so a rendered read op
-   * (gdoc/gsheet/gslide) is bypassed and the stored bytes come back.
+   * filetype renderer. The cache may still serve stored bytes. A
+   * read-modify-write operation needs these bytes because the merged
+   * buffer goes back into storage.
    * `offset`/`size` ride the same kwargs the generic read op already reads,
    * so a backend with a native range fetches one window instead of the
    * whole object. `stream` answers with an async iterable: its first chunk
@@ -508,33 +515,38 @@ export class Files {
    * the first pull, a cold read fills the cache as it is pulled, and the read
    * is recorded once the stream ends. A read the dispatcher answers whole (a
    * window, a warm copy, a rendering, a backend answering bytes) arrives as
-   * one chunk. Python spells this `read(path, offset, size, raw, stream=)`.
+   * one chunk.
    */
   async read(
     path: string | PathSpec,
-    options?: { raw?: boolean; offset?: number; size?: number | null; stream?: false },
+    options?: ReadOptions & { stream?: false },
     sessionId?: string,
   ): Promise<Uint8Array>
   async read(
     path: string | PathSpec,
-    options: { raw?: boolean; offset?: number; size?: number | null; stream: true },
+    options: ReadOptions & { stream: true },
     sessionId?: string,
   ): Promise<AsyncIterable<Uint8Array>>
   async read(
     path: string | PathSpec,
-    options: { raw?: boolean; offset?: number; size?: number | null; stream: boolean },
+    options: ReadOptions & { stream: boolean },
     sessionId?: string,
   ): Promise<Uint8Array | AsyncIterable<Uint8Array>>
   async read(
     path: string | PathSpec,
-    options: { raw?: boolean; offset?: number; size?: number | null; stream?: boolean } = {},
+    options: ReadOptions = {},
     sessionId?: string,
   ): Promise<Uint8Array | AsyncIterable<Uint8Array>> {
-    const kwargs: OpKwargs = options.raw === true ? { filetype: null } : {}
-    const offset = options.offset ?? 0
-    const size = options.size ?? null
-    if (offset !== 0 || size !== null) Object.assign(kwargs, { offset, size })
-    if (options.stream !== true) {
+    const { raw, stream, offset = 0, size = null, ...unknown } = options
+    const [key] = Object.keys(unknown)
+    if (key !== undefined) throw new TypeError(`read() got an unexpected keyword argument '${key}'`)
+    const kwargs: Pick<ReadOptions, 'offset' | 'size'> & { filetype?: null } =
+      raw === true ? { filetype: null } : {}
+    if (offset !== 0 || size !== null) {
+      kwargs.offset = offset
+      kwargs.size = size
+    }
+    if (stream !== true) {
       return (await this.through('read', path, [], kwargs, sessionId)) as Uint8Array
     }
     return ensureStream(

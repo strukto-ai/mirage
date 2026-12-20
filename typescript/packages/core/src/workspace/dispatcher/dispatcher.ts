@@ -666,6 +666,22 @@ function operands(
   return found
 }
 
+/** Reject invalid windows before a read can fall back to a full fetch. */
+function validateReadWindow(path: PathSpec, kwargs: OpKwargs): void {
+  const { offset = 0, size = null } = kwargs
+  if (
+    typeof offset !== 'number' ||
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    (size !== null &&
+      (typeof size !== 'number' ||
+        !Number.isSafeInteger(size) ||
+        size < 0 ||
+        size > 2 ** 53 - offset))
+  )
+    throw einval(path)
+}
+
 /** The byte window a read asked for, whole file when it asked none. */
 function readWindow(kwargs: OpKwargs | undefined): [number, number | null] {
   return [
@@ -1218,6 +1234,7 @@ export class Dispatcher {
               this.namespace.memory,
               () =>
                 runWithSystemClock(this.namespace.systemClock, async () => {
+                  if (name === 'read' && kwargs) validateReadWindow(path, kwargs)
                   const [result, io] = await (name === 'read' &&
                   kwargs?.warm !== true &&
                   kwargs?.admit_only !== true &&
@@ -1652,6 +1669,7 @@ export class Dispatcher {
         ? (declared(owner.vfs.constructor, 'read') ?? CALLS.get('read') ?? mark)
         : mark
       await this.admit(call, boundary, admitted)
+      if (name === 'read' && call.kwargs) owner.refuseKeywords(name, call.kwargs)
       if (looksUp) {
         await mkdirOnReadOnly(
           dispatchStat(this.dispatch),
@@ -3627,7 +3645,6 @@ export class Dispatcher {
     ) {
       return null
     }
-    mount.refuseKeywords(call.name, call.kwargs ?? {})
     const [offset, size] = readWindow(call.kwargs)
     const window = sliceWindow(cached, offset, size)
     // Nothing crossed the network, and neither a gate nor a hard cap leaves
@@ -4651,7 +4668,10 @@ export class Dispatcher {
     const held = stage.held(call.path.virtual)
     if (DISPATCH_READ_OPS.has(call.name) && held !== null) {
       const [offset, size] = readWindow(call.kwargs)
-      const served = sliceWindow(await this.heldBytes(held, mount), offset, size)
+      const served =
+        size === 0
+          ? new Uint8Array(0)
+          : sliceWindow(await this.heldBytes(held, mount), offset, size)
       memoryAnswered(call.report, served.byteLength)
       const result = await boundary.complete(mark, call.path, call.write, served, call.issuer)
       return call.stream ? ensureStream(result as ByteSource) : result

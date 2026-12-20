@@ -263,11 +263,17 @@ export function sliceStream(
 ): OutputStream {
   if (offset < 0 || (size !== null && size < 0))
     throw new RangeError('stream window must be nonnegative')
+  let cursor: AsyncIterator<Uint8Array> | undefined
   async function* window(): AsyncGenerator<Uint8Array> {
     let skipped = offset
     let remaining = size
     if (remaining === 0) return
-    for await (let part of ensureStream(source)) {
+    cursor = ensureStream(source)[Symbol.asyncIterator]()
+    // OutputStream owns return(), including when a window ends mid-chunk.
+    for (;;) {
+      const next = await cursor.next()
+      if (next.done === true) return
+      let part = next.value
       const cut = Math.min(skipped, part.length)
       skipped -= cut
       part = part.subarray(cut)
@@ -279,7 +285,7 @@ export function sliceStream(
       if (remaining === 0) return
     }
   }
-  return new OutputStream(window(), () => closeQuietly(source))
+  return new OutputStream(window(), () => closeQuietly(cursor ?? source))
 }
 
 /**

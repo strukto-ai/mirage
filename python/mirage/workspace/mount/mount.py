@@ -120,7 +120,7 @@ from mirage.errors.fs import MissingPathError, ebusy, enotdir, enotsup
 from mirage.io.gateway import with_egress
 from mirage.io.memory import check_memory, memory_room
 from mirage.io.spool import MEMORY_LIMIT, ByteSpool
-from mirage.io.stream import OutputStream, close_quietly, rechunk
+from mirage.io.stream import OutputStream, close_quietly, rechunk, slice_stream
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.machine.sync.types import MountSyncConfig
 from mirage.machine.sync.upper import MachineChanges
@@ -163,7 +163,12 @@ from mirage.utils.hidden import path_visible
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import norm
-from mirage.utils.ranges import is_unsatisfiable_range, slice_window
+from mirage.utils.ranges import (
+    ByteWindow,
+    is_unsatisfiable_range,
+    slice_window,
+    window_for,
+)
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import declared, declared_calls
 from mirage.vfs.constants import WRITE_EFFECTS
@@ -544,9 +549,10 @@ def _in_room(
 async def _collected(
     answer: Awaitable[ByteSource] | AsyncIterator[bytes],
     path: PathSpec,
-    whole: bool,
+    window: ByteWindow | None,
     clock: Clock,
     counted: bool = False,
+    ranged: bool = False,
 ) -> bytes:
     """A backend read's answer as bytes, a stream collected, which must
     fit in what the workspace's ``max_memory`` has left unless a store
@@ -563,18 +569,23 @@ async def _collected(
         answer (Awaitable[ByteSource] | AsyncIterator[bytes]): what
             calling ``read`` returned.
         path (PathSpec): the file read.
-        whole (bool): whether the read is of the whole file.
+        window (ByteWindow | None): bytes requested, None for a whole read.
         clock (Clock): the workspace clock a read outside a line records
             on.
         counted (bool): whether bytes answered whole are what a RAM store
             holds, already counted against the workspace's ``max_memory``.
+        ranged (bool): whether the backend already applied the window.
     """
     found = await answer if inspect.isawaitable(answer) else answer
     if isinstance(found, bytes):
         if not counted:
             check_memory(len(found))
+        if window is not None and not ranged:
+            return slice_window(found, window.offset, window.size)
         return found
-    if not whole:
+    if window is not None:
+        if not ranged:
+            found = slice_stream(found, window.offset, window.size)
         return await materialize(found)
     data, records = await _recorded(materialize(found), clock)
     publish_read(path.virtual, data, latest_fingerprint(records, path.virtual))
@@ -622,19 +633,17 @@ async def _read_window(
 
     A VFS that reads ranges natively fetches only the window, which is
     the whole point on an object store: one ranged GET instead of the
-    whole file. Every other read is whole and sliced, which is the only
-    meaningful behavior for content that is rendered rather than stored.
-    A zero-length read is answered here rather than sent anywhere, and a
-    window starting at or past EOF answers empty, the POSIX answer, where
-    an HTTP store refuses with 416: normalizing here keeps the op's
-    contract one thing whichever path answers it.
+    whole file. Otherwise we slice the answer locally, stopping a stream
+    as soon as the requested window is complete.
+    A zero-length read is answered here without contacting the backend.
+    A window starting at or past EOF answers empty, the POSIX answer,
+    even where an HTTP store refuses with 416.
 
     Args:
         read (Callable[..., Awaitable[ByteSource] | AsyncIterator[bytes]]):
             the VFS's read, or the renderer for the path's filetype.
-        ranges (bool): whether ``read`` takes a window natively.
-        counted (bool): whether ``read`` answers bytes a RAM store holds,
-            already counted against the workspace's ``max_memory``.
+        ranges (bool): whether the reader accepts a byte window.
+        counted (bool): whether the RAM store already accounts for the bytes.
         path (PathSpec): the file.
         index (IndexCacheStore): the mount's index.
         offset (int): the window's first byte.
@@ -649,8 +658,8 @@ async def _read_window(
     """
     if size == 0:
         return b""
-    whole = not offset and size is None
-    if ranges and not whole:
+    window = window_for(offset, size)
+    if ranges and window is not None:
         pinned = _handed_on(
             read, index, entry=entry, parent=parent, version=version
         )
@@ -658,21 +667,19 @@ async def _read_window(
             return await _collected(
                 read(path, offset=offset, size=size, **pinned),
                 path,
-                False,
+                window,
                 index.clock,
                 counted,
+                ranged=True,
             )
         except Exception as exc:
             if not is_unsatisfiable_range(exc):
                 raise
             return b""
     handed = _handed_on(read, index, entry=entry, parent=parent)
-    data = await _collected(
-        read(path, **handed), path, True, index.clock, counted
+    return await _collected(
+        read(path, **handed), path, window, index.clock, counted
     )
-    if whole:
-        return data
-    return slice_window(data, offset, size)
 
 
 class MountEntry:
@@ -803,7 +810,7 @@ class MountEntry:
         and again when its ``walk_limit`` is settled (a backend answers
         ``files_containing`` only under a cap): each dispatcher call it
         defines, its own ``@vfs_call`` functions among them, and
-        ``read_range`` when a read fetches only the range asked for.
+        ``read_range`` when the backend takes byte windows.
         ``individual_stat_requests`` marks a separate request per stat. A
         staged mount answers no copy of its store's own: a copy is its
         destination's bytes, which the mount holds, so ``cp`` reads and
@@ -1301,10 +1308,10 @@ class MountEntry:
         return levels
 
     def reads_ranges(self, path: str) -> bool:
-        """Whether a ranged read of `path` fetches only that range.
+        """Whether the backend handles byte windows for this path.
 
-        False where the read that answers it reads the whole file and
-        slices: a VFS with no native range, or a rendered filetype.
+        A filetype renderer can change the byte offsets. A backend may
+        fetch more than the requested bytes to assemble a window.
 
         Args:
             path (str): virtual path.
@@ -2171,7 +2178,7 @@ class MountEntry:
         return await _collected(
             await self._answer(index, path),
             path,
-            True,
+            None,
             index.clock,
             isinstance(self.vfs, RAMVFS),
         )

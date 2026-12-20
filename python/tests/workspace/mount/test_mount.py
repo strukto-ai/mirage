@@ -826,9 +826,47 @@ async def test_a_whole_read_built_fresh_must_fit_in_what_is_left():
     budget = MemoryBudget(8, lambda: 0)
     with pytest.raises(MemoryExhausted):
         await run_with_memory(budget, built.call("read", "/b/f"))
+    with pytest.raises(MemoryExhausted):
+        await run_with_memory(budget, built.call("read", "/b/f", size=1))
     assert await run_with_memory(budget, stored.call("read", "/r/f")) == (
         b"x" * 16
     )
+
+
+class _WindowStream(BaseVFS):
+    name = "window_stream"
+    closed = 0
+
+    async def read(self, path: PathSpec) -> AsyncIterator[bytes]:
+        try:
+            rec = record_stream("read", path.virtual, self.name)
+            if rec is not None:
+                rec.fingerprint = "v1"
+            yield b"abc"
+            yield b"def"
+            raise AssertionError("read past the requested window")
+        finally:
+            self.closed += 1
+
+
+@pytest.mark.asyncio
+async def test_an_unranged_stream_closes_at_the_window_end() -> None:
+    vfs = _WindowStream()
+    mount = MountEntry("/s/", vfs)
+    path = PathSpec.from_str_path("/s/f")
+    budget = MemoryBudget(2, lambda: 0)
+    data, version = await read_versioned(
+        path,
+        lambda: run_with_memory(
+            budget, mount.call("read", path, offset=2, size=2)
+        ),
+    )
+    assert (data, version, vfs.closed) == (b"cd", None, 1)
+    with pytest.raises(MemoryExhausted):
+        await run_with_memory(
+            budget, mount.call("read", path, offset=2, size=3)
+        )
+    assert vfs.closed == 2
 
 
 _LISTED = FileStat(name="a", size=1, type=FileType.FILE)

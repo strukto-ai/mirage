@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { CHUNK_SIZE } from '../../io/cooperative.ts'
+import { CAPACITY } from '../../io/pipe.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
@@ -143,6 +145,57 @@ it.each([
       stderr,
       status,
     ])
+  } finally {
+    await ws.close()
+  }
+})
+
+const ROWS = ['hit first\n', ...Array<string>(14).fill('miss\n'), 'hit last\n']
+// A shell writer may fill the pipe past the chunk its reader accepted.
+const PIPE_PULLS = 1 + CAPACITY / CHUNK_SIZE
+
+class StreamedRAM extends RAMVFS {
+  override readonly readsRanges = false
+  pulled = 0
+  closed = false
+  eof = false
+
+  override async *read(): AsyncGenerator<Uint8Array> {
+    try {
+      for (const row of ROWS) {
+        this.pulled++
+        yield await Promise.resolve(ENC.encode(row.padEnd(CHUNK_SIZE - 1, 'x') + '\n'))
+      }
+      this.eof = true
+    } finally {
+      this.closed = true
+    }
+  }
+}
+
+it.each([
+  ['head -n 1 /data/log', 'hit first\n', 1],
+  ['grep -m 1 hit /data/log', 'hit first\n', 1],
+  ['cat /data/log | head -n 1', 'hit first\n', PIPE_PULLS],
+  ['cat /data/log | grep -m 1 hit', 'hit first\n', PIPE_PULLS],
+  ['cat /data/log | grep -q hit', '', PIPE_PULLS],
+  ['cat /data/log | grep hit', 'hit first\nhit last\n', null],
+] as const)('closes the backend when the reader stops in %s', async (line, stdout, bound) => {
+  const files = new StreamedRAM()
+  const ws = new Workspace({ '/data': files }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell(`truncate -s ${String(ROWS.length * CHUNK_SIZE)} /data/log`)
+    const io = await ws.shell(line)
+    expect([DEC.decode(io.stdout), DEC.decode(io.stderr), io.exitCode]).toEqual([stdout, '', 0])
+    expect(files.closed).toBe(true)
+    if (bound === null) {
+      expect(files.eof).toBe(true)
+      expect(files.pulled).toBe(ROWS.length)
+    } else {
+      expect(files.eof).toBe(false)
+      expect(files.pulled).toBeGreaterThan(0)
+      expect(files.pulled).toBeLessThanOrEqual(bound)
+    }
   } finally {
     await ws.close()
   }

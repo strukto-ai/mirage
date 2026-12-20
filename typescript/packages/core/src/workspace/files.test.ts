@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { materialize, type ByteSource } from '../io/types.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { setCurrentSession } from '../context/session_context.ts'
 import { render } from '../test-utils.ts'
 import type { Policy } from '../policy/base.ts'
@@ -41,6 +41,59 @@ function mkFailingStat(err: unknown): Workspace {
 }
 
 describe('Files', () => {
+  it.each([
+    { offset: -1 },
+    { size: -1 },
+    { size: '4' },
+    { offset: false },
+    { size: 1.5 },
+    { offset: 2 ** 53 },
+    { offset: Number.MAX_SAFE_INTEGER, size: 2 },
+  ])('rejects invalid windows before opening the file (%o)', async (options) => {
+    const mount = new RAMVFS()
+    const read = vi.spyOn(mount, 'read')
+    const stat = vi.spyOn(mount, 'stat')
+    const ws = new Workspace({ '/data': mount })
+    try {
+      const path = '/data/file'
+      await expect(
+        ws.vfs.read(path, { ...options, stream: true } as { stream: true }),
+      ).rejects.toMatchObject({ code: 'EINVAL' })
+      await expect(ws.dispatch('read', path, [], options)).rejects.toMatchObject({ code: 'EINVAL' })
+      expect(read).not.toHaveBeenCalled()
+      expect(stat).not.toHaveBeenCalled()
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('rejects unknown window options without reading the file', async () => {
+    const mount = new RAMVFS()
+    const read = vi.spyOn(mount, 'read')
+    const ws = new Workspace({ '/data': mount })
+    try {
+      const options = { stream: true, szie: 2 }
+      await expect(ws.vfs.read('/data/file', options)).rejects.toThrow('szie')
+      await expect(ws.dispatch('read', '/data/file', [], options)).rejects.toThrow('szie')
+      expect(read).not.toHaveBeenCalled()
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('can stream a window of stored bytes behind a renderer', async () => {
+    const ws = rendererOnMount()
+    try {
+      const path = '/m/file.tally'
+      await ws.vfs.write(path, '012345')
+      expect(DEC.decode(await ws.vfs.read(path))).toBe('rendered')
+      const stream = await ws.vfs.read(path, { offset: 2, size: 2, raw: true, stream: true })
+      expect(DEC.decode(await materialize(stream))).toBe('23')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('answers EISDIR for a truncate of a slash name and creates nothing', async () => {
     // truncate creates a missing file, so `x/` (only ever a directory)
     // answers EISDIR as write does, and nothing is made.

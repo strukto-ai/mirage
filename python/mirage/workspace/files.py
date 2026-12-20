@@ -15,7 +15,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
-from typing import Any, Literal, cast, overload
+from typing import Any, Literal, TypedDict, overload
 
 from mirage.cache.staged.stage import Stage
 from mirage.cache.write_batch import WriteBatch
@@ -85,6 +85,14 @@ async def _recorded(
     finally:
         await close_quietly(stream)
         record()
+
+
+class ReadOptions(TypedDict, total=False):
+    """The window and rendering options a file read sends to the dispatcher."""
+
+    offset: int
+    size: int | None
+    filetype: None
 
 
 class Files:
@@ -620,13 +628,9 @@ class Files:
         dispatcher answers whole (a window, a warm copy, a rendering, a
         backend answering bytes) arrives as one chunk.
 
-        ``raw`` asks for the stored bytes, skipping a filetype-scoped
-        read op the mount registers for this extension and the file
-        cache a command's rendered read may have filled. Read-modify-
-        write is what needs it: the merged buffer goes back through
-        ``write``, which stores, so reading the rendering would store
-        the rendering over the file. TypeScript spells the same thing
-        ``read(path, {raw: true})``.
+        ``raw`` skips the filetype renderer. The file cache may still
+        serve stored bytes. A read-modify-write operation needs these
+        bytes because the merged buffer goes back into storage.
 
         Args:
             path (str | PathSpec): Virtual path.
@@ -640,13 +644,12 @@ class Files:
             bytes | AsyncIterator[bytes]: File content, streamed when
             ``stream`` asks for it.
         """
-        kwargs: dict[str, Any] = {"filetype": None} if raw else {}
-        if offset or size is not None:
-            kwargs.update(offset=offset, size=size)
+        kwargs: ReadOptions = {"filetype": None} if raw else {}
+        if offset or size is not None or type(offset) is not int:
+            kwargs["offset"] = offset
+            kwargs["size"] = size
         if not stream:
-            return cast(
-                bytes, await self._call("read", path, session_id, **kwargs)
-            )
+            return await self._call("read", path, session_id, **kwargs)
         result = await self._call(
             "read", path, session_id, stream=True, **kwargs
         )

@@ -24,6 +24,7 @@ import {
   ensureStream,
   feed,
   rechunk,
+  sliceStream,
   yieldBytes,
 } from './stream.ts'
 
@@ -41,6 +42,28 @@ async function collect(stream: AsyncIterable<Uint8Array>): Promise<string> {
   for await (const c of stream) out.push(new TextDecoder().decode(c))
   return out.join('')
 }
+
+it('returns a custom iterator exactly once when a window ends mid-chunk', async () => {
+  let pulls = 0
+  let closes = 0
+  const source: AsyncIterableIterator<Uint8Array> = {
+    [Symbol.asyncIterator]() {
+      return this
+    },
+    next() {
+      pulls++
+      return Promise.resolve({ done: false, value: encode('abc') })
+    },
+    return() {
+      closes++
+      return Promise.resolve({ done: true, value: undefined })
+    },
+  }
+  const window = sliceStream(source, 1, 1)
+  expect(await collect(window)).toBe('b')
+  await window.return()
+  expect([pulls, closes]).toEqual([1, 1])
+})
 
 describe('drain', () => {
   it('consumes all chunks from a stream', async () => {

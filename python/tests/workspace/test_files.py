@@ -49,6 +49,7 @@ from mirage.vfs.ram.store import RAMStore
 from mirage.workspace import Session
 from mirage.workspace.files import Files, WorkspaceFiles
 from mirage.workspace.session import SessionState
+from tests.fixtures.vfs_io import render
 
 
 def run(coro):
@@ -82,6 +83,73 @@ class TestMountPrefixes:
 
 
 class TestReadWrite:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"offset": -1},
+            {"size": -1},
+            {"size": "4"},
+            {"offset": False},
+            {"size": 1.5},
+            {"offset": 2**53},
+            {"offset": 2**53 - 1, "size": 2},
+        ],
+    )
+    async def test_invalid_window_never_opens_a_read(self, options):
+        mount = RAMVFS()
+        mount.read = AsyncMock()
+        mount.stat = AsyncMock()
+        with Workspace({"/data": mount}) as ws:
+            path = PathSpec.from_str_path("/data/file")
+            with pytest.raises(OSError) as error:
+                await ws.vfs.read(path, stream=True, **options)
+            assert error.value.errno == errno.EINVAL
+            with pytest.raises(OSError) as error:
+                await ws.dispatch("read", path, **options)
+            assert error.value.errno == errno.EINVAL
+            mount.read.assert_not_called()
+            mount.stat.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_unknown_window_option_does_not_read_the_file(self):
+        mount = RAMVFS()
+        mount.read = AsyncMock()
+        with Workspace({"/data": mount}) as ws:
+            path = PathSpec.from_str_path("/data/file")
+            with pytest.raises(TypeError, match="szie"):
+                await ws.vfs.read(path, stream=True, szie=2)
+            with pytest.raises(TypeError, match="szie"):
+                await ws.dispatch("read", path, stream=True, szie=2)
+            mount.read.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_streamed_window_can_read_stored_bytes_behind_a_renderer(
+        self,
+    ):
+        mount = RAMVFS()
+        mount.caches_reads = True
+        rendered = b"rendered"
+
+        async def tally(accessor, path: PathSpec, **kwargs) -> bytes:
+            return rendered
+
+        render(mount, ".tally", tally)
+        with Workspace(
+            {"/data": mount}, mode=MountMode.WRITE, cache=CacheConfig()
+        ) as ws:
+            path = "/data/file.tally"
+            await ws.vfs.write(path, b"012345")
+            assert await ws.vfs.read(path) == rendered
+            result = await ws.vfs.read(
+                path,
+                offset=2,
+                size=2,
+                raw=True,
+                stream=True,
+            )
+            assert await materialize(result) == b"23"
+
     def test_write_and_read(self):
         ops, _ = make_ops()
         run(ops.mkdir("/data/dir"))

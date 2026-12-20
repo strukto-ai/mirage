@@ -84,7 +84,7 @@ import { type Egress, withEgress } from '../../io/gateway.ts'
 import { checkMemory, memoryRoom } from '../../io/memory.ts'
 import type { ByteSpool } from '../../io/spool.ts'
 import { MEMORY_LIMIT } from '../../io/spool.ts'
-import { closeQuietly, OutputStream, rechunk } from '../../io/stream.ts'
+import { closeQuietly, OutputStream, rechunk, sliceStream } from '../../io/stream.ts'
 import { type ByteSource, IOResult, materialize } from '../../io/types.ts'
 import type { MountSyncConfig } from '../../machine/sync/types.ts'
 import {
@@ -126,7 +126,12 @@ import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { norm } from '../../utils/path.ts'
-import { isUnsatisfiableRange, sliceWindow } from '../../utils/ranges.ts'
+import {
+  type ByteWindow,
+  isUnsatisfiableRange,
+  sliceWindow,
+  windowFor,
+} from '../../utils/ranges.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
@@ -321,21 +326,26 @@ function inRoom(
  * too, so the write a rewrite makes still sees the read that proves the copy
  * it extends. Bytes answered whole must fit in what the workspace's
  * `max_memory` has left unless they are what a RAM store holds (`counted`),
- * already counted. Mirrors Python's `_collected`.
+ * already counted. A `ranged` reader already applied the requested window.
+ * Mirrors Python's `_collected`.
  */
 async function collected(
   answer: Promise<ByteSource> | AsyncIterable<Uint8Array>,
   path: PathSpec,
-  whole: boolean,
+  window: ByteWindow | undefined,
   clock: Clock,
   counted = false,
+  ranged = false,
 ): Promise<Uint8Array> {
   const found = await answer
   if (found instanceof Uint8Array) {
     if (!counted) checkMemory(found.byteLength)
+    if (window !== undefined && !ranged) return sliceWindow(found, window.offset, window.size)
     return found
   }
-  if (!whole) return materialize(found)
+  if (window !== undefined) {
+    return materialize(ranged ? found : sliceStream(found, window.offset, window.size))
+  }
   const [data, records] = await recorded(() => materialize(found), clock)
   publishRead(path.virtual, data, latestFingerprint(records, path.virtual))
   return data
@@ -369,12 +379,11 @@ async function recorded<T>(
  *
  * A VFS that reads ranges natively fetches only the window, which is the
  * whole point on an object store: one ranged GET instead of the whole file.
- * Every other read is whole and sliced, which is the only meaningful
- * behavior for content that is rendered rather than stored. A zero-length
- * read is answered here rather than sent anywhere, and a window starting at
- * or past EOF answers empty, the POSIX answer, where an HTTP store refuses
- * with 416: normalizing here keeps the op's contract one thing whichever
- * path answers it. `counted` says `read` answers bytes a RAM store holds,
+ * Otherwise we slice the answer locally, stopping a stream as soon as
+ * the requested window is complete. A zero-length read is answered here
+ * without contacting the backend. A window starting at or past EOF answers
+ * empty, the POSIX answer, even where an HTTP store refuses with 416.
+ * `counted` says `read` answers bytes a RAM store holds,
  * already counted against the workspace's `max_memory`. A window's
  * `version`, the token of the stat its reader sized the file by, is handed
  * on to the read. Mirrors Python's `_read_window`.
@@ -391,19 +400,18 @@ async function readWindow(
   const offset = typeof kwargs.offset === 'number' ? kwargs.offset : 0
   const size = typeof kwargs.size === 'number' ? kwargs.size : null
   if (size === 0) return new Uint8Array(0)
-  const whole = offset === 0 && size === null
-  if (ranges && !whole) {
+  const window = windowFor(offset, size)
+  if (ranges && window !== undefined) {
     const pinned =
       typeof kwargs.version === 'string' ? { ...handed, version: kwargs.version } : handed
     try {
-      return await collected(read(path, pinned, offset, size), path, false, clock, counted)
+      return await collected(read(path, pinned, offset, size), path, window, clock, counted, true)
     } catch (err) {
       if (!isUnsatisfiableRange(err)) throw err
       return new Uint8Array(0)
     }
   }
-  const data = await collected(read(path, handed), path, true, clock, counted)
-  return whole ? data : sliceWindow(data, offset, size)
+  return collected(read(path, handed), path, window, clock, counted)
 }
 
 export interface MountInit {
@@ -510,8 +518,8 @@ export class MountEntry {
   // The backend's own walkLimit, kept from before any mount settles the VFS's.
   readonly backendWalkLimit: number
   // The functions the VFS answers itself, read once when it is mounted: each
-  // dispatcher call it defines, and `read_range` when a read fetches only the
-  // range asked for. A command asks its mount's row (`MountView.answers`).
+  // dispatcher call it defines, and `read_range` when the backend
+  // takes byte windows. A command asks its mount's row (`MountView.answers`).
   calls: ReadonlySet<string>
   mode: MountMode
   readonly read: ReadSpec
@@ -558,8 +566,8 @@ export class MountEntry {
   /**
    * The functions the VFS answers itself, read when it is mounted and again
    * when its `walkLimit` is settled (a backend answers `files_containing` only
-   * under a cap), plus `read_range` when a read fetches only the range asked
-   * for. A staged mount answers no copy of its store's own: a copy is its
+   * under a cap), plus `read_range` when the backend takes byte windows.
+   * A staged mount answers no copy of its store's own: a copy is its
    * destination's bytes, which the mount holds, so `cp` reads and writes.
    * Mirrors Python's `answered_calls`.
    */
@@ -880,9 +888,9 @@ export class MountEntry {
   }
 
   /**
-   * Whether a ranged read of `path` fetches only that range. False where
-   * the read that answers it reads the whole file and slices: a VFS with no
-   * native range, or a rendered filetype.
+   * Whether the backend handles byte windows for this path. A filetype
+   * renderer can change the offsets. A backend may fetch more than the
+   * requested bytes to assemble a window.
    */
   readsRanges(path: string): boolean {
     return this.vfs.readsRanges && !this.renders(getExtension(path))
@@ -1343,7 +1351,7 @@ export class MountEntry {
     return collected(
       this.answer(this.vfs, index, path),
       path,
-      true,
+      undefined,
       index.clock,
       this.vfs instanceof RAMVFS,
     )

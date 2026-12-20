@@ -26,12 +26,36 @@ from mirage.io.stream import (
     drain,
     ensure_stream,
     feed,
+    slice_stream,
 )
 
 
 async def _make_stream(*items):
     for item in items:
         yield item
+
+
+@pytest.mark.asyncio
+async def test_byte_window_closes_a_custom_iterator_once():
+    class Source:
+        pulls = 0
+        closes = 0
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            self.pulls += 1
+            return b"abc"
+
+        async def aclose(self):
+            self.closes += 1
+
+    source = Source()
+    window = slice_stream(source, 1, 1)
+    assert [chunk async for chunk in window] == [b"b"]
+    await window.aclose()
+    assert (source.pulls, source.closes) == (1, 1)
 
 
 def test_drain_consumes_without_accumulating():

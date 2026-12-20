@@ -844,17 +844,30 @@ def _session_id(caller: Caller) -> str:
 
 
 def _read_window(kwargs: dict[str, Any]) -> tuple[int, int | None]:
-    """The byte window a read asked for, whole file when it asked none.
+    return kwargs.get("offset", 0), kwargs.get("size")
+
+
+def _validate_read_window(path: PathSpec, kwargs: dict[str, Any]) -> None:
+    """Reject invalid byte windows before a read can fall back to a full fetch.
 
     Args:
-        kwargs (dict[str, Any]): the op's keyword arguments.
+        path (PathSpec): requested file.
+        kwargs (dict[str, Any]): dispatcher arguments before routing.
     """
-    offset = kwargs.get("offset")
-    size = kwargs.get("size")
-    return (
-        offset if isinstance(offset, int) else 0,
-        size if isinstance(size, int) else None,
-    )
+    offset, size = _read_window(kwargs)
+    if (
+        type(offset) is not int
+        or not 0 <= offset < 2**53
+        or (
+            size is not None
+            and (
+                type(size) is not int
+                or not 0 <= size < 2**53
+                or offset + size > 2**53
+            )
+        )
+    ):
+        raise einval(path)
 
 
 def _whole_read(kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -1727,6 +1740,8 @@ class Dispatcher:
         """
         token = bind_caller(caller.changed({"rule_gate": None}))
         try:
+            if name == "read" and kwargs:
+                _validate_read_window(path, kwargs)
             if (
                 name == "read"
                 and not kwargs.get("warm")
@@ -2151,6 +2166,8 @@ class Dispatcher:
         boundary = await self._admit(
             call, mount, admitted, judge_mode=not looks_up
         )
+        if name == "read" and call.kwargs:
+            mount.refuse_keywords(name, call.kwargs)
         if looks_up:
             await _mkdir_on_read_only(
                 functools.partial(self._walk_stat, caller),
@@ -4081,7 +4098,6 @@ class Dispatcher:
             or self._namespace.try_mount_for(call.path.virtual) is not mount
         ):
             return None
-        mount.refuse_keywords(call.name, call.kwargs)
         offset, size = call.window
         served = slice_window(cached, offset, size)
         # Nothing crossed the network, and neither a gate nor a hard cap
@@ -4803,8 +4819,12 @@ class Dispatcher:
         held = stage.held(call.path.virtual)
         if call.name in DISPATCH_READ_OPS and held is not None:
             offset, size = call.window
-            served = slice_window(
-                await self._held_bytes(held, mount), offset, size
+            served = (
+                b""
+                if size == 0
+                else slice_window(
+                    await self._held_bytes(held, mount), offset, size
+                )
             )
             _memory_answered(call.report, len(served))
             result = await boundary.complete(

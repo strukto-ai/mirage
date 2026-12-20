@@ -189,9 +189,8 @@ class BaseVFS:
     # mount's config, so an instance sets it; None pins nothing.
     listings_pin: str | None = None
 
-    # Whether ``read`` fetches a byte window from the store itself. When
-    # False the caller reads the whole file and slices it, so ``read`` is
-    # only ever handed a window by a VFS that sets this.
+    # Whether ``read`` accepts offset and size. Otherwise the mount takes
+    # the requested window from the bytes or stream the backend returns.
     reads_ranges: bool = False
 
     # True when read_many(first_lines=0) makes one separate request for
@@ -383,12 +382,14 @@ class BaseVFS:
         and hands bytes to a streaming caller as one chunk. A VFS that
         sets ``reads_ranges`` also takes ``offset`` (the window's first
         byte) and ``size`` (its length, None through the end) keywords;
-        the caller reads every other file whole and slices it. A ranged
-        read that also takes ``version`` is handed the token of the stat
-        its reader sized the file by (``FileStat.fingerprint``) and
-        fails with EIO once the file is another version, so the windows
-        of one reading are one version of the file, as the reads through
-        one descriptor are.
+        otherwise the mount takes the window from the returned bytes or
+        stream. A streaming implementation should release resources in
+        a finally block so a consumer can stop before EOF. The workspace
+        handles the caller's stream option.
+        A ranged read that takes ``version`` receives the fingerprint of
+        the stat its reader sized the file by. If that version has
+        changed, the read fails with EIO so a reader never combines
+        windows from different file versions.
         Raise MissingPathError(path) only if the key also rules out a
         directory, including one implied by deeper keys.
 

@@ -129,6 +129,64 @@ def _specs(*keys: str) -> list[PathSpec]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("offset", "size", "expected"),
+    [(2, 3, b"\na2"), (7, None, b"3\n"), (99, 2, b"")],
+)
+async def test_read_slices_a_store_ignoring_range(
+    s3_mount, monkeypatch, offset, size, expected
+):
+    vfs = s3_mount()
+    config = vfs.accessor.config
+    client = await vfs.accessor.cached_client(lambda: create_s3_client(config))
+    get = client.get_object
+    path = PathSpec.from_str_path("/d/a.txt")
+    with Workspace({"/d": vfs}) as ws:
+        if offset < len(FILES["a.txt"]):
+            assert await ws.vfs.read(path, offset, size) == expected
+
+        async def whole(**kwargs):
+            kwargs.pop("Range")
+            return await get(**kwargs)
+
+        monkeypatch.setattr(client, "get_object", whole)
+        assert await ws.vfs.read(path, offset, size) == expected
+
+
+@pytest.mark.asyncio
+async def test_ignored_range_stops_and_closes_before_the_suffix(
+    s3_mount, monkeypatch
+):
+    vfs = s3_mount()
+    config = vfs.accessor.config
+    client = await vfs.accessor.cached_client(lambda: create_s3_client(config))
+
+    class Body:
+        closed = False
+
+        async def iter_chunks(self, size):
+            yield b"01"
+            yield b"2345"
+            pytest.fail("read past the requested window")
+
+        def close(self):
+            self.closed = True
+
+    body = Body()
+
+    async def whole(**kwargs):
+        assert kwargs["Range"] == "bytes=1-3"
+        return {"Body": body, "ResponseMetadata": {"HTTPStatusCode": 200}}
+
+    monkeypatch.setattr(client, "get_object", whole)
+    assert (
+        await read_module.read(vfs.accessor, _specs("a.txt")[0], 1, 3)
+        == b"123"
+    )
+    assert body.closed
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("command", COMMANDS)
 async def test_batch_reads_print_what_single_reads_print(
     s3_mount, command, monkeypatch
