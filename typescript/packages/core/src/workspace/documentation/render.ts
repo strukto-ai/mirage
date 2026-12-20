@@ -339,9 +339,17 @@ function supported(
   const finds = FINDS.filter((c) => runs([c])).map(code)
   if (finds.length > 0 && mount.answers('lines_containing'))
     parts.push(`${listing(finds)} ${agree(finds, 'ask')} ${name} for the matching lines.`)
-  const asks = ASKS.filter(([op, command]) => mount.answers(op) && runs(command.split(' '))).map(
-    ([, command]) => code(command),
-  )
+  const asks: string[] = []
+  for (const [op, command] of ASKS) {
+    if (!mount.answers(op) || !runs(command.split(' '))) continue
+    if (mount.vfs.name === 'wandb' && op === 'first_lines') {
+      parts.push(
+        '`head` can preview up to one page of lines from `history.jsonl`. Byte counts, larger line counts and other files use a regular read.',
+      )
+    } else {
+      asks.push(code(command))
+    }
+  }
   if (asks.length > 0)
     parts.push(`${listing(asks)} ${agree(asks, 'ask')} ${name} instead of reading a file.`)
   const offered = (name: string): boolean => {

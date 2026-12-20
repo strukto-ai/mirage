@@ -186,3 +186,56 @@ async def test_single_step_windows_preserve_snapshot(
         )
     ]
     assert result == rows[:-1]
+
+
+@pytest.mark.asyncio
+async def test_request_only_the_remaining_walk_entries() -> None:
+    client = WandbClient(WandbConfig(entities=["lab"]), SessionPool())
+    client.request = AsyncMock(
+        side_effect=[connection("next", True), connection("last", True)]
+    )
+    assert await client.projects("lab", 0) == []
+    assert len(await client.projects("lab", 2)) == 2
+    assert [
+        call.args[1]["perPage"] for call in client.request.await_args_list
+    ] == [2, 1]
+
+
+@pytest.mark.asyncio
+async def test_sparse_preview_searches_up_to_the_step_budget() -> None:
+    client = WandbClient(
+        WandbConfig(entities=["lab"], page_size=4, max_pages=1), SessionPool()
+    )
+    variables = {"entity": "lab", "project": "p", "run": "id"}
+    keys = {"historyKeys": {"lastStep": 100}}
+    prefix = {"project": {"run": {**keys, "history": []}}}
+    tail = {"project": {"run": {"history": ['{"_step":3}']}}}
+    client.request = AsyncMock(
+        side_effect=[prefix, tail, prefix, tail, {"project": {"run": keys}}]
+    )
+    assert [row async for row in client.history(variables, 1)] == [
+        {"_step": 3}
+    ]
+    assert [
+        (call.args[1]["minStep"], call.args[1]["maxStep"])
+        for call in client.request.await_args_list
+    ] == [(0, 2), (2, 4)]
+    with pytest.raises(WandbAPIError, match="pagination limit"):
+        _ = [row async for row in client.history(variables, 2)]
+    with pytest.raises(WandbAPIError, match="pagination limit"):
+        await anext(client.history(variables))
+    assert client.request.await_count == 5
+
+
+@pytest.mark.asyncio
+async def test_single_step_preview_reuses_the_widened_window() -> None:
+    client = WandbClient(
+        WandbConfig(entities=["lab"], page_size=1, max_pages=2), SessionPool()
+    )
+    run = {"historyKeys": {"lastStep": 1}, "history": ['{"_step":1}']}
+    client.request = AsyncMock(return_value={"project": {"run": run}})
+    variables = {"entity": "lab", "project": "p", "run": "id"}
+    assert [row async for row in client.history(variables, 1)] == [
+        {"_step": 1}
+    ]
+    client.request.assert_awaited_once()

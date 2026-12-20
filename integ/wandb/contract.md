@@ -29,7 +29,7 @@ The VFS queries follow the official SDK's GraphQL operations, inspected at
 - `api.py` and `users.py`: the User fields `id`, `name`, `username`, and `email`
   extend the run creator object without an extra account lookup.
 - `history.py`: `history(minStep, maxStep, samples)` returns JSON strings;
-  a window contains at most `page_size` integer steps and requests that many samples.
+  a window requests one sample per step, with a minimum width of two steps.
   Windows use inclusive `minStep`, exclusive `maxStep`, and continue through gaps.
 - `files.py`: `run.files` is a cursor connection; `directUrl`/`url(upload:false)`
   and `sizeBytes` describe original file downloads. `files(names: [...])` resolves
@@ -93,7 +93,7 @@ range, preserving the captured last-step boundary and avoiding duplicate rows.
 
 ## Request efficiency
 
-`requests.json` exercises 30 command steps in both implementations and asserts
+`requests.json` exercises 31 command steps in both implementations and asserts
 request counts, selected GraphQL fields, exact filename filtering, and cache
 invalidation. Project listings fetch run IDs in pages; a cached project listing
 also proves that its runs exist, avoiding a separate request when listing each run.
@@ -121,7 +121,11 @@ them together. Each pair and the triple used one GraphQL request on the public
 run above and returned the same bytes as reading the files separately on each
 host. The request checks verify the fields selected by GraphQL `@include`.
 Line windows, history and file downloads keep their individual read paths.
-`head -n 1 history.jsonl` still fetches only one history page.
+For a prefix of at most `page_size` lines, `head` requests the step bound and the
+first window together. For one line it asks for two steps, the minimum reliable
+window. If the history has gaps, the next window resumes at the previous
+exclusive end. The prefix stays within the same step budget as a full read.
+The request checks pin the step ranges and sample counts in both hosts.
 
 The mock uses graphql-js for schema validation, fragments, aliases, variable names,
 selection sets, and introspection. Its project/run/file connections cap pages at

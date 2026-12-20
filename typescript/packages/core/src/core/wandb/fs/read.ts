@@ -30,6 +30,7 @@ async function isDirectory(
 export async function* readStream(
   accessor: WandbAccessor,
   path: PathSpec,
+  historyLimit?: number,
 ): AsyncGenerator<Uint8Array> {
   const ps = parts(accessor, path)
   if (ps.length > 4 && ps[3] === 'files') {
@@ -50,11 +51,23 @@ export async function* readStream(
   }
   const variables = runVars(ps)
   if (name === 'history.jsonl') {
-    for await (const row of accessor.client.history(variables)) yield jsonlBytes([row])
+    for await (const row of accessor.client.history(variables, historyLimit))
+      yield jsonlBytes([row])
     return
   }
   const run = await accessor.client.run(variables, METADATA.get(name))
   yield render(name, run, variables)
+}
+
+/** Buffer at most one page of history. Larger requests stay streaming. */
+export async function firstLines(
+  accessor: WandbAccessor,
+  path: PathSpec,
+  n: number,
+): Promise<Uint8Array | null> {
+  const ps = parts(accessor, path)
+  if (ps.length !== 4 || ps[3] !== 'history.jsonl' || n > accessor.config.pageSize) return null
+  return materialize(readStream(accessor, path, n))
 }
 
 function render(name: string, run: Run, variables: RunVariables): Uint8Array {

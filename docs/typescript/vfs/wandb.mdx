@@ -56,7 +56,7 @@ another W&B server.
   Items per GraphQL page, and steps per window when reading `history.jsonl`.
 </ResponseField>
 <ResponseField name="maxPages" type={"number"} default={"10000"}>
-  The most pages one listing or history read fetches. Past it the read fails rather than return a partial result.
+  Maximum pages per listing. History reads cover at most `pageSize * maxPages` steps. A full read checks the last step before fetching rows. A short `head` preview fetches the last step and first rows together, then follows gaps within the step budget.
 </ResponseField>
 
 Fields marked secret are redacted in snapshots.
@@ -109,8 +109,9 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Weights & Biases mounted at
     - `run.json` holds identity, creator, sweep, group, tags, timestamps,
       notes and system metrics; its `read_only` is W&B's permission, not the
       mount mode.
-    - `history.jsonl` is the full unsampled history in logged order and can
-      be large; `head` streams a prefix.
+    - `history.jsonl` holds unsampled rows in logged order. A full read
+      fails if the last step falls outside the configured range. A short
+      preview can still succeed within that range.
     - `summary.json` holds stored values, not history maxima.
     - `files/` keeps run-relative paths; `files/wandb-metadata.json`
       describes the machine and environment.
@@ -121,7 +122,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Weights & Biases mounted at
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `head` can preview up to one page of lines from `history.jsonl`. Byte counts, larger line counts and other files use a regular read. |
 
     **Limitations of Unix Commands for VFS**
 
@@ -167,8 +168,9 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Weights & Biases mounted at
     - `run.json` holds identity, creator, sweep, group, tags, timestamps,
       notes and system metrics; its `read_only` is W&B's permission, not the
       mount mode.
-    - `history.jsonl` is the full unsampled history in logged order and can
-      be large; `head` streams a prefix.
+    - `history.jsonl` holds unsampled rows in logged order. A full read
+      fails if the last step falls outside the configured range. A short
+      preview can still succeed within that range.
     - `summary.json` holds stored values, not history maxima.
     - `files/` keeps run-relative paths; `files/wandb-metadata.json`
       describes the machine and environment.
@@ -179,7 +181,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Weights & Biases mounted at
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `head` can preview up to one page of lines from `history.jsonl`. Byte counts, larger line counts and other files use a regular read. |
 
     ## Limitations of Unix Commands for VFS
 

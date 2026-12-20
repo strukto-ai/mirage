@@ -16,7 +16,14 @@ import { isStdin, operandHeader, showsHeaders } from '../utils/stream.ts'
 import { stdinStream, stdinStat } from '../utils/stream.ts'
 import { IOResult } from '../../../io/types.ts'
 import { isFsError, isReadFailure } from '../../../errors/fs.ts'
-import { FileType, Limit, type PathSpec, type StatFn, type ReadStreamFn } from '../../../types.ts'
+import {
+  type FileStat,
+  FileType,
+  Limit,
+  type PathSpec,
+  type StatFn,
+  type ReadStreamFn,
+} from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { CHAR_DEVICE_MAX_BYTES } from '../utils/constants.ts'
 import { asyncChain, closeQuietly } from '../../../io/stream.ts'
@@ -209,7 +216,9 @@ async function* headMulti(
  * Run head over resolved operands, GNU semantics. A line count (`-n N`, or
  * the default 10) is asked of `firstLines` first, so a mount that can fetch
  * the start of a file on its own (a `LIMIT` on a table) does not send the
- * rest; null, or no `firstLines`, reads the file. Mirrors Python's
+ * rest. The opening stat selects byte prefixes even when the length is
+ * unknown. A range may be buffered whole, so large requests stream and
+ * known whole reads can fill the cache. Mirrors Python's
  * `head_generic`; `parsed` holds the options, read before the operands were.
  */
 export async function headGeneric(
@@ -226,7 +235,26 @@ export async function headGeneric(
   stream = stdinStream(stream, ctx.stdin)
   if (paths.length > 0) {
     const showHeaders = showsHeaders(parsed.verbose, parsed.quiet, paths.length)
-    const [order, unread] = await splitOpened(paths, stat, 'head')
+    const count = parsed.bytesMode
+    const devices = new Set<PathSpec>()
+    const prefixes = new Set<PathSpec>()
+    const rememberStat = async (p: PathSpec): Promise<FileStat> => {
+      const info = await stat(p)
+      if (count === null && info.type === FileType.CHAR_DEVICE) {
+        devices.add(p)
+      } else if (
+        readRange !== undefined &&
+        count !== null &&
+        count > 0 &&
+        count <= 1 << 20 &&
+        info.type === FileType.FILE &&
+        (info.size === null || count < info.size)
+      ) {
+        prefixes.add(p)
+      }
+      return info
+    }
+    const [order, unread] = await splitOpened(paths, rememberStat, 'head')
     const lines = operandLines(order, unread)
     if (order.every((p) => typeof p === 'string')) {
       return [null, operandsIo([...lines.values()].join(''))]
@@ -236,25 +264,7 @@ export async function headGeneric(
     const pushed = parsed.bytesMode === null && !parsed.zeroTerminated && parsed.lines > 0
     const sourceFor = async function* (p: PathSpec): AsyncIterable<Uint8Array> {
       try {
-        const info = await stat(p)
-        const count = parsed.bytesMode
-        // A range may be buffered whole. Keep large requests streaming,
-        // and let whole reads fill the cache.
-        if (
-          readRange !== undefined &&
-          count !== null &&
-          count > 0 &&
-          count <= 1 << 20 &&
-          count <= (memoryRoom() ?? Infinity) &&
-          info.type === FileType.FILE &&
-          info.size !== null &&
-          count < info.size &&
-          revisionFor(p.virtual) === null
-        ) {
-          yield* readRange(p, 0, count)
-          return
-        }
-        if (info.type === FileType.CHAR_DEVICE && count === null) {
+        if (devices.has(p)) {
           yield* truncateStream(stream(p), io, new Limit({ maxBytes: CHAR_DEVICE_MAX_BYTES }))
           return
         }
@@ -264,6 +274,16 @@ export async function headGeneric(
             yield lines
             return
           }
+        }
+        if (
+          readRange !== undefined &&
+          count !== null &&
+          prefixes.has(p) &&
+          count <= (memoryRoom() ?? Infinity) &&
+          revisionFor(p.virtual) === null
+        ) {
+          yield* readRange(p, 0, count)
+          return
         }
         yield* stream(p)
       } catch (err) {

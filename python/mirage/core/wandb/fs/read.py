@@ -1,6 +1,7 @@
 import json
 import logging
 from collections.abc import AsyncIterator, Sequence
+from contextlib import aclosing
 
 from mirage.accessor.wandb import WandbAccessor
 from mirage.core.hierarchy.probe import parent_spec, rows_of
@@ -38,16 +39,19 @@ async def _is_directory(
 
 
 async def read_stream(
-    accessor: WandbAccessor, path: PathSpec
+    accessor: WandbAccessor,
+    path: PathSpec,
+    *,
+    history_limit: int | None = None,
 ) -> AsyncIterator[bytes]:
     ps = parts(accessor, path)
     if len(ps) > 4 and ps[3] == "files":
         file = await accessor.client.file(run_vars(ps), "/".join(ps[4:]))
         if file is not None:
-            async for chunk in accessor.client.download(
-                file.get("directUrl") or file["url"]
-            ):
-                yield chunk
+            url = file.get("directUrl") or file["url"]
+            async with aclosing(accessor.client.download(url)) as chunks:
+                async for chunk in chunks:
+                    yield chunk
             return
     if len(ps) != 4 or ps[3] not in LEAVES:
         if not ps or await _is_directory(accessor, path, ps[-1]):
@@ -55,11 +59,33 @@ async def read_stream(
         raise enoent(path)
     variables = run_vars(ps)
     if ps[3] == "history.jsonl":
-        async for row in accessor.client.history(variables):
-            yield jsonl_bytes([row])
+        history = accessor.client.history(variables, limit=history_limit)
+        async with aclosing(history) as rows:
+            async for row in rows:
+                yield jsonl_bytes([row])
         return
     run = await accessor.client.run(variables, _METADATA[ps[3]])
     yield _render(ps[3], run, variables)
+
+
+async def first_lines(
+    accessor: WandbAccessor, path: PathSpec, n: int
+) -> bytes | None:
+    """Buffer at most one page of history. Larger requests stay streaming.
+
+    Args:
+        accessor (WandbAccessor): the configured account.
+        path (PathSpec): the file to read.
+        n (int): the number of lines requested.
+    """
+    ps = parts(accessor, path)
+    if (
+        len(ps) != 4
+        or ps[3] != "history.jsonl"
+        or n > accessor.config.page_size
+    ):
+        return None
+    return await materialize(read_stream(accessor, path, history_limit=n))
 
 
 def _render(name: str, run: Run, variables: RunVariables) -> bytes:
