@@ -22,6 +22,7 @@ from mirage.cache.index.config import (
     LookupResult,
 )
 from mirage.errors.fs import enoent
+from mirage.errors.types import WalkDeclinedError
 from mirage.types import FileStat, FileType
 from mirage.utils.clock import Clock, SystemClock
 
@@ -411,7 +412,14 @@ class IndexCacheStore:
         row = (await self.get(key)).entry
         return row if isinstance(row, FileStat) else None
 
-    async def stored_tree(self, key: str) -> dict[str, FileStat] | None:
+    @staticmethod
+    def _check_tree_limit(over: bool) -> None:
+        if over:
+            raise WalkDeclinedError("cached tree exceeds walk limit")
+
+    async def stored_tree(
+        self, key: str, limit: int | None = None, *, level: bool = False
+    ) -> dict[str, FileStat] | None:
         """A subtree read the stored listings answer, None when one does not.
 
         Every entry below the directory as its parent's listing holds it,
@@ -421,7 +429,12 @@ class IndexCacheStore:
 
         Args:
             key (str): the directory's key.
+            limit (int | None): cap a level or decline a larger tree.
+            level (bool): ask only for an ordered prefix of this directory.
+                A store without that shortcut leaves the listing to readdir.
         """
+        if level:
+            return None
         found: dict[str, FileStat] = {}
         base = "" if key == "/" else key
         pending = [key]
@@ -430,6 +443,8 @@ class IndexCacheStore:
             children = None if listing.window else listing.entries
             if children is None:
                 return None
+            if limit is not None:
+                self._check_tree_limit(len(found) + len(children) > limit)
             for child in children:
                 row = (await self.get(child)).entry
                 if not isinstance(row, FileStat):

@@ -100,19 +100,24 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
           if (compareCodePoints(reached, past) > 0) {
             const [folder, another] = lateDirs([last], reached)
             cut = true
-            if (folder !== undefined && another !== undefined) {
-              scanTo = folder
-              past = folder + '/'
-            } else {
-              if (
-                folder !== undefined &&
-                (folder + '/' === reached || (await probeDir(driver, conn, kpfx, path, folder)))
-              ) {
-                names.add(folder)
-                dirKeys.add(folder)
+            if (folder === undefined) break
+            if (another === undefined) {
+              try {
+                if (
+                  folder + '/' === reached ||
+                  (await probeDir(driver, conn, kpfx, path, folder))
+                ) {
+                  names.add(folder)
+                  dirKeys.add(folder)
+                }
+                break
+              } catch (err) {
+                if (!isEacces(err)) throw err
+                logger.debug?.('probe refused, continuing listing', err)
               }
-              break
             }
+            scanTo = folder
+            past = folder + '/'
           }
           if (!names.has(key)) {
             cut = true

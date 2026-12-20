@@ -396,6 +396,33 @@ describe('a lock-held view', () => {
   })
 })
 
+it('declines a cached tree over the limit without losing its listing', async () => {
+  const store = new RAMIndexCacheStore()
+  await store.setDir('/data', [['d', new FileStat({ name: 'd', type: FileType.DIRECTORY })]])
+  await store.setDir('/data/d', [
+    ['a', ROW],
+    ['b', ROW.with({ name: 'b' })],
+  ])
+  for (const index of [
+    store,
+    new IndexView(store, new RAMFileCacheStore(), '/data', () => true),
+    new IndexView(store, new RAMFileCacheStore(), '/data', () => true, { ownsByPrefix: true }),
+  ]) {
+    expect(await index.storedTree('/absent', 1)).toBeNull()
+    await expect(index.storedTree('/data', 2)).rejects.toMatchObject({ code: 'ENOTSUP' })
+    const tree = await index.storedTree('/data', 3)
+    expect([...(tree?.keys() ?? [])].sort()).toEqual(['d', 'd/a', 'd/b'])
+    expect(tree).toEqual(await index.storedTree('/data'))
+  }
+  expect(await store.storedTree('/data/d', 1, true)).toEqual(new Map([['a', ROW]]))
+  expect(await store.storedTree('/data/d', 0, true)).toEqual(new Map())
+  await store.setDir('/data/d', [
+    ['b', ROW.with({ name: 'b' })],
+    ['a', ROW],
+  ])
+  expect(await store.storedTree('/data/d', 1, true)).toBeNull()
+})
+
 // Ownership a callback decides key by key is asked of it for each key; only
 // a view told its prefix and nested mounts say it all reads in one call.
 it('never reads a key the callback refuses', async () => {

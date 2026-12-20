@@ -1685,6 +1685,16 @@ export class MountEntry {
   ): Promise<Map<string, FileStat> | null> {
     const index = this.index
     if (!this.lists || this.read.policy === ReadPolicy.FRESH || index.ttl <= 0) return null
+    if (limit !== undefined && !this.namesOnly) {
+      const key = indexKey(this.prefix, this.scope(virtual))
+      const cached = await this.use(() =>
+        indexLock(index, key, () => index.storedTree(key, limit, true)),
+      )
+      if (cached !== null) {
+        for (const row of cached.values()) if (this.whole(row) === null) return null
+        return cached
+      }
+    }
     const names = (await this.call(
       'readdir',
       virtual,
@@ -1811,7 +1821,6 @@ export class MountEntry {
   private async stored(name: string, scope: PathSpec, index: IndexCacheStore): Promise<unknown> {
     const key = indexKey(this.prefix, scope)
     if (name === 'readdir') return index.storedListing(key, scope.pattern !== null)
-    if (name === 'read_tree') return this.namesOnly ? null : index.storedTree(key)
     if (key === this.rootKey) return null
     const row = await this.storedRow(index, key)
     if (row === null || !this.namesOnly) return row
@@ -1905,9 +1914,18 @@ export class MountEntry {
     const index = kwargs.index ?? this.index
     const answer = async (): Promise<unknown> => {
       let found: Handed | null = null
-      if (name === 'walk_tree' && this.lists && !this.namesOnly) {
-        const tree = await index.storedTree(indexKey(this.prefix, scope))
-        if (tree !== null) return storedWalk(tree)
+      if ((name === 'walk_tree' || name === 'read_tree') && this.lists && !this.namesOnly) {
+        try {
+          const tree = await index.storedTree(
+            indexKey(this.prefix, scope),
+            kwargs.limit as number | undefined,
+          )
+          if (tree !== null) return name === 'walk_tree' ? storedWalk(tree) : tree
+        } catch (err) {
+          if ((err as { declined?: boolean }).declined !== true) throw err
+          logger.debug?.(`no cached ${name}: ${String(err)}`)
+          return null
+        }
       }
       if (this.lists && STORED_OPS.has(name)) {
         let stored = await this.stored(name, scope, index)

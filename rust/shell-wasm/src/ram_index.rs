@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use mirage_rs::cache::index::ram::{Listed, RAMIndex};
-use mirage_rs::cache::index::view::{Ask, Stored, View};
+use mirage_rs::cache::index::view::{Ask, Stored, Tree, View};
 use mirage_rs::workspace::executor::codec::{Args, Item, one};
 
 use crate::ARGS;
@@ -439,7 +439,8 @@ pub extern "C" fn mirage_rs_ram_index_listing(handle: u32, len: usize) -> i32 {
     })
 }
 
-/// Same request as a stat. A complete tree answers with the relative
+/// A stat request followed by a row limit (u32::MAX for unlimited) and a level-only flag.
+/// An oversized tree answers with tag 4. A complete tree answers with the relative
 /// keys in listing format followed by one host row slot per key.
 #[unsafe(no_mangle)]
 pub extern "C" fn mirage_rs_ram_index_tree(handle: u32, len: usize) -> i32 {
@@ -447,15 +448,26 @@ pub extern "C" fn mirage_rs_ram_index_tree(handle: u32, len: usize) -> i32 {
         let mut wire = Wire {
             bytes: &args[..len.min(args.len())],
         };
-        let (Some(key), Some(terms), Some(now)) =
-            (wire.text(), Terms::read(&mut wire), wire.float())
-        else {
+        let (Some(key), Some(terms), Some(now), Some(cap), Some(level)) = (
+            wire.text(),
+            Terms::read(&mut wire),
+            wire.float(),
+            wire.word(),
+            wire.byte(),
+        ) else {
             return -1;
         };
+        let limit = (cap != u32::MAX).then_some(cap as usize);
         reply_with(handle, |store, reply| {
-            match store.stored_tree(&terms.view(), key, now) {
-                Ok(None) => reply.push(0),
-                Ok(Some(rows)) => {
+            let answer = if level != 0 {
+                Ok(store.stored_level(&terms.view(), key, now, cap as usize))
+            } else {
+                store.stored_tree(&terms.view(), key, now, limit)
+            };
+            match answer {
+                Ok(Tree::Missing) => reply.push(0),
+                Ok(Tree::Over) => reply.push(4),
+                Ok(Tree::Rows(rows)) => {
                     reply.push(1);
                     let start = if key == b"/" { 1 } else { key.len() + 1 };
                     lay_keys(reply, rows.iter().map(|(path, _)| &path[start..]));

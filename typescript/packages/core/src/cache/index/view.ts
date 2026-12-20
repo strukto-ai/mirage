@@ -182,14 +182,20 @@ export class IndexView extends IndexCacheStore {
     return statRow(answer, key, proves)
   }
 
-  override async storedTree(key: string): Promise<Map<string, FileStat> | null> {
+  override async storedTree(
+    key: string,
+    limit?: number,
+    level = false,
+  ): Promise<Map<string, FileStat> | null> {
     // A gated tree asks the gate of each folder as the walk reaches it,
     // which the host's walk does once a folder.
     const store = this.ram()
-    if (store === null || this.mayServeListing !== undefined) return super.storedTree(key)
+    if (store === null || this.mayServeListing !== undefined)
+      return super.storedTree(key, limit, level)
     const answer = await this.read((terms, served, now) =>
-      store.rs.storedTree(key, terms, served, now),
+      store.rs.storedTree(key, terms, served, now, limit, level),
     )
+    this.checkTreeLimit(answer[0] === Stored.OVER)
     return answer[0] === Stored.ROW ? answer[1] : null
   }
 

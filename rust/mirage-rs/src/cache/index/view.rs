@@ -86,6 +86,14 @@ pub enum Stored<'a, R> {
 /// folder, the version its listing holds, and the listing's stamp.
 pub struct Ask(pub Text, pub Option<Text>, pub u64);
 
+/// A missing tree may need a backend read. A tree over budget must be
+/// walked by level, without fetching the same subtree again.
+pub enum Tree<'a, R> {
+    Missing,
+    Over,
+    Rows(Vec<(Text, &'a R)>),
+}
+
 impl<R> RAMIndex<R> {
     /// A listing as the view serves it: owned, verified, with no child at
     /// a nested mount's root, and let through by the gate.
@@ -189,8 +197,27 @@ impl<R> RAMIndex<R> {
         })
     }
 
+    /// A bounded level for the walk's fallback. A nested mount or a gate
+    /// needs the normal listing path to judge which children count.
+    pub fn stored_level(&mut self, view: &View, key: &[u8], now: f64, cap: usize) -> Tree<'_, R> {
+        if !view.owns(key) || view.unverified || view.gated || !view.nested.is_empty() {
+            return Tree::Missing;
+        }
+        let Some(children) = self.ordered_level(key, now, cap) else {
+            return Tree::Missing;
+        };
+        let mut rows = Vec::with_capacity(children.len());
+        for child in children {
+            let Some(entry) = self.get(&child) else {
+                return Tree::Missing;
+            };
+            rows.push((child, &entry.row));
+        }
+        Tree::Rows(rows)
+    }
+
     /// Every entry below a directory as its parent's listing holds it, in
-    /// the order a walk finds them, with its row: None while a directory
+    /// the order a walk finds them, with its row: Missing while a directory
     /// under it has no complete, live listing (a window is not one) or a
     /// listed child has no row.
     pub fn stored_tree(
@@ -198,20 +225,30 @@ impl<R> RAMIndex<R> {
         view: &View,
         key: &[u8],
         now: f64,
-    ) -> Result<Option<Vec<(Text, &R)>>, Ask> {
+        limit: Option<usize>,
+    ) -> Result<Tree<'_, R>, Ask> {
         let mut found: Vec<Text> = Vec::new();
         let mut pending: Vec<Text> = vec![key.to_vec()];
         while let Some(dir) = pending.pop() {
+            if !view.owns(&dir) || view.unverified {
+                return Ok(Tree::Missing);
+            }
+            if limit.is_some_and(|cap| self.listing_over(&dir, now, cap - found.len())) {
+                return Ok(Tree::Over);
+            }
             let Some(children) = self.stored_listing(view, &dir, true, now)? else {
-                return Ok(None);
+                return Ok(Tree::Missing);
             };
+            if limit.is_some_and(|cap| children.len() > cap - found.len()) {
+                return Ok(Tree::Over);
+            }
             for child in children {
                 let Some(dir) = self
                     .get(&child)
                     .filter(|_| view.owns(&child))
                     .map(|row| row.dir)
                 else {
-                    return Ok(None);
+                    return Ok(Tree::Missing);
                 };
                 if dir {
                     pending.push(child.clone());
@@ -219,7 +256,7 @@ impl<R> RAMIndex<R> {
                 found.push(child);
             }
         }
-        Ok(Some(
+        Ok(Tree::Rows(
             found
                 .into_iter()
                 .filter_map(|child| {
@@ -386,19 +423,26 @@ mod tests {
     #[test]
     fn a_tree_reads_every_listed_entry_until_a_listing_is_missing() {
         let mut store = store();
-        assert!(
-            store
-                .stored_tree(&View::raw(), b"/m", 1.0)
-                .ok()
-                .flatten()
-                .is_none()
-        );
+        let level = store.stored_level(&View::raw(), b"/m", 1.0, 2);
+        assert!(matches!(level, Tree::Rows(rows) if rows.len() == 2 && rows[1].0 == b"/m/f"));
+        assert!(matches!(
+            store.stored_level(&View::raw(), b"/m", 11.0, 2),
+            Tree::Missing
+        ));
+        assert!(matches!(
+            store.stored_tree(&View::raw(), b"/m", 1.0, None),
+            Ok(Tree::Missing)
+        ));
         store.set_dir(b"/m/n", vec![], None, false, true, &[], None, None, 0.0);
-        let tree = store
-            .stored_tree(&View::raw(), b"/m", 1.0)
-            .ok()
-            .flatten()
-            .unwrap();
+        for cap in [0, 2, 3] {
+            assert!(matches!(
+                store.stored_tree(&View::raw(), b"/m", 1.0, Some(cap)),
+                Ok(Tree::Over)
+            ));
+        }
+        let Ok(Tree::Rows(tree)) = store.stored_tree(&View::raw(), b"/m", 1.0, Some(4)) else {
+            panic!("the whole tree fits");
+        };
         let keys: Vec<&[u8]> = tree.iter().map(|(key, _)| &key[..]).collect();
         assert_eq!(keys, [&b"/m/d"[..], b"/m/f", b"/m/n", b"/m/d/g"]);
     }

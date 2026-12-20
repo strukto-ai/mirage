@@ -235,14 +235,28 @@ export abstract class IndexCacheStore {
     return row instanceof FileStat ? row : null
   }
 
+  protected checkTreeLimit(over: boolean): void {
+    if (over)
+      throw Object.assign(new Error('cached tree exceeds walk limit'), {
+        code: 'ENOTSUP',
+        declined: true,
+      })
+  }
+
   /**
    * A subtree read the stored listings answer, null when one does not: every
    * entry below the directory as its parent's listing holds it, keyed by its
    * path below `key`, which is what a walk of `readdir` and `stat` over the
    * same listings would see. Null while any directory under it has no
-   * complete, live listing; a window is not one.
+   * complete, live listing; a window is not one. With `level`, ask only
+   * for the ordered prefix of this directory or leave it to readdir.
    */
-  async storedTree(key: string): Promise<Map<string, FileStat> | null> {
+  async storedTree(
+    key: string,
+    limit?: number,
+    level = false,
+  ): Promise<Map<string, FileStat> | null> {
+    if (level) return null
     const found = new Map<string, FileStat>()
     const base = key === '/' ? '' : key
     const pending = [key]
@@ -250,6 +264,7 @@ export abstract class IndexCacheStore {
       const listing = await this.listDir(folder)
       const children = listing.window === true ? null : (listing.entries ?? null)
       if (children === null) return null
+      if (limit !== undefined) this.checkTreeLimit(found.size + children.length > limit)
       for (const child of children) {
         const row: unknown = (await this.get(child)).entry
         if (!(row instanceof FileStat)) return null

@@ -34,7 +34,7 @@ export type Served = (readonly [string, number, boolean])[]
  * Python's StoredRow.
  */
 export type StoredRow<T> =
-  | readonly [typeof Stored.PASS | typeof Stored.ABSENT, null]
+  | readonly [typeof Stored.PASS | typeof Stored.ABSENT | typeof Stored.OVER, null]
   | readonly [typeof Stored.ROW, T]
   | readonly [typeof Stored.ASK, readonly [string, string | null, number]]
 
@@ -42,7 +42,7 @@ export type StoredRow<T> =
 export const RAW: Terms = [null, true, [], false, false]
 
 /** What a store's listings answer a read with. Mirrors Python's Stored. */
-export const Stored = { PASS: 0, ROW: 1, ABSENT: 2, ASK: 3 } as const
+export const Stored = { PASS: 0, ROW: 1, ABSENT: 2, ASK: 3, OVER: 4 } as const
 
 /**
  * A listing as `listDir` answers it: 0 for none held, 1 for one past its
@@ -480,13 +480,23 @@ export class RAMIndex<R> {
   }
 
   /** Every entry below a directory under a view's terms, by its path below it. */
-  storedTree(key: string, terms: Terms, served: Served, now: number): StoredRow<Map<string, R>> {
-    const at = begin(8 + room(key) + termsRoom(terms, served))
+  storedTree(
+    key: string,
+    terms: Terms,
+    served: Served,
+    now: number,
+    limit?: number,
+    level = false,
+  ): StoredRow<Map<string, R>> {
+    const at = begin(13 + room(key) + termsRoom(terms, served))
     putText(key)
     putTerms(terms, served)
     putTime(now)
+    putWord(limit === undefined ? NONE : Math.min(limit, NONE))
+    putByte(level ? 1 : 0)
     reply(instance().mirage_rs_ram_index_tree(this.handle, cursor - at), this.handle)
     const tag = takeByte()
+    if (tag === Stored.OVER) return [Stored.OVER, null]
     if (tag !== Stored.ROW) return tag === Stored.ASK ? takeAsk() : [Stored.PASS, null]
     const out = new Map<string, R>()
     for (const relative of takeKeys()) {

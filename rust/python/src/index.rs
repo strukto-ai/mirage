@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 use streams::cache::index::ram::{Listed, RAMIndex as Inner};
-use streams::cache::index::view::{Ask, Stored, View};
+use streams::cache::index::view::{Ask, Stored, Tree, View};
 
 use crate::text::{from_utf8, utf8_of};
 
@@ -14,6 +14,7 @@ const PASS: u8 = 0;
 const ROW: u8 = 1;
 const ABSENT: u8 = 2;
 const ASK: u8 = 3;
+const OVER: u8 = 4;
 
 fn texts_of(values: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<u8>>> {
     values
@@ -484,8 +485,10 @@ impl RAMIndex {
 
     /// Every entry below a directory under a view's terms: `(0, None)`
     /// while a listing is missing, `(1, rows)` as a dict by the path below
-    /// the directory, `(3, (folder, version))` for a gate question.
+    /// the directory, `(3, (folder, version, stamp))` for a gate question,
+    /// `(4, None)` when a level read is needed to stay within the limit.
     #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (key, prefix, owned, nested, unverified, gated, served, now, limit=None, level=false))]
     fn stored_tree<'py>(
         &mut self,
         py: Python<'py>,
@@ -497,6 +500,8 @@ impl RAMIndex {
         gated: bool,
         served: &Bound<'py, PyAny>,
         now: f64,
+        limit: Option<usize>,
+        level: bool,
     ) -> PyResult<(u8, Bound<'py, PyAny>)> {
         let terms = Terms::of(prefix, owned, nested, unverified, gated, served)?;
         let nested: Vec<&[u8]> = terms.nested.iter().map(|text| &text[..]).collect();
@@ -508,9 +513,17 @@ impl RAMIndex {
         let view = Self::view(&terms, &nested, &served);
         let key = utf8_of(key)?;
         let base = if &key[..] == b"/" { 0 } else { key.len() };
-        Ok(match self.inner.stored_tree(&view, &key, now) {
-            Ok(None) => (PASS, py.None().into_bound(py)),
-            Ok(Some(rows)) => {
+        let answer = if level {
+            Ok(self
+                .inner
+                .stored_level(&view, &key, now, limit.unwrap_or(usize::MAX)))
+        } else {
+            self.inner.stored_tree(&view, &key, now, limit)
+        };
+        Ok(match answer {
+            Ok(Tree::Missing) => (PASS, py.None().into_bound(py)),
+            Ok(Tree::Over) => (OVER, py.None().into_bound(py)),
+            Ok(Tree::Rows(rows)) => {
                 let out = PyDict::new(py);
                 for (child, row) in rows {
                     out.set_item(from_utf8(py, &child[base + 1..])?, row.bind(py))?;

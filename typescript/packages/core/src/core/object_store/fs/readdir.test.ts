@@ -241,6 +241,19 @@ describe('object_store makeWalkTree', () => {
     expect(probePrefix).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])(
+    'keeps the parent listing after a refused child probe (present %s)',
+    async (present) => {
+      const keys = ['a-0', 'a-1', 'a-2', 'b']
+      if (present) keys.push('a/x')
+      const store = new FakeStore(Object.fromEntries(keys.map((k) => [k, ''])))
+      store.refused.add('a/')
+      const listed = (await makeReaddir(makeDriver(store))(accessor, spec('/'), 2)) as DirListing
+      expect(listed.partial).toBe(true)
+      expect(listed.entries.map((row) => row.name)).toEqual(present ? ['a', 'a-0'] : ['a-0', 'a-1'])
+    },
+  )
+
   it('stops a prefix scan at the first confirming row', async () => {
     const files = ['a--0', 'a--1', 'a--2', 'a--3']
     const keys = [...files, ...Array.from({ length: 100 }, (_, i) => 'a/x' + String(i))]

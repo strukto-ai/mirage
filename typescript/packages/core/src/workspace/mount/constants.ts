@@ -17,10 +17,9 @@
 // same two at a rename's or a copy's destination. Mirrors Python's `HANDED`.
 export const HANDED = Object.freeze(['entry', 'parent', 'dstEntry', 'dstParent'] as const)
 
-// The ops a VFS's stored listings answer without asking it: a listing, a stat
-// its parent's listing holds, and a subtree read every listing under it holds.
+// Single listing lookups. Subtree reads share a separate walk budget check.
 // Mirrors Python's `STORED_OPS`.
-export const STORED_OPS: ReadonlySet<string> = new Set(['readdir', 'stat', 'read_tree'])
+export const STORED_OPS: ReadonlySet<string> = new Set(['readdir', 'stat'])
 
 // The copies a staged mount's store would make without the bytes passing
 // through mirage, which the mount therefore answers none of: the bytes a

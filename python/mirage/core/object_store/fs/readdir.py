@@ -118,19 +118,24 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
                     if reached > past:
                         late = _late_dirs(last, reached)
                         cut = True
-                        if len(late) > 1:
-                            scan_to = late[0]
-                            past = scan_to + "/"
-                        else:
-                            if late and (
-                                reached == late[0] + "/"
-                                or await _probe_dir(
-                                    driver, conn, kpfx, path_spec, late[0]
-                                )
-                            ):
-                                names.add(late[0])
-                                dir_keys.add(late[0])
+                        if not late:
                             break
+                        folder = late[0]
+                        if len(late) == 1:
+                            try:
+                                if reached == folder + "/" or await _probe_dir(
+                                    driver, conn, kpfx, path_spec, folder
+                                ):
+                                    names.add(folder)
+                                    dir_keys.add(folder)
+                                break
+                            except PermissionError as exc:
+                                logger.debug(
+                                    "probe refused, continuing listing: %s",
+                                    exc,
+                                )
+                        scan_to = folder
+                        past = folder + "/"
                     if key not in names:
                         cut = True
                         if child.kind != "d" or key > last:

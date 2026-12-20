@@ -356,6 +356,21 @@ async def test_many_late_prefixes_share_one_listing(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("present", [False, True])
+async def test_denied_child_probe_keeps_the_parent_listing(accessor, present):
+    keys = ["a-0", "a-1", "a-2", "b"]
+    if present:
+        keys.append("a/x")
+    store = FakeStore({k: b"" for k in keys})
+    store.refused.add("a/")
+    listed = await make_readdir(make_driver(store))(accessor, spec("/"), 2)
+    assert isinstance(listed, DirListing) and listed.partial
+    assert [row.name for row in listed.entries] == (
+        ["a", "a-0"] if present else ["a-0", "a-1"]
+    )
+
+
+@pytest.mark.asyncio
 async def test_prefix_scan_stops_at_the_first_confirming_row(accessor):
     files = [f"a--{i}" for i in range(4)]
     keys = files + [f"a/x{i}" for i in range(100)]

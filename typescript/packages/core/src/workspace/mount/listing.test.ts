@@ -1095,6 +1095,14 @@ describe('a streamed subtree read through a mount', () => {
       ])
       store.calls.length = 0
       expect(await ws.dispatch('readdir', '/f/d/sub')).toEqual(['/f/d/sub/g.txt'])
+      for (const op of ['walk_tree', 'read_tree']) {
+        expect(await ws.dispatch(op, '/f/d', [], { limit: 2 })).toBeNull()
+      }
+      const level = (await ws.dispatch('read_tree', '/f/d', [], { level: true, limit: 1 })) as Map<
+        string,
+        FileStat
+      >
+      expect([...level.keys()]).toEqual(['f.txt'])
       expect(await rels(await ws.dispatch('walk_tree', '/f/d'))).toEqual(rows.slice(0, -1))
       expect(store.calls).toEqual([])
     } finally {

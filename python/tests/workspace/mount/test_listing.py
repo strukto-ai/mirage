@@ -1021,6 +1021,11 @@ async def test_a_streamed_subtree_read_is_kept_and_answers_the_next():
     store.calls.clear()
     listed, _ = await ws.dispatch("readdir", _at("/f/d/sub"))
     assert listed == ["/f/d/sub/g.txt"]
+    for op in ("walk_tree", "read_tree"):
+        limited, _ = await ws.dispatch(op, _at("/f/d"), limit=2)
+        assert limited is None
+    level, _ = await ws.dispatch("read_tree", _at("/f/d"), level=True, limit=1)
+    assert list(level) == ["f.txt"]
     again, _ = await ws.dispatch("walk_tree", _at("/f/d"))
     assert [rel async for batch in again for rel, _ in batch] == rows[:-1]
     assert store.calls == []

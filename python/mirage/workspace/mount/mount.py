@@ -117,6 +117,7 @@ from mirage.core.generic.rewrite import (
     truncate_by_rewrite,
 )
 from mirage.errors.fs import MissingPathError, ebusy, enotdir, enotsup
+from mirage.errors.types import WalkDeclinedError
 from mirage.io.gateway import with_egress
 from mirage.io.memory import check_memory, memory_room
 from mirage.io.spool import MEMORY_LIMIT, ByteSpool
@@ -2651,6 +2652,19 @@ class MountEntry:
             or index.ttl <= 0
         ):
             return None
+        if limit is not None and not self._names_only:
+            async with self.use():
+                scope = self._scope(virtual)
+                async with self._listing_lock("readdir", scope, index):
+                    cached = await index.stored_tree(
+                        index_key(self.prefix, scope), limit, level=True
+                    )
+            if cached is not None:
+                if all(
+                    self._whole(row) is not None for row in cached.values()
+                ):
+                    return cached
+                return None
         names = await self.call(
             "readdir", virtual, limit=limit, _read_depth=read_depth
         )
@@ -2737,11 +2751,11 @@ class MountEntry:
     @overload
     async def _stored(
         self, name: str, scope: PathSpec, index: IndexCacheStore
-    ) -> FileStat | list[str] | dict[str, FileStat] | None: ...
+    ) -> FileStat | list[str] | None: ...
 
     async def _stored(
         self, name: str, scope: PathSpec, index: IndexCacheStore
-    ) -> FileStat | list[str] | dict[str, FileStat] | None:
+    ) -> FileStat | list[str] | None:
         """A listing or a stat the stored listings answer, None for one
         the backend must.
 
@@ -2755,8 +2769,6 @@ class MountEntry:
             return await index.stored_listing(
                 key, glob=scope.pattern is not None
             )
-        if name == "read_tree":
-            return None if self._names_only else await index.stored_tree(key)
         if key == self._root_key:
             return None
         row = await self._stored_row(index, key)
@@ -3100,15 +3112,24 @@ class MountEntry:
                     async with self._listing_lock(name, scope, index):
                         handed: dict[str, FileStat | None] | None = None
                         if (
-                            name == "walk_tree"
+                            name in {"walk_tree", "read_tree"}
                             and self._lists
                             and not self._names_only
                         ):
-                            kept = await index.stored_tree(
-                                index_key(self.prefix, scope)
-                            )
+                            try:
+                                kept = await index.stored_tree(
+                                    index_key(self.prefix, scope),
+                                    kwargs.get("limit"),
+                                )
+                            except WalkDeclinedError as exc:
+                                logger.debug("no cached %s: %s", name, exc)
+                                return None
                             if kept is not None:
-                                return stored_walk(kept)
+                                return (
+                                    stored_walk(kept)
+                                    if name == "walk_tree"
+                                    else kept
+                                )
                         if name in STORED_OPS and self._lists:
                             stored = await self._stored(name, scope, index)
                             if stored is None and name == "readdir":

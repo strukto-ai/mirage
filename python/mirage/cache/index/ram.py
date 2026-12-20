@@ -233,8 +233,13 @@ class RAMIndexCacheStore(IndexCacheStore):
         tag, row = self.rs.stored_stat(key, *RAW, [], self.clock.now())
         return stat_row(tag, row, key, proves)
 
-    async def stored_tree(self, key: str) -> dict[str, FileStat] | None:
-        _, rows = self.rs.stored_tree(key, *RAW, [], self.clock.now())
+    async def stored_tree(
+        self, key: str, limit: int | None = None, *, level: bool = False
+    ) -> dict[str, FileStat] | None:
+        tag, rows = self.rs.stored_tree(
+            key, *RAW, [], self.clock.now(), limit, level
+        )
+        self._check_tree_limit(tag == Stored.OVER)
         return cast("dict[str, FileStat] | None", rows)
 
 
