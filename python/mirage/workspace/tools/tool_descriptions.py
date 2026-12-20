@@ -428,7 +428,7 @@ def code_execute_description(
         python = code_execute_description(functions, ("monty",), mode)
         return f"monty runs Python\n{python}\n\nquickjs runs JavaScript\n{_CODEX_JS}"
     mcp_only = bool(functions) and all(
-        fn.tool is not None for fn in functions.values()
+        fn.mcp_tool is not None for fn in functions.values()
     )
     lines = [
         "Run code with MCP tools. Use store(key, value) and load(key) "
@@ -448,7 +448,7 @@ def code_execute_description(
     if not functions:
         return "\n".join(lines)
     lines.append(_ANSWERS[mode])
-    if any(fn.tool is not None for fn in functions.values()):
+    if any(fn.mcp_tool is not None for fn in functions.values()):
         if mode == "codex":
             lines.append(
                 "MCP results can include structuredContent and multiple content blocks."

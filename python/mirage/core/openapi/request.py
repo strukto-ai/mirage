@@ -28,6 +28,17 @@ from mirage.core.render.json import compact_json_text
 from mirage.types import JsonValue
 
 
+def requires_cli(operation: OpenAPIOperation) -> bool:
+    """Whether the operation takes workspace files or standard input.
+
+    Args:
+        operation (OpenAPIOperation): the selected operation.
+    """
+    return body_kind(operation.body) == "raw" or any(
+        binding.style == "file" for binding in operation.bindings
+    )
+
+
 def request_of(
     operation: OpenAPIOperation,
     arguments: Mapping[str, JsonValue],

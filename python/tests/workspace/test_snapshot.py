@@ -24,6 +24,7 @@ from pydantic import BaseModel, SecretStr
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.cli.builtin.gws import GWS
 from mirage.commands.cli.mcp import mcp_cli
+from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.openapi import openapi_cli
 from mirage.commands.cli.specs import register_cli_spec, unregister_cli_spec
 from mirage.commands.cli.types import CLI, CLIHandler
@@ -922,9 +923,9 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
             help_io = await restored.shell("fx --help")
             offline = list(fake.requests)
             cli = restored.clis()["fx"].cli
-            assert cli.mcp is not None
-            assert cli.mcp.server == "fruit"
-            assert cli.mcp.tools[0].definition == definition
+            assert isinstance(cli.source, MCPSource)
+            assert cli.source.server == "fruit"
+            assert cli.source.tools[0].definition == definition
             handlers = cli.handlers
             writes = (handlers["list-items"].write, handlers["add-item"].write)
             listed = await restored.shell("fx list-items")

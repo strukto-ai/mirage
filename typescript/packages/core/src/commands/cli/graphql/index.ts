@@ -12,4 +12,4 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-export { graphqlCli } from './build.ts'
+export { buildCli } from './build.ts'

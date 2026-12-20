@@ -81,7 +81,7 @@
       "command": "python3 -c 'hit, = (await tool_search(query=\"tracker\"))[\"tools\"]\nprint(hit[\"name\"], hit[\"annotations\"][\"readOnlyHint\"])\nprops = hit[\"inputSchema\"][\"properties\"]\nprint(hit[\"inputSchema\"][\"required\"], props[\"first\"][\"type\"], props[\"after\"][\"type\"])\nprint(hit[\"outputSchema\"][\"type\"], hit[\"outputSchema\"][\"properties\"])'",
       "expect": {
         "exit": 0,
-        "stdout": "mcp__tracker__team_issues True\n['teamId', 'first'] integer string\nobject {'team': {}}\n",
+        "stdout": "mcp__tracker__team_issues True\n['teamId', 'first'] integer ['string', 'null']\nobject {'team': {}}\n",
         "stderr": ""
       }
     },
@@ -102,6 +102,16 @@
       "expect": {
         "exit": 0,
         "stdout": "usage: tracker team-issues --team-id TEAM_ID --first FIRST [--after AFTER] [--filter JSON] [-h]\n\nGraphQL query TeamIssues\n\noptions:\n  --team-id TEAM_ID  (required)\n  --first FIRST      (required)\n  --after AFTER\n  --filter JSON\n  -h, --help         Show this help and exit\n\nJSON options (schema):\n{\"--filter\":{}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_code_mode_accepts_an_explicit_null_cursor",
+      "seq": 578010,
+      "command": "python3 -c 'r = await mcp__tracker__team_issues(teamId=\"team_plat\", first=1, after=None)\nprint(r[\"structuredContent\"][\"team\"][\"issues\"][\"nodes\"][0][\"identifier\"])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "PLAT-1\n",
         "stderr": ""
       }
     }

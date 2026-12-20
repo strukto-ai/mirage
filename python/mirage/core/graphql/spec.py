@@ -40,29 +40,19 @@ _SCALARS = {
 
 
 def _type_schema(node: TypeNode) -> dict[str, JsonValue]:
-    """Typed flags express omission through required, never through null."""
+    """Each GraphQL type, including each list element, is nullable unless marked !."""
     inner = node.type if isinstance(node, NonNullTypeNode) else node
+    non_null = inner is not node
     if isinstance(inner, ListTypeNode):
-        return {"type": "array", "items": _type_schema(inner.type)}
+        return {
+            "type": "array" if non_null else ["array", "null"],
+            "items": _type_schema(inner.type),
+        }
     assert isinstance(inner, NamedTypeNode)
     scalar = _SCALARS.get(inner.name.value)
-    if scalar is not None:
-        return {"type": scalar}
-    if isinstance(node, NonNullTypeNode):
-        return {"not": {"type": "null"}}
-    return {}
-
-
-def _flag_default(schema: dict[str, JsonValue], value: JsonValue) -> bool:
-    """An omitted variable keeps its server default even if no flag can send it."""
-    if value is None:
-        return not schema
-    items = schema.get("items")
-    if not isinstance(items, dict):
-        return True
-    return isinstance(value, list) and all(
-        _flag_default(items, item) for item in value
-    )
+    if scalar is None:
+        return {"not": {"type": "null"}} if non_null else {}
+    return {"type": scalar if non_null else [scalar, "null"]}
 
 
 def _input_schema(query: OperationDefinitionNode) -> dict[str, JsonValue]:
@@ -76,9 +66,7 @@ def _input_schema(query: OperationDefinitionNode) -> dict[str, JsonValue]:
             raise GraphQLSpecError("duplicate GraphQL variable")
         schema = _type_schema(variable.type)
         if variable.default_value is not None:
-            default = value_from_ast_untyped(variable.default_value)
-            if _flag_default(schema, default):
-                schema["default"] = default
+            schema["default"] = value_from_ast_untyped(variable.default_value)
         elif isinstance(variable.type, NonNullTypeNode):
             required.append(name)
         properties[name] = schema

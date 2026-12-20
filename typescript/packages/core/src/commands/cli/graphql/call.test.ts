@@ -22,13 +22,15 @@ import { PathSpec } from '../../../types.ts'
 import { parseConfigWithSchema } from '../../../vfs/secrets.ts'
 import { callOperation } from './call.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import { graphqlCli } from './index.ts'
 
 const DOCUMENT =
   'query Viewer { viewer { id } } ' +
-  'query ListTeams($first: Int! = 5, $teamIds: [ID!], $filter: Filter, $active: Boolean) { ' +
+  'query ListTeams($first: Int! = 5, $teamIds: [ID], $filter: Filter, $active: Boolean) { ' +
   'teams(first: $first, ids: $teamIds, filter: $filter, active: $active) { nodes { id } } }'
 const CONFIG = { base_url: 'https://example.invalid/graphql' }
+const TOOLS = {
+  work: { source: { graphql: DOCUMENT }, config: CONFIG, interfaces: { mcp: true } },
+}
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -40,7 +42,7 @@ it('keeps the document fixed and passes typed variables across interfaces', asyn
     .mockResolvedValue({ teams: { nodes: [] } })
   const ws = new Workspace({})
   try {
-    ws.registerCli('work', graphqlCli(DOCUMENT), CONFIG, { mcp: true })
+    await ws.addTools(TOOLS)
     const result = await ws.shell(
       'work list-teams --team-ids a --team-ids b --no-active --filter \'{"name":null}\'',
     )
@@ -55,8 +57,38 @@ it('keeps the document fixed and passes typed variables across interfaces', asyn
     expect((await ws.tools.call(name, { first: 2 })).isError).toBeFalsy()
     expect(execute.mock.calls[1]?.slice(0, 3)).toEqual([DOCUMENT, 'ListTeams', { first: 2 }])
     expect((await ws.tools.call(name, { first: null })).isError).toBe(true)
-    expect((await ws.tools.call(name, { teamIds: ['a', null] })).isError).toBe(true)
     expect(execute).toHaveBeenCalledTimes(2)
+    for (const variables of [{ teamIds: null, active: null }, { teamIds: ['a', null] }]) {
+      expect((await ws.tools.call(name, variables)).isError).toBeFalsy()
+      expect(execute.mock.lastCall?.slice(0, 3)).toEqual([DOCUMENT, 'ListTeams', variables])
+    }
+    expect(execute).toHaveBeenCalledTimes(4)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('executes queries without a CLI and expires old handles on removal', async () => {
+  const document = 'query Items($help: String = "default") { items(help: $help) }'
+  const tools = {
+    work: { source: { graphql: document }, interfaces: { cli: false, mcp: true }, config: CONFIG },
+  }
+  const execute = vi.spyOn(GraphQLAccessor.prototype, 'execute').mockResolvedValue({ items: [] })
+  const ws = new Workspace({})
+  try {
+    await ws.addTools(tools)
+    expect(ws.clis().size).toBe(0)
+    const operation = ws.tools.mcp.get('mcp__work__items')
+    if (!operation) throw new Error('expected the Items query')
+    for (const variables of [{}, { help: null }, { help: '$(echo literal)' }]) {
+      const result = await operation.execute(variables)
+      expect(result.mcp?.structuredContent).toEqual({ items: [] })
+      expect(execute.mock.lastCall?.slice(0, 3)).toEqual([document, 'Items', variables])
+    }
+    await ws.removeTool('work')
+    await ws.addTools(tools)
+    expect((await operation.execute({})).isError).toBe(true)
+    expect(execute).toHaveBeenCalledTimes(3)
   } finally {
     await ws.close()
   }
@@ -66,7 +98,7 @@ it('refuses invalid inputs and denied commands before service access', async () 
   const execute = vi.spyOn(GraphQLAccessor.prototype, 'execute').mockResolvedValue({})
   const ws = new Workspace({})
   try {
-    ws.registerCli('work', graphqlCli(DOCUMENT), CONFIG, { mcp: true })
+    await ws.addTools(TOOLS)
     for (const flags of ['--filter bad', '--query other', '--first bad']) {
       expect((await ws.shell('work list-teams ' + flags)).exitCode).toBe(2)
     }
@@ -86,12 +118,15 @@ it('fails without partial output on a request error', async () => {
     .mockRejectedValue(new GraphQLRequestError('GraphQL response contains errors'))
   const ws = new Workspace({})
   try {
-    ws.registerCli('work', graphqlCli(DOCUMENT), CONFIG)
+    await ws.addTools(TOOLS)
     const result = await ws.shell('work viewer')
     expect(execute.mock.calls[0]?.slice(0, 3)).toEqual([DOCUMENT, 'Viewer', {}])
     expect(result.exitCode).toBe(1)
     expect(result.stdoutText).toBe('')
     expect(result.stderrText).toBe('viewer: GraphQL response contains errors\n')
+    const direct = await ws.tools.call('mcp__work__viewer', {})
+    expect(direct.isError).toBe(true)
+    expect(direct.content[0]?.text).toBe('viewer: GraphQL response contains errors')
   } finally {
     await ws.close()
   }

@@ -15,7 +15,7 @@
 import { GraphQLAccessor } from '../../../accessor/graphql.ts'
 import { GraphQLConfig } from '../../../core/graphql/config.ts'
 import { GraphQLSpecError } from '../../../core/graphql/errors.ts'
-import { buildSource } from '../../../core/graphql/spec.ts'
+import type { GraphQLSource } from '../../../core/graphql/types.ts'
 import { CommandSpec } from '../../spec/types.ts'
 import { flagLeaf, inputsNote } from '../source.ts'
 import { CLI, CLIHandler, type CLIVerbFn } from '../types.ts'
@@ -23,8 +23,7 @@ import { callOperation } from './call.ts'
 import { HELP_LIMIT, NAME } from './constants.ts'
 
 /** Build one subcommand per named query without contacting the endpoint. */
-export function graphqlCli(document: string): CLI {
-  const source = buildSource(document)
+export function buildCli(source: GraphQLSource): CLI {
   const subcommands: CommandSpec[] = []
   const handlers: Record<string, CLIHandler> = Object.create(null) as Record<string, CLIHandler>
   for (const op of source.operations) {
@@ -37,7 +36,7 @@ export function graphqlCli(document: string): CLI {
     const [spec, inputs] = leaf
     subcommands.push(spec)
     const fn: CLIVerbFn<GraphQLAccessor> = (accessor, paths, texts, ctx) =>
-      callOperation(document, op, inputs, accessor, paths, texts, ctx)
+      callOperation(source.document, op, inputs, accessor, paths, texts, ctx)
     handlers[op.name] = new CLIHandler({ fn, write: false, outputSchema: op.outputSchema })
   }
   return new CLI({
@@ -50,6 +49,6 @@ export function graphqlCli(document: string): CLI {
     handlers,
     configModel: GraphQLConfig,
     accessor: (config) => new GraphQLAccessor(config as GraphQLConfig),
-    graphql: source,
+    source,
   })
 }

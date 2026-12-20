@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Accessor } from '../../accessor/base.ts'
-import type { MCPAccessor } from '../../accessor/mcp.ts'
-import type { MCPSource } from '../../commands/cli/mcp/types.ts'
-import type { CLI } from '../../commands/cli/types.ts'
+import type { CLI, StructuredSource } from '../../commands/cli/types.ts'
+import type { GraphQLConfig } from '../../core/graphql/config.ts'
 import type { MCPConfig } from '../../core/mcp/config.ts'
+import type { OpenAPIConfig } from '../../core/openapi/config.ts'
 import type { IOResult } from '../../io/types.ts'
 import type { CodeRuntime } from '../../runtime/types.ts'
 import type { JsonValue } from '../../types.ts'
@@ -32,7 +32,7 @@ export interface ResolvedToolInterfaces {
 
 /** One prepared tool, keyed by source name independently of its shell alias. */
 export interface ToolRegistration {
-  readonly spec: string | CLI | MCPSource
+  readonly spec: string | CLI | StructuredSource
   readonly config?: Record<string, unknown> | null
   readonly interfaces?: ResolvedToolInterfaces
 }
@@ -77,16 +77,19 @@ export type CLIShell = (
   signal?: AbortSignal,
 ) => Promise<IOResult>
 
-/** A server whose tools are available independently of the shell. */
-export interface MCPInstall {
+/** A tool source that needs no command tree. */
+export interface StructuredInstall {
   readonly name: string
-  readonly source: MCPSource
-  readonly config: MCPConfig
-  readonly accessor: MCPAccessor
+  readonly sourceName?: string
+  readonly source: StructuredSource
+  readonly config: MCPConfig | GraphQLConfig | OpenAPIConfig
+  readonly accessor: Accessor
   readonly activity: Activity
   readonly codeMode: boolean
   readonly mcp: boolean
 }
+
+export type ToolInstall = CLIInstall | StructuredInstall
 
 export interface ToolSourceSummary {
   name: string

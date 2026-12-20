@@ -17,7 +17,7 @@ import type { GraphQLConfig } from '../core/graphql/config.ts'
 import { GraphQLRequestError } from '../core/graphql/errors.ts'
 import { compactJsonBytes } from '../core/render/json.ts'
 import { MemoryExhausted } from '../io/errors.ts'
-import type { JsonObject } from '../types.ts'
+import type { JsonObject, JsonValue } from '../types.ts'
 import { isRecord } from '../utils/records.ts'
 import { HTTPAccessor } from './http.ts'
 
@@ -29,7 +29,7 @@ export class GraphQLAccessor extends HTTPAccessor<GraphQLConfig> {
     operationId: string,
     variables: JsonObject,
     signal?: AbortSignal,
-  ): Promise<JsonObject> {
+  ): Promise<Record<string, JsonValue>> {
     let answer
     try {
       answer = await this.request(
@@ -54,11 +54,11 @@ export class GraphQLAccessor extends HTTPAccessor<GraphQLConfig> {
       throw new GraphQLRequestError('GraphQL request failed')
     }
 
-    let reply: unknown
+    let reply: JsonValue
     try {
       reply = JSON.parse(
         new TextDecoder('utf-8', { fatal: true }).decode(answer.data as Uint8Array),
-      )
+      ) as JsonValue
     } catch {
       throw new GraphQLRequestError('invalid GraphQL response')
     }

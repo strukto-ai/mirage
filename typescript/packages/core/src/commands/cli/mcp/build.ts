@@ -104,7 +104,7 @@ export function buildCli(source: MCPSource): CLI {
     handlers,
     configModel: MCPConfig,
     accessor: (config) => new MCPAccessor(config as MCPConfig),
-    mcp: source,
+    source,
   })
 }
 

@@ -41,6 +41,8 @@ from mirage.types import JsonValue, Limit, PathSpec
 # dashed spelling like ParsedArgs.flags.
 WalkFlagBag = FlagBag[FlagValue]
 
+StructuredSource = MCPSource | GraphQLSource | OpenAPISource
+
 
 class HelpCommandRoot(CommandSpec):
     """A CLI where leading help flags dispatch to the help command with its topics."""
@@ -196,11 +198,8 @@ class CLI:
         machine (str): the machine for a program or provider for a script.
         runtime (str | None): the runtime that runs the script on that
             machine; None for the first that speaks its language.
-        mcp (MCPSource | None): the MCP tool list the tree was built
-            from, so a snapshot rebuilds it without the server.
-        graphql (GraphQLSource | None): the query document and its operations.
-        openapi (OpenAPISource | None): the operations the tree was
-            built from, so a snapshot rebuilds it without the spec.
+        source (StructuredSource | None): the discovered tools or operations
+            from which the CLI and other interfaces are built.
         functions (FunctionsSource | None): the script file the tree was
             built from, so a snapshot rebuilds it without the file.
     """
@@ -212,9 +211,7 @@ class CLI:
     script: ScriptSource | None = None
     machine: str = IN_PROCESS
     runtime: str | None = None
-    mcp: MCPSource | None = None
-    graphql: GraphQLSource | None = None
-    openapi: OpenAPISource | None = None
+    source: StructuredSource | None = None
     functions: FunctionsSource | None = None
     vfs_only: bool = False
     program: str | None = None
@@ -274,9 +271,7 @@ def _validate_cli(cli: CLI) -> None:
             raise ValueError(f"cli {name!r}: program needs a named machine")
         if (
             cli.script is not None
-            or cli.mcp is not None
-            or cli.graphql is not None
-            or cli.openapi is not None
+            or cli.source is not None
             or cli.functions is not None
             or cli.runtime is not None
             or cli.config_model is not None
@@ -285,15 +280,12 @@ def _validate_cli(cli: CLI) -> None:
             or any(handler.fn is not None for handler in cli.handlers.values())
         ):
             raise ValueError(f"cli {name!r}: program serves the whole CLI")
-    if cli.script is not None and cli.mcp is not None:
-        raise ValueError(f"cli {name!r}: an MCP tree takes no script")
-    if cli.graphql is not None and any(
-        item is not None
-        for item in (cli.mcp, cli.openapi, cli.script, cli.functions)
+    if cli.source is not None and (
+        cli.script is not None or cli.functions is not None
     ):
-        raise ValueError(f"cli {name!r}: a GraphQL tree takes no other source")
-    if cli.script is not None and cli.openapi is not None:
-        raise ValueError(f"cli {name!r}: an OpenAPI tree takes no script")
+        raise ValueError(
+            f"cli {name!r}: a structured source takes no script or functions"
+        )
     if cli.script is not None and cli.functions is not None:
         raise ValueError(f"cli {name!r}: a functions tree takes no script")
     if cli.script is not None:

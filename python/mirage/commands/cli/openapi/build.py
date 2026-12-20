@@ -29,11 +29,14 @@ from mirage.commands.cli.source import command_clash, flag_leaf, inputs_note
 from mirage.commands.cli.types import CLI, CLIHandler, FlagInput
 from mirage.commands.spec.constants import flag_kwarg_name
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.api.errors import ResponseTooLargeError
 from mirage.core.openapi.config import OpenAPIConfig
-from mirage.core.openapi.errors import OpenAPISpecError
+from mirage.core.openapi.errors import OpenAPIHTTPError, OpenAPISpecError
 from mirage.core.openapi.media import body_kind
+from mirage.core.openapi.request import requires_cli
 from mirage.core.openapi.spec import build_source, load_document
 from mirage.core.openapi.types import OpenAPIOperation, OpenAPISource
+from mirage.io.errors import MemoryExhausted
 from mirage.types import JsonValue
 
 
@@ -138,16 +141,7 @@ def leaf(
     )
 
 
-def build_cli(source: OpenAPISource) -> CLI:
-    """The CLI a spec's operations become, one subcommand an operation.
-
-    Args:
-        source (OpenAPISource): the spec's title and selected operations.
-
-    Raises:
-        OpenAPISpecError: two operations become the same subcommand, or
-            an argument has no usable option name.
-    """
+def _check_names(source: OpenAPISource) -> None:
     clash = command_clash(
         [
             (op.operation_id or f"{op.method} {op.path}", op.name)
@@ -157,7 +151,22 @@ def build_cli(source: OpenAPISource) -> CLI:
     )
     if clash is not None:
         raise OpenAPISpecError(clash)
-    leaves = [leaf(op) for op in source.operations]
+
+
+def build_cli(source: OpenAPISource, *, shell: bool = True) -> CLI:
+    """The CLI a spec's operations become, one subcommand an operation.
+
+    Args:
+        source (OpenAPISource): the spec's title and selected operations.
+        shell (bool): build all commands, or only those that need files or stdin.
+
+    Raises:
+        OpenAPISpecError: two operations become the same subcommand, or
+            an argument has no usable option name.
+    """
+    _check_names(source)
+    operations = [op for op in source.operations if shell or requires_cli(op)]
+    leaves = [leaf(op) for op in operations]
     return CLI(
         spec=CommandSpec(
             name=NAME,
@@ -171,12 +180,64 @@ def build_cli(source: OpenAPISource) -> CLI:
                 write=op.method not in READ_METHODS,
                 output_schema=op.output_schema,
             )
-            for op, (_, inputs, pages) in zip(source.operations, leaves)
+            for op, (_, inputs, pages) in zip(operations, leaves)
         },
         config_model=OpenAPIConfig,
         accessor=OpenAPIAccessor,
-        openapi=source,
+        source=source,
     )
+
+
+async def discover_source(
+    config: OpenAPIConfig | Mapping[str, JsonValue],
+    document: Mapping[str, JsonValue] | None = None,
+    *,
+    shell: bool = True,
+) -> OpenAPISource:
+    """Read the spec and select operations for the requested interfaces.
+
+    Args:
+        config (OpenAPIConfig | Mapping[str, JsonValue]): endpoint, spec,
+            operation selection and credentials.
+        document (Mapping[str, JsonValue] | None): an already parsed spec.
+            When absent, fetch the configured spec URL.
+        shell (bool): require command options for every operation. File
+            and stdin inputs always require the CLI.
+
+    Raises:
+        ValidationError: the configuration is invalid.
+        OpenAPISpecError: the spec cannot be read or selected.
+    """
+    validated = OpenAPIConfig.model_validate(config)
+    if document is None:
+        if not validated.spec.startswith(("http://", "https://")):
+            raise OpenAPISpecError(
+                f"spec {validated.spec!r} is not an http(s) URL; pass the "
+                "parsed document"
+            )
+        try:
+            async with OpenAPIAccessor(validated) as accessor:
+                text = await accessor.fetch_spec()
+        except MemoryExhausted:
+            raise
+        except Exception as error:
+            reason = "request failed"
+            if isinstance(error, OpenAPIHTTPError):
+                reason = f"HTTP {error.status}"
+            elif isinstance(error, ResponseTooLargeError):
+                reason = "response too large"
+            raise OpenAPISpecError(f"cannot read the spec: {reason}") from None
+        document = load_document(text)
+    source = build_source(
+        document,
+        validated.tags,
+        validated.operations,
+        validated.base_url,
+        validated.unsupported,
+        lambda op: _no_option_name(op) if shell or requires_cli(op) else None,
+    )
+    _check_names(source)
+    return source
 
 
 async def openapi_cli(
@@ -197,28 +258,4 @@ async def openapi_cli(
         ValidationError: the config is not an OpenAPIConfig.
         OpenAPISpecError: the spec could not be read or made into a CLI.
     """
-    validated = OpenAPIConfig.model_validate(config)
-    if document is None:
-        if not validated.spec.startswith(("http://", "https://")):
-            raise OpenAPISpecError(
-                f"spec {validated.spec!r} is not an http(s) URL; pass the "
-                "parsed document"
-            )
-        try:
-            async with OpenAPIAccessor(validated) as accessor:
-                text = await accessor.fetch_spec()
-        except Exception as error:
-            reason = str(error) or type(error).__name__
-            raise OpenAPISpecError(
-                f"cannot read the spec: {reason}"
-            ) from error
-        document = load_document(text)
-    source = build_source(
-        document,
-        validated.tags,
-        validated.operations,
-        validated.base_url,
-        validated.unsupported,
-        _no_option_name,
-    )
-    return build_cli(source)
+    return build_cli(await discover_source(config, document))

@@ -18,16 +18,20 @@ from yarl import URL
 
 from mirage.accessor.http import HTTPAccessor, joined, merged
 from mirage.core.api.client import ApiResponse, api_request
+from mirage.core.api.errors import ApiError, ResponseTooLargeError
 from mirage.core.openapi.config import OpenAPIConfig
 from mirage.core.openapi.constants import MAX_REPLY, MULTIPART_MEDIA
-from mirage.core.openapi.errors import OpenAPIHTTPError
+from mirage.core.openapi.errors import OpenAPIHTTPError, OpenAPIRequestError
 from mirage.core.openapi.media import body_kind, multipart_body, sent_type
+from mirage.core.openapi.request import request_of, requires_cli
 from mirage.core.openapi.types import (
     OpenAPIAnswer,
     OpenAPIOperation,
     OpenAPIRequest,
 )
 from mirage.core.render.json import compact_json_bytes
+from mirage.io.errors import MemoryExhausted
+from mirage.types import JsonValue
 
 
 class OpenAPIAccessor(HTTPAccessor[OpenAPIConfig]):
@@ -62,6 +66,44 @@ class OpenAPIAccessor(HTTPAccessor[OpenAPIConfig]):
         if 300 <= answer.status < 400:
             raise OpenAPIHTTPError(answer.status, "redirect not followed")
         return bytes(answer.data).decode("utf-8")
+
+    async def execute(
+        self,
+        operation: OpenAPIOperation,
+        arguments: Mapping[str, JsonValue],
+    ) -> str:
+        """Call one operation with its original typed arguments.
+
+        Args:
+            operation (OpenAPIOperation): the installed operation.
+            arguments (Mapping[str, JsonValue]): the validated inputs.
+
+        Returns:
+            str: one reply as tool text, less its final newline.
+
+        Raises:
+            OpenAPIRequestError: the inputs require a file or standard
+                input, cannot form a request, or the request failed.
+        """
+        if requires_cli(operation):
+            raise OpenAPIRequestError("files and stdin require the CLI")
+        try:
+            request = request_of(operation, arguments)
+        except (ValueError, TypeError, RecursionError):
+            raise OpenAPIRequestError("invalid OpenAPI arguments") from None
+        try:
+            answer = await self.send(operation, request)
+        except MemoryExhausted:
+            raise
+        except ResponseTooLargeError:
+            raise OpenAPIRequestError("OpenAPI response too large") from None
+        except (OpenAPIHTTPError, ApiError) as error:
+            if error.status is not None:
+                raise OpenAPIRequestError(f"HTTP {error.status}") from None
+            raise OpenAPIRequestError("OpenAPI request failed") from None
+        except Exception:
+            raise OpenAPIRequestError("OpenAPI request failed") from None
+        return answer.body.decode(errors="replace").removesuffix("\n")
 
     async def send(
         self, operation: OpenAPIOperation, request: OpenAPIRequest

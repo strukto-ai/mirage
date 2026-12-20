@@ -16,12 +16,12 @@ from typing import TYPE_CHECKING
 from mirage.utils.loader import lazy_exports
 
 if TYPE_CHECKING:
-    from mirage.commands.cli.graphql.build import graphql_cli
+    from mirage.commands.cli.graphql.build import build_cli
 
-__all__ = ["graphql_cli"]
+__all__ = ["build_cli"]
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
-    "mirage.commands.cli.graphql.build": ("graphql_cli",),
+    "mirage.commands.cli.graphql.build": ("build_cli",),
 }
 
 __getattr__ = lazy_exports(__name__, _EXPORTS)

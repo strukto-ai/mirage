@@ -28,15 +28,18 @@ from mirage.cache.file.entry import CacheEntry
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.file.utils import token_or_none
-from mirage.commands.cli import graphql, mcp, openapi
 from mirage.commands.cli.functions.build import functions_cli
+from mirage.commands.cli.graphql.constants import NAME as GRAPHQL_NAME
 from mirage.commands.cli.mcp.constants import NAME as MCP_NAME
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
+from mirage.commands.cli.openapi.constants import NAME as OPENAPI_NAME
 from mirage.commands.cli.specs import cli_spec_for
-from mirage.commands.cli.types import CLI
+from mirage.commands.cli.types import CLI, StructuredSource
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import run_blocking
 from mirage.core.disk.utils import open_regular
+from mirage.core.graphql.spec import build_source
+from mirage.core.graphql.types import GraphQLSource
 from mirage.core.openapi.types import (
     OpenAPIBinding,
     OpenAPIOperation,
@@ -166,11 +169,12 @@ from mirage.workspace.snapshot.keys import (
     VFSStateKey,
 )
 from mirage.workspace.snapshot.utils import FORMAT_VERSION
-from mirage.workspace.tools.registry import tool_name
+from mirage.workspace.tools.registry import command_for, source_of, tool_name
 from mirage.workspace.tools.types import (
     CLIInstall,
-    MCPInstall,
     ResolvedToolInterfaces,
+    StructuredInstall,
+    ToolInstall,
     ToolRegistration,
 )
 
@@ -267,8 +271,8 @@ def cli_config_dump(
     return dict(config)
 
 
-def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
-    """One installed CLI or MCP server as snapshot state.
+def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
+    """One installed tool and its enabled interfaces as snapshot state.
 
     A registry-resolvable program is persisted by name, because the
     spec is code that the loading process imports. A script install has
@@ -278,34 +282,35 @@ def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
     the registry and fail.
 
     Args:
-        install (CLIInstall | MCPInstall): the registration being captured.
+        install (ToolInstall): the registration being captured.
     """
+    source = source_of(install)
+    if isinstance(install, CLIInstall):
+        spec = install.cli.spec.name
+    elif isinstance(source, MCPSource):
+        spec = MCP_NAME
+    elif isinstance(source, GraphQLSource):
+        spec = GRAPHQL_NAME
+    else:
+        spec = OPENAPI_NAME
     entry: dict[str, Any] = {
         ToolKey.NAME: tool_name(install),
-        ToolKey.SPEC: (
-            MCP_NAME
-            if isinstance(install, MCPInstall)
-            else install.cli.spec.name
-        ),
+        ToolKey.SPEC: spec,
         ToolKey.CONFIG: cli_config_dump(install.config),
     }
-    if isinstance(install, CLIInstall) and not install.shell_enabled:
+    if isinstance(install, StructuredInstall) or not install.shell_enabled:
         entry[ToolKey.SHELL_ENABLED] = False
-    if isinstance(install, CLIInstall) and install.source_name is not None:
+    if install.source_name is not None:
         entry[ToolKey.ALIAS] = install.name
     if not install.code_mode or (
         isinstance(install, CLIInstall) and install.cli.program is not None
     ):
         entry[ToolKey.CODE_MODE] = install.code_mode
-    if isinstance(install, MCPInstall):
-        entry[ToolKey.MCP_ONLY] = True
-        entry[ToolKey.MCP_ENABLED] = install.mcp
-    elif install.mcp:
+    if install.mcp:
         entry[ToolKey.MCP_ENABLED] = True
-    source = (
-        install.source if isinstance(install, MCPInstall) else install.cli.mcp
-    )
-    if source is not None:
+    if isinstance(source, MCPSource):
+        if isinstance(install, CLIInstall) and not install.shell_enabled:
+            entry[ToolKey.COMMAND_TREE] = True
         entry[ToolKey.MCP] = {
             MCPKey.TITLE: source.title,
             **(
@@ -330,26 +335,11 @@ def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
             MCPKey.RESOURCES: source.resources,
             MCPKey.PROMPTS: source.prompts,
         }
-    if isinstance(install, MCPInstall):
-        return entry
-    if install.cli.program is not None:
-        entry[ToolKey.PROGRAM] = install.cli.program
-        entry[ToolKey.MACHINE] = install.cli.machine
-    script = install.cli.script
-    if script is not None:
-        entry[ToolKey.SCRIPT] = {
-            ScriptKey.SOURCE: script.source,
-            ScriptKey.LANGUAGE: script.language,
-            ScriptKey.MODULE: script.module,
-        }
-        entry[ToolKey.MACHINE] = install.cli.machine
-        entry[ToolKey.RUNTIME] = install.cli.runtime
-    if install.cli.graphql is not None:
-        entry[ToolKey.GRAPHQL] = install.cli.graphql.document
-    described = install.cli.openapi
-    if described is not None:
+    elif isinstance(source, GraphQLSource):
+        entry[ToolKey.GRAPHQL] = source.document
+    elif isinstance(source, OpenAPISource):
         entry[ToolKey.OPENAPI] = {
-            OpenAPIKey.TITLE: described.title,
+            OpenAPIKey.TITLE: source.title,
             OpenAPIKey.OPERATIONS: [
                 {
                     OpenAPIKey.NAME: op.name,
@@ -376,16 +366,32 @@ def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
                     ],
                     OpenAPIKey.BODY: op.body,
                 }
-                for op in described.operations
+                for op in source.operations
             ],
         }
+    if isinstance(install, StructuredInstall):
+        return entry
+    if install.cli.program is not None:
+        entry[ToolKey.PROGRAM] = install.cli.program
+        entry[ToolKey.MACHINE] = install.cli.machine
+    script = install.cli.script
+    if script is not None:
+        entry[ToolKey.SCRIPT] = {
+            ScriptKey.SOURCE: script.source,
+            ScriptKey.LANGUAGE: script.language,
+            ScriptKey.MODULE: script.module,
+        }
+        entry[ToolKey.MACHINE] = install.cli.machine
+        entry[ToolKey.RUNTIME] = install.cli.runtime
     if install.cli.functions is not None:
         entry[ToolKey.FUNCTIONS] = install.cli.functions.source
     return entry
 
 
-def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
-    """Restore a registry key, a CLI or a server's tool definitions.
+def cli_spec_from_entry(
+    entry: dict[str, Any],
+) -> str | CLI | StructuredSource:
+    """Restore the source before the registry selects its interfaces.
 
     Args:
         entry (dict[str, Any]): one captured ``tools`` entry.
@@ -414,32 +420,32 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
                 for tool in source[MCPKey.TOOLS]
             ),
         )
-        return server if entry.get(ToolKey.MCP_ONLY) else mcp.build_cli(server)
+        if entry.get(ToolKey.COMMAND_TREE):
+            return command_for(server, entry[ToolKey.NAME], True) or server
+        return server
     if ToolKey.GRAPHQL in entry:
-        return graphql.graphql_cli(entry[ToolKey.GRAPHQL])
+        return build_source(entry[ToolKey.GRAPHQL])
     described = entry.get(ToolKey.OPENAPI)
     if isinstance(described, dict):
-        return openapi.build_cli(
-            OpenAPISource(
-                title=str(described[OpenAPIKey.TITLE]),
-                operations=tuple(
-                    OpenAPIOperation(
-                        name=str(op[OpenAPIKey.NAME]),
-                        operation_id=op[OpenAPIKey.OPERATION_ID],
-                        description=str(op[OpenAPIKey.DESCRIPTION]),
-                        method=str(op[OpenAPIKey.METHOD]),
-                        path=str(op[OpenAPIKey.PATH]),
-                        input_schema=op[OpenAPIKey.INPUT_SCHEMA],
-                        output_schema=op.get(OpenAPIKey.OUTPUT_SCHEMA),
-                        bindings=tuple(
-                            OpenAPIBinding(*binding)
-                            for binding in op[OpenAPIKey.BINDINGS]
-                        ),
-                        body=op[OpenAPIKey.BODY],
-                    )
-                    for op in described[OpenAPIKey.OPERATIONS]
-                ),
-            )
+        return OpenAPISource(
+            title=str(described[OpenAPIKey.TITLE]),
+            operations=tuple(
+                OpenAPIOperation(
+                    name=str(op[OpenAPIKey.NAME]),
+                    operation_id=op[OpenAPIKey.OPERATION_ID],
+                    description=str(op[OpenAPIKey.DESCRIPTION]),
+                    method=str(op[OpenAPIKey.METHOD]),
+                    path=str(op[OpenAPIKey.PATH]),
+                    input_schema=op[OpenAPIKey.INPUT_SCHEMA],
+                    output_schema=op.get(OpenAPIKey.OUTPUT_SCHEMA),
+                    bindings=tuple(
+                        OpenAPIBinding(*binding)
+                        for binding in op[OpenAPIKey.BINDINGS]
+                    ),
+                    body=op[OpenAPIKey.BODY],
+                )
+                for op in described[OpenAPIKey.OPERATIONS]
+            ),
         )
     functions = entry.get(ToolKey.FUNCTIONS)
     if isinstance(functions, str):
@@ -734,20 +740,23 @@ async def resolve_tool_overrides(
         )
         if config is None or not config_holds_pointer(config):
             continue
-        row = entries[name]
-        if (ToolKey.MCP in row and is_config_pointer(config.get("url"))) or (
-            (ToolKey.OPENAPI in row or ToolKey.GRAPHQL in row)
+        cli = spec if spec is not None else cli_spec_from_entry(entries[name])
+        if isinstance(cli, str):
+            cli = cli_spec_for(cli)
+        source = cli.source if isinstance(cli, CLI) else cli
+        if (
+            isinstance(source, MCPSource)
+            and is_config_pointer(config.get("url"))
+        ) or (
+            isinstance(source, (OpenAPISource, GraphQLSource))
             and any(
                 is_config_pointer(config.get(key))
-                for key in ("spec", "base_url")
+                for key in ("spec", "base_url", "baseUrl")
             )
         ):
             raise ValueError(
                 "tool source must be public. Put credentials in config.auth"
             )
-        cli = spec if spec is not None else cli_spec_from_entry(row)
-        if isinstance(cli, str):
-            cli = cli_spec_for(cli)
         if isinstance(cli, CLI) and cli.config_model is None:
             opaque = (
                 "a script's config"
@@ -933,7 +942,7 @@ def build_mount_args(
     cli_args: dict[str, ToolRegistration] = {}
     for e in cli_entries:
         override = cli_overrides.get(e[ToolKey.NAME])
-        spec: str | CLI | MCPSource
+        spec: str | CLI | StructuredSource
         if isinstance(override, tuple):
             # copy() shares the live spec alongside the revealed config,
             # so a directly installed (never registry-named) spec
@@ -943,16 +952,17 @@ def build_mount_args(
             spec = cli_spec_from_entry(e)
             config = override if override is not None else e[ToolKey.CONFIG]
         if (
-            ToolKey.CODE_MODE not in e
+            isinstance(spec, (str, CLI))
+            and ToolKey.CODE_MODE not in e
             and ToolKey.MCP_ENABLED not in e
             and ToolKey.SHELL_ENABLED not in e
+            and ToolKey.MCP_ONLY not in e
             and ToolKey.ALIAS not in e
         ):
             cli_args[e[ToolKey.NAME]] = ToolRegistration(
                 spec=spec, config=config
             )
             continue
-        native = isinstance(spec, MCPSource)
         cli_args[e[ToolKey.NAME]] = ToolRegistration(
             spec=spec,
             config=config,
@@ -961,8 +971,10 @@ def build_mount_args(
                     ToolKey.CODE_MODE,
                     not isinstance(spec, CLI) or spec.program is None,
                 ),
-                mcp=e.get(ToolKey.MCP_ENABLED, native),
-                shell=e.get(ToolKey.SHELL_ENABLED, not native),
+                mcp=e.get(ToolKey.MCP_ENABLED, False),
+                shell=e.get(
+                    ToolKey.SHELL_ENABLED, not e.get(ToolKey.MCP_ONLY)
+                ),
                 alias=e.get(ToolKey.ALIAS, e[ToolKey.NAME]),
             ),
         )
@@ -1576,7 +1588,7 @@ def reusable_tools(ws: WorkspaceLike) -> ToolOverrides:
     overrides: ToolOverrides = {}
     for install in ws.registry.tools.registrations().values():
         name = tool_name(install)
-        if isinstance(install, MCPInstall):
+        if isinstance(install, StructuredInstall):
             overrides[name] = revealed_config_dump(install.config)
         else:
             overrides[name] = (

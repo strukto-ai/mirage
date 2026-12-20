@@ -288,16 +288,22 @@ class FakeAPI:
 
 
 @asynccontextmanager
-async def served_openapi() -> AsyncIterator[FakeAPI]:
+async def served_openapi(
+    document: dict[str, Any] | None = None,
+) -> AsyncIterator[FakeAPI]:
     """A fake API on a free local port, its spec at ``/openapi.json``; a
     path ending in ``/missing`` answers 404, ``/gone`` 404 with no body,
-    ``/items/slash`` a 301 to ``/items/slash/`` keeping ``SECRET``."""
+    ``/items/slash`` a 301 to ``/items/slash/`` keeping ``SECRET``.
+
+    Args:
+        document (dict[str, Any] | None): override the default spec.
+    """
     fake = FakeAPI(url="")
 
     async def spec(request: web.Request) -> web.Response:
         fake.spec_auth.append(request.headers.get("authorization"))
         fake.spec_tenant.append(request.headers.get("x-tenant"))
-        return web.json_response(SPEC)
+        return web.json_response(SPEC if document is None else document)
 
     async def token(request: web.Request) -> web.Response:
         fake.grants.append(await request.text())

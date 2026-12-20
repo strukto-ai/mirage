@@ -1,20 +1,20 @@
 ---
 title: "Install named GraphQL queries"
 sidebarTitle: "GraphQL queries"
-description: "Give agents a command for each query you choose, with flags for its variables and a fixed GraphQL endpoint."
+description: "Install a GraphQL document once and let agents call its named queries from the shell, MCP or Code Mode."
 icon: code
 ---
 
-A GraphQL document can give an agent a small set of operations over an API.
-Choose the queries and the fields each returns. Mirage turns each named
-query into a command and a [Code Mode](/home/tools/code-mode) function.
-Enable `interfaces.mcp` to offer the same queries as [MCP tools](/home/tools/mcp-tools).
+Install a document under `source.graphql` to choose which queries an agent
+can run and which fields each query returns. Each named query is a tool.
+By default, agents can use it in the shell and [Code Mode](/home/tools/code-mode).
+Set `interfaces.mcp` to `true` to offer the same query to [MCP clients](/home/tools/mcp-tools).
 
 ## List teams in Linear
 
 This example exposes one query to an agent. Supply a Linear API key through
-your host's [credentials](/home/service-credentials). The endpoint includes
-the full path, including `/graphql`.
+your host's [credentials](/home/service-credentials). Set `base_url` to
+the full endpoint, including `/graphql`.
 
 <Tabs>
   <Tab title="YAML">
@@ -24,8 +24,8 @@ the full path, including `/graphql`.
       work:
         source:
           graphql: |
-            query ListTeams($first: Int!) {
-              teams(first: $first) { nodes { id name } }
+            query ListTeams($first: Int!, $after: String) {
+              teams(first: $first, after: $after) { nodes { id name } }
             }
         config:
           base_url: https://api.linear.app/graphql
@@ -35,37 +35,48 @@ the full path, including `/graphql`.
           mcp: true
     ```
   </Tab>
-  <Tab title="Python">
+  <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    import os
-    from mirage import Workspace, graphql_cli
+    from mirage import Workspace
 
     document = """
-    query ListTeams($first: Int!) {
-      teams(first: $first) { nodes { id name } }
+    query ListTeams($first: Int!, $after: String) {
+      teams(first: $first, after: $after) { nodes { id name } }
     }
     """
     ws = Workspace({})
-    ws.register_cli("work", graphql_cli(document), {
-        "base_url": "https://api.linear.app/graphql",
-        "headers": {"Authorization": os.environ["LINEAR_API_KEY"]},
-    }, mcp=True)
+    await ws.add_tools({
+        "work": {
+            "source": {"graphql": document},
+            "config": {
+                "base_url": "https://api.linear.app/graphql",
+                "headers": {"Authorization": {"from": "env", "key": "LINEAR_API_KEY"}},
+            },
+            "interfaces": {"mcp": True},
+        }
+    })
     ```
   </Tab>
-  <Tab title="TypeScript">
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { Workspace, graphqlCli } from '@struktoai/mirage-node'
+    import { Workspace } from '@struktoai/mirage-node'
 
     const document = `
-      query ListTeams($first: Int!) {
-        teams(first: $first) { nodes { id name } }
+      query ListTeams($first: Int!, $after: String) {
+        teams(first: $first, after: $after) { nodes { id name } }
       }
     `
     const ws = new Workspace({})
-    ws.registerCli('work', graphqlCli(document), {
-      base_url: 'https://api.linear.app/graphql',
-      headers: { Authorization: process.env.LINEAR_API_KEY },
-    }, { mcp: true })
+    await ws.addTools({
+      work: {
+        source: { graphql: document },
+        config: {
+          base_url: 'https://api.linear.app/graphql',
+          headers: { Authorization: { from: 'env', key: 'LINEAR_API_KEY' } },
+        },
+        interfaces: { mcp: true },
+      },
+    })
     ```
   </Tab>
 </Tabs>
@@ -77,22 +88,41 @@ work list-teams --help
 work list-teams --first 5 | jq -r '.teams.nodes[].name'
 ```
 
-The corresponding MCP tool is `mcp__work__list_teams`. Its arguments are
-`{"first": 5}`. Tool search includes the variable schema, `readOnlyHint`
-and the known top-level response keys. A selection such as
-`teams { nodes { name } }` identifies the field `teams`. The document alone
-doesn't specify its return type, so Mirage leaves that type open.
+An application can call the same operation by its MCP name.
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    result = await ws.tools.call("mcp__work__list_teams", {"first": 5, "after": None})
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    const result = await ws.tools.call('mcp__work__list_teams', { first: 5, after: null })
+    ```
+  </Tab>
+</Tabs>
+
+Tool search includes the variable schema, `readOnlyHint` and the known
+top-level response keys. A selection such as `teams { nodes { name } }`
+identifies the field `teams`. The document alone doesn't specify its return
+type, so Mirage leaves that type open.
 
 ## Choose what to expose
 
 - Put one or more named queries and their fragments in the document.
   Installation parses them locally without contacting the API. Anonymous
   operations, mutations, subscriptions and colliding command names are rejected.
-- Non-null variables without defaults are required. Use repeated flags for
-  lists of strings or numbers and JSON for input objects. Omit an optional
-  scalar to use the server default. Scalar flags and repeated values cannot
-  carry an explicit `null`. A cursor is a normal query variable. The caller
-  chooses when to fetch another page.
+- Non-null variables without defaults are required. Omit a variable to use
+  its GraphQL default. Direct tool calls accept explicit `null` for nullable
+  variables and list items. For example, `after` accepts a cursor or `null`.
+- In the shell, use repeated flags for lists of strings or numbers and JSON
+  for input objects. Scalar flags and repeated values cannot carry an
+  explicit `null`.
+- To install the queries only for MCP, set `interfaces` to
+  `{cli: false, code_mode: false, mcp: true}`. Disabling the shell also
+  lets a query use a variable such as `$help` that would collide with a
+  command flag.
 - Keep credentials in `config.headers`, `config.auth` or `config.oauth`.
   The document is part of the workspace snapshot. Give the account only
   the access these queries need.

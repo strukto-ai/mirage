@@ -80,12 +80,12 @@ export interface SessionLike {
   readonly codeMode: CodeMode
   codeRuntimes(): readonly CodeRuntime[]
   toolCatalog(): ToolEntry[]
-  callMcp(
+  callStructured(
     fn: ToolFunction,
     args: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
   ): Promise<Record<string, JsonValue>>
-  cliFunctions(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction>
+  toolFunctions(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction>
   codeMachine(runtime: CodeRuntime): string
   shell(command: string, options?: SessionExecuteOptions): Promise<ExecuteResult>
   glob(pattern: string): Promise<string[]>
@@ -328,7 +328,7 @@ export class MirageToolOperations {
    * session await offered() first. */
   get mcp(): ReadonlyMap<string, MCPTool> {
     const tools = new Map<string, MCPTool>()
-    for (const [name, fn] of this.session.cliFunctions('mcp')) tools.set(name, this.mcpTool(fn))
+    for (const [name, fn] of this.session.toolFunctions('mcp')) tools.set(name, this.mcpTool(fn))
     return tools
   }
 
@@ -341,7 +341,7 @@ export class MirageToolOperations {
       ...(definition ? { definition } : {}),
       execute: async (args, signal) => {
         await this.session.loaded()
-        const current = this.session.cliFunctions('mcp').get(name)
+        const current = this.session.toolFunctions('mcp').get(name)
         if (!current || current.owner !== owner) return errorResult(`${name}: tool unavailable`)
         return this.executeMcp(current, args, signal)
       },
@@ -359,8 +359,12 @@ export class MirageToolOperations {
     signal?: AbortSignal,
   ): Promise<ToolResult> {
     if (!isRecord(args)) return errorResult(`${current.name}: expected an object`)
-    if (current.tool) {
-      const mcp = await this.session.callMcp(current, args as Record<string, JsonValue>, signal)
+    if (current.operation) {
+      const mcp = await this.session.callStructured(
+        current,
+        args as Record<string, JsonValue>,
+        signal,
+      )
       const text = mcpText(mcp)
       return { ...(mcp.isError === true ? errorResult(text) : textResult(text)), mcp }
     }
@@ -409,7 +413,7 @@ export class MirageToolOperations {
     return {
       name: 'code_execute',
       description: codeExecuteDescription(
-        this.session.cliFunctions(this.session.codeMode === 'codex' ? 'codex' : 'code'),
+        this.session.toolFunctions(this.session.codeMode === 'codex' ? 'codex' : 'code'),
         runtimes,
         this.session.codeMode,
       ),
@@ -441,7 +445,7 @@ export class MirageToolOperations {
    * The program runs as the line an agent would type, `python3 -c` on Monty
    * or `node` on QuickJS, so the session's profile, the policies, the limits
    * and history treat it as that line. CLI functions run as commands.
-   * Native MCP tools receive their original arguments through the server's
+   * Structured operations receive their original arguments through the installed
    * client. The line is placed on the sandbox's own machine,
    * so a route policy cannot move it off the sandbox, while a policy that
    * refuses or asks about it still does. JavaScript answers the way the workspace's code
@@ -878,7 +882,7 @@ export class MirageToolOperations {
         )
       default: {
         await this.session.loaded()
-        const fn = this.session.cliFunctions('mcp').get(name)
+        const fn = this.session.toolFunctions('mcp').get(name)
         if (!fn) throw new Error(`unknown tool: ${name}`)
         return this.executeMcp(fn, args, signal)
       }
@@ -942,7 +946,7 @@ export class DeferredTools {
     const tools = [this.search]
     if (!this.selected.size) return tools
     await this.session.loaded()
-    const visible = this.session.cliFunctions('mcp')
+    const visible = this.session.toolFunctions('mcp')
     for (const [name, { owner, tool }] of this.selected) {
       const current = visible.get(name)
       if (!current || current.owner !== owner) this.selected.delete(name)

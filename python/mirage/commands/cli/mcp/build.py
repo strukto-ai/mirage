@@ -149,7 +149,7 @@ def build_cli(source: MCPSource) -> CLI:
         handlers=handlers,
         config_model=MCPConfig,
         accessor=MCPAccessor,
-        mcp=source,
+        source=source,
     )
 
 

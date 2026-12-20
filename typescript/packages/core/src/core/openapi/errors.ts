@@ -32,3 +32,11 @@ export class OpenAPIHTTPError extends Error {
     this.body = body
   }
 }
+
+/** A structured operation failed. Its message is safe for the caller. */
+export class OpenAPIRequestError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'OpenAPIRequestError'
+  }
+}

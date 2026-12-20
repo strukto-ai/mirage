@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import json
 from unittest.mock import AsyncMock
 
@@ -20,10 +21,10 @@ import pytest
 from mirage.accessor.openapi import OpenAPIAccessor
 from mirage.core.api.errors import ApiError
 from mirage.core.openapi.config import OpenAPIConfig
-from mirage.core.openapi.errors import OpenAPIHTTPError
+from mirage.core.openapi.errors import OpenAPIHTTPError, OpenAPIRequestError
 from mirage.core.openapi.request import request_of
 from mirage.core.openapi.spec import build_source
-from mirage.core.openapi.types import OpenAPIOperation
+from mirage.core.openapi.types import OpenAPIAnswer, OpenAPIOperation
 from tests.fixtures.openapi_server import SPEC, served_openapi
 
 
@@ -199,8 +200,8 @@ async def test_a_whole_body_sends_null_when_given_and_nothing_when_not(
         config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
         op = build_source(spec).operations[0]
         async with OpenAPIAccessor(config) as accessor:
-            body = (await accessor.send(op, request_of(op, arguments))).body
-    seen = json.loads(body)
+            text = await accessor.execute(op, arguments)
+    seen = json.loads(text)
     assert (seen["headers"].get("content-type"), seen["body"]) == sent
 
 
@@ -327,3 +328,80 @@ async def test_oauth_does_not_replay_a_transport_failure_with_status_401(
     assert caught.value is failure
     send.assert_awaited_once()
     token.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_execute_preserves_explicit_null_and_nested_json_values():
+    schema = {
+        "type": "object",
+        "required": ["help"],
+        "properties": {
+            "help": {"type": ["string", "null"]},
+            "values": {"type": "array"},
+        },
+    }
+    op = {
+        "description": "Edit a record.",
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": schema}},
+        },
+    }
+    source = build_source(
+        {"openapi": "3.1.0", "paths": {"/items": {"patch": op}}}
+    )
+    inputs = {"help": None, "values": [False, 0, {"name": "$(echo x)"}]}
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
+        async with OpenAPIAccessor(config) as accessor:
+            text = await accessor.execute(source.operations[0], inputs)
+    assert len(fake.requests) == 1
+    assert json.loads(json.loads(text)["body"]) == inputs
+
+
+@pytest.mark.asyncio
+async def test_execute_preserves_only_the_status_of_a_remote_failure():
+    op = next(
+        op for op in build_source(SPEC).operations if op.name == "replace-item"
+    )
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
+        async with OpenAPIAccessor(config) as accessor:
+            with pytest.raises(OpenAPIRequestError) as caught:
+                await accessor.execute(op, {"id__path": "missing"})
+    assert str(caught.value) == "HTTP 404"
+
+
+@pytest.mark.asyncio
+async def test_execute_refuses_unknown_arguments_files_and_stdin_before_io():
+    ops = {op.name: op for op in build_source(SPEC).operations}
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
+        async with OpenAPIAccessor(config) as accessor:
+            with pytest.raises(OpenAPIRequestError) as caught:
+                await accessor.execute(ops["list-items"], {"secret-key": 1})
+            assert str(caught.value) == "invalid OpenAPI arguments"
+            with pytest.raises(OpenAPIRequestError, match="require the CLI"):
+                await accessor.execute(ops["upload"], {"file": "/data/item"})
+            with pytest.raises(OpenAPIRequestError, match="require the CLI"):
+                await accessor.execute(ops["put-blob"], {})
+    assert fake.requests == []
+
+
+@pytest.mark.asyncio
+async def test_execute_strips_one_newline_and_propagates_cancellation(
+    monkeypatch,
+):
+    operation = build_source(SPEC).operations[0]
+    config = OpenAPIConfig(spec="spec.yaml", base_url="https://example.org")
+    async with OpenAPIAccessor(config) as accessor:
+        send = AsyncMock(
+            side_effect=[
+                OpenAPIAnswer(b"hello\n\n", {}),
+                asyncio.CancelledError(),
+            ]
+        )
+        monkeypatch.setattr(accessor, "send", send)
+        assert await accessor.execute(operation, {}) == "hello\n"
+        with pytest.raises(asyncio.CancelledError):
+            await accessor.execute(operation, {})

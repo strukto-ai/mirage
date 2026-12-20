@@ -13,12 +13,16 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { type ApiResponse, apiRequest } from '../core/api/client.ts'
+import { ApiError, ResponseTooLargeError } from '../core/api/errors.ts'
 import type { OpenAPIConfig } from '../core/openapi/config.ts'
 import { MAX_REPLY, MULTIPART_MEDIA } from '../core/openapi/constants.ts'
-import { OpenAPIHTTPError } from '../core/openapi/errors.ts'
+import { OpenAPIHTTPError, OpenAPIRequestError } from '../core/openapi/errors.ts'
 import { bodyKind, multipartBody, sentType } from '../core/openapi/media.ts'
+import { requestOf, requiresCli } from '../core/openapi/request.ts'
 import type { OpenAPIAnswer, OpenAPIOperation, OpenAPIRequest } from '../core/openapi/types.ts'
 import { compactJsonBytes } from '../core/render/json.ts'
+import { MemoryExhausted } from '../io/errors.ts'
+import type { JsonValue } from '../types.ts'
 import { HTTPAccessor, joined, merged } from './http.ts'
 
 /** An API an OpenAPI spec describes: its calls go to the configured `baseUrl` with the configured auth; `fetchSpec` reads the spec URL with neither. */
@@ -45,6 +49,42 @@ export class OpenAPIAccessor extends HTTPAccessor<OpenAPIConfig> {
       throw new OpenAPIHTTPError(answer.status, 'redirect not followed')
     }
     return new TextDecoder().decode(answer.data as Uint8Array)
+  }
+
+  /** Call one operation with its original typed arguments and return one reply as tool text. */
+  async execute(
+    operation: OpenAPIOperation,
+    args: Readonly<Record<string, JsonValue>>,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    signal?.throwIfAborted()
+    if (requiresCli(operation)) {
+      throw new OpenAPIRequestError('files and stdin require the CLI')
+    }
+    let request: OpenAPIRequest
+    try {
+      request = requestOf(operation, args)
+    } catch {
+      throw new OpenAPIRequestError('invalid OpenAPI arguments')
+    }
+    let answer: OpenAPIAnswer
+    try {
+      answer = await this.send(operation, request, signal)
+    } catch (error) {
+      if (signal?.aborted || error instanceof MemoryExhausted) throw error
+      if (error instanceof ResponseTooLargeError) {
+        throw new OpenAPIRequestError('OpenAPI response too large')
+      }
+      if (
+        (error instanceof OpenAPIHTTPError || error instanceof ApiError) &&
+        error.status !== null
+      ) {
+        throw new OpenAPIRequestError(`HTTP ${String(error.status)}`)
+      }
+      throw new OpenAPIRequestError('OpenAPI request failed')
+    }
+    const text = new TextDecoder().decode(answer.body)
+    return text.endsWith('\n') ? text.slice(0, -1) : text
   }
 
   /**

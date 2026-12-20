@@ -1308,7 +1308,9 @@ print((await mcp__west__list_items())["content"][0]["text"])
 
   it("takes an MCP tool's own arguments, as options or as one JSON object", () => {
     const [add, any] = functionsOf(installOf('items', ITEMS))
-    expect(add?.inputSchema).toBe(ITEMS.mcp?.tools[0]?.inputSchema)
+    expect(add?.inputSchema).toBe(
+      ITEMS.source && 'tools' in ITEMS.source && ITEMS.source.tools[0]?.inputSchema,
+    )
     expect(
       add?.line({ name: 'pear', count: 2, urgent: false, tags: ['x', 'y'], meta: { a: 1 } }),
     ).toBe('items add-item --name=pear --count=2 --no-urgent --tags=x --tags=y \'--meta={"a":1}\'')

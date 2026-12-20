@@ -64,13 +64,14 @@ def test_variables_preserve_defaults_and_json_inputs() -> None:
             "tags": {"type": "array", "items": {"type": "string"}},
             "criteria": {"not": {"type": "null"}},
             "limit": {"type": "integer", "default": 0},
-            "active": {"type": "boolean", "default": False},
+            "active": {"type": ["boolean", "null"], "default": False},
             "points": {
-                "type": "array",
+                "type": ["array", "null"],
                 "items": {
                     "type": "array",
-                    "items": {"type": "number"},
+                    "items": {"type": ["number", "null"]},
                 },
+                "default": None,
             },
             "order": {"default": {"by": "CREATED", "priorities": [2, 1]}},
         },
@@ -82,25 +83,34 @@ def test_variables_preserve_defaults_and_json_inputs() -> None:
     }
 
 
-def test_optional_flags_only_offer_null_for_custom_json() -> None:
+def test_list_and_item_nullability_are_independent_of_default_values() -> None:
     (query,) = build_source("""
     query Search(
       $term: String = null, $ids: [ID] = ["id", null], $filter: Filter = null,
-      $levels: [Int] = [1, 2]
+      $levels: [Int]! = [1, null], $labels: [String!]
     ) {
-      items(term: $term, ids: $ids, filter: $filter, levels: $levels) { id }
+      items(term: $term, ids: $ids, filter: $filter,
+            levels: $levels, labels: $labels) { id }
     }
     """).operations
     assert query.input_schema == {
         "type": "object",
         "properties": {
-            "term": {"type": "string"},
-            "ids": {"type": "array", "items": {"type": "string"}},
+            "term": {"type": ["string", "null"], "default": None},
+            "ids": {
+                "type": ["array", "null"],
+                "items": {"type": ["string", "null"]},
+                "default": ["id", None],
+            },
             "filter": {"default": None},
             "levels": {
                 "type": "array",
-                "items": {"type": "integer"},
-                "default": [1, 2],
+                "items": {"type": ["integer", "null"]},
+                "default": [1, None],
+            },
+            "labels": {
+                "type": ["array", "null"],
+                "items": {"type": "string"},
             },
         },
     }

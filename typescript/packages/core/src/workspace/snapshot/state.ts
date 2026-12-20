@@ -19,12 +19,14 @@ import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import { tokenOrNull } from '../../cache/file/utils.ts'
 import { functionsCli } from '../../commands/cli/functions/build.ts'
-import { buildCli as buildMcpCli } from '../../commands/cli/mcp/build.ts'
+import { NAME as GRAPHQL_NAME } from '../../commands/cli/graphql/constants.ts'
 import { NAME as MCP_NAME } from '../../commands/cli/mcp/constants.ts'
 import type { MCPSource } from '../../commands/cli/mcp/types.ts'
+import { NAME as OPENAPI_NAME } from '../../commands/cli/openapi/constants.ts'
+import { GraphQLConfig } from '../../core/graphql/config.ts'
+import { buildSource } from '../../core/graphql/spec.ts'
 import { MCPConfig } from '../../core/mcp/config.ts'
-import { graphqlCli } from '../../commands/cli/graphql/build.ts'
-import { buildCli as buildOpenapiCli } from '../../commands/cli/openapi/build.ts'
+import { OpenAPIConfig } from '../../core/openapi/config.ts'
 import type { Location } from '../../core/openapi/types.ts'
 import { cliSpecFor } from '../../commands/cli/specs.ts'
 import { CLI } from '../../commands/cli/types.ts'
@@ -92,8 +94,8 @@ import {
   vfsStateRequiresOverride,
 } from '../../vfs/secrets.ts'
 import type { VFSStateBase } from '../../vfs/types.ts'
-import { toolName } from '../tools/registry.ts'
-import type { ToolRegistration, CLIInstall, MCPInstall } from '../tools/types.ts'
+import { commandFor, sourceOf, toolName } from '../tools/registry.ts'
+import type { ToolRegistration, ToolInstall } from '../tools/types.ts'
 import type { Documents } from '../documentation/documents.ts'
 import { WritePolicyError } from '../mount/errors.ts'
 import type { MountEntry } from '../mount/mount.ts'
@@ -315,7 +317,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
  * carried to the selector, which would report the workspace's machines
  * for a language that never existed.
  */
-function cliSpecFromEntry(entry: CLISnapshot): string | CLI | MCPSource {
+function cliSpecFromEntry(entry: CLISnapshot): ToolRegistration['spec'] {
   const source = entry.mcp
   if (source !== undefined) {
     const server: MCPSource = {
@@ -331,13 +333,14 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI | MCPSource {
       resources: source[MCPKey.RESOURCES] === true,
       prompts: source[MCPKey.PROMPTS] === true,
     }
-    return entry.mcp_only === true ? server : buildMcpCli(server)
+    if (entry.command_tree) return commandFor(server, entry.name, true) ?? server
+    return server
   }
   if (entry.functions !== undefined) return functionsCli(entry.functions)
-  if (entry.graphql !== undefined) return graphqlCli(entry.graphql)
+  if (entry.graphql !== undefined) return buildSource(entry.graphql)
   const described = entry.openapi
   if (described !== undefined) {
-    return buildOpenapiCli({
+    return {
       title: described[OpenAPIKey.TITLE],
       operations: described[OpenAPIKey.OPERATIONS].map((op) => ({
         name: op[OpenAPIKey.NAME],
@@ -359,7 +362,7 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI | MCPSource {
         ),
         body: op[OpenAPIKey.BODY],
       })),
-    })
+    }
   }
   if (entry.program !== undefined) {
     return new CLI({
@@ -381,40 +384,51 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI | MCPSource {
   })
 }
 
-function cliConfigDump(install: CLIInstall | MCPInstall): Record<string, unknown> | null {
-  const model = 'source' in install ? MCPConfig : install.cli.configModel
+function cliConfigDump(model: unknown, config: unknown): Record<string, unknown> | null {
   if (model instanceof z.ZodObject) {
-    return redactedConfigDump(model, install.config)
+    return redactedConfigDump(model, config)
   }
   // A script's config is opaque, so it is captured verbatim rather than
   // guessed at; the config loader refuses a secrets pointer in one for
   // exactly this reason (`validateConfigKeys`), since resolved, the
   // value would sit in this capture.
-  if (install.config !== null && typeof install.config === 'object') {
-    return install.config as Record<string, unknown>
+  if (config !== null && typeof config === 'object') {
+    return config as Record<string, unknown>
   }
   return null
 }
 
-/** One installed CLI or MCP server as snapshot state. */
-function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
+/** One installed tool and its enabled interfaces as snapshot state. */
+function cliSnapshot(install: ToolInstall): CLISnapshot {
+  const source = sourceOf(install)
+  let spec: string
+  let model: unknown
+  if ('cli' in install) {
+    spec = install.cli.spec.name
+    model = install.cli.configModel
+  } else if ('tools' in install.source) {
+    spec = MCP_NAME
+    model = MCPConfig
+  } else if ('document' in install.source) {
+    spec = GRAPHQL_NAME
+    model = GraphQLConfig
+  } else {
+    spec = OPENAPI_NAME
+    model = OpenAPIConfig
+  }
   const entry: CLISnapshot = {
     [ToolKey.NAME]: toolName(install),
-    [ToolKey.SPEC]: 'source' in install ? MCP_NAME : install.cli.spec.name,
-    [ToolKey.CONFIG]: cliConfigDump(install),
+    [ToolKey.SPEC]: spec,
+    [ToolKey.CONFIG]: cliConfigDump(model, install.config),
   }
-  if ('cli' in install && install.shellEnabled === false) entry[ToolKey.SHELL_ENABLED] = false
-  if ('cli' in install && install.sourceName !== undefined) entry[ToolKey.ALIAS] = install.name
+  if ('source' in install || install.shellEnabled === false) entry[ToolKey.SHELL_ENABLED] = false
+  if (install.sourceName !== undefined) entry[ToolKey.ALIAS] = install.name
   if (install.codeMode === false || ('cli' in install && install.cli.program !== null)) {
     entry[ToolKey.CODE_MODE] = install.codeMode === true
   }
-  if ('source' in install) {
-    entry[ToolKey.MCP_ONLY] = true
-    entry[ToolKey.MCP_ENABLED] = install.mcp
-  } else if (install.mcp === true) entry[ToolKey.MCP_ENABLED] = true
-  // An MCP install's tool list rides along, so load rebuilds it with no request.
-  const source = 'source' in install ? install.source : install.cli.mcp
-  if (source !== null) {
+  if (install.mcp === true) entry[ToolKey.MCP_ENABLED] = true
+  if (source && 'tools' in source) {
+    if ('cli' in install && install.shellEnabled === false) entry[ToolKey.COMMAND_TREE] = true
     entry[ToolKey.MCP] = {
       [MCPKey.TITLE]: source.title,
       ...(source.server === undefined ? {} : { [MCPKey.SERVER]: source.server }),
@@ -428,31 +442,12 @@ function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
       [MCPKey.RESOURCES]: source.resources === true,
       [MCPKey.PROMPTS]: source.prompts === true,
     }
-  }
-  if ('source' in install) return entry
-  // A script install has no name to resolve (the spec is synthesized
-  // from a yaml `script:`), so its embedded program rides along and
-  // load rebuilds the spec from it.
-  if (install.cli.program !== null) {
-    entry[ToolKey.PROGRAM] = install.cli.program
-    entry[ToolKey.MACHINE] = install.cli.machine
-  }
-  const script = install.cli.script
-  if (script !== null) {
-    entry[ToolKey.SCRIPT] = {
-      [ScriptKey.SOURCE]: script.source,
-      [ScriptKey.LANGUAGE]: script.language,
-      [ScriptKey.MODULE]: script.module,
-    }
-    entry[ToolKey.MACHINE] = install.cli.machine
-    entry[ToolKey.RUNTIME] = install.cli.runtime
-  }
-  if (install.cli.graphql) entry[ToolKey.GRAPHQL] = install.cli.graphql.document
-  const described = install.cli.openapi
-  if (described !== null) {
+  } else if (source && 'document' in source) {
+    entry[ToolKey.GRAPHQL] = source.document
+  } else if (source) {
     entry[ToolKey.OPENAPI] = {
-      [OpenAPIKey.TITLE]: described.title,
-      [OpenAPIKey.OPERATIONS]: described.operations.map((op) => ({
+      [OpenAPIKey.TITLE]: source.title,
+      [OpenAPIKey.OPERATIONS]: source.operations.map((op) => ({
         [OpenAPIKey.NAME]: op.name,
         [OpenAPIKey.OPERATION_ID]: op.operationId,
         [OpenAPIKey.DESCRIPTION]: op.description,
@@ -473,6 +468,24 @@ function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
         [OpenAPIKey.BODY]: op.body,
       })),
     }
+  }
+  if ('source' in install) return entry
+  // A script install has no name to resolve (the spec is synthesized
+  // from a yaml `script:`), so its embedded program rides along and
+  // load rebuilds the spec from it.
+  if (install.cli.program !== null) {
+    entry[ToolKey.PROGRAM] = install.cli.program
+    entry[ToolKey.MACHINE] = install.cli.machine
+  }
+  const script = install.cli.script
+  if (script !== null) {
+    entry[ToolKey.SCRIPT] = {
+      [ScriptKey.SOURCE]: script.source,
+      [ScriptKey.LANGUAGE]: script.language,
+      [ScriptKey.MODULE]: script.module,
+    }
+    entry[ToolKey.MACHINE] = install.cli.machine
+    entry[ToolKey.RUNTIME] = install.cli.runtime
   }
   if (install.cli.functions !== null) entry[ToolKey.FUNCTIONS] = install.cli.functions.source
   return entry
@@ -549,14 +562,18 @@ export async function resolveToolOverrides(
     const [spec, config] = Array.isArray(override) ? override : [null, override]
     if (config === null || !configHoldsPointer(config)) continue
     const entry = entries.get(name)
-    if (
-      (entry?.mcp !== undefined && isConfigPointer(config.url)) ||
-      ((entry?.openapi !== undefined || entry?.graphql !== undefined) &&
-        (isConfigPointer(config.spec) || isConfigPointer(config.base_url)))
-    )
-      throw new Error('tool source must be public. Put credentials in config.auth')
     const restored = spec ?? (entry === undefined ? name : cliSpecFromEntry(entry))
     const cli = typeof restored === 'string' ? cliSpecFor(restored) : restored
+    const source = cli instanceof CLI ? cli.source : cli
+    if (
+      source &&
+      ('tools' in source
+        ? isConfigPointer(config.url)
+        : isConfigPointer(config.spec) ||
+          isConfigPointer(config.base_url) ||
+          isConfigPointer(config.baseUrl))
+    )
+      throw new Error('tool source must be public. Put credentials in config.auth')
     if (cli instanceof CLI && !(cli.configModel instanceof z.ZodObject)) {
       const opaque = cli.script !== null ? "a script's config" : 'a config no model declares'
       throw new Error(
@@ -744,22 +761,23 @@ export function buildMountArgs(
       ? override
       : [cliSpecFromEntry(e), override ?? e.config]
     if (
+      (typeof spec === 'string' || spec instanceof CLI) &&
       e.code_mode === undefined &&
       e.mcp_enabled === undefined &&
       e.shell_enabled === undefined &&
+      e.mcp_only === undefined &&
       e.alias === undefined
     ) {
       cliArgs[e.name] = { spec, config }
       continue
     }
-    const native = typeof spec !== 'string' && 'tools' in spec
     cliArgs[e.name] = {
       spec,
       config,
       interfaces: {
         codeMode: e.code_mode ?? (!(spec instanceof CLI) || spec.program === null),
-        mcp: e.mcp_enabled ?? native,
-        shell: e.shell_enabled ?? !native,
+        mcp: e.mcp_enabled ?? false,
+        shell: e.shell_enabled ?? !e.mcp_only,
         alias: e.alias ?? e.name,
       },
     }

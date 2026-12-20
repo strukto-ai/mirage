@@ -18,7 +18,7 @@ import { ApiError } from '../core/api/errors.ts'
 import { parseOpenAPIConfig } from '../core/openapi/config.ts'
 import { requestOf } from '../core/openapi/request.ts'
 import { buildSource } from '../core/openapi/spec.ts'
-import { OpenAPIHTTPError } from '../core/openapi/errors.ts'
+import { OpenAPIHTTPError, OpenAPIRequestError } from '../core/openapi/errors.ts'
 import { OpenAPIAccessor } from './openapi.ts'
 
 const opened: FakeAPI[] = []
@@ -133,8 +133,8 @@ describe('OpenAPIAccessor', () => {
     const accessor = new OpenAPIAccessor(
       parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }),
     )
-    const { body } = await accessor.send(op, requestOf(op, args))
-    const seen = JSON.parse(new TextDecoder().decode(body)) as {
+    const text = await accessor.execute(op, args)
+    const seen = JSON.parse(text) as {
       headers: Record<string, string>
       body: string
     }
@@ -286,5 +286,82 @@ describe('OpenAPIAccessor', () => {
       send.mockRestore()
       token.mockRestore()
     }
+  })
+
+  it('preserves explicit null and nested JSON values in a structured call', async () => {
+    const schema = {
+      type: 'object',
+      required: ['help'],
+      properties: {
+        help: { type: ['string', 'null'] },
+        values: { type: 'array' },
+      },
+    }
+    const op = {
+      description: 'Edit a record.',
+      requestBody: { required: true, content: { 'application/json': { schema } } },
+    }
+    const source = buildSource({ openapi: '3.1.0', paths: { '/items': { patch: op } } })
+    const operation = source.operations[0]
+    if (operation === undefined) throw new Error('missing operation')
+    const inputs = { help: null, values: [false, 0, { name: '$(echo x)' }] }
+    const fake = await served()
+    const accessor = new OpenAPIAccessor(
+      parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }),
+    )
+    const text = await accessor.execute(operation, inputs)
+    expect(fake.requests).toHaveLength(1)
+    expect(JSON.parse((JSON.parse(text) as { body: string }).body)).toEqual(inputs)
+  })
+
+  it('preserves only the status of a remote failure in a structured call', async () => {
+    const operation = buildSource(SPEC).operations.find((op) => op.name === 'replace-item')
+    if (operation === undefined) throw new Error('missing operation')
+    const fake = await served()
+    const accessor = new OpenAPIAccessor(
+      parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }),
+    )
+    await expect(accessor.execute(operation, { id__path: 'missing' })).rejects.toEqual(
+      new OpenAPIRequestError('HTTP 404'),
+    )
+  })
+
+  it('refuses unknown arguments, files and stdin before structured I/O', async () => {
+    const ops = new Map(buildSource(SPEC).operations.map((op) => [op.name, op]))
+    const list = ops.get('list-items')
+    const upload = ops.get('upload')
+    const blob = ops.get('put-blob')
+    if (!list || !upload || !blob) throw new Error('missing operation')
+    const fake = await served()
+    const accessor = new OpenAPIAccessor(
+      parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }),
+    )
+    await expect(accessor.execute(list, { 'secret-key': 1 })).rejects.toEqual(
+      new OpenAPIRequestError('invalid OpenAPI arguments'),
+    )
+    await expect(accessor.execute(upload, { file: '/data/item' })).rejects.toThrow(
+      'require the CLI',
+    )
+    await expect(accessor.execute(blob, {})).rejects.toThrow('require the CLI')
+    expect(fake.requests).toEqual([])
+  })
+
+  it('strips one newline and propagates cancellation during a structured call', async () => {
+    const operation = buildSource(SPEC).operations[0]
+    if (operation === undefined) throw new Error('missing operation')
+    const accessor = new OpenAPIAccessor(
+      parseOpenAPIConfig({ spec: 'spec.yaml', base_url: 'https://example.org' }),
+    )
+    const abort = new AbortController()
+    const failure = new Error('stopped')
+    const send = vi.spyOn(accessor, 'send')
+    send.mockResolvedValueOnce({ body: new TextEncoder().encode('hello\n\n'), headers: {} })
+    send.mockImplementationOnce((_op, _request, signal) => {
+      abort.abort(failure)
+      signal?.throwIfAborted()
+      throw new Error('signal missing')
+    })
+    expect(await accessor.execute(operation, {})).toBe('hello\n')
+    await expect(accessor.execute(operation, {}, abort.signal)).rejects.toBe(failure)
   })
 })

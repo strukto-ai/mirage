@@ -261,7 +261,7 @@ def connection_types() -> TypeTable:
 
 
 def tool_types() -> TypeTable:
-    """Configuration fields for registered and generated CLIs.
+    """Configuration fields for registered tool sources.
 
     An MCP entry names its server by URL or command. The workspace tool
     block names the machine that runs the command."""
@@ -272,7 +272,10 @@ def tool_types() -> TypeTable:
             if field["name"] != "machine"
         ],
         GRAPHQL_CLI: model_fields(GraphQLConfig),
-        OPENAPI_CLI: model_fields(OpenAPIConfig),
+        OPENAPI_CLI: sorted(
+            model_fields(OpenAPIConfig),
+            key=lambda field: field["name"] != "spec",
+        ),
     }
     for name in known_cli_names():
         try:

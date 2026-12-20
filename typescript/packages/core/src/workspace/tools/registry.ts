@@ -13,9 +13,17 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Accessor } from '../../accessor/base.ts'
-import { MCPAccessor, type MCPSource } from '../../commands/cli/mcp/index.ts'
+import { GraphQLAccessor } from '../../accessor/graphql.ts'
+import { OpenAPIAccessor } from '../../accessor/openapi.ts'
+import { buildCli as graphqlCommand } from '../../commands/cli/graphql/index.ts'
+import { buildCli as openapiCommand } from '../../commands/cli/openapi/index.ts'
+import { GraphQLConfig } from '../../core/graphql/config.ts'
+import { parseOpenAPIConfig } from '../../core/openapi/config.ts'
+import { requiresCli } from '../../core/openapi/request.ts'
+import { parseConfigWithSchema } from '../../vfs/secrets.ts'
+import { MCPAccessor, buildCli as mcpCommand } from '../../commands/cli/mcp/index.ts'
 import { cliSpecFor } from '../../commands/cli/specs.ts'
-import type { CLI } from '../../commands/cli/types.ts'
+import { CLI, type StructuredSource } from '../../commands/cli/types.ts'
 import { BUILTIN_SPECS } from '../../commands/spec/builtins.ts'
 import { type MCPConfig, parseMCPConfig } from '../../core/mcp/config.ts'
 import type { MachineHandle } from '../../machine/handle.ts'
@@ -27,11 +35,27 @@ import * as z from 'zod'
 import { ABORT_JOIN_MS, abortable } from '../../utils/abort.ts'
 import { Activity } from '../../utils/activity.ts'
 import { SystemClock, type Clock } from '../../utils/clock.ts'
-import type { ToolRegistration, CLIInstall, MCPInstall, ResolvedToolInterfaces } from './types.ts'
+import type {
+  ToolRegistration,
+  CLIInstall,
+  StructuredInstall,
+  ToolInstall,
+  ResolvedToolInterfaces,
+} from './types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
-export function toolName(install: CLIInstall | MCPInstall): string {
-  return 'cli' in install ? (install.sourceName ?? install.name) : install.name
+export function toolName(install: ToolInstall): string {
+  return install.sourceName ?? install.name
+}
+
+export function sourceOf(install: ToolInstall): StructuredSource | null {
+  return 'cli' in install ? install.cli.source : install.source
+}
+
+export function commandFor(source: StructuredSource, name: string, shell: boolean): CLI | null {
+  if ('tools' in source) return shell ? mcpCommand({ ...source, server: name }) : null
+  if ('document' in source) return shell ? graphqlCommand(source) : null
+  return shell || source.operations.some(requiresCli) ? openapiCommand(source, shell) : null
 }
 
 export function checkSourceName(name: string): void {
@@ -54,7 +78,7 @@ export function checkInterfaces(
 }
 
 /**
- * Installed CLIs and MCP servers sharing one namespace and lifecycle.
+ * Installed tools sharing one namespace and lifecycle.
  *
  * Fully separate from the mount registry: a CLI exists because it was
  * installed (YAML `tools:` section or registerCli), never because
@@ -78,8 +102,8 @@ export function checkInterfaces(
 export class ToolRegistry {
   machines: ReadonlyMap<string, MachineHandle> = new Map()
   private invoked?: CLIInstall
-  private readonly installs = new Map<string, CLIInstall | MCPInstall>()
-  private readonly retiring = new Map<CLIInstall | MCPInstall, Promise<void>>()
+  private readonly installs = new Map<string, ToolInstall>()
+  private readonly retiring = new Map<ToolInstall, Promise<void>>()
   private shutdown = new AbortController()
   private clocksBound = false
 
@@ -116,12 +140,15 @@ export class ToolRegistry {
   /** Install prepared entries synchronously during setup or a live update. */
   installEntries(entries: Readonly<Record<string, ToolRegistration>>): void {
     for (const [name, { spec, config, interfaces }] of Object.entries(entries)) {
-      if (typeof spec !== 'string' && 'tools' in spec) {
-        this.installMcp(name, spec, config ?? {}, interfaces)
+      const alias = interfaces?.alias ?? name
+      const options = { ...interfaces, sourceName: name }
+      if (typeof spec === 'string' || spec instanceof CLI) {
+        this.install(alias, typeof spec === 'string' ? cliSpecFor(spec) : spec, config, options)
         continue
       }
-      const cli = typeof spec === 'string' ? cliSpecFor(spec) : spec
-      this.install(interfaces?.alias ?? name, cli, config, { ...interfaces, sourceName: name })
+      const cli = commandFor(spec, name, interfaces?.shell ?? !('tools' in spec))
+      if (cli) this.install(alias, cli, config, options)
+      else this.installSource(alias, spec, config ?? {}, options)
     }
   }
 
@@ -162,9 +189,9 @@ export class ToolRegistry {
       codeMode = spec.program === null,
       mcp = false,
       shell: shellEnabled = true,
-      sourceName = spec.mcp?.server,
+      sourceName = spec.source && 'tools' in spec.source ? spec.source.server : undefined,
     } = options
-    this.checkInstall(name, codeMode, mcp, false, sourceName)
+    this.checkInstall(name, codeMode, mcp, 'CLI', sourceName)
     if (typeof shellEnabled !== 'boolean') throw new Error(`CLI '${name}': shell must be a boolean`)
     checkInterfaces(name, shellEnabled, codeMode, mcp)
     const validated = this.validateConfig(name, spec, config)
@@ -183,32 +210,45 @@ export class ToolRegistry {
     return install
   }
 
-  /** Register a server without adding a command to the shell. */
-  installMcp(
+  installSource(
     name: string,
-    source: MCPSource,
+    source: StructuredSource,
     config: MCPConfig | Record<string, unknown> | null,
-    options: Partial<Omit<ResolvedToolInterfaces, 'alias' | 'shell'>> = {},
-  ): MCPInstall {
-    const { codeMode = true, mcp = true } = options
-    this.checkInstall(name, codeMode, mcp, true)
+    options: Partial<Omit<ResolvedToolInterfaces, 'alias' | 'shell'>> & {
+      sourceName?: string
+    } = {},
+  ): StructuredInstall {
+    const { codeMode = true, mcp = 'tools' in source, sourceName } = options
+    const kind = 'tools' in source ? 'MCP server' : 'tool'
+    this.checkInstall(name, codeMode, mcp, kind, sourceName)
     checkInterfaces(name, false, codeMode, mcp)
-    let validated: MCPConfig
+    let validated: StructuredInstall['config']
+    let accessor: Accessor
     try {
-      validated = parseMCPConfig(config ?? {})
+      if ('tools' in source) {
+        validated = parseMCPConfig(config ?? {})
+        accessor = new MCPAccessor(validated, this.machineFor(validated))
+      } else if ('document' in source) {
+        validated = parseConfigWithSchema(GraphQLConfig, config ?? {})
+        accessor = new GraphQLAccessor(validated)
+      } else {
+        const api = parseOpenAPIConfig(config ?? {})
+        validated = api
+        accessor = new OpenAPIAccessor(api)
+      }
     } catch (error) {
-      if (error instanceof z.ZodError)
-        throw new Error(`MCP server '${name}': ${errorSummary(error)}`)
+      if (error instanceof z.ZodError) throw new Error(`${kind} '${name}': ${errorSummary(error)}`)
       throw error
     }
-    const install: MCPInstall = {
+    const install: StructuredInstall = {
       name,
       source,
       config: validated,
-      accessor: new MCPAccessor(validated, this.machineFor(validated)),
+      accessor,
       activity: new Activity(),
       codeMode,
       mcp,
+      ...(sourceName !== undefined && sourceName !== name ? { sourceName } : {}),
     }
     this.register(install)
     return install
@@ -229,7 +269,7 @@ export class ToolRegistry {
     return accessor
   }
 
-  bySource(name: string): CLIInstall | MCPInstall | undefined {
+  bySource(name: string): ToolInstall | undefined {
     for (const install of this.installs.values()) {
       if (toolName(install) === name) return install
     }
@@ -240,10 +280,9 @@ export class ToolRegistry {
     name: string,
     codeMode: boolean,
     mcp: boolean,
-    native: boolean,
+    kind: string,
     sourceName?: string,
   ): void {
-    const kind = native ? 'MCP server' : 'CLI'
     if (this.installs.has(name)) throw new Error(`${kind} name '${name}' is already installed`)
     const key = sourceName ?? name
     checkSourceName(key)
@@ -254,7 +293,7 @@ export class ToolRegistry {
     if (typeof mcp !== 'boolean') throw new Error(`${kind} '${name}': mcp must be a boolean`)
   }
 
-  private register(install: CLIInstall | MCPInstall): void {
+  private register(install: ToolInstall): void {
     const { accessor } = install
     accessor.join?.([...this.peers(), ...[...this.installs.values()].map((i) => i.accessor)])
     if (this.clocksBound) accessor.bindClock?.(this.clock, install)
@@ -417,7 +456,7 @@ export class ToolRegistry {
   }
 
   /** Keep `closing` in `retiring` until it settles, so `close` waits for it. */
-  private track(install: CLIInstall | MCPInstall, closing: Promise<void>): Promise<void> {
+  private track(install: ToolInstall, closing: Promise<void>): Promise<void> {
     const tracked = closing.finally(() => {
       this.retiring.delete(install)
     })
@@ -447,12 +486,12 @@ export class ToolRegistry {
   }
 
   /** Look up a command or a native server without copying the catalog. */
-  registration(name: string): CLIInstall | MCPInstall | undefined {
+  registration(name: string): ToolInstall | undefined {
     return this.installs.get(name)
   }
 
-  /** Snapshot of all installed CLIs and MCP servers. */
-  registrations(): Map<string, CLIInstall | MCPInstall> {
+  /** Snapshot of every tool registration. */
+  registrations(): Map<string, ToolInstall> {
     return new Map(this.installs)
   }
 
@@ -471,7 +510,7 @@ export class ToolRegistry {
   }
 }
 
-async function retire(install: CLIInstall | MCPInstall, shutdown: AbortSignal): Promise<void> {
+async function retire(install: ToolInstall, shutdown: AbortSignal): Promise<void> {
   try {
     try {
       await abortable(install.activity.wait(), shutdown)
@@ -486,7 +525,7 @@ async function retire(install: CLIInstall | MCPInstall, shutdown: AbortSignal): 
   }
 }
 
-async function closeAfterGrace(install: CLIInstall | MCPInstall): Promise<void> {
+async function closeAfterGrace(install: ToolInstall): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     await Promise.race([

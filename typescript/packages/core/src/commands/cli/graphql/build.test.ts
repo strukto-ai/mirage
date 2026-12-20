@@ -14,11 +14,12 @@
 
 import { expect, it } from 'vitest'
 import { GraphQLSpecError } from '../../../core/graphql/errors.ts'
+import { buildSource } from '../../../core/graphql/spec.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 import { toStateDict } from '../../../workspace/snapshot/state.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { cliSpecFor, registerCliSpec } from '../specs.ts'
-import { graphqlCli } from './index.ts'
+import { buildCli } from './index.ts'
 
 const DOCUMENT = 'query GetTeam($teamId: ID!) { team(id: $teamId) { name } }'
 const CONFIG = { base_url: 'https://example.invalid/graphql' }
@@ -67,14 +68,21 @@ it('keeps the query alias and command policy across restore', async () => {
   }
 })
 
-it('requires a document and usable options', () => {
+it('requires a document and usable options', async () => {
   expect(() => {
-    registerCliSpec(graphqlCli(DOCUMENT))
+    registerCliSpec(buildCli(buildSource(DOCUMENT)))
   }).toThrow('reserved')
-  expect(() => cliSpecFor('graphql')).toThrow('graphqlCli')
-  expect(() => graphqlCli('query Clash($help: Int) { items(limit: $help) }')).toThrow(
-    GraphQLSpecError,
-  )
+  expect(() => cliSpecFor('graphql')).toThrow('source.graphql')
+  const document = 'query Clash($help: Int) { items(limit: $help) }'
+  const ws = new Workspace({})
+  try {
+    await expect(
+      ws.addTools({ work: { source: { graphql: document }, config: CONFIG } }),
+    ).rejects.toThrow(GraphQLSpecError)
+    expect(await ws.tools.list()).toEqual([])
+  } finally {
+    await ws.close()
+  }
 })
 
 it('installs GraphQL as its own source and supports MCP only', async () => {
@@ -83,10 +91,12 @@ it('installs GraphQL as its own source and supports MCP only', async () => {
     await expect(ws.addTools({ bad: { source: { cli: 'graphql' } } })).rejects.toThrow(
       'source.graphql',
     )
-    ws.registerCli('work', graphqlCli(DOCUMENT), CONFIG, {
-      shell: false,
-      mcp: true,
-      codeMode: false,
+    await ws.addTools({
+      work: {
+        source: { graphql: DOCUMENT },
+        config: CONFIG,
+        interfaces: { cli: false, mcp: true, code_mode: false },
+      },
     })
     expect(await ws.tools.search('GetTeam', { code_mode: true })).toEqual([])
     const [hit] = await ws.tools.search('GetTeam')

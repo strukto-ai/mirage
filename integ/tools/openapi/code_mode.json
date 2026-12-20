@@ -55,7 +55,7 @@
       "command": "python3 -c 'r = await mcp__items__delete_item(name=\"missing\")\nprint(r[\"isError\"], r[\"content\"][0][\"text\"])'",
       "expect": {
         "exit": 0,
-        "stdout": "True delete-item: HTTP 404: {\"error\":\"no such item\"}\n",
+        "stdout": "True delete-item: HTTP 404\n",
         "stderr": ""
       }
     },
@@ -68,7 +68,7 @@
       "command": "python3 -c 'r = await mcp__denied__list_items()\nprint(r[\"isError\"], r[\"content\"][0][\"text\"])'",
       "expect": {
         "exit": 0,
-        "stdout": "True list-items: request failed: OAuthGrantError: the token endpoint answered 401: invalid_client (The OAuth client was not found.)\n",
+        "stdout": "True list-items: HTTP 401\n",
         "stderr": ""
       }
     },

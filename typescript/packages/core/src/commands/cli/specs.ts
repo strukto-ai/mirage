@@ -30,7 +30,7 @@ const CLI_SPECS = new Map<string, CLI>()
 /** Make a CLI resolvable by name from YAML; its root name is the key. */
 export function registerCliSpec(spec: CLI): void {
   if (spec.spec.name === GRAPHQL_CLI)
-    throw new Error("CLI spec 'graphql' is reserved for graphqlCli")
+    throw new Error("CLI spec 'graphql' is reserved for source.graphql")
   if (spec.spec.name === MCP_CLI) {
     throw new Error(`CLI spec '${MCP_CLI}' is reserved for MCP servers; build one with mcpCli`)
   }
@@ -60,7 +60,7 @@ export function knownCliNames(): string[] {
 
 /** Resolve a YAML `cli:` key to its registered tree, fail loud. */
 export function cliSpecFor(name: string): CLI {
-  if (name === GRAPHQL_CLI) throw new Error("cli 'graphql' needs a document: graphqlCli(document)")
+  if (name === GRAPHQL_CLI) throw new Error("cli 'graphql' needs a document in source.graphql")
   if (name === MCP_CLI) {
     throw new Error(`cli '${MCP_CLI}' is built from its server: await mcpCli(config)`)
   }

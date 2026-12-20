@@ -64,10 +64,11 @@ it('preserves variable defaults and JSON inputs', () => {
       tags: { type: 'array', items: { type: 'string' } },
       criteria: { not: { type: 'null' } },
       limit: { type: 'integer', default: 0 },
-      active: { type: 'boolean', default: false },
+      active: { type: ['boolean', 'null'], default: false },
       points: {
-        type: 'array',
-        items: { type: 'array', items: { type: 'number' } },
+        type: ['array', 'null'],
+        items: { type: 'array', items: { type: ['number', 'null'] } },
+        default: null,
       },
       order: { default: { by: 'CREATED', priorities: [2, 1] } },
     },
@@ -76,22 +77,24 @@ it('preserves variable defaults and JSON inputs', () => {
   expect(query?.outputSchema).toEqual({ type: 'object', properties: { items: {} } })
 })
 
-it('only offers null for optional custom JSON inputs', () => {
+it('keeps list and item nullability independent of default values', () => {
   const [query] = buildSource(`
     query Search(
       $term: String = null, $ids: [ID] = ["id", null], $filter: Filter = null,
-      $levels: [Int] = [1, 2]
+      $levels: [Int]! = [1, null], $labels: [String!]
     ) {
-      items(term: $term, ids: $ids, filter: $filter, levels: $levels) { id }
+      items(term: $term, ids: $ids, filter: $filter,
+            levels: $levels, labels: $labels) { id }
     }
   `).operations
   expect(query?.inputSchema).toEqual({
     type: 'object',
     properties: {
-      term: { type: 'string' },
-      ids: { type: 'array', items: { type: 'string' } },
+      term: { type: ['string', 'null'], default: null },
+      ids: { type: ['array', 'null'], items: { type: ['string', 'null'] }, default: ['id', null] },
       filter: { default: null },
-      levels: { type: 'array', items: { type: 'integer' }, default: [1, 2] },
+      levels: { type: 'array', items: { type: ['integer', 'null'] }, default: [1, null] },
+      labels: { type: ['array', 'null'], items: { type: 'string' } },
     },
   })
 })

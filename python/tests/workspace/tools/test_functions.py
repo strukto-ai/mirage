@@ -496,8 +496,8 @@ def test_an_mcp_tool_takes_its_own_arguments_as_options_or_one_json_object() -> 
     None
 ):
     add, composed = functions_of(CLIInstall("items", ITEMS))
-    assert ITEMS.mcp is not None
-    assert add.input_schema is ITEMS.mcp.tools[0].input_schema
+    assert ITEMS.source is not None
+    assert add.input_schema is ITEMS.source.tools[0].input_schema
     assert (
         add.line(
             {

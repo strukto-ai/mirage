@@ -13,7 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import copy
 import dataclasses
+import json
 
 import pytest
 from pydantic import BaseModel, Field
@@ -29,6 +31,8 @@ from mirage.core.google.config import GoogleConfig
 from mirage.io import IOResult
 from mirage.utils.clock import ManualClock
 from mirage.workspace.tools.registry import ToolRegistry
+from mirage.workspace.workspace.workspace import Workspace
+from tests.fixtures.openapi_server import SPEC, served_openapi
 
 
 class TokenConfig(BaseModel):
@@ -73,17 +77,69 @@ def test_install_and_get_and_items():
     assert reg.items() == {"prog": install}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_upload", [False, True])
+async def test_openapi_without_cli_distinguishes_null_from_omitted(
+    with_upload: bool,
+) -> None:
+    operations = ["listItems", "createItem"]
+    if with_upload:
+        operations.append("upload")
+    document = copy.deepcopy(SPEC)
+    body = document["paths"]["/items"]["post"]["requestBody"]
+    schema = body["content"]["application/json"]["schema"]
+    schema["properties"]["help"] = {"type": "string", "nullable": True}
+    async with served_openapi(document) as api:
+        ws = Workspace({})
+        try:
+            await ws.add_tools(
+                {
+                    "items": {
+                        "source": {"openapi": api.spec_url},
+                        "config": {
+                            "base_url": api.url,
+                            "operations": operations,
+                        },
+                        "interfaces": {"cli": False, "mcp": True},
+                    }
+                }
+            )
+            assert "items" not in ws.clis()
+            matches = await ws.tools.search("items", mcp=True)
+            assert {row["mcp"]: row["readOnlyHint"] for row in matches} == {
+                "mcp__items__list_items": True,
+                "mcp__items__create_item": False,
+                **({"mcp__items__upload": False} if with_upload else {}),
+            }
+            reader = await ws.session(
+                "reader",
+                profile={"commands": {"items": {"create-item": "deny"}}},
+            )
+            assert "mcp__items__list_items" in reader.tools.mcp
+            assert "mcp__items__create_item" not in reader.tools.mcp
+            create = ws.tools.mcp["mcp__items__create_item"]
+            for args in ({"name": "pear"}, {"name": "pear", "help": None}):
+                result = await create.execute(args)
+                assert not result.is_error, result.text
+            assert [json.loads(r["body"]) for r in api.requests] == [
+                {"name": "pear"},
+                {"name": "pear", "help": None},
+            ]
+        finally:
+            await ws.close()
+
+
 def test_invalid_mcp_config_keeps_credentials_out_of_errors() -> None:
     reg = ToolRegistry()
     source = MCPSource("Orders", ())
     with pytest.raises(ValueError, match="MCP server 'orders'"):
-        reg.install_mcp("orders", source, None)
+        reg.install_source("orders", source, None)
     config = {
         "url": "https://example.com/mcp",
         "auth": {"type": "bearer", "token": "private-value\n"},
     }
     with pytest.raises(ValueError, match="MCP server 'orders': auth") as exc:
-        reg.install_mcp("orders", source, config)
+        reg.install_source("orders", source, config)
     assert "private-value" not in str(exc.value)
     assert reg.registrations() == {}
 
@@ -93,7 +149,7 @@ def test_registering_a_cli_or_server_needs_a_visible_interface():
     with pytest.raises(ValueError, match="enable at least one"):
         reg.install("prog", tree(), code_mode=False, shell_enabled=False)
     with pytest.raises(ValueError, match="enable at least one"):
-        reg.install_mcp(
+        reg.install_source(
             "orders", MCPSource("Orders", ()), None, code_mode=False, mcp=False
         )
     assert reg.registrations() == {}
@@ -131,7 +187,7 @@ def test_source_key_is_checked_independently_of_the_command(key: str) -> None:
     with pytest.raises(ValueError, match="invalid tool source name"):
         reg.install("wiki", tree(), source_name=key)
     with pytest.raises(ValueError, match="invalid tool source name"):
-        reg.install_mcp(key, MCPSource("Wiki", ()), None)
+        reg.install_source(key, MCPSource("Wiki", ()), None)
     assert reg.registrations() == {}
 
 

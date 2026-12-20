@@ -33,7 +33,6 @@ if TYPE_CHECKING:
         register_cli_spec,
     )
     from mirage.commands.cli.functions import FunctionsError, functions_cli
-    from mirage.commands.cli.graphql import graphql_cli
     from mirage.commands.cli.mcp import MCPToolsError, mcp_cli
     from mirage.commands.cli.openapi import openapi_cli
     from mirage.commands.config import Context, command
@@ -150,7 +149,6 @@ _EXPORTS: dict[str, tuple[str, ...]] = {
     ),
     "mirage.commands.cli.functions": ("FunctionsError", "functions_cli"),
     "mirage.commands.cli.mcp": ("MCPToolsError", "mcp_cli"),
-    "mirage.commands.cli.graphql": ("graphql_cli",),
     "mirage.commands.cli.openapi": ("openapi_cli",),
     "mirage.core.openapi.errors": ("OpenAPISpecError",),
     "mirage.commands.spec": (
@@ -295,7 +293,6 @@ __all__ = [
     "OpenAPISpecError",
     "functions_cli",
     "mcp_cli",
-    "graphql_cli",
     "openapi_cli",
     "code_mode",
     "command",

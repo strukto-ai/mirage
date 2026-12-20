@@ -14,9 +14,11 @@
 
 import pytest
 
-from mirage import Workspace, graphql_cli
+from mirage import Workspace
+from mirage.commands.cli.graphql import build_cli
 from mirage.commands.cli.specs import cli_spec_for, register_cli_spec
 from mirage.core.graphql.errors import GraphQLSpecError
+from mirage.core.graphql.spec import build_source
 from mirage.workspace.snapshot.state import to_state_dict
 
 DOCUMENT = "query GetTeam($teamId: ID!) { team(id: $teamId) { name } }"
@@ -69,13 +71,19 @@ async def test_queries_keep_their_alias_and_policy_across_restore() -> None:
         ).exit_code != 0
 
 
-def test_graphql_needs_a_document_and_usable_options() -> None:
+@pytest.mark.asyncio
+async def test_graphql_needs_a_document_and_usable_options() -> None:
     with pytest.raises(ValueError, match="reserved"):
-        register_cli_spec(graphql_cli(DOCUMENT))
-    with pytest.raises(ValueError, match="graphql_cli"):
+        register_cli_spec(build_cli(build_source(DOCUMENT)))
+    with pytest.raises(ValueError, match="source.graphql"):
         cli_spec_for("graphql")
-    with pytest.raises(GraphQLSpecError, match="operation 'clash'"):
-        graphql_cli("query Clash($help: Int) { items(limit: $help) }")
+    document = "query Clash($help: Int) { items(limit: $help) }"
+    with Workspace({}) as ws:
+        with pytest.raises(GraphQLSpecError, match="operation 'clash'"):
+            await ws.add_tools(
+                {"work": {"source": {"graphql": document}, "config": CONFIG}}
+            )
+        assert await ws.tools.list() == []
 
 
 @pytest.mark.asyncio
@@ -83,13 +91,18 @@ async def test_graphql_is_a_source_and_supports_mcp_only() -> None:
     with Workspace({}) as ws:
         with pytest.raises(ValueError, match="source.graphql"):
             await ws.add_tools({"bad": {"source": {"cli": "graphql"}}})
-        ws.register_cli(
-            "work",
-            graphql_cli(DOCUMENT),
-            CONFIG,
-            shell=False,
-            mcp=True,
-            code_mode=False,
+        await ws.add_tools(
+            {
+                "work": {
+                    "source": {"graphql": DOCUMENT},
+                    "config": CONFIG,
+                    "interfaces": {
+                        "cli": False,
+                        "mcp": True,
+                        "code_mode": False,
+                    },
+                }
+            }
         )
         assert await ws.tools.search("GetTeam", code_mode=True) == []
         (hit,) = await ws.tools.search("GetTeam")

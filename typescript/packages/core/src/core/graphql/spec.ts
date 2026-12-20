@@ -34,22 +34,19 @@ const SCALARS = new Map([
   ['Boolean', 'boolean'],
 ])
 
-/** Typed flags express omission through required, never through null. */
+/** Each GraphQL type, including each list element, is nullable unless marked !. */
 function typeSchema(node: TypeNode): Record<string, JsonValue> {
-  const inner = node.kind === Kind.NON_NULL_TYPE ? node.type : node
-  if (inner.kind === Kind.LIST_TYPE) return { type: 'array', items: typeSchema(inner.type) }
+  const nonNull = node.kind === Kind.NON_NULL_TYPE
+  const inner = nonNull ? node.type : node
+  if (inner.kind === Kind.LIST_TYPE) {
+    return {
+      type: nonNull ? 'array' : ['array', 'null'],
+      items: typeSchema(inner.type),
+    }
+  }
   const scalar = SCALARS.get(inner.name.value)
-  if (scalar !== undefined) return { type: scalar }
-  if (node.kind === Kind.NON_NULL_TYPE) return { not: { type: 'null' } }
-  return {}
-}
-
-/** An omitted variable keeps its server default even if no flag can send it. */
-function flagDefault(schema: Record<string, JsonValue>, value: JsonValue): boolean {
-  if (value === null) return !Object.keys(schema).length
-  const items = schema.items
-  if (typeof items !== 'object' || items === null || Array.isArray(items)) return true
-  return Array.isArray(value) && value.every((item) => flagDefault(items, item))
+  if (scalar === undefined) return nonNull ? { not: { type: 'null' } } : {}
+  return { type: nonNull ? scalar : [scalar, 'null'] }
 }
 
 function inputSchema(query: OperationDefinitionNode): Record<string, JsonValue> {
@@ -60,8 +57,7 @@ function inputSchema(query: OperationDefinitionNode): Record<string, JsonValue> 
     if (Object.hasOwn(properties, name)) throw new GraphQLSpecError('duplicate GraphQL variable')
     const schema = typeSchema(variable.type)
     if (variable.defaultValue !== undefined) {
-      const value = valueFromASTUntyped(variable.defaultValue) as JsonValue
-      if (flagDefault(schema, value)) schema.default = value
+      schema.default = valueFromASTUntyped(variable.defaultValue) as JsonValue
     } else if (variable.type.kind === Kind.NON_NULL_TYPE) {
       required.push(name)
     }

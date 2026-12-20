@@ -22,17 +22,15 @@ from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.graphql.errors import GraphQLSpecError
-from mirage.core.graphql.spec import build_source
+from mirage.core.graphql.types import GraphQLSource
 
 
-def graphql_cli(document: str) -> CLI:
+def build_cli(source: GraphQLSource) -> CLI:
     """Build one subcommand per named query, without contacting the endpoint.
 
     Args:
-        document (str): trusted GraphQL queries and fragments. Install with
-            a fixed base_url and account credentials in the CLI config.
+        source (GraphQLSource): the parsed document for this tool.
     """
-    source = build_source(document)
     leaves = []
     handlers = {}
     for op in source.operations:
@@ -44,7 +42,7 @@ def graphql_cli(document: str) -> CLI:
             raise GraphQLSpecError(f"operation {op.name!r}: {exc}") from None
         leaves.append(spec)
         handlers[op.name] = CLIHandler(
-            fn=partial(call_operation, document, op, inputs),
+            fn=partial(call_operation, source.document, op, inputs),
             write=False,
             output_schema=op.output_schema,
         )
@@ -58,5 +56,5 @@ def graphql_cli(document: str) -> CLI:
         handlers=handlers,
         config_model=GraphQLConfig,
         accessor=GraphQLAccessor,
-        graphql=source,
+        source=source,
     )

@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage import Workspace, graphql_cli
+from mirage import Workspace
 from mirage.accessor.graphql import GraphQLAccessor
 from mirage.commands.cli.graphql.call import call_operation
 from mirage.commands.config import Context
@@ -27,11 +27,18 @@ from mirage.core.graphql.spec import build_source
 
 DOCUMENT = """
 query Viewer { viewer { id } }
-query ListTeams($first: Int! = 5, $teamIds: [ID!], $filter: Filter, $active: Boolean) {
+query ListTeams($first: Int! = 5, $teamIds: [ID], $filter: Filter, $active: Boolean) {
   teams(first: $first, ids: $teamIds, filter: $filter, active: $active) { nodes { id } }
 }
 """
 CONFIG = {"base_url": "https://example.invalid/graphql"}
+TOOLS = {
+    "work": {
+        "source": {"graphql": DOCUMENT},
+        "config": CONFIG,
+        "interfaces": {"mcp": True},
+    }
+}
 
 
 @pytest.mark.asyncio
@@ -41,7 +48,7 @@ async def test_calls_share_the_fixed_document_and_typed_inputs(
     execute = AsyncMock(return_value={"teams": {"nodes": []}})
     monkeypatch.setattr(GraphQLAccessor, "execute", execute)
     with Workspace({}) as ws:
-        ws.register_cli("work", graphql_cli(DOCUMENT), CONFIG, mcp=True)
+        await ws.add_tools(TOOLS)
         result = await ws.shell(
             "work list-teams --team-ids a --team-ids b --no-active "
             "--filter '{\"name\":null}'"
@@ -62,8 +69,44 @@ async def test_calls_share_the_fixed_document_and_typed_inputs(
         assert not response.is_error
         execute.assert_awaited_with(DOCUMENT, "ListTeams", {"first": 2})
         assert (await ws.tools.call(name, {"first": None})).is_error
-        assert (await ws.tools.call(name, {"teamIds": ["a", None]})).is_error
         assert execute.await_count == 2
+        for variables in (
+            {"teamIds": None, "active": None},
+            {"teamIds": ["a", None]},
+        ):
+            assert not (await ws.tools.call(name, variables)).is_error
+            execute.assert_awaited_with(DOCUMENT, "ListTeams", variables)
+        assert execute.await_count == 4
+
+
+@pytest.mark.asyncio
+async def test_native_queries_need_no_command_and_expire_on_removal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = 'query Items($help: String = "default") { items(help: $help) }'
+    tools = {
+        "work": {
+            "source": {"graphql": document},
+            "interfaces": {"cli": False, "mcp": True},
+            "config": CONFIG,
+        }
+    }
+    execute = AsyncMock(return_value={"items": []})
+    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    with Workspace({}) as ws:
+        await ws.add_tools(tools)
+        assert not ws.clis()
+        operation = ws.tools.mcp["mcp__work__items"]
+        for variables in ({}, {"help": None}, {"help": "$(echo literal)"}):
+            result = await operation.execute(variables)
+            assert result.mcp and result.mcp["structuredContent"] == {
+                "items": []
+            }
+            execute.assert_awaited_with(document, "Items", variables)
+        await ws.remove_tool("work")
+        await ws.add_tools(tools)
+        assert (await operation.execute({})).is_error
+        assert execute.await_count == 3
 
 
 @pytest.mark.asyncio
@@ -73,7 +116,7 @@ async def test_bad_input_and_denied_commands_never_reach_the_service(
     execute = AsyncMock()
     monkeypatch.setattr(GraphQLAccessor, "execute", execute)
     with Workspace({}) as ws:
-        ws.register_cli("work", graphql_cli(DOCUMENT), CONFIG, mcp=True)
+        await ws.add_tools(TOOLS)
         for flags in ["--filter bad", "--query other", "--first bad"]:
             assert (await ws.shell("work list-teams " + flags)).exit_code == 2
         limited = await ws.session(
@@ -92,7 +135,7 @@ async def test_request_errors_have_no_partial_output(
     )
     monkeypatch.setattr(GraphQLAccessor, "execute", execute)
     with Workspace({}) as ws:
-        ws.register_cli("work", graphql_cli(DOCUMENT), CONFIG)
+        await ws.add_tools(TOOLS)
         result = await ws.shell("work viewer")
         execute.assert_awaited_once_with(DOCUMENT, "Viewer", {})
         assert result.exit_code == 1
@@ -100,6 +143,11 @@ async def test_request_errors_have_no_partial_output(
         assert (
             await result.stderr_str()
             == "viewer: GraphQL response contains errors\n"
+        )
+        direct = await ws.tools.call("mcp__work__viewer", {})
+        assert (
+            direct.is_error
+            and direct.text == "viewer: GraphQL response contains errors"
         )
 
 

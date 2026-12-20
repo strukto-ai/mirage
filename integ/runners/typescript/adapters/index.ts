@@ -37,7 +37,7 @@ import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
 import { SlackConfig } from '@struktoai/mirage-core/vfs/slack/config'
 import { TiDBFilesystemConfig } from '@struktoai/mirage-core/vfs/tidb_filesystem/config'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
-import type { ReadSpec, RedisCacheConfig } from '@struktoai/mirage-node'
+import type { ReadSpec, RedisCacheConfig, WorkspaceOptions } from '@struktoai/mirage-node'
 import {
   AIRTABLE,
   AirtableVFS,
@@ -46,7 +46,6 @@ import {
   BoxVFS,
   CephVFS,
   ChromaVFS,
-  CLI,
   Mount as CoreMount,
   DatabricksVolumeVFS,
   DifyVFS,
@@ -64,7 +63,6 @@ import {
   GitHubVFS,
   GmailVFS,
   GoogleDriveVFS,
-  graphqlCli,
   GridFSVFS,
   GSheetsVFS,
   GSlidesVFS,
@@ -325,12 +323,11 @@ function installLocalClis(
   if (target.clis?.includes('scope-probe') === true) ws.registerCli('scope-probe', COMMAND_CLI)
 }
 
-async function installConfiguredClis(ws: Workspace, tools: Record<string, unknown>): Promise<void> {
+type PreparedTools = NonNullable<WorkspaceOptions['tools']>
+
+async function configuredTools(tools: Record<string, unknown>): Promise<PreparedTools> {
   const { options } = await configToWorkspaceArgs(loadWorkspaceConfig({ mounts: {}, tools }))
-  for (const [name, { spec, config }] of Object.entries(options.tools ?? {})) {
-    if (!(spec instanceof CLI)) throw new Error(`${name}: expected a generated CLI`)
-    ws.registerCli(name, spec, config)
-  }
+  return options.tools ?? {}
 }
 
 /**
@@ -350,10 +347,10 @@ function integOauth(target: Target, name: string): typeof INTEG_OAUTH {
 }
 
 /**
- * Install an `openapi` target's CLIs from the shared fake API, whose spec is
+ * Prepare an `openapi` target's tools from the shared fake API, whose spec is
  * read once, when the target opens.
  */
-async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> {
+async function openapiTools(target: Target): Promise<PreparedTools> {
   const url = process.env.OPENAPI_URL
   if (!url) throw new Error('openapi target requires OPENAPI_URL')
   const spec = `${url}/openapi.json`
@@ -368,18 +365,18 @@ async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> 
         { source: { openapi: spec }, config: { base_url: url, ...credential(name) } },
       ]),
     )
-    return installConfiguredClis(ws, tools)
+    return configuredTools(tools)
   }
   const config = { spec, base_url: url, auth: { type: 'bearer', token: 'integ-token' } }
   const cli = await openapiCli(config)
-  for (const name of target.clis ?? []) ws.registerCli(name, cli, config)
+  return Object.fromEntries((target.clis ?? []).map((name) => [name, { spec: cli, config }]))
 }
 
 /**
- * Install a `mcp` target's CLIs from the shared fake MCP server, whose tool
+ * Prepare a `mcp` target's tools from the shared fake MCP server, whose tool
  * list is read once, when the target opens.
  */
-async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
+async function mcpTools(target: Target): Promise<PreparedTools> {
   const url = process.env.MCP_URL
   if (!url) throw new Error('mcp target requires MCP_URL')
   if (target.cli_door === 'yaml' || target.cli_door === 'oauth') {
@@ -393,11 +390,11 @@ async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
         { source: { mcp: url }, interfaces: { cli: true, mcp: false }, config: credential },
       ]),
     )
-    return installConfiguredClis(ws, tools)
+    return configuredTools(tools)
   }
   const config = { url, auth: { type: 'bearer', token: 'integ-token' } }
   const cli = await mcpCli(config)
-  for (const name of target.clis ?? []) ws.registerCli(name, cli, config)
+  return Object.fromEntries((target.clis ?? []).map((name) => [name, { spec: cli, config }]))
 }
 
 /**
@@ -522,8 +519,15 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
   const secretsEnv = target.secrets !== undefined ? buildSecretsEnv(target.secrets) : null
   const store = jobStoreFor(target)
   const cache = cacheFor(target)
+  const tools =
+    target.service === 'mcp'
+      ? await mcpTools(target)
+      : target.service === 'openapi'
+        ? await openapiTools(target)
+        : undefined
   const ws = new Workspace(mounts, {
     ...WORKSPACE_OPTIONS,
+    ...(tools !== undefined ? { tools } : {}),
     ...(store !== undefined ? { store } : {}),
     ...(cache !== undefined ? { cache } : {}),
     ...(secretsEnv !== null ? { env: secretsEnv.env } : {}),
@@ -532,15 +536,15 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
     ...permissionOptions(target),
   })
   installLocalClis(ws, target)
-  if (target.service === 'mcp') await installMcpClis(ws, target)
   if (target.service === 'linear' && target.clis?.includes('tracker') === true) {
     const { graphql } = await resetLinear()
-    ws.registerCli('tracker', graphqlCli(TEAM_ISSUES_QUERY), {
-      base_url: graphql,
-      headers: { Authorization: 'integ-key' },
+    await ws.addTools({
+      tracker: {
+        source: { graphql: TEAM_ISSUES_QUERY },
+        config: { base_url: graphql, headers: { Authorization: 'integ-key' } },
+      },
     })
   }
-  if (target.service === 'openapi') await installOpenapiClis(ws, target)
   const tavily = target.service === 'tavily' ? await installTavily(ws) : null
   const hubspot = target.service === 'hubspot' ? await installHubSpot(ws) : null
   const cleanup = async (): Promise<void> => {

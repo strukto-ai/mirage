@@ -186,7 +186,7 @@ function connectionTypes(): TypeTable {
 }
 
 /**
- * Configuration fields for registered and generated CLIs.
+ * Configuration fields for registered tool sources.
  * An MCP entry names its server by URL or command. The workspace tool
  * block names the machine that runs the command.
  */
@@ -194,7 +194,9 @@ function toolTypes(): TypeTable {
   const out: TypeTable = {
     [MCP_CLI]: modelFields(MCPConfig).filter((field) => field.name !== 'machine'),
     [GRAPHQL_CLI]: modelFields(GraphQLConfig),
-    [OPENAPI_CLI]: modelFields(OpenAPIConfig),
+    [OPENAPI_CLI]: modelFields(OpenAPIConfig).sort(
+      (a, b) => Number(b.name === 'spec') - Number(a.name === 'spec'),
+    ),
   }
   for (const name of knownCliNames()) {
     const model = cliSpecFor(name).configModel
