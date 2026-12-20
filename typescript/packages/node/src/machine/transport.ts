@@ -19,7 +19,7 @@ import { PIPE_TRANSPORT, type PipeTransport } from '@struktoai/mirage-core/machi
 import type { MachinePipe } from '@struktoai/mirage-core/machine/types'
 import { answerOf } from '@struktoai/mirage-core/runtime/binding'
 import type { OutputFn, RunAnswer, RunResult } from '@struktoai/mirage-core/runtime/types'
-import { execArgs, openProgramPipe, runProgram } from './program.ts'
+import { envStdin, execArgs, openProgramPipe, runProgram } from './program.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
 const logger = getLogger('mirage.machine.transport')
@@ -112,7 +112,13 @@ export abstract class ProgramMachine<C extends MachineConfig = MachineConfig>
     signal?: AbortSignal,
   ): Promise<RunResult> {
     const [head, tail] = this.execWords()
-    return this.execProgram(execArgs(head, tail, env, cwd, argv), stdin, output, errors, signal)
+    return this.execProgram(
+      execArgs(head, tail, env, cwd, argv),
+      envStdin(env, stdin),
+      output,
+      errors,
+      signal,
+    )
   }
 
   openPipe(
@@ -125,6 +131,7 @@ export abstract class ProgramMachine<C extends MachineConfig = MachineConfig>
       this.program,
       execArgs(head, tail, env, cwd, ['/bin/sh', '-c', command]),
       this.extraInput(),
+      env,
     )
   }
 }

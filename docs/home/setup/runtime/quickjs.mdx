@@ -284,7 +284,8 @@ Node's `util.inspect()` does and take `util.format()` placeholders such as
 
 `require()` returns these modules, with or without the `node:` prefix, and
 loads files by path: JavaScript as CommonJS, and JSON parsed. `process`,
-`Buffer`, `TextEncoder`, `TextDecoder`, `global`, the timers and a script's
+`Buffer`, `TextEncoder`, `TextDecoder`, `URL`, `URLSearchParams`,
+`structuredClone`, `crypto`, `global`, the timers and a script's
 `__filename` and `__dirname` are globals.
 
 <AccordionGroup>
@@ -321,20 +322,32 @@ loads files by path: JavaScript as CommonJS, and JSON parsed. `process`,
   <Accordion title="Support" id="node-support">
     | Module or global | Support |
     | --- | --- |
-    | `fs` | `readFileSync`, `writeFileSync`, `appendFileSync`, `copyFileSync`, `existsSync`, `accessSync`, `statSync`, `lstatSync`, `readdirSync` (with `withFileTypes` and `recursive`), `opendirSync`, `realpathSync`, `mkdirSync` (with `recursive`), `rmSync`, `rmdirSync`, `unlinkSync`, `renameSync`, the descriptor calls `openSync`, `readSync`, `writeSync`, `fstatSync` and `closeSync`, each also as a callback, `createReadStream` and `createWriteStream` (with `pipe()`), and `fs.constants`; errors carry Node's `code`, `syscall`, message and Linux `errno`, and `path` where Node's names one (not a descriptor's error, a directory `readFileSync` reads or a failed `opendirSync`) |
+    | `fs` | `readFileSync`, `writeFileSync`, `appendFileSync`, `copyFileSync`, `existsSync`, `accessSync`, `statSync`, `lstatSync`, `readdirSync` (with `withFileTypes` and `recursive`), `opendirSync`, `realpathSync`, `mkdirSync` (with `recursive`), `cpSync` (with `recursive`, `force`, `errorOnExist`, `filter` and `preserveTimestamps`), `rmSync`, `rmdirSync`, `unlinkSync`, `renameSync`, the descriptor calls `openSync`, `readSync`, `writeSync`, `fstatSync` and `closeSync`, each also as a callback, `createReadStream` and `createWriteStream` (with `pipe()`), and `fs.constants`; errors carry Node's `code`, `syscall`, message and Linux `errno`, and `path` where Node's names one (not a descriptor's error, a directory `readFileSync` reads or a failed `opendirSync`) |
     | `fs/promises`, `fs.promises` | The same calls but the descriptor ones, as promises, and `open()`, whose file handle reads, writes, `readFile`, `writeFile`, `appendFile`, `stat`, `readLines` and `close` |
     | `path` | POSIX: `join`, `resolve`, `normalize`, `dirname`, `basename`, `extname`, `relative`, `isAbsolute`, `parse`, `format`, `sep`, `delimiter` |
-    | `process` | `argv`, `env`, `cwd()`, `chdir()`, `exit()`, `nextTick()`, `stdout.write()`, `stderr.write()`, and `stdin` as events (`data`, `end`, `readable`), `read()`, `pipe()` and `for await`, each chunk as it arrives |
+    | `process` | `argv`, `env`, `platform`, `arch`, `cwd()`, `chdir()`, `exit()`, `nextTick()`, `hrtime()`, `hrtime.bigint()`, the `events` calls (`on`, `once`, `off`, `emit`, with `exit` emitted by `exit()`), `stdout.write()`, `stderr.write()`, and `stdin` as events (`data`, `end`, `readable`), `read()`, `pipe()` and `for await`, each chunk as it arrives |
     | `readline` | `createInterface({ input })` over `process.stdin` or a file's `createReadStream()`, as `line` and `close` events (`on`, `once`, `off`) or `for await` |
-    | `buffer`, `Buffer` | `from`, `alloc`, `concat`, `isBuffer`, `byteLength`, `toString` in `utf8`, `base64`, `base64url`, `hex`, `latin1` and `ascii` |
-    | `util` | `format`, `inspect`, `promisify` |
+    | `buffer`, `Buffer` | `from`, `alloc`, `concat`, `isBuffer`, `byteLength`, `toString` in `utf8`, `utf16le`, `base64`, `base64url`, `hex`, `latin1` and `ascii` |
+    | `util` | `format`, `inspect`, `inherits`, `promisify` |
+    | `events` | `EventEmitter`, as a class to extend or a constructor to call: `on`, `once`, `prependListener`, `prependOnceListener`, `off`, `emit`, `removeAllListeners`, `listeners`, `rawListeners`, `listenerCount`, `eventNames`, `setMaxListeners`, `errorMonitor`, and `events.once()` as a promise |
+    | `os` | `platform()`, `type()`, `arch()`, `machine()`, `release()`, `hostname()`, `homedir()`, `tmpdir()`, `endianness()`, `availableParallelism()`, `cpus()`, `loadavg()`, `totalmem()`, `freemem()`, `EOL`, `devNull` and `constants`, for the machine `uname`, `hostname` and `nproc` name: Linux on `x64`, one processor, named `mirage` |
+    | `crypto` | `createHash` and `createHmac` in `md5`, `sha1`, `sha224`, `sha256`, `sha384` and `sha512` (`update` and `digest`, and `copy` on a hash), `hash`, `randomBytes`, `randomFillSync`, `randomInt`, `randomUUID`, `getRandomValues`, `timingSafeEqual` and `getHashes`; the global `crypto` has `getRandomValues` and `randomUUID` |
+    | `url`, `URL` | WHATWG `URL` and `URLSearchParams`, `fileURLToPath` and `pathToFileURL` |
+    | `string_decoder` | `StringDecoder` in `utf8`, `utf16le`, `latin1`, `ascii`, `hex`, `base64` and `base64url` |
+    | `structuredClone` | Cycles, `Date`, `RegExp`, `Map`, `Set`, typed arrays, `ArrayBuffer` and errors; a function, a symbol or a promise fails with a `DataCloneError` |
     | Timers | `setTimeout`, `setInterval`, `setImmediate` and their `clear` calls |
   </Accordion>
   <Accordion title="Limitations" id="node-limitations">
     | API or behavior | Limitation |
     | --- | --- |
     | npm packages | ✗ |
-    | Other modules, such as `http`, `child_process` and `os` | ✗ |
+    | Other modules, such as `http`, `child_process`, `stream`, `zlib` and `assert` | ✗ |
+    | `process.on('exit')` | Emitted by `process.exit()` only; a program that runs out of work ends without it |
+    | `os` | Memory, load and the processor model read as unknown (`0`, `[0, 0, 0]`, `unknown`); no `uptime()`, `userInfo()` or `networkInterfaces()` |
+    | `crypto` | Digests, HMAC and random values only: no ciphers, keys, signatures or `crypto.subtle`, and a hash is not a stream. Random values are read from the workspace's `/dev/urandom`, so a workspace given a seeded `ids` source hands out the same ones on every run |
+    | `structuredClone` | A typed array or `DataView` that follows a resizable buffer's length comes back fixed at the length it had |
+    | `url` | A host name outside ASCII is lower-cased and punycoded, without the rest of UTS #46; no legacy `url.parse()` or `url.format()` |
+    | `EventEmitter` | No warning past `setMaxListeners()` |
     | `import` of `node:` modules in an ES module | ✗; `require()` works in both modes |
     | Streams | Of files and stdin only; no `stream` module. A write stream's `write()` never asks the writer to wait (no `drain`) |
     | `fs.fstatSync()` | Takes the size from the descriptor and the rest from the path it was opened at, so it fails with `ENOENT` once nothing is at that path; not stdin, stdout or stderr |
@@ -342,7 +355,7 @@ loads files by path: JavaScript as CommonJS, and JSON parsed. `process`,
     | `process.nextTick()` | Runs in turn with promise jobs, not ahead of them |
     | Waiting on stdin | Holds the engine until input arrives, so timers wait while a read does |
     | Modules an ES module imports | Run before Node's globals are set, so they reach them in functions, not at their top level |
-    | Symbolic links | `lstatSync` follows them, as `statSync` does, so `unlinkSync` refuses a link to a directory; `rmSync` removes a link, never what it points at |
+    | Symbolic links | `lstatSync` follows them, as `statSync` does, so `unlinkSync` refuses a link to a directory; `rmSync` removes a link, never what it points at; `cpSync` copies what a link points at |
   </Accordion>
 </AccordionGroup>
 

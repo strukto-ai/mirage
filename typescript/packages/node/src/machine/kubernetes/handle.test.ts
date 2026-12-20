@@ -16,10 +16,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { materialize, type ByteSource } from '@struktoai/mirage-core/io/types'
-import { pipeLine, wrapLine } from '@struktoai/mirage-core/machine/constants'
+import { ENV_PRELUDE, envInput, pipeLine, wrapLine } from '@struktoai/mirage-core/machine/constants'
 import { ConnectionLostError } from '@struktoai/mirage-core/machine/errors'
 import { buildMachine } from '@struktoai/mirage-core/machine/registry'
 import type { OutputFn, RunAnswer, RunResult } from '@struktoai/mirage-core/runtime/types'
+import { singleQuote } from '@struktoai/mirage-core/utils/quote'
 import { describe, expect, it } from 'vitest'
 import type { KubernetesConfig } from './config.ts'
 import { ExitLineFilter, exitReportStart, KubernetesMachine } from './handle.ts'
@@ -129,7 +130,7 @@ describe('KubernetesMachine', () => {
     expect(String(machine.machine)).toBe('kubernetes:box')
   })
 
-  it('carries cwd and env on the command', async () => {
+  it('carries cwd on the command and env on its input', async () => {
     const machine = makeMachine({
       pod: 'p',
       namespace: 'agents',
@@ -155,25 +156,40 @@ describe('KubernetesMachine', () => {
       '--',
       '/bin/sh',
       '-c',
-      wrapLine(['/bin/sh', '-c', 'wc -l'], { E: '1', PWD: '/work' }, '/work'),
+      ENV_PRELUDE,
+      'sh',
+      '/bin/sh',
+      '-c',
+      wrapLine(['/bin/sh', '-c', 'wc -l'], {}, '/work'),
     ])
-    expect(DEC.decode(stdin ?? new Uint8Array())).toBe('a\n')
+    expect(DEC.decode(stdin ?? new Uint8Array())).toBe(
+      DEC.decode(envInput({ E: '1', PWD: '/work' })) + 'a\n',
+    )
   })
 
-  it('takes no stdin for a run with no input, which reads an empty pipe made in the pod', async () => {
+  it("reads an empty pipe of the pod's for a run with no input", async () => {
     const machine = makeMachine({ pod: 'p' })
     await machine.execLine('wc -c', new Uint8Array(), {}, '/')
     const [args, stdin] = machine.calls[machine.calls.length - 1] ?? [[], null]
     expect(args).toEqual([
       'exec',
+      '--stdin',
       '--quiet',
       'p',
       '--',
       '/bin/sh',
       '-c',
-      `: | {\n${wrapLine(['/bin/sh', '-c', 'wc -c'], { PWD: '/' }, '/')}\n}`,
+      ENV_PRELUDE,
+      'sh',
+      '/bin/sh',
+      '-c',
+      `: | {\n${wrapLine(['/bin/sh', '-c', 'wc -c'], {}, '/')}\n}`,
     ])
-    expect(stdin).toBeNull()
+    expect(stdin).toEqual(envInput({ PWD: '/' }))
+    const drop = (): Promise<void> => Promise.resolve()
+    await machine.line('wc -c', drop, drop)
+    const [plain, none] = machine.calls[machine.calls.length - 1] ?? [[], null]
+    expect([plain.slice(0, 2), none]).toEqual([['exec', '--quiet'], null])
   })
 
   it('a failed kubectl keeps what was held', async () => {
@@ -350,12 +366,24 @@ describe.skipIf(process.platform === 'win32')('KubernetesMachine pipe', () => {
       const machine = new KubernetesMachine('box', { pod: 'p' })
       const pipe = await machine.openPipe('exec server', { TOKEN: 't' }, '/srv')
       pipe.writer.end()
-      for await (const chunk of pipe.reader) void chunk
+      const read: Uint8Array[] = []
+      for await (const chunk of pipe.reader) read.push(chunk)
       await pipe.stop()
-      const line = pipeLine('exec server', { TOKEN: 't' }, '/srv')
-      expect((await readFile(`${fake}.args`, 'utf8')).split('\n').at(-2)).toBe(
-        `cat 2>/dev/null | { (${line}); kill "$$"; }`,
-      )
+      expect(Buffer.concat(read)).toEqual(Buffer.from(envInput({ TOKEN: 't' })))
+      const started = [
+        '/bin/sh',
+        '-c',
+        ENV_PRELUDE,
+        'sh',
+        '/bin/sh',
+        '-c',
+        pipeLine('exec server', {}, '/srv'),
+      ]
+        .map(singleQuote)
+        .join(' ')
+      const tail = `/bin/sh\n-c\ncat 2>/dev/null | { (exec ${started}); kill "$$"; }\n`
+      const args = await readFile(`${fake}.args`, 'utf8')
+      expect(args.slice(-tail.length)).toBe(tail)
     } finally {
       process.env.PATH = path
       await rm(dir, { recursive: true, force: true })

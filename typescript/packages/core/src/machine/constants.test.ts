@@ -51,6 +51,8 @@ import {
   TOOLS_PATH,
   darwinStart,
   decodeOutput,
+  envArgv,
+  envInput,
   isRun,
   mountField,
   machineDirLine,
@@ -318,7 +320,7 @@ describe('pipeLine', () => {
     [undefined, null, 'exec sftp'],
     [{}, null, 'exec sftp'],
     [{ A: '1' }, null, "exec env 'A=1' '/bin/sh' '-c' 'exec sftp'"],
-    [{}, '/w', `exec ${PRELUDE}'/w' env '/bin/sh' '-c' 'exec sftp'`],
+    [{}, '/w', `exec ${PRELUDE}'/w' '/bin/sh' '-c' 'exec sftp'`],
   ])('runs as given unless it sets env or cwd (%j, %j)', (env, cwd, line) => {
     expect(pipeLine('exec sftp', env, cwd)).toBe(line)
   })
@@ -350,8 +352,9 @@ describe('wrapLine', () => {
     )
   })
 
-  it('still runs env with no assignments', () => {
-    expect(wrapLine(['pwd'], {}, '/')).toBe(`${PRELUDE}'/' env 'pwd'`)
+  it('runs env with no assignments only where no prelude execs the program', () => {
+    expect(wrapLine(['pwd'], {}, '/')).toBe(`${PRELUDE}'/' 'pwd'`)
+    expect(wrapLine(['pwd'], {}, null)).toBe("env 'pwd'")
   })
 
   it('hands the program its argv unchanged', () => {
@@ -1073,6 +1076,91 @@ onMac('a Mac', () => {
       program.kill('SIGKILL')
       await settled(program)
       if (child) sh(`kill -KILL ${String(child)}`)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('ENV_PRELUDE', () => {
+  it('sets each value exactly and passes on the rest of the input', () => {
+    const env = {
+      PEM: '-----BEGIN-----\nab\'c"d $HOME `id` \\n\\\n\n',
+      EMPTY: '',
+      mirage_line: 'kept',
+      SPACE: '  a  ',
+    }
+    const script = 'printf "%s|" "$PEM" "$EMPTY" "$mirage_line" "$SPACE"; cat'
+    const [program = '', ...args] = envArgv(env, ['/bin/sh', '-c', script])
+    const done = spawnSync(program, args, {
+      input: Buffer.concat([envInput(env), Buffer.from('rest\n')]),
+    })
+    expect(done.status).toBe(0)
+    expect(done.stdout.toString()).toBe(`${Object.values(env).join('|')}|rest\n`)
+    expect(envArgv({}, ['true'])).toEqual(['true'])
+  })
+
+  it.each(['/bin/sh', 'bash'])('leaves a name the shell cannot set, under %s', (shell) => {
+    const dir = mkdtempSync(join(tmpdir(), 'env-prelude-'))
+    try {
+      const env = {
+        TOKEN: 'sample-token',
+        '$(touch pwned)': 'x',
+        'a.b': 'sample-secret',
+        '-p': 'x',
+        UID: '0',
+        SEEN: 'yes',
+      }
+      const [, ...args] = envArgv(env, ['/bin/sh', '-c', 'printf "%s" "$SEEN"'])
+      const done = spawnSync(shell, args, { input: envInput(env), cwd: dir })
+      expect([done.status, done.stdout.toString()]).toEqual([0, 'yes'])
+      expect(done.stderr.toString()).toContain('$(touch pwned)')
+      expect(done.stderr.toString()).toContain('a.b')
+      expect(done.stderr.toString()).toContain('-p')
+      expect(done.stderr.toString()).not.toContain('sample-secret')
+      expect(done.stderr.toString()).not.toContain('sample-token')
+      expect(existsSync(join(dir, 'pwned'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['/bin/sh', 'bash'])('never runs a value bash counts as a number, under %s', (shell) => {
+    const dir = mkdtempSync(join(tmpdir(), 'env-prelude-'))
+    try {
+      const value = 'a[$(touch ran)]'
+      const plain = { RANDOM: value, SRANDOM: value, mirage_env: 'kept' }
+      const env = { OPTIND: value, ...plain }
+      const [, ...args] = envArgv(env, ['env'])
+      const done = spawnSync(shell, args, { input: envInput(env), cwd: dir })
+      const listed = done.stdout.toString().split('\n')
+      for (const [name, set] of Object.entries(plain)) expect(listed).toContain(`${name}=${set}`)
+      expect(existsSync(join(dir, 'ran'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('hands no script to a command whose image exports its names', () => {
+    const env = { SEEN: 'yes' }
+    const script = 'printf "%s|%s|%s" "$SEEN" "${mirage_env-unset}" "${mirage_line-unset}"'
+    const [program = '', ...args] = envArgv(env, ['/bin/sh', '-c', script])
+    const done = spawnSync(program, args, {
+      input: envInput(env),
+      env: { ...process.env, mirage_env: 'image', mirage_line: 'image' },
+    })
+    expect(done.stdout.toString()).toBe('yes|unset|unset')
+  })
+
+  it('runs nothing when its input ends before its variables do', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'env-prelude-'))
+    try {
+      const env = { SEEN: 'yes' }
+      const [program = '', ...args] = envArgv(env, ['touch', 'ran'])
+      for (const cut of [envInput(env).subarray(0, -1), envInput(env).subarray(0, -3)]) {
+        expect(spawnSync(program, args, { input: cut, cwd: dir }).status).toBe(126)
+      }
+      expect(existsSync(join(dir, 'ran'))).toBe(false)
+    } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })

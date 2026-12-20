@@ -22,7 +22,7 @@ from mirage import RAMVFS, MountMode, Workspace
 from mirage.execution.machine.types import FindingState, MachineState
 from mirage.io.types import materialize
 from mirage.machine import program
-from mirage.machine.constants import EXEC_PRELUDE
+from mirage.machine.constants import ENV_PRELUDE, EXEC_PRELUDE, env_input
 from mirage.machine.docker import DockerMachine
 from mirage.machine.types import MachinePipe
 from mirage.runtime.types import RunResult
@@ -243,11 +243,11 @@ async def test_exec_line_threads_cwd_env_stdin_and_real_stderr():
         "-i",
         "-w",
         "/",
-        "-e",
-        "E=1",
-        "-e",
-        "PWD=/root/workspace",
         "cid-42",
+        "/bin/sh",
+        "-c",
+        ENV_PRELUDE,
+        "sh",
         "/bin/sh",
         "-c",
         'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"',
@@ -257,7 +257,7 @@ async def test_exec_line_threads_cwd_env_stdin_and_real_stderr():
         "-c",
         "wc -l",
     ]
-    assert stdin == b"a\nb\n"
+    assert stdin == env_input({"E": "1", "PWD": "/root/workspace"}) + b"a\nb\n"
 
 
 def test_mount_type_is_one_of_ssh_fuse_both():
@@ -316,9 +316,11 @@ async def test_a_pipe_takes_its_env_and_cwd_as_a_run_does(monkeypatch):
             "-i",
             "-w",
             "/",
-            "-e",
-            "TOKEN=t",
             "cid-42",
+            "/bin/sh",
+            "-c",
+            ENV_PRELUDE,
+            "sh",
             "/bin/sh",
             "-c",
             EXEC_PRELUDE,
@@ -329,6 +331,8 @@ async def test_a_pipe_takes_its_env_and_cwd_as_a_run_does(monkeypatch):
             "exec server",
         )
     ]
+    sent = env_input({"TOKEN": "t"})
+    assert await pipe.reader.readexactly(len(sent)) == sent
     await pipe.stop()
 
 

@@ -133,8 +133,9 @@ kubectl exec mirage-box -- mirage workspace create /tmp/sandbox.yaml
 ## Notes
 
 - The pod's phase must be `Running`.
-- The working directory and environment travel on the `kubectl` command line,
-  where other users of the host can see them in `ps`.
+- The working directory travels on the `kubectl` command line, where other
+  users of the host can see it in `ps`. Environment values go over the exec's
+  input instead.
 - A run whose connection to the pod drops ends with status 129.
 - Lines sent to one pod share its files and processes. Give each tenant its
   own pod.

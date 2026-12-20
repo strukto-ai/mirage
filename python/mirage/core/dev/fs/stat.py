@@ -17,7 +17,13 @@ from mirage.core.dev.constants import DEV_RDEV
 from mirage.core.dev.device import active_device, active_pipe
 from mirage.core.ram.fs.dest import lookup_error
 from mirage.core.ram.fs.stat import key_stat as ram_key_stat
-from mirage.types import DEVICE_NUMBERS_KEY, FileStat, FileType, PathSpec
+from mirage.types import (
+    DEVICE_NUMBERS_KEY,
+    LIVE_KEY,
+    FileStat,
+    FileType,
+    PathSpec,
+)
 from mirage.utils.path import norm
 from mirage.utils.stat_view import FIFO_MODE
 
@@ -43,6 +49,7 @@ def key_stat(accessor: RAMAccessor, p: str) -> FileStat | None:
             uid=attrs.get("uid"),
             gid=attrs.get("gid"),
             atime=attrs.get("atime"),
+            extra={LIVE_KEY: True},
         )
     device = active_device(accessor, p)
     if device is None:
@@ -58,7 +65,7 @@ def key_stat(accessor: RAMAccessor, p: str) -> FileStat | None:
         uid=attrs.get("uid"),
         gid=attrs.get("gid"),
         atime=attrs.get("atime"),
-        extra={DEVICE_NUMBERS_KEY: [major, minor]},
+        extra={DEVICE_NUMBERS_KEY: [major, minor], LIVE_KEY: True},
     )
 
 
@@ -70,6 +77,8 @@ async def stat(accessor: RAMAccessor, path_spec: PathSpec) -> FileStat:
     Neither has rendered content, so the size is None; a device's
     identity is the [major, minor] under DEVICE_NUMBERS_KEY. Both carry
     the stored mode, owner and times; a FIFO without a mode is rw-------.
+    Both are live (LIVE_KEY), so a file opened on one reads each range
+    as it is asked for, as an endless device must be read.
 
     Args:
         accessor (RAMAccessor): the /dev store's accessor.

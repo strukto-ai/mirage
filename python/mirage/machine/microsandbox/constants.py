@@ -48,6 +48,12 @@ OWN_SESSION = (
     'command -v setsid >/dev/null 2>&1 && exec setsid "$@"; exec "$@"'
 )
 
+# What a run with no input of its own reads when its exec's input carries
+# its variables (``env_stdin``) and so stays open: an empty pipe, as every
+# machine gives such a run (a program such as rg takes /dev/null for no
+# input at all and searches its directory).
+EMPTY_INPUT = ': | "$@"'
+
 
 def own_session(argv: tuple[str, ...]) -> tuple[str, ...]:
     """Start a run's program in a session of its own (``OWN_SESSION``).

@@ -24,6 +24,7 @@ import type { ConfigFields } from '@struktoai/mirage-core/runtime/config'
 import { MicrosandboxConfig } from './config.ts'
 import { EXEC_PRELUDE, notRunningHint } from '@struktoai/mirage-core/machine/constants'
 import {
+  EMPTY_INPUT,
   RUNNING_STATE,
   MICROSANDBOX_HINT,
   INSPECT_TIMEOUT_SECONDS,
@@ -33,7 +34,7 @@ import {
   SANDBOX_GONE,
   ownSession,
 } from './constants.ts'
-import { execArgs, openProgramPipe, reportedState } from '../program.ts'
+import { envStdin, execArgs, openProgramPipe, reportedState } from '../program.ts'
 import { ProgramMachine } from '../transport.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
@@ -227,18 +228,23 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
     signal?.throwIfAborted()
     // Piped stdin skips --stream: msb fails more runs that close it early.
     // No stdin says --no-stdin, else msb's EOF to a finished guest fails it.
+    // A run with variables and no input of its own keeps --stream, so its
+    // output still arrives as written, and takes them on an input held open
+    // until it ends.
     const [words, tail] = this.execWords()
-    const head = stdin === null ? [...words, '--stream', '--no-stdin'] : words
+    let command = ['/bin/sh', '-c', EXEC_PRELUDE, 'sh', cwd, ...ownSession(argv)]
+    if (stdin === null && Object.keys(env).length > 0) {
+      command = ['/bin/sh', '-c', EMPTY_INPUT, 'sh', ...command]
+    }
+    const head =
+      stdin !== null
+        ? words
+        : Object.keys(env).length > 0
+          ? [...words, '--stream']
+          : [...words, '--stream', '--no-stdin']
     return this.execProgram(
-      execArgs(head, tail, env, null, [
-        '/bin/sh',
-        '-c',
-        EXEC_PRELUDE,
-        'sh',
-        cwd,
-        ...ownSession(argv),
-      ]),
-      stdin,
+      execArgs(head, tail, env, null, command),
+      envStdin(env, stdin, true),
       output,
       errors,
       signal,
@@ -255,6 +261,8 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
     return openProgramPipe(
       this.program,
       execArgs([...head, '--stream'], tail, env, cwd, ['/bin/sh', '-c', command]),
+      undefined,
+      env,
     )
   }
 }

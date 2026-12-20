@@ -1,6 +1,9 @@
 ;(function (fd, names, mode, limit) {
   'use strict'
   const g = globalThis
+  // The engine's own modules, held before the program runs, whose
+  // top-level `os` or `std` would otherwise stand in for them.
+  const { os, std } = g
   const define = (name, value) => {
     if (!(name in g)) {
       Object.defineProperty(g, name, {

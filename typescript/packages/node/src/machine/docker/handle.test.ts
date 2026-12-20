@@ -15,7 +15,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { EXEC_PRELUDE } from '@struktoai/mirage-core/machine/constants'
+import { ENV_PRELUDE, EXEC_PRELUDE, envInput } from '@struktoai/mirage-core/machine/constants'
 import { buildMachine } from '@struktoai/mirage-core/machine/registry'
 import type { MachinePipe } from '@struktoai/mirage-core/machine/types'
 import type { OutputFn, RunResult } from '@struktoai/mirage-core/runtime/types'
@@ -191,11 +191,11 @@ describe('DockerMachine', () => {
       '-i',
       '-w',
       '/',
-      '-e',
-      'E=1',
-      '-e',
-      'PWD=/root/ws',
       'cid-42',
+      '/bin/sh',
+      '-c',
+      ENV_PRELUDE,
+      'sh',
       '/bin/sh',
       '-c',
       'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"',
@@ -205,7 +205,9 @@ describe('DockerMachine', () => {
       '-c',
       'wc -l',
     ])
-    expect(DEC.decode(stdin ?? new Uint8Array())).toBe('a\nb\n')
+    expect(DEC.decode(stdin ?? new Uint8Array())).toBe(
+      DEC.decode(envInput({ E: '1', PWD: '/root/ws' })) + 'a\nb\n',
+    )
   })
 
   it('takes a mountType of ssh, mirage, own or both', () => {
@@ -284,16 +286,20 @@ describe.skipIf(process.platform === 'win32')('DockerMachine pipe', () => {
       const runtime = new DockerMachine('box', { container: 'cid-42' })
       const pipe = await runtime.openPipe('exec server', { TOKEN: 't' }, '/srv')
       pipe.writer.end()
-      for await (const chunk of pipe.reader) void chunk
+      const read: Uint8Array[] = []
+      for await (const chunk of pipe.reader) read.push(chunk)
       await pipe.stop()
+      expect(Buffer.concat(read)).toEqual(Buffer.from(envInput({ TOKEN: 't' })))
       expect((await readFile(`${fake}.args`, 'utf8')).split('\n')).toEqual([
         'exec',
         '-i',
         '-w',
         '/',
-        '-e',
-        'TOKEN=t',
         'cid-42',
+        '/bin/sh',
+        '-c',
+        ...ENV_PRELUDE.split('\n'),
+        'sh',
         '/bin/sh',
         '-c',
         EXEC_PRELUDE,

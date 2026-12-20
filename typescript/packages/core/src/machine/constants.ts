@@ -199,18 +199,40 @@ export const MIRAGE_FUSE_HINT = `mount_type mirage needs a Linux machine, or a M
  * Every argv a machine runs goes under this POSIX sh prelude, with the
  * cwd as $1: a provider program's exec passes `-w /` (`execArgs`), and a
  * provider whose exec takes one command line dresses it (`wrapLine`), so
- * no provider's own cwd is used. An exec's `-e` can append to the image's
- * environment rather than replace a name it already sets, `-w` can
- * create a missing directory, and an SDK's cwd fails a missing one its
- * own way (E2B: exit 1). sh imports the environment last-wins, `cd`
- * fails loud (126) on a cwd the machine does not serve, and `exec` hands
- * over the argv unchanged. `cd` runs without CDPATH, so a relative cwd
- * resolves from `/` and prints nothing, while the program still sees the
- * guest's own CDPATH. The shell is named by path, /bin/sh, since the
- * command's PATH is the session's and may hold no sh; the argv after the
- * prelude is still found on it.
+ * no provider's own cwd is used. An exec's `-w` can create a missing
+ * directory, and an SDK's cwd fails a missing one its own way (E2B:
+ * exit 1). `cd` fails loud (126) on a cwd the machine does not serve, and
+ * `exec` hands over the argv unchanged. `cd` runs without CDPATH, so a
+ * relative cwd resolves from `/` and prints nothing, while the program
+ * still sees the guest's own CDPATH. The shell is named by path, /bin/sh,
+ * since the command's PATH is the session's and may hold no sh; the argv
+ * after the prelude is still found on it.
  */
 export const EXEC_PRELUDE = 'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"'
+
+/**
+ * What a provider program's exec runs a command with variables under
+ * (`envArgv`): the front of the exec's input is a script of `export` lines
+ * (`envInput`), each behind one character and an empty line after them,
+ * which the prelude runs before it hands the rest of the input to the
+ * argv. A value in the exec's arguments would be readable by every
+ * account on the host for as long as the client runs; its input is read
+ * by the two ends alone. `read` takes a pipe a byte at a time, so the
+ * program gets every byte after the empty line; an input that ends
+ * before it runs nothing (126), so no command starts with only some of its
+ * variables. `mirage_env` and `mirage_line` are the prelude's own: it
+ * unsets them first, so an image that exports either does not hand the
+ * script on, and the `eval` comes last, so a variable of either name still
+ * gets its value. A name the machine's sh cannot set (bash's read-only
+ * UID, or no shell name at all) is left as the machine has it, the shell
+ * saying so on stderr, and the command still runs.
+ */
+export const ENV_PRELUDE =
+  'unset mirage_env mirage_line; mirage_env=; while :; do ' +
+  'IFS= read -r mirage_line || exit 126; ' +
+  '[ -n "$mirage_line" ] || break; ' +
+  'mirage_env="$mirage_env${mirage_line#?}\n"; done; ' +
+  'eval "$mirage_env"; exec "$@"'
 
 /**
  * What a wrapper checks before it hands over to the program, so a program the
@@ -778,7 +800,10 @@ export function decodeOutput(text: string): Uint8Array {
  * working directory and the merged environment ride the command itself:
  * the prelude every machine runs a command under enters `cwd` (exit 126
  * when the machine lacks it), then `env 'K=V' ... 'prog' 'arg'`; a shell
- * line is the argv `/bin/sh -c line`. Every piece is single-quoted for sh,
+ * line is the argv `/bin/sh -c line`. `env` runs the program rather than
+ * a shell builtin of its name; under the prelude, whose `exec` does that
+ * already, it comes only with a variable, so a PATH set ahead of the line
+ * cannot hide it. Every piece is single-quoted for sh,
  * so the shell the exec starts reads each as one word whatever it holds;
  * the machine only needs a POSIX shell at `/bin/sh`.
  *
@@ -794,8 +819,10 @@ export function wrapLine(
 ): string {
   const parts =
     cwd === null ? [] : ['/bin/sh', '-c', singleQuote(EXEC_PRELUDE), 'sh', singleQuote(cwd)]
-  parts.push('env')
-  for (const [key, value] of Object.entries(env)) parts.push(singleQuote(`${key}=${value}`))
+  if (Object.keys(env).length > 0 || cwd === null) {
+    parts.push('env')
+    for (const [key, value] of Object.entries(env)) parts.push(singleQuote(`${key}=${value}`))
+  }
   for (const word of argv) parts.push(singleQuote(word))
   return parts.join(' ')
 }
@@ -819,6 +846,52 @@ export function pipeLine(
 ): string {
   if (Object.keys(env).length === 0 && cwd === null) return command
   return `exec ${wrapLine(['/bin/sh', '-c', command], env, cwd)}`
+}
+
+/**
+ * The input `ENV_PRELUDE` takes `env` from: `command export 'NAME'='value'`
+ * for each variable, both sides single-quoted so neither reaches the shell
+ * as code, and under `command` so one the shell refuses does not end it,
+ * each line behind `+` so a value's own newline does not end the script,
+ * then an empty line. Each name is unset first, so one bash counts as a
+ * number (OPTIND, RANDOM) takes its value as a plain string rather than
+ * evaluating it as arithmetic, where `$(...)` would run. A name that is no
+ * shell name goes without its value, so the shell refuses it by name and
+ * its words never carry the value; `--` keeps one such as `-p` from being
+ * read as an option. Mirrors Python's `env_input`.
+ *
+ * @param env the variables.
+ */
+// A name sh can export: a letter or underscore, then those and digits.
+const SHELL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+export function envInput(env: Record<string, string>): Uint8Array {
+  const script = Object.entries(env)
+    .map(([name, value]) =>
+      SHELL_NAME.test(name)
+        ? `command unset -- ${singleQuote(name)} 2>/dev/null; command export -- ${singleQuote(name)}=${singleQuote(value)}\n`
+        : `command export -- ${singleQuote(name)}\n`,
+    )
+    .join('')
+  const lines = script
+    .split('\n')
+    .slice(0, -1)
+    .map((line) => `+${line}\n`)
+    .join('')
+  return new TextEncoder().encode(`${lines}\n`)
+}
+
+/**
+ * `argv` under `ENV_PRELUDE` when `env` holds a variable, so its exec's
+ * input must start with `envInput(env)`; as given when it holds none.
+ * Mirrors Python's `env_argv`.
+ *
+ * @param env the variables.
+ * @param argv what the exec runs.
+ */
+export function envArgv(env: Record<string, string>, argv: readonly string[]): string[] {
+  if (Object.keys(env).length === 0) return [...argv]
+  return ['/bin/sh', '-c', ENV_PRELUDE, 'sh', ...argv]
 }
 
 // What the stop line exits with when no process carries the run's id: the

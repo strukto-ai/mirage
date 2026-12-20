@@ -20,7 +20,13 @@ import { join } from 'node:path'
 import { MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import { buildMachine } from '@struktoai/mirage-core/machine/registry'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
-import { CGROUP_LINE, EXEC_PRELUDE, runArgv } from '@struktoai/mirage-core/machine/constants'
+import {
+  CGROUP_LINE,
+  ENV_PRELUDE,
+  EXEC_PRELUDE,
+  envInput,
+  runArgv,
+} from '@struktoai/mirage-core/machine/constants'
 import { materialize, type ByteSource } from '@struktoai/mirage-core/io/types'
 import type { OutputFn, RunResult } from '@struktoai/mirage-core/runtime/types'
 import { isLineExecutor, isProcessExecutor } from '@struktoai/mirage-core/runtime/mixin'
@@ -161,11 +167,11 @@ describe('AppleContainerMachine', () => {
       '-i',
       '-w',
       '/',
-      '-e',
-      'E=1',
-      '-e',
-      'PWD=/root/ws',
       'box',
+      '/bin/sh',
+      '-c',
+      ENV_PRELUDE,
+      'sh',
       '/bin/sh',
       '-c',
       EXEC_PRELUDE,
@@ -175,7 +181,9 @@ describe('AppleContainerMachine', () => {
       '-c',
       'wc -l',
     ])
-    expect(DEC.decode(stdin ?? new Uint8Array())).toBe('a\nb\n')
+    expect(DEC.decode(stdin ?? new Uint8Array())).toBe(
+      DEC.decode(envInput({ E: '1', PWD: '/root/ws' })) + 'a\nb\n',
+    )
   })
 })
 
@@ -308,9 +316,11 @@ it('preserves argv through execute and shares the shell connection', async () =>
       '-i',
       '-w',
       '/',
-      '-e',
-      'E=request',
       'box',
+      '/bin/sh',
+      '-c',
+      ENV_PRELUDE,
+      'sh',
       '/bin/sh',
       '-c',
       EXEC_PRELUDE,
@@ -318,7 +328,7 @@ it('preserves argv through execute and shares the shell connection', async () =>
       '/work',
       ...runArgv('runid', 'runid', argv, [`bash: ${argv[0]}: `, 'command not found', 'bash: ']),
     ],
-    stdin,
+    new Uint8Array([...envInput({ E: 'request' }), ...stdin]),
   ])
   await answerOf((output, errors) =>
     machineRuntime(runtime).execute(
