@@ -1328,6 +1328,166 @@
           }
         }
       ]
+    },
+    {
+      "id": "string_decoder_replaces_each_broken_run",
+      "note": "A broken UTF-8 sequence decodes to one U+FFFD for each run the Encoding Standard cuts it into, in a StringDecoder's end() and a Buffer's text alike, and a cut-short one to a single U+FFFD; utf16le and ucs2 encode and decode. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "decode.js": "const { StringDecoder } = require('string_decoder')\nconst shown = (s) => JSON.stringify(s)\nfor (const bytes of [[0xe0, 0x80], [0xe2, 0x82], [0xf0, 0x80]]) {\n  const d = new StringDecoder('utf8')\n  console.log(shown(d.write(Buffer.from(bytes))), shown(d.end()))\n}\nconsole.log(shown(Buffer.from([0xe0, 0x80, 0x41, 0xed, 0xa0, 0x80]).toString()))\nconst wide = Buffer.from('hé€', 'utf16le')\nconsole.log(wide.length, wide.toString('ucs2'), new StringDecoder('utf-16le').write(wide))\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/decode.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "\"\" \"��\"\n\"\" \"�\"\n\"\" \"��\"\n\"��A���\"\n6 hé€ hé€\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "crypto_checks_its_arguments_as_node",
+      "note": "A hash reads a string in utf16le, and in UTF-8 for an encoding node does not know; odd hex, a numeric HMAC key and a fill outside its buffer fail with node's codes; a second HMAC digest is empty; randomFillSync counts offset and size in the array's elements. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "crypto.js": "const crypto = require('crypto')\nconst tried = (f) => {\n  try {\n    return f()\n  } catch (e) {\n    return e.code + ': ' + e.message\n  }\n}\nconsole.log(crypto.createHash('md5').update('hé', 'utf16le').digest('hex'))\nconsole.log(crypto.createHash('md5').update('hé', 'no-such').digest('hex') === crypto.createHash('md5').update('hé').digest('hex'))\nconsole.log(tried(() => crypto.createHash('md5').update('abc', 'hex')))\nconsole.log(Buffer.isBuffer(crypto.createHash('md5').update('x').digest('no-such')))\nconsole.log(tried(() => crypto.createHmac('sha256', 5)))\nconst h = crypto.createHmac('sha256', 'k').update('x')\nconsole.log(h.digest('hex').length, JSON.stringify(h.digest('hex')), h.digest().length)\nconst words = new Uint32Array(3)\ncrypto.randomFillSync(words, 1, 1)\nconsole.log(Array.from(words, (w) => w !== 0))\nconsole.log(tried(() => crypto.randomFillSync(new Uint8Array(4), 2, 5)))\nconsole.log(tried(() => crypto.randomFillSync(new Uint8Array(4), 2 ** 33)))\nconsole.log(tried(() => crypto.randomFillSync(new Uint8Array(4), '1')))\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/crypto.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "a6863f142e78b444c09e9121e358d971\ntrue\nERR_INVALID_ARG_VALUE: The argument 'encoding' is invalid for data of length 3. Received 'hex'\ntrue\nERR_INVALID_ARG_TYPE: The \"key\" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey. Received type number (5)\n64 \"\" 0\n[ false, true, false ]\nERR_OUT_OF_RANGE: The value of \"size + offset\" is out of range. It must be <= 4. Received 7\nERR_OUT_OF_RANGE: The value of \"offset\" is out of range. It must be >= 0 && <= 4. Received 8_589_934_592\nERR_INVALID_ARG_TYPE: The \"offset\" argument must be of type number. Received type string ('1')\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "structured_clone_keeps_keys_and_transfers",
+      "note": "structuredClone keeps an own __proto__ key as a key, reads a typed array's bounds from the array itself, and moves a transferred buffer, detaching the original; a detached buffer, a boxed symbol and a transfer list holding a view fail with a DataCloneError. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "clone.js": "const parsed = structuredClone(JSON.parse('{\"__proto__\":{\"x\":1},\"y\":2}'))\nconsole.log(Object.keys(parsed), Object.getPrototypeOf(parsed) === Object.prototype)\nclass Short extends Uint8Array {\n  get length() {\n    return 0\n  }\n}\nconsole.log(Array.from(structuredClone(new Short([1, 2, 3]))))\nconst buffer = new ArrayBuffer(4)\nnew Uint8Array(buffer)[1] = 7\nconst moved = structuredClone({ buffer, view: new Uint16Array(buffer, 2, 1) }, { transfer: [buffer] })\nconsole.log(buffer.byteLength, moved.buffer.byteLength, moved.view.buffer === moved.buffer, new Uint8Array(moved.buffer)[1])\nfor (const bad of [() => structuredClone(buffer), () => structuredClone(Object(Symbol('s'))), () => structuredClone(1, { transfer: [new Uint8Array(1)] })]) {\n  try {\n    bad()\n  } catch (e) {\n    console.log(e.name, e.message)\n  }\n}\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/clone.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "[ '__proto__', 'y' ] true\n[ 1, 2, 3 ]\n0 4 true 7\nDataCloneError An ArrayBuffer is detached and could not be cloned.\nDataCloneError [object Symbol] could not be cloned.\nDataCloneError Found invalid value in transferList.\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "url_search_params_walk_the_live_list",
+      "note": "URLSearchParams sorts names by UTF-16 code units, and its iterators and forEach read the list as it stands at each step; a URL's searchParams read its parsed query, and a setter whose value fails to convert changes nothing. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "url.js": "const sorted = new URLSearchParams('%F0%9F%98%81=1&%F0%9F%98%80=2&b=3&a=4')\nsorted.sort()\nconsole.log(sorted.toString())\nconst live = new URLSearchParams('a=1&b=2')\nconst keys = live.keys()\nkeys.next()\nlive.append('c', '3')\nconsole.log([...keys])\nconst seen = []\nconst params = new URLSearchParams('a=1&b=2&c=3')\nparams.forEach((v, k) => {\n  seen.push(k)\n  if (k === 'a') params.delete('b')\n})\nconsole.log(seen)\nconst u = new URL('https://example.test/??k=v')\nconsole.log([...u.searchParams.keys()], u.search)\nu.search = '?a=x\\ny'\nconsole.log(u.search, JSON.stringify(u.searchParams.get('a')))\ntry {\n  u.pathname = {\n    toString() {\n      throw new Error('no')\n    },\n  }\n} catch (e) {\n  console.log(e.message, u.pathname)\n}\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/url.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "a=4&b=3&%F0%9F%98%80=2&%F0%9F%98%81=1\n[ 'b', 'c' ]\n[ 'a', 'c' ]\n[ '?k' ] ??k=v\n?a=xy \"xy\"\nno /\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "fs_cp_copies_devices_empty_and_waits_on_filters",
+      "note": "cpSync and copyFileSync copy a device as an empty file, as node's copy takes the size the source's stat gives; a copy into the source through a link fails; cpSync refuses a filter's promise, which fs.promises.cp waits on. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "cp.js": "const fs = require('fs')\nfs.cpSync('/dev/zero', '/data/zero')\nfs.copyFileSync('/dev/zero', '/data/zero2')\nconsole.log(fs.statSync('/data/zero').size, fs.statSync('/data/zero2').size)\ntry {\n  fs.cpSync('/data/src', '/data/alias/out', { recursive: true })\n} catch (e) {\n  console.log(e.code, e.message)\n}\ntry {\n  fs.cpSync('/data/src', '/data/sync', { recursive: true, filter: async () => true })\n} catch (e) {\n  console.log(e.code, e.message)\n}\nfs.promises\n  .cp('/data/src', '/data/out', { recursive: true, filter: async (from) => !from.endsWith('skip.txt') })\n  .then(() => console.log(fs.readdirSync('/data/out').sort()))\n",
+              "src/keep.txt": "k",
+              "src/skip.txt": "s"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "ln -s /data/src /data/alias",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node /data/cp.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "0 0\nERR_FS_CP_EINVAL Cannot copy /data/src/ to a subdirectory of self /data/alias/out\nERR_INVALID_RETURN_VALUE Expected boolean to be returned from the \"filter\" function but got an instance of Promise.\n[ 'keep.txt' ]\n",
+            "stderr": ""
+          }
+        }
+      ]
     }
   ]
 }

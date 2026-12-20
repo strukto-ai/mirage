@@ -124,38 +124,33 @@
       return codes(unescape(encodeURIComponent(text.replace(LONE, '�'))), 0xff)
     }
   }
+  // UTF-8 as the Encoding Standard decodes it, which node follows: each
+  // lead byte admits only the second bytes that can follow it, and a
+  // sequence cut short gives one U+FFFD for the bytes it took, the byte
+  // that cut it read again.
   function looseText(bytes, start, end) {
     const units = []
     let s = ''
     for (let i = start; i < end;) {
-      const b = bytes[i]
+      const b = bytes[i++]
       const n =
-        b < 0x80
-          ? 0
-          : b >= 0xc2 && b <= 0xdf
-            ? 1
-            : b >= 0xe0 && b <= 0xef
-              ? 2
-              : b >= 0xf0 && b <= 0xf4
-                ? 3
-                : -1
-      let c = n <= 0 ? b : b & (0x3f >> n)
-      let j = 1
-      while (j <= n && i + j < end && (bytes[i + j] & 0xc0) === 0x80) {
-        c = (c << 6) | (bytes[i + j] & 0x3f)
-        j++
+        b >= 0xc2 && b <= 0xdf ? 1 : b >= 0xe0 && b <= 0xef ? 2 : b >= 0xf0 && b <= 0xf4 ? 3 : 0
+      let c = b < 0x80 ? b : 0xfffd
+      if (n > 0) {
+        let low = b === 0xe0 ? 0xa0 : b === 0xf0 ? 0x90 : 0x80
+        let high = b === 0xed ? 0x9f : b === 0xf4 ? 0x8f : 0xbf
+        let got = 0
+        c = b & (0x3f >> n)
+        while (got < n && i < end && bytes[i] >= low && bytes[i] <= high) {
+          c = (c << 6) | (bytes[i++] & 0x3f)
+          low = 0x80
+          high = 0xbf
+          got++
+        }
+        if (got < n) c = 0xfffd
       }
-      const bad =
-        n < 0 ||
-        j <= n ||
-        (n === 2 && c < 0x800) ||
-        (n === 3 && (c < 0x10000 || c > 0x10ffff)) ||
-        (c >= 0xd800 && c <= 0xdfff)
-      if (bad) units.push(0xfffd)
-      else if (c >= 0x10000) {
-        units.push(0xd800 + ((c - 0x10000) >> 10), 0xdc00 + (c & 0x3ff))
-      } else units.push(c)
-      i += j
+      if (c >= 0x10000) units.push(0xd800 + ((c - 0x10000) >> 10), 0xdc00 + (c & 0x3ff))
+      else units.push(c)
       if (units.length >= 8192) {
         s += String.fromCharCode.apply(null, units)
         units.length = 0
@@ -174,6 +169,7 @@
     const e = String(encoding).toLowerCase()
     if (e === 'utf8' || e === 'utf-8') return 'utf8'
     if (e === 'latin1' || e === 'binary') return 'latin1'
+    if (['ucs2', 'ucs-2', 'utf16le', 'utf-16le'].includes(e)) return 'utf16le'
     return ['ascii', 'base64', 'base64url', 'hex'].includes(e) ? e : null
   }
   function encodingName(encoding) {
@@ -186,6 +182,15 @@
   function bytesOf(text, encoding) {
     const e = encodingName(encoding)
     if (e === 'utf8') return utf8Bytes(text)
+    if (e === 'utf16le') {
+      const out = new Uint8Array(text.length * 2)
+      for (let i = 0; i < text.length; i++) {
+        const unit = text.charCodeAt(i)
+        out[2 * i] = unit & 255
+        out[2 * i + 1] = unit >> 8
+      }
+      return out
+    }
     if (e === 'hex') {
       const out = new Uint8Array(text.length >> 1)
       for (let i = 0; i < out.length; i++) {
@@ -208,6 +213,12 @@
   function textOf(bytes, encoding, start, end) {
     const e = encodingName(encoding)
     if (e === 'utf8') return utf8Text(bytes, start, end)
+    if (e === 'utf16le') {
+      let s = ''
+      for (let i = start; i + 1 < end; i += 2)
+        s += String.fromCharCode(bytes[i] | (bytes[i + 1] << 8))
+      return s
+    }
     if (e === 'latin1') return latin1(bytes, start, end)
     if (e === 'ascii') {
       return latin1(
@@ -868,6 +879,13 @@
       os.close(fd)
     }
   }
+  // What a copy of a file carries: node's copies the size the source's
+  // stat gives, so a device, which gives none, copies as an empty file.
+  function copiedBytes(file) {
+    const [st, errno] = os.stat(String(file))
+    const type = errno === 0 ? kind(st.mode) : 0
+    return type === os.S_IFCHR || type === os.S_IFBLK ? new Uint8Array(0) : readBytes(file)
+  }
   // Bytes a write takes, as node's writeSync takes them.
   function bytesFor(data, encoding) {
     if (typeof data === 'string') return bytesOf(data, encoding || 'utf8')
@@ -883,9 +901,19 @@
     throw raise(e)
   }
   const OFFSET_BOUND = '>= 0 && <= ' + Number.MAX_SAFE_INTEGER
+  // A received number as node shows it, an integer past 2 ** 32 with its
+  // digits grouped by threes.
   function outOfRange(name, bound, received) {
+    let shown = String(received)
+    if (Number.isInteger(received) && Math.abs(received) > 2 ** 32) {
+      const start = shown[0] === '-' ? 1 : 0
+      let grouped = ''
+      let i = shown.length
+      for (; i >= start + 4; i -= 3) grouped = '_' + shown.slice(i - 3, i) + grouped
+      shown = shown.slice(0, i) + grouped
+    }
     const e = new RangeError(
-      'The value of "' + name + '" is out of range. It must be ' + bound + '. Received ' + received,
+      'The value of "' + name + '" is out of range. It must be ' + bound + '. Received ' + shown,
     )
     e.code = 'ERR_OUT_OF_RANGE'
     return raise(e)
@@ -1034,7 +1062,7 @@
     },
     copyFileSync(from, to, mode) {
       const excl = (mode | 0) & 1
-      write(to, readBytes(from), null, excl ? 'wx' : 'w')
+      write(to, copiedBytes(from), null, excl ? 'wx' : 'w')
     },
     existsSync(file) {
       if (isStdin(file)) return true
@@ -1192,6 +1220,14 @@
       const done = callback(args.pop())
       settle(done, () => sync(...args))
     }
+  }
+  // cp's two forms wait on what a filter promises, as node's do.
+  promises.cp = (src, dest, options) => settle(undefined, () => modules().cp(src, dest, options))
+  fs.cp = (src, dest, ...rest) => {
+    const done = callback(rest.pop())
+    modules()
+      .cp(src, dest, rest[0])
+      .then(() => done(null), done)
   }
   // A read's buffer and where in it, from the forms that hand an options
   // object in its place.
@@ -2218,7 +2254,8 @@
         listNames,
         check,
         write,
-        readBytes,
+        copiedBytes,
+        received,
       })
     }
     return loaded

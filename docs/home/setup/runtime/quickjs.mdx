@@ -331,7 +331,7 @@ loads files by path: JavaScript as CommonJS, and JSON parsed. `process`,
     | `util` | `format`, `inspect`, `inherits`, `promisify` |
     | `events` | `EventEmitter`, as a class to extend or a constructor to call: `on`, `once`, `prependListener`, `prependOnceListener`, `off`, `emit`, `removeAllListeners`, `listeners`, `rawListeners`, `listenerCount`, `eventNames`, `setMaxListeners`, `errorMonitor`, and `events.once()` as a promise |
     | `os` | `platform()`, `type()`, `arch()`, `machine()`, `release()`, `hostname()`, `homedir()`, `tmpdir()`, `endianness()`, `availableParallelism()`, `cpus()`, `loadavg()`, `totalmem()`, `freemem()`, `EOL`, `devNull` and `constants`, for the machine `uname`, `hostname` and `nproc` name: Linux on `x64`, one processor, named `mirage` |
-    | `crypto` | `createHash` and `createHmac` in `md5`, `sha1`, `sha224`, `sha256`, `sha384` and `sha512` (`update`, `digest`, `copy`), `hash`, `randomBytes`, `randomFillSync`, `randomInt`, `randomUUID`, `getRandomValues`, `timingSafeEqual` and `getHashes`; the global `crypto` has `getRandomValues` and `randomUUID` |
+    | `crypto` | `createHash` and `createHmac` in `md5`, `sha1`, `sha224`, `sha256`, `sha384` and `sha512` (`update` and `digest`, and `copy` on a hash), `hash`, `randomBytes`, `randomFillSync`, `randomInt`, `randomUUID`, `getRandomValues`, `timingSafeEqual` and `getHashes`; the global `crypto` has `getRandomValues` and `randomUUID` |
     | `url`, `URL` | WHATWG `URL` and `URLSearchParams`, `fileURLToPath` and `pathToFileURL` |
     | `string_decoder` | `StringDecoder` in `utf8`, `utf16le`, `latin1`, `ascii`, `hex`, `base64` and `base64url` |
     | `structuredClone` | Cycles, `Date`, `RegExp`, `Map`, `Set`, typed arrays, `ArrayBuffer` and errors; a function, a symbol or a promise fails with a `DataCloneError` |
@@ -344,7 +344,7 @@ loads files by path: JavaScript as CommonJS, and JSON parsed. `process`,
     | Other modules, such as `http`, `child_process`, `stream`, `zlib` and `assert` | ✗ |
     | `process.on('exit')` | Emitted by `process.exit()` only; a program that runs out of work ends without it |
     | `os` | Memory, load and the processor model read as unknown (`0`, `[0, 0, 0]`, `unknown`); no `uptime()`, `userInfo()` or `networkInterfaces()` |
-    | `crypto` | Digests, HMAC and random values only: no ciphers, keys, signatures or `crypto.subtle`, and a hash is not a stream |
+    | `crypto` | Digests, HMAC and random values only: no ciphers, keys, signatures or `crypto.subtle`, and a hash is not a stream. Random values are read from the workspace's `/dev/urandom`, so a workspace given a seeded `ids` source hands out the same ones on every run |
     | `url` | A host name outside ASCII is lower-cased and punycoded, without the rest of UTS #46; no legacy `url.parse()` or `url.format()` |
     | `EventEmitter` | No warning past `setMaxListeners()` |
     | `import` of `node:` modules in an ES module | ✗; `require()` works in both modes |

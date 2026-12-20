@@ -31,7 +31,8 @@
     listNames,
     check,
     write,
-    readBytes,
+    copiedBytes,
+    received,
   } = shim
 
   // os: the machine every host names, as uname, hostname and nproc answer
@@ -103,13 +104,11 @@
   }
 
   // string_decoder: text from bytes that may stop mid-character, the
-  // incomplete tail held for the next write; end() flushes it, a broken
-  // UTF-8 tail as one U+FFFD.
+  // incomplete tail held for the next write; end() flushes it, decoded
+  // as a buffer's text would be.
   const HELD = Symbol('held')
   function decoderEncoding(encoding) {
-    const e = encoding === undefined || encoding === null ? 'utf8' : String(encoding).toLowerCase()
-    if (['ucs2', 'ucs-2', 'utf16le', 'utf-16le'].includes(e)) return 'utf16le'
-    const known = knownEncoding(e)
+    const known = knownEncoding(encoding === undefined || encoding === null ? 'utf8' : encoding)
     if (known !== null) return known
     const err = new TypeError('Unknown encoding: ' + encoding)
     err.code = 'ERR_UNKNOWN_ENCODING'
@@ -134,12 +133,7 @@
     }
     return 0
   }
-  function decodedAs(encoding, bytes, end) {
-    if (encoding !== 'utf16le') return end === 0 ? '' : textOf(bytes, encoding, 0, end)
-    let s = ''
-    for (let i = 0; i + 1 < end; i += 2) s += String.fromCharCode(bytes[i] | (bytes[i + 1] << 8))
-    return s
-  }
+  const decodedAs = (encoding, bytes, end) => (end === 0 ? '' : textOf(bytes, encoding, 0, end))
   class StringDecoder {
     constructor(encoding) {
       this.encoding = decoderEncoding(encoding)
@@ -162,8 +156,6 @@
       const s = buf === undefined ? '' : this.write(buf)
       const held = this[HELD]
       this[HELD] = new Uint8Array(0)
-      if (held.length === 0) return s
-      if (this.encoding === 'utf8') return s + '�'
       return s + decodedAs(this.encoding, held, held.length)
     }
   }
@@ -182,6 +174,26 @@
     'URIError',
   ]
   const UNCLONEABLE = [Promise, WeakMap, WeakSet, WeakRef]
+  // A view's buffer and bounds as the built-in getters give them, which a
+  // subclass's own cannot stand in for.
+  const getter = (proto, key) => Object.getOwnPropertyDescriptor(proto, key).get
+  const TYPED = Object.getPrototypeOf(Uint8Array.prototype)
+  const TYPED_VIEW = ['buffer', 'byteOffset', 'length'].map((key) => getter(TYPED, key))
+  const DATA_VIEW = ['buffer', 'byteOffset', 'byteLength'].map((key) =>
+    getter(DataView.prototype, key),
+  )
+  const BUFFER_DETACHED = getter(ArrayBuffer.prototype, 'detached')
+  function cloneError(message) {
+    const e = new Error(message)
+    e.name = 'DataCloneError'
+    e.code = 25
+    return raise(e)
+  }
+  function cloneOptions(message) {
+    const e = new TypeError("Failed to execute 'structuredClone': " + message)
+    e.code = 'ERR_INVALID_ARG_TYPE'
+    return raise(e)
+  }
   function cloneFailure(value) {
     const shown =
       typeof value === 'symbol'
@@ -189,10 +201,7 @@
         : typeof value === 'function'
           ? Function.prototype.toString.call(value)
           : '#<' + nameOf(value) + '>'
-    const e = new Error(shown + ' could not be cloned.')
-    e.name = 'DataCloneError'
-    e.code = 25
-    return raise(e)
+    return cloneError(shown + ' could not be cloned.')
   }
   function cloned(value, memory) {
     if (typeof value === 'symbol' || typeof value === 'function') throw cloneFailure(value)
@@ -204,20 +213,25 @@
       return made
     }
     if (UNCLONEABLE.some((type) => value instanceof type)) throw cloneFailure(value)
+    if (value instanceof Symbol) throw cloneError('[object Symbol] could not be cloned.')
     if (value instanceof Boolean) return keep(Object(Boolean.prototype.valueOf.call(value)))
     if (value instanceof Number) return keep(Object(Number.prototype.valueOf.call(value)))
     if (value instanceof String) return keep(Object(String.prototype.valueOf.call(value)))
     if (value instanceof BigInt) return keep(Object(BigInt.prototype.valueOf.call(value)))
     if (value instanceof Date) return keep(new Date(value.getTime()))
     if (value instanceof RegExp) return keep(new RegExp(value.source, value.flags))
-    if (value instanceof ArrayBuffer) return keep(value.slice(0))
+    if (value instanceof ArrayBuffer) {
+      if (BUFFER_DETACHED.call(value))
+        throw cloneError('An ArrayBuffer is detached and could not be cloned.')
+      return keep(value.slice(0))
+    }
     if (ArrayBuffer.isView(value)) {
-      const buffer = cloned(value.buffer, memory)
-      if (value instanceof DataView) {
-        return keep(new DataView(buffer, value.byteOffset, value.byteLength))
-      }
+      const [buffer, offset, size] = value instanceof DataView ? DATA_VIEW : TYPED_VIEW
+      const copy = cloned(buffer.call(value), memory)
+      if (value instanceof DataView)
+        return keep(new DataView(copy, offset.call(value), size.call(value)))
       const type = g[Object.prototype.toString.call(value).slice(8, -1)]
-      return keep(new type(buffer, value.byteOffset, value.length))
+      return keep(new type(copy, offset.call(value), size.call(value)))
     }
     if (value instanceof Map) {
       out = keep(new Map())
@@ -241,10 +255,40 @@
       return out
     }
     out = keep(Array.isArray(value) ? new Array(value.length) : {})
-    for (const key of Object.keys(value)) out[key] = cloned(value[key], memory)
+    for (const key of Object.keys(value)) {
+      const v = cloned(value[key], memory)
+      Object.defineProperty(out, key, {
+        value: v,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
+    }
     return out
   }
-  function structuredClone(value) {
+  // The buffers a clone moves rather than copies: each an ArrayBuffer,
+  // listed once and not yet detached.
+  function transferred(options) {
+    if (options === undefined || options === null) return []
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      throw cloneOptions('Options cannot be converted to a dictionary')
+    }
+    const list = options.transfer
+    if (list === undefined) return []
+    if (list === null || typeof list !== 'object' || typeof list[Symbol.iterator] !== 'function') {
+      throw cloneOptions('transfer in Options can not be converted to sequence.')
+    }
+    const out = []
+    for (const buffer of list) {
+      if (!(buffer instanceof ArrayBuffer)) throw cloneError('Found invalid value in transferList.')
+      if (out.includes(buffer)) throw cloneError('Transfer list contains duplicate ArrayBuffer')
+      if (BUFFER_DETACHED.call(buffer))
+        throw cloneError('Cannot transfer object of unsupported type.')
+      out.push(buffer)
+    }
+    return out
+  }
+  function structuredClone(value, options) {
     if (arguments.length === 0) {
       const e = new TypeError(
         'The "The value argument must be specified" argument must be specified',
@@ -252,7 +296,11 @@
       e.code = 'ERR_MISSING_ARGS'
       throw raise(e)
     }
-    return cloned(value, new Map())
+    const moved = transferred(options)
+    const memory = new Map(moved.map((buffer) => [buffer, buffer.slice(0)]))
+    const out = cloned(value, memory)
+    for (const buffer of moved) buffer.transfer(0)
+    return out
   }
 
   // crypto: digests worked out here from their published definitions
@@ -517,8 +565,22 @@
     e.code = 'ERR_CRYPTO_HASH_FINALIZED'
     return raise(e)
   }
+  // A string's bytes in the encoding named, UTF-8 for one node does not
+  // know, as its hash reads them.
   function hashInput(data, encoding) {
-    if (typeof data === 'string') return bytesOf(data, encoding || 'utf8')
+    if (typeof data === 'string') {
+      const known = knownEncoding(encoding) ?? 'utf8'
+      if (known === 'hex' && data.length % 2 !== 0) {
+        const e = new TypeError(
+          "The argument 'encoding' is invalid for data of length " +
+            data.length +
+            ". Received 'hex'",
+        )
+        e.code = 'ERR_INVALID_ARG_VALUE'
+        throw raise(e)
+      }
+      return bytesOf(data, known)
+    }
     if (ArrayBuffer.isView(data)) return view(data)
     throw argType(
       '"data" argument',
@@ -526,9 +588,12 @@
       data,
     )
   }
+  // A digest as text in the encoding named, or as a Buffer where none
+  // is named or node knows no such encoding.
   function digestText(bytes, encoding) {
     const out = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    return encoding === undefined || encoding === 'buffer' ? out : out.toString(encoding)
+    const known = encoding === undefined || encoding === null ? null : knownEncoding(encoding)
+    return known === null ? out : out.toString(known)
   }
   class Hash {
     constructor(algorithm, copied) {
@@ -618,6 +683,13 @@
   const PAD = Symbol('pad')
   class Hmac {
     constructor(algorithm, key) {
+      if (typeof key !== 'string' && !(key instanceof ArrayBuffer) && !ArrayBuffer.isView(key)) {
+        throw argType(
+          '"key" argument',
+          'of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey',
+          key,
+        )
+      }
       const spec = digestOf(algorithm)
       if (spec === undefined) {
         const e = new TypeError('Invalid digest: ' + algorithm)
@@ -630,16 +702,19 @@
       pad.set(k)
       const inner = new Hash(algorithm).update(pad.map((b) => b ^ 0x36))
       Object.defineProperty(this, PAD, {
-        value: { algorithm, outer: pad.map((b) => b ^ 0x5c), inner },
+        value: { algorithm, outer: pad.map((b) => b ^ 0x5c), inner, done: false },
       })
     }
     update(data, encoding) {
       this[PAD].inner.update(data, encoding)
       return this
     }
+    // A second digest is empty, as node's Hmac answers one.
     digest(encoding) {
-      const { algorithm, outer, inner } = this[PAD]
-      const done = new Hash(algorithm).update(outer).update(inner.digest()).digest()
+      const st = this[PAD]
+      if (st.done) return digestText(new Uint8Array(0), encoding)
+      st.done = true
+      const done = new Hash(st.algorithm).update(st.outer).update(st.inner.digest()).digest()
       return digestText(done, encoding)
     }
   }
@@ -662,6 +737,28 @@
   function randomSize(size) {
     if (typeof size !== 'number') throw argType('"size" argument', 'of type number', size)
     if (!(size >= 0 && size <= 2147483647)) throw outOfRange('size', '>= 0 && <= 2147483647', size)
+  }
+  // The bytes randomFillSync fills, from and how many, its offset and
+  // size counted in the buffer's own elements and checked as node's are.
+  function fillWindow(buf, offset, size) {
+    if (!(buf instanceof ArrayBuffer) && !ArrayBuffer.isView(buf)) {
+      throw argType('"buf" argument', 'an instance of ArrayBuffer or ArrayBufferView', buf)
+    }
+    const element = buf.BYTES_PER_ELEMENT || 1
+    const length = buf.byteLength
+    if (typeof offset !== 'number') throw argType('"offset" argument', 'of type number', offset)
+    const start = offset * element
+    if (Number.isNaN(start) || start > length || start < 0) {
+      throw outOfRange('offset', '>= 0 && <= ' + length, start)
+    }
+    if (size === undefined) return [start >>> 0, length - (start >>> 0)]
+    if (typeof size !== 'number') throw argType('"size" argument', 'of type number', size)
+    const count = size * element
+    if (Number.isNaN(count) || count > 2147483647 || count < 0) {
+      throw outOfRange('size', '>= 0 && <= 2147483647', count)
+    }
+    if (count + start > length) throw outOfRange('size + offset', '<= ' + length, count + start)
+    return [start >>> 0, count >>> 0]
   }
   function randomUUID() {
     const b = randomInto(new Uint8Array(16))
@@ -713,9 +810,8 @@
       return undefined
     },
     randomFillSync(buf, offset = 0, size) {
-      const bytes = view(buf)
-      const end = size === undefined ? bytes.length : offset + size
-      randomInto(bytes.subarray(offset, end))
+      const [start, count] = fillWindow(buf, offset, size)
+      randomInto(view(buf).subarray(start, start + count))
       return buf
     },
     randomUUID,
@@ -1448,6 +1544,27 @@
   const PARAMS = Symbol('params')
   const hidden = (target, key, value) =>
     Object.defineProperty(target, key, { value, writable: true, configurable: true })
+  // An iterator over a URLSearchParams that reads its list at each step,
+  // the next pair whatever the list became meanwhile, even once done.
+  const WALK = Symbol('walk')
+  const PARAMS_ITERATOR = Object.create(
+    Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())),
+  )
+  Object.defineProperties(PARAMS_ITERATOR, {
+    next: {
+      value() {
+        const state = this[WALK]
+        const list = state.params[PAIRS]
+        if (state.at >= list.length) return { value: undefined, done: true }
+        return { value: state.pick(list[state.at++]), done: false }
+      },
+      writable: true,
+      configurable: true,
+    },
+    [Symbol.toStringTag]: { value: 'URLSearchParams Iterator', configurable: true },
+  })
+  const walk = (params, pick) =>
+    Object.create(PARAMS_ITERATOR, { [WALK]: { value: { params, pick, at: 0 } } })
   class URLSearchParams {
     constructor(init) {
       hidden(this, PAIRS, [])
@@ -1507,34 +1624,32 @@
       }
       this[UPDATE]()
     }
+    // By name in UTF-16 code units, as string comparison orders them,
+    // pairs of one name keeping their order.
     sort() {
-      const units = (s) => Array.from(s, (ch) => ch.charCodeAt(0))
       this[PAIRS] = this[PAIRS]
         .map((pair, i) => [pair, i])
-        .sort(([[a], i], [[b], j]) => {
-          if (a === b) return i - j
-          const x = units(a)
-          const y = units(b)
-          for (let k = 0; k < Math.min(x.length, y.length); k++) {
-            if (x[k] !== y[k]) return x[k] - y[k]
-          }
-          return x.length - y.length || i - j
-        })
+        .sort(([[a], i], [[b], j]) => (a < b ? -1 : a > b ? 1 : i - j))
         .map(([pair]) => pair)
       this[UPDATE]()
     }
+    // The list as it stands at each step, so a pair added or removed
+    // meanwhile counts, as node's walk of it does.
     forEach(fn, self) {
       if (typeof fn !== 'function') throw argType('"callback" argument', 'of type function', fn)
-      for (const [k, v] of this[PAIRS].slice()) fn.call(self, v, k, this)
+      for (let i = 0; i < this[PAIRS].length; i++) {
+        const [k, v] = this[PAIRS][i]
+        fn.call(self, v, k, this)
+      }
     }
     keys() {
-      return this[PAIRS].map(([k]) => k)[Symbol.iterator]()
+      return walk(this, ([k]) => k)
     }
     values() {
-      return this[PAIRS].map(([, v]) => v)[Symbol.iterator]()
+      return walk(this, ([, v]) => v)
     }
     entries() {
-      return this[PAIRS].map(([k, v]) => [k, v])[Symbol.iterator]()
+      return walk(this, ([k, v]) => [k, v])
     }
     [Symbol.iterator]() {
       return this.entries()
@@ -1571,7 +1686,8 @@
       const record = parseURL(text, parent)
       if (record === null) throw invalidURL(text, base === undefined ? undefined : String(base))
       hidden(this, RECORD, record)
-      const params = new URLSearchParams(record.query || '')
+      const params = new URLSearchParams()
+      params[PAIRS] = formParsed(record.query || '')
       params[LINKED_URL] = this
       hidden(this, PARAMS, params)
     }
@@ -1606,44 +1722,47 @@
       return this[RECORD].scheme + ':'
     }
     set protocol(value) {
-      parseURL(usv(value) + ':', undefined, this[RECORD], S.SCHEME_START)
+      const text = usv(value)
+      parseURL(text + ':', undefined, this[RECORD], S.SCHEME_START)
     }
     get username() {
       return this[RECORD].username
     }
     set username(value) {
-      if (!noCredentials(this[RECORD])) this[RECORD].username = encoded(usv(value), USERINFO_SET)
+      const text = usv(value)
+      if (!noCredentials(this[RECORD])) this[RECORD].username = encoded(text, USERINFO_SET)
     }
     get password() {
       return this[RECORD].password
     }
     set password(value) {
-      if (!noCredentials(this[RECORD])) this[RECORD].password = encoded(usv(value), USERINFO_SET)
+      const text = usv(value)
+      if (!noCredentials(this[RECORD])) this[RECORD].password = encoded(text, USERINFO_SET)
     }
     get host() {
       const { host, port } = this[RECORD]
       return host === null ? '' : port === null ? host : host + ':' + port
     }
     set host(value) {
-      if (typeof this[RECORD].path !== 'string') {
-        parseURL(usv(value), undefined, this[RECORD], S.HOST)
-      }
+      const text = usv(value)
+      if (typeof this[RECORD].path !== 'string') parseURL(text, undefined, this[RECORD], S.HOST)
     }
     get hostname() {
       return this[RECORD].host === null ? '' : this[RECORD].host
     }
     set hostname(value) {
+      const text = usv(value)
       if (typeof this[RECORD].path !== 'string') {
-        parseURL(usv(value), undefined, this[RECORD], S.HOSTNAME)
+        parseURL(text, undefined, this[RECORD], S.HOSTNAME)
       }
     }
     get port() {
       return this[RECORD].port === null ? '' : String(this[RECORD].port)
     }
     set port(value) {
+      const text = usv(value)
       const record = this[RECORD]
       if (noCredentials(record)) return
-      const text = usv(value)
       if (text === '') record.port = null
       else parseURL(text, undefined, record, S.PORT)
     }
@@ -1651,10 +1770,11 @@
       return pathText(this[RECORD])
     }
     set pathname(value) {
+      const text = usv(value)
       const record = this[RECORD]
       if (typeof record.path === 'string') return
       record.path = []
-      parseURL(usv(value), undefined, record, S.PATH_START)
+      parseURL(text, undefined, record, S.PATH_START)
     }
     get search() {
       const query = this[RECORD].query
@@ -1671,7 +1791,7 @@
       const input = text.startsWith('?') ? text.slice(1) : text
       record.query = ''
       parseURL(input, undefined, record, S.QUERY)
-      this[PARAMS][PAIRS] = formParsed(input)
+      this[PARAMS][PAIRS] = formParsed(record.query)
     }
     get searchParams() {
       return this[PARAMS]
@@ -1783,20 +1903,33 @@
       )
     }
   }
-  function copyInto(from, to, st, there, o) {
+  // A source node refuses to copy whatever the target: a FIFO, which has
+  // no end to read to, and a socket.
+  function copyRefused(st, to) {
+    const type = kind(st.mode)
+    if (type === os.S_IFIFO)
+      throw cpFailure('ERR_FS_CP_FIFO_PIPE', 'Cannot copy a FIFO pipe: ' + to)
+    if (type === os.S_IFSOCK)
+      throw cpFailure('ERR_FS_CP_SOCKET', 'Cannot copy a socket file: ' + to)
+  }
+  // The copy of one source and what lies under it. Each filter question
+  // is yielded and its answer sent back, so cpSync answers them as they
+  // come and cp waits on each.
+  function* copyInto(from, to, st, there, o) {
     if (kind(st.mode) === os.S_IFDIR) {
       if (there === null) check(os.mkdir(to, st.mode & 0o777), 'mkdir', to)
       for (const name of listNames(from, from, 'opendir')) {
         const src = posix.join(from, name)
         const dst = posix.join(to, name)
-        if (o.filter && !o.filter(src, dst)) continue
+        if (o.filter && !(yield [src, dst])) continue
         const sub = copyStat(src, o)
         const subThere = copyStat(dst, o, true)
         copyMismatch(src, dst, sub, subThere)
-        copyInto(src, dst, sub, subThere, o)
+        yield* copyInto(src, dst, sub, subThere, o)
       }
       return
     }
+    copyRefused(st, to)
     if (there !== null && o.force === false) {
       if (!o.errorOnExist) return
       const e = new Error(
@@ -1816,12 +1949,20 @@
       e.path = to
       throw raise(e)
     }
-    write(to, readBytes(from), null, 'w')
+    write(to, copiedBytes(from), null, 'w')
     if (o.preserveTimestamps) check(os.utimes(to, st.atime, st.mtime), 'utime', to)
   }
-  // cpSync as node's: the filter first, then the checks node makes of
-  // the two paths, then a copy that merges into what dest holds.
-  function cpSync(src, dest, options) {
+  // Whether dest lies inside the directory src: under its path, or under
+  // a link to it, which only an ancestor of dest that is src itself shows.
+  function insideSource(from, to, st) {
+    if ((posix.resolve(to) + '/').startsWith(posix.resolve(from) + '/')) return true
+    for (let at = posix.dirname(posix.resolve(to)); ; at = posix.dirname(at)) {
+      const [up, errno] = os.stat(at)
+      if (errno === 0 && up.dev === st.dev && up.ino === st.ino) return true
+      if (at === '/') return false
+    }
+  }
+  function cpOptions(options) {
     if (options !== undefined && (options === null || typeof options !== 'object')) {
       throw argType('"options" argument', 'of type object', options)
     }
@@ -1829,9 +1970,14 @@
     if (o.filter !== undefined && typeof o.filter !== 'function') {
       throw argType('"options.filter" property', 'of type function', o.filter)
     }
+    return o
+  }
+  // cp as node's: the filter first, then the checks node makes of the two
+  // paths, then a copy that merges into what dest holds.
+  function* copyPlan(src, dest, o) {
     const from = String(src)
     const to = String(dest)
-    if (o.filter && !o.filter(from, to)) return
+    if (o.filter && !(yield [from, to])) return
     const st = copyStat(from, o)
     const there = copyStat(to, o, true)
     if (there !== null && st.dev === there.dev && st.ino === there.ino) {
@@ -1845,15 +1991,41 @@
       )
     }
     copyMismatch(from, to, st, there)
-    const inside = posix.resolve(from) + '/'
-    if (kind(st.mode) === os.S_IFDIR && (posix.resolve(to) + '/').startsWith(inside)) {
+    if (kind(st.mode) === os.S_IFDIR && insideSource(from, to, st)) {
       throw cpFailure(
         'ERR_FS_CP_EINVAL',
         'Cannot copy ' + slashed + ' to a subdirectory of self ' + to,
       )
     }
     fs.mkdirSync(posix.dirname(posix.resolve(to)), { recursive: true })
-    copyInto(from, to, st, there, o)
+    yield* copyInto(from, to, st, there, o)
+  }
+  // cpSync takes a filter's answer as it is, but a promise, which node
+  // refuses there.
+  function cpSync(src, dest, options) {
+    const o = cpOptions(options)
+    const plan = copyPlan(src, dest, o)
+    for (let step = plan.next(); !step.done;) {
+      const keep = o.filter(...step.value)
+      if (keep instanceof Promise) {
+        const e = new TypeError(
+          'Expected boolean to be returned from the "filter" function but got ' +
+            received(keep) +
+            '.',
+        )
+        e.code = 'ERR_INVALID_RETURN_VALUE'
+        throw raise(e)
+      }
+      step = plan.next(keep)
+    }
+  }
+  // cp checks its options at once and waits on each filter answer.
+  function cp(src, dest, options) {
+    const o = cpOptions(options)
+    const plan = copyPlan(src, dest, o)
+    return (async () => {
+      for (let step = plan.next(); !step.done;) step = plan.next(await o.filter(...step.value))
+    })()
   }
 
   return {
@@ -1868,5 +2040,6 @@
     urlModule,
     URL_FIELDS,
     cpSync,
+    cp,
   }
 })
