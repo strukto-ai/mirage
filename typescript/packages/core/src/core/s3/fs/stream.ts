@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { rawPathOf } from '../../../utils/key_prefix.ts'
-import { chunks } from '../../../io/cooperative.ts'
 import { closeQuietly, rechunk, sliceStream } from '../../../io/stream.ts'
 import { materialize } from '../../../io/types.ts'
 import { recordStream, revisionFor } from '../../../observe/context.ts'
@@ -231,8 +230,7 @@ export async function* readStream(
       let received = 0
       const body = answer.Body as AsyncIterable<Uint8Array> | undefined
       if (body !== undefined && typeof body[Symbol.asyncIterator] === 'function') {
-        const pieces = drain ? chunks(body) : rechunk(body, DEFAULT_CHUNK_SIZE)
-        for await (const piece of pieces) {
+        for await (const piece of rechunk(body, DEFAULT_CHUNK_SIZE)) {
           received += piece.byteLength
           if (rec !== null) rec.bytes += piece.byteLength
           if (skip > 0 && skip >= piece.byteLength) {

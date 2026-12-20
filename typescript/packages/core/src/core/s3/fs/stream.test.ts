@@ -18,7 +18,6 @@ import type * as ClientModule from '../client.ts'
 import { S3Accessor } from '../../../accessor/s3.ts'
 import type { S3Config } from '../../../vfs/s3/config.ts'
 import { materialize } from '../../../io/types.ts'
-import { CHUNK_SIZE } from '../../../io/cooperative.ts'
 import { PathSpec } from '../../../types.ts'
 import { FIRST_WINDOW } from '../../../utils/ranges.ts'
 import { readRange, readStream } from './stream.ts'
@@ -260,7 +259,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
   it('lets a reader that needs EOF stop early', async () => {
     const store = new RangedStore(new Uint8Array(MIB).fill(7))
     const source = readStream(sdkAccessor(store), SPEC, undefined, true)[Symbol.asyncIterator]()
-    expect((await source.next()).value).toHaveLength(CHUNK_SIZE)
+    expect((await source.next()).value).toHaveLength(CHUNK)
     await source.return?.(undefined)
     expect(store.closed).toBe(1)
     expect(store.asked).toHaveLength(1)
