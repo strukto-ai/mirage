@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { SharedInput } from './async_line_iterator.ts'
 import {
   SharedStdin,
@@ -220,11 +220,38 @@ it.each([false, true])(
   },
 )
 
+function rejectEmptyChunkSize(): void {
+  expect(rechunk.bind(null, new Uint8Array(1), 0)).toThrow(RangeError)
+}
+
+async function closeRechunkOnce(): Promise<void> {
+  const source = yieldBytes(encode('abcdef'))
+  const closed = vi.spyOn(source, 'return')
+  const stream = rechunk(source, 4)
+  expect((await stream.next()).value).toEqual(encode('abcd'))
+  await stream.return()
+  expect(closed).toHaveBeenCalledTimes(1)
+}
+
+async function closeFailedRechunk(): Promise<void> {
+  const cursor = resetsAfterAChunk()
+  const closed = vi.spyOn(cursor, 'return')
+  const source = { [Symbol.asyncIterator]: vi.fn().mockReturnValue(cursor) }
+  await expect(rechunk(source, 4).next()).rejects.toThrow('the source went away')
+  expect(closed).toHaveBeenCalledTimes(1)
+}
+
 describe('rechunk', () => {
+  it('rejects a size that would never advance', rejectEmptyChunkSize)
+  it('closes a partly consumed source once', closeRechunkOnce)
+  it('closes the actual iterator on a failed read', closeFailedRechunk)
   it('cuts a large block into views of it and joins short ones', async () => {
     const big = Uint8Array.from({ length: 10 }, (_, i) => i)
     const parts: Uint8Array[] = []
-    for await (const part of rechunk(fromChunks([Uint8Array.of(9), big, Uint8Array.of(7)]), 4))
+    for await (const part of rechunk(
+      fromChunks([big.subarray(9), new Uint8Array(0), big, Uint8Array.of(7)]),
+      4,
+    ))
       parts.push(part)
     expect(parts.map((part) => [...part])).toEqual([
       [9, 0, 1, 2],
@@ -235,7 +262,7 @@ describe('rechunk', () => {
   })
 })
 
-async function* resetsAfterAChunk(): AsyncIterable<Uint8Array> {
+async function* resetsAfterAChunk(): AsyncGenerator<Uint8Array> {
   await Promise.resolve()
   yield encode('a')
   throw Object.assign(new Error('the source went away'), { code: 'ECONNRESET' })

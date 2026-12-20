@@ -22,6 +22,7 @@ from collections.abc import (
     Iterable,
 )
 from functools import partial
+from io import BytesIO
 from typing import Any, Generic, TypeVar, cast
 
 from mirage.concurrency.limiter import owned_task, settle
@@ -448,6 +449,28 @@ def slice_stream(
     return OutputStream(window(), partial(close_quietly, source))
 
 
+async def _rechunk_parts(
+    source: ByteSource, size: int
+) -> AsyncIterator[bytes]:
+    pending = BytesIO()
+    async for part in ensure_stream(source):
+        start = 0
+        if held := pending.tell():
+            start = size - held
+            pending.write(part[:start])
+            if len(part) < start:
+                continue
+            yield pending.getvalue()
+            pending = BytesIO()
+        while start + size <= len(part):
+            yield part[start : start + size]
+            start += size
+        if start < len(part):
+            pending.write(part[start:])
+    if pending.tell():
+        yield pending.getvalue()
+
+
 def rechunk(source: ByteSource, size: int) -> OutputStream:
     """Re-cut a stream into parts of up to ``size`` bytes, joining short
     ones, so a consumer pays once per block rather than once per record.
@@ -457,14 +480,8 @@ def rechunk(source: ByteSource, size: int) -> OutputStream:
         size (int): the largest part.
     """
 
-    async def parts() -> AsyncIterator[bytes]:
-        pending = bytearray()
-        async for part in ensure_stream(source):
-            pending += part
-            while len(pending) >= size:
-                yield bytes(pending[:size])
-                del pending[:size]
-        if pending:
-            yield bytes(pending)
-
-    return OutputStream(parts(), partial(close_quietly, source))
+    if size <= 0:
+        raise ValueError("chunk size must be positive")
+    return OutputStream(
+        _rechunk_parts(source, size), partial(close_quietly, source)
+    )

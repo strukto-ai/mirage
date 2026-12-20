@@ -32,13 +32,13 @@ afterEach(() => {
 
 describe('core/disk/fs/stream', () => {
   it('yields all bytes', async () => {
-    await writeFile(join(root, 'x'), 'hello stream')
+    const content = 'x'.repeat(256 * 1024) + 'hello stream'
+    await writeFile(join(root, 'x'), content)
     const chunks: Uint8Array[] = []
     for await (const c of readStream(accessor, spec('/x'))) chunks.push(c)
-    const total = chunks.reduce((acc, c) => acc + c.byteLength, 0)
-    expect(total).toBe('hello stream'.length)
+    for (const chunk of chunks) expect(chunk.buffer.byteLength).toBe(chunk.byteLength)
     const decoded = chunks.map((c) => new TextDecoder().decode(c)).join('')
-    expect(decoded).toBe('hello stream')
+    expect(decoded).toBe(content)
   })
 
   it('throws "file not found" on missing', async () => {

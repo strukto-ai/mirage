@@ -51,7 +51,7 @@ export async function* readStream(
         })
       if (bytesRead > 0) {
         if (rec !== null) rec.bytes += bytesRead
-        yield buffer.subarray(0, bytesRead)
+        yield bytesRead === size ? buffer : buffer.slice(0, bytesRead)
       }
       if (bytesRead === 0 || (regular && bytesRead < size)) {
         if (rec !== null) rec.complete = true

@@ -69,11 +69,10 @@ export async function read(
   }
   try {
     if (size !== null) {
-      const buf = Buffer.allocUnsafe(size)
+      const buf = new Uint8Array(size)
       const { bytesRead } = await handle.read(buf, 0, size, offset)
-      const out = new Uint8Array(buf.buffer, buf.byteOffset, bytesRead)
       record('read', path.virtual, VFSName.DISK, bytesRead, timer)
-      return out
+      return bytesRead === size ? buf : buf.slice(0, bytesRead)
     }
     const parts: Buffer[] = []
     let total = 0

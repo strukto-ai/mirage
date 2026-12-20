@@ -78,6 +78,7 @@ async def test_a_late_reader_replays_what_is_buffered_and_the_file_is_kept() -> 
     assert await anext(first) == b"b"
     assert await _drain(first) == b""
     assert await late == block + b"b"
+    assert flight._prefix.closed
     assert kept == [block + b"b"]
     assert left
     assert not flight.joinable
