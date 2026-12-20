@@ -903,10 +903,13 @@ async function searchInputs(
     room !== null && room <= 32 * 1024 * 1024
       ? Math.max(1, Math.min(1024, Math.floor(room / 4096)))
       : undefined
-  // Read-ahead batches files across sibling directories using the
-  // complete listing. A page alone loses that batch order.
+  // A names-only walk can skip entire hidden folders. Keep those and
+  // explicit directory exclusions out of the cursor's lookahead.
+  // Whole-file batches also need the listing order across siblings.
   const paged =
-    files.answers('walk_tree') && (rg?.listFiles === true || !files.answers('batches_whole_files'))
+    files.answers('walk_tree') &&
+    (rg?.listFiles === true ? rg.hidden : !files.answers('batches_whole_files')) &&
+    (grep === null || grep.filters.excludeDir.length === 0)
   const missing = new Map<string, unknown>()
   const refusals = new Map<string, string>()
   function inputs(

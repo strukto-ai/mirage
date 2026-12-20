@@ -246,7 +246,7 @@ for (const Store of [ReadManyRAM, BatchReadRAM]) {
 }
 
 it.each([
-  'rg --files /d',
+  'rg --files --hidden /d',
   'rg -ac --include-zero ada /d',
   'rg --files-without-match ada /d',
   'grep -rL ada /d',
@@ -260,20 +260,23 @@ it.each([
   }
 })
 
-it.each(['rg -q ada /d', 'grep -rq ada /d', 'rg --files --max-depth 1 /d'])(
-  'leaves early and depth-limited searches on direct listings: %s',
-  async (line) => {
-    const vfs = new PagedRAM()
-    expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
-    expect(vfs.calls).toEqual([])
-  },
-)
+it.each([
+  'rg -q ada /d',
+  'grep -rq ada /d',
+  'rg --files /d',
+  'rg --files --hidden --max-depth 1 /d',
+  'grep -r --exclude-dir=sub ada /d',
+])('leaves early and pruned searches on direct listings: %s', async (line) => {
+  const vfs = new PagedRAM()
+  expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+  expect(vfs.calls).toEqual([])
+})
 
 it('never streams a hidden subtree during search', async () => {
   const vfs = new PagedRAM()
   const hidden = ['/d/sub']
-  expect(await run(vfs, 'rg --files /d', hidden)).toEqual(
-    await run(new RAMVFS(), 'rg --files /d', hidden),
+  expect(await run(vfs, 'rg --files --hidden /d', hidden)).toEqual(
+    await run(new RAMVFS(), 'rg --files --hidden /d', hidden),
   )
   expect(vfs.calls).toEqual([])
 })
