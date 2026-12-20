@@ -25,6 +25,9 @@ CONNECTION_PROVIDERS = {
     "github": ConnectionProvider(
         "token", "gh", mount=("owner", "repo", "ref"), tool=("repo", "branch")
     ),
+    "graphql": ConnectionProvider(
+        "token", endpoints=("base_url",), tool=("schema_sdl",)
+    ),
     "linear": ConnectionProvider(
         "api_key", "linear", mount=("team_ids",), tool=("team_ids",)
     ),

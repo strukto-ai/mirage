@@ -34,7 +34,7 @@ from typing import Any
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from mirage.config import WorkspaceConfig
+from mirage.config import WorkspaceConfig, resolve_secrets
 from mirage.core.api.client import api_request, status_error
 from mirage.types import PathSpec
 from mirage.vfs.ram import RAMVFS
@@ -118,9 +118,8 @@ class BodyRAM(RAMVFS):
 
 async def _workspace(case: dict[str, Any]) -> list[str]:
     try:
-        kwargs = WorkspaceConfig.model_validate(
-            case["config"]
-        ).to_workspace_kwargs()
+        config = WorkspaceConfig.model_validate(case["config"])
+        kwargs = (await resolve_secrets(config)).to_workspace_kwargs()
     except ValueError as exc:
         return _problems(case, None, str(exc))
     if "body_bytes" not in case:

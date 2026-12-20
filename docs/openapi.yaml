@@ -5560,10 +5560,11 @@ paths:
         - `airtable`, `discord` and `slack` take a `token`.
         - `linear` and `notion` take an `api_key`.
         - `github` takes a `token` or the three fields `app.app_id`, `app.installation_id` and `app.private_key` for a GitHub App installation. You can limit the installation to a list of repositories with `app.repositories`.
+        - `graphql` takes the full endpoint `base_url` and a bearer `token`. Supply named queries in `source.graphql` on each tool.
         - `mcp` takes the server `url` and a bearer `token`.
         - `openapi` takes the document URL `spec`, API endpoint `base_url` and a bearer `token`.
 
-        Built-in account providers use fixed endpoints. For MCP and OpenAPI,
+        Built-in account providers use fixed endpoints. For GraphQL, MCP and OpenAPI,
         use HTTPS endpoints without credentials, a query string or a fragment.
         A credential field accepts a literal or a reference to the daemon's
         environment (`{from: env, key: GITHUB_TOKEN}`), 1Password
@@ -5634,6 +5635,9 @@ paths:
                   - {name: app.private_key, type: string, group: app, secret: true, required: true}
                   - {name: app.installation_id, type: number, group: app, secret: false, required: true}
                   - {name: app.repositories, type: list, group: app, secret: false, required: false}
+                graphql:
+                  - {name: base_url, type: string, secret: false, required: true}
+                  - {name: token, type: string, secret: true, required: true}
                 mcp:
                   - {name: url, type: string, secret: false, required: true}
                   - {name: token, type: string, secret: true, required: true}
@@ -7309,6 +7313,8 @@ components:
             Notion, or the provider name for Airtable, Discord, Linear and Slack).
             Airtable accepts `base_ids`, Linear accepts `team_ids` and `gh` accepts
             `repo` and `branch`. Omit `config` on `discord`, `ntn` and `slack`.
+            For `source.graphql`, the connection supplies the endpoint and token.
+            The tool accepts only an optional public GraphQL schema in `config.schema_sdl`.
             Set `source: mcp` to use the saved URL and omit `config`. For
             `source: openapi`, Mirage reads the spec and base URL from the
             connection. You can configure `tags`, `operations` and `unsupported`.
@@ -7344,7 +7350,7 @@ components:
           description: A Python file with one operation per function.
         graphql:
           type: string
-          description: Inline document of named GraphQL queries. Set the full endpoint in config.base_url.
+          description: Inline document of named GraphQL queries. Set the full endpoint in config.base_url or bind a GraphQL connection. Optionally supply config.schema_sdl for typed result discovery.
         openapi:
           anyOf:
             - type: string

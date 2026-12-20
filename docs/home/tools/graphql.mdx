@@ -103,10 +103,57 @@ An application can call the same operation by its MCP name.
   </Tab>
 </Tabs>
 
-Tool search includes the variable schema, `readOnlyHint` and the known
-top-level response keys. A selection such as `teams { nodes { name } }`
-identifies the field `teams`. The document alone doesn't specify its return
-type, so Mirage leaves that type open.
+Tool search includes the variable schema, `readOnlyHint` and an `outputSchema`.
+With a query document alone, Mirage can name the top-level response keys.
+It needs the API schema to describe nested fields and their types.
+
+## Share an endpoint and describe the results
+
+A [connection](/home/configuration/workspace#managed-connections) can supply the HTTPS
+endpoint and bearer token for several tools. The host chooses each tool's
+document. Give the account only the permissions those queries need.
+
+```yaml
+mounts: {}
+connections:
+  orders:
+    type: graphql
+    base_url: https://example.org/graphql
+    token: {from: env, key: ORDERS_TOKEN}
+tools:
+  reports:
+    connection: orders
+    source:
+      graphql: |
+        query Orders { orders { total } }
+    config:
+      schema_sdl: |
+        type Query { orders: [Order!]! }
+        type Order { total: Int! }
+    interfaces:
+      mcp: true
+```
+
+With `config.schema_sdl`, Mirage validates the queries locally at install time.
+Here, tool search reports `orders` as an array of objects with an integer
+`total`. The schema follows aliases, fragments and nullable list elements.
+Before validation, Mirage counts pairs of fields with the same response name
+and pairs of fragment spreads across the document. It rejects documents with
+more than 25,000 such pairs to bound the work of checking for field conflicts.
+Result schemas are limited to 10,000 selections, list wrappers and enum values
+combined across all queries after fragment expansion. Installation makes no
+introspection request. Omit the schema to let the service validate the queries
+when called.
+
+Snapshots save the public schema alongside the query document. Older readers
+of the same snapshot format that support GraphQL can restore the queries
+without the optional result types. If you supply a replacement tool config
+when you restore or clone a workspace, include `schema_sdl` to keep typed
+results. Mirage checks the saved queries against the replacement schema.
+
+Keep secrets in the connection. A connected tool cannot override the endpoint,
+headers or authentication. For an API that requires a custom authorization
+header, use the standalone configuration above.
 
 ## Choose what to expose
 
@@ -125,7 +172,7 @@ type, so Mirage leaves that type open.
   `{cli: false, code_mode: false, mcp: true}`. Disabling the shell also
   lets a query use a variable such as `$help` that would collide with a
   command flag.
-- Keep credentials in `config.headers`, `config.auth` or `config.oauth`.
+- For a standalone tool, keep credentials in `config.headers`, `config.auth` or `config.oauth`.
   The document is part of the workspace snapshot. Give the account only
   the access these queries need.
 - Each call sends the installed document, its original operation name and

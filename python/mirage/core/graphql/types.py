@@ -46,7 +46,9 @@ class GraphQLSource:
     Args:
         document (str): the original text, including fragments.
         operations (tuple[GraphQLOperation, ...]): queries in document order.
+        schema_sdl (str | None): public schema used to type the results.
     """
 
     document: str
     operations: tuple[GraphQLOperation, ...]
+    schema_sdl: str | None = None

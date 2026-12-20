@@ -91,6 +91,7 @@ async def test_connection_types_show_destinations_and_write_only_fields(
         "airtable",
         "discord",
         "github",
+        "graphql",
         "linear",
         "mcp",
         "notion",
@@ -102,7 +103,11 @@ async def test_connection_types_show_destinations_and_write_only_fields(
     assert github["app.repositories"]["type"] == "list"
     assert github["token"]["required"] is False
     assert "base_url" not in github
-    for kind, names in [("mcp", ["url"]), ("openapi", ["spec", "base_url"])]:
+    for kind, names in [
+        ("graphql", ["base_url"]),
+        ("mcp", ["url"]),
+        ("openapi", ["spec", "base_url"]),
+    ]:
         assert [f["name"] for f in types[kind] if not f["secret"]] == names
         assert [f["name"] for f in types[kind] if f["secret"]] == ["token"]
         assert all(f["required"] for f in types[kind])
@@ -123,6 +128,7 @@ async def test_connection_types_show_destinations_and_write_only_fields(
             },
             "app.private_key",
         ),
+        ("graphql", {"base_url": "https://example.org/graphql"}, "token"),
         ("mcp", {"url": "https://mcp.example.com/tools"}, "token"),
         (
             "openapi",

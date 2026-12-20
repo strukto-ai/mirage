@@ -192,6 +192,51 @@ describe('the tool routes', () => {
     })
   })
 
+  it.each(['work', false])('rebuilds GraphQL results on HTTP clone with cli=%s', async (cli) => {
+    const { app, id } = await workspace()
+    const root = `/v1/workspaces/${id}`
+    const endpoint = { base_url: 'https://example.invalid/graphql' }
+    const tracker = {
+      source: { graphql: 'query Scores { score }' },
+      config: { ...endpoint, schema_sdl: 'type Query { score: Int! }' },
+      interfaces: { cli, mcp: true },
+    }
+    const added = await app.inject({
+      method: 'POST',
+      url: `${root}/tools`,
+      payload: { tools: { tracker } },
+    })
+    expect(added.statusCode, added.body).toBe(204)
+    for (const [config, expected] of [
+      [{ ...endpoint, schema_sdl: 'type Query { score: String! }' }, { type: 'string' }],
+      [endpoint, {}],
+      [{ ...endpoint, schema_sdl: 'type Query { other: Int }' }, null],
+    ] as const) {
+      const override = { tools: { tracker: { config } } }
+      const clone = await app.inject({
+        method: 'POST',
+        url: `${root}/clone`,
+        payload: { override },
+      })
+      if (expected === null) {
+        expect(clone.statusCode, clone.body).toBe(400)
+        continue
+      }
+      expect(clone.statusCode, clone.body).toBe(201)
+      const found = await app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${clone.json<{ id: string }>().id}/tools/search`,
+        payload: { query: 'Scores' },
+      })
+      expect(found.statusCode, found.body).toBe(200)
+      const [hit] = found.json<{ items: { cli?: string; mcp: string; outputSchema: unknown }[] }>()
+        .items
+      expect(hit?.outputSchema).toEqual({ type: 'object', properties: { score: expected } })
+      expect(hit?.cli).toBe(cli ? 'work scores' : undefined)
+      expect(hit?.mcp).toBe('mcp__tracker__scores')
+    }
+  })
+
   it('uses live registrations and profiles for discovery and calls', async () => {
     const { app, id } = await workspace(true)
     const root = `/v1/workspaces/${id}`

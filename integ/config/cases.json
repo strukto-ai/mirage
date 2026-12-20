@@ -788,6 +788,99 @@
       }
     },
     {
+      "id": "graphql_connection_typed_discovery",
+      "vfs": "workspace",
+      "config": {
+        "mounts": {},
+        "mode": "exec",
+        "machines": {
+          "py": { "provider": "in_process", "runtime": "monty" }
+        },
+        "connections": {
+          "orders": {
+            "type": "graphql",
+            "base_url": "https://example.org/graphql",
+            "token": "fixture-token"
+          }
+        },
+        "tools": {
+          "reports": {
+            "connection": "orders",
+            "source": {
+              "graphql": "query Orders { orders { total } }"
+            },
+            "config": {
+              "schema_sdl": "type Query { orders: [Order!]! } type Order { total: Int! }"
+            }
+          }
+        }
+      },
+      "command": "python3 -c 'hit, = (await tool_search(query=\"reports\"))[\"tools\"]\norders = hit[\"outputSchema\"][\"properties\"][\"orders\"]\nprint(hit[\"name\"], orders[\"type\"], orders[\"items\"][\"properties\"][\"total\"][\"type\"])'",
+      "expect": {
+        "state": {
+          "exit_code": 0,
+          "stdout": "mcp__reports__orders array integer\n",
+          "stderr": ""
+        }
+      }
+    },
+    {
+      "id": "graphql_connection_endpoint_override",
+      "vfs": "workspace",
+      "config": {
+        "mounts": {},
+        "connections": {
+          "orders": {
+            "type": "graphql",
+            "base_url": "https://example.org/graphql",
+            "token": "fixture-token"
+          }
+        },
+        "tools": {
+          "reports": {
+            "connection": "orders",
+            "source": {
+              "graphql": "query Orders { orders { total } }"
+            },
+            "config": {
+              "base_url": "https://other.example.org/graphql"
+            }
+          }
+        }
+      },
+      "expect": {
+        "refused": "unsupported connection setting"
+      }
+    },
+    {
+      "id": "graphql_connection_schema_mismatch",
+      "vfs": "workspace",
+      "config": {
+        "mounts": {},
+        "connections": {
+          "orders": {
+            "type": "graphql",
+            "base_url": "https://example.org/graphql",
+            "token": "fixture-token"
+          }
+        },
+        "tools": {
+          "reports": {
+            "connection": "orders",
+            "source": {
+              "graphql": "query Orders { orders { total } }"
+            },
+            "config": {
+              "schema_sdl": "type Query { something: String }"
+            }
+          }
+        }
+      },
+      "expect": {
+        "refused": "GraphQL document does not match schema"
+      }
+    },
+    {
       "id": "ast_grep_per_install_memory",
       "vfs": "workspace",
       "config": {

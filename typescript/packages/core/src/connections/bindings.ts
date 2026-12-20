@@ -54,7 +54,8 @@ function credentials(
       ),
     }
   }
-  if (type === 'mcp' || type === 'openapi') return { auth: { type: 'bearer', token: fields.token } }
+  if (type === 'graphql' || type === 'mcp' || type === 'openapi')
+    return { auth: { type: 'bearer', token: fields.token } }
   return { [provider.credential]: fields[provider.credential] }
 }
 
@@ -90,10 +91,15 @@ export function toolTarget<T>(
 ) {
   const provider = CONNECTION_PROVIDERS.get(kind)
   if (!provider) throw new InvalidConnection('invalid connection fields')
-  const expected =
-    provider.cli === undefined ? connectionSource(kind, fields) : { cli: provider.cli }
   const target: Readonly<Record<string, unknown>> =
     typeof source === 'string' ? connectionSource(source, fields) : source
+  const document = target.graphql
+  const expected =
+    kind === 'graphql' && typeof document === 'string' && document.trim()
+      ? { graphql: document }
+      : provider.cli === undefined
+        ? connectionSource(kind, fields)
+        : { cli: provider.cli }
   if (
     Object.keys(target).length !== 1 ||
     !Object.entries(expected).every(([k, v]) => Object.hasOwn(target, k) && target[k] === v)
@@ -102,7 +108,7 @@ export function toolTarget<T>(
   if (Object.keys(config).some((key) => !provider.tool?.includes(key)))
     throw new InvalidConnection('unsupported connection setting')
   const settings: Record<string, T | string> = { ...config }
-  if (kind === 'openapi') {
+  if (kind === 'graphql' || kind === 'openapi') {
     if (typeof fields.base_url !== 'string')
       throw new InvalidConnection('missing connection base URL')
     settings.base_url = fields.base_url
@@ -130,7 +136,7 @@ export function bindTool(
   source: string | Readonly<Record<string, unknown>>,
   config: Readonly<Record<string, unknown>> = {},
 ): {
-  source: { cli: string } | { mcp: string } | { openapi: string }
+  source: { cli: string } | { graphql: string } | { mcp: string } | { openapi: string }
   config: Record<string, unknown>
 } {
   const [entry, provider] = account(name, connections)

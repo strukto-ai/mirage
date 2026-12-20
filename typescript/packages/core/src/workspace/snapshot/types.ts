@@ -139,6 +139,7 @@ export interface CLISnapshot {
     prompts?: boolean
   }
   graphql?: string
+  schema_sdl?: string
   /** The operations an OpenAPI install was built from, so a load rebuilds it without the spec. */
   openapi?: {
     title: string

@@ -17,3 +17,5 @@ from mirage.core.api.config import HTTPConfig
 
 class GraphQLConfig(HTTPConfig):
     """A GraphQL API whose base_url is the full endpoint for every operation."""
+
+    schema_sdl: str | None = None

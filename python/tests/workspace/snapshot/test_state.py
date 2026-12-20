@@ -54,6 +54,7 @@ from mirage.execution.job.handle import JobHandle
 from mirage.io import IOResult
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.secrets import registry
+from mirage.secrets.config import SecretRef
 from mirage.secrets.registry import register_secrets
 from mirage.secrets.types import ResolvedSecret
 from mirage.types import (
@@ -161,6 +162,9 @@ async def test_snapshot_restores_graphql_without_compiling_cli_flags() -> None:
     document = "query Items($help: String) { items(help: $help) { id } }"
     config = {
         "base_url": "https://example.test/graphql",
+        "schema_sdl": (
+            "type Query { items(help: String): [Item!]! } type Item { id: ID! }"
+        ),
         "headers": {"Authorization": "snapshot-secret"},
     }
     with Workspace({}) as ws:
@@ -188,6 +192,13 @@ async def test_snapshot_restores_graphql_without_compiling_cli_flags() -> None:
         assert await restored.tools.search("Items", code_mode=True) == []
         (hit,) = await restored.tools.search("Items")
         assert "cli" not in hit and hit["mcp"] == "mcp__tracker__items"
+        assert hit["outputSchema"]["properties"]["items"] == {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}},
+            },
+        }
         assert hit["inputSchema"]["properties"]["help"]["type"] == [
             "string",
             "null",
@@ -330,9 +341,16 @@ async def test_a_cli_override_reads_its_pointer():
         ("openapi", "baseUrl"),
         ("graphql", "base_url"),
         ("graphql", "baseUrl"),
+        ("graphql", "schema_sdl"),
+        ("graphql", "schemaSdl"),
     ],
 )
-async def test_an_override_cannot_save_a_secret_as_a_tool_endpoint(kind, key):
+@pytest.mark.parametrize(
+    "pointer", [POINTER, SecretRef.model_validate(POINTER)]
+)
+async def test_an_override_cannot_save_a_secret_as_a_tool_endpoint(
+    kind, key, pointer
+):
     entry = {ToolKey.NAME: "api"}
     if kind == "mcp":
         entry[ToolKey.MCP] = {MCPKey.TITLE: "API", MCPKey.TOOLS: []}
@@ -346,7 +364,7 @@ async def test_an_override_cannot_save_a_secret_as_a_tool_endpoint(kind, key):
         }
     with pytest.raises(ValueError, match="public"):
         await resolve_tool_overrides(
-            {StateKey.TOOLS: [entry]}, {"api": {key: POINTER}}, None
+            {StateKey.TOOLS: [entry]}, {"api": {key: pointer}}, None
         )
 
 

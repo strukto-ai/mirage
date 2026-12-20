@@ -105,6 +105,7 @@ describe('toStateDict', () => {
     const document = 'query Items($help: String) { items(help: $help) { id } }'
     const config = {
       base_url: 'https://example.test/graphql',
+      schema_sdl: 'type Query { items(help: String): [Item!]! } type Item { id: ID! }',
       headers: { Authorization: 'snapshot-secret' },
     }
     const ws = new Workspace({})
@@ -136,6 +137,14 @@ describe('toStateDict', () => {
       expect(hit).not.toHaveProperty('cli')
       expect(hit).toMatchObject({
         mcp: 'mcp__tracker__items',
+        outputSchema: {
+          properties: {
+            items: {
+              type: 'array',
+              items: { type: 'object', properties: { id: { type: 'string' } } },
+            },
+          },
+        },
         inputSchema: { properties: { help: { type: ['string', 'null'] } } },
       })
     } finally {
@@ -337,6 +346,8 @@ describe('resolveToolOverrides', () => {
     ['openapi', 'baseUrl'],
     ['graphql', 'base_url'],
     ['graphql', 'baseUrl'],
+    ['graphql', 'schema_sdl'],
+    ['graphql', 'schemaSdl'],
   ])('refuses a secret %s endpoint through %s', async (kind, key) => {
     const source =
       kind === 'mcp'

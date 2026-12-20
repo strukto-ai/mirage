@@ -12,8 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import * as z from 'zod'
+import type { ConfigOf } from '../../vfs/secrets.ts'
 import { HTTPConfig } from '../api/config.ts'
 
 /** A GraphQL API whose baseUrl is the full endpoint for every operation. */
-export const GraphQLConfig = HTTPConfig
-export type GraphQLConfig = HTTPConfig
+export const GraphQLConfig = HTTPConfig.safeExtend({
+  schemaSdl: z.string().nullish(),
+})
+export type GraphQLConfig = ConfigOf<typeof GraphQLConfig>

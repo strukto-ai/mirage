@@ -11,19 +11,40 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+from typing import Any
+
 from graphql.error import GraphQLError
 from graphql.language import (
+    DocumentNode,
     FieldNode,
     FragmentDefinitionNode,
+    FragmentSpreadNode,
+    InlineFragmentNode,
     ListTypeNode,
     NamedTypeNode,
+    Node,
     NonNullTypeNode,
     OperationDefinitionNode,
     OperationType,
+    SelectionSetNode,
     TypeNode,
+    Visitor,
     parse,
+    visit,
 )
-from graphql.utilities import value_from_ast_untyped
+from graphql.type import (
+    GraphQLEnumType,
+    GraphQLList,
+    GraphQLNonNull,
+    GraphQLOutputType,
+)
+from graphql.utilities import (
+    TypeInfo,
+    TypeInfoVisitor,
+    build_schema,
+    value_from_ast_untyped,
+)
+from graphql.validation import validate
 
 from mirage.core.graphql.errors import GraphQLSpecError
 from mirage.core.graphql.types import GraphQLOperation, GraphQLSource
@@ -84,9 +105,151 @@ def _input_schema(
     return result
 
 
+def _check_validation_work(document: DocumentNode) -> None:
+    """Bound pairwise field and fragment checks before schema validation.
+
+    Count response names across scopes so inline fragments cannot hide
+    repeated keys. All spreads share one bucket. Walk each definition once,
+    without following potentially cyclic spreads.
+
+    Args:
+        document (DocumentNode): the parsed query document.
+    """
+    pending = [
+        node.selection_set
+        for node in document.definitions
+        if isinstance(node, (OperationDefinitionNode, FragmentDefinitionNode))
+    ]
+    counts: dict[str, int] = {}
+    remaining = 25_000
+    while pending:
+        for selection in pending.pop().selections:
+            if isinstance(selection, FieldNode):
+                key = (selection.alias or selection.name).value
+                if selection.selection_set:
+                    pending.append(selection.selection_set)
+            elif isinstance(selection, InlineFragmentNode):
+                pending.append(selection.selection_set)
+                continue
+            else:
+                key = ""
+            prior = counts.get(key, 0)
+            remaining -= prior
+            if remaining < 0:
+                raise GraphQLSpecError(
+                    "GraphQL validation comparison limit exceeded"
+                )
+            counts[key] = prior + 1
+
+
+class _ResultTypes(Visitor):
+    """Collect the validated field types once, before expanding fragments."""
+
+    def __init__(self, document: DocumentNode, sdl: str) -> None:
+        super().__init__()
+        if not isinstance(sdl, str):
+            raise GraphQLSpecError("invalid GraphQL schema")
+        _check_validation_work(document)
+        try:
+            schema = build_schema(sdl, no_location=True)
+            errors = validate(schema, document)
+        except (GraphQLError, TypeError, ValueError, RecursionError):
+            raise GraphQLSpecError("invalid GraphQL schema") from None
+        if errors:
+            raise GraphQLSpecError("GraphQL document does not match schema")
+        self._types: dict[int, GraphQLOutputType] = {}
+        self._fragments: dict[str, SelectionSetNode] = {}
+        self._info = TypeInfo(schema)
+        visit(document, TypeInfoVisitor(self._info, self))
+        self._remaining = 10_000
+
+    def enter(self, node: Node, *_: Any) -> None:
+        if isinstance(node, FragmentDefinitionNode):
+            self._fragments[node.name.value] = node.selection_set
+        elif isinstance(node, FieldNode):
+            field = self._info.get_type()
+            if field is None:
+                raise GraphQLSpecError(
+                    "GraphQL document does not match schema"
+                )
+            self._types[id(node)] = field
+
+    def _charge(self, count: int) -> None:
+        self._remaining -= count
+        if self._remaining < 0:
+            raise GraphQLSpecError("GraphQL result schema is too large")
+
+    def properties(
+        self, groups: list[SelectionSetNode]
+    ) -> dict[str, JsonValue]:
+        """Merge selections by response key, keeping conditional fields optional."""
+        fields: dict[str, list[FieldNode]] = {}
+        seen: set[str] = set()
+        pending = [node for group in groups for node in group.selections]
+        pending.reverse()
+        while pending:
+            node = pending.pop()
+            self._charge(1)
+            if isinstance(node, FieldNode):
+                key = (node.alias or node.name).value
+                fields.setdefault(key, []).append(node)
+            elif isinstance(node, InlineFragmentNode):
+                pending.extend(reversed(node.selection_set.selections))
+            elif (
+                isinstance(node, FragmentSpreadNode)
+                and node.name.value not in seen
+            ):
+                seen.add(node.name.value)
+                pending.extend(
+                    reversed(self._fragments[node.name.value].selections)
+                )
+        return {
+            key: self._result(self._types[id(nodes[0])], nodes)
+            for key, nodes in fields.items()
+        }
+
+    def _result(
+        self, field: GraphQLOutputType, nodes: list[FieldNode]
+    ) -> dict[str, JsonValue]:
+        non_null = isinstance(field, GraphQLNonNull)
+        inner = field.of_type if isinstance(field, GraphQLNonNull) else field
+        result: dict[str, JsonValue] = {}
+        if isinstance(inner, GraphQLList):
+            self._charge(1)
+            kind = "array"
+            result["items"] = self._result(inner.of_type, nodes)
+        elif isinstance(inner, GraphQLEnumType):
+            self._charge(len(inner.values))
+            kind = "string"
+            result["enum"] = [*inner.values, *([] if non_null else [None])]
+        elif groups := [
+            node.selection_set for node in nodes if node.selection_set
+        ]:
+            kind = "object"
+            result["properties"] = self.properties(groups)
+        else:
+            scalar = _SCALARS.get(inner.name)
+            if scalar is None:
+                return {"not": {"type": "null"}} if non_null else {}
+            kind = scalar
+        result["type"] = kind if non_null else [kind, "null"]
+        return result
+
+
 def _output_schema(
     query: OperationDefinitionNode,
+    types: _ResultTypes | None,
 ) -> dict[str, JsonValue] | None:
+    if types is not None:
+        try:
+            return {
+                "type": "object",
+                "properties": types.properties([query.selection_set]),
+            }
+        except RecursionError:
+            raise GraphQLSpecError(
+                "GraphQL result schema is too deep"
+            ) from None
     properties: dict[str, JsonValue] = {}
     for field in query.selection_set.selections:
         if isinstance(field, FieldNode):
@@ -97,17 +260,23 @@ def _output_schema(
     return {"type": "object", "properties": properties} if properties else None
 
 
-def build_source(document: str) -> GraphQLSource:
-    """Read named queries without a server schema or introspection.
+def build_source(
+    document: str, schema_sdl: str | None = None
+) -> GraphQLSource:
+    """Read named queries locally, optionally checking them against a schema.
 
     Args:
         document (str): the fixed GraphQL document sent with each call.
+        schema_sdl (str | None): the API schema in GraphQL schema definition language.
     """
     try:
         parsed = parse(document, no_location=True)
     except (GraphQLError, RecursionError):
         raise GraphQLSpecError("invalid GraphQL document") from None
 
+    types = (
+        _ResultTypes(parsed, schema_sdl) if schema_sdl is not None else None
+    )
     operations: list[GraphQLOperation] = []
     fragments: set[str] = set()
     commands: set[str] = set()
@@ -143,9 +312,11 @@ def build_source(document: str) -> GraphQLSource:
                 description=f"GraphQL query {operation_id}",
                 input_schema=_input_schema(definition, flags=False),
                 flag_schema=_input_schema(definition, flags=True),
-                output_schema=_output_schema(definition),
+                output_schema=_output_schema(definition, types),
             )
         )
     if not operations:
         raise GraphQLSpecError("a named GraphQL query is required")
-    return GraphQLSource(document=document, operations=tuple(operations))
+    return GraphQLSource(
+        document=document, operations=tuple(operations), schema_sdl=schema_sdl
+    )

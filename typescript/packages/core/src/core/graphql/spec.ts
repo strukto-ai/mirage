@@ -14,11 +14,24 @@
 
 import {
   OperationTypeNode,
+  type DocumentNode,
+  type FieldNode,
   type OperationDefinitionNode,
+  type SelectionSetNode,
   type TypeNode,
 } from 'graphql/language/ast.js'
 import { Kind } from 'graphql/language/kinds.js'
 import { parse } from 'graphql/language/parser.js'
+import { visit } from 'graphql/language/visitor.js'
+import {
+  type GraphQLOutputType,
+  isEnumType,
+  isListType,
+  isNonNullType,
+} from 'graphql/type/definition.js'
+import { buildSchema } from 'graphql/utilities/buildASTSchema.js'
+import { TypeInfo, visitWithTypeInfo } from 'graphql/utilities/TypeInfo.js'
+import { validate } from 'graphql/validation/validate.js'
 import { valueFromASTUntyped } from 'graphql/utilities/valueFromASTUntyped.js'
 
 import type { JsonValue } from '../../types.ts'
@@ -71,7 +84,139 @@ function inputSchema(query: OperationDefinitionNode, flags: boolean): Record<str
   return result
 }
 
-function outputSchema(query: OperationDefinitionNode): Record<string, JsonValue> | null {
+/** Bound pairwise checks before validation. Count response names across
+ * scopes and all fragment spreads together, without following spreads. */
+function checkValidationWork(document: DocumentNode): void {
+  const counts = new Map<string, number>()
+  let remaining = 25_000
+  const charge = (key: string): void => {
+    const prior = counts.get(key) ?? 0
+    remaining -= prior
+    if (remaining < 0) throw new GraphQLSpecError('GraphQL validation comparison limit exceeded')
+    counts.set(key, prior + 1)
+  }
+  visit(document, {
+    Field: (node) => {
+      charge((node.alias ?? node.name).value)
+    },
+    FragmentSpread: () => {
+      charge('')
+    },
+  })
+}
+
+/** Collect the validated field types once, before expanding fragments. */
+class ResultTypes {
+  private readonly types = new Map<FieldNode, GraphQLOutputType>()
+  private readonly fragments = new Map<string, SelectionSetNode>()
+  private remaining = 10_000
+
+  constructor(document: DocumentNode, sdl: unknown) {
+    if (typeof sdl !== 'string') throw new GraphQLSpecError('invalid GraphQL schema')
+    checkValidationWork(document)
+    let schema
+    let errors
+    try {
+      schema = buildSchema(sdl, { noLocation: true })
+      errors = validate(schema, document)
+    } catch {
+      throw new GraphQLSpecError('invalid GraphQL schema')
+    }
+    if (errors.length) throw new GraphQLSpecError('GraphQL document does not match schema')
+    const info = new TypeInfo(schema)
+    visit(
+      document,
+      visitWithTypeInfo(info, {
+        FragmentDefinition: (node) => {
+          this.fragments.set(node.name.value, node.selectionSet)
+        },
+        Field: (node) => {
+          const field = info.getType()
+          if (field != null) this.types.set(node, field)
+        },
+      }),
+    )
+  }
+
+  private charge(count: number): void {
+    this.remaining -= count
+    if (this.remaining < 0) throw new GraphQLSpecError('GraphQL result schema is too large')
+  }
+
+  /** Merge selections by response key, including conditional fields as optional. */
+  properties(groups: SelectionSetNode[]): Record<string, JsonValue> {
+    const fields = new Map<string, FieldNode[]>()
+    const seen = new Set<string>()
+    const pending = groups.flatMap((group) => group.selections).reverse()
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+      this.charge(1)
+      if (node.kind === Kind.FIELD) {
+        const key = (node.alias ?? node.name).value
+        const nodes = fields.get(key)
+        if (nodes) nodes.push(node)
+        else fields.set(key, [node])
+      } else if (node.kind === Kind.INLINE_FRAGMENT) {
+        pending.push(...[...node.selectionSet.selections].reverse())
+      } else if (!seen.has(node.name.value)) {
+        seen.add(node.name.value)
+        const fragment = this.fragments.get(node.name.value)
+        if (fragment === undefined)
+          throw new GraphQLSpecError('GraphQL document does not match schema')
+        pending.push(...[...fragment.selections].reverse())
+      }
+    }
+    const properties = Object.create(null) as Record<string, JsonValue>
+    for (const [key, nodes] of fields) {
+      const [first] = nodes
+      const field = first && this.types.get(first)
+      if (field === undefined) throw new GraphQLSpecError('GraphQL document does not match schema')
+      properties[key] = this.result(field, nodes)
+    }
+    return properties
+  }
+
+  private result(field: GraphQLOutputType, nodes: FieldNode[]): Record<string, JsonValue> {
+    const nonNull = isNonNullType(field)
+    const inner = nonNull ? field.ofType : field
+    const result: Record<string, JsonValue> = {}
+    let kind: string
+    if (isListType(inner)) {
+      this.charge(1)
+      kind = 'array'
+      result.items = this.result(inner.ofType, nodes)
+    } else if (isEnumType(inner)) {
+      this.charge(inner.getValues().length)
+      kind = 'string'
+      result.enum = [...inner.getValues().map((value) => value.name), ...(nonNull ? [] : [null])]
+    } else {
+      const groups = nodes.flatMap((node) => node.selectionSet ?? [])
+      if (groups.length) {
+        kind = 'object'
+        result.properties = this.properties(groups)
+      } else {
+        const scalar = SCALARS.get(inner.name)
+        if (scalar === undefined) return nonNull ? { not: { type: 'null' } } : {}
+        kind = scalar
+      }
+    }
+    result.type = nonNull ? kind : [kind, 'null']
+    return result
+  }
+}
+
+function outputSchema(
+  query: OperationDefinitionNode,
+  types: ResultTypes | null,
+): Record<string, JsonValue> | null {
+  if (types !== null) {
+    try {
+      return { type: 'object', properties: types.properties([query.selectionSet]) }
+    } catch (error) {
+      if (error instanceof RangeError)
+        throw new GraphQLSpecError('GraphQL result schema is too deep')
+      throw error
+    }
+  }
   const properties = Object.create(null) as Record<string, JsonValue>
   for (const field of query.selectionSet.selections) {
     if (field.kind === Kind.FIELD) {
@@ -82,8 +227,8 @@ function outputSchema(query: OperationDefinitionNode): Record<string, JsonValue>
   return Object.keys(properties).length ? { type: 'object', properties } : null
 }
 
-/** Read named queries without a server schema or introspection. */
-export function buildSource(document: string): GraphQLSource {
+/** Read named queries locally, optionally checking them against a schema. */
+export function buildSource(document: string, schemaSdl?: unknown): GraphQLSource {
   let parsed
   try {
     parsed = parse(document, { noLocation: true })
@@ -91,6 +236,7 @@ export function buildSource(document: string): GraphQLSource {
     throw new GraphQLSpecError('invalid GraphQL document')
   }
 
+  const types = schemaSdl == null ? null : new ResultTypes(parsed, schemaSdl)
   const operations: GraphQLOperation[] = []
   const fragments = new Set<string>()
   const commands = new Set<string>()
@@ -119,9 +265,9 @@ export function buildSource(document: string): GraphQLSource {
       description: `GraphQL query ${operationId}`,
       inputSchema: inputSchema(definition, false),
       flagSchema: inputSchema(definition, true),
-      outputSchema: outputSchema(definition),
+      outputSchema: outputSchema(definition, types),
     })
   }
   if (!operations.length) throw new GraphQLSpecError('a named GraphQL query is required')
-  return { document, operations }
+  return { document, operations, ...(typeof schemaSdl === 'string' ? { schemaSdl } : {}) }
 }

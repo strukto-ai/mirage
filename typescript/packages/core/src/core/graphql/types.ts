@@ -30,4 +30,6 @@ export interface GraphQLOperation {
 export interface GraphQLSource {
   readonly document: string
   readonly operations: readonly GraphQLOperation[]
+  /** Public schema used to type the results. */
+  readonly schemaSdl?: string
 }

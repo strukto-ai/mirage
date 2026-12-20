@@ -86,7 +86,6 @@ from mirage.runtime.types import CODE_MODE, CodeMode, Language, ScriptSource
 from mirage.secrets.config import SecretSource
 from mirage.secrets.sources import (
     config_holds_pointer,
-    is_config_pointer,
     resolve_config_secrets,
     resolve_sources_for,
 )
@@ -341,6 +340,10 @@ def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
         }
     elif isinstance(source, GraphQLSource):
         entry[ToolKey.GRAPHQL] = source.document
+        if entry[ToolKey.CONFIG] is not None:
+            entry[ToolKey.CONFIG].pop("schema_sdl", None)
+        if source.schema_sdl is not None:
+            entry[ToolKey.SCHEMA_SDL] = source.schema_sdl
     elif isinstance(source, OpenAPISource):
         entry[ToolKey.OPENAPI] = {
             OpenAPIKey.TITLE: source.title,
@@ -392,13 +395,32 @@ def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
     return entry
 
 
+def _saved_tool_config(entry: dict[str, Any]) -> dict[str, Any] | None:
+    config: dict[str, Any] | None = entry.get(ToolKey.CONFIG)
+    if ToolKey.GRAPHQL not in entry or config is None:
+        return config
+    config = dict(config)
+    for local, key in (("baseUrl", "base_url"), ("schemaSdl", "schema_sdl")):
+        if local in config:
+            if key in config:
+                raise ValueError(f"duplicate GraphQL {key} in snapshot")
+            config[key] = config.pop(local)
+    if ToolKey.SCHEMA_SDL in entry:
+        if "schema_sdl" in config:
+            raise ValueError("duplicate GraphQL schema_sdl in snapshot")
+        config["schema_sdl"] = entry[ToolKey.SCHEMA_SDL]
+    return config
+
+
 def cli_spec_from_entry(
     entry: dict[str, Any],
+    config: dict[str, Any] | None = None,
 ) -> str | CLI | StructuredSource:
     """Restore the source before the registry selects its interfaces.
 
     Args:
         entry (dict[str, Any]): one captured ``tools`` entry.
+        config (dict[str, Any] | None): the replacement configuration, if any.
 
     Raises:
         ValueError: the captured script names a language no runtime can
@@ -430,7 +452,11 @@ def cli_spec_from_entry(
             return command_for(server, entry[ToolKey.NAME], True) or server
         return server
     if ToolKey.GRAPHQL in entry:
-        return build_source(entry[ToolKey.GRAPHQL])
+        if config is None:
+            config = _saved_tool_config(entry)
+        return build_source(
+            entry[ToolKey.GRAPHQL], (config or {}).get("schema_sdl")
+        )
     described = entry.get(ToolKey.OPENAPI)
     if isinstance(described, dict):
         return OpenAPISource(
@@ -752,12 +778,20 @@ async def resolve_tool_overrides(
         source = cli.source if isinstance(cli, CLI) else cli
         if (
             isinstance(source, MCPSource)
-            and is_config_pointer(config.get("url"))
+            and config_holds_pointer({"url": config.get("url")})
         ) or (
             isinstance(source, (OpenAPISource, GraphQLSource))
-            and any(
-                is_config_pointer(config.get(key))
-                for key in ("spec", "base_url", "baseUrl")
+            and config_holds_pointer(
+                {
+                    key: config.get(key)
+                    for key in (
+                        "spec",
+                        "base_url",
+                        "baseUrl",
+                        "schema_sdl",
+                        "schemaSdl",
+                    )
+                }
             )
         ):
             raise ValueError(
@@ -955,8 +989,10 @@ def build_mount_args(
             # survives the round trip like a shared live VFS.
             spec, config = override
         else:
-            spec = cli_spec_from_entry(e)
-            config = override if override is not None else e[ToolKey.CONFIG]
+            config = (
+                override if override is not None else _saved_tool_config(e)
+            )
+            spec = cli_spec_from_entry(e, config)
         if (
             isinstance(spec, (str, CLI))
             and ToolKey.CODE_MODE not in e
@@ -1595,7 +1631,10 @@ def reusable_tools(ws: WorkspaceLike) -> ToolOverrides:
     for install in ws.registry.tools.registrations().values():
         name = tool_name(install)
         if isinstance(install, StructuredInstall):
-            overrides[name] = revealed_config_dump(install.config)
+            config = revealed_config_dump(install.config)
+            if isinstance(install.source, GraphQLSource):
+                config["schema_sdl"] = install.source.schema_sdl
+            overrides[name] = config
         else:
             overrides[name] = (
                 install.cli,
