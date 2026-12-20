@@ -100,3 +100,38 @@ describe('runCommandTree under a cancelled line', () => {
     ])
   })
 })
+
+it('passes the long short-circuit tree to postExecute', async () => {
+  const seen: Record<string, unknown>[] = []
+  const ws = new Workspace(
+    {},
+    {
+      policies: [
+        {
+          postExecute(ctx) {
+            seen.push(ctx.results)
+            return null
+          },
+        },
+      ],
+    },
+  )
+  try {
+    const result = await ws.shell('true' + ' || false'.repeat(4096) + ' && echo last')
+    expect(result.exitCode).toBe(0)
+    expect(result.stdoutText).toBe('last\n')
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.op).toBe('&&')
+    const [first, right] = seen[0]?.children as Record<string, unknown>[]
+    expect(right?.command).toBe('echo')
+    let left = first
+    for (let i = 0; i < 4096; i++) {
+      if (left?.op !== '||' || !Array.isArray(left.children) || left.children.length !== 1)
+        throw new Error(`expected one executed operand at position ${String(i)}`)
+      left = left.children[0] as Record<string, unknown>
+    }
+    expect(left?.command).toBe('true')
+  } finally {
+    await ws.close()
+  }
+})

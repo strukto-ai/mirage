@@ -1588,6 +1588,24 @@ def _moves(
     return moved_in_last_stage and changes_options
 
 
+def _list_children(node: Any) -> Iterator[Any]:
+    """Walk nested AND-OR lists in source order within one shell scope.
+
+    Keep the original operands so redirects and policy locations still
+    resolve against their parents. The enclosing scope handles a trailing &.
+
+    Args:
+        node (Any): The list whose operands share this scope.
+    """
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if current.type == NodeType.LIST:
+            pending.extend(reversed(current.children))
+        else:
+            yield current
+
+
 def _walk_children(
     node: Any,
     session: SessionState,
@@ -1611,7 +1629,10 @@ def _walk_children(
         elsewhere (tuple[SessionState, ...]): the other places the
             scope may begin in.
     """
-    for child in node.children:
+    children = (
+        _list_children(node) if node.type == NodeType.LIST else node.children
+    )
+    for child in children:
         background = is_backgrounded(child)
         child_pipeline = (
             dataclasses.replace(

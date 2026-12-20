@@ -17,6 +17,7 @@ import pytest
 from mirage.execution.job import JobTable
 from mirage.io import IOResult
 from mirage.io.types import materialize
+from mirage.policy import ExecuteResultContext, Policy
 from mirage.shell.parse import parse
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
@@ -135,3 +136,28 @@ async def test_cross_mount_exec_node_success_has_no_stderr():
     io, exec_node = await _cross_node("cp /a/f.txt /b/f.txt")
     assert exec_node.exit_code == 0
     assert not (exec_node.stderr or b"")
+
+
+@pytest.mark.asyncio
+async def test_post_execute_receives_long_short_circuit_tree() -> None:
+    seen = []
+
+    class Capture(Policy):
+        async def post_execute(self, ctx: ExecuteResultContext) -> None:
+            seen.append(ctx.results)
+
+    ws = Workspace({}, policies=[Capture()])
+    try:
+        result = await ws.shell("true" + " || false" * 4096 + " && echo last")
+        assert result.exit_code == 0
+        assert await result.stdout_str() == "last\n"
+        (tree,) = seen
+        assert tree["op"] == "&&"
+        left, right = tree["children"]
+        assert right["command"] == "echo"
+        for _ in range(4096):
+            assert left["op"] == "||"
+            (left,) = left["children"]
+        assert left["command"] == "true"
+    finally:
+        await ws.close()

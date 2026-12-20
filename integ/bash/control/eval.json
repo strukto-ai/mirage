@@ -279,6 +279,41 @@
         "stdout": "f:q\nf:r\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "ctl_eval_long_or_list_short_circuits_before_final_and",
+      "seq": 502888,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(printf -v chain ' || false%.0s' {1..4096}; eval \"echo first$chain && echo last\")",
+      "expect": {
+        "exit": 0,
+        "stdout": "first\nlast\n",
+        "stderr": ""
+      }
     }
   ]
 }
