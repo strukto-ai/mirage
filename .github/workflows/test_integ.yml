@@ -102,6 +102,8 @@ jobs:
             # Backend core/*/fs operations, core/*/paginate, CLI helpers in
             # commands/cli/builtin and workspace/planner walks use these
             # whole-host filters in both languages.
+            # workspace/agent actions and workspace/tools registrations use
+            # these whole-host filters and the runtime filters below.
             # Shared S3 types and VFS find options use these filters too;
             # the extracted Pyodide config also remains in runtime's TS glob.
             # Shared utils/abort primitives stay in both whole-host filters

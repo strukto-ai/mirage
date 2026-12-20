@@ -135,6 +135,19 @@ describe('opencode mirageTools.write', () => {
 })
 
 describe('opencode mirageTools.edit', () => {
+  it('refuses a text edit that would corrupt bytes outside the match', async () => {
+    const ws = mkWs()
+    const data = new Uint8Array([97, 255])
+    await ws.vfs.write('/binary', data)
+    const out = await callTool(mirageTools(ws).edit, {
+      filePath: '/binary',
+      oldString: 'a',
+      newString: 'b',
+    })
+    expect(out).toBe("Error: file '/binary' is not valid UTF-8")
+    expect(await ws.vfs.read('/binary')).toEqual(data)
+  })
+
   it('replaces single occurrence', async () => {
     const ws = mkWs()
     await ws.vfs.write('/f.txt', 'foo bar baz')

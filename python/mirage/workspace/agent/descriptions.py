@@ -45,7 +45,7 @@ WRITE_DESCRIPTION = (
 )
 
 EDIT_DESCRIPTION = (
-    "Replace a string in an existing file on the Mirage virtual filesystem. "
+    "Replace a string in a UTF-8 file on the Mirage virtual filesystem. "
     "Fails if the file changed since it was last read, old_string is not "
     "found, or old_string appears more than once. "
     "Pass replace_all=true (default false) to replace every occurrence. To "

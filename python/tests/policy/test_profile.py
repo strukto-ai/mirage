@@ -65,8 +65,8 @@ from mirage.types import (
 from mirage.utils.abort import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.agent.io_text import with_decision
 from mirage.workspace.session.state import seed_var
-from mirage.workspace.tools.io_text import with_decision
 from tests.fixtures.vfs_io import dispatched
 
 

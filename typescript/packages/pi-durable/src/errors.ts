@@ -15,7 +15,7 @@
 import { FileError, toError, type FileErrorCode } from '@earendil-works/pi-durable/env'
 import { classify } from '@struktoai/mirage-core/errors/classify'
 import type { FsCondition } from '@struktoai/mirage-core/errors/types'
-import { errorText } from '@struktoai/mirage-core/workspace/tools/io_text'
+import { errorText } from '@struktoai/mirage-core/workspace/agent/io_text'
 
 const CODES: Partial<Record<FsCondition, FileErrorCode>> = {
   ENOENT: 'not_found',

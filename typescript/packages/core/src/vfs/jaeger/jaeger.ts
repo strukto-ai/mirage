@@ -38,8 +38,8 @@ export class JaegerVFS extends BaseVFS<JaegerAccessor> {
     stat: ['entry'],
   } as const
 
-  override readdir(path: PathSpec): Promise<FileStat[] | DirListing> {
-    return jaegerReaddir(this.accessor, path)
+  override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
+    return jaegerReaddir(this.accessor, path, null, null, handed?.limit)
   }
 
   override async read(path: PathSpec): Promise<Uint8Array> {

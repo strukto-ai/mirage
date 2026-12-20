@@ -23,7 +23,7 @@ from typing import Any, Concatenate, Literal, ParamSpec, Protocol, TypeVar
 from mirage.context import strongest_under_session
 from mirage.core.render.json import compact_json_text
 from mirage.errors.types import StaleWriteError
-from mirage.io.types import IOResult
+from mirage.io.types import IOResult, materialize
 from mirage.policy.decisions import Decisions
 from mirage.policy.match import closed, runs
 from mirage.runtime.types import CodeMode, CodeRuntime
@@ -33,30 +33,31 @@ from mirage.types import MOUNT_MODE_RANK, JsonValue, MountMode
 from mirage.utils.activity import Activity
 from mirage.utils.hidden import path_visible
 from mirage.utils.path import gnu_dirname
-from mirage.workspace.files import Files
+from mirage.workspace.agent.constants import INTERPRETERS
+from mirage.workspace.agent.descriptions import (
+    code_execute_description,
+    code_execute_input,
+)
+from mirage.workspace.agent.file_version import FileVersionTracker
+from mirage.workspace.agent.io_text import (
+    decode,
+    error_text,
+    io_to_str,
+    line_window,
+    replace_text,
+)
+from mirage.workspace.files import Files, path_mode
 from mirage.workspace.mount.registry import DEV_PREFIX, MountEntry
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.catalog import ToolEntry, search_tools, sources
 from mirage.workspace.tools.constants import (
-    INTERPRETERS,
     SEARCH_LIMIT,
     TOOL_NAMES,
 )
-from mirage.workspace.tools.file_version import FileVersionTracker
 from mirage.workspace.tools.functions import (
     ToolFunction,
     invoke_function,
     mcp_text,
-)
-from mirage.workspace.tools.io_text import (
-    decode,
-    error_text,
-    io_to_str,
-    replace_text,
-)
-from mirage.workspace.tools.tool_descriptions import (
-    code_execute_description,
-    code_execute_input,
 )
 from mirage.workspace.tools.types import (
     CLIInvocation,
@@ -195,7 +196,9 @@ def batch_result(
     )
 
 
-def number_lines(text: str, offset: int, limit: int) -> str:
+def number_lines(
+    text: str, offset: int, limit: int, *, skipped: int = 0
+) -> str:
     """Render a slice of a file the way the read tool reports it.
 
     Splits on newlines only. `str.splitlines` would also break on
@@ -207,6 +210,7 @@ def number_lines(text: str, offset: int, limit: int) -> str:
         text (str): The decoded file content.
         offset (int): First line to show, zero-based.
         limit (int): Maximum number of lines to show.
+        skipped (int): Lines already discarded from the stream.
 
     Returns:
         str: The numbered lines, joined.
@@ -220,7 +224,8 @@ def number_lines(text: str, offset: int, limit: int) -> str:
             lines.append(parts[-1])
     sliced = lines[offset : offset + limit]
     return "".join(
-        f"{i + offset + 1:>6}\t{line}" for i, line in enumerate(sliced)
+        f"{i + skipped + offset + 1:>6}\t{line}"
+        for i, line in enumerate(sliced)
     )
 
 
@@ -439,15 +444,26 @@ class MirageToolOperations:
         if not path.startswith("/"):
             path = self._session.state.cwd.rstrip("/") + "/" + path
         try:
-            data = await versions.read(path)
+            if await path_mode(versions.vfs, path) == MountMode.READ:
+                if offset < 0 or limit < 0:
+                    data = await versions.vfs.read(path)
+                    return ToolResult(
+                        number_lines(decode(data), offset, limit)
+                    )
+                stream = await versions.vfs.read(path, stream=True)
+                data = await materialize(line_window(stream, offset, limit))
+                return ToolResult(
+                    number_lines(decode(data), 0, limit, skipped=offset)
+                )
+            data, mark_seen = await versions.read(path)
         except (OSError, ValueError) as exc:
             if await missing(versions.vfs, path):
                 return ToolResult(f"Error: file '{path}' not found", True)
             return ToolResult(error_text(exc), True)
         text = decode(data)
         lines = text.count("\n") + (1 if text and text[-1] != "\n" else 0)
-        if offset <= 0 and offset + limit >= lines:
-            versions.mark_seen(path)
+        if offset == 0 and limit >= lines:
+            mark_seen()
         return ToolResult(number_lines(text, offset, limit))
 
     async def write(self, path: str, content: str) -> ToolResult:
@@ -553,7 +569,7 @@ class MirageToolOperations:
         several = len(edits) > 1
         for path, steps in files.values():
             try:
-                content = decode(await versions.read_for_edit(path))
+                content = await versions.read_for_edit(path)
             except StaleWriteError as exc:
                 return ToolResult(error_text(exc), True)
             except (OSError, ValueError) as exc:

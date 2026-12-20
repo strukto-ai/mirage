@@ -19,7 +19,7 @@ import * as z from 'zod'
 import {
   MirageToolOperations,
   type MirageToolOperationsOptions,
-} from '@struktoai/mirage-core/workspace/tools/tool_operations'
+} from '@struktoai/mirage-core/workspace/agent/operations'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import {
   EDIT_DESCRIPTION,
@@ -36,14 +36,14 @@ import {
   SHELL_INPUT,
   WRITE_DESCRIPTION,
   WRITE_INPUT,
-} from '@struktoai/mirage-core/workspace/tools/tool_descriptions'
+} from '@struktoai/mirage-core/workspace/agent/descriptions'
 
 /**
  * An in-process MCP server exposing the Mirage tools; pass it to
  * `options.mcpServers`.
  *
  * The SDK takes zod shapes, so each one restates its tool's input schema
- * from `tool_descriptions`, descriptions read off the same constants. The
+ * from `workspace/agent/descriptions`, descriptions read off the same constants. The
  * server carries the tools the session's profile leaves it
  * (`MirageToolOperations.names`).
  */

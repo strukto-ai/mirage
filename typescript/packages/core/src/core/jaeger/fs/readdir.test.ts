@@ -19,6 +19,8 @@ import { rowsOf } from '../../hierarchy/probe.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import type { JaegerTransport } from '../client.ts'
 import type { JaegerConfig } from '../../../vfs/jaeger/config.ts'
+import { JaegerVFS } from '../../../vfs/jaeger/jaeger.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { jsonBytes } from '../../render/json.ts'
 import { readdir } from './readdir.ts'
 
@@ -135,6 +137,9 @@ describe('jaeger readdir', () => {
     await readdir(
       accessor(transport, { defaultTraceLimit: 5, defaultFromTimestamp: '2026-01-01T00:00:00Z' }),
       spec('/services/checkout/traces'),
+      null,
+      null,
+      10,
     )
     const call = transport.calls.find((c) => c.path === '/api/v3/traces')
     expect(call?.query?.['query.search_depth']).toBe(5)
@@ -163,3 +168,29 @@ describe('jaeger trace window', () => {
     expect((out as DirListing).window).toBe(true)
   })
 })
+
+it.each([false, true])(
+  'caps a walk without replacing the trace window (extra=%s)',
+  async (extra) => {
+    const root = '/j/services/checkout/traces'
+    const one = batch(TRACE_B, TRACE_B.toUpperCase())
+    const both = batch('invalid', TRACE_B, TRACE_A, TRACE_B.toUpperCase())
+    const bodies = { ...SERVICES, '/api/v3/traces': extra ? both : one }
+    const transport = new RecordingTransport(bodies)
+    const mount = new JaegerVFS({ accessor: accessor(transport, { defaultTraceLimit: 5 }) })
+    const ws = new Workspace({ '/j': mount })
+    try {
+      const limited = await ws.dispatch('readdir', root, [], { limit: 1 })
+      expect(limited).toEqual([`${root}/${TRACE_B}.json`])
+      const stat = await ws.vfs.stat(`${root}/${TRACE_B}.json`)
+      expect(stat.size).toBe(jsonBytes(one.result).byteLength)
+      bodies['/api/v3/traces'] = both
+      const complete = await ws.dispatch('readdir', root)
+      expect(complete).toEqual([`${root}/${TRACE_B}.json`, `${root}/${TRACE_A}.json`])
+      const calls = transport.calls.filter((call) => call.path === '/api/v3/traces')
+      expect(calls.map((call) => call.query?.['query.search_depth'])).toEqual([1, 5])
+    } finally {
+      await ws.close()
+    }
+  },
+)

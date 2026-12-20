@@ -496,7 +496,9 @@ session.tools.names() -> tuple[str, ...]
 
 `names()` lists the built-in tools the session's [profile](/home/policy/explain#which-tools-the-agent-gets) allows. Pass a name and the model's JSON arguments to `call`. The result carries the output in `text` and marks failures with `is_error`.
 
-`write` and `edit` refuse an existing file until the session has read it in full. If the file changes, read it again. Every caller in the session shares that record.
+Built-in file actions use the session's VFS and its permissions. On a read-only path, `read` stops pulling a stream once it has the requested lines. A renderer or a policy that inspects the whole result can still require the full file.
+
+On a writable path, `read` and `edit` use the stored bytes so an edit preserves any content a custom renderer leaves out. `write` requires a full read of the current version before replacing an existing file. A preview of a changed file cannot authorize an overwrite. Use `edit` for a targeted replacement in a UTF-8 file. If any file contains invalid UTF-8, the whole edit batch fails before writing. It checks for changes since the latest read, including a preview. Callers in the same session share these checks.
 
 | Tool | Answers |
 | --- | --- |
@@ -513,7 +515,7 @@ session.tools.names() -> tuple[str, ...]
   <ResponseField name="is_error" type="bool">`True` when the call failed.</ResponseField>
 </Expandable>
 
-`mirage.workspace.tools.tool_descriptions` has each tool's description and JSON schema to hand the model, and the [agent adapters](/python/agents/index) wire the tools into each framework. `MirageToolOperations(session, stale_write_protection=False)`, from `mirage.workspace.tools.tool_operations`, turns the read guard off.
+`mirage.workspace.agent.descriptions` has each tool's description and JSON schema to hand the model, and the [agent adapters](/python/agents/index) wire the tools into each framework. `MirageToolOperations(session, stale_write_protection=False)`, from `mirage.workspace.agent.operations`, turns the read guard off.
 
 ```python
 await session.tools.call("read", {"path": "/notes.txt"})

@@ -12,15 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ensureParents } from '@struktoai/mirage-core/workspace/tools/tool_operations'
+import { ensureParents } from '@struktoai/mirage-core/workspace/agent/operations'
 import { tool, type Plugin, type ToolContext, type ToolDefinition } from '@opencode-ai/plugin'
 import type { Workspace } from '@struktoai/mirage-node'
 import { encodeBase64 } from '@struktoai/mirage-core/utils/base64'
 import { singleQuote } from '@struktoai/mirage-core/utils/quote'
-import { FileVersionTracker } from '@struktoai/mirage-core/workspace/tools/file_version'
+import { FileVersionTracker } from '@struktoai/mirage-core/workspace/agent/file_version'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
-import { readWorkspaceFile } from '@struktoai/mirage-core/workspace/tools/read_file'
-import { decode, replaceText, withDecision } from '@struktoai/mirage-core/workspace/tools/io_text'
+import { readWorkspaceFile } from '@struktoai/mirage-core/workspace/agent/read_file'
+import { replaceText, withDecision } from '@struktoai/mirage-core/workspace/agent/io_text'
 
 const z = tool.schema
 
@@ -107,7 +107,11 @@ export function mirageTools(
       const w = await resolveWs(ws, ctx)
       const versions = trackerFor(trackers, w, ctx, staleWriteProtection, sessionId)
       try {
-        const result = await readWorkspaceFile(versions.vfs, filePath, versions.read.bind(versions))
+        const result = await readWorkspaceFile(
+          versions.vfs,
+          filePath,
+          async (path) => (await versions.read(path)).data,
+        )
         if (result.kind === 'text') return result.content
         if (result.kind === 'image' || result.kind === 'file') {
           const filename = result.path.split('/').pop() ?? result.path
@@ -167,7 +171,7 @@ export function mirageTools(
       const versions = trackerFor(trackers, w, ctx, staleWriteProtection, sessionId)
       let current: string
       try {
-        current = decode(await versions.readForEdit(filePath))
+        current = await versions.readForEdit(filePath)
       } catch (err) {
         if (await versions.vfs.exists(filePath)) return `Error: ${errMsg(err)}`
         return `Error: file '${filePath}' not found`

@@ -13,8 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { strongestUnderSession } from '../../context/session_context.ts'
-import { type ToolFunction, invokeFunction, mcpText } from './functions.ts'
-import { type Files, withCaller } from '../files.ts'
+import { type ToolFunction, invokeFunction, mcpText } from '../tools/functions.ts'
+import { materialize } from '../../io/types.ts'
+import { type Files, pathMode, withCaller } from '../files.ts'
 import type { Decisions } from '../../policy/decisions.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
 import { type JsonValue, MOUNT_MODE_RANK, MountMode } from '../../types.ts'
@@ -33,16 +34,17 @@ import type { MountEntry } from '../mount/mount.ts'
 import { DEV_PREFIX } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import type { ExecuteResult, SessionExecuteOptions } from '../workspace/types.ts'
-import { INTERPRETERS, TOOL_NAMES } from './constants.ts'
-import { type ToolEntry, searchTools, sources } from './catalog.ts'
-import type { ToolMatch, ToolSourceSummary } from './types.ts'
-import { codeExecuteDescription, codeExecuteInput } from './tool_descriptions.ts'
+import { INTERPRETERS } from './constants.ts'
+import { TOOL_NAMES } from '../tools/constants.ts'
+import { type ToolEntry, searchTools, sources } from '../tools/catalog.ts'
+import type { ToolMatch, ToolSourceSummary } from '../tools/types.ts'
+import { codeExecuteDescription, codeExecuteInput } from './descriptions.ts'
 import { FileVersionTracker } from './file_version.ts'
-import { decode, errorText, ioToStr, replaceText } from './io_text.ts'
+import { decode, errorText, ioToStr, lineWindow, replaceText } from './io_text.ts'
 import { mediaOf, type WorkspaceMediaRead } from './read_file.ts'
 import { getLogger } from '../../utils/log.ts'
 
-const logger = getLogger('mirage.workspace.tools.tool_operations')
+const logger = getLogger('mirage.workspace.agent.operations')
 
 export interface ToolResult {
   [key: string]: unknown
@@ -108,11 +110,13 @@ export interface MirageToolOperationsOptions {
  * newlines only, each line kept with its terminator. Mirrors Python's
  * number_lines.
  */
-function numberLines(text: string, offset: number, limit: number): string {
+function numberLines(text: string, offset: number, limit: number, skipped = 0): string {
   const raw = text.length === 0 ? [] : text.split(/(?<=\n)/)
   const lines = raw.length > 0 && raw[raw.length - 1] === '' ? raw.slice(0, -1) : raw
   const sliced = lines.slice(offset, offset + limit)
-  return sliced.map((line, i) => `${String(i + offset + 1).padStart(6)}\t${line}`).join('')
+  return sliced
+    .map((line, i) => `${String(i + skipped + offset + 1).padStart(6)}\t${line}`)
+    .join('')
 }
 
 function textResult(text: string): ToolResult {
@@ -494,13 +498,27 @@ export class MirageToolOperations {
     return oneCall(this.session, async (vfs) => {
       const versions = (await this.versions()).through(vfs)
       const path = given.startsWith('/') ? given : `${rstripSlash(this.session.state.cwd)}/${given}`
-      let data: Uint8Array
+      let file
       try {
-        data = await versions.read(path)
+        if ((await pathMode(vfs, path)) === MountMode.READ) {
+          if (
+            !Number.isSafeInteger(offset) ||
+            offset < 0 ||
+            !Number.isSafeInteger(limit) ||
+            limit < 0
+          ) {
+            const data = await vfs.read(path)
+            return textResult(numberLines(decode(data), offset, limit))
+          }
+          const stream = await vfs.read(path, { stream: true })
+          const data = await materialize(lineWindow(stream, offset, limit))
+          return textResult(numberLines(decode(data), 0, limit, offset))
+        }
+        file = await versions.read(path)
       } catch (err) {
         return this.readFailure(versions, path, err)
       }
-      return this.numbered(versions, path, data, offset, limit)
+      return this.numbered(file.data, file.markSeen, offset, limit)
     })
   }
 
@@ -517,15 +535,15 @@ export class MirageToolOperations {
   ): Promise<ToolResult | WorkspaceMediaRead> {
     const versions = await this.versions()
     const path = given.startsWith('/') ? given : `${rstripSlash(this.session.state.cwd)}/${given}`
-    let data: Uint8Array
+    let file
     try {
-      data = await versions.read(path)
+      file = await versions.read(path)
     } catch (err) {
       return this.readFailure(versions, path, err)
     }
-    const media = mediaOf(path, data)
-    if (media === undefined) return this.numbered(versions, path, data, offset, limit)
-    versions.markSeen(path)
+    const media = mediaOf(path, file.data)
+    if (media === undefined) return this.numbered(file.data, file.markSeen, offset, limit)
+    file.markSeen()
     return media
   }
 
@@ -541,15 +559,14 @@ export class MirageToolOperations {
   }
 
   private numbered(
-    versions: FileVersionTracker,
-    path: string,
     data: Uint8Array,
+    markSeen: () => void,
     offset: number,
     limit: number,
   ): ToolResult {
     const text = decode(data)
     const lines = (text.match(/\n/g)?.length ?? 0) + (text !== '' && !text.endsWith('\n') ? 1 : 0)
-    if (offset <= 0 && offset + limit >= lines) versions.markSeen(path)
+    if (offset === 0 && limit >= lines) markSeen()
     return textResult(numberLines(text, offset, limit))
   }
 
@@ -646,7 +663,7 @@ export class MirageToolOperations {
       for (const [path, steps] of files.values()) {
         let content: string
         try {
-          content = decode(await versions.readForEdit(path))
+          content = await versions.readForEdit(path)
         } catch (err) {
           if (isStaleWrite(err)) return errorResult(errorText(err))
           if (await missing(versions.vfs, path)) {

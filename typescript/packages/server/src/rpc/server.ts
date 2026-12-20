@@ -15,7 +15,7 @@
 import { Buffer } from 'node:buffer'
 import { stderr } from 'node:process'
 import { format } from 'node:util'
-import type { MirageToolOperations } from '@struktoai/mirage-core/workspace/tools/tool_operations'
+import type { MirageToolOperations } from '@struktoai/mirage-core/workspace/agent/operations'
 import { PipeClosed } from '@struktoai/mirage-core/io/errors'
 import { BytePipe } from '@struktoai/mirage-core/io/pipe'
 import { currentRequest } from '@struktoai/mirage-core/io/web/request'

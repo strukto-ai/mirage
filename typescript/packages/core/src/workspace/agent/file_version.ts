@@ -19,7 +19,7 @@ import { posixNormpath, resolvePath } from '../../utils/path.ts'
 import { encodeBase64 } from '../../utils/base64.ts'
 import { getLogger } from '../../utils/log.ts'
 
-const logger = getLogger('mirage.workspace.tools.file_version')
+const logger = getLogger('mirage.workspace.agent.file_version')
 
 /**
  * Version stamp for one file's stored bytes.
@@ -43,7 +43,7 @@ export class FileVersionTracker {
   private readonly readVersions = new Map<string, string>()
   private readonly editVersions = new Map<string, string>()
   private readonly writes = new Map<string, number>()
-  private readonly seen = new Set<string>()
+  private readonly fullVersions = new Map<string, string>()
 
   /**
    * @param vfs The file API to read and write through, run as the
@@ -84,8 +84,12 @@ export class FileVersionTracker {
     return fingerprint(await readBytes(this.vfs, path))
   }
 
-  private async assertVersion(path: string, expected: string): Promise<void> {
-    if ((await this.currentVersion(path)) !== expected) {
+  private async assertVersion(path: string, key: string, edits: boolean): Promise<void> {
+    const expected = (edits ? this.editVersions : this.readVersions).get(key)
+    if (expected === undefined) return
+    const full = edits ? undefined : this.fullVersions.get(key)
+    const changed = full !== undefined && full !== expected
+    if (changed || (await this.currentVersion(path)) !== expected) {
       // The tool adapters pass the message on whole, so it says what happened.
       throw fsError(path, 'STALE_WRITE', `${path}: ${posixPhrase('STALE_WRITE')}`)
     }
@@ -95,12 +99,22 @@ export class FileVersionTracker {
   // mount that does not store writes verbatim answers with something
   // else, so stamping the input would make the very next write or edit
   // look stale with nobody having touched the file.
-  private async recordWrite(path: string, key: string): Promise<void> {
+  private async recordWrite(path: string, key: string, edits: boolean): Promise<void> {
     if (!this.enabled) return
     this.writes.set(key, (this.writes.get(key) ?? 0) + 1)
     const version = await this.currentVersion(path)
-    if (version === null) this.readVersions.delete(key)
-    else this.readVersions.set(key, version)
+    if (version === null) {
+      this.readVersions.delete(key)
+      this.fullVersions.delete(key)
+    } else {
+      this.readVersions.set(key, version)
+      if (
+        !edits ||
+        (this.fullVersions.has(key) && this.fullVersions.get(key) === this.editVersions.get(key))
+      ) {
+        this.fullVersions.set(key, version)
+      }
+    }
     this.editVersions.delete(key)
   }
 
@@ -111,12 +125,10 @@ export class FileVersionTracker {
    * the agent did not see.
    */
   hasRead(path: string): boolean {
-    return !this.enabled || this.seen.has(this.key(path))
-  }
-
-  /** Record that the agent was shown all of the file. */
-  markSeen(path: string): void {
-    if (this.enabled) this.seen.add(this.key(path))
+    if (!this.enabled) return true
+    const key = this.key(path)
+    const version = this.fullVersions.get(key)
+    return version !== undefined && version === this.readVersions.get(key)
   }
 
   // The bytes a read fetched may predate a write that lands while it is
@@ -124,31 +136,44 @@ export class FileVersionTracker {
   // bytes older than a write it already saw finish. A write that lands
   // during the second fetch too leaves the stamp of what was shown, and
   // the next write is refused as stale.
-  async read(path: string): Promise<Uint8Array> {
+  async read(path: string): Promise<{ data: Uint8Array; markSeen: () => void }> {
     const key = this.key(path)
     const writes = this.writes.get(key)
-    let content = await readBytes(this.vfs, path)
-    if (!this.enabled) return content
-    let version = await fingerprint(content)
-    if (this.writes.get(key) !== writes) {
-      content = await readBytes(this.vfs, path)
-      version = await fingerprint(content)
+    let data = await readBytes(this.vfs, path)
+    let version: string | undefined
+    if (this.enabled) {
+      version = await fingerprint(data)
+      if (this.writes.get(key) !== writes) {
+        data = await readBytes(this.vfs, path)
+        version = await fingerprint(data)
+      }
+      this.readVersions.set(key, version)
     }
-    this.readVersions.set(key, version)
-    return content
+    const markSeen = (): void => {
+      if (version !== undefined && this.readVersions.get(key) === version) {
+        this.fullVersions.set(key, version)
+      }
+    }
+    return { data, markSeen }
   }
 
-  async readForEdit(path: string): Promise<Uint8Array> {
+  async readForEdit(path: string): Promise<string> {
     const content = await readBytes(this.vfs, path)
-    if (!this.enabled) return content
-    const key = this.key(path)
-    const version = await fingerprint(content)
-    const readVersion = this.readVersions.get(key)
-    if (readVersion !== undefined && readVersion !== version) {
-      throw fsError(path, 'STALE_WRITE', `${path}: ${posixPhrase('STALE_WRITE')}`)
+    if (this.enabled) {
+      const key = this.key(path)
+      const version = await fingerprint(content)
+      const readVersion = this.readVersions.get(key)
+      if (readVersion !== undefined && readVersion !== version) {
+        throw fsError(path, 'STALE_WRITE', `${path}: ${posixPhrase('STALE_WRITE')}`)
+      }
+      this.editVersions.set(key, version)
     }
-    this.editVersions.set(key, version)
-    return content
+    try {
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(content)
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err
+      throw new Error(`file '${path}' is not valid UTF-8`, { cause: err })
+    }
   }
 
   /**
@@ -169,10 +194,8 @@ export class FileVersionTracker {
   ): Promise<(Error | null)[]> {
     const keyed = files.map(([path]) => [path, this.key(path)] as const)
     if (this.enabled) {
-      const stamps = edits ? this.editVersions : this.readVersions
       for (const [path, key] of keyed) {
-        const expected = stamps.get(key)
-        if (expected !== undefined) await this.assertVersion(path, expected)
+        await this.assertVersion(path, key, edits)
       }
     }
     const encoder = new TextEncoder()
@@ -182,12 +205,10 @@ export class FileVersionTracker {
     for (const [[path, key], failure] of keyed.map((one, i) => [one, failures[i]] as const)) {
       if (failure !== null) continue
       try {
-        await this.recordWrite(path, key)
+        await this.recordWrite(path, key, edits)
       } catch (err) {
         logger.debug?.(`stamping ${path} after its write failed: ${String(err)}`)
-        continue
       }
-      if (this.enabled && !edits) this.seen.add(key)
     }
     return failures
   }

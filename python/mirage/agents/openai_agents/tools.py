@@ -33,7 +33,7 @@ from mcp.types import (
 )
 
 from mirage.runtime.types import CodeRuntime
-from mirage.workspace.tools.tool_operations import code_mode as bind_code_mode
+from mirage.workspace.agent.operations import code_mode as bind_code_mode
 from mirage.workspace.workspace import Session, Workspace
 
 

@@ -48,7 +48,7 @@ from mirage.server.rpc.server import (
 )
 from mirage.server.rpc.server import Response as RpcResponse
 from mirage.types import JsonValue
-from mirage.workspace.tools.tool_operations import MirageToolOperations
+from mirage.workspace.agent.operations import MirageToolOperations
 
 RPC_PATH = "/v1/workspaces/{workspace_id}/rpc"
 

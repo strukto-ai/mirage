@@ -468,6 +468,39 @@ async def test_numbered_listings_respect_walk_budget(accessor, kind):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("hidden", [False, True])
+async def test_run_walk_budget_counts_visible_files_and_leaves_the_rest(
+    accessor, hidden
+):
+    accessor.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
+    names = [".hidden", "one", "two"] if hidden else ["one", "two"]
+    calls = []
+
+    async def experiments(*, cursor, limit, **kwargs):
+        calls.append((cursor, limit))
+        index = int(cursor or 0)
+        following = str(index + 1) if index + 1 < len(names) else None
+        return SimpleNamespace(
+            meta=SimpleNamespace(cursor=following),
+            data=[SimpleNamespace(name=names[index])],
+        )
+
+    accessor.api.experiments.list = experiments
+    with Workspace({"/lf/": vfs_over(LangfuseVFS, accessor)}) as ws:
+        root = "/lf/datasets/qa/runs"
+        path = PathSpec.from_str_path(root)
+        limited, _ = await ws.dispatch("readdir", path, limit=1)
+        assert limited == [root + "/one.jsonl"]
+        assert calls == ([(None, 1), ("1", 1)] if hidden else [(None, 1)])
+        calls.clear()
+        complete, _ = await ws.dispatch("readdir", path)
+        assert complete == [root + "/one.jsonl", root + "/two.jsonl"]
+        assert [cursor for cursor, _ in calls] == (
+            [None, "1", "2"] if hidden else [None, "1"]
+        )
+
+
+@pytest.mark.asyncio
 async def test_dataset_prefix_does_not_cache_an_incomplete_file(accessor):
     accessor.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
     fetch = AsyncMock(

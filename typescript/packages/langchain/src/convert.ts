@@ -14,7 +14,7 @@
 
 import type { ExecuteResponse, FileInfo, GrepMatch } from 'deepagents'
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
-import { withDecision } from '@struktoai/mirage-core/workspace/tools/io_text'
+import { withDecision } from '@struktoai/mirage-core/workspace/agent/io_text'
 
 export function ioToExecuteResponse(io: ExecuteResult): ExecuteResponse {
   const stdout = io.stdoutText

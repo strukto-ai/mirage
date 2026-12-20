@@ -7,12 +7,12 @@ import anyio
 
 from mirage.concurrency.limiter import on_loop, settle
 from mirage.io.types import IOResult, OutputEvent, StreamName
-from mirage.workspace.shell_execution import ShellExecution
-from mirage.workspace.tools.io_text import io_to_str
-from mirage.workspace.tools.tool_operations import (
+from mirage.workspace.agent.io_text import io_to_str
+from mirage.workspace.agent.operations import (
     MirageToolOperations,
     ToolResult,
 )
+from mirage.workspace.shell_execution import ShellExecution
 from mirage.workspace.workspace import Session, Workspace
 
 LIMIT = 2048

@@ -78,6 +78,16 @@ describe('mirageOperations.write', () => {
 })
 
 describe('mirageOperations.edit', () => {
+  it('keeps binary reads intact and refuses text edits on invalid UTF-8', async () => {
+    const ws = mkWs()
+    const data = new Uint8Array([97, 255])
+    await ws.vfs.write('/binary', data)
+    const ops = mirageOperations(ws)
+    expect(await ops.read.readFile('/binary')).toEqual(Buffer.from(data))
+    await expect(ops.edit.readFile('/binary')).rejects.toThrow("file '/binary' is not valid UTF-8")
+    expect(await ws.vfs.read('/binary')).toEqual(data)
+  })
+
   it('round-trips read + write', async () => {
     const ws = mkWs()
     await ws.vfs.write('/f.txt', 'old')

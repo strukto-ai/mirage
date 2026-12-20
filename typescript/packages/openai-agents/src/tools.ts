@@ -30,13 +30,13 @@ import {
   SHELL_INPUT,
   WRITE_DESCRIPTION,
   WRITE_INPUT,
-} from '@struktoai/mirage-core/workspace/tools/tool_descriptions'
+} from '@struktoai/mirage-core/workspace/agent/descriptions'
 import {
   codeMode as bindCodeMode,
   type DeferredTools,
   MirageToolOperations,
   type MirageToolOperationsOptions,
-} from '@struktoai/mirage-core/workspace/tools/tool_operations'
+} from '@struktoai/mirage-core/workspace/agent/operations'
 import { Session, type Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 
 class DeferredServer implements MCPServer {

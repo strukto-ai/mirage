@@ -10,7 +10,7 @@ from mirage.environments.openenv.convert import (
 )
 from mirage.environments.openenv.types import Refusal
 from mirage.types import PolicyDecision
-from mirage.workspace.tools.tool_operations import ToolResult
+from mirage.workspace.agent.operations import ToolResult
 
 
 def test_refusal_of_copies_the_policys_record():

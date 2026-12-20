@@ -88,7 +88,7 @@ async function readDatasetRun(
 ): Promise<Uint8Array> {
   const runName = match.slots.run_name ?? ''
   const runs = await fetchOrEnoent(
-    fetchDatasetRuns(accessor.transport, match.slots.dataset_name ?? '', runName),
+    fetchDatasetRuns(accessor.transport, match.slots.dataset_name ?? '', { runName }),
     path,
   )
   const matched = runs.filter((r) => r.name === runName)

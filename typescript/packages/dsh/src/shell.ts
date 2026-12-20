@@ -49,7 +49,7 @@ import { StreamTail, TailBuffer } from './text.ts'
 import { SpillSink, ensureDirPath, type SpillTarget } from './spill.ts'
 
 import type { PolicyDecision } from '@struktoai/mirage-core/types'
-import { decisionLine } from '@struktoai/mirage-core/workspace/tools/io_text'
+import { decisionLine } from '@struktoai/mirage-core/workspace/agent/io_text'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 
 const DEFAULT_TIMEOUT_MS = 120_000

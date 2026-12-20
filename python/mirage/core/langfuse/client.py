@@ -125,6 +125,7 @@ EXPERIMENTS_FROM = datetime(1970, 1, 1, tzinfo=UTC)
 async def _collect(
     page: Callable[..., Awaitable[Any]],
     limit: int | None = None,
+    accept: Callable[[dict[str, Any]], bool] | None = None,
     **kwargs: Any,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
@@ -142,6 +143,8 @@ async def _collect(
 
     async with aclosing(cursor_pages(fetch)) as pages:
         async for rows in pages:
+            if accept is not None:
+                rows = [row for row in rows if accept(row)]
             if limit is not None and len(out) + len(rows) >= limit:
                 out.extend(rows[: limit - len(out)])
                 break
@@ -317,6 +320,9 @@ async def fetch_dataset_runs(
     api: AsyncLangfuseAPI,
     dataset_name: str,
     run_name: str | None = None,
+    *,
+    limit: int | None = None,
+    accept: Callable[[dict[str, Any]], bool] | None = None,
 ) -> list[dict[str, Any]]:
     """The experiments run on a dataset.
 
@@ -324,6 +330,8 @@ async def fetch_dataset_runs(
         api (AsyncLangfuseAPI): the Langfuse API client.
         dataset_name (str): the dataset's name.
         run_name (str | None): only the experiment of this name.
+        limit (int | None): maximum number of accepted experiments.
+        accept (Callable | None): keep experiments passing this test.
 
     Returns:
         list[dict[str, Any]]: experiments, latest activity first.
@@ -346,4 +354,4 @@ async def fetch_dataset_runs(
                 }
             ]
         )
-    return await _collect(api.experiments.list, **kwargs)
+    return await _collect(api.experiments.list, limit, accept, **kwargs)

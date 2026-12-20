@@ -31,7 +31,7 @@ from mirage.environments.openenv.types import (
 )
 from mirage.io.types import IOResult
 from mirage.types import PolicyDecision
-from mirage.workspace.tools.tool_operations import ToolResult
+from mirage.workspace.agent.operations import ToolResult
 
 
 def refusal_of(decision: PolicyDecision | None) -> Refusal | None:

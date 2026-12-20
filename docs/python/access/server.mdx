@@ -172,6 +172,7 @@ response, [Authentication](/api/authentication) the token and JWT modes, and
   | [`mirage/server/mcp/`](https://github.com/strukto-ai/mirage/tree/main/python/mirage/server/mcp) | `MirageMcpServer`, the `/mcp` endpoint, and the stdio relay `mirage mcp` runs. |
   | [`mirage/server/rpc/`](https://github.com/strukto-ai/mirage/tree/main/python/mirage/server/rpc) | `MirageRpcServer`, the `/rpc` endpoint, and the stdio relay `mirage rpc` runs. |
   | [`mirage/server/ssh/`](https://github.com/strukto-ai/mirage/tree/main/python/mirage/server/ssh) | The SSH server: shell, exec, SFTP and SCP. |
-  | [`mirage/workspace/tools/`](https://github.com/strukto-ai/mirage/tree/main/python/mirage/workspace/tools) | The agent tool table behind `session.tools`, which every interface calls. |
+  | [`mirage/workspace/agent/`](https://github.com/strukto-ai/mirage/tree/main/python/mirage/workspace/agent) | Built-in agent actions such as `read`, `write` and `shell`, available through `session.tools`. |
+  | [`mirage/workspace/tools/`](https://github.com/strukto-ai/mirage/tree/main/python/mirage/workspace/tools) | Registration, discovery and execution of CLI, MCP, OpenAPI and GraphQL operations. |
   | [`mirage/cli/`](https://github.com/strukto-ai/mirage/tree/main/python/mirage/cli) | The `mirage` CLI, one module per verb. |
 </Accordion>

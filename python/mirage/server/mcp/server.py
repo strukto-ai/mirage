@@ -74,7 +74,7 @@ from mirage.server.mcp.progress import McpToolOperations, OutputProgress
 from mirage.server.routers.machines import to_finding
 from mirage.server.vfs_calls import VFS_CALLS, VfsCall, schema_of
 from mirage.types import JsonValue
-from mirage.workspace.tools.tool_descriptions import (
+from mirage.workspace.agent.descriptions import (
     CODE_EXECUTE_DESCRIPTION,
     CODE_EXECUTE_INPUT,
     EDIT_DESCRIPTION,
@@ -92,7 +92,7 @@ from mirage.workspace.tools.tool_descriptions import (
     WRITE_DESCRIPTION,
     WRITE_INPUT,
 )
-from mirage.workspace.tools.tool_operations import (
+from mirage.workspace.agent.operations import (
     MCPTool,
     MirageToolOperations,
     ToolResult,

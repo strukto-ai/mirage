@@ -98,8 +98,11 @@ async function listService(accessor: JaegerAccessor, match: ScopeMatch): Promise
 
 async function listTraces(accessor: JaegerAccessor, match: ScopeMatch): Promise<DirListing> {
   const service = match.slots.service ?? ''
+  const configured = accessor.config.defaultTraceLimit ?? 100
+  const depth =
+    match.limit !== undefined && match.limit > 0 ? Math.min(configured, match.limit) : configured
   const opts: { limit: number; fromTimestamp?: string; toTimestamp?: string } = {
-    limit: accessor.config.defaultTraceLimit ?? 100,
+    limit: depth,
   }
   const from = accessor.config.defaultFromTimestamp
   if (from !== undefined && from !== '') opts.fromTimestamp = from
@@ -118,8 +121,12 @@ async function listTraces(accessor: JaegerAccessor, match: ScopeMatch): Promise<
         size: jsonBytes(trace).byteLength,
       }),
     )
+    // A walk that fills a smaller window must not replace the listing.
+    if (depth < configured && rows.length === depth) {
+      return new DirListing({ entries: rows, partial: true, window: true })
+    }
   }
-  // A limited search can omit a trace that is still readable by id.
+  // The configured window can omit a trace still readable by id.
   return new DirListing({ entries: rows, window: true })
 }
 

@@ -331,6 +331,45 @@ it.each(['datasets', 'prompts'])('paginates %s within the walk budget', async (k
   expect(pages).toEqual([1, 1, 2])
 })
 
+it.each([false, true])(
+  'counts visible runs and leaves later pages available (hidden=%s)',
+  async (hidden) => {
+    const runs = hidden ? ['.hidden', 'one', 'two'] : ['one', 'two']
+    const calls: [string | number | undefined, number][] = []
+    const transport: LangfuseTransport = {
+      request(path, { cursor, limit } = {}) {
+        if (path === '/api/public/v2/datasets/qa') return Promise.resolve({ id: 'd' })
+        calls.push([cursor, Number(limit)])
+        const index = Number(cursor ?? 0)
+        const following = index + 1 < runs.length ? String(index + 1) : null
+        return Promise.resolve({ data: [{ name: runs[index] }], meta: { cursor: following } })
+      },
+    }
+    const ws = new Workspace({ '/lf/': mountedVfs(accessor(transport)) })
+    try {
+      const root = '/lf/datasets/qa/runs'
+      const limited = await ws.dispatch('readdir', root, [], { limit: 1 })
+      expect(limited).toEqual([root + '/one.jsonl'])
+      expect(calls).toEqual(
+        hidden
+          ? [
+              [undefined, 1],
+              ['1', 1],
+            ]
+          : [[undefined, 1]],
+      )
+      calls.length = 0
+      const complete = await ws.dispatch('readdir', root)
+      expect(complete).toEqual([root + '/one.jsonl', root + '/two.jsonl'])
+      expect(calls.map(([cursor]) => cursor)).toEqual(
+        hidden ? [undefined, '1', '2'] : [undefined, '1'],
+      )
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
 it('reads a one-row prefix without caching an incomplete file', async () => {
   const requests: [number, number][] = []
   const transport: LangfuseTransport = {

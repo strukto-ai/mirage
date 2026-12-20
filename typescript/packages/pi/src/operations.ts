@@ -23,9 +23,9 @@ import type {
 } from '@earendil-works/pi-coding-agent'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import type { Files } from '@struktoai/mirage-core/workspace/files'
-import { FileVersionTracker } from '@struktoai/mirage-core/workspace/tools/file_version'
-import { decode, decisionLine } from '@struktoai/mirage-core/workspace/tools/io_text'
-import { ensureParents } from '@struktoai/mirage-core/workspace/tools/tool_operations'
+import { FileVersionTracker } from '@struktoai/mirage-core/workspace/agent/file_version'
+import { decode, decisionLine } from '@struktoai/mirage-core/workspace/agent/io_text'
+import { ensureParents } from '@struktoai/mirage-core/workspace/agent/operations'
 import type { ExecuteResult, Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import picomatch from 'picomatch'
@@ -95,7 +95,7 @@ export function mirageOperations(
   )
   const vfs = versions.vfs
   const read: ReadOperations = {
-    readFile: async (absolutePath: string) => Buffer.from(await versions.read(absolutePath)),
+    readFile: async (absolutePath: string) => Buffer.from((await versions.read(absolutePath)).data),
     access: async (absolutePath: string) => {
       await vfs.stat(absolutePath)
     },
@@ -169,7 +169,7 @@ export function mirageOperations(
 
   const grep: GrepOperations = {
     isDirectory: async (absolutePath: string) => vfs.isDir(absolutePath),
-    readFile: async (absolutePath: string) => decode(await versions.read(absolutePath)),
+    readFile: async (absolutePath: string) => decode((await versions.read(absolutePath)).data),
   }
 
   const find: FindOperations = {

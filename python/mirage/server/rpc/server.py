@@ -52,7 +52,7 @@ from mirage.server.rpc.constants import (
 )
 from mirage.server.vfs_calls import VFS_CALLS, VfsCall
 from mirage.types import JsonValue
-from mirage.workspace.tools.tool_operations import (
+from mirage.workspace.agent.operations import (
     MCPTool,
     MirageToolOperations,
     ToolResult,

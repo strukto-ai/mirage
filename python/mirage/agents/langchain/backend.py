@@ -50,9 +50,9 @@ from mirage.bridge.sync import on_owner_loop
 from mirage.commands.builtin.utils.limit import TRUNCATION_NOTICE
 from mirage.io.types import IOResult
 from mirage.utils.path import resolve_path
+from mirage.workspace.agent.io_text import replace_text, with_decision
+from mirage.workspace.agent.operations import ensure_parents
 from mirage.workspace.files import Files, reader_of
-from mirage.workspace.tools.io_text import replace_text, with_decision
-from mirage.workspace.tools.tool_operations import ensure_parents
 from mirage.workspace.workspace import Session, Workspace
 
 logger = logging.getLogger(__name__)

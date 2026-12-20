@@ -30,10 +30,10 @@ from mirage.policy.errors import PolicyDenied
 from mirage.shell.errors import ReadonlyVariableError
 from mirage.shell.variable import VarAttr
 from mirage.utils.abort import MirageAbortError
+from mirage.workspace.agent.io_text import decision_line
 from mirage.workspace.session.functions import FunctionSite
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.state import env_snapshot, session_view
-from mirage.workspace.tools.io_text import decision_line
 from mirage.workspace.workspace import Workspace
 
 logger = logging.getLogger(__name__)

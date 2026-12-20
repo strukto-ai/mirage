@@ -236,6 +236,9 @@ from mirage.vfs.history import HISTORY_PREFIX, HistoryViewVFS
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.s3.config import S3Config
 from mirage.view.types import SessionView
+from mirage.workspace.agent.constants import INTERPRETERS
+from mirage.workspace.agent.file_version import FileVersionTracker
+from mirage.workspace.agent.operations import MirageToolOperations
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.documentation.documents import Documents
 from mirage.workspace.executor.builtins.alias.alias import expanding_aliases
@@ -307,9 +310,7 @@ from mirage.workspace.snapshot.tar_io import Writable
 from mirage.workspace.snapshot.utils import QUIESCE_SECONDS
 from mirage.workspace.store import WorkspaceStateStore
 from mirage.workspace.tools.catalog import ToolEntry, tool_catalog
-from mirage.workspace.tools.constants import INTERPRETERS
 from mirage.workspace.tools.errors import ToolNotFoundError
-from mirage.workspace.tools.file_version import FileVersionTracker
 from mirage.workspace.tools.functions import (
     ToolFunction,
     direct_structured,
@@ -321,7 +322,6 @@ from mirage.workspace.tools.registry import (
     check_source_name,
     source_of,
 )
-from mirage.workspace.tools.tool_operations import MirageToolOperations
 from mirage.workspace.tools.types import (
     CLIInstall,
     CLIInvocation,

@@ -21,6 +21,7 @@ from mirage.core.jaeger.fs.stat import stat as _stat
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.jaeger.config import JaegerConfig
+from mirage.vfs.types import ReadDirOptions
 
 VFS_MD = """\
 ```text
@@ -48,8 +49,10 @@ class JaegerVFS(BaseVFS):
         self.config = config
         self.accessor = JaegerAccessor(self.config)
 
-    async def readdir(self, path: PathSpec) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path)
+    async def readdir(
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
+    ) -> list[FileStat] | DirListing:
+        return await _readdir(self.accessor, path, limit=options.limit)
 
     async def read(self, path: PathSpec) -> bytes:
         return await _read(self.accessor, path)

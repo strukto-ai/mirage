@@ -48,13 +48,13 @@ import {
   SHELL_INPUT,
   WRITE_DESCRIPTION,
   WRITE_INPUT,
-} from '@struktoai/mirage-core/workspace/tools/tool_descriptions'
+} from '@struktoai/mirage-core/workspace/agent/descriptions'
 import type {
   ToolResult,
   MCPTool,
   MirageToolOperations,
   MirageToolOperationsOptions,
-} from '@struktoai/mirage-core/workspace/tools/tool_operations'
+} from '@struktoai/mirage-core/workspace/agent/operations'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { McpToolOperations, OutputProgress } from './progress.ts'
