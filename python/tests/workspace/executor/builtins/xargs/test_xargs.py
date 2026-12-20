@@ -10,12 +10,13 @@ from mirage.io.pipe import CAPACITY
 from mirage.io.stream import materialize
 from mirage.shell.console.types import Channel
 from mirage.shell.join import shell_join
-from mirage.types import FileStat, PathSpec
+from mirage.types import FileStat, FileType, PathSpec
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.xargs import (
     handle_xargs as stream_xargs,
 )
 from mirage.workspace.executor.builtins.xargs import xargs as xargs_module
+from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session import (
     get_current_session,
     set_current_session,
@@ -1614,3 +1615,132 @@ async def test_commands_are_tried_in_turn_so_the_first_refusal_stops():
         assert result.exit_code == 126
     finally:
         await ws.close()
+
+
+EXITED = "xargs: sh: exited with status 255; aborting\n"
+KILLED = "xargs: sh: terminated by signal 15\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("script", "stderr", "code"),
+    [
+        (
+            '[ "$0" = b ] && touch /b; until [ -e /b ]; do sleep 0.01; done;'
+            " exit 255",
+            EXITED * 2,
+            124,
+        ),
+        (
+            'if [ "$0" = a ]; then until [ -e /b ]; do sleep 0.01; done;'
+            " touch /a; exit 255; fi; touch /b;"
+            " until [ -e /a ]; do sleep 0.01; done; kill -TERM $$",
+            EXITED + KILLED,
+            125,
+        ),
+        (
+            'if [ "$0" = a ]; then until [ -e /b ]; do sleep 0.01; done;'
+            " touch /a; kill -TERM $$; fi; touch /b;"
+            " until [ -e /a ]; do sleep 0.01; done; exit 255",
+            KILLED + EXITED,
+            125,
+        ),
+    ],
+)
+async def test_each_command_that_stops_xargs_is_said(script, stderr, code):
+    # Both commands run at once and each that exits 255 or dies of a
+    # signal is said, the second after the first has ended; a signal's
+    # 125 outranks 255's 124 in either order (findutils 4.10 on
+    # debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await asyncio.wait_for(
+            ws.shell(f"printf 'a\\nb\\n' | xargs -P2 -n1 sh -c '{script}'"),
+            30,
+        )
+        assert (await io.stderr_str(), io.exit_code) == (stderr, code)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_found_after_another_command_ended_keeps_124():
+    # The first command exits 255 while the second's check is still out
+    # and finds the execute bit gone. GNU tried the second before the
+    # first ended, so the refusal is said and xargs ends with 124; GNU
+    # writes the refusal first, as it happens, where the lines here keep
+    # input order.
+    checking = asyncio.Event()
+    ended = asyncio.Event()
+    modes = [0o755, 0o644]
+
+    async def dispatch(op, path, *args, **kwargs):
+        mode = modes.pop(0)
+        if not modes:
+            checking.set()
+            await ended.wait()
+            for _ in range(20):
+                await asyncio.sleep(0)
+        return FileStat(name="m", type=FileType.FILE, mode=mode), None
+
+    async def execute(line, session_id, stdin=None, sink=None):
+        await checking.wait()
+        ended.set()
+        return IOResult(exit_code=255)
+
+    out, io, _ = await handle_xargs(
+        execute,
+        ["-P2", "-n1", "/m"],
+        EvaluationContext(make_session()),
+        b"a\nb\n",
+        dispatch=dispatch,
+        registry=MountRegistry(),
+    )
+    assert await materialize(io.stderr) == (
+        b"xargs: /m: exited with status 255; aborting\n"
+        b"xargs: /m: Permission denied\n"
+    )
+    assert io.exit_code == 124
+
+
+@pytest.mark.asyncio
+async def test_a_command_taken_in_before_another_ended_still_runs():
+    # The first command exits 255 while the second's check is still out
+    # and the third waits its turn: GNU had started all three by then,
+    # so the second and third run.
+    checking = asyncio.Event()
+    ended = asyncio.Event()
+    stats = 0
+
+    async def dispatch(op, path, *args, **kwargs):
+        nonlocal stats
+        stats += 1
+        if stats == 2:
+            checking.set()
+            await ended.wait()
+            for _ in range(20):
+                await asyncio.sleep(0)
+        return FileStat(name="m", type=FileType.FILE, mode=0o755), None
+
+    async def execute(line, session_id, stdin=None, sink=None):
+        if line != "/m a":
+            return IOResult(stdout=f"{line[-1]}\n".encode())
+        await checking.wait()
+        for _ in range(20):
+            await asyncio.sleep(0)
+        ended.set()
+        return IOResult(exit_code=255)
+
+    out, io, _ = await handle_xargs(
+        execute,
+        ["-P3", "-n1", "/m"],
+        EvaluationContext(make_session()),
+        b"a\nb\nc\n",
+        dispatch=dispatch,
+        registry=MountRegistry(),
+    )
+    assert out == b"b\nc\n"
+    assert await materialize(io.stderr) == (
+        b"xargs: /m: exited with status 255; aborting\n"
+    )
+    assert io.exit_code == 124

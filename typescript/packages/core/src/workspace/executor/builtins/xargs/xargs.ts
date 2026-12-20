@@ -1040,16 +1040,21 @@ async function drainChild(
  * Messages keep their place among the runs. A command nobody provides stops
  * xargs with GNU's 127 before it runs, one exiting 255 stops it with 124 once
  * it has run, and one a signal ends stops it with 125, each after GNU's
- * diagnostic; the commands already running finish. Each command is tried
- * before the next is, as GNU's exec is, so once one cannot run a later one is
- * neither tried nor traced. Each command is a process xargs forks, a child of
- * xargs's own, which its program then is (a nested shell's `$$`), on a fork
- * of the session, so one cannot see another's variables; each drains inside
- * its fork, since a stream can still read the ambient session. Where the
- * async context cannot keep concurrent forks apart (a browser without
- * AsyncLocalStorage) the lines run one at a time. The results come back in
- * input order, which is the order their output is written in, with the stop
- * status so far.
+ * diagnostic. The commands already running finish, each said if it too exits
+ * 255 or dies of a signal: a signal's 125 outranks 255's 124, which outranks a
+ * command xargs could not run. Each command is tried before the next is, as
+ * GNU's exec is, so once one cannot run a later one is neither tried nor
+ * traced; one already taken in when another exits 255 or dies of a signal
+ * still runs, as GNU has started it by then. Each command is a process xargs
+ * forks, a child of xargs's own, which its program then is (a nested shell's
+ * `$$`), on a fork of the session, so one cannot see another's variables;
+ * each drains inside its fork, since a stream can still read the ambient
+ * session. Where the async context cannot keep concurrent forks apart (a
+ * browser without AsyncLocalStorage) the lines run one at a time. The results
+ * come back in input order, which is the order their output is written in,
+ * with the stop status so far. GNU writes its own lines (a trace, a refusal, a
+ * status) as things happen, so under -P one it writes while an earlier command
+ * still runs comes here after that command's lines.
  */
 async function* runLines(
   executeFn: ExecuteFn,
@@ -1086,6 +1091,7 @@ async function* runLines(
   // Read through a call: another command may stop the run during an await.
   const stopped = (): boolean => stop !== null
   const trying = new ConcurrencyLimiter(1)
+  let execFailed = false
   const taken = new Set<number>()
   const stdin = opts.stdin == null ? new DeviceInput() : new SharedStdin(opts.stdin)
   // xargs execs its command, so a builtin that is also a program answers
@@ -1167,7 +1173,7 @@ async function* runLines(
     let refused: [string, number] | null = null
     const release = await trying.acquire(signal)
     try {
-      if (stopped()) return { results: [] }
+      if (execFailed) return { results: [] }
       if (registry !== null)
         refused = await unrunnable(
           name,
@@ -1176,13 +1182,16 @@ async function* runLines(
           opts.dispatch ?? null,
           opts.links ?? null,
         )
+      execFailed = refused !== null
     } finally {
       release()
     }
     if (refused !== null) {
       const [line, code] = refused
       slot.push(new IOResult({ stderr: encodeText(line), exitCode: code }))
-      stop = code
+      // A command that exited 255 or died of a signal while this one was
+      // checked outranks it.
+      stop ??= code
       stopping.abort()
       return { results: slot }
     }
@@ -1204,9 +1213,12 @@ async function* runLines(
             : io.exitCode === 255
               ? `xargs: ${name}: exited with status 255; aborting\n`
               : null
-        if (reported !== null && !stopped()) {
+        if (reported !== null) {
           io.stderr = (await io.merge(new IOResult({ stderr: encodeText(reported) }))).stderr
-          stop = signaled === null ? 124 : SIGNALED_STATUS
+          // Each is said, even once xargs has stopped, and xargs ends with
+          // 125 if one died of a signal, else 124.
+          if (signaled !== null) stop = SIGNALED_STATUS
+          else if (stop !== SIGNALED_STATUS) stop = 124
           stopping.abort()
         }
       } catch (error) {

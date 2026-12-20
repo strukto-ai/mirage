@@ -1074,15 +1074,21 @@ async def _run_lines(
     Messages keep their place among the runs. A command nobody provides
     stops xargs with GNU's 127 before it runs, one exiting 255 stops it
     with 124 once it has run, and one a signal ends stops it with 125,
-    each after GNU's diagnostic; the commands already running finish.
+    each after GNU's diagnostic. The commands already running finish,
+    each said if it too exits 255 or dies of a signal: a signal's 125
+    outranks 255's 124, which outranks a command xargs could not run.
     Each command is tried before the next is, as GNU's exec is, so once
-    one cannot run a later one is neither tried nor traced. Each command
-    is a process xargs forks, a child of xargs's own, which its program
-    then is (a nested shell's ``$$``), on a fork of the session, so one
-    cannot see another's variables; each drains inside its fork, since a
-    stream can still read the ambient session. Each event's results come
-    back in input order, which is the order their output is written in,
-    with the stop status so far.
+    one cannot run a later one is neither tried nor traced; one already
+    taken in when another exits 255 or dies of a signal still runs, as
+    GNU has started it by then. Each command is a process xargs forks, a
+    child of xargs's own, which its program then is (a nested shell's
+    ``$$``), on a fork of the session, so one cannot see another's
+    variables; each drains inside its fork, since a stream can still
+    read the ambient session. Each event's results come back in input
+    order, which is the order their output is written in, with the stop
+    status so far. GNU writes its own lines (a trace, a refusal, a
+    status) as things happen, so under -P one it writes while an earlier
+    command still runs comes here after that command's lines.
 
     Args:
         execute_fn (Callable): shell evaluator for each line.
@@ -1114,6 +1120,7 @@ async def _run_lines(
     stop: int | None = None
     stopping = asyncio.Event()
     trying = asyncio.Lock()
+    exec_failed = False
     taken: set[int] = set()
     feed = SharedStdin(stdin) if stdin is not None else DeviceInput()
 
@@ -1175,7 +1182,7 @@ async def _run_lines(
     async def invoke(
         event: str | list[bytes],
     ) -> tuple[list[IOResult], asyncio.Task[None] | None]:
-        nonlocal stop
+        nonlocal stop, exec_failed
         results: list[IOResult] = []
         if isinstance(event, str):
             return [IOResult(stderr=encode_text(event))], None
@@ -1183,16 +1190,21 @@ async def _run_lines(
         if trace:
             results.append(IOResult(stderr=encode_text(_trace(event))))
         async with trying:
-            if stop is not None:
+            if exec_failed:
                 return [], None
             refused = (
                 await _unrunnable(words[0], session, registry, dispatch, links)
                 if registry is not None
                 else None
             )
+            exec_failed = refused is not None
         if refused is not None:
-            line, stop = refused
-            results.append(IOResult(stderr=encode_text(line), exit_code=stop))
+            line, code = refused
+            results.append(IOResult(stderr=encode_text(line), exit_code=code))
+            # A command that exited 255 or died of a signal while this one
+            # was checked outranks it.
+            if stop is None:
+                stop = code
             stopping.set()
             return results, None
         pipe = PipeConsole()
@@ -1218,12 +1230,17 @@ async def _run_lines(
                     if io.exit_code == 255
                     else None
                 )
-                if said is not None and stop is None:
+                if said is not None:
                     combined = await io.merge(
                         IOResult(stderr=encode_text(said))
                     )
                     io.stderr = combined.stderr
-                    stop = 124 if signaled is None else _SIGNALED_STATUS
+                    # Each is said, even once xargs has stopped, and xargs
+                    # ends with 125 if one died of a signal, else 124.
+                    if signaled is not None:
+                        stop = _SIGNALED_STATUS
+                    elif stop != _SIGNALED_STATUS:
+                        stop = 124
                     stopping.set()
             except BaseException as exc:
                 stop = 1 if stop is None else stop

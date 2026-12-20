@@ -18,7 +18,8 @@ import { EvaluationContext } from '../../../evaluation.ts'
 import { SessionState } from '../../../session/session.ts'
 import { handleXargs } from './xargs.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
-import { type FileStat, MountMode, type PathSpec } from '../../../../types.ts'
+import { FileStat, FileType, MountMode, type PathSpec } from '../../../../types.ts'
+import { MountRegistry } from '../../../mount/registry.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 import { shellJoin } from '../../../../shell/join.ts'
 import type { JobConsole } from '../../../../shell/console/job_console.ts'
@@ -404,5 +405,129 @@ describe('xargs exec refusals', () => {
     } finally {
       await ws.close()
     }
+  })
+})
+
+const EXITED = 'xargs: sh: exited with status 255; aborting\n'
+const KILLED = 'xargs: sh: terminated by signal 15\n'
+
+describe('xargs says each command that stops it', () => {
+  // Both commands run at once and each that exits 255 or dies of a signal is
+  // said, the second after the first has ended; a signal's 125 outranks 255's
+  // 124 in either order (findutils 4.10 on debian:stable-slim).
+  it.each([
+    [
+      'both exit 255',
+      '[ "$0" = b ] && touch /b; until [ -e /b ]; do sleep 0.01; done; exit 255',
+      EXITED + EXITED,
+      124,
+    ],
+    [
+      '255 then a signal',
+      'if [ "$0" = a ]; then until [ -e /b ]; do sleep 0.01; done; touch /a; exit 255; fi; ' +
+        'touch /b; until [ -e /a ]; do sleep 0.01; done; kill -TERM $$',
+      EXITED + KILLED,
+      125,
+    ],
+    [
+      'a signal then 255',
+      'if [ "$0" = a ]; then until [ -e /b ]; do sleep 0.01; done; touch /a; kill -TERM $$; fi; ' +
+        'touch /b; until [ -e /a ]; do sleep 0.01; done; exit 255',
+      KILLED + EXITED,
+      125,
+    ],
+  ])('%s', async (_name, script, stderr, code) => {
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(`printf 'a\\nb\\n' | xargs -P2 -n1 sh -c '${script}'`)
+      expect([io.stderrText, io.exitCode]).toEqual([stderr, code])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('keeps 124 for a refusal found after another command ended', async () => {
+    // The first command exits 255 while the second's check is still out and
+    // finds the execute bit gone. GNU tried the second before the first
+    // ended, so the refusal is said and xargs ends with 124; GNU writes the
+    // refusal first, as it happens, where the lines here keep input order.
+    let check = (): void => undefined
+    const checking = new Promise<void>((resolve) => {
+      check = resolve
+    })
+    let end = (): void => undefined
+    const ended = new Promise<void>((resolve) => {
+      end = resolve
+    })
+    const modes = [0o755, 0o644]
+    const dispatch = async (): Promise<[unknown, IOResult]> => {
+      const mode = modes.shift() ?? 0
+      if (modes.length === 0) {
+        check()
+        await ended
+        for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+      }
+      return [new FileStat({ name: 'm', type: FileType.FILE, mode }), new IOResult()]
+    }
+    const execute = async (): Promise<IOResult> => {
+      await checking
+      end()
+      return new IOResult({ exitCode: 255 })
+    }
+    const [out, io] = await handleXargs(
+      execute,
+      ['-P2', '-n1', '/m'],
+      new EvaluationContext(new SessionState({ sessionId: 'refused' })),
+      text('a\nb\n'),
+      { dispatch, registry: new MountRegistry({}, MountMode.WRITE) },
+    )
+    await materialize(out)
+    expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(
+      'xargs: /m: exited with status 255; aborting\nxargs: /m: Permission denied\n',
+    )
+    expect(io.exitCode).toBe(124)
+  })
+
+  it('runs a command taken in before another ended', async () => {
+    // The first command exits 255 while the second's check is still out and
+    // the third waits its turn: GNU had started all three by then, so the
+    // second and third run.
+    let check = (): void => undefined
+    const checking = new Promise<void>((resolve) => {
+      check = resolve
+    })
+    let end = (): void => undefined
+    const ended = new Promise<void>((resolve) => {
+      end = resolve
+    })
+    let stats = 0
+    const dispatch = async (): Promise<[unknown, IOResult]> => {
+      stats += 1
+      if (stats === 2) {
+        check()
+        await ended
+        for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+      }
+      return [new FileStat({ name: 'm', type: FileType.FILE, mode: 0o755 }), new IOResult()]
+    }
+    const execute = async (line: string): Promise<IOResult> => {
+      if (line !== '/m a') return new IOResult({ stdout: text(`${line.slice(-1)}\n`) })
+      await checking
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+      end()
+      return new IOResult({ exitCode: 255 })
+    }
+    const [out, io] = await handleXargs(
+      execute,
+      ['-P3', '-n1', '/m'],
+      new EvaluationContext(new SessionState({ sessionId: 'taken' })),
+      text('a\nb\nc\n'),
+      { dispatch, registry: new MountRegistry({}, MountMode.WRITE) },
+    )
+    expect(new TextDecoder().decode(await materialize(out))).toBe('b\nc\n')
+    expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(
+      'xargs: /m: exited with status 255; aborting\n',
+    )
+    expect(io.exitCode).toBe(124)
   })
 })
