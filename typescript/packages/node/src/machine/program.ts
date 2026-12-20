@@ -1094,6 +1094,7 @@ export async function openProgramPipe(
   extraInput?: readonly [string, Uint8Array],
   env: Record<string, string> = {},
 ): Promise<MachinePipe> {
+  const first = Object.keys(env).length > 0 ? envInput(env) : null
   const spawnOptions = { detached: process.platform !== 'win32' }
   const child =
     extraInput === undefined
@@ -1115,7 +1116,7 @@ export async function openProgramPipe(
   child.stdin.on('error', (err) => {
     logger.debug?.(`${executable} helper stdin closed: ${String(err)}`)
   })
-  if (Object.keys(env).length > 0) child.stdin.write(envInput(env))
+  if (first !== null) child.stdin.write(first)
   const exited = once(child, 'close').then(
     () => true,
     (err: unknown) => {

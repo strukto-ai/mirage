@@ -1225,6 +1225,7 @@ async def open_program_pipe(
             ``ENV_PRELUDE`` reads first, written ahead of anything else;
             None for none.
     """
+    first = env_input(env) if env else b""
     args, handed = _extra_channel(extra_input, args)
     try:
         child, transport, cancel = await _spawn(
@@ -1242,8 +1243,8 @@ async def open_program_pipe(
         await child.wait()
         raise cancel
     assert child.stdin is not None and child.stdout is not None
-    if env:
-        child.stdin.write(env_input(env))
+    if first:
+        child.stdin.write(first)
     said = bytearray()
 
     async def keep_tail() -> None:

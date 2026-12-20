@@ -141,7 +141,9 @@ tools:
 - The server starts in the environment a program run on the machine
   gets: the machine's own environment, such as a container image's
   `ENV`, then the `env` of its `machines:` entry, then `config.env`. A
-  name set twice takes the later value.
+  name set twice takes the later value. A name the machine's shell cannot
+  set, such as `a.b` or bash's read-only `UID`, keeps the machine's value,
+  and the shell says so on stderr.
 - A value under `config.env` can come from the environment or a
   [credential pointer](/home/service-credentials). Snapshots redact it,
   so a restore takes it again, as it takes a token. `config.env` is the

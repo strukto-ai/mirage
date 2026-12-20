@@ -1148,5 +1148,20 @@ def test_a_name_the_shell_cannot_set_is_left_and_the_command_runs(
         cwd=tmp_path,
         timeout=10,
     )
-    assert (done.returncode, done.stdout, done.stderr) == (0, b"yes", b"")
+    assert (done.returncode, done.stdout) == (0, b"yes")
+    assert b"$(touch pwned)" in done.stderr
     assert not (tmp_path / "pwned").exists()
+
+
+def test_an_input_that_ends_before_its_variables_do_runs_nothing(tmp_path):
+    env = {"SEEN": "yes"}
+    for cut in (env_input(env)[:-1], env_input(env)[:-3]):
+        done = subprocess.run(
+            env_argv(env, ("touch", "ran")),
+            input=cut,
+            capture_output=True,
+            cwd=tmp_path,
+            timeout=10,
+        )
+        assert done.returncode == 126
+    assert not (tmp_path / "ran").exists()

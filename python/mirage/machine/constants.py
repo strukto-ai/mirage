@@ -252,15 +252,19 @@ EXEC_PRELUDE = 'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"'
 # argv. A value in the exec's arguments would be readable by every
 # account on the host for as long as the client runs; its input is read
 # by the two ends alone. `read` takes a pipe a byte at a time, so the
-# program gets every byte after the empty line. `mirage_env` and
-# `mirage_line` are the prelude's own, and the `eval` comes last, so a
-# variable of either name still gets its value. A name the machine's sh
-# cannot set (bash's read-only UID, or no shell name at all) is left as
-# the machine has it, and the command still runs, as under an exec's `-e`.
+# program gets every byte after the empty line; an input that ends
+# before it runs nothing (126), so no command starts with only some of
+# its variables. `mirage_env` and `mirage_line` are the prelude's own,
+# and the `eval` comes last, so a variable of either name still gets its
+# value. A name the machine's sh cannot set (bash's read-only UID, or no
+# shell name at all) is left as the machine has it, the shell saying so
+# on stderr, and the command still runs.
 ENV_PRELUDE = (
-    'mirage_env=; while IFS= read -r mirage_line && [ -n "$mirage_line" ]; '
-    'do mirage_env="$mirage_env${mirage_line#?}\n"; done; '
-    'eval "$mirage_env" 2>/dev/null; exec "$@"'
+    "mirage_env=; while :; do "
+    "IFS= read -r mirage_line || exit 126; "
+    '[ -n "$mirage_line" ] || break; '
+    'mirage_env="$mirage_env${mirage_line#?}\n"; done; '
+    'eval "$mirage_env"; exec "$@"'
 )
 
 # What a wrapper checks before it hands over to the program, so a program

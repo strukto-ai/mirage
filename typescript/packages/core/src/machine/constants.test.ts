@@ -1105,8 +1105,23 @@ describe('ENV_PRELUDE', () => {
       const env = { '$(touch pwned)': 'x', UID: '0', SEEN: 'yes' }
       const [program = '', ...args] = envArgv(env, ['/bin/sh', '-c', 'printf "%s" "$SEEN"'])
       const done = spawnSync(program, args, { input: envInput(env), cwd: dir })
-      expect([done.status, done.stdout.toString(), done.stderr.toString()]).toEqual([0, 'yes', ''])
+      expect([done.status, done.stdout.toString()]).toEqual([0, 'yes'])
+      expect(done.stderr.toString()).toContain('$(touch pwned)')
       expect(existsSync(join(dir, 'pwned'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('runs nothing when its input ends before its variables do', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'env-prelude-'))
+    try {
+      const env = { SEEN: 'yes' }
+      const [program = '', ...args] = envArgv(env, ['touch', 'ran'])
+      for (const cut of [envInput(env).subarray(0, -1), envInput(env).subarray(0, -3)]) {
+        expect(spawnSync(program, args, { input: cut, cwd: dir }).status).toBe(126)
+      }
+      expect(existsSync(join(dir, 'ran'))).toBe(false)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
