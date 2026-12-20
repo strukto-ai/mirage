@@ -35,11 +35,11 @@ export async function callOperation(
   texts: string[],
   ctx: Context,
 ): Promise<CommandOutput> {
+  ctx.signal?.throwIfAborted()
   let variables
   try {
     variables = flagObject(inputs, new FlagView(ctx.flags, ctx.spec), texts)
   } catch (error) {
-    if (ctx.signal?.aborted) throw error
     return [
       null,
       new IOResult({

@@ -40,6 +40,14 @@ def test_full_endpoint_and_credentials_are_stored_separately():
         {"base_url": "http://example.org/graphql", "auth": AUTH},
         {"base_url": "http://example.org/graphql", "headers": {"X-Key": "k"}},
         {"headers": {"X-Key": "k\r\nOther: injected"}},
+        {"oauth": {"client_id": "c"}},
+        {
+            "oauth": {
+                "client_id": "c",
+                "refresh_token": "t",
+                "token_url": "http://example.org/token",
+            }
+        },
         {"auth": AUTH, "oauth": {"client_id": "c", "client_secret": "s"}},
     ],
 )

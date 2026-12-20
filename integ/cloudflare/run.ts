@@ -22,6 +22,7 @@ import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { TEAM_ISSUES_QUERY } from '@struktoai/mirage-core/core/linear/queries'
 import {
   bindMount,
   compare,
@@ -456,12 +457,16 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
     const origin = env('LINEAR_URL')
     await reset(`${origin}/reset`)
     const auth = { api_key: 'integ-key', base_url: `${origin}/graphql` }
-    return {
-      mounts: mounts(target, () => auth),
-      ...(target.clis?.includes('linear') === true
-        ? { tools: { linear: { source: { cli: 'linear' }, config: auth } } }
-        : {}),
+    const tools: Config = {}
+    if (target.clis?.includes('linear') === true)
+      tools.linear = { source: { cli: 'linear' }, config: auth }
+    if (target.clis?.includes('tracker') === true) {
+      tools.tracker = {
+        source: { graphql: TEAM_ISSUES_QUERY },
+        config: { base_url: auth.base_url, headers: { Authorization: auth.api_key } },
+      }
     }
+    return { mounts: mounts(target, () => auth), tools }
   },
 }
 

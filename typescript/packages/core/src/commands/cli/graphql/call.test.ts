@@ -14,8 +14,13 @@
 
 import { afterEach, expect, it, vi } from 'vitest'
 import { GraphQLAccessor } from '../../../accessor/graphql.ts'
+import { GraphQLConfig } from '../../../core/graphql/config.ts'
+import { buildSource } from '../../../core/graphql/spec.ts'
 import { GraphQLRequestError } from '../../../core/graphql/errors.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
+import { PathSpec } from '../../../types.ts'
+import { parseConfigWithSchema } from '../../../vfs/secrets.ts'
+import { callOperation } from './call.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { graphqlCli } from './index.ts'
 
@@ -90,4 +95,26 @@ it('fails without partial output on a request error', async () => {
   } finally {
     await ws.close()
   }
+})
+
+it('propagates cancellation before and during a query', async () => {
+  const account = new GraphQLAccessor(parseConfigWithSchema(GraphQLConfig, CONFIG))
+  const reason = new DOMException('cancelled', 'AbortError')
+  const controller = new AbortController()
+  const execute = vi.spyOn(account, 'execute').mockImplementation(() => {
+    controller.abort(reason)
+    return Promise.reject(reason)
+  })
+  const [viewer] = buildSource(DOCUMENT).operations
+  if (!viewer) throw new Error('expected the Viewer query')
+  const run = () =>
+    callOperation(DOCUMENT, viewer, [], account, [], [], {
+      stdin: null,
+      flags: {},
+      cwd: PathSpec.fromStrPath('/'),
+      signal: controller.signal,
+    })
+  await expect(run()).rejects.toBe(reason)
+  await expect(run()).rejects.toBe(reason)
+  expect(execute).toHaveBeenCalledTimes(1)
 })

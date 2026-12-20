@@ -39,6 +39,8 @@ describe('GraphQLConfig', () => {
     { base_url: 'http://example.org/graphql', auth: AUTH },
     { base_url: 'http://example.org/graphql', headers: { 'X-Key': 'k' } },
     { headers: { 'X-Key': 'k\r\nOther: injected' } },
+    { oauth: { client_id: 'c' } },
+    { oauth: { client_id: 'c', refresh_token: 't', token_url: 'http://example.org/token' } },
     { auth: AUTH, oauth: { client_id: 'c', client_secret: 's' } },
   ])('refuses %j', (fields) => {
     expect(() => parseConfigWithSchema(GraphQLConfig, { base_url: ENDPOINT, ...fields })).toThrow()

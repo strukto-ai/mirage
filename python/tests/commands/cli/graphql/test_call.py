@@ -12,13 +12,18 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
 
 from mirage import Workspace, graphql_cli
 from mirage.accessor.graphql import GraphQLAccessor
+from mirage.commands.cli.graphql.call import call_operation
+from mirage.commands.config import Context
+from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.graphql.errors import GraphQLRequestError
+from mirage.core.graphql.spec import build_source
 
 DOCUMENT = """
 query Viewer { viewer { id } }
@@ -96,3 +101,21 @@ async def test_request_errors_have_no_partial_output(
             await result.stderr_str()
             == "viewer: GraphQL response contains errors\n"
         )
+
+
+@pytest.mark.asyncio
+async def test_cancellation_propagates_out_of_a_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    execute = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    account = GraphQLAccessor(GraphQLConfig.model_validate(CONFIG))
+    viewer = build_source(DOCUMENT).operations[0]
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await call_operation(
+                DOCUMENT, viewer, (), account, [], [], Context()
+            )
+        execute.assert_awaited_once_with(DOCUMENT, "Viewer", {})
+    finally:
+        await account.close()
