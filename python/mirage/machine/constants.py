@@ -254,11 +254,13 @@ EXEC_PRELUDE = 'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"'
 # by the two ends alone. `read` takes a pipe a byte at a time, so the
 # program gets every byte after the empty line. `mirage_env` and
 # `mirage_line` are the prelude's own, and the `eval` comes last, so a
-# variable of either name still gets its value.
+# variable of either name still gets its value. A name the machine's sh
+# cannot set (bash's read-only UID, or no shell name at all) is left as
+# the machine has it, and the command still runs, as under an exec's `-e`.
 ENV_PRELUDE = (
     'mirage_env=; while IFS= read -r mirage_line && [ -n "$mirage_line" ]; '
     'do mirage_env="$mirage_env${mirage_line#?}\n"; done; '
-    'eval "$mirage_env"; exec "$@"'
+    'eval "$mirage_env" 2>/dev/null; exec "$@"'
 )
 
 # What a wrapper checks before it hands over to the program, so a program
@@ -829,7 +831,10 @@ def wrap_line(
     itself: the prelude every machine runs a command under enters
     ``cwd`` (exit 126 when the machine lacks it), then
     ``env 'K=V' ... 'prog' 'arg'``; a shell line is the argv
-    ``/bin/sh -c line``. Every piece is single-quoted for sh, so the
+    ``/bin/sh -c line``. ``env`` runs the program rather than a shell
+    builtin of its name; under the prelude, whose ``exec`` does that
+    already, it comes only with a variable, so a PATH set ahead of the
+    line cannot hide it. Every piece is single-quoted for sh, so the
     shell the exec starts reads each as one word whatever it holds; the
     machine only needs a POSIX shell at ``/bin/sh``.
 
@@ -850,8 +855,9 @@ def wrap_line(
             single_quote(cwd),
         ]
     )
-    parts += ["env"]
-    parts += [single_quote(f"{key}={value}") for key, value in env.items()]
+    if env or cwd is None:
+        parts += ["env"]
+        parts += [single_quote(f"{key}={value}") for key, value in env.items()]
     parts += [single_quote(word) for word in argv]
     return " ".join(parts)
 
@@ -878,16 +884,17 @@ def pipe_line(
 
 
 def env_input(env: Mapping[str, str]) -> bytes:
-    """The input ``ENV_PRELUDE`` takes ``env`` from: ``export 'NAME'='value'``
-    for each variable, both sides single-quoted so neither reaches the
-    shell as code, each line behind ``+`` so a value's own newline does
-    not end the script, then an empty line.
+    """The input ``ENV_PRELUDE`` takes ``env`` from: ``command export
+    'NAME'='value'`` for each variable, both sides single-quoted so
+    neither reaches the shell as code, and under ``command`` so one the
+    shell refuses does not end it, each line behind ``+`` so a value's own
+    newline does not end the script, then an empty line.
 
     Args:
         env (Mapping[str, str]): the variables.
     """
     script = "".join(
-        f"export {single_quote(name)}={single_quote(value)}\n"
+        f"command export {single_quote(name)}={single_quote(value)}\n"
         for name, value in env.items()
     )
     lines = "".join(f"+{line}\n" for line in script.split("\n")[:-1])

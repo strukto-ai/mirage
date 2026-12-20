@@ -377,7 +377,7 @@ async def test_a_pipe_holds_kubectl_exec_open_byte_for_byte(monkeypatch):
             "--",
             "/bin/sh",
             "-c",
-            'cat 2>/dev/null | { (exec sshfs x y); kill "$$"; }',
+            'command -p cat 2>/dev/null | { (exec sshfs x y); kill "$$"; }',
         )
     ]
     payload = bytes(range(256))
@@ -406,7 +406,7 @@ async def test_a_pipe_runs_its_command_in_its_cwd_with_its_env(monkeypatch):
         "sh",
         "/bin/sh",
         "-c",
-        f'cat 2>/dev/null | {{ ({line}); kill "$$"; }}',
+        f'command -p cat 2>/dev/null | {{ ({line}); kill "$$"; }}',
     )
     sent = env_input({"TOKEN": "t"})
     assert await pipe.reader.readexactly(len(sent)) == sent

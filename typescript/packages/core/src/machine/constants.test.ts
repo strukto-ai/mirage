@@ -320,7 +320,7 @@ describe('pipeLine', () => {
     [undefined, null, 'exec sftp'],
     [{}, null, 'exec sftp'],
     [{ A: '1' }, null, "exec env 'A=1' '/bin/sh' '-c' 'exec sftp'"],
-    [{}, '/w', `exec ${PRELUDE}'/w' env '/bin/sh' '-c' 'exec sftp'`],
+    [{}, '/w', `exec ${PRELUDE}'/w' '/bin/sh' '-c' 'exec sftp'`],
   ])('runs as given unless it sets env or cwd (%j, %j)', (env, cwd, line) => {
     expect(pipeLine('exec sftp', env, cwd)).toBe(line)
   })
@@ -352,8 +352,9 @@ describe('wrapLine', () => {
     )
   })
 
-  it('still runs env with no assignments', () => {
-    expect(wrapLine(['pwd'], {}, '/')).toBe(`${PRELUDE}'/' env 'pwd'`)
+  it('runs env with no assignments only where no prelude execs the program', () => {
+    expect(wrapLine(['pwd'], {}, '/')).toBe(`${PRELUDE}'/' 'pwd'`)
+    expect(wrapLine(['pwd'], {}, null)).toBe("env 'pwd'")
   })
 
   it('hands the program its argv unchanged', () => {
@@ -1098,13 +1099,13 @@ describe('ENV_PRELUDE', () => {
     expect(envArgv({}, ['true'])).toEqual(['true'])
   })
 
-  it('never runs a variable name as code', () => {
+  it('leaves a name the shell cannot set, and the command still runs', () => {
     const dir = mkdtempSync(join(tmpdir(), 'env-prelude-'))
     try {
-      const env = { '$(touch pwned)': 'x' }
-      const [program = '', ...args] = envArgv(env, ['true'])
+      const env = { '$(touch pwned)': 'x', UID: '0', SEEN: 'yes' }
+      const [program = '', ...args] = envArgv(env, ['/bin/sh', '-c', 'printf "%s" "$SEEN"'])
       const done = spawnSync(program, args, { input: envInput(env), cwd: dir })
-      expect(done.stderr.toString()).toContain('$(touch pwned)')
+      expect([done.status, done.stdout.toString(), done.stderr.toString()]).toEqual([0, 'yes', ''])
       expect(existsSync(join(dir, 'pwned'))).toBe(false)
     } finally {
       rmSync(dir, { recursive: true, force: true })

@@ -220,12 +220,14 @@ export const EXEC_PRELUDE = 'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"'
  * by the two ends alone. `read` takes a pipe a byte at a time, so the
  * program gets every byte after the empty line. `mirage_env` and
  * `mirage_line` are the prelude's own, and the `eval` comes last, so a
- * variable of either name still gets its value.
+ * variable of either name still gets its value. A name the machine's sh
+ * cannot set (bash's read-only UID, or no shell name at all) is left as
+ * the machine has it, and the command still runs, as under an exec's `-e`.
  */
 export const ENV_PRELUDE =
   'mirage_env=; while IFS= read -r mirage_line && [ -n "$mirage_line" ]; ' +
   'do mirage_env="$mirage_env${mirage_line#?}\n"; done; ' +
-  'eval "$mirage_env"; exec "$@"'
+  'eval "$mirage_env" 2>/dev/null; exec "$@"'
 
 /**
  * What a wrapper checks before it hands over to the program, so a program the
@@ -793,7 +795,10 @@ export function decodeOutput(text: string): Uint8Array {
  * working directory and the merged environment ride the command itself:
  * the prelude every machine runs a command under enters `cwd` (exit 126
  * when the machine lacks it), then `env 'K=V' ... 'prog' 'arg'`; a shell
- * line is the argv `/bin/sh -c line`. Every piece is single-quoted for sh,
+ * line is the argv `/bin/sh -c line`. `env` runs the program rather than
+ * a shell builtin of its name; under the prelude, whose `exec` does that
+ * already, it comes only with a variable, so a PATH set ahead of the line
+ * cannot hide it. Every piece is single-quoted for sh,
  * so the shell the exec starts reads each as one word whatever it holds;
  * the machine only needs a POSIX shell at `/bin/sh`.
  *
@@ -809,8 +814,10 @@ export function wrapLine(
 ): string {
   const parts =
     cwd === null ? [] : ['/bin/sh', '-c', singleQuote(EXEC_PRELUDE), 'sh', singleQuote(cwd)]
-  parts.push('env')
-  for (const [key, value] of Object.entries(env)) parts.push(singleQuote(`${key}=${value}`))
+  if (Object.keys(env).length > 0 || cwd === null) {
+    parts.push('env')
+    for (const [key, value] of Object.entries(env)) parts.push(singleQuote(`${key}=${value}`))
+  }
   for (const word of argv) parts.push(singleQuote(word))
   return parts.join(' ')
 }
@@ -837,16 +844,17 @@ export function pipeLine(
 }
 
 /**
- * The input `ENV_PRELUDE` takes `env` from: `export 'NAME'='value'` for
- * each variable, both sides single-quoted so neither reaches the shell as
- * code, each line behind `+` so a value's own newline does not end the
- * script, then an empty line. Mirrors Python's `env_input`.
+ * The input `ENV_PRELUDE` takes `env` from: `command export 'NAME'='value'`
+ * for each variable, both sides single-quoted so neither reaches the shell
+ * as code, and under `command` so one the shell refuses does not end it,
+ * each line behind `+` so a value's own newline does not end the script,
+ * then an empty line. Mirrors Python's `env_input`.
  *
  * @param env the variables.
  */
 export function envInput(env: Record<string, string>): Uint8Array {
   const script = Object.entries(env)
-    .map(([name, value]) => `export ${singleQuote(name)}=${singleQuote(value)}\n`)
+    .map(([name, value]) => `command export ${singleQuote(name)}=${singleQuote(value)}\n`)
     .join('')
   const lines = script
     .split('\n')

@@ -88,9 +88,10 @@ PRELUDE = '/bin/sh -c \'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"\' sh '
             f"{PRELUDE}'/a b' env 'M=two words' '/bin/sh' '-c' "
             "'echo '\\''hi'\\'''",
         ),
-        (("pwd",), {}, "/", f"{PRELUDE}'/' env 'pwd'"),
+        (("pwd",), {}, "/", f"{PRELUDE}'/' 'pwd'"),
+        (("pwd",), {}, None, "env 'pwd'"),
     ],
-    ids=["cwd-env-argv", "hostile-values", "no-env"],
+    ids=["cwd-env-argv", "hostile-values", "no-env", "no-env-no-cwd"],
 )
 def test_wrap_line_dresses_cwd_env_and_argv(argv, env, cwd, wrapped):
     assert wrap_line(argv, env, cwd) == wrapped
@@ -102,7 +103,7 @@ def test_wrap_line_dresses_cwd_env_and_argv(argv, env, cwd, wrapped):
         (None, None, "exec sftp"),
         ({}, None, "exec sftp"),
         ({"A": "1"}, None, "exec env 'A=1' '/bin/sh' '-c' 'exec sftp'"),
-        (None, "/w", f"exec {PRELUDE}'/w' env '/bin/sh' '-c' 'exec sftp'"),
+        (None, "/w", f"exec {PRELUDE}'/w' '/bin/sh' '-c' 'exec sftp'"),
     ],
     ids=["as-given", "empty-env", "env-only", "cwd-only"],
 )
@@ -1136,14 +1137,16 @@ def test_the_env_prelude_sets_each_value_exactly_and_passes_on_the_rest():
     assert env_argv({}, ("true",)) == ("true",)
 
 
-def test_a_variable_name_never_runs_as_code(tmp_path):
-    env = {"$(touch pwned)": "x"}
+def test_a_name_the_shell_cannot_set_is_left_and_the_command_runs(
+    tmp_path,
+):
+    env = {"$(touch pwned)": "x", "UID": "0", "SEEN": "yes"}
     done = subprocess.run(
-        env_argv(env, ("true",)),
+        env_argv(env, ("/bin/sh", "-c", 'printf "%s" "$SEEN"')),
         input=env_input(env),
         capture_output=True,
         cwd=tmp_path,
         timeout=10,
     )
-    assert b"$(touch pwned)" in done.stderr
+    assert (done.returncode, done.stdout, done.stderr) == (0, b"yes", b"")
     assert not (tmp_path / "pwned").exists()

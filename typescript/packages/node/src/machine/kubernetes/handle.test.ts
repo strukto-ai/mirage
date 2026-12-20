@@ -346,7 +346,7 @@ describe.skipIf(process.platform === 'win32')('KubernetesMachine pipe', () => {
         '--',
         '/bin/sh',
         '-c',
-        'cat 2>/dev/null | { (exec sshfs x y); kill "$$"; }',
+        'command -p cat 2>/dev/null | { (exec sshfs x y); kill "$$"; }',
         '',
       ])
     } finally {
@@ -377,7 +377,7 @@ describe.skipIf(process.platform === 'win32')('KubernetesMachine pipe', () => {
         'sh',
         '/bin/sh',
         '-c',
-        `cat 2>/dev/null | { (${line}); kill "$$"; }`,
+        `command -p cat 2>/dev/null | { (${line}); kill "$$"; }`,
       ])
     } finally {
       process.env.PATH = path
