@@ -18,15 +18,17 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 import aiohttp
 from case_selection import SHARED_TARGETS as SHARED_TARGETS
 from case_selection import read_cases
 from case_selection import select_suite as select_suite
+from request_budget import request_budget, world_url
 
 from mirage.policy import CommandExplanation, Scope, ShellNode
 from mirage.policy.match import Outcome
@@ -245,6 +247,8 @@ def validate_cases(root: Path, cases: list[dict]) -> None:
                 f"case {case['id']}: write needs read, "
                 "which routes a case to the scenario runner"
             )
+        if "requests" in case.get("expect", {}) and "read" in case:
+            raise ValueError(f"case {case['id']}: requests need a plain case")
         if "faults" in case and "read" in case:
             raise ValueError(
                 f"case {case['id']}: faults ride plain cases only; "
@@ -652,18 +656,6 @@ def undecodable(streams: dict[str, bytes]) -> list[str]:
     ]
 
 
-def faults_url(base: str) -> str:
-    """The engine's fault plans under ``base``, the tenant it names kept.
-
-    Args:
-        base (str): the fake's base URL for this run: ``/_run/<id>``
-            included, or a ``_tenant`` query naming the account.
-    """
-    parts = urlsplit(base)
-    path = parts.path.rstrip("/") + "/_world/faults"
-    return urlunsplit(parts._replace(path=path))
-
-
 async def arm_faults(base: str, plans: list[dict]) -> None:
     """Arm a case's fault plans on its target's fake.
 
@@ -678,7 +670,7 @@ async def arm_faults(base: str, plans: list[dict]) -> None:
     """
     async with aiohttp.ClientSession() as session:
         async with session.post(
-            faults_url(base), json={"plans": plans}
+            world_url(base, "faults"), json={"plans": plans}
         ) as resp:
             if resp.status != 200:
                 raise ValueError(f"fault plans refused: {await resp.text()}")
@@ -698,7 +690,7 @@ async def disarm_faults(base: str) -> list[str]:
         list[str]: one note per plan that did not serve every request.
     """
     async with aiohttp.ClientSession() as session:
-        async with session.delete(faults_url(base)) as resp:
+        async with session.delete(world_url(base, "faults")) as resp:
             resp.raise_for_status()
             plans = (await resp.json())["plans"]
     return [
@@ -783,20 +775,30 @@ async def run_case(
         await arm_faults(faults, plans)
     unspent: list[str] = []
     try:
-        result = await ws.shell(
-            case["command"], session_id=case.get("session")
+        budget = (
+            request_budget(ws, faults, case["expect"]["requests"])
+            if "requests" in case.get("expect", {})
+            else nullcontext([])
         )
-        elapsed = time.monotonic() - start
-        # Read before disarming: output can stream, and a request made
-        # while it is read is one the plans were armed for.
-        raw_out = await result.materialize_stdout()
-        raw_err = await result.materialize_stderr()
+        async with budget as requests:
+            result = await ws.shell(
+                case["command"], session_id=case.get("session")
+            )
+            elapsed = time.monotonic() - start
+            # Read before disarming: output can stream, and a request made
+            # while it is read is one the plans were armed for.
+            raw_out = await result.materialize_stdout()
+            raw_err = await result.materialize_stderr()
     finally:
         if plans is not None and faults is not None:
             unspent = await disarm_faults(faults)
     out = raw_out.decode(errors="replace")
     err = raw_err.decode(errors="replace")
-    notes = undecodable({"stdout": raw_out, "stderr": raw_err}) + unspent
+    notes = (
+        undecodable({"stdout": raw_out, "stderr": raw_err})
+        + unspent
+        + requests
+    )
     if (reasons or case.get("explain")) and not case.get("explain_blind"):
         notes += explain_notes(predicted, recorded, result.exit_code, out, err)
     check_out = None

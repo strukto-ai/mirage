@@ -386,6 +386,16 @@ the `path` the client sent (no run prefix), its `query` string, the named
 listed, a request to `/_world/` is not, and a reset of the tenant stops the
 list. A snapshot does not carry it.
 
+A case can set `expect.requests` to the exact list of HTTP requests made while
+its command runs and drains output. Use `clear_cache: true` for cold reads.
+Each entry names a `method` and `path`. A case can also pin the complete
+`query` map (string values), or the named GraphQL `operation` and its
+`variables`. Requests to different paths can race, so only calls to the same
+method and path must keep their order. An empty list forbids any call.
+The runners use the simulator's recorder for targets with fault support.
+For Jaeger and Langfuse they observe the HTTP clients talking to the seeded
+servers. See `cli/linear.json` and `vfs/observability/langfuse/datasets.json`.
+
 `/_world/holds` makes another client's write land between the lookup a client
 made and the request it acts on, under the same run prefix and tenant
 selectors. `POST {"routes": [[method, route], ...]}` arms a hold and answers

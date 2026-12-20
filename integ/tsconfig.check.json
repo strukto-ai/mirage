@@ -21,6 +21,7 @@
     "events/airtable/**/*.ts",
     "events/cache/**/*.ts",
     "wandb/**/*.ts",
+    "runners/typescript/request_budget.ts",
     "gws_conformance.ts",
     "linear_conformance.ts",
     "nextcloud_conformance.ts",

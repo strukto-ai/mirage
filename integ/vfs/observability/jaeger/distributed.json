@@ -181,6 +181,62 @@
         "stdout": "ccccccccccccccccccccccccccccccc3\nccccccccccccccccccccccccccccccc3\n",
         "stderr": "cat: /j/services/search-api/traces/ccccccccccccccccccccccccccccccc3.json: No such file or directory\n"
       }
+    },
+    {
+      "id": "jg_dist_traversal_reuses_service_list",
+      "seq": 612014,
+      "targets": [
+        "jaeger"
+      ],
+      "clear_cache": true,
+      "command": "jq -r '.resourceSpans[0].scopeSpans[0].spans[0].traceId' /j/services/*-api/traces/*.json",
+      "expect": {
+        "exit": 0,
+        "stdout": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1\nccccccccccccccccccccccccccccccc3\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2\n",
+        "stderr": "",
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/api/v3/services"
+          },
+          {
+            "method": "GET",
+            "path": "/api/v3/operations"
+          },
+          {
+            "method": "GET",
+            "path": "/api/v3/operations"
+          },
+          {
+            "method": "GET",
+            "path": "/api/v3/operations"
+          },
+          {
+            "method": "GET",
+            "path": "/api/v3/traces"
+          },
+          {
+            "method": "GET",
+            "path": "/api/v3/traces"
+          },
+          {
+            "method": "GET",
+            "path": "/api/v3/traces"
+          },
+          {
+            "method": "GET",
+            "path": "/api/v3/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1"
+          },
+          {
+            "method": "GET",
+            "path": "/api/v3/traces/ccccccccccccccccccccccccccccccc3"
+          },
+          {
+            "method": "GET",
+            "path": "/api/v3/traces/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2"
+          }
+        ]
+      }
     }
   ]
 }

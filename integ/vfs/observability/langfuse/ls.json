@@ -62,17 +62,43 @@
     },
     {
       "id": "lf_datasets_ls",
+      "clear_cache": true,
       "seq": 600008,
       "targets": ["langfuse"],
       "command": "ls /lf/datasets",
-      "expect": { "exit": 0, "stdout": "eval-basic\neval-empty\neval-paged\n", "stderr": "" }
+      "expect": {
+        "exit": 0,
+        "stdout": "eval-basic\neval-empty\neval-paged\n",
+        "stderr": "",
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/api/public/v2/datasets",
+            "query": {
+              "page": "1",
+              "limit": "100"
+            }
+          }
+        ]
+      }
     },
     {
       "id": "lf_dataset_children_ls",
+      "clear_cache": true,
       "seq": 600009,
       "targets": ["langfuse"],
       "command": "ls /lf/datasets/eval-basic",
-      "expect": { "exit": 0, "stdout": "items.jsonl\nruns\n", "stderr": "" }
+      "expect": {
+        "exit": 0,
+        "stdout": "items.jsonl\nruns\n",
+        "stderr": "",
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/api/public/v2/datasets/eval-basic"
+          }
+        ]
+      }
     },
     {
       "id": "lf_dataset_runs_ls",
