@@ -25,10 +25,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "( printf '1\\303\\251a\\303\\251\\303\\251\\n' > /data/join_locale_a && printf '1\\303\\251b\\n' > /data/join_locale_b && export LC_ALL=C.UTF-8; join -t $'\\303\\251' /data/join_locale_a /data/join_locale_b | od -An -tx1; export LC_ALL=C; join -t $'\\303\\251' /data/join_locale_a /data/join_locale_b; echo rc=$?; unset LC_ALL; join -t $'\\303\\251' /data/join_locale_a /data/join_locale_b; echo rc=$? )",
+      "command": "( printf '1\\303\\251a\\303\\251\\303\\251\\n' > /data/join_locale_a && printf '1\\303\\251b\\n' > /data/join_locale_b && export LC_ALL=C.UTF-8; join -t $'\\303\\251' /data/join_locale_a /data/join_locale_b > /data/join_locale_out; echo rc=$?; od -An -tx1 /data/join_locale_out; export LC_ALL=C; join -t $'\\303\\251' /data/join_locale_a /data/join_locale_b; echo rc=$?; unset LC_ALL; join -t $'\\303\\251' /data/join_locale_a /data/join_locale_b; echo rc=$? )",
       "expect": {
         "exit": 0,
-        "stdout": " 31 c3 a9 61 c3 a9 c3 a9 c3 a9 62 0a\nrc=1\nrc=1\n",
+        "stdout": "rc=0\n 31 c3 a9 61 c3 a9 c3 a9 c3 a9 62 0a\nrc=1\nrc=1\n",
         "stderr": "join: multi-character tab '\\303\\251'\njoin: multi-character tab '\\303\\251'\n"
       },
       "flags": [
@@ -60,10 +60,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "( printf '\\303\\251X\\n' > /data/join_tab_a && printf '\\303\\251Y\\n' > /data/join_tab_b && printf '1\\251X\\n' > /data/join_tab_c && printf '1\\251Y\\n' > /data/join_tab_d && export LC_ALL=C.UTF-8; join -t $'\\251' /data/join_tab_a /data/join_tab_b | od -An -tx1; echo rc=$?; join -t $'\\303' /data/join_tab_a /data/join_tab_b | od -An -tx1; echo rc=$?; join -t $'\\251' /data/join_tab_c /data/join_tab_d | od -An -tx1 )",
+      "command": "( printf '\\303\\251X\\n' > /data/join_tab_a && printf '\\303\\251Y\\n' > /data/join_tab_b && printf '1\\251X\\n' > /data/join_tab_c && printf '1\\251Y\\n' > /data/join_tab_d && export LC_ALL=C.UTF-8; join -t $'\\251' /data/join_tab_a /data/join_tab_b > /data/join_tab_out; echo rc=$?; od -An -tx1 /data/join_tab_out; join -t $'\\303' /data/join_tab_a /data/join_tab_b > /data/join_tab_out; echo rc=$?; od -An -tx1 /data/join_tab_out; join -t $'\\251' /data/join_tab_c /data/join_tab_d > /data/join_tab_out; echo rc=$?; od -An -tx1 /data/join_tab_out )",
       "expect": {
         "exit": 0,
-        "stdout": "rc=0\nrc=0\n 31 a9 58 a9 59 0a\n",
+        "stdout": "rc=0\nrc=0\nrc=0\n 31 a9 58 a9 59 0a\n",
         "stderr": ""
       },
       "flags": [
