@@ -12,12 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.core.email.fs.read import batch_read
+from mirage.core.email.fs.read import batch_read, read
 from mirage.core.email.render import message_json_bytes
 from mirage.types import FileStat, FileType, JsonValue, PathSpec
 
@@ -64,3 +66,72 @@ async def test_a_batch_fetches_a_folders_messages_at_once():
     }
     fetch.assert_awaited_once()
     assert fetch.await_args.args[1:] == ("INBOX", ["101", "102"])
+
+
+MULTIPART = (
+    b"Subject: Receipt\r\n"
+    b"MIME-Version: 1.0\r\n"
+    b'Content-Type: multipart/mixed; boundary="parts"\r\n'
+    b"\r\n--parts\r\nContent-Type: text/plain\r\n\r\nSee attached.\r\n"
+    b"--parts\r\nContent-Type: application/octet-stream\r\n"
+    b'Content-Disposition: attachment; filename="proof.bin"\r\n'
+    b"Content-Transfer-Encoding: base64\r\n\r\nAP+A\r\n--parts--\r\n"
+)
+
+
+def _mailbox():
+    imap = AsyncMock()
+    imap.select.return_value = SimpleNamespace(result="OK")
+    imap.uid.return_value = SimpleNamespace(lines=[bytearray(MULTIPART)])
+    accessor = SimpleNamespace(
+        get_imap=AsyncMock(return_value=imap), mailbox_lock=asyncio.Lock()
+    )
+    return accessor, imap
+
+
+@pytest.mark.asyncio
+async def test_a_message_describes_the_bytes_its_attachment_serves():
+    accessor, imap = _mailbox()
+    message = FileStat(
+        name="Receipt__101.email.json",
+        type=FileType.FILE,
+        extra={"uid": "101"},
+    )
+    path = PathSpec.from_str_path(f"{DAY}/{message.name}")
+    document = json.loads(await read(accessor, path, message))
+    assert document["uid"] == "101"
+    assert document["body_text"].strip() == "See attached."
+    assert document["attachments"] == [
+        {
+            "filename": "proof.bin",
+            "content_type": "application/octet-stream",
+            "size": 3,
+        }
+    ]
+
+    entry = FileStat(name="proof.bin", type=FileType.FILE)
+    attachment = PathSpec.from_str_path(f"{DAY}/Receipt__101/{entry.name}")
+    assert await read(accessor, attachment, entry) == b"\x00\xff\x80"
+    imap.select.assert_awaited_with('"INBOX"')
+    imap.uid.assert_awaited_with("fetch", "101", "(BODY.PEEK[])")
+
+
+@pytest.mark.asyncio
+async def test_an_attachment_removed_since_listing_is_absent():
+    accessor, _ = _mailbox()
+    entry = FileStat(name="gone.bin", type=FileType.FILE)
+    path = PathSpec.from_str_path(f"{DAY}/Receipt__101/{entry.name}")
+    with pytest.raises(FileNotFoundError) as raised:
+        await read(accessor, path, entry)
+    assert raised.value.filename == path.virtual
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name", ["Receipt__101.email.json", "Receipt__101/proof.bin"]
+)
+async def test_an_unlisted_file_never_opens_the_mailbox(name):
+    accessor, _ = _mailbox()
+    with pytest.raises(FileNotFoundError):
+        await read(accessor, PathSpec.from_str_path(f"{DAY}/{name}"))
+    accessor.get_imap.assert_not_awaited()
