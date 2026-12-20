@@ -1961,6 +1961,7 @@
         if (o.filter && !(yield [src, dst])) continue
         sub = copyStat(src, o)
         subThere = copyStat(dst, o, true)
+        copySame(sub, subThere, dst)
         copyMismatch(src, dst, sub, subThere)
       }
       if (kind(sub.mode) !== os.S_IFDIR) {
@@ -1975,6 +1976,13 @@
     }
   }
   const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino
+  // A source and target that are one file, which node refuses at every
+  // entry, before a target is unlinked.
+  function copySame(st, there, to) {
+    if (there !== null && sameFile(st, there)) {
+      throw cpFailure('ERR_FS_CP_EINVAL', 'src and dest cannot be the same ' + to)
+    }
+  }
   // Whether dest lies inside the directory src: under its path, or under
   // a link into it. The nearest directory above dest that is there,
   // walked up by '..' as the files resolve it, reaches src then.
@@ -2013,9 +2021,7 @@
     if (o.filter && !(yield [from, to])) return
     const st = copyStat(from, o)
     const there = copyStat(to, o, true)
-    if (there !== null && sameFile(st, there)) {
-      throw cpFailure('ERR_FS_CP_EINVAL', 'src and dest cannot be the same ' + to)
-    }
+    copySame(st, there, to)
     const slashed = from.endsWith('/') ? from : from + '/'
     if (kind(st.mode) === os.S_IFDIR && !o.recursive) {
       throw cpFailure(
