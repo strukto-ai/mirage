@@ -198,10 +198,15 @@ export async function* apiStream(
   }
 }
 
-/** Pull a response body in bounded chunks, cancelling it on early exit. */
+/**
+ * Pull a response body, cancelling it on early exit. By default each read
+ * is split into bounded chunks. Pass `split = false` to count whole reads
+ * before taking a byte window.
+ */
 export async function* bodyChunks(
   body: ReadableStream<Uint8Array>,
   signal?: AbortSignal,
+  split = true,
 ): AsyncGenerator<Uint8Array, void> {
   const reader = body.getReader()
   let finished = false
@@ -212,7 +217,11 @@ export async function* bodyChunks(
         finished = true
         return
       }
-      yield* chunks(result.value, signal)
+      if (split) yield* chunks(result.value, signal)
+      else {
+        signal?.throwIfAborted()
+        yield result.value
+      }
     }
   } finally {
     try {

@@ -112,7 +112,9 @@ export async function read(
       resp.Body
     ) {
       const source =
-        Symbol.asyncIterator in resp.Body ? resp.Body : bodyChunks(resp.Body.transformToWebStream())
+        Symbol.asyncIterator in resp.Body
+          ? resp.Body
+          : bodyChunks(resp.Body.transformToWebStream(), undefined, false)
       async function* counted(): AsyncIterable<Uint8Array> {
         for await (const chunk of source) {
           received += chunk.byteLength

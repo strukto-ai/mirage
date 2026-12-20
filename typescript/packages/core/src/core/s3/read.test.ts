@@ -178,18 +178,42 @@ describe('S3 byte ranges', () => {
     expect(DEC.decode(bytes)).toBe('234')
   })
 
-  it('cancels the web stream when the SDK has no async iterator', async () => {
+  it('counts the entire web read before slicing and cancels the unread suffix', async () => {
+    const chunk = new Uint8Array(64 * 1024)
+    chunk.set(ENC.encode('0123456789'))
     const cancel = vi.fn()
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(ENC.encode('0123456789'))
+        controller.enqueue(chunk)
       },
       cancel,
     })
     reply({ Body: { transformToWebStream: () => stream }, $metadata: { httpStatusCode: 200 } })
-    const bytes = await read(accessor, spec('a.txt'), { offset: 2, size: 3 })
+    const [bytes, records] = await recordingScope(() =>
+      read(accessor, spec('a.txt'), { offset: 2, size: 3 }),
+    )
     expect(DEC.decode(bytes)).toBe('234')
+    expect(records.map((r) => r.bytes)).toEqual([chunk.byteLength])
     expect(cancel).toHaveBeenCalledOnce()
+    expect(stream.locked).toBe(false)
+  })
+
+  it('releases an empty web response without cancelling it', async () => {
+    const cancel = vi.fn()
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close()
+      },
+      cancel,
+    })
+    reply({ Body: { transformToWebStream: () => stream }, $metadata: { httpStatusCode: 200 } })
+    const [bytes, records] = await recordingScope(() =>
+      read(accessor, spec('a.txt'), { offset: 2, size: 3 }),
+    )
+    expect(bytes).toHaveLength(0)
+    expect(records.map((r) => r.bytes)).toEqual([0])
+    expect(cancel).not.toHaveBeenCalled()
+    expect(stream.locked).toBe(false)
   })
 })
 
