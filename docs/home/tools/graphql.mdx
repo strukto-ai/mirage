@@ -148,7 +148,8 @@ when called.
 Snapshots save the public schema alongside the query document. Older readers
 of the same snapshot format that support GraphQL can restore the queries
 without the optional result types. If you supply a replacement tool config
-at restore time, include `schema_sdl` to keep typed results.
+when you restore or clone a workspace, include `schema_sdl` to keep typed
+results. Mirage checks the saved queries against the replacement schema.
 
 Keep secrets in the connection. A connected tool cannot override the endpoint,
 headers or authentication. For an API that requires a custom authorization

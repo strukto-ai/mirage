@@ -248,6 +248,53 @@ async def test_http_search_describes_only_installed_graphql_queries():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cli", ["work", False])
+async def test_clone_rebuilds_graphql_results_from_replacement_config(
+    cli: str | bool,
+) -> None:
+    app = build_app()
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        wid = await _create_workspace(client)
+        root = f"/v1/workspaces/{wid}"
+        endpoint = {"base_url": "https://example.invalid/graphql"}
+        tracker = {
+            "source": {"graphql": "query Scores { score }"},
+            "config": {**endpoint, "schema_sdl": "type Query { score: Int! }"},
+            "interfaces": {"cli": cli, "mcp": True},
+        }
+        added = await client.post(
+            f"{root}/tools", json={"tools": {"tracker": tracker}}
+        )
+        assert added.status_code == 204, added.text
+        for config, expected in (
+            (
+                {**endpoint, "schema_sdl": "type Query { score: String! }"},
+                {"type": "string"},
+            ),
+            (endpoint, {}),
+            ({**endpoint, "schema_sdl": "type Query { other: Int }"}, None),
+        ):
+            override = {"tools": {"tracker": {"config": config}}}
+            clone = await client.post(
+                f"{root}/clone", json={"override": override}
+            )
+            if expected is None:
+                assert clone.status_code == 400, clone.text
+                continue
+            assert clone.status_code == 201, clone.text
+            found = await _tool(
+                client, clone.json()["id"], "search", {"query": "Scores"}
+            )
+            (hit,) = found["items"]
+            assert hit["outputSchema"]["properties"]["score"] == expected
+            assert hit.get("cli") == ("work scores" if cli else None)
+            assert hit["mcp"] == "mcp__tracker__scores"
+    await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
 async def test_discovery_and_calls_follow_live_registrations_and_profiles():
     app = build_app()
     async with AsyncClient(
