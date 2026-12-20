@@ -166,29 +166,39 @@ describe('jaeger trace window', () => {
     const out = await readdir(accessor(transport), spec('/services/checkout/traces'))
     expect(out).toBeInstanceOf(DirListing)
     expect((out as DirListing).window).toBe(true)
+    expect((out as DirListing).partial).toBe(false)
   })
 })
 
-it.each([false, true])(
-  'caps a walk without replacing the trace window (extra=%s)',
-  async (extra) => {
+it.each([
+  { limit: 1, returned: 1 },
+  { limit: 1, returned: 2 },
+  { limit: 2, returned: 0 },
+  { limit: 2, returned: 1 },
+  { limit: 2, returned: 2 },
+])(
+  'caps a walk without replacing the trace window (limit=$limit, returned=$returned)',
+  async ({ limit, returned }) => {
     const root = '/j/services/checkout/traces'
     const one = batch(TRACE_B, TRACE_B.toUpperCase())
     const both = batch('invalid', TRACE_B, TRACE_A, TRACE_B.toUpperCase())
-    const bodies = { ...SERVICES, '/api/v3/traces': extra ? both : one }
+    const bodies = { ...SERVICES, '/api/v3/traces': [batch(), one, both][returned] }
     const transport = new RecordingTransport(bodies)
     const mount = new JaegerVFS({ accessor: accessor(transport, { defaultTraceLimit: 5 }) })
     const ws = new Workspace({ '/j': mount })
     try {
-      const limited = await ws.dispatch('readdir', root, [], { limit: 1 })
-      expect(limited).toEqual([`${root}/${TRACE_B}.json`])
-      const stat = await ws.vfs.stat(`${root}/${TRACE_B}.json`)
-      expect(stat.size).toBe(jsonBytes(one.result).byteLength)
+      const limited = await ws.dispatch('readdir', root, [], { limit })
+      const expected = [`${root}/${TRACE_B}.json`, `${root}/${TRACE_A}.json`]
+      expect(limited).toEqual(expected.slice(0, Math.min(limit, returned)))
+      if (returned > 0) {
+        const stat = await ws.vfs.stat(`${root}/${TRACE_B}.json`)
+        expect(stat.size).toBe(jsonBytes(one.result).byteLength)
+      }
       bodies['/api/v3/traces'] = both
       const complete = await ws.dispatch('readdir', root)
-      expect(complete).toEqual([`${root}/${TRACE_B}.json`, `${root}/${TRACE_A}.json`])
+      expect(complete).toEqual(expected)
       const calls = transport.calls.filter((call) => call.path === '/api/v3/traces')
-      expect(calls.map((call) => call.query?.['query.search_depth'])).toEqual([1, 5])
+      expect(calls.map((call) => call.query?.['query.search_depth'])).toEqual([limit, 5])
     } finally {
       await ws.close()
     }

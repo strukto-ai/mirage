@@ -41,7 +41,7 @@ import type { ToolMatch, ToolSourceSummary } from '../tools/types.ts'
 import { codeExecuteDescription, codeExecuteInput } from './descriptions.ts'
 import { FileVersionTracker } from './file_version.ts'
 import { decode, errorText, ioToStr, lineWindow, replaceText } from './io_text.ts'
-import { mediaOf, type WorkspaceMediaRead } from './read_file.ts'
+import { mayBeMedia, mediaOf, type WorkspaceMediaRead } from './read_file.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.agent.operations')
@@ -523,16 +523,15 @@ export class MirageToolOperations {
   }
 
   /**
-   * Read a file for an entry point that hands media to the model, in one fetch:
-   * an image or a PDF comes back as media and counts as seen in full;
-   * anything else is the `read` answer for the same bytes. Either way
-   * the file is stamped for a later edit.
+   * Use the normal line window for text. Images, PDFs and extensionless
+   * files that need byte detection use the complete stored file.
    */
   async readMedia(
     given: string,
     offset = 0,
     limit = DEFAULT_READ_LIMIT,
   ): Promise<ToolResult | WorkspaceMediaRead> {
+    if (!mayBeMedia(given)) return this.read(given, offset, limit)
     const versions = await this.versions()
     const path = given.startsWith('/') ? given : `${rstripSlash(this.session.state.cwd)}/${given}`
     let file
@@ -658,12 +657,13 @@ export class MirageToolOperations {
         }
         entry[1].push([i + 1, oldString, newString, every])
       }
+      const editVersions = new Map<string, string>()
       const changed: [string, string, number][] = []
       const several = edits.length > 1
       for (const [path, steps] of files.values()) {
         let content: string
         try {
-          content = await versions.readForEdit(path)
+          content = await versions.readForEdit(path, editVersions)
         } catch (err) {
           if (isStaleWrite(err)) return errorResult(errorText(err))
           if (await missing(versions.vfs, path)) {
@@ -692,7 +692,7 @@ export class MirageToolOperations {
       try {
         failures = await versions.batchWrite(
           changed.map(([path, content]) => [path, content] as const),
-          true,
+          editVersions,
         )
       } catch (err) {
         return errorResult(errorText(err))

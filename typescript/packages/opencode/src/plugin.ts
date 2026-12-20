@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { isUtf8 } from 'node:buffer'
 import { ensureParents } from '@struktoai/mirage-core/workspace/agent/operations'
 import { tool, type Plugin, type ToolContext, type ToolDefinition } from '@opencode-ai/plugin'
 import type { Workspace } from '@struktoai/mirage-node'
@@ -107,21 +108,26 @@ export function mirageTools(
       const w = await resolveWs(ws, ctx)
       const versions = trackerFor(trackers, w, ctx, staleWriteProtection, sessionId)
       try {
-        const result = await readWorkspaceFile(
-          versions.vfs,
-          filePath,
-          async (path) => (await versions.read(path)).data,
-        )
-        if (result.kind === 'text') return result.content
+        let file: Awaited<ReturnType<typeof versions.read>> | undefined
+        const result = await readWorkspaceFile(versions.vfs, filePath, async (path) => {
+          file = await versions.read(path)
+          return file.data
+        })
+        if (result.kind === 'text') {
+          if (file && isUtf8(file.data)) file.markSeen()
+          return result.content
+        }
         if (result.kind === 'image' || result.kind === 'file') {
           const filename = result.path.split('/').pop() ?? result.path
+          const encoded = encodeBase64(result.data)
+          file?.markSeen()
           return {
             output: `${result.path} (${result.mimeType}, ${String(result.bytes)} bytes)`,
             attachments: [
               {
                 type: 'file' as const,
                 mime: result.mimeType,
-                url: `data:${result.mimeType};base64,${encodeBase64(result.data)}`,
+                url: `data:${result.mimeType};base64,${encoded}`,
                 filename,
               },
             ],
@@ -169,9 +175,10 @@ export function mirageTools(
     execute: async ({ filePath, oldString, newString, replaceAll }, ctx) => {
       const w = await resolveWs(ws, ctx)
       const versions = trackerFor(trackers, w, ctx, staleWriteProtection, sessionId)
+      const editVersions = new Map<string, string>()
       let current: string
       try {
-        current = await versions.readForEdit(filePath)
+        current = await versions.readForEdit(filePath, editVersions)
       } catch (err) {
         if (await versions.vfs.exists(filePath)) return `Error: ${errMsg(err)}`
         return `Error: file '${filePath}' not found`
@@ -184,7 +191,7 @@ export function mirageTools(
         return `Error: string '${oldString}' appears ${String(count)} times. Use replaceAll=true`
       }
       try {
-        const [failure] = await versions.batchWrite([[filePath, next]], true)
+        const [failure] = await versions.batchWrite([[filePath, next]], editVersions)
         if (failure) throw failure
       } catch (err) {
         return `Error: ${errMsg(err)}`

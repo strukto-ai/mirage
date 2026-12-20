@@ -157,6 +157,31 @@ it('stops a read-only preview without caching a partial file', async () => {
   expect(textOf(await own.tools.read('/logs/a', 0, 0))).toBe('')
 })
 
+it('streams text previews for media-aware agents and keeps extensionless media whole', async () => {
+  const lines = new Lines()
+  const own = new Workspace(
+    {
+      '/logs': [lines, MountMode.READ],
+      '/tmp': [new RAMVFS(), MountMode.WRITE],
+    },
+    { profiles: { review: SessionProfile({ mounts: { '/tmp': 'read' } }) } },
+  )
+  try {
+    const reviewer = await own.session('reader', { profile: 'review' })
+    expect(await reviewer.tools.readMedia('/logs/a.txt', 1, 2)).toMatchObject({
+      content: [{ text: '     2\té\r\n     3\t\n' }],
+    })
+    expect([lines.pulls, lines.closed]).toEqual([2, 1])
+    await own.vfs.write('/tmp/paper', '%PDF-1.7\nbody\n')
+    expect(await reviewer.tools.readMedia('/tmp/paper', 0, 1)).toMatchObject({
+      kind: 'file',
+      data: ENC.encode('%PDF-1.7\nbody\n'),
+    })
+  } finally {
+    await own.close()
+  }
+})
+
 it('never counts a negative offset as a full read', async () => {
   await ws.vfs.write('/a.txt', 'top\nbottom\n')
   await ops.read('/a.txt', -1)

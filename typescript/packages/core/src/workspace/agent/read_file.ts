@@ -74,6 +74,13 @@ function mimeFor(path: string, bytes: Uint8Array, stat: FileStat): ReadFileMime 
   return sniffedMime(bytes, stat)
 }
 
+export function mayBeMedia(path: string): boolean {
+  const ext = extOf(path)
+  if (ext === '') return true
+  const mime = MIME_FOR_EXTENSION[ext]
+  return mime !== undefined && (MODEL_IMAGE_MIMES.has(mime) || mime === READ_FILE_MIME.PDF)
+}
+
 /**
  * A file a model takes as media, from the bytes already read: an image
  * the models read, or a PDF. Its extension decides; a name with none is

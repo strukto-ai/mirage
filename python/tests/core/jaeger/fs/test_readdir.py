@@ -190,6 +190,7 @@ async def test_a_trace_listing_is_written_as_a_window(accessor):
             listed = await readdir(accessor, spec("services/checkout/traces"))
     assert isinstance(listed, DirListing)
     assert listed.window is True
+    assert listed.partial is False
 
 
 def _batch(*ids):
@@ -198,9 +199,11 @@ def _batch(*ids):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("extra", [False, True])
+@pytest.mark.parametrize(
+    "limit, returned", [(1, 1), (1, 2), (2, 0), (2, 1), (2, 2)]
+)
 async def test_walk_caps_trace_search_without_replacing_the_service_window(
-    extra,
+    limit, returned
 ):
     root = "/j/services/checkout/traces"
     path = PathSpec.from_str_path(root)
@@ -213,19 +216,21 @@ async def test_walk_caps_trace_search_without_replacing_the_service_window(
         api.get(
             url + "/services", payload={"services": ["checkout"]}, repeat=True
         )
-        api.get(traces, payload=both if extra else one)
+        api.get(traces, payload=(_batch(), one, both)[returned])
         api.get(traces, payload=both)
-        limited, _ = await ws.dispatch("readdir", path, limit=1)
-        assert limited == [f"{root}/{TRACE_B}.json"]
-        assert (await ws.vfs.stat(limited[0])).size == len(
-            json_bytes(one["result"])
-        )
+        limited, _ = await ws.dispatch("readdir", path, limit=limit)
+        expected = [f"{root}/{TRACE_B}.json", f"{root}/{TRACE_A}.json"]
+        assert limited == expected[: min(limit, returned)]
+        if limited:
+            assert (await ws.vfs.stat(limited[0])).size == len(
+                json_bytes(one["result"])
+            )
         complete, _ = await ws.dispatch("readdir", path)
-        assert complete == [*limited, f"{root}/{TRACE_A}.json"]
+        assert complete == expected
         depths = [
             call.kwargs["params"]["query.search_depth"]
             for (_, request), calls in api.requests.items()
             if request.path == "/api/v3/traces"
             for call in calls
         ]
-        assert depths == [1, 5]
+        assert depths == [limit, 5]

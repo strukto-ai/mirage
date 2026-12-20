@@ -141,6 +141,20 @@ describe('mirageOperations stale write protection', () => {
     expect(DEC.decode(await ws.vfs.read('/f.txt'))).toBe('changed elsewhere')
   })
 
+  it('restores overwrite permission on a complete read but never through grep', async () => {
+    const ws = mkWs()
+    const ops = mirageOperations(ws)
+    await ops.write.writeFile('/f.txt', 'old')
+    await ws.vfs.write('/f.txt', 'changed elsewhere')
+    await ops.grep.readFile('/f.txt')
+    await expect(ops.write.writeFile('/f.txt', 'bad')).rejects.toMatchObject({
+      code: 'STALE_WRITE',
+    })
+    expect((await ops.read.readFile('/f.txt')).toString()).toBe('changed elsewhere')
+    await ops.write.writeFile('/f.txt', 'replacement')
+    expect(DEC.decode(await ws.vfs.read('/f.txt'))).toBe('replacement')
+  })
+
   it('can disable stale write protection', async () => {
     const ws = mkWs()
     await ws.vfs.write('/f.txt', 'original')

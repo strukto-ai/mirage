@@ -107,6 +107,56 @@ describe('opencode mirageTools.write', () => {
     expect(DEC.decode(await ws.vfs.read('/out.txt'))).toBe('changed elsewhere')
   })
 
+  it('allows a whole-file write after a complete reread of an external change', async () => {
+    const ws = mkWs()
+    const tools = mirageTools(ws)
+    const filePath = '/out.txt'
+    await callTool(tools.write, { filePath, content: 'one' })
+    await ws.vfs.write(filePath, 'two')
+    expect(await callTool(tools.read, { filePath })).toBe('two')
+    expect(await callTool(tools.write, { filePath, content: 'three' })).toContain('Wrote')
+    expect(DEC.decode(await ws.vfs.read(filePath))).toBe('three')
+  })
+
+  it('keeps the overwrite guard if text decoding lost bytes', async () => {
+    const ws = mkWs()
+    const tools = mirageTools(ws)
+    const filePath = '/lossy.txt'
+    const data = new Uint8Array([97, 255])
+    await ws.vfs.write(filePath, data)
+    expect(await callTool(tools.read, { filePath })).toBe('a\ufffd')
+    expect(await callTool(tools.write, { filePath, content: 'bad' })).toContain(
+      'changed since it was read',
+    )
+    expect(await ws.vfs.read(filePath)).toEqual(data)
+  })
+
+  it('restores writes after a changed file is returned as a complete attachment', async () => {
+    const ws = mkWs()
+    const tools = mirageTools(ws)
+    const filePath = '/paper.pdf'
+    await callTool(tools.write, { filePath, content: 'old' })
+    await ws.vfs.write(filePath, '%PDF-1.7')
+    expect(await callTool(tools.read, { filePath })).toMatchObject({
+      attachments: [{ mime: 'application/pdf' }],
+    })
+    expect(await callTool(tools.write, { filePath, content: 'new' })).toContain('Wrote')
+  })
+
+  it('keeps the overwrite guard after returning only binary metadata', async () => {
+    const ws = mkWs()
+    const tools = mirageTools(ws)
+    const filePath = '/blob.bin'
+    await callTool(tools.write, { filePath, content: 'one' })
+    const data = new Uint8Array([0, 1, 2, 3])
+    await ws.vfs.write(filePath, data)
+    expect(await callTool(tools.read, { filePath })).toContain('Binary file')
+    expect(await callTool(tools.write, { filePath, content: 'three' })).toContain(
+      'changed since it was read',
+    )
+    expect(await ws.vfs.read(filePath)).toEqual(data)
+  })
+
   it('can disable stale write protection', async () => {
     const ws = mkWs()
     await ws.vfs.write('/out.txt', 'original')

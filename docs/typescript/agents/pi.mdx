@@ -67,7 +67,9 @@ Omit `--no-context-files` when you intentionally want Pi to combine host-project
 
 Pi serializes its own mutations and its `edit` tool checks that the requested old text still exists in the current file. It does not, however, retain a file revision from an earlier agent read.
 
-The Mirage extension records a content fingerprint whenever Pi reads or greps a file. A later `edit` or full-file `write` fails with a `STALE_WRITE` [error](/home/access/errors#file-calls) if that content changed in the meantime. Reading the file again refreshes the fingerprint, so the agent can reconsider the new content and retry. The `edit` adapter also checks again immediately before writing.
+The Mirage extension records the file version whenever Pi reads or greps a file. A full-file `write` requires a complete read of that version once Pi has viewed the file. A grep match, a partial read or output cut off by Pi's line or byte limit cannot authorize an overwrite. Use `edit` for a targeted change. It checks the version again before writing.
+
+If another writer changes the file, Mirage returns a `STALE_WRITE` [error](/home/access/errors#file-calls). Read the current file in full before retrying a whole-file write.
 
 This protection is enabled by default. It observes the content returned by the mounted VFS, so a remote backend's cache and invalidation policy still determines when an external change becomes visible to Mirage.
 

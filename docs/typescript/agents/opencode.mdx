@@ -62,7 +62,7 @@ You can also set `MIRAGE_OPENCODE_CONFIG` or `MIRAGE_CONFIG` to the workspace co
 
 ## Stale writes
 
-Stale-write protection is enabled by default and isolated per OpenCode session. `read` records a content fingerprint; `write` and `edit` verify it immediately before changing the file. If the file changed, OpenCode must reread it before retrying.
+Stale-write protection is enabled by default and isolated per OpenCode session. OpenCode records the version it reads and checks it again before a write or edit. If another writer changes the file, reread it before retrying. Complete text or an attachment restores permission to overwrite that version. A binary metadata summary or text decoded with lost bytes leaves the guard in place.
 
 `bash` commands are not tracked because they can read or mutate arbitrary paths. Use the structured `read`, `write`, and `edit` tools when stale-write protection is required.
 

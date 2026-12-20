@@ -58,7 +58,6 @@ class FileVersionTracker:
         self.vfs = vfs
         self._enabled = enabled
         self._read_versions: dict[str, str] = {}
-        self._edit_versions: dict[str, str] = {}
         self._writes: dict[str, int] = {}
         self._full_versions: dict[str, str] = {}
 
@@ -91,17 +90,25 @@ class FileVersionTracker:
             return None
         return fingerprint(await self.vfs.read(path, raw=True))
 
-    async def _assert_version(self, path: str, key: str, edits: bool) -> None:
-        stamps = self._edit_versions if edits else self._read_versions
-        expected = stamps.get(key)
+    async def _assert_version(
+        self, path: str, key: str, edit_version: str | None
+    ) -> None:
+        expected = (
+            edit_version
+            if edit_version is not None
+            else self._read_versions.get(key)
+        )
         if expected is None:
             return
-        full = None if edits else self._full_versions.get(key)
-        changed = full is not None and full != expected
-        if changed or await self._current_version(path) != expected:
+        incomplete = (
+            edit_version is None and self._full_versions.get(key) != expected
+        )
+        if incomplete or await self._current_version(path) != expected:
             raise stale_write(path)
 
-    async def _record_write(self, path: str, key: str, edits: bool) -> None:
+    async def _record_write(
+        self, path: str, key: str, edit_version: str | None
+    ) -> None:
         # Stamp what a later read will return, not the bytes handed in.
         # A mount whose read op renders answers with something other than
         # what was stored, so stamping the input would make the very next
@@ -115,12 +122,11 @@ class FileVersionTracker:
             self._full_versions.pop(key, None)
         else:
             self._read_versions[key] = version
-            if not edits or (
-                key in self._full_versions
-                and self._full_versions[key] == self._edit_versions.get(key)
+            if (
+                edit_version is None
+                or self._full_versions.get(key) == edit_version
             ):
                 self._full_versions[key] = version
-        self._edit_versions.pop(key, None)
 
     def has_read(self, path: str) -> bool:
         """Whether a write may overwrite the file: the agent was shown all
@@ -169,11 +175,12 @@ class FileVersionTracker:
 
         return content, mark_seen
 
-    async def read_for_edit(self, path: str) -> str:
+    async def read_for_edit(self, path: str, edits: dict[str, str]) -> str:
         """Read a file the agent is about to rewrite.
 
         Args:
             path (str): Virtual path.
+            edits (dict[str, str]): Version stamps for this edit batch.
 
         Returns:
             str: The stored text, preserving a leading byte order mark.
@@ -182,21 +189,24 @@ class FileVersionTracker:
             StaleWriteError: The file moved since it was last read.
             ValueError: The file cannot be edited as UTF-8 text.
         """
+        key = self.key(path)
         content = await self.vfs.read(path, raw=True)
-        if self._enabled:
-            key = self.key(path)
-            version = fingerprint(content)
-            read_version = self._read_versions.get(key)
-            if read_version is not None and read_version != version:
-                raise stale_write(path)
-            self._edit_versions[key] = version
+        version = fingerprint(content) if self._enabled else None
+        if (
+            version is not None
+            and self._read_versions.get(key, version) != version
+        ):
+            raise stale_write(path)
         try:
-            return content.decode("utf-8")
+            text = content.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ValueError(f"file '{path}' is not valid UTF-8") from exc
+        if version is not None:
+            edits[key] = version
+        return text
 
     async def batch_write(
-        self, files: list[tuple[str, str]], edits: bool = False
+        self, files: list[tuple[str, str]], edits: dict[str, str] | None = None
     ) -> list[Exception | None]:
         """Write files, one or several, refusing all of them when any
         moved since it was read: every stamp is checked before any file
@@ -210,8 +220,8 @@ class FileVersionTracker:
         Args:
             files (list[tuple[str, str]]): each virtual path with its
                 text; no file twice.
-            edits (bool): check each file against the stamp its read for
-                edit took (``read_for_edit``), rather than its read stamp.
+            edits (dict[str, str] | None): Consume the stamps from this
+                batch's read_for_edit calls before any I/O.
 
         Returns:
             list[Exception | None]: one answer per file, in order: None
@@ -220,18 +230,26 @@ class FileVersionTracker:
         Raises:
             StaleWriteError: A file moved since it was last read.
         """
-        keys = [self.key(path) for path, _ in files]
+        pending: list[tuple[str, str, str | None]] = []
+        for path, _ in files:
+            key = self.key(path)
+            version = edits.pop(key, None) if edits is not None else None
+            if self._enabled and edits is not None and version is None:
+                raise stale_write(path)
+            pending.append((path, key, version))
         if self._enabled:
-            for (path, _), key in zip(files, keys, strict=True):
-                await self._assert_version(path, key, edits)
+            for path, key, version in pending:
+                await self._assert_version(path, key, version)
         outcomes = await self.vfs.batch_write(
             [(path, content.encode("utf-8")) for path, content in files]
         )
-        for (path, _), key, outcome in zip(files, keys, outcomes, strict=True):
+        for (path, key, version), outcome in zip(
+            pending, outcomes, strict=True
+        ):
             if outcome is not None:
                 continue
             try:
-                await self._record_write(path, key, edits)
+                await self._record_write(path, key, version)
             except Exception as exc:
                 logger.debug(
                     "stamping %s after its write failed: %s", path, exc

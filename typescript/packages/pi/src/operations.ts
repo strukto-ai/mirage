@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { isUtf8 } from 'node:buffer'
 import type {
   BashOperations,
   EditOperations,
@@ -88,6 +89,13 @@ export function mirageOperations(
   ws: Workspace,
   options: MirageOperationsOptions = {},
 ): MirageOperationsBundle {
+  return bindOperations(ws, options).operations
+}
+
+export function bindOperations(
+  ws: Workspace,
+  options: MirageOperationsOptions,
+): { operations: MirageOperationsBundle; versions: FileVersionTracker } {
   const sessionId = options.sessionId
   const versions = new FileVersionTracker(
     sessionId === undefined ? ws.vfs : new Session(ws, sessionId).vfs,
@@ -95,7 +103,11 @@ export function mirageOperations(
   )
   const vfs = versions.vfs
   const read: ReadOperations = {
-    readFile: async (absolutePath: string) => Buffer.from((await versions.read(absolutePath)).data),
+    readFile: async (absolutePath: string) => {
+      const file = await versions.read(absolutePath)
+      if (isUtf8(file.data)) file.markSeen()
+      return Buffer.from(file.data)
+    },
     access: async (absolutePath: string) => {
       await vfs.stat(absolutePath)
     },
@@ -117,10 +129,12 @@ export function mirageOperations(
     },
   }
 
+  const editVersions = new Map<string, string>()
   const edit: EditOperations = {
-    readFile: async (absolutePath: string) => Buffer.from(await versions.readForEdit(absolutePath)),
+    readFile: async (absolutePath: string) =>
+      Buffer.from(await versions.readForEdit(absolutePath, editVersions)),
     writeFile: async (absolutePath: string, content: string) => {
-      const [failure] = await versions.batchWrite([[absolutePath, content]], true)
+      const [failure] = await versions.batchWrite([[absolutePath, content]], editVersions)
       if (failure) throw failure
     },
     access: read.access,
@@ -205,5 +219,5 @@ export function mirageOperations(
     },
   }
 
-  return { read, write, edit, bash, grep, find, ls }
+  return { operations: { read, write, edit, bash, grep, find, ls }, versions }
 }

@@ -565,11 +565,12 @@ class MirageToolOperations:
             files.setdefault(versions.key(path), (path, []))[1].append(
                 (number, old, new, every)
             )
+        edit_versions: dict[str, str] = {}
         changed: list[tuple[str, str, int]] = []
         several = len(edits) > 1
         for path, steps in files.values():
             try:
-                content = await versions.read_for_edit(path)
+                content = await versions.read_for_edit(path, edit_versions)
             except StaleWriteError as exc:
                 return ToolResult(error_text(exc), True)
             except (OSError, ValueError) as exc:
@@ -595,7 +596,8 @@ class MirageToolOperations:
             changed.append((path, content, occurrences))
         try:
             failures = await versions.batch_write(
-                [(path, content) for path, content, _ in changed], edits=True
+                [(path, content) for path, content, _ in changed],
+                edits=edit_versions,
             )
         except (OSError, ValueError) as exc:
             return ToolResult(error_text(exc), True)

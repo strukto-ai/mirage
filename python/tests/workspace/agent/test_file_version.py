@@ -126,7 +126,8 @@ async def test_writes_during_both_fetches_keep_the_shown_stamp(workspace):
 async def test_write_after_read_of_unchanged_file(workspace):
     tracker = FileVersionTracker(workspace.vfs)
     await workspace.vfs.write("/a.txt", b"one")
-    await tracker.read("/a.txt")
+    _, mark_seen = await tracker.read("/a.txt")
+    mark_seen()
     await tracker.batch_write([("/a.txt", "two")])
     assert await workspace.vfs.read("/a.txt") == b"two"
 
@@ -135,7 +136,8 @@ async def test_write_after_read_of_unchanged_file(workspace):
 async def test_write_refuses_after_outside_change(workspace):
     tracker = FileVersionTracker(workspace.vfs)
     await workspace.vfs.write("/a.txt", b"one")
-    await tracker.read("/a.txt")
+    _, mark_seen = await tracker.read("/a.txt")
+    mark_seen()
     await workspace.vfs.write("/a.txt", b"moved underneath")
     with pytest.raises(StaleWriteError):
         await tracker.batch_write([("/a.txt", "two")])
@@ -171,6 +173,59 @@ async def test_late_full_read_cannot_mark_a_new_preview_seen(workspace):
 
 
 @pytest.mark.asyncio
+async def test_another_edit_during_read_back_keeps_the_first_read_stamp(
+    workspace,
+):
+    await workspace.vfs.write("/a.txt", b"one")
+    held = _HeldOps(workspace.vfs, [3])
+    tracker = FileVersionTracker(held)
+    _, mark_seen = await tracker.read("/a.txt")
+    mark_seen()
+    edits = {}
+    await tracker.read_for_edit("/a.txt", edits)
+    writing = asyncio.create_task(
+        tracker.batch_write([("/a.txt", "two")], edits=edits)
+    )
+    await asyncio.wait_for(held.fetched[3].wait(), 5)
+    try:
+        await tracker.read("/a.txt")
+        assert await tracker.read_for_edit("/a.txt", {}) == "two"
+    finally:
+        held.release[3].set()
+    assert await writing == [None]
+    assert tracker.has_read("/a.txt")
+    await tracker.batch_write([("/a.txt", "three")])
+    assert await workspace.vfs.read("/a.txt") == b"three"
+
+
+@pytest.mark.asyncio
+async def test_edits_validate_their_own_snapshot_before_writing(workspace):
+    tracker = FileVersionTracker(workspace.vfs)
+    await workspace.vfs.write("/a.txt", b"one")
+    first, second = {}, {}
+    await tracker.read_for_edit("/a.txt", first)
+    await workspace.vfs.write("/a.txt", b"two")
+    await tracker.read_for_edit("/a.txt", second)
+    with pytest.raises(StaleWriteError):
+        await tracker.batch_write([("/a.txt", "old")], edits=first)
+    assert await workspace.vfs.read("/a.txt") == b"two"
+    await tracker.batch_write([("/a.txt", "new")], edits=second)
+    with pytest.raises(StaleWriteError):
+        await tracker.batch_write([("/a.txt", "again")], edits=second)
+    assert await workspace.vfs.read("/a.txt") == b"new"
+
+
+@pytest.mark.asyncio
+async def test_a_first_preview_does_not_authorize_an_overwrite(workspace):
+    tracker = FileVersionTracker(workspace.vfs)
+    await workspace.vfs.write("/a.txt", b"one")
+    await tracker.read("/a.txt")
+    with pytest.raises(StaleWriteError):
+        await tracker.batch_write([("/a.txt", "two")])
+    assert await workspace.vfs.read("/a.txt") == b"one"
+
+
+@pytest.mark.asyncio
 async def test_missing_file_invalidates_the_full_read(workspace):
     tracker = FileVersionTracker(workspace.vfs)
     await tracker.batch_write([("/a.txt", "one")])
@@ -184,17 +239,19 @@ async def test_missing_file_invalidates_the_full_read(workspace):
 async def test_edit_refuses_after_outside_change(workspace):
     tracker = FileVersionTracker(workspace.vfs)
     await workspace.vfs.write("/a.txt", b"one")
-    await tracker.read("/a.txt")
+    _, mark_seen = await tracker.read("/a.txt")
+    mark_seen()
     await workspace.vfs.write("/a.txt", b"moved underneath")
     with pytest.raises(StaleWriteError):
-        await tracker.read_for_edit("/a.txt")
+        await tracker.read_for_edit("/a.txt", {})
 
 
 @pytest.mark.asyncio
 async def test_write_after_own_write_is_allowed(workspace):
     tracker = FileVersionTracker(workspace.vfs)
     await workspace.vfs.write("/a.txt", b"one")
-    await tracker.read("/a.txt")
+    _, mark_seen = await tracker.read("/a.txt")
+    mark_seen()
     await tracker.batch_write([("/a.txt", "two")])
     await tracker.batch_write([("/a.txt", "three")])
     assert await workspace.vfs.read("/a.txt") == b"three"
@@ -215,7 +272,7 @@ async def test_write_stamps_what_a_later_read_returns(workspace):
 async def test_edit_after_own_write_survives_a_rendering_mount(workspace):
     tracker = FileVersionTracker(_RenderingOps(workspace.vfs))
     await tracker.batch_write([("/a.txt", "one")])
-    assert await tracker.read_for_edit("/a.txt") == "rendered:one"
+    assert await tracker.read_for_edit("/a.txt", {}) == "rendered:one"
 
 
 @pytest.mark.asyncio
@@ -226,7 +283,8 @@ async def test_alias_and_target_share_one_stamp(workspace):
     tracker = FileVersionTracker(workspace.vfs)
     await workspace.vfs.write("/a.txt", b"one")
     assert (await workspace.shell("ln -s /a.txt /alias.txt")).exit_code == 0
-    await tracker.read("/alias.txt")
+    _, mark_seen = await tracker.read("/alias.txt")
+    mark_seen()
     await workspace.vfs.write("/a.txt", b"moved underneath")
     with pytest.raises(StaleWriteError):
         await tracker.batch_write([("/a.txt", "two")])
@@ -238,10 +296,11 @@ async def test_edit_through_an_alias_sees_the_read_of_the_target(workspace):
     tracker = FileVersionTracker(workspace.vfs)
     await workspace.vfs.write("/a.txt", b"one")
     assert (await workspace.shell("ln -s /a.txt /alias.txt")).exit_code == 0
-    await tracker.read("/a.txt")
+    _, mark_seen = await tracker.read("/a.txt")
+    mark_seen()
     await workspace.vfs.write("/a.txt", b"moved underneath")
     with pytest.raises(StaleWriteError):
-        await tracker.read_for_edit("/alias.txt")
+        await tracker.read_for_edit("/alias.txt", {})
 
 
 @pytest.mark.asyncio
@@ -249,7 +308,8 @@ async def test_disabled_tracker_allows_clobber(workspace):
     tracker = FileVersionTracker(workspace.vfs, enabled=False)
     assert tracker.has_read("/a.txt")
     await workspace.vfs.write("/a.txt", b"one")
-    await tracker.read("/a.txt")
+    _, mark_seen = await tracker.read("/a.txt")
+    mark_seen()
     await workspace.vfs.write("/a.txt", b"moved underneath")
     await tracker.batch_write([("/a.txt", "two")])
     assert await workspace.vfs.read("/a.txt") == b"two"
@@ -293,7 +353,8 @@ async def test_a_batch_answers_each_file_when_a_stamp_cannot_be_read_back(
     ops = _UnreadableOps(workspace.vfs, "/b.txt")
     tracker = FileVersionTracker(ops)
     await workspace.vfs.write("/b.txt", b"one")
-    await tracker.read("/b.txt")
+    _, mark_seen = await tracker.read("/b.txt")
+    mark_seen()
     ops.landed = b"two"
     assert await tracker.batch_write([("/a.txt", "a"), ("/b.txt", "two")]) == [
         None,

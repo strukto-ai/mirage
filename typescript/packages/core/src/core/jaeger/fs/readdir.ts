@@ -109,6 +109,7 @@ async function listTraces(accessor: JaegerAccessor, match: ScopeMatch): Promise<
   const to = accessor.config.defaultToTimestamp
   if (to !== undefined && to !== '') opts.toTimestamp = to
   const traces = await fetchTraces(accessor.transport, service, opts)
+  const reduced = depth < configured
   const rows: FileStat[] = []
   for (const [traceId, trace] of traces) {
     // The search endpoint returns complete trace documents, so the rendered
@@ -121,13 +122,10 @@ async function listTraces(accessor: JaegerAccessor, match: ScopeMatch): Promise<
         size: jsonBytes(trace).byteLength,
       }),
     )
-    // A walk that fills a smaller window must not replace the listing.
-    if (depth < configured && rows.length === depth) {
-      return new DirListing({ entries: rows, partial: true, window: true })
-    }
+    if (reduced && rows.length === depth) break
   }
-  // The configured window can omit a trace still readable by id.
-  return new DirListing({ entries: rows, window: true })
+  // Even a short or empty shallow search can miss traces a deeper one finds.
+  return new DirListing({ entries: rows, partial: reduced, window: true })
 }
 
 export const readdir = makeReaddir<JaegerAccessor>(detectScope, {

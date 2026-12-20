@@ -25,7 +25,7 @@ import {
   type InlineExtension,
 } from '@earendil-works/pi-coding-agent'
 import { buildSystemPrompt } from '@struktoai/mirage-core/agents/prompt'
-import { mirageOperations, type MirageOperationsOptions } from './operations.ts'
+import { bindOperations, type MirageOperationsOptions } from './operations.ts'
 
 /**
  * Options for `mirageExtension`: `cwd` (default `/`), `systemPrompt` (a
@@ -43,18 +43,48 @@ function bashAtCwd(operations: BashOperations, cwd: string): BashOperations {
   }
 }
 
+function readTool(
+  cwd: string,
+  { operations, versions }: ReturnType<typeof bindOperations>,
+): ReturnType<typeof createReadToolDefinition> {
+  return {
+    ...createReadToolDefinition(cwd, { operations: operations.read }),
+    async execute(...args) {
+      // Pi applies offsets, limits and output caps after readFile. Only the
+      // returned text shows whether the agent received this entire version.
+      let file: Awaited<ReturnType<typeof versions.read>> | undefined
+      const tool = createReadToolDefinition(cwd, {
+        operations: {
+          access: operations.read.access,
+          readFile: async (path) => {
+            file = await versions.read(path)
+            return Buffer.from(file.data)
+          },
+        },
+      })
+      const result = await tool.execute(...args)
+      const part = result.content[0]
+      if (file && part?.type === 'text' && Buffer.from(part.text).equals(file.data)) {
+        file.markSeen()
+      }
+      return result
+    },
+  }
+}
+
 /**
  * Returns a Pi `InlineExtension` named `mirage` that registers all seven
  * tools against `ws` and appends a mount-aware system prompt.
  */
 export function mirageExtension(ws: Workspace, opts: MirageExtensionOptions = {}): InlineExtension {
   const cwd = opts.cwd ?? '/'
-  const ops = mirageOperations(ws, opts)
+  const bound = bindOperations(ws, opts)
+  const ops = bound.operations
   const userBash = bashAtCwd(ops.bash, cwd)
   return {
     name: 'mirage',
     factory: (pi) => {
-      pi.registerTool(createReadToolDefinition(cwd, { operations: ops.read }))
+      pi.registerTool(readTool(cwd, bound))
       pi.registerTool(createWriteToolDefinition(cwd, { operations: ops.write }))
       pi.registerTool(createEditToolDefinition(cwd, { operations: ops.edit }))
       pi.registerTool(createBashToolDefinition(cwd, { operations: ops.bash }))

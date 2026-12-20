@@ -138,6 +138,7 @@ async def _list_traces(
         from_timestamp=accessor.config.default_from_timestamp,
         to_timestamp=accessor.config.default_to_timestamp,
     )
+    reduced = depth < configured
     rows: list[FileStat] = []
     for trace_id, trace in traces.items():
         # The search endpoint returns complete trace documents, so the
@@ -151,11 +152,10 @@ async def _list_traces(
                 size=len(json_bytes(trace)),
             )
         )
-        # A walk that fills a smaller window must not replace the listing.
-        if depth < configured and len(rows) == depth:
-            return DirListing(entries=rows, partial=True, window=True)
-    # The configured window can omit a trace still readable by id.
-    return DirListing(entries=rows, window=True)
+        if reduced and len(rows) == depth:
+            break
+    # Even a short or empty shallow search can miss traces a deeper one finds.
+    return DirListing(entries=rows, partial=reduced, window=True)
 
 
 readdir = make_readdir(
