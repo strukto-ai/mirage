@@ -1158,7 +1158,24 @@
       "seq": 28160002,
       "targets": [
         "ram",
-        "disk"
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
       ],
       "command": "printf '%0900dNEEDLE%01600d%0900dNEEDLE%01600d\\n' 0 0 0 0 | rg -o '.{900}NEEDLE.{1600}' | wc -c",
       "expect": {
