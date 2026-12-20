@@ -598,16 +598,26 @@ async def test_a_refused_folder_gets_no_other_search() -> None:
     assert db.legacy == [] and db.reads == []
 
 
-@pytest.mark.parametrize("name", ["grep -rl", "rg -l"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "grep -rl ne /db",
+        "rg -l ne /db",
+        "grep -rlv needle /db",
+        "rg -lv needle /db",
+    ],
+)
 async def test_a_refusal_keeps_its_message_without_walk_budget(
-    name: str,
+    line: str,
 ) -> None:
+    # A folder only the index may search is still asked first, so the
+    # mount's message, not the walk limit, tells the agent what to narrow.
     db = IndexedSQLiteVFS(refuse=True)
     db.walk_limit = 0
     db.search_limit = 4
-    assert await _shell(db, f"{name} ne /db") == (
+    assert await _shell(db, line) == (
         "",
-        f"{name.split()[0]}: /db: search a word of 3 or more letters\n",
+        f"{line.split()[0]}: /db: search a word of 3 or more letters\n",
         2,
     )
     assert not db.listings and db.reads == []
@@ -1145,6 +1155,7 @@ async def test_search_withholds_originals_when_provenance_or_matcher_is_uncertai
         assert result[2] == 2 and result[1] and not db.queries
     elif ".patterns" in line or "-f -" in line:
         assert result == ("/db/a\n", "", 0)
+        assert db.queries
         assert all(
             (query.texts, query.patterns) == ((), None)
             for _, query in db.queries

@@ -23,6 +23,7 @@ from mirage.cache.index import NULL_INDEX
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic_bind.search import capped_reads
 from mirage.commands.cli.builtin.git import GIT
+from mirage.errors.fs import eacces
 from mirage.types import MountMode, PathSpec
 from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS
@@ -959,3 +960,19 @@ def test_a_quiet_match_beside_a_refused_folder_exits_0(name):
         f"{name.split()[0]}: /d: search a word of 3 or more letters\n".encode(),
         0,
     )
+
+
+class FailingSearchRAM(RAMVFS):
+    """A RAM mount whose search hook fails with a file-system error."""
+
+    def search_files(self, scope, query, *, controls):
+        raise eacces(scope)
+
+
+@pytest.mark.parametrize(
+    "line", ["rg -lv ada /d", "grep -rlv ada /d", "rg -l ad /d/."]
+)
+def test_a_failed_refusal_ask_leaves_the_folder_to_the_walk(line):
+    # The ask is advisory: a file-system error from the hook is no refusal,
+    # so the line answers as it does on a mount with no search hook.
+    assert _run(FailingSearchRAM(), line) == _run(RAMVFS(), line)

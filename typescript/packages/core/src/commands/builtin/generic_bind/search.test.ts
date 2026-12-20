@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it, vi } from 'vitest'
+import { eacces } from '../../../errors/fs.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 import { MountMode, PathSpec, type FileEntry, type FileSearchQuery } from '../../../types.ts'
@@ -807,3 +808,23 @@ it.each(['rg -qv', 'grep -rqv'])('%s exits 0 on a match beside a refused folder'
     0,
   ])
 })
+
+class FailingSearchRAM extends RAMVFS {
+  override searchFiles(
+    scope: PathSpec,
+    _query: FileSearchQuery,
+    _controls: FileSearchControls,
+  ): BatchStream<FileEntry> {
+    throw eacces(scope)
+  }
+}
+
+// Twin of test_a_failed_refusal_ask_leaves_the_folder_to_the_walk: the ask is
+// advisory, so a filesystem error from the hook is no refusal and the line
+// answers as it does on a mount with no search hook.
+it.each(['rg -lv ada /d', 'grep -rlv ada /d', 'rg -l ad /d/.'])(
+  '%s answers as with no search hook when asking the mount fails',
+  async (line) => {
+    expect(await run(new FailingSearchRAM(), line)).toEqual(await run(new RAMVFS(), line))
+  },
+)

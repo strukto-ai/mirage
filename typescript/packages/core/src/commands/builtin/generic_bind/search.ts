@@ -603,6 +603,26 @@ async function asked(
 }
 
 /**
+ * Ask a folder's mount only whether it refuses a search the walk runs anyway
+ * (`asked`). A filesystem error is no refusal: it leaves the folder to the
+ * walk, which meets and reports it as GNU's does. Mirrors Python's
+ * `_ask_refusal`.
+ */
+async function askRefusal(
+  files: CommandFiles,
+  scope: PathSpec,
+  query: FileSearchQuery,
+  refusals: Map<string, string>,
+): Promise<void> {
+  try {
+    await asked(files, scope, query, refusals, { inline_bytes: 0, prune: false })
+  } catch (err) {
+    if (!isFsError(err) || hasAborted(files.signal)) throw err
+    logger.debug?.(`search refusal at ${scope.virtual}: ${String(err)}`)
+  }
+}
+
+/**
  * Ask once per distinct scope, sharing one allowance across operands, with
  * what the walk may search below each (`queryFor`); a scope whose mount
  * refuses goes to `refusals` (`asked`). A dotted scope's answer cannot stand
@@ -625,7 +645,7 @@ async function searchBatches(
     dirs.filter((d) => !scopes.has(d.virtual) && refusable(d, links)).map((d) => [d.virtual, d]),
   )
   for (const scope of spelled.values()) {
-    await asked(files, scope, options.queryFor(scope), refusals, { inline_bytes: 0, prune: false })
+    await askRefusal(files, scope, options.queryFor(scope), refusals)
   }
   const batches = new Map<string, FileBatch>()
   if (scopes.size === 0) return batches
@@ -643,8 +663,9 @@ async function searchBatches(
 
 /**
  * Before a search no index narrows reads every file below each directory
- * operand, ask the operand's mount with no texts and no patterns, so it can
- * refuse the search (`asked`). Any other answer leaves the files to the walk.
+ * operand, or meets the walk limit of a folder only its index may search, ask
+ * the operand's mount with no texts and no patterns, so it can refuse the
+ * search (`askRefusal`). Any other answer leaves the files to the walk.
  * Mirrors Python's `_blind_refusals`.
  */
 async function blindRefusals(
@@ -656,7 +677,7 @@ async function blindRefusals(
 ): Promise<void> {
   const scopes = new Map(dirs.filter((d) => refusable(d, links)).map((d) => [d.virtual, d]))
   for (const scope of scopes.values()) {
-    await asked(files, scope, queryFor(scope), refusals, { inline_bytes: 0, prune: false })
+    await askRefusal(files, scope, queryFor(scope), refusals)
   }
 }
 
@@ -879,16 +900,15 @@ async function searchInputs(
     (terms === null || terms.readsBinary || (grep !== null && !grepTree))
   )
     return inputs(stream)
-  if (terms === null && !canGroup && !fixedTree && indexOnly.size === 0) {
-    if (grouped && walked) {
-      await blindRefusals(
-        files,
-        await directories(files, paths, missing, mounts?.concurrentReads),
-        links,
-        refusals,
-        (scope) => queryFor(f, paths, ctx.cwd.virtual, excludedBy(mounts), null, null, scope),
-      )
-    }
+  const blind = terms === null && !canGroup && !fixedTree
+  let askedDirs: PathSpec[] | undefined
+  if (blind && grouped && walked) {
+    askedDirs = await directories(files, paths, missing, mounts?.concurrentReads)
+    await blindRefusals(files, askedDirs, links, refusals, (scope) =>
+      queryFor(f, paths, ctx.cwd.virtual, excludedBy(mounts), null, null, scope),
+    )
+  }
+  if (blind && indexOnly.size === 0) {
     if (readsAll) files.readsEvery()
     return inputs(stream)
   }
@@ -896,7 +916,7 @@ async function searchInputs(
   const probeDirs = canGroup || terms !== null || fixedTree || paths.length === 1
   const dirs =
     probeDirs && walked && (grouped || narrows)
-      ? await directories(files, paths, missing, mounts?.concurrentReads)
+      ? (askedDirs ?? (await directories(files, paths, missing, mounts?.concurrentReads)))
       : []
   const root = paths.length === 1 ? dirs[0] : undefined
   const redirected = currentCaller().outputFile !== null

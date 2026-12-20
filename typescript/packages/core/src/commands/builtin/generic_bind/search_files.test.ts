@@ -565,17 +565,22 @@ describe('grouped search through Workspace.shell', () => {
     expect([db.legacy, db.reads]).toEqual([[], []])
   })
 
-  it.each(['grep -rl', 'rg -l'])('%s keeps a refusal message without walk budget', async (cmd) => {
-    const db = new IndexedSQLiteVFS({ refuse: true })
-    db.walkLimit = 0
-    db.searchLimit = 4
-    expect(await shell(db, `${cmd} ne /db`)).toEqual([
-      '',
-      `${cmd.split(' ')[0] ?? ''}: /db: search a word of 3 or more letters\n`,
-      2,
-    ])
-    expect([db.listings, db.reads]).toEqual([[], []])
-  })
+  // A folder only the index may search is still asked first, so the mount's
+  // message, not the walk limit, tells the agent what to narrow.
+  it.each(['grep -rl ne /db', 'rg -l ne /db', 'grep -rlv needle /db', 'rg -lv needle /db'])(
+    '%s keeps a refusal message without walk budget',
+    async (line) => {
+      const db = new IndexedSQLiteVFS({ refuse: true })
+      db.walkLimit = 0
+      db.searchLimit = 4
+      expect(await shell(db, line)).toEqual([
+        '',
+        `${line.split(' ')[0] ?? ''}: /db: search a word of 3 or more letters\n`,
+        2,
+      ])
+      expect([db.listings, db.reads]).toEqual([[], []])
+    },
+  )
 
   it.each([
     { term: 'needles', hint: 'needle', reads: ['other'] },
@@ -1012,8 +1017,10 @@ describe('original search patterns', () => {
     } else {
       const expected = line.startsWith('grep') ? '/db/.literal\n/db/a\n' : '/db/a\n'
       expect(result).toEqual([expected, '', 0])
-      if (line.includes('.patterns') || line.includes('-f -'))
+      if (line.includes('.patterns') || line.includes('-f -')) {
+        expect(db.queries).not.toEqual([])
         for (const [, query] of db.queries) expect(query.texts).toEqual([])
+      }
       for (const [, query] of db.queries)
         expect([query.patterns, query.syntax, query.modes]).toEqual([null, null, null])
     }

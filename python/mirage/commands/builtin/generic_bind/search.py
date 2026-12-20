@@ -744,6 +744,30 @@ async def _asked(
         return None
 
 
+async def _ask_refusal(
+    files: CommandFiles,
+    scope: PathSpec,
+    query: FileSearchQuery,
+    refusals: dict[str, str],
+) -> None:
+    """Ask a folder's mount only whether it refuses a search the walk
+    runs anyway (``_asked``). A file-system error is no refusal: it leaves
+    the folder to the walk, which meets and reports it as GNU's does.
+
+    Args:
+        files (CommandFiles): the command's files.
+        scope (PathSpec): the folder searched.
+        query (FileSearchQuery): what the search asks.
+        refusals (dict[str, str]): collects each refused scope's message.
+    """
+    try:
+        await _asked(
+            files, scope, query, refusals, inline_bytes=0, prune=False
+        )
+    except OSError as exc:
+        logger.debug("search refusal at %s: %s", scope.virtual, exc)
+
+
 async def _search_batches(
     files: CommandFiles,
     dirs: list[PathSpec],
@@ -766,14 +790,7 @@ async def _search_batches(
         for d in dirs
         if d.virtual not in scopes and _refusable(d, links)
     }.values():
-        await _asked(
-            files,
-            scope,
-            query_for(scope),
-            refusals,
-            inline_bytes=0,
-            prune=False,
-        )
+        await _ask_refusal(files, scope, query_for(scope), refusals)
     if not scopes:
         return {}
     room = memory_room()
@@ -802,8 +819,9 @@ async def _blind_refusals(
     query_for: Callable[[PathSpec], FileSearchQuery],
 ) -> None:
     """Before a search no index narrows reads every file below each
-    directory operand, ask the operand's mount with no texts and no
-    patterns, so it can refuse the search (``_asked``). Any other
+    directory operand, or meets the walk limit of a folder only its
+    index may search, ask the operand's mount with no texts and no
+    patterns, so it can refuse the search (``_ask_refusal``). Any other
     answer leaves the files to the walk.
 
     Args:
@@ -815,14 +833,7 @@ async def _blind_refusals(
             each scope, with neither texts nor patterns.
     """
     for scope in {d.virtual: d for d in dirs if _refusable(d, links)}.values():
-        await _asked(
-            files,
-            scope,
-            query_for(scope),
-            refusals,
-            inline_bytes=0,
-            prune=False,
-        )
+        await _ask_refusal(files, scope, query_for(scope), refusals)
 
 
 async def ruled_out(
@@ -1117,28 +1128,31 @@ async def search_inputs(
         )
     ):
         return inputs(read)
-    if terms is None and not can_group and not fixed_tree and not index_only:
-        if grouped and walked:
-            await _blind_refusals(
-                files,
-                await _directories(
-                    files,
-                    paths,
-                    missing,
-                    mounts.concurrent_reads if mounts else None,
-                ),
-                links,
-                refusals,
-                partial(
-                    _query_for,
-                    f,
-                    paths,
-                    ctx.cwd.virtual,
-                    excluded_by(mounts),
-                    None,
-                    None,
-                ),
-            )
+    blind = terms is None and not can_group and not fixed_tree
+    asked_dirs: list[PathSpec] | None = None
+    if blind and grouped and walked:
+        asked_dirs = await _directories(
+            files,
+            paths,
+            missing,
+            mounts.concurrent_reads if mounts else None,
+        )
+        await _blind_refusals(
+            files,
+            asked_dirs,
+            links,
+            refusals,
+            partial(
+                _query_for,
+                f,
+                paths,
+                ctx.cwd.virtual,
+                excluded_by(mounts),
+                None,
+                None,
+            ),
+        )
+    if blind and not index_only:
         if reads_all:
             files.reads_every(None)
         return inputs(read)
@@ -1146,16 +1160,18 @@ async def search_inputs(
     probe_dirs = (
         can_group or terms is not None or fixed_tree or len(paths) == 1
     )
-    dirs = (
-        await _directories(
-            files,
-            paths,
-            missing,
-            mounts.concurrent_reads if mounts else None,
+    dirs: list[PathSpec] = []
+    if probe_dirs and walked and (grouped or narrows):
+        dirs = (
+            asked_dirs
+            if asked_dirs is not None
+            else await _directories(
+                files,
+                paths,
+                missing,
+                mounts.concurrent_reads if mounts else None,
+            )
         )
-        if probe_dirs and walked and (grouped or narrows)
-        else []
-    )
     root = dirs[0] if len(paths) == 1 and dirs else None
     redirected = current_caller().output_file is not None
     # rg prunes only through a grouped answer, which the dispatcher refuses
