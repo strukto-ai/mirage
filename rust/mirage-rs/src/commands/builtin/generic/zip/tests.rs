@@ -3,7 +3,10 @@ use serde_json::{Value as Json, json};
 use super::format::wildcard;
 use crate::host::Host;
 
-fn run(host: &mut Host, kind: &str, config: Json) -> (i32, String, String) {
+fn run(host: &mut Host, kind: &str, mut config: Json) -> (i32, String, String) {
+    if kind == "zip" {
+        host.plan(&mut config, "found");
+    }
     let mut stream = crate::open(kind, config.to_string().as_bytes()).expect("opens");
     let status = host.drive(stream.as_mut());
     let out = String::from_utf8_lossy(&std::mem::take(&mut host.out)).into_owned();
@@ -203,6 +206,59 @@ fn zip_refuses_names_two_paths_share() {
     assert_eq!(status, 16);
     assert!(err.ends_with("this may be a result of using -j\n\nzip error: Invalid command arguments (cannot repeat names in zip file)\n"), "{err}");
     assert!(!host.files.contains_key("j.zip"));
+}
+
+#[test]
+fn a_repeated_name_is_refused_before_an_archive_that_cannot_be_made() {
+    let mut host = Host::with(&[("a/x", "1"), ("b/x", "2")], "");
+    let config = json!({"archive": "/missing/j.zip", "output": "/missing/j.zip", "junk": true,
+        "found": [file("a/x", 2), file("b/x", 3)]});
+    let (status, _, err) = run(&mut host, "zip", config);
+    assert_eq!(status, 16, "{err}");
+    assert!(
+        err.ends_with("(cannot repeat names in zip file)\n"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_repeated_name_is_refused_before_any_member_is_read() {
+    let mut host = Host::with(&[("a/x", "1"), ("b/x", "2")], "");
+    let config = json!({"archive": "j.zip", "output": "j.zip", "junk": true,
+        "found": [file("a/x", 2), file("b/x", 3)]});
+    assert_eq!(run(&mut host, "zip", config).0, 16);
+    assert_eq!(host.sent, 0);
+    assert!(!host.files.keys().any(|name| name.contains("zi")));
+}
+
+#[test]
+fn a_member_the_host_cannot_describe_fails_the_run() {
+    let mut host = Host::with(&[("a", "1"), ("b", "2"), ("c", "3")], "");
+    let mut bad = file("c", 4);
+    bad["size"] = json!(-1);
+    let (status, _, err) = zip(&mut host, "z.zip", json!([file("a", 2), file("b", 3), bad]));
+    assert_eq!(status, 1);
+    assert!(err.starts_with("zip: bad planned member: "), "{err}");
+    assert!(!host.files.keys().any(|name| name.contains("zi")));
+}
+
+#[test]
+fn a_delete_refuses_the_names_a_refresh_would_repeat() {
+    let mut host = Host::with(&[("a/x", "1"), ("b/x", "2")], "");
+    assert_eq!(
+        zip(&mut host, "z.zip", json!([file("a/x", 2), file("b/x", 3)])).0,
+        0
+    );
+    for refresh in ["update", "freshen"] {
+        let config = json!({"archive": "z.zip", "output": "z.zip", refresh: true,
+            "delete": true, "junk": true, "refresh_all": true});
+        let (status, _, err) = run(&mut host, "zip", config);
+        assert_eq!(status, 16, "{refresh}: {err}");
+        assert!(
+            err.ends_with("(cannot repeat names in zip file)\n"),
+            "{err}"
+        );
+    }
 }
 
 #[test]

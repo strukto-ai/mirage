@@ -699,30 +699,35 @@ export async function tarGeneric(
       config.unopened = byteView(fsStrerror(walkRefusal(archive)) ?? '')
     }
     const reads: PathSpec[] = [archive]
-    const members: util.JSONType[] = []
-    for (const member of plan.members) {
-      const item: Record<string, util.JSONType> = {
-        name: byteView(member.name),
-        kind: member.kind,
-        target: byteView(member.target),
-        spelled: byteView(member.spelled ?? ''),
-        size: member.size ?? null,
-        mtime: member.mtime ?? null,
-        mode: member.mode ?? null,
+    const planned = plan.members
+    // A member is described as the stream asks for its batch, and the file
+    // it reads joins the host's operands then; each pass over the plan
+    // starts them over.
+    const members = function* (): Generator<util.JSONType> {
+      reads.length = 1
+      for (const member of planned) {
+        const item: Record<string, util.JSONType> = {
+          name: byteView(member.name),
+          kind: member.kind,
+          target: byteView(member.target),
+          spelled: byteView(member.spelled ?? ''),
+          size: member.size ?? null,
+          mtime: member.mtime ?? null,
+          mode: member.mode ?? null,
+        }
+        if (member.path !== null) {
+          reads.push(member.path)
+          item.path = byteView(member.path.rawPath)
+          item.operand = reads.length
+        }
+        yield item
       }
-      if (member.path !== null) {
-        reads.push(member.path)
-        item.path = byteView(member.path.rawPath)
-        item.operand = reads.length
-      }
-      members.push(item)
     }
     const failure = listed.failure ?? (typeof rules === 'string' ? rules : null)
     if (failure !== null) config.abandon = true
     Object.assign(config, {
       mode: flags.create ? 'create' : flags.append ? 'append' : 'update',
       output: byteView(archive.virtual),
-      members,
       notices: (failure !== null
         ? [failure, FATAL_TRAILER]
         : plan.notices.map((notice) => notice.line)
@@ -734,6 +739,7 @@ export async function tarGeneric(
       unavailable,
     })
     host = new StreamHost(reads, deps.stream, ctx, false)
+    host.plan(members)
   } else if (flags.catenate) {
     const named = listed.names.map(([name, base]) => listedOperand(name, base, prefix))
     const [archives] = typedOrder(listed, named, paths, flags)

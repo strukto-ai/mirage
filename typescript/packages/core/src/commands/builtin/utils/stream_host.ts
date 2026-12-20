@@ -42,7 +42,7 @@ import { drain } from '../../../io/stream.ts'
 import type { ByteSource, IOResult } from '../../../io/types.ts'
 import { ByteWriter } from '../../../io/writer.ts'
 import { openStream, serveRequests, type OpenStream, type Served } from '../../../rs/stream.ts'
-import { byteView, textView } from '../../../shell/bytes.ts'
+import { byteView, encodeText, textView } from '../../../shell/bytes.ts'
 import { STDIN_PATHS } from '../../../shell/constants.ts'
 import { shellJoin } from '../../../shell/join.ts'
 import {
@@ -70,6 +70,8 @@ import { isStdin, rangedStream, resolveSource, stdinByName, stdinUnopened } from
 const STDIN_NAMES: ReadonlySet<string> = new Set(['-', ...STDIN_PATHS])
 // Combine a batch only when all its fragments fit in one ordinary chunk.
 const READ_BATCH = 256
+// How many planned members one `members` reply hands over.
+const MEMBER_BATCH = 1024
 const logger = getLogger('mirage.commands.builtin.utils.stream_host')
 
 async function* spooled(spool: ByteSpool): AsyncIterable<Uint8Array> {
@@ -82,6 +84,12 @@ async function* spooled(spool: ByteSpool): AsyncIterable<Uint8Array> {
 
 async function close(source: AsyncIterator<Uint8Array>): Promise<void> {
   await source.return?.()
+}
+
+async function finishPlan(
+  planned: Iterator<util.JSONType> | AsyncIterator<util.JSONType> | null,
+): Promise<void> {
+  await planned?.return?.(undefined)
 }
 
 /** A failed request's reply: the failure's words and the condition it names, when the vocabulary names one. */
@@ -130,6 +138,8 @@ export class StreamHost {
   private readonly lengths = new Map<string, number | null>()
   private readonly reuses: boolean
   private taken = false
+  private planner: (() => Iterable<util.JSONType> | AsyncIterable<util.JSONType>) | null = null
+  private planned: Iterator<util.JSONType> | AsyncIterator<util.JSONType> | null = null
 
   constructor(
     private readonly operands: readonly PathSpec[],
@@ -149,6 +159,20 @@ export class StreamHost {
     this.reuses = keepsOpen && stdinUnopened(ctx.stdin ?? null)
     this.stdin = resolveSource(ctx.stdin)[Symbol.asyncIterator]()
     this.shared = ctx.stdin instanceof SharedInput ? ctx.stdin : undefined
+  }
+
+  /**
+   * Hand what the command planned to the stream a batch at a time as it
+   * asks, each pass from the first member, so neither its config nor its
+   * memory holds the whole plan, and a member is made only when its batch
+   * is asked for.
+   *
+   * Args:
+   *   members (() => Iterable<util.JSONType> | AsyncIterable<util.JSONType>):
+   *     makes the plan, in order, once for each pass the stream takes.
+   */
+  plan(members: () => Iterable<util.JSONType> | AsyncIterable<util.JSONType>): void {
+    this.planner = members
   }
 
   async *stdinView(name: PathSpec | null = null): AsyncIterable<Uint8Array> {
@@ -354,6 +378,26 @@ export class StreamHost {
       case 'memory':
         checkMemory(Number(request.size))
         return { reply: {} }
+      case 'members': {
+        if (request.start === true && this.planner !== null) {
+          await finishPlan(this.planned)
+          const members = this.planner()
+          this.planned =
+            Symbol.asyncIterator in members
+              ? members[Symbol.asyncIterator]()
+              : members[Symbol.iterator]()
+        }
+        const planned = this.planned
+        if (planned === null) throw new Error('the stream asked for a plan the command never gave')
+        const batch: util.JSONType[] = []
+        let ended = false
+        while (!ended && batch.length < MEMBER_BATCH) {
+          const next = await planned.next()
+          if (next.done === true) ended = true
+          else batch.push(next.value)
+        }
+        return { reply: { end: ended }, data: encodeText(JSON.stringify(batch)) }
+      }
       case 'walls': {
         const zone = zoneFromEnv(this.ctx.env)
         const times = Array.isArray(request.times) ? request.times : []
@@ -851,9 +895,9 @@ export class StreamHost {
   }
 
   /**
-   * Let go of every input, spool and uncommitted write, and remove every
-   * scratch file the stream left, as a run cancelled or failed partway
-   * leaves them.
+   * Let go of the plan and every input, spool and uncommitted write, and
+   * remove every scratch file the stream left, as a run cancelled or failed
+   * partway leaves them.
    */
   async close(): Promise<void> {
     const writers = [...this.outputs.values()]
@@ -868,6 +912,9 @@ export class StreamHost {
     const spools = [...this.spools.values()]
     this.spools.clear()
     for (const spool of spools) await spool.close()
+    const planned = this.planned
+    this.planned = null
+    await finishPlan(planned)
   }
 }
 
@@ -909,8 +956,11 @@ export async function* hostedStream(
       io.exitCode = engine.status()
     } finally {
       io.stderr = await host.errors.output(told)
-      await host.close()
-      engine.close()
+      try {
+        await host.close()
+      } finally {
+        engine.close()
+      }
     }
   }
 }

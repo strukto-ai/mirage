@@ -158,10 +158,11 @@ async function pack(
         archive: ARCHIVE,
         output: ARCHIVE,
         codec: compress === 'gz' ? 'gzip' : null,
-        members,
       },
       async (request, data) => {
         if (request.op === 'write') await write(data)
+        if (request.op === 'members')
+          return { reply: { end: true }, data: ENC.encode(JSON.stringify(members)) }
         if (request.op !== 'read') return { reply: {} }
         const fd = request.fd as number
         if (typeof request.operand === 'number') {
