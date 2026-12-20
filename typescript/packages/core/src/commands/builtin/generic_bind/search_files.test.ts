@@ -417,8 +417,7 @@ describe('grouped search through Workspace.shell', () => {
       expect(result).toEqual([stdout, '', code])
       expect(indexed.legacy).toEqual([])
       if (texts === null) {
-        const expected = command.includes(' -vl ') ? [] : [['/db', [], false, false]]
-        expect(indexed.searches).toEqual(expected)
+        expect(indexed.searches).toEqual([['/db', [], false, false]])
         expect(indexed.listings.length).toBeGreaterThan(0)
         expect(indexed.selects).not.toContain(FIXTURE.rankSql)
       } else {
@@ -505,7 +504,7 @@ describe('grouped search through Workspace.shell', () => {
         expect([...db.yielded].sort()).toEqual(['a', 'child/b', 'nul-hit'])
         expect(db.reads).toEqual(['payload.bin'])
       } else {
-        expect([db.searches, db.legacy]).toEqual([[], []])
+        expect([db.searches, db.legacy]).toEqual([[['/db', [], false, false]], []])
         expect(db.reads).toContain('nul-miss')
       }
     },
@@ -987,7 +986,8 @@ describe('original search patterns', () => {
     } else {
       const expected = line.startsWith('grep') ? '/db/.literal\n/db/a\n' : '/db/a\n'
       expect(result).toEqual([expected, '', 0])
-      if (line.includes('.patterns') || line.includes('-f -')) expect(db.queries).toEqual([])
+      if (line.includes('.patterns') || line.includes('-f -'))
+        for (const [, query] of db.queries) expect(query.texts).toEqual([])
       for (const [, query] of db.queries)
         expect([query.patterns, query.syntax, query.modes]).toEqual([null, null, null])
     }

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -127,10 +127,24 @@ def rg_originals(
 
 @dataclass(frozen=True, slots=True)
 class SearchInputs:
+    """What a grep or rg walk reads through once its search is bound.
+
+    Args:
+        read (ReadStreamFn): the file reader.
+        readdir (ReaddirFn): the listing the walk takes.
+        stat (StatFn): the stat the walk takes.
+        refused_operands (frozenset[str]): directory operands refused at
+            their mount's walk limit, by virtual path.
+        refusals (Mapping[str, str]): directory operands whose mount
+            refused the search, by virtual path, each with the mount's
+            message.
+    """
+
     read: ReadStreamFn
     readdir: ReaddirFn
     stat: StatFn
     refused_operands: frozenset[str]
+    refusals: Mapping[str, str]
 
 
 @dataclass(frozen=True, slots=True)

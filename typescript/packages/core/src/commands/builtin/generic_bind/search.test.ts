@@ -15,11 +15,11 @@
 import { expect, it, vi } from 'vitest'
 import type { ByteSource } from '../../../io/types.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
-import { MountMode, PathSpec } from '../../../types.ts'
+import { MountMode, PathSpec, type FileEntry, type FileSearchQuery } from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
-import type { Handed } from '../../../vfs/types.ts'
+import type { BatchStream, FileSearchControls, Handed } from '../../../vfs/types.ts'
 import type { MountView } from '../../../view/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { GIT } from '../../cli/builtin/git/index.ts'
@@ -733,3 +733,58 @@ it('answers the files a capped walk may still read', () => {
   expect(charge(a, false)).toBe(0)
   expect(shared).toEqual([[walked, 3, 0, false]])
 })
+
+class RefusingRAM extends RAMVFS {
+  reads: string[] = []
+  queries: [readonly string[], readonly string[] | null][] = []
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset?: number,
+    size?: number | null,
+  ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
+    this.reads.push(path.vfsPath)
+    return super.read(path, handed, offset, size)
+  }
+
+  override searchFiles(
+    _scope: PathSpec,
+    query: FileSearchQuery,
+    _controls: FileSearchControls,
+  ): BatchStream<FileEntry> {
+    this.queries.push([query.texts, query.patterns ?? null])
+    if (query.texts.length === 0) throw new Error('search a word of 3 or more letters')
+    return null
+  }
+}
+
+// Twin of test_a_mount_refuses_a_search_it_cannot_narrow: a search no text
+// narrows asks the mount first, without the patterns when no index could use
+// them (-v), and its refusal is the operand's error, as grep and rg report a
+// directory they cannot read.
+it.each<[string, [string[], string[] | null][]]>([
+  ['rg -lv ada /d', [[[], null]]],
+  ['rg -l ad /d', [[[], ['ad']]]],
+  ['grep -rlv ada /d', [[[], null]]],
+  ['grep -rl ad /d', [[[], ['ad']]]],
+])('lets a mount refuse %s, which no text narrows', async (line, queries) => {
+  const vfs = new RefusingRAM()
+  const name = line.split(' ')[0] ?? ''
+  expect(await run(vfs, line)).toEqual(['', `${name}: /d: search a word of 3 or more letters\n`, 2])
+  expect(vfs.queries).toEqual(queries)
+  expect(vfs.reads).toEqual([])
+})
+
+it.each(['rg -lv', 'grep -rlv'])(
+  '%s searches the other operands beside a refused folder',
+  async (cmd) => {
+    const vfs = new RefusingRAM()
+    expect(await run(vfs, `${cmd} ada /d /d/c.txt`)).toEqual([
+      '/d/c.txt\n',
+      `${cmd.split(' ')[0] ?? ''}: /d: search a word of 3 or more letters\n`,
+      2,
+    ])
+    expect(vfs.reads).toEqual(['d/c.txt'])
+  },
+)

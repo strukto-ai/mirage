@@ -4,6 +4,7 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Mapping,
     Sequence,
 )
 from contextlib import aclosing
@@ -406,6 +407,7 @@ async def grep_generic(
             stream.close()
             raise
     refused_operands: frozenset[str] = frozenset()
+    refusals: Mapping[str, str] = {}
     if binding is not None:
         try:
             inputs = await binding.inputs(
@@ -421,6 +423,7 @@ async def grep_generic(
             raise
         read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
         refused_operands = inputs.refused_operands
+        refusals = inputs.refusals
     if fl.as_bool("unix_byte_offsets"):
         warning = UNIX_BYTE_OFFSETS + warning
 
@@ -538,6 +541,9 @@ async def grep_generic(
                 chain = (*chain, here)
             entries: list[str] = []
             if info.type == FileType.DIRECTORY and f.recursive:
+                if not walked and p.virtual in refusals:
+                    warn(f"grep: {p.raw_path}: {refusals[p.virtual]}")
+                    return
                 if not walked and p.virtual in refused_operands:
                     raise WalkLimitError(p, 0)
                 entries = await rd(p.virtual)

@@ -436,8 +436,8 @@ async def test_grouped_regex_fragments_match_the_same_scan(
     assert result == (stdout, "", code)
     assert not indexed.legacy
     if texts is None:
-        expected = [] if " -vl " in command else [("/db", (), False, False)]
-        assert indexed.searches == expected and indexed.listings
+        assert indexed.searches == [("/db", (), False, False)]
+        assert indexed.listings
         assert FIXTURE["rankSql"] not in indexed.selects
     else:
         assert indexed.searches == [("/db", tuple(texts), ignore_case, False)]
@@ -532,7 +532,8 @@ async def test_rg_text_mode_keeps_misses_without_reading_them(
         assert sorted(db.yielded) == ["a", "child/b", "nul-hit"]
         assert db.reads == ["payload.bin"]
     else:
-        assert not db.searches and not db.legacy
+        assert db.searches == [("/db", (), False, False)]
+        assert not db.legacy
         assert "nul-miss" in db.reads
 
 
@@ -1114,7 +1115,11 @@ async def test_search_withholds_originals_when_provenance_or_matcher_is_uncertai
     if line == "rg -l '[' /db":
         assert result[2] == 2 and result[1] and not db.queries
     elif ".patterns" in line or "-f -" in line:
-        assert result == ("/db/a\n", "", 0) and not db.queries
+        assert result == ("/db/a\n", "", 0)
+        assert all(
+            (query.texts, query.patterns) == ((), None)
+            for _, query in db.queries
+        )
     else:
         expected = (
             "/db/.literal\n/db/a\n" if line.startswith("grep") else "/db/a\n"

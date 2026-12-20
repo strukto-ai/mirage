@@ -886,3 +886,60 @@ def test_capped_reads_answers_the_files_the_walk_may_still_read() -> None:
     # What is left of an allowance other walks share is not known here.
     assert charge(a, False) == 0
     assert shared == [(walked, 3, 0, False)]
+
+
+class RefusingRAM(RAMVFS):
+    """A RAM mount whose search refuses a query it cannot narrow by a
+    text, as a mount that will not read every file does, counting reads
+    and the queries it is asked.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads: list[str] = []
+        self.queries: list[tuple[tuple[str, ...], tuple[str, ...] | None]] = []
+
+    async def read(self, path, offset=0, size=None):
+        self.reads.append(path.vfs_path)
+        return await super().read(path, offset, size)
+
+    def search_files(self, scope, query, *, controls):
+        self.queries.append((query.texts, query.patterns))
+        if not query.texts:
+            raise ValueError("search a word of 3 or more letters")
+        return None
+
+
+@pytest.mark.parametrize(
+    "line, queries",
+    [
+        ("rg -lv ada /d", [((), None)]),
+        ("rg -l ad /d", [((), ("ad",))]),
+        ("grep -rlv ada /d", [((), None)]),
+        ("grep -rl ad /d", [((), ("ad",))]),
+    ],
+)
+def test_a_mount_refuses_a_search_it_cannot_narrow(line, queries):
+    # A search no text narrows asks the mount first, without the patterns
+    # when no index could use them (-v), and its refusal is the operand's
+    # error, as grep and rg report a directory they cannot read.
+    vfs = RefusingRAM()
+    name = line.split()[0]
+    assert _run(vfs, line) == (
+        b"",
+        f"{name}: /d: search a word of 3 or more letters\n".encode(),
+        2,
+    )
+    assert vfs.queries == queries
+    assert vfs.reads == []
+
+
+@pytest.mark.parametrize("name", ["rg -lv", "grep -rlv"])
+def test_a_refused_folder_leaves_the_other_operands_searched(name):
+    vfs = RefusingRAM()
+    assert _run(vfs, f"{name} ada /d /d/c.txt") == (
+        b"/d/c.txt\n",
+        f"{name.split()[0]}: /d: search a word of 3 or more letters\n".encode(),
+        2,
+    )
+    assert vfs.reads == ["d/c.txt"]

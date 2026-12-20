@@ -68,6 +68,7 @@ import {
 import { deferSubtrees, treeWalk } from '../utils/tree.ts'
 import { dispatchedCall, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
+import { hasAborted } from '../../../utils/abort.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.search')
 
@@ -564,14 +565,46 @@ function queryFor(
 }
 
 /**
+ * The scope's answer to `query`, or null when its mount declines or refuses
+ * the search. A mount refuses by throwing a plain `Error`, Python's
+ * ValueError; its message is kept for the scope, and the walk then reports
+ * the operand and reads nothing there. A subclass (a memory or policy
+ * error, a usage error), a filesystem error or an abort is no refusal.
+ * Mirrors Python's `_asked`.
+ */
+async function asked(
+  files: CommandFiles,
+  scope: PathSpec,
+  query: FileSearchQuery,
+  refusals: Map<string, string>,
+  options: { inline_bytes: number; prune: boolean },
+): Promise<FileBatch | null> {
+  try {
+    return await files.searchFiles(scope, query, options)
+  } catch (err) {
+    if (
+      !(err instanceof Error) ||
+      Object.getPrototypeOf(err) !== Error.prototype ||
+      isFsError(err) ||
+      hasAborted(files.signal)
+    )
+      throw err
+    refusals.set(scope.virtual, err.message)
+    return null
+  }
+}
+
+/**
  * Ask once per distinct scope, sharing one allowance across operands, with
- * what the walk may search below each (`queryFor`).
+ * what the walk may search below each (`queryFor`); a scope whose mount
+ * refuses goes to `refusals` (`asked`).
  */
 async function searchBatches(
   files: CommandFiles,
   dirs: readonly PathSpec[],
   links: LinkView | undefined,
   readsBinary: boolean,
+  refusals: Map<string, string>,
   options: {
     queryFor: (scope: PathSpec) => FileSearchQuery
     pruneScopes: ReadonlySet<string>
@@ -584,13 +617,32 @@ async function searchBatches(
   const budget = Math.min(READ_AHEAD_BYTES, memoryRoom() ?? READ_AHEAD_BYTES)
   const allowance = options.redirected ? 0 : Math.floor(budget / scopes.size)
   for (const scope of scopes.values()) {
-    const batch = await files.searchFiles(scope, options.queryFor(scope), {
+    const batch = await asked(files, scope, options.queryFor(scope), refusals, {
       inline_bytes: allowance,
       prune: options.pruneScopes.has(scope.virtual) && !readsBinary,
     })
     if (batch !== null) batches.set(scope.virtual, batch)
   }
   return batches
+}
+
+/**
+ * Before a search no index narrows reads every file below each directory
+ * operand, ask the operand's mount with no texts and no patterns, so it can
+ * refuse the search (`asked`). Any other answer leaves the files to the walk.
+ * Mirrors Python's `_blind_refusals`.
+ */
+async function blindRefusals(
+  files: CommandFiles,
+  dirs: readonly PathSpec[],
+  links: LinkView | undefined,
+  refusals: Map<string, string>,
+  queryFor: (scope: PathSpec) => FileSearchQuery,
+): Promise<void> {
+  const scopes = new Map(dirs.filter((d) => searchScope(d, links)).map((d) => [d.virtual, d]))
+  for (const scope of scopes.values()) {
+    await asked(files, scope, queryFor(scope), refusals, { inline_bytes: 0, prune: false })
+  }
 }
 
 /**
@@ -742,6 +794,7 @@ async function searchInputs(
       ? Math.max(1, Math.min(1024, Math.floor(room / 4096)))
       : undefined
   const missing = new Map<string, unknown>()
+  const refusals = new Map<string, string>()
   function inputs(
     read: ReadStreamFn,
     retained?: (path: PathSpec) => Promise<FileStat | null>,
@@ -769,6 +822,7 @@ async function searchInputs(
               return (await retained?.(path)) ?? stat(path)
             },
       refusedOperands: refused,
+      refusals,
     }
   }
   const [first] = paths
@@ -811,6 +865,15 @@ async function searchInputs(
   )
     return inputs(stream)
   if (terms === null && !canGroup && !fixedTree && indexOnly.size === 0) {
+    if (grouped && walked) {
+      await blindRefusals(
+        files,
+        await directories(files, paths, missing, mounts?.concurrentReads),
+        links,
+        refusals,
+        (scope) => queryFor(f, paths, ctx.cwd.virtual, excludedBy(mounts), null, null, scope),
+      )
+    }
     if (readsAll) files.readsEvery()
     return inputs(stream)
   }
@@ -836,6 +899,7 @@ async function searchInputs(
         dirs,
         links,
         'recursive' in f ? f.binaryMode === 'text' : f.text || f.nullData || f.binary,
+        refusals,
         {
           pruneScopes,
           redirected,
@@ -866,7 +930,7 @@ async function searchInputs(
 
   const dirNames = new Set(dirs.map((dir) => dir.virtual))
   const named = new Set(paths.map((p) => p.virtual).filter((v) => !dirNames.has(v)))
-  const missedScopes = dirs.filter((d) => !batches.has(d.virtual))
+  const missedScopes = dirs.filter((d) => !batches.has(d.virtual) && !refusals.has(d.virtual))
   const misses =
     legacyListing === null && narrows && fallback !== null
       ? await ruledOut(files, ctx, missedScopes, named, fallback, readsAll)

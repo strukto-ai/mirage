@@ -586,6 +586,13 @@ class BaseVFS:
         allowance runs out. The command checks extra candidates. Raise on
         failure instead of silently truncating the stream.
 
+        Raise ValueError to refuse the search: grep and rg print
+        ``prog: operand: message`` for the scope's operand, read nothing
+        below it, search the other operands and exit 2. A search no index
+        can narrow (-v, a pattern with no usable literal) asks with no
+        texts and no patterns before it reads every file, so a mount can
+        refuse it; return None to let it read them.
+
         Args:
             scope (PathSpec): directory on this mount. Name each file
                 with ``mounted_path(scope, "/" + key)``.

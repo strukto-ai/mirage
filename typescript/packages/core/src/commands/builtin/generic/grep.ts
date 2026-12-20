@@ -332,6 +332,7 @@ export async function grepGeneric(
     }
   }
   let refusedOperands: ReadonlySet<string> = new Set()
+  let refusals: ReadonlyMap<string, string> = new Map()
   if (binding !== undefined) {
     try {
       const inputs = await binding.inputs(
@@ -344,6 +345,7 @@ export async function grepGeneric(
       readdir = inputs.readdir
       stat = inputs.stat
       refusedOperands = inputs.refusedOperands
+      refusals = inputs.refusals
     } catch (error) {
       searcher.close()
       throw error
@@ -466,6 +468,11 @@ export async function grepGeneric(
         chain = [...chain, here]
       }
       if (info.type === FileType.DIRECTORY && f.recursive) {
+        const refusal = walked ? undefined : refusals.get(p.virtual)
+        if (refusal !== undefined) {
+          warn(`${name}: ${p.rawPath}: ${refusal}`)
+          return
+        }
         if (!walked && refusedOperands.has(p.virtual)) throw new WalkLimitError(p, 0)
         entries = await rd(p.virtual)
       }

@@ -563,6 +563,13 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * every possible match, even when the byte allowance runs out. Extra
    * candidates are checked by the command. Throw on failure.
    *
+   * Throw a plain `Error` to refuse the search: grep and rg print
+   * `prog: operand: message` for the scope's operand, read nothing below it,
+   * search the other operands and exit 2. A search no index can narrow (-v,
+   * a pattern with no usable literal) asks with no texts and no patterns
+   * before it reads every file, so a mount can refuse it; return null to let
+   * it read them. Mirrors Python's `search_files`.
+   *
    * @param scope directory on this mount. Use mountedPath(scope, '/' + key).
    * @param query use compatible original patterns or any literal in `texts`.
    *   Decline if neither is usable. With

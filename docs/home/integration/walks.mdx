@@ -219,7 +219,12 @@ For `find /notes -maxdepth 2 -type d`, Mirage lists `/notes` and each immediate
 subdirectory. It can list sibling directories concurrently.
 
 If your backend can fetch multiple directory listings in one request,
-return them together using `DirListing.seeds`.
+return them together using `DirListing.seeds`. `find -maxdepth` hands
+`readdir` the levels below the folder it can still use, as
+`options.remaining_depth` (`options.remainingDepth`), 1 for the children
+alone. Seed each folder whose children fall within that depth, keyed by
+its path below the listed folder, and the walk lists none of them again:
+`find /notes -maxdepth 2 -type d` is then one `readdir`.
 
 <Accordion title="What if the directory is too large?">
   `limit` (`handed.limit`) is one past the remaining
