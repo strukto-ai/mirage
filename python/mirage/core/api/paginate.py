@@ -96,7 +96,7 @@ async def cursor_items(
         PaginationStalledError: the endpoint repeated a cursor.
     """
     collected: list[Any] = []
-    pages = cursor_pages(fetch_page, max_results, shape=shape)
+    pages = cursor_pages(fetch_page, shape=shape, max_results=max_results)
     async with aclosing(pages):
         async for page in pages:
             collected.extend(page)
@@ -105,9 +105,9 @@ async def cursor_items(
 
 async def cursor_pages(
     fetch_page: PageFetch,
-    max_results: int | None = None,
     *,
     shape: PageShape = HAS_MORE_PAGES,
+    max_results: int | None = None,
 ) -> AsyncGenerator[list[Any], None]:
     """Each page's items from a cursor-paginated endpoint, the next page
     fetched only when the caller pulls it.
@@ -115,8 +115,8 @@ async def cursor_pages(
     Args:
         fetch_page (PageFetch): performs one page request; receives the
             cursor to resume from, or None for the first page.
-        max_results (int | None): total item limit across all pages.
         shape (PageShape): where the reply keeps its items and cursor.
+        max_results (int | None): total item limit across all pages.
 
     Raises:
         PaginationStalledError: the endpoint repeated a cursor.

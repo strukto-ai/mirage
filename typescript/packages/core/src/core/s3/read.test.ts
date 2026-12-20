@@ -14,6 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { S3Accessor } from '../../accessor/s3.ts'
+import { recordingScope } from '../../observe/context.ts'
 import { type FileRead, PathSpec } from '../../types.ts'
 import { configureLogging, type LogSink } from '../../utils/log.ts'
 import { LINE_WINDOW } from '../generic/constants.ts'
@@ -151,9 +152,18 @@ describe('S3 byte ranges', () => {
         closed()
       }
     }
-    const send = reply({ Body: body(), $metadata: { httpStatusCode: 200 } })
-    const bytes = await read(accessor, spec('a.txt'), { offset: 1, size: 3 })
+    const send = reply({
+      Body: body(),
+      ContentLength: 12,
+      $metadata: { httpStatusCode: 200 },
+      ETag: '"tag"',
+      VersionId: 'v3',
+    })
+    const [bytes, records] = await recordingScope(() =>
+      read(accessor, spec('a.txt'), { offset: 1, size: 3 }),
+    )
     expect(DEC.decode(bytes)).toBe('123')
+    expect(records.map((r) => [r.bytes, r.fingerprint, r.revision])).toEqual([[6, 'tag', 'v3']])
     expect(send.mock.calls[0]?.[0].input.Range).toBe('bytes=1-3')
     expect(closed).toHaveBeenCalledOnce()
   })

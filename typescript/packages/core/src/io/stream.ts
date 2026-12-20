@@ -16,6 +16,7 @@ import { KeyLock } from '../cache/lock.ts'
 import { concat } from '../utils/bytes.ts'
 import { SharedInput } from './async_line_iterator.ts'
 import type { ByteSource, IOResult } from './types.ts'
+import { YieldBudget } from './yield_budget.ts'
 import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.io.stream')
@@ -268,20 +269,29 @@ export function sliceStream(
     let skipped = offset
     let remaining = size
     if (remaining === 0) return
+    const budget = new YieldBudget()
     cursor = ensureStream(source)[Symbol.asyncIterator]()
     // OutputStream owns return(), including when a window ends mid-chunk.
     for (;;) {
       const next = await cursor.next()
       if (next.done === true) return
       let part = next.value
-      const cut = Math.min(skipped, part.length)
-      skipped -= cut
-      part = part.subarray(cut)
+      // Skipped and empty chunks never reach the consumer's budget.
+      if (part.length <= skipped) {
+        skipped -= part.length
+        const pending = budget.run()
+        if (pending !== undefined) await pending
+        continue
+      }
+      if (skipped > 0) {
+        part = part.subarray(skipped)
+        skipped = 0
+      }
       if (remaining !== null) {
         part = part.subarray(0, remaining)
         remaining -= part.length
       }
-      if (part.length > 0) yield part
+      yield part
       if (remaining === 0) return
     }
   }

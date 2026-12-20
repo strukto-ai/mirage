@@ -110,6 +110,15 @@ describe('cursorItems', () => {
 })
 
 describe('cursorPages', () => {
+  it('uses a custom shape for both the records and the continuation', async () => {
+    const pager = new Pager([{ records: [1], offset: 'c1' }, { records: [2] }])
+    const shape = { itemsKey: 'records', nextCursor: offsetCursor }
+    const pages = []
+    for await (const page of cursorPages(pager.fetch, shape)) pages.push(page)
+    expect(pages).toEqual([[1], [2]])
+    expect(pager.cursors).toEqual([null, 'c1'])
+  })
+
   it.each([
     { limit: 0, expected: [] },
     { limit: 2, expected: [[1, 2]] },
@@ -120,7 +129,7 @@ describe('cursorPages', () => {
       { results: [3, 4], has_more: true, next_cursor: 'c2' },
     ])
     const pages = []
-    for await (const page of cursorPages(pager.fetch, limit)) pages.push(page)
+    for await (const page of cursorPages(pager.fetch, HAS_MORE_PAGES, limit)) pages.push(page)
     expect(pages).toEqual(expected)
     expect(pager.cursors).toEqual([null, 'c1'].slice(0, pages.length))
   })

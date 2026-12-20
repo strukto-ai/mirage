@@ -117,17 +117,27 @@ async def read(
                 and status == 200
                 and not resp.get("ContentRange")
             ):
-                data = await materialize(
-                    slice_stream(body.iter_chunks(CHUNK_SIZE), offset, size)
-                )
+                received = 0
+
+                async def counted() -> AsyncIterator[bytes]:
+                    nonlocal received
+                    async with aclosing(
+                        body.iter_chunks(CHUNK_SIZE)
+                    ) as chunks:
+                        async for chunk in chunks:
+                            received += len(chunk)
+                            yield chunk
+
+                data = await materialize(slice_stream(counted(), offset, size))
             else:
                 data = cast(bytes, await body.read())
+                received = len(data)
         fingerprint, revision = _fp_rev_from_s3_response(resp)
         record(
             "read",
             virtual,
             "s3",
-            len(data),
+            received,
             timer,
             fingerprint=fingerprint,
             revision=revision,

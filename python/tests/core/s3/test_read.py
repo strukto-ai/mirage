@@ -29,6 +29,7 @@ from mirage.core.generic.constants import LINE_WINDOW
 from mirage.core.object_store.driver import ObjectMeta
 from mirage.core.s3 import read as read_module
 from mirage.core.s3.client import create_s3_client
+from mirage.observe.context import RecordingScope
 from mirage.types import FileRead, PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.s3 import S3VFS, S3Config
@@ -162,7 +163,7 @@ async def test_ignored_range_stops_and_closes_before_the_suffix(
     client = await vfs.accessor.cached_client(lambda: create_s3_client(config))
 
     class Body:
-        closed = False
+        closes = 0
 
         async def iter_chunks(self, size):
             yield b"01"
@@ -170,20 +171,31 @@ async def test_ignored_range_stops_and_closes_before_the_suffix(
             pytest.fail("read past the requested window")
 
         def close(self):
-            self.closed = True
+            self.closes += 1
 
     body = Body()
 
     async def whole(**kwargs):
         assert kwargs["Range"] == "bytes=1-3"
-        return {"Body": body, "ResponseMetadata": {"HTTPStatusCode": 200}}
+        return {
+            "Body": body,
+            "ContentLength": 12,
+            "ResponseMetadata": {"HTTPStatusCode": 200},
+            "ETag": '"tag"',
+            "VersionId": "v3",
+        }
 
     monkeypatch.setattr(client, "get_object", whole)
-    assert (
-        await read_module.read(vfs.accessor, _specs("a.txt")[0], 1, 3)
-        == b"123"
-    )
-    assert body.closed
+    scope = RecordingScope()
+    try:
+        data = await read_module.read(vfs.accessor, _specs("a.txt")[0], 1, 3)
+    finally:
+        scope.close()
+    assert data == b"123"
+    assert [(r.bytes, r.fingerprint, r.revision) for r in scope.records] == [
+        (6, "tag", "v3")
+    ]
+    assert body.closes == 1
 
 
 @pytest.mark.asyncio

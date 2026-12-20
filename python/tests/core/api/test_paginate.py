@@ -153,6 +153,15 @@ async def test_empty_limit_avoids_the_request(limit):
 
 
 @pytest.mark.asyncio
+async def test_pages_use_a_custom_shape_for_records_and_continuation():
+    pager = _Pager([{"records": [1], "offset": "c1"}, {"records": [2]}])
+    shape = PageShape(items_key="records", next_cursor=offset_cursor)
+    pages = [page async for page in cursor_pages(pager.fetch, shape=shape)]
+    assert pages == [[1], [2]]
+    assert pager.cursors == [None, "c1"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("limit", [0, 2, 3])
 async def test_page_limit_stops_before_the_next_request(limit):
     pager = _Pager(

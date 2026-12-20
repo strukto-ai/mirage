@@ -104,6 +104,7 @@ export async function read(
     )
     // A gateway may ignore Range and return the entire object.
     let bytes: Uint8Array
+    let received = 0
     if (
       range !== null &&
       resp.$metadata?.httpStatusCode === 200 &&
@@ -112,10 +113,19 @@ export async function read(
     ) {
       const source =
         Symbol.asyncIterator in resp.Body ? resp.Body : bodyChunks(resp.Body.transformToWebStream())
-      bytes = await materialize(sliceStream(source, options.offset, options.size))
-    } else bytes = await streamToBuffer(resp.Body)
+      async function* counted(): AsyncIterable<Uint8Array> {
+        for await (const chunk of source) {
+          received += chunk.byteLength
+          yield chunk
+        }
+      }
+      bytes = await materialize(sliceStream(counted(), options.offset, options.size))
+    } else {
+      bytes = await streamToBuffer(resp.Body)
+      received = bytes.byteLength
+    }
     const { fingerprint, revision } = fpRevFromS3Response(resp)
-    record('read', virtual, VFSName.S3, bytes.byteLength, timer, {
+    record('read', virtual, VFSName.S3, received, timer, {
       fingerprint,
       revision,
     })

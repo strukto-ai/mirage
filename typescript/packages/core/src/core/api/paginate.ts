@@ -58,7 +58,7 @@ export async function cursorItems(
   shape: PageShape = HAS_MORE_PAGES,
 ): Promise<unknown[]> {
   const collected: unknown[] = []
-  for await (const page of cursorPages(fetchPage, maxResults, shape)) {
+  for await (const page of cursorPages(fetchPage, shape, maxResults)) {
     for (const item of page) collected.push(item)
   }
   return collected
@@ -72,8 +72,8 @@ export async function cursorItems(
  */
 export async function* cursorPages(
   fetchPage: PageFetch,
-  maxResults?: number,
   shape: PageShape = HAS_MORE_PAGES,
+  maxResults?: number,
 ): AsyncGenerator<unknown[], void> {
   if (maxResults !== undefined && maxResults <= 0) return
   let remaining = maxResults

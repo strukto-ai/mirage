@@ -222,8 +222,8 @@ export async function* recordPages(
   const path = tablePath(baseId, tableId)
   for await (const found of cursorPages(
     (cursor) => page(accessor, baseId, path, params, cursor),
-    options.maxRecords,
     RECORDS,
+    options.maxRecords,
   )) {
     yield asRows(found)
   }

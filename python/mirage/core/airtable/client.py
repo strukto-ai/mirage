@@ -314,8 +314,8 @@ async def record_pages(
         partial(
             _page, accessor, base_id, _table_path(base_id, table_id), params
         ),
-        max_results=max_records,
         shape=RECORDS,
+        max_results=max_records,
     )
     async with aclosing(pages):
         async for page in pages:

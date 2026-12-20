@@ -21,12 +21,11 @@ import orjson
 from mirage.accessor.postgres import PostgresAccessor
 from mirage.core.hierarchy.read import make_read, per_kind
 from mirage.core.hierarchy.scope import ScopeMatch
-from mirage.core.postgres import client
+from mirage.core.postgres import client, normalize
 from mirage.core.postgres._schema_json import (
     build_database_json,
     build_entity_schema_json,
 )
-from mirage.core.postgres.normalize import bounded_jsonl, row_line
 from mirage.core.postgres.readdir import entity_guard
 from mirage.core.postgres.scope import detect_scope
 from mirage.core.postgres.semantic import build_entity_semantic_json
@@ -169,7 +168,7 @@ async def read_rows(
         raise efbig(path)
     if not whole:
         return _lines(data)
-    body = bounded_jsonl(data, cfg.max_read_bytes)
+    body = normalize.bounded_jsonl(data, cfg.max_read_bytes)
     if body is None:
         raise efbig(path)
     return body
@@ -213,7 +212,7 @@ def _lines(rows: list[dict[str, Any]]) -> bytes:
     Args:
         rows (list[dict[str, Any]]): canonicalized rows.
     """
-    return b"".join(row_line(row) for row in rows)
+    return b"".join(normalize.row_line(row) for row in rows)
 
 
 async def _last_rows(
@@ -341,7 +340,7 @@ async def read_stream(
             continue
         page = bytearray()
         for row in rows:
-            line = row_line(row)
+            line = normalize.row_line(row)
             rows_out += 1
             bytes_out += len(line)
             if rows_out > cfg.max_read_rows or bytes_out > cfg.max_read_bytes:
