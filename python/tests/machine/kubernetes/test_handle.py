@@ -32,6 +32,7 @@ from mirage.machine.kubernetes.handle import ExitLineFilter, exit_report_start
 from mirage.machine.registry import build_machine
 from mirage.machine.types import MachinePipe
 from mirage.runtime.types import OutputFn, RunResult
+from mirage.utils.quote import single_quote
 
 PREFIX = b"command terminated with exit code "
 REPORT = PREFIX + b"3\n"
@@ -377,7 +378,7 @@ async def test_a_pipe_holds_kubectl_exec_open_byte_for_byte(monkeypatch):
             "--",
             "/bin/sh",
             "-c",
-            'command -p cat 2>/dev/null | { (exec sshfs x y); kill "$$"; }',
+            'cat 2>/dev/null | { (exec sshfs x y); kill "$$"; }',
         )
     ]
     payload = bytes(range(256))
@@ -398,15 +399,22 @@ async def test_a_pipe_runs_its_command_in_its_cwd_with_its_env(monkeypatch):
     monkeypatch.setattr(program, "_spawn", as_cat)
     machine = KubernetesMachine("box", config={"pod": "p"})
     pipe = await machine.open_pipe("exec server", {"TOKEN": "t"}, "/srv")
-    line = pipe_line("exec server", None, "/srv")
-    assert spawned[0][-7:] == (
+    started = " ".join(
+        single_quote(word)
+        for word in (
+            "/bin/sh",
+            "-c",
+            ENV_PRELUDE,
+            "sh",
+            "/bin/sh",
+            "-c",
+            pipe_line("exec server", None, "/srv"),
+        )
+    )
+    assert spawned[0][-3:] == (
         "/bin/sh",
         "-c",
-        ENV_PRELUDE,
-        "sh",
-        "/bin/sh",
-        "-c",
-        f'command -p cat 2>/dev/null | {{ ({line}); kill "$$"; }}',
+        f'cat 2>/dev/null | {{ (exec {started}); kill "$$"; }}',
     )
     sent = env_input({"TOKEN": "t"})
     assert await pipe.reader.readexactly(len(sent)) == sent

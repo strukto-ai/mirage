@@ -25,6 +25,7 @@ import { registerMachine } from '@struktoai/mirage-core/machine/registry'
 import type { MachinePipe } from '@struktoai/mirage-core/machine/types'
 import type { ConfigFields } from '@struktoai/mirage-core/runtime/config'
 import type { OutputFn, RunResult } from '@struktoai/mirage-core/runtime/types'
+import { singleQuote } from '@struktoai/mirage-core/utils/quote'
 import { envStdin, openProgramPipe, reportedState } from '../program.ts'
 import { ProgramMachine } from '../transport.ts'
 import { KubernetesConfig } from './config.ts'
@@ -245,9 +246,15 @@ export class KubernetesMachine extends ProgramMachine<KubernetesConfig> {
     cwd: string | null = null,
   ): Promise<MachinePipe> {
     const [head, tail] = this.execWords()
+    // The relay starts on the pod's own PATH; the command's variables come
+    // through it and apply to the command alone.
+    let line = pipeLine(command, {}, cwd)
+    if (Object.keys(env).length > 0) {
+      line = `exec ${envArgv(env, ['/bin/sh', '-c', line]).map(singleQuote).join(' ')}`
+    }
     return openProgramPipe(
       this.program,
-      [...head, ...tail, ...envArgv(env, ['/bin/sh', '-c', ownStdin(pipeLine(command, {}, cwd))])],
+      [...head, ...tail, '/bin/sh', '-c', ownStdin(line)],
       this.extraInput(),
       env,
     )

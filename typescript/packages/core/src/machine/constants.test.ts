@@ -1102,15 +1102,28 @@ describe('ENV_PRELUDE', () => {
   it('leaves a name the shell cannot set, and the command still runs', () => {
     const dir = mkdtempSync(join(tmpdir(), 'env-prelude-'))
     try {
-      const env = { '$(touch pwned)': 'x', UID: '0', SEEN: 'yes' }
+      const env = { '$(touch pwned)': 'x', 'a.b': 'sample-secret', UID: '0', SEEN: 'yes' }
       const [program = '', ...args] = envArgv(env, ['/bin/sh', '-c', 'printf "%s" "$SEEN"'])
       const done = spawnSync(program, args, { input: envInput(env), cwd: dir })
       expect([done.status, done.stdout.toString()]).toEqual([0, 'yes'])
       expect(done.stderr.toString()).toContain('$(touch pwned)')
+      expect(done.stderr.toString()).toContain('a.b')
+      expect(done.stderr.toString()).not.toContain('sample-secret')
       expect(existsSync(join(dir, 'pwned'))).toBe(false)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('hands no script to a command whose image exports its names', () => {
+    const env = { SEEN: 'yes' }
+    const script = 'printf "%s|%s|%s" "$SEEN" "${mirage_env-unset}" "${mirage_line-unset}"'
+    const [program = '', ...args] = envArgv(env, ['/bin/sh', '-c', script])
+    const done = spawnSync(program, args, {
+      input: envInput(env),
+      env: { ...process.env, mirage_env: 'image', mirage_line: 'image' },
+    })
+    expect(done.stdout.toString()).toBe('yes|unset|unset')
   })
 
   it('runs nothing when its input ends before its variables do', () => {

@@ -220,14 +220,15 @@ export const EXEC_PRELUDE = 'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"'
  * by the two ends alone. `read` takes a pipe a byte at a time, so the
  * program gets every byte after the empty line; an input that ends
  * before it runs nothing (126), so no command starts with only some of its
- * variables. `mirage_env` and `mirage_line` are the prelude's own, and the
- * `eval` comes last, so a variable of either name still gets its value. A
- * name the machine's sh cannot set (bash's read-only UID, or no shell name
- * at all) is left as the machine has it, the shell saying so on stderr,
- * and the command still runs.
+ * variables. `mirage_env` and `mirage_line` are the prelude's own: it
+ * unsets them first, so an image that exports either does not hand the
+ * script on, and the `eval` comes last, so a variable of either name still
+ * gets its value. A name the machine's sh cannot set (bash's read-only
+ * UID, or no shell name at all) is left as the machine has it, the shell
+ * saying so on stderr, and the command still runs.
  */
 export const ENV_PRELUDE =
-  'mirage_env=; while :; do ' +
+  'unset mirage_env mirage_line; mirage_env=; while :; do ' +
   'IFS= read -r mirage_line || exit 126; ' +
   '[ -n "$mirage_line" ] || break; ' +
   'mirage_env="$mirage_env${mirage_line#?}\n"; done; ' +
@@ -852,13 +853,22 @@ export function pipeLine(
  * for each variable, both sides single-quoted so neither reaches the shell
  * as code, and under `command` so one the shell refuses does not end it,
  * each line behind `+` so a value's own newline does not end the script,
- * then an empty line. Mirrors Python's `env_input`.
+ * then an empty line. A name that is no shell name goes without its value,
+ * so the shell refuses it by name and its words never carry the value.
+ * Mirrors Python's `env_input`.
  *
  * @param env the variables.
  */
+// A name sh can export: a letter or underscore, then those and digits.
+const SHELL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
 export function envInput(env: Record<string, string>): Uint8Array {
   const script = Object.entries(env)
-    .map(([name, value]) => `command export ${singleQuote(name)}=${singleQuote(value)}\n`)
+    .map(([name, value]) =>
+      SHELL_NAME.test(name)
+        ? `command export ${singleQuote(name)}=${singleQuote(value)}\n`
+        : `command export ${singleQuote(name)}\n`,
+    )
     .join('')
   const lines = script
     .split('\n')

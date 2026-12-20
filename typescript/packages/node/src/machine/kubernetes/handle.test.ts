@@ -20,6 +20,7 @@ import { ENV_PRELUDE, envInput, pipeLine, wrapLine } from '@struktoai/mirage-cor
 import { ConnectionLostError } from '@struktoai/mirage-core/machine/errors'
 import { buildMachine } from '@struktoai/mirage-core/machine/registry'
 import type { OutputFn, RunAnswer, RunResult } from '@struktoai/mirage-core/runtime/types'
+import { singleQuote } from '@struktoai/mirage-core/utils/quote'
 import { describe, expect, it } from 'vitest'
 import type { KubernetesConfig } from './config.ts'
 import { ExitLineFilter, exitReportStart, KubernetesMachine } from './handle.ts'
@@ -346,7 +347,7 @@ describe.skipIf(process.platform === 'win32')('KubernetesMachine pipe', () => {
         '--',
         '/bin/sh',
         '-c',
-        'command -p cat 2>/dev/null | { (exec sshfs x y); kill "$$"; }',
+        'cat 2>/dev/null | { (exec sshfs x y); kill "$$"; }',
         '',
       ])
     } finally {
@@ -369,16 +370,20 @@ describe.skipIf(process.platform === 'win32')('KubernetesMachine pipe', () => {
       for await (const chunk of pipe.reader) read.push(chunk)
       await pipe.stop()
       expect(Buffer.concat(read)).toEqual(Buffer.from(envInput({ TOKEN: 't' })))
-      const line = pipeLine('exec server', {}, '/srv')
-      expect((await readFile(`${fake}.args`, 'utf8')).split('\n').slice(-9, -1)).toEqual([
+      const started = [
         '/bin/sh',
         '-c',
-        ...ENV_PRELUDE.split('\n'),
+        ENV_PRELUDE,
         'sh',
         '/bin/sh',
         '-c',
-        `command -p cat 2>/dev/null | { (${line}); kill "$$"; }`,
-      ])
+        pipeLine('exec server', {}, '/srv'),
+      ]
+        .map(singleQuote)
+        .join(' ')
+      const tail = `/bin/sh\n-c\ncat 2>/dev/null | { (exec ${started}); kill "$$"; }\n`
+      const args = await readFile(`${fake}.args`, 'utf8')
+      expect(args.slice(-tail.length)).toBe(tail)
     } finally {
       process.env.PATH = path
       await rm(dir, { recursive: true, force: true })

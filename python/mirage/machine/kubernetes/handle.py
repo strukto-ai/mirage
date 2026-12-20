@@ -41,6 +41,7 @@ from mirage.machine.program import (
 from mirage.machine.transport import ProgramMachine
 from mirage.machine.types import MachinePipe
 from mirage.runtime.types import OutputFn, RunResult
+from mirage.utils.quote import single_quote
 
 
 def exit_report_start(stderr: bytes) -> int:
@@ -242,20 +243,17 @@ class KubernetesMachine(ProgramMachine):
         cwd: str | None = None,
     ) -> MachinePipe:
         head, tail = self.exec_words()
+        # The relay starts on the pod's own PATH; the command's variables
+        # come through it and apply to the command alone.
+        line = pipe_line(command, None, cwd)
+        if env:
+            line = "exec " + " ".join(
+                single_quote(word)
+                for word in env_argv(env, ("/bin/sh", "-c", line))
+            )
         return await open_program_pipe(
             self.program,
-            [
-                *head,
-                *tail,
-                *env_argv(
-                    env or {},
-                    (
-                        "/bin/sh",
-                        "-c",
-                        own_stdin(pipe_line(command, None, cwd)),
-                    ),
-                ),
-            ],
+            [*head, *tail, "/bin/sh", "-c", own_stdin(line)],
             self._extra_input(),
             env,
         )

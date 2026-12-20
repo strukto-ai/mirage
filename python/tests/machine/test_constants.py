@@ -1140,7 +1140,12 @@ def test_the_env_prelude_sets_each_value_exactly_and_passes_on_the_rest():
 def test_a_name_the_shell_cannot_set_is_left_and_the_command_runs(
     tmp_path,
 ):
-    env = {"$(touch pwned)": "x", "UID": "0", "SEEN": "yes"}
+    env = {
+        "$(touch pwned)": "x",
+        "a.b": "sample-secret",
+        "UID": "0",
+        "SEEN": "yes",
+    }
     done = subprocess.run(
         env_argv(env, ("/bin/sh", "-c", 'printf "%s" "$SEEN"')),
         input=env_input(env),
@@ -1149,8 +1154,22 @@ def test_a_name_the_shell_cannot_set_is_left_and_the_command_runs(
         timeout=10,
     )
     assert (done.returncode, done.stdout) == (0, b"yes")
-    assert b"$(touch pwned)" in done.stderr
+    assert b"$(touch pwned)" in done.stderr and b"a.b" in done.stderr
+    assert b"sample-secret" not in done.stderr
     assert not (tmp_path / "pwned").exists()
+
+
+def test_an_image_that_exports_the_preludes_names_gets_no_script():
+    env = {"SEEN": "yes"}
+    script = 'printf "%s|%s|%s" "$SEEN" "${mirage_env-unset}" "${mirage_line-unset}"'
+    done = subprocess.run(
+        env_argv(env, ("/bin/sh", "-c", script)),
+        input=env_input(env),
+        capture_output=True,
+        env={**os.environ, "mirage_env": "image", "mirage_line": "image"},
+        timeout=10,
+    )
+    assert done.stdout == b"yes|unset|unset"
 
 
 def test_an_input_that_ends_before_its_variables_do_runs_nothing(tmp_path):

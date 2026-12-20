@@ -254,13 +254,14 @@ EXEC_PRELUDE = 'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"'
 # by the two ends alone. `read` takes a pipe a byte at a time, so the
 # program gets every byte after the empty line; an input that ends
 # before it runs nothing (126), so no command starts with only some of
-# its variables. `mirage_env` and `mirage_line` are the prelude's own,
-# and the `eval` comes last, so a variable of either name still gets its
-# value. A name the machine's sh cannot set (bash's read-only UID, or no
-# shell name at all) is left as the machine has it, the shell saying so
-# on stderr, and the command still runs.
+# its variables. `mirage_env` and `mirage_line` are the prelude's own:
+# it unsets them first, so an image that exports either does not hand
+# the script on, and the `eval` comes last, so a variable of either name
+# still gets its value. A name the machine's sh cannot set (bash's
+# read-only UID, or no shell name at all) is left as the machine has it,
+# the shell saying so on stderr, and the command still runs.
 ENV_PRELUDE = (
-    "mirage_env=; while :; do "
+    "unset mirage_env mirage_line; mirage_env=; while :; do "
     "IFS= read -r mirage_line || exit 126; "
     '[ -n "$mirage_line" ] || break; '
     'mirage_env="$mirage_env${mirage_line#?}\n"; done; '
@@ -887,18 +888,26 @@ def pipe_line(
     return "exec " + wrap_line(("/bin/sh", "-c", command), env or {}, cwd)
 
 
+# A name sh can export: a letter or underscore, then those and digits.
+_SHELL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
 def env_input(env: Mapping[str, str]) -> bytes:
     """The input ``ENV_PRELUDE`` takes ``env`` from: ``command export
     'NAME'='value'`` for each variable, both sides single-quoted so
     neither reaches the shell as code, and under ``command`` so one the
     shell refuses does not end it, each line behind ``+`` so a value's own
-    newline does not end the script, then an empty line.
+    newline does not end the script, then an empty line. A name that is no
+    shell name goes without its value, so the shell refuses it by name
+    and its words never carry the value.
 
     Args:
         env (Mapping[str, str]): the variables.
     """
     script = "".join(
         f"command export {single_quote(name)}={single_quote(value)}\n"
+        if _SHELL_NAME.fullmatch(name)
+        else f"command export {single_quote(name)}\n"
         for name, value in env.items()
     )
     lines = "".join(f"+{line}\n" for line in script.split("\n")[:-1])
