@@ -56,6 +56,7 @@ describe('core/disk/fs/read window', () => {
     await writeFile(join(root, 'a.txt'), '0123456789')
     const data = await read(accessor, spec('/a.txt'), 2, 4)
     expect(new TextDecoder().decode(data)).toBe('2345')
+    expect(data.buffer.byteLength).toBe(4)
   })
 
   it('runs to the end of the file without a size', async () => {
@@ -64,16 +65,27 @@ describe('core/disk/fs/read window', () => {
     expect(new TextDecoder().decode(data)).toBe('789')
   })
 
+  it('returns a view when the window ends just past EOF', async () => {
+    const size = 1 << 20
+    await writeFile(join(root, 'a.txt'), new Uint8Array(size - 1).fill(7))
+    const data = await read(accessor, spec('/a.txt'), 0, size)
+    expect(data.byteLength).toBe(size - 1)
+    expect(data.at(-1)).toBe(7)
+    expect(data.buffer.byteLength).toBe(size)
+  })
+
   it('stops at the end when the window runs past it', async () => {
     await writeFile(join(root, 'a.txt'), '0123456789')
-    const data = await read(accessor, spec('/a.txt'), 8, 99)
+    const data = await read(accessor, spec('/a.txt'), 8, 1 << 20)
     expect(new TextDecoder().decode(data)).toBe('89')
+    expect(data.buffer.byteLength).toBe(2)
   })
 
   it('is empty from past the end', async () => {
     await writeFile(join(root, 'a.txt'), '0123456789')
-    const data = await read(accessor, spec('/a.txt'), 99, 4)
+    const data = await read(accessor, spec('/a.txt'), 99, 1 << 20)
     expect(data.byteLength).toBe(0)
+    expect(data.buffer.byteLength).toBe(0)
   })
 
   it('throws "file not found" on ENOENT', async () => {

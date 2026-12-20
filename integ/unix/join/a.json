@@ -25,10 +25,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/pjo && printf '1 a\\n2 b\\n' > /data/pjo/a && printf '1 x\\n3 z\\n' > /data/pjo/b && join -a 1 -a 2 -e NA -o '0,1.2,2.2' /data/pjo/a /data/pjo/b",
+      "command": "mkdir -p /data/pjo && printf '1 a\\n2 b\\n' > /data/pjo/a && printf '1 x\\n3 z\\n' > /data/pjo/b && join -a 1 -a 2 -e NA -o '0,1.2,2.2' /data/pjo/a /data/pjo/b; awk 'BEGIN {for (i=0;i<4096;i++) print \"x\"}' | join -a1 -o 0,2.2 -e 0123456789abcdef - /dev/null | wc -c",
       "expect": {
         "exit": 0,
-        "stdout": "1 a x\n2 b NA\n3 NA z\n",
+        "stdout": "1 a x\n2 b NA\n3 NA z\n77824\n",
         "stderr": ""
       },
       "flags": [

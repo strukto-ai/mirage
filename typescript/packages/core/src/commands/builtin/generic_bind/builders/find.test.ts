@@ -25,6 +25,7 @@ import {
   ReadPolicy,
 } from '../../../../types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
+import { WALK_ROWS } from '../../../../workspace/planner/constants.ts'
 import { BaseVFS } from '../../../../vfs/base.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../../vfs/types.ts'
@@ -286,10 +287,12 @@ class WalkedRAM extends RAMVFS {
   override walkLimit = -1
   readonly pulled: string[] = []
 
-  constructor() {
+  constructor(extra = 0) {
     super()
     for (const dir of ['/d', '/d/a']) this.store.dirs.add(dir)
     for (const name of ['/d/a/x', '/d/b', '/d/c']) this.store.files.set(name, ENC.encode('x'))
+    for (let i = 0; i < extra; i++)
+      this.store.files.set(`/d/a/z${String(i).padStart(5, '0')}`, ENC.encode('x'))
   }
 
   override walkTree(path: PathSpec): AsyncIterable<[string, FileStat][]> {
@@ -322,6 +325,28 @@ class WalkedRAM extends RAMVFS {
     }
   }
 }
+
+it('charges later siblings before descending into a long streamed folder', async () => {
+  const vfs = new WalkedRAM(WALK_ROWS + 100)
+  vfs.walkLimit = WALK_ROWS + 1
+  const ws = new Workspace({ '/ram': vfs })
+  try {
+    const io = await ws.shell('find /ram/d -type f')
+    const files = DEC.decode(io.stdout).trimEnd().split('\n')
+    expect(files).toHaveLength(WALK_ROWS)
+    expect(files[0]).toBe('/ram/d/a/x')
+    expect(files.slice(-3)).toEqual([
+      `/ram/d/a/z${String(WALK_ROWS - 4).padStart(5, '0')}`,
+      '/ram/d/b',
+      '/ram/d/c',
+    ])
+    expect(io.exitCode).toBe(1)
+    expect(DEC.decode(io.stderr)).toContain(`stopped after ${String(WALK_ROWS + 1)} files`)
+    expect(vfs.pulled).toHaveLength(WALK_ROWS + 2)
+  } finally {
+    await ws.close()
+  }
+})
 
 // Twin of test_find_takes_a_streamed_walk_no_further_than_it_reads.
 it('takes a streamed walk no further than it reads', async () => {

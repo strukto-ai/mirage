@@ -35,6 +35,7 @@ from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.mount.spec import Mount
+from mirage.workspace.planner.constants import WALK_ROWS
 from tests.fixtures.answers import Answers, run_generic
 
 TREE = {
@@ -393,13 +394,15 @@ class WalkedRAM(RAMVFS):
     """A RAM mount that streams its subtree a row at a time, noting each
     row a walk pulls, with no walk limit unless a test sets one."""
 
-    def __init__(self) -> None:
+    def __init__(self, extra: int = 0) -> None:
         super().__init__()
         self.walk_limit = -1
         self.pulled: list[str] = []
         self._store.dirs.update({"/d", "/d/a"})
         for name in ("/d/a/x", "/d/b", "/d/c"):
             self._store.files[name] = b"x"
+        for i in range(extra):
+            self._store.files[f"/d/a/z{i:05}"] = b"x"
 
     def walk_tree(
         self, path: PathSpec
@@ -456,6 +459,27 @@ async def test_find_lists_a_pruning_walk_folder_by_folder():
         assert vfs.pulled == []
         io = await ws.shell("find /ram/d -depth -name a -prune -o -print")
         assert vfs.pulled == ["a", "a/x", "b", "c"]
+
+
+@pytest.mark.asyncio
+async def test_streamed_walk_charges_later_siblings_before_descending() -> (
+    None
+):
+    vfs = WalkedRAM(WALK_ROWS + 100)
+    vfs.walk_limit = WALK_ROWS + 1
+    with Workspace({"/ram/": vfs}) as ws:
+        io = await ws.shell("find /ram/d -type f")
+        files = (await io.stdout_str()).splitlines()
+        assert len(files) == WALK_ROWS
+        assert files[0] == "/ram/d/a/x"
+        assert files[-3:] == [
+            f"/ram/d/a/z{WALK_ROWS - 4:05}",
+            "/ram/d/b",
+            "/ram/d/c",
+        ]
+        assert io.exit_code == 1
+        assert f"stopped after {WALK_ROWS + 1} files" in await io.stderr_str()
+        assert len(vfs.pulled) == WALK_ROWS + 2
 
 
 @pytest.mark.asyncio

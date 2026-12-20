@@ -141,26 +141,39 @@ export async function keepTree(
   tree: ReadonlyMap<string, FileStat>,
   refill: string | null = null,
 ): Promise<void> {
-  const base = key === '/' ? '' : key
-  const listings = new Map<string, [string, FileStat][]>([[key, []]])
+  const listings = new Map<string, FileStat[]>([['', []]])
   for (const relative of [...tree.keys()].sort(compareCodePoints)) {
     const row = tree.get(relative)
-    if (row === undefined) continue
-    if (relative === '') {
-      await index.put(key, row)
-      continue
-    }
-    const cut = relative.lastIndexOf('/')
-    const folder = cut === -1 ? key : `${base}/${relative.slice(0, cut)}`
-    const rows = listings.get(folder) ?? []
-    rows.push([row.name, row])
-    listings.set(folder, rows)
-    if (row.type === FileType.DIRECTORY && !listings.has(`${base}/${relative}`)) {
-      listings.set(`${base}/${relative}`, [])
-    }
+    if (relative !== '' && row !== undefined) addRow(listings, relative, row)
   }
-  for (const [folder, rows] of listings) {
+  await keepListings(index, key, listings, tree.get(''), refill)
+}
+
+function addRow(listings: Map<string, FileStat[]>, relative: string, row: FileStat): void {
+  const folder = relative.substring(0, relative.lastIndexOf('/'))
+  let children = listings.get(folder)
+  if (children === undefined) {
+    children = []
+    listings.set(folder, children)
+  }
+  if (children.at(-1)?.name === row.name) children[children.length - 1] = row
+  else children.push(row)
+  if (row.type === FileType.DIRECTORY && !listings.has(relative)) listings.set(relative, [])
+}
+
+async function keepListings(
+  index: IndexCacheStore,
+  key: string,
+  listings: Map<string, FileStat[]>,
+  root: FileStat | undefined,
+  refill: string | null,
+): Promise<void> {
+  if (root !== undefined) await index.put(key, root)
+  const base = key === '/' ? '' : key
+  for (const [relative, entries] of listings) {
+    const folder = relative === '' ? key : `${base}/${relative}`
     if ((await index.listDir(folder)).entries == null) {
+      const rows = entries.map((row): [string, FileStat] => [row.name, row])
       if (refill === null) await index.setDir(folder, rows)
       else await index.refillDir(folder, rows, refill)
     }
@@ -200,17 +213,22 @@ export async function* keptWalk(
   batches: AsyncIterable<[string, FileStat][]>,
   refill: string | null = null,
 ): AsyncGenerator<[string, FileStat][]> {
-  const seen = new Map<string, FileStat>()
+  // Siblings arrive in name order. Only the final batch can prove completeness.
+  const listings = new Map<string, FileStat[]>([['', []]])
+  let root: FileStat | undefined
   const iterator = batches[Symbol.asyncIterator]()
   try {
     for (;;) {
       const step = await iterator.next()
       if (step.done === true) break
-      for (const [rel, row] of step.value) seen.set(rel, row)
+      for (const [rel, row] of step.value) {
+        if (rel === '') root = row
+        else addRow(listings, rel, row)
+      }
       yield step.value
     }
   } finally {
     await closeQuietly(iterator)
   }
-  if (seen.has('')) await keepTree(index, key, seen, refill)
+  if (root !== undefined) await keepListings(index, key, listings, root, refill)
 }

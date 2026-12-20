@@ -49,6 +49,7 @@ from mirage.types import (
 )
 from mirage.utils.path import resolve_path, respell_one, respell_raw
 from mirage.utils.quote import quote_arg
+from mirage.workspace.planner.constants import WALK_ROWS
 from mirage.workspace.planner.walk import (
     ReadTree,
     SiblingReads,
@@ -375,13 +376,9 @@ async def find_generic(
         walk_tree (WalkTree | None): the mount's subtree read streamed
             in a walk's order, taken for a walk whose expression reads
             no more than a listing gives (``_streams``) where no link
-            stands below the start point and no ``walk_limit`` caps
-            it, so ``find | head`` and ``-quit`` list no further than
-            they read; None, or an answer of None, walks with
-            ``readdir`` and ``stat``. A capped walk lists each folder
-            whole, as far as the limit lets it, which a stream read in
-            the walk's order cannot do without reading the folders it
-            skips.
+            stands below the start point. A capped walk with room for
+            more than one subtree buffer can use the stream to build
+            each folder's listing before charging the walk budget.
         hint_depth (bool): the bound listings accept traversal depth advice.
     """
     parsed = parse_flags(ctx.flags)
@@ -621,28 +618,26 @@ async def find_generic(
             reads = SiblingReads(
                 mounts.concurrent_reads if batch and mounts else None
             )
-            list_dir, entry_stat = (
-                shared
-                if shared is not None
-                else tree_walk(
-                    read_tree,
-                    readdir,
-                    stat,
-                    False,
-                    reads=reads,
-                )
-            )
             batches = None
+            bound = budget.listing_limit(search.virtual) if streams else None
             if (
                 walk_tree is not None
                 and streams
                 and start is not None
                 and start.type == FileType.DIRECTORY
                 and (links is None or not links.subtree(search.virtual))
-                and budget.listing_limit(search.virtual) is None
+                and (
+                    bound is None
+                    or (
+                        bound > WALK_ROWS + 1
+                        and not find_eval.tree_has(
+                            expression, (find_types.Quit,)
+                        )
+                    )
+                )
             ):
                 try:
-                    batches = await walk_tree(search)
+                    batches = await walk_tree(search, bound)
                 except (
                     PermissionError,
                     FileNotFoundError,
@@ -658,6 +653,14 @@ async def find_generic(
                 if batches is None
                 else TreeCursor(search.virtual, batches)
             )
+            capped = cursor is not None and bound is not None
+            list_dir, entry_stat = (
+                shared
+                if shared is not None and not capped
+                else tree_walk(read_tree, readdir, stat, False, reads=reads)
+            )
+            if cursor is not None and capped:
+                list_dir = cursor.levels(list_dir, WALK_ROWS)
             walked = walk_find(
                 search,
                 readdir=list_dir,
@@ -675,7 +678,9 @@ async def find_generic(
                 links=links,
                 stopped=stopped,
                 reached=reached,
-                walked=None if cursor is None else cursor.children,
+                walked=None
+                if cursor is None or bound is not None
+                else cursor.children,
             )
             # GNU names a directory it may not open in the walk's own
             # order, after the directory's own row, and exits 1 like a

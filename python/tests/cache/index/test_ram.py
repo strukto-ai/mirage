@@ -235,6 +235,24 @@ async def test_a_check_store_ages_on_its_hints_clock():
     assert (await scratch.list_dir("/d")).status == LookupStatus.EXPIRED
 
 
+@pytest.mark.asyncio
+async def test_insert_keeps_code_point_and_custom_listing_order(
+    store: RAMIndexCacheStore,
+) -> None:
+    await store.set_dir("/d", [("a", _row("a")), ("😀", _row("😀"))])
+    await store.add_entry("/d/\ue000", _row("\ue000"))
+    await store.add_entry("/d/b", _row("b"))
+    assert (await store.list_dir("/d")).entries == [
+        "/d/a",
+        "/d/b",
+        "/d/\ue000",
+        "/d/😀",
+    ]
+    await store.set_dir("/d", [("z", _row("z")), ("a", _row("a"))])
+    await store.add_entry("/d/m", _row("m"))
+    assert (await store.list_dir("/d")).entries == ["/d/m", "/d/z", "/d/a"]
+
+
 # Once an invalidation has buried a folder's children, the next one buries
 # only what changed since, and a re-list still finds every child gone that
 # burying them all would have remembered, in the folder's order.

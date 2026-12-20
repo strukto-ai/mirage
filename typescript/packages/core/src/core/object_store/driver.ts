@@ -40,6 +40,7 @@ export type TreeFn<A extends Accessor> = (
 export type WalkFn<A extends Accessor> = (
   accessor: A,
   path: PathSpec,
+  limit?: number,
 ) => AsyncIterable<[string, FileStat][]>
 
 export type StatFn<A extends Accessor> = (accessor: A, path: PathSpec) => Promise<FileStat>

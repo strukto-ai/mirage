@@ -25,8 +25,14 @@ from mirage.core.object_store.fs.readdir import (
     make_walk_tree,
     walk_key,
 )
+from mirage.errors.types import OperationNotSupportedError
 from mirage.types import DirListing, FileStat, FileType
-from tests.core.object_store.conftest import FakeStore, make_driver, spec
+from tests.core.object_store.conftest import (
+    FakeAccessor,
+    FakeStore,
+    make_driver,
+    spec,
+)
 
 
 def test_readdir_lists_files_and_collapsed_dirs(accessor):
@@ -309,6 +315,36 @@ def test_walk_names_the_directories_above_an_empty_segment(
         _walked(make_walk_tree(make_driver(store)), accessor, "/dir")
     )
     assert [(rel, row.type) for rel, row in found] == rows
+
+
+def test_walk_bounds_unsettled_keys_without_proving_a_partial_tree(
+    accessor: FakeAccessor,
+) -> None:
+    store = FakeStore({f"many/item-{n:04d}": b"x" for n in range(5)})
+    walk = make_walk_tree(make_driver(store))
+
+    found: list[str] = []
+
+    async def read(limit: int) -> None:
+        async for batch in walk(accessor, spec("/many"), limit):
+            found.extend(key for key, _ in batch)
+
+    with pytest.raises(OperationNotSupportedError):
+        asyncio.run(read(4))
+    assert found == [f"item-{n:04d}" for n in range(4)]
+    found.clear()
+    asyncio.run(read(5))
+    assert found == [*(f"item-{n:04d}" for n in range(5)), ""]
+
+
+@pytest.mark.asyncio
+async def test_walk_cutoff_does_not_promote_a_possible_directory_to_file(
+    accessor: FakeAccessor,
+) -> None:
+    store = FakeStore({"d/a": b"", "d/a.b": b"", "d/a/x": b""})
+    walk = make_walk_tree(make_driver(store))
+    with pytest.raises(OperationNotSupportedError):
+        await anext(walk(accessor, spec("/d"), 2))
 
 
 def test_walk_lists_no_further_than_its_reader_reads(accessor):

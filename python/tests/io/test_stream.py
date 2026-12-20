@@ -26,6 +26,7 @@ from mirage.io.stream import (
     drain,
     ensure_stream,
     feed,
+    rechunk,
     slice_stream,
 )
 from mirage.io.yield_budget import YIELD_CALLS
@@ -267,7 +268,33 @@ async def test_ensure_stream_wraps_bytes_and_passes_a_stream_through():
 
 
 @pytest.mark.asyncio
-async def test_a_close_cancels_the_pull_in_flight_in_the_consumers_task():
+async def test_rechunk_joins_boundaries_and_reuses_aligned_blocks() -> None:
+    block = b"ijkl"
+    source = _make_stream(b"a", b"", b"b", b"cdefgh", block, b"mnopqr")
+    chunks = [chunk async for chunk in rechunk(source, 4)]
+    assert chunks == [b"abcd", b"efgh", block, b"mnop", b"qr"]
+    assert chunks[2] is block
+
+
+@pytest.mark.asyncio
+async def test_rechunk_closes_a_partly_consumed_source() -> None:
+    source = _make_stream(b"abcdef", b"unread")
+    stream = rechunk(source, 4)
+    assert await anext(stream) == b"abcd"
+    await stream.aclose()
+    assert await anext(source, None) is None
+
+
+def test_rechunk_requires_a_positive_size() -> None:
+    with pytest.raises(ValueError, match="positive"):
+        rechunk(b"data", 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rechunked", [False, True])
+async def test_a_close_cancels_the_pull_in_flight_in_the_consumers_task(
+    rechunked: bool,
+) -> None:
     # Each pull runs in the consumer's own task, so a close from another
     # task cancels the step it waits on, as cancelling a pull task did.
     consumer: list[asyncio.Task | None] = []
@@ -287,6 +314,8 @@ async def test_a_close_cancels_the_pull_in_flight_in_the_consumers_task():
         events.append("handler closed")
 
     stream = OutputStream(source(), close)
+    if rechunked:
+        stream = rechunk(stream, 4)
     pulling = asyncio.ensure_future(anext(stream))
     await started.wait()
     await stream.aclose()

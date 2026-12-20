@@ -960,6 +960,23 @@ async def test_a_walk_read_to_its_end_is_kept_and_answers_the_next():
 
 
 @pytest.mark.asyncio
+async def test_streamed_cache_only_commits_complete_sibling_lists() -> None:
+    index = RAMIndexCacheStore(ttl=600)
+    own = ("", FileStat(name="m", type=FileType.DIRECTORY))
+    newer = FileStat(name="a.txt", type=FileType.FILE, size=3)
+    empty = ("empty", FileStat(name="empty", type=FileType.DIRECTORY))
+    stream = kept_walk(
+        index, "/m", _batches(_WALKED[:2], [("d/a.txt", newer), empty], [own])
+    )
+    assert await anext(stream) == _WALKED[:2]
+    assert await index.stored_listing("/m/d") is None
+    assert [batch async for batch in stream][-1] == [own]
+    assert await index.stored_listing("/m/d") == ["/m/d/a.txt"]
+    assert await index.stored_stat("/m/d/a.txt") == newer
+    assert await index.stored_listing("/m/empty") == []
+
+
+@pytest.mark.asyncio
 async def test_a_walk_left_early_or_not_vouched_for_keeps_nothing():
     index = RAMIndexCacheStore(ttl=600)
     walk = kept_walk(index, "/m", _batches(_WALKED[:1], _WALKED[1:]))

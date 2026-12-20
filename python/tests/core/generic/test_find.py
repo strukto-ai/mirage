@@ -233,6 +233,48 @@ async def _unstatted(path: PathSpec) -> FileStat:
 
 
 @pytest.mark.asyncio
+async def test_streamed_levels_resume_after_a_parent_listing() -> None:
+    cursor = TreeCursor(
+        "/r/",
+        _streamed(
+            [],
+            [("a", _dir("a")), ("a/x", _file("x"))],
+            [("a/y", _file("y")), ("a.txt", _file("a.txt"))],
+            [("b", _dir("b")), ("b/z", _file("z")), ("", _dir("r"))],
+        ),
+    )
+    fallback = AsyncMock(return_value=["/r/a/", "/r/a.txt", "/r/b/"])
+    read = cursor.levels(fallback, 1)
+    root = PathSpec.from_str_path("/r")
+    assert await read(root, limit=10) == fallback.return_value
+    assert await read(PathSpec.from_str_path("/r/a"), limit=7) == [
+        "/r/a/x",
+        "/r/a/y",
+    ]
+    assert await read(PathSpec.from_str_path("/r/b"), limit=5) == ["/r/b/z"]
+    fallback.assert_awaited_once_with(root, limit=10)
+    assert await cursor.stat(_unstatted)(
+        PathSpec.from_str_path("/r/a/y")
+    ) == _file("y")
+    await cursor.close()
+
+
+@pytest.mark.asyncio
+async def test_failed_stream_discards_partial_levels() -> None:
+    async def batches() -> AsyncIterator[list[tuple[str, FileStat]]]:
+        yield [("a", _dir("a")), ("a/stale", _file("stale"))]
+        raise PermissionError("/r")
+
+    cursor = TreeCursor("/r", batches())
+    fallback = AsyncMock(side_effect=[["/r/a/"], ["/r/a/current"]])
+    read = cursor.levels(fallback, 8)
+    assert await read(PathSpec.from_str_path("/r")) == ["/r/a/"]
+    assert await read(PathSpec.from_str_path("/r/a")) == ["/r/a/current"]
+    assert fallback.await_count == 2
+    await cursor.close()
+
+
+@pytest.mark.asyncio
 async def test_a_streamed_walk_takes_each_directory_from_the_read():
     cursor = TreeCursor(
         "/r/",

@@ -102,15 +102,15 @@ find /notes -name '*.md' -print -quit
 
 Yield `read_tree`'s entries a batch at a time, in the order a walk visits
 them: each folder's entries sorted by name, and a folder's own entries right
-after it (sort keys with `/` before every other character). `find` pulls a
-batch only when it needs the next entry, so a walk that stops early, as
-`find -quit` does, lists no further. S3 mounts stream their recursive
-listing this way.
+after it (sort keys with `/` before every other character). S3 mounts
+stream their recursive listing this way. With no walk limit, `find` pulls
+a batch only when it needs another entry, so `-quit` can stop the stream
+as soon as an entry matches.
 
 <Accordion title="Run the example">
   This subclass hands `find` one entry at a time and prints each entry it
-  pulls. `find` never pulls `todo.md`. `walk_limit = -1` lifts the walk
-  limit, which `find` needs before it takes the walk.
+  pulls. `find` never pulls `todo.md`. This example uses `walk_limit = -1`
+  so `-quit` can read directly from the stream.
 
   <Tabs>
     <Tab title="Python" icon="/images/python-logo.svg">
@@ -188,14 +188,25 @@ listing this way.
   ```
 </Accordion>
 
-`find` takes the walk when no [walk limit](/home/integration/search#walk_limit)
-caps it (`walk_limit: -1`) and its expression reads only names, types and
-paths: no `-maxdepth`, `-L`, `-xdev`, `-empty`, `-delete`, `-xtype`, and no
-test that reads a file's stat such as `-size`, `-mtime` or `-perm`. A capped
-walk lists each folder whole instead, as far as the limit lets it. Return `None`
-(`null`) to leave the walk to `read_tree` and `readdir`. To have Mirage keep
-a walk read to its end, as it keeps a `read_tree` answer, end it with the
-folder's own row under `""`.
+`find` can stream a walk that reads only names, types and paths. Options
+such as `-maxdepth`, `-L`, `-xdev`, `-empty`, `-delete`, `-xtype`, active
+pruning and tests of file metadata such as `-size` or `-mtime` use other
+paths.
+
+With a [walk limit](/home/integration/search#walk_limit), `find` charges
+all siblings before descending. When the limit exceeds 4,096 entries and
+the expression has no `-quit`, it can build these listings from the stream.
+It buffers up to 4,096 descendants beyond the current listing. If it needs
+more to reach the next sibling, it lists the parent separately and reuses
+the buffered descendants. Smaller limits and capped walks with `-quit`
+keep using `read_tree` and `readdir`.
+
+A Python override can accept an optional `limit` argument. TypeScript
+receives the hint in `handed.limit`. It includes one extra entry to detect
+overflow. Emit a complete stream or decline the walk with `None` (`null`)
+before starting it. Ending a stream early would hide the remaining entries.
+Only emit the folder's own row under `""` after a complete walk if Mirage
+should keep the result like a `read_tree` answer.
 
 ## Which commands use the tree?
 
