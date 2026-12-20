@@ -482,6 +482,60 @@ const unwalked: Pick<WalkFindDeps, 'readdir' | 'stat'> = {
 }
 
 describe('walkFind over a streamed read', () => {
+  it('resumes a bounded stream after a parent listing', async () => {
+    const cursor = new TreeCursor(
+      '/r/',
+      streamed(
+        [],
+        [
+          ['a', dir('a')],
+          ['a/x', file('x')],
+        ],
+        [
+          ['a/y', file('y')],
+          ['a.txt', file('a.txt')],
+        ],
+        [
+          ['b', dir('b')],
+          ['b/z', file('z')],
+          ['', dir('r')],
+        ],
+      ),
+    )
+    const names = ['/r/a/', '/r/a.txt', '/r/b/']
+    const fallback = vi.fn<WalkFindDeps['readdir']>().mockResolvedValue(names)
+    const read = cursor.levels(fallback, 1)
+    const root = PathSpec.fromStrPath('/r')
+    expect(await read(root, false, 10)).toEqual(names)
+    expect(await read(PathSpec.fromStrPath('/r/a'), false, 7)).toEqual(['/r/a/x', '/r/a/y'])
+    expect(await read(PathSpec.fromStrPath('/r/b'), false, 5)).toEqual(['/r/b/z'])
+    expect(fallback).toHaveBeenCalledExactlyOnceWith(root, false, 10)
+    expect(await cursor.stat(unwalked.stat)(PathSpec.fromStrPath('/r/a/y'))).toEqual(file('y'))
+    await cursor.close()
+  })
+
+  it('discards partial levels after a failed stream', async () => {
+    const cursor = new TreeCursor(
+      '/r',
+      (async function* () {
+        yield await Promise.resolve<[string, FileStat][]>([
+          ['a', dir('a')],
+          ['a/stale', file('stale')],
+        ])
+        throw eacces(PathSpec.fromStrPath('/r'))
+      })(),
+    )
+    const fallback = vi
+      .fn<WalkFindDeps['readdir']>()
+      .mockResolvedValueOnce(['/r/a/'])
+      .mockResolvedValueOnce(['/r/a/current'])
+    const read = cursor.levels(fallback, 8)
+    expect(await read(PathSpec.fromStrPath('/r'))).toEqual(['/r/a/'])
+    expect(await read(PathSpec.fromStrPath('/r/a'))).toEqual(['/r/a/current'])
+    expect(fallback).toHaveBeenCalledTimes(2)
+    await cursor.close()
+  })
+
   it('takes each directory from the read', async () => {
     const cursor = new TreeCursor(
       '/r/',

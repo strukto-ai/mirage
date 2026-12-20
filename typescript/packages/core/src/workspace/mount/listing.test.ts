@@ -1016,6 +1016,27 @@ describe('a streamed subtree read', () => {
     expect(again).toEqual(['d', 'd/a.txt', 'e.txt'])
   })
 
+  it('only commits complete sibling lists across streamed batches', async () => {
+    const index = new RAMIndexCacheStore({ ttl: 600 })
+    const own: [string, FileStat] = ['', new FileStat({ name: 'm', type: FileType.DIRECTORY })]
+    const newer = new FileStat({ name: 'a.txt', type: FileType.FILE, size: 3 })
+    const empty: [string, FileStat] = [
+      'empty',
+      new FileStat({ name: 'empty', type: FileType.DIRECTORY }),
+    ]
+    const stream = keptWalk(
+      index,
+      '/m',
+      batches(walked.slice(0, 2), [['d/a.txt', newer], empty], [own]),
+    )
+    expect((await stream.next()).value).toEqual(walked.slice(0, 2))
+    expect(await index.storedListing('/m/d')).toBeNull()
+    for await (const batch of stream) expect(batch.length).toBeGreaterThan(0)
+    expect(await index.storedListing('/m/d')).toEqual(['/m/d/a.txt'])
+    expect(await index.storedStat('/m/d/a.txt')).toEqual(newer)
+    expect(await index.storedListing('/m/empty')).toEqual([])
+  })
+
   it('keeps nothing when left early or not vouched for', async () => {
     const index = new RAMIndexCacheStore({ ttl: 600 })
     const walk = keptWalk(index, '/m', batches(walked.slice(0, 1), walked.slice(1)))

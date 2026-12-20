@@ -20,6 +20,7 @@ import { argsToTree, treeHas } from '../../../../core/generic/find_eval.ts'
 import { facts, findGeneric, streams } from '../../generic/find.ts'
 import { landingRoot, linksOf, mountsOf } from '../../utils/links.ts'
 import { WalkBudget, treeWalk } from '../../../../workspace/planner/walk.ts'
+import { WALK_ROWS } from '../../../../workspace/planner/constants.ts'
 import { FileType, type FileStat, type PathSpec } from '../../../../types.ts'
 import type { CommandFn, CommandFnResult, Context } from '../../../config.ts'
 import { type GenericCommand } from '../adapter.ts'
@@ -45,10 +46,9 @@ export const BUILDER: GenericCommand = {
  * Walk readdir/stat for find. An unbounded walk can use a whole `readTree`
  * answer. A depth-bounded walk reads only the levels it enters. A walk whose
  * expression a listing's rows answer (`streams`) takes the mount's `walkTree`
- * instead where no link stands below the start point and no `walkLimit` caps
- * it, so `find | head` and `-quit` list no further than they read. A capped
- * walk lists each folder whole, as far as the limit lets it, which a stream
- * read in the walk's order cannot do without reading the folders it skips.
+ * where no link stands below the start point. A capped walk with room for
+ * more than one subtree buffer can use the stream to build each folder's
+ * listing before charging the walk budget.
  */
 export function findWalk(
   files: CommandFiles,
@@ -101,18 +101,9 @@ export function findWalk(
         depthBound > 1 &&
         resolvePath(root.rawPath || root.virtual, ctx.cwd.virtual) === norm(root.virtual)
       const stop = concurrentReads === undefined ? undefined : new AbortController()
-      const [readdir, stat] = treeWalk<string[], FileStat>(
-        files.readTree,
-        files.readdir,
-        files.stat,
-        whole,
-        mergeSignals(files.signal, stop?.signal),
-        undefined,
-        undefined,
-        concurrentReads,
-      )
       const home = bounded && mounts !== undefined ? landingRoot(mounts, links, root.virtual) : null
       const budget = new WalkBudget(root, mounts ?? null)
+      const bound = budget.listingLimit(root.virtual)
       let batches: Awaited<ReturnType<CommandFiles['walkTree']>> = null
       if (
         !prunes &&
@@ -120,10 +111,10 @@ export function findWalk(
         files.answers('walk_tree') &&
         start?.type === FileType.DIRECTORY &&
         (links === null || links.subtree(root.virtual).length === 0) &&
-        budget.listingLimit(root.virtual) === null
+        (bound === null || (bound > WALK_ROWS + 1 && !treeHas(expression, ['quit'])))
       ) {
         try {
-          batches = await files.walkTree(root)
+          batches = await files.walkTree(root, bound ?? undefined)
         } catch (err) {
           if (!isEnoent(err) && !isEnotdir(err) && !isEacces(err)) throw err
           // Listed folder by folder instead, where the failure is named for
@@ -132,13 +123,24 @@ export function findWalk(
         }
       }
       const cursor = batches === null ? null : new TreeCursor(root.virtual, batches, files.signal)
+      const capped = cursor !== null && bound !== null
+      const [readdir, stat] = treeWalk<string[], FileStat>(
+        files.readTree,
+        files.readdir,
+        files.stat,
+        whole && !capped,
+        mergeSignals(files.signal, stop?.signal),
+        undefined,
+        undefined,
+        concurrentReads,
+      )
       try {
         yield* walkFind(
           root,
           {
             unreadable: closed,
             unstatted,
-            readdir,
+            readdir: capped ? cursor.levels(readdir, WALK_ROWS) : readdir,
             ...(home !== null && mounts !== undefined
               ? { enters: (virtual: string) => landingRoot(mounts, links, virtual) === home }
               : {}),
@@ -151,7 +153,7 @@ export function findWalk(
             listing: (read, p, depth) =>
               budget.listing(read, p, advisesDepth ? depthBound - depth : undefined),
             root: start,
-            ...(cursor === null
+            ...(cursor === null || bound !== null
               ? {}
               : { walked: (directory: string) => cursor.children(directory) }),
           },

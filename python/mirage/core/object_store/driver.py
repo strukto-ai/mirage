@@ -56,7 +56,7 @@ class TreeFn(Protocol[A_contra]):
 
 class WalkFn(Protocol[A_contra]):
     def __call__(
-        self, accessor: A_contra, path: PathSpec
+        self, accessor: A_contra, path: PathSpec, limit: int | None = None
     ) -> AsyncIterator[list[tuple[str, FileStat]]]: ...
 
 

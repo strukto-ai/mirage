@@ -37,7 +37,10 @@ export type ReadTree = (
   remainingDepth?: number,
 ) => Promise<Map<string, FileStat> | null>
 
-export type WalkTree = (path: PathSpec) => Promise<AsyncIterable<[string, FileStat][]> | null>
+export type WalkTree = (
+  path: PathSpec,
+  limit?: number,
+) => Promise<AsyncIterable<[string, FileStat][]> | null>
 
 export type WalkCall<R> = (
   path: PathSpec,
@@ -129,7 +132,7 @@ export function dispatchedWalkTree(
   mounts: MountView | undefined,
   landing: ((virtual: string) => string) | null,
 ): WalkTree {
-  return async (path) => {
+  return async (path, limit) => {
     const at = walkLanding(path, landing)
     if (
       at === null ||
@@ -141,6 +144,7 @@ export function dispatchedWalkTree(
     try {
       const [result] = await dispatch('walk_tree', path, [], {
         nofollow: true,
+        ...listingOptions(path, limit),
       })
       return result as AsyncIterable<[string, FileStat][]> | null
     } catch (err) {
