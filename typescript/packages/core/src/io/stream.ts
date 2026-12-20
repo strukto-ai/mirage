@@ -299,13 +299,13 @@ export function sliceStream(
 }
 
 async function* rechunkParts(
-  cursor: AsyncIterator<Uint8Array>,
+  input: { cursor: AsyncIterator<Uint8Array>; exhausted: boolean },
   size: number,
 ): AsyncGenerator<Uint8Array> {
   let pending: Uint8Array[] = []
   let held = 0
   for (;;) {
-    const step = await cursor.next()
+    const step = await input.cursor.next()
     if (step.done === true) break
     const part = step.value
     for (let start = 0; start < part.byteLength;) {
@@ -330,6 +330,7 @@ async function* rechunkParts(
       }
     }
   }
+  input.exhausted = true
   if (held > 0) yield concat(pending)
 }
 
@@ -341,8 +342,8 @@ async function* rechunkParts(
 export function rechunk(source: ByteSource, size: number): OutputStream {
   if (!Number.isSafeInteger(size) || size <= 0) throw new RangeError('chunk size must be positive')
   const cursor = ensureStream(source)[Symbol.asyncIterator]()
-  return new OutputStream(
-    rechunkParts(cursor, size),
-    closeQuietly.bind(null, cursor.return === undefined ? source : cursor),
-  )
+  const input = { cursor, exhausted: false }
+  return new OutputStream(rechunkParts(input, size), async () => {
+    if (!input.exhausted) await closeQuietly(cursor.return === undefined ? source : cursor)
+  })
 }
