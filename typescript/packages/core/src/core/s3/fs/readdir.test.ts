@@ -22,7 +22,7 @@ vi.mock('../client.ts', async () => {
 
 import type { S3Config } from '../../../vfs/s3/config.ts'
 import { S3Accessor } from '../../../accessor/s3.ts'
-import { type FileStat, PathSpec } from '../../../types.ts'
+import { DirListing, type FileStat, PathSpec } from '../../../types.ts'
 import * as clientMod from '../client.ts'
 import { readdir } from './readdir.ts'
 import { stripSlash } from '../../../utils/slash.ts'
@@ -113,6 +113,37 @@ describe('s3 core readdir', () => {
   it('lists a prefix', async () => {
     await expect(run(TREE, '/dir')).resolves.toEqual(['/dir/f.txt', '/dir/sub'])
   })
+
+  it.each([
+    ['a/', true, 'a', 0],
+    ['b/', true, 'a-1', 0],
+    ['b', true, 'a-1', 0],
+    ['', false, 'a-1', 0],
+    ['', true, 'a', 1],
+  ] as const)(
+    'probes only beyond the page, suffix %s truncated %s',
+    async (suffix, truncated, expected, probes) => {
+      const prefix = 'team/d/'
+      mockBucket([])
+      const keys = ['a-1', 'a-2', 'a-3', suffix].filter(Boolean).map((name) => prefix + name)
+      const send = vi
+        .fn<(cmd: ListCmd) => Promise<Record<string, unknown>>>()
+        .mockResolvedValueOnce({
+          ...listing(keys, prefix),
+          IsTruncated: truncated,
+          NextContinuationToken: truncated ? 'more' : undefined,
+        })
+        .mockResolvedValueOnce({ Contents: probes ? [{ Key: prefix + 'a/x' }] : [] })
+      vi.mocked(clientMod.createS3Client).mockResolvedValue({ send } as never)
+      const accessor = new S3Accessor({ bucket: 'b', keyPrefix: 'team/' })
+      const listed = await readdir(accessor, spec('/d'), 2)
+      if (!(listed instanceof DirListing)) throw new Error('expected a partial listing')
+      expect(listed.partial).toBe(true)
+      expect(listed.entries[0]?.name).toBe(expected)
+      expect(send).toHaveBeenCalledTimes(1 + probes)
+      if (probes) expect(send.mock.calls[1]?.[0].input.Prefix).toBe(prefix + 'a/')
+    },
+  )
 
   it('reads a marker-only directory as empty, not missing', async () => {
     // The zero-byte "empty/" object is the only trace an empty directory

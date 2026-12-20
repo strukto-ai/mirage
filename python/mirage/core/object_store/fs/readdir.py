@@ -56,8 +56,14 @@ async def _probe_dir(
     kpfx: str,
     named: PathSpec,
     key: str,
+    page_prefix: Callable[[str], bool | None] | None = None,
 ) -> bool:
-    return await proves_directory(driver, conn, kp.apply_dir(kpfx, key), named)
+    prefix = kp.apply_dir(kpfx, key)
+    if page_prefix is not None:
+        known = page_prefix(prefix)
+        if known is not None:
+            return known
+    return await proves_directory(driver, conn, prefix, named)
 
 
 def _late_dirs(last: str, reached: str) -> list[str]:
@@ -124,7 +130,12 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
                         if len(late) == 1:
                             try:
                                 if reached == folder + "/" or await _probe_dir(
-                                    driver, conn, kpfx, path_spec, folder
+                                    driver,
+                                    conn,
+                                    kpfx,
+                                    path_spec,
+                                    folder,
+                                    child.page_prefix,
                                 ):
                                     names.add(folder)
                                     dir_keys.add(folder)

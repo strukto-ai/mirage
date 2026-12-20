@@ -111,6 +111,51 @@
       ]
     },
     {
+      "id": "s3_capped_walk_merges_files_and_directories",
+      "world": {
+        "command_limits": {
+          "find": {
+            "walk_limit": 1
+          },
+          "ls": {
+            "walk_limit": 1
+          }
+        },
+        "mounts": {
+          "/s3": {
+            "vfs": "s3",
+            "scoped": true
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "mkdir /s3/b /s3/c /s3/d && touch /s3/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "find /s3 -mindepth 1 -maxdepth 1",
+          "expect": {
+            "exit": 1,
+            "stdout": "/s3/a\n",
+            "stderr": "find: /s3: stopped after 1 files (walk_limit); narrow the path\n"
+          }
+        },
+        {
+          "command": "ls -1R /s3",
+          "expect": {
+            "exit": 1,
+            "stdout": "/s3:\na\n",
+            "stderr": "ls: /s3: stopped after 1 files (walk_limit); narrow the path\n"
+          }
+        }
+      ]
+    },
+    {
       "id": "s3_cache_invalidate",
       "world": {
         "machines": {

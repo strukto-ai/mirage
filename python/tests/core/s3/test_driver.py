@@ -57,6 +57,39 @@ async def test_head_and_list_timestamp_format(input, expected):
 
 
 @pytest.mark.asyncio
+async def test_a_listing_merges_files_and_prefixes_in_raw_key_order():
+    client = Mock()
+    pages = MagicMock()
+    pages.__aiter__.return_value = [
+        {
+            "CommonPrefixes": [{"Prefix": "p/a/"}, {"Prefix": "p/😀/"}],
+            "Contents": [
+                {"Key": "p/"},
+                {"Key": "p/a-1"},
+                {"Key": "p/b"},
+                {"Key": "p/\ue000"},
+            ],
+            "IsTruncated": True,
+            "NextContinuationToken": "more",
+        },
+        {"Contents": [{"Key": "p/😁"}]},
+    ]
+    client.get_paginator.return_value.paginate.return_value = pages
+    conn = S3Conn(client, S3Config(bucket="b"))
+    assert [
+        (row.key, row.kind) async for row in DRIVER.list_children(conn, "p/")
+    ] == [
+        ("p/", "marker"),
+        ("p/a-1", "f"),
+        ("p/a", "d"),
+        ("p/b", "f"),
+        ("p/\ue000", "f"),
+        ("p/😀", "d"),
+        ("p/😁", "f"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_a_listing_carries_the_etag_head_stats():
     etag = '"9a0364b9e99bb480dd25e1f0284c8555"'
     client = Mock()

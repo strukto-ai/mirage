@@ -98,6 +98,9 @@ export interface ChildEntry {
   /** The file's content identity (ETag, revision id), as `stat` reports it;
    * null/absent when the listing carries none. */
   fingerprint?: string | null
+  /** Check a slash-terminated sibling prefix at or after this row in raw
+   * key order. Return undefined if this page cannot settle the prefix. */
+  pagePrefix?: (prefix: string) => boolean | undefined
 }
 
 /** One key of a recursive listing, directory markers included. */

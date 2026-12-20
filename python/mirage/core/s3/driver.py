@@ -14,7 +14,7 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import aclosing, asynccontextmanager
 from datetime import datetime
 from typing import Any, BinaryIO, NoReturn, TypedDict, TypeVar, assert_never
@@ -124,26 +124,60 @@ async def _connect(accessor: S3Accessor) -> AsyncIterator[S3Conn]:
     yield S3Conn(client=client, config=accessor.config)
 
 
+def _page_prefix_lookup(page: Listing) -> Callable[[str], bool | None]:
+    prefixes = page.get("CommonPrefixes") or []
+    contents = page.get("Contents") or []
+    last_key = contents[-1]["Key"] if contents else ""
+    truncated = page.get("IsTruncated", False)
+
+    def lookup(prefix: str) -> bool | None:
+        for row in prefixes:
+            if row["Prefix"] >= prefix:
+                return row["Prefix"] == prefix
+        # Either sorted array can prove we have listed past the prefix.
+        if truncated and last_key < prefix:
+            return None
+        return False
+
+    return lookup
+
+
+def _prefix_entry(
+    prefix: str, page_prefix: Callable[[str], bool | None]
+) -> ChildEntry:
+    child = prefix.rstrip("/")
+    if child:
+        return ChildEntry(key=child, kind="d", page_prefix=page_prefix)
+    return ChildEntry(key=prefix, kind="marker")
+
+
 async def _list_children(conn: S3Conn, pfx: str) -> AsyncIterator[ChildEntry]:
     async for page in _list_pages(conn, pfx, delimiter="/"):
-        for cp in page.get("CommonPrefixes") or []:
-            child = cp["Prefix"].rstrip("/")
-            if child:
-                yield ChildEntry(key=child, kind="d")
-            else:
-                yield ChildEntry(key=cp["Prefix"], kind="marker")
+        # A capped readdir can stop mid-page. Merge the two ordered arrays
+        # before stripping the slash, so a-1 still precedes a/.
+        prefixes = page.get("CommonPrefixes") or []
+        page_prefix = _page_prefix_lookup(page)
+        at = 0
         for obj in page.get("Contents") or []:
-            relative = obj["Key"][len(pfx) :]
+            key = obj["Key"]
+            while at < len(prefixes) and prefixes[at]["Prefix"] <= key:
+                yield _prefix_entry(prefixes[at]["Prefix"], page_prefix)
+                at += 1
+            relative = key[len(pfx) :]
             if relative and "/" not in relative:
                 yield ChildEntry(
-                    key=obj["Key"],
+                    key=key,
                     kind="f",
                     size=obj.get("Size"),
                     modified=_iso_of(obj.get("LastModified")),
                     fingerprint=_etag_of(obj) or None,
+                    page_prefix=page_prefix,
                 )
             else:
-                yield ChildEntry(key=obj["Key"], kind="marker")
+                yield ChildEntry(key=key, kind="marker")
+        while at < len(prefixes):
+            yield _prefix_entry(prefixes[at]["Prefix"], page_prefix)
+            at += 1
 
 
 async def _list_subtree(conn: S3Conn, pfx: str) -> AsyncIterator[TreeEntry]:

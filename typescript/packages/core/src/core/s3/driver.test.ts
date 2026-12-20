@@ -33,11 +33,40 @@ describe('S3 metadata timestamps', () => {
     expect((await DRIVER.head(conn, 'a.txt'))?.modified).toBe(expected)
     const children = []
     for await (const child of DRIVER.listChildren(conn, '')) children.push(child)
-    expect(children).toEqual([{ key: 'a.txt', kind: 'f', size: 2, modified: expected }])
+    expect(children).toMatchObject([{ key: 'a.txt', kind: 'f', size: 2, modified: expected }])
+    expect(children[0]?.pagePrefix?.('z/')).toBe(false)
   })
 })
 
 describe('an S3 listing', () => {
+  it('merges files and prefixes in raw key order', async () => {
+    const send = vi
+      .fn()
+      .mockResolvedValueOnce({
+        CommonPrefixes: [{ Prefix: 'p/a/' }, { Prefix: 'p/😀/' }],
+        Contents: [{ Key: 'p/' }, { Key: 'p/a-1' }, { Key: 'p/b' }, { Key: 'p/\ue000' }],
+        IsTruncated: true,
+        NextContinuationToken: 'more',
+      })
+      .mockResolvedValueOnce({ Contents: [{ Key: 'p/😁' }] })
+    const conn: S3Conn = {
+      config: { bucket: 'b' } as S3Config,
+      mod: { ListObjectsV2Command: Command } as unknown as S3Module,
+      send,
+    }
+    const rows = []
+    for await (const row of DRIVER.listChildren(conn, 'p/')) rows.push([row.key, row.kind])
+    expect(rows).toEqual([
+      ['p/', 'marker'],
+      ['p/a-1', 'f'],
+      ['p/a', 'd'],
+      ['p/b', 'f'],
+      ['p/\ue000', 'f'],
+      ['p/😀', 'd'],
+      ['p/😁', 'f'],
+    ])
+  })
+
   it('carries the ETag a HEAD stats', async () => {
     const etag = '"9a0364b9e99bb480dd25e1f0284c8555"'
     const conn: S3Conn = {
