@@ -340,6 +340,8 @@ def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
         }
     elif isinstance(source, GraphQLSource):
         entry[ToolKey.GRAPHQL] = source.document
+        if source.schema_sdl is not None and entry[ToolKey.CONFIG] is not None:
+            entry[ToolKey.CONFIG]["schema_sdl"] = source.schema_sdl
     elif isinstance(source, OpenAPISource):
         entry[ToolKey.OPENAPI] = {
             OpenAPIKey.TITLE: source.title,

@@ -84,6 +84,27 @@ function inputSchema(query: OperationDefinitionNode, flags: boolean): Record<str
   return result
 }
 
+/** Bound pairwise checks before validation. Count response names across
+ * scopes and all fragment spreads together, without following spreads. */
+function checkValidationWork(document: DocumentNode): void {
+  const counts = new Map<string, number>()
+  let remaining = 25_000
+  const charge = (key: string): void => {
+    const prior = counts.get(key) ?? 0
+    remaining -= prior
+    if (remaining < 0) throw new GraphQLSpecError('GraphQL validation comparison limit exceeded')
+    counts.set(key, prior + 1)
+  }
+  visit(document, {
+    Field: (node) => {
+      charge((node.alias ?? node.name).value)
+    },
+    FragmentSpread: () => {
+      charge('')
+    },
+  })
+}
+
 /** Collect the validated field types once, before expanding fragments. */
 class ResultTypes {
   private readonly types = new Map<FieldNode, GraphQLOutputType>()
@@ -92,6 +113,7 @@ class ResultTypes {
 
   constructor(document: DocumentNode, sdl: unknown) {
     if (typeof sdl !== 'string') throw new GraphQLSpecError('invalid GraphQL schema')
+    checkValidationWork(document)
     let schema
     let errors
     try {
@@ -247,5 +269,5 @@ export function buildSource(document: string, schemaSdl?: unknown): GraphQLSourc
     })
   }
   if (!operations.length) throw new GraphQLSpecError('a named GraphQL query is required')
-  return { document, operations }
+  return { document, operations, ...(typeof schemaSdl === 'string' ? { schemaSdl } : {}) }
 }

@@ -214,3 +214,17 @@ it('charges repeated enum values against the result schema budget', () => {
   const sdl = 'type Query { states: [State!]! } enum State { ' + values + ' }'
   expect(() => buildSource('query A { ' + fields + ' }', sdl)).toThrow(/too large/)
 })
+
+it.each([
+  'query Q { ' + 'id '.repeat(225) + '}',
+  'query Q { ' + '... on Query { same: id } '.repeat(225) + '}',
+  'query Q { ' + '...F '.repeat(225) + '} fragment F on Query { id }',
+])('checks validation work before comparing fields, case %#', (document) => {
+  expect(() => buildSource(document, 'type Query { id: ID! }')).toThrow(/comparison limit/)
+})
+
+it('allows many distinct response keys without spending the comparison budget', () => {
+  const fields = Array.from({ length: 300 }, (_, i) => 'k' + String(i) + ': id').join(' ')
+  const source = buildSource('query Q { ' + fields + ' }', 'type Query { id: ID! }')
+  expect(source.operations[0]?.name).toBe('q')
+})

@@ -80,6 +80,40 @@ it.each([false, true])('restores alias and command policy, typed=%s', async (typ
   }
 })
 
+it.each([
+  { override: undefined, expected: { type: 'integer' } },
+  {
+    override: { ...CONFIG, schema_sdl: 'type Query { score: String! }' },
+    expected: { type: 'string' },
+  },
+  { override: CONFIG, expected: {} },
+])(
+  'keeps a direct source schema unless config is replaced: $expected',
+  async ({ override, expected }) => {
+    const source = buildSource('query Scores { score }', 'type Query { score: Int! }')
+    const ws = new Workspace({})
+    let state
+    try {
+      ws.registerCli('tracker', buildCli(source), CONFIG)
+      const [original] = await ws.tools.search('Scores')
+      expect(original?.outputSchema).toEqual({
+        type: 'object',
+        properties: { score: { type: 'integer' } },
+      })
+      state = await toStateDict(ws)
+    } finally {
+      await ws.close()
+    }
+    const restored = await Workspace.fromState(state, {}, {}, override ? { tracker: override } : {})
+    try {
+      const [hit] = await restored.tools.search('Scores')
+      expect(hit?.outputSchema).toEqual({ type: 'object', properties: { score: expected } })
+    } finally {
+      await restored.close()
+    }
+  },
+)
+
 it('requires a document and usable options', async () => {
   expect(() => {
     registerCliSpec(buildCli(buildSource(DOCUMENT)))

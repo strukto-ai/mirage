@@ -137,6 +137,9 @@ tools:
 With `config.schema_sdl`, Mirage validates the queries locally at install time.
 Here, tool search reports `orders` as an array of objects with an integer
 `total`. The schema follows aliases, fragments and nullable list elements.
+Before validation, Mirage counts pairs of fields with the same response name
+and pairs of fragment spreads across the document. It rejects documents with
+more than 25,000 such pairs to bound the work of checking for field conflicts.
 Result schemas are limited to 10,000 selections, list wrappers and enum values
 combined across all queries after fragment expansion. Installation makes no
 introspection request. Omit the schema to let the service validate the queries

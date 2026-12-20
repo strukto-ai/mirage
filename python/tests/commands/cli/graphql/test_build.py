@@ -89,6 +89,38 @@ async def test_queries_keep_their_alias_and_policy_across_restore(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "override,expected",
+    [
+        (None, {"type": "integer"}),
+        (
+            {**CONFIG, "schema_sdl": "type Query { score: String! }"},
+            {"type": "string"},
+        ),
+        (CONFIG, {}),
+    ],
+)
+async def test_direct_source_schema_survives_unless_config_replaced(
+    override: dict[str, str] | None, expected: dict[str, str]
+) -> None:
+    source = build_source(
+        "query Scores { score }", "type Query { score: Int! }"
+    )
+    with Workspace({}) as ws:
+        ws.register_cli("tracker", build_cli(source), CONFIG)
+        (original,) = await ws.tools.search("Scores")
+        assert original["outputSchema"]["properties"]["score"] == {
+            "type": "integer"
+        }
+        state = await to_state_dict(ws)
+    with await Workspace._from_state(
+        state, tools={"tracker": override} if override is not None else None
+    ) as restored:
+        (hit,) = await restored.tools.search("Scores")
+        assert hit["outputSchema"]["properties"]["score"] == expected
+
+
+@pytest.mark.asyncio
 async def test_graphql_needs_a_document_and_usable_options() -> None:
     with pytest.raises(ValueError, match="reserved"):
         register_cli_spec(build_cli(build_source(DOCUMENT)))

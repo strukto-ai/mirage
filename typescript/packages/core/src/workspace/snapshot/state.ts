@@ -449,6 +449,8 @@ function cliSnapshot(install: ToolInstall): CLISnapshot {
     }
   } else if (source && 'document' in source) {
     entry[ToolKey.GRAPHQL] = source.document
+    if (source.schemaSdl !== undefined && entry.config !== null)
+      entry.config.schemaSdl = source.schemaSdl
   } else if (source) {
     entry[ToolKey.OPENAPI] = {
       [OpenAPIKey.TITLE]: source.title,

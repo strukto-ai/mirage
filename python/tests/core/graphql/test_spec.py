@@ -253,3 +253,23 @@ def test_repeated_enums_share_the_result_schema_budget() -> None:
     sdl = f"type Query {{ states: [State!]! }} enum State {{ {values} }}"
     with pytest.raises(GraphQLSpecError, match="too large"):
         build_source(f"query A {{ {fields} }}", sdl)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        "query Q { " + "id " * 225 + "}",
+        "query Q { " + "... on Query { same: id } " * 225 + "}",
+        "query Q { " + "...F " * 225 + "} fragment F on Query { id }",
+    ],
+    ids=["field", "inline-alias", "spread"],
+)
+def test_checks_validation_work_before_comparing_fields(document: str) -> None:
+    with pytest.raises(GraphQLSpecError, match="comparison limit"):
+        build_source(document, "type Query { id: ID! }")
+
+
+def test_distinct_response_keys_do_not_spend_the_comparison_budget() -> None:
+    fields = " ".join(f"k{i}: id" for i in range(300))
+    source = build_source(f"query Q {{ {fields} }}", "type Query { id: ID! }")
+    assert source.operations[0].name == "q"

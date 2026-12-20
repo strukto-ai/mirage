@@ -105,6 +105,43 @@ def _input_schema(
     return result
 
 
+def _check_validation_work(document: DocumentNode) -> None:
+    """Bound pairwise field and fragment checks before schema validation.
+
+    Count response names across scopes so inline fragments cannot hide
+    repeated keys. All spreads share one bucket. Walk each definition once,
+    without following potentially cyclic spreads.
+
+    Args:
+        document (DocumentNode): the parsed query document.
+    """
+    pending = [
+        node.selection_set
+        for node in document.definitions
+        if isinstance(node, (OperationDefinitionNode, FragmentDefinitionNode))
+    ]
+    counts: dict[str, int] = {}
+    remaining = 25_000
+    while pending:
+        for selection in pending.pop().selections:
+            if isinstance(selection, FieldNode):
+                key = (selection.alias or selection.name).value
+                if selection.selection_set:
+                    pending.append(selection.selection_set)
+            elif isinstance(selection, InlineFragmentNode):
+                pending.append(selection.selection_set)
+                continue
+            else:
+                key = ""
+            prior = counts.get(key, 0)
+            remaining -= prior
+            if remaining < 0:
+                raise GraphQLSpecError(
+                    "GraphQL validation comparison limit exceeded"
+                )
+            counts[key] = prior + 1
+
+
 class _ResultTypes(Visitor):
     """Collect the validated field types once, before expanding fragments."""
 
@@ -112,6 +149,7 @@ class _ResultTypes(Visitor):
         super().__init__()
         if not isinstance(sdl, str):
             raise GraphQLSpecError("invalid GraphQL schema")
+        _check_validation_work(document)
         try:
             schema = build_schema(sdl, no_location=True)
             errors = validate(schema, document)
@@ -279,4 +317,6 @@ def build_source(
         )
     if not operations:
         raise GraphQLSpecError("a named GraphQL query is required")
-    return GraphQLSource(document=document, operations=tuple(operations))
+    return GraphQLSource(
+        document=document, operations=tuple(operations), schema_sdl=schema_sdl
+    )
