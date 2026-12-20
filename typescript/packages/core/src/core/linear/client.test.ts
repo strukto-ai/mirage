@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { GRAPHQL, LinearAccount } from '../../../tests/core/linear/account.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
-import { getIssue, listTeamIssues } from './client.ts'
+import { getIssue, listTeamIssues, projectIssuePages } from './client.ts'
 import type { LinearTransport } from './graphql.ts'
 
 let origin = ''
@@ -101,16 +101,15 @@ describe('linear issue queries', () => {
   })
 })
 
-// Twin of test_a_team_listing_pages_no_further_than_a_walks_limit: Linear
-// answers 50 issues a page, so a team of 62 is one page under a limit of one
-// and two without.
 it('pages a team listing no further than a walk limit', async () => {
   await addIssues(60)
   const transport = linear.transport()
-  expect(await listTeamIssues(transport, 'TEAM1', 1)).toHaveLength(50)
-  expect(await linear.count('TeamIssues')).toBe(1)
+  expect(await listTeamIssues(transport, 'TEAM1', 0)).toEqual([])
+  expect(await listTeamIssues(transport, 'TEAM1', 1)).toHaveLength(1)
+  expect(await listTeamIssues(transport, 'TEAM1', 51)).toHaveLength(51)
   expect(await listTeamIssues(transport, 'TEAM1')).toHaveLength(62)
-  expect(await linear.count('TeamIssues')).toBe(3)
+  const asked = (await linear.asked()).filter(([name]) => name === 'TeamIssues')
+  expect(asked.map(([, v]) => v.first)).toEqual([1, 50, 1, 50, 50])
 })
 
 it.each([
@@ -142,16 +141,19 @@ it('ignores an unused cursor when the first page meets the walk limit', async ()
   const issues = { nodes, pageInfo: { hasNextPage: true } }
   const body = { data: { team: { issues } } }
   await linear.run.answerNext('POST', GRAPHQL, 200, body)
-  expect(await listTeamIssues(linear.transport(), 'TEAM1', 1)).toEqual(nodes)
+  expect(await listTeamIssues(linear.transport(), 'TEAM1', 1)).toEqual(nodes.slice(0, 1))
   expect(await linear.count('TeamIssues')).toBe(1)
 })
 
 // Twin of test_a_project_scoped_listing_asks_only_for_those_projects.
 it('asks a project-scoped listing only for those projects', async () => {
   const transport = linear.transport()
-  const scoped = await listTeamIssues(transport, 'TEAM1', undefined, ['PROJ1', 'P2'])
+  const scoped = []
+  for await (const page of projectIssuePages(transport, 'TEAM1', ['PROJ1', 'P2'])) {
+    scoped.push(...page)
+  }
   expect(scoped.map((issue) => issue.id)).toEqual(['ISSUE1'])
-  expect(await listTeamIssues(transport, 'TEAM1', undefined, [])).toEqual([])
+  expect((await projectIssuePages(transport, 'TEAM1', []).next()).done).toBe(true)
   const asked = (await linear.asked()).filter(([name]) => name === 'TeamIssues')
   expect(asked.map(([, variables]) => variables.filter)).toEqual([
     { project: { id: { in: ['PROJ1', 'P2'] } } },

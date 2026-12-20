@@ -14,6 +14,7 @@
 
 import functools
 from collections.abc import Awaitable, Callable
+from contextlib import aclosing
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.util import (
@@ -32,7 +33,6 @@ from mirage.core.linear.client import (
     list_team_issues,
     list_team_labels,
     list_team_members,
-    list_team_projects,
     list_teams,
     resolve_team,
     search_issues,
@@ -43,11 +43,10 @@ from mirage.core.linear.normalize import (
     normalize_document,
     normalize_issue,
     normalize_label,
-    normalize_project,
     normalize_team,
     normalize_user,
-    project_issue_rows,
 )
+from mirage.core.linear.projects import project_summaries
 from mirage.core.render.json import json_bytes
 from mirage.errors.fs import enoent
 from mirage.io.types import ByteSource, IOResult
@@ -106,25 +105,8 @@ async def _project_list(
     accessor: LinearAccessor, texts: list[str], fl: FlagView
 ) -> bytes:
     team = await resolve_team(accessor, _require_team(fl))
-    projects = await list_team_projects(accessor, team["id"])
-    payload = []
-    for project in projects:
-        rows = project_issue_rows(
-            await list_team_issues(
-                accessor, team["id"], projects=[project["id"]]
-            ),
-            project["id"],
-        )
-        payload.append(
-            normalize_project(
-                project,
-                team_id=team["id"],
-                team_key=team.get("key"),
-                team_name=team.get("name"),
-                issues=rows,
-            )
-        )
-    return json_bytes(payload)
+    async with aclosing(project_summaries(accessor, team)) as summaries:
+        return json_bytes([document async for _, document in summaries])
 
 
 async def _project_get(
@@ -132,24 +114,10 @@ async def _project_get(
 ) -> bytes:
     team = await resolve_team(accessor, _require_team(fl))
     project_id = first_text(texts, "project id")
-    projects = await list_team_projects(accessor, team["id"])
-    for project in projects:
-        if project.get("id") == project_id:
-            rows = project_issue_rows(
-                await list_team_issues(
-                    accessor, team["id"], projects=[project_id]
-                ),
-                project_id,
-            )
-            return json_bytes(
-                normalize_project(
-                    project,
-                    team_id=team["id"],
-                    team_key=team.get("key"),
-                    team_name=team.get("name"),
-                    issues=rows,
-                )
-            )
+    summaries = project_summaries(accessor, team, project_id=project_id)
+    async with aclosing(summaries):
+        async for _, document in summaries:
+            return json_bytes(document)
     raise enoent(project_id)
 
 

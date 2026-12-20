@@ -17,13 +17,18 @@
 # Copyright (c) Peter Schilling and contributors.
 # See licenses/third_party/schpet-linear-cli.txt for the permission notice.
 
+from collections.abc import AsyncGenerator
 from enum import Enum
 from typing import Any, Literal, NotRequired, Required, TypedDict
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.core.linear.errors import LinearAPIError
 from mirage.core.linear.graphql import graphql_request
-from mirage.core.linear.paginate import next_cursor, paginate_connection
+from mirage.core.linear.paginate import (
+    connection_pages,
+    next_cursor,
+    paginate_connection,
+)
 from mirage.core.linear.queries import (
     COMMENT_CREATE_MUTATION,
     COMMENT_UPDATE_MUTATION,
@@ -35,6 +40,7 @@ from mirage.core.linear.queries import (
     ISSUE_SEARCH_QUERY,
     ISSUE_UPDATE_MUTATION,
     OUTGOING_RELATIONS_QUERY,
+    PROJECT_ISSUES_QUERY,
     RELATION_CREATE_MUTATION,
     RELATION_DELETE_MUTATION,
     RELATION_ISSUE_QUERY,
@@ -77,24 +83,34 @@ async def list_team_issues(
     accessor: LinearAccessor,
     team_id: str,
     limit: int | None = None,
-    projects: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    if projects == []:
-        return []
-    variables: dict[str, Any] = {"teamId": team_id}
-    if projects is not None:
-        variables["filter"] = {"project": {"id": {"in": projects}}}
     return await paginate_connection(
-        accessor, TEAM_ISSUES_QUERY, variables, ("team", "issues"), limit
+        accessor,
+        TEAM_ISSUES_QUERY,
+        {"teamId": team_id},
+        ("team", "issues"),
+        limit,
     )
 
 
-async def list_team_projects(
+def project_issue_pages(
+    accessor: LinearAccessor, team_id: str, projects: list[str]
+) -> AsyncGenerator[list[dict[str, Any]], None]:
+    return connection_pages(
+        accessor,
+        PROJECT_ISSUES_QUERY,
+        {"teamId": team_id, "filter": {"project": {"id": {"in": projects}}}},
+        ("team", "issues"),
+        None if projects else 0,
+    )
+
+
+def team_project_pages(
     accessor: LinearAccessor,
     team_id: str,
     limit: int | None = None,
-) -> list[dict[str, Any]]:
-    return await paginate_connection(
+) -> AsyncGenerator[list[dict[str, Any]], None]:
+    return connection_pages(
         accessor,
         TEAM_PROJECTS_QUERY,
         {"teamId": team_id},

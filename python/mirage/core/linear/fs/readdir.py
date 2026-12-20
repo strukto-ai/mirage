@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from contextlib import aclosing
 from typing import Any
 
 from mirage.accessor.linear import LinearAccessor
@@ -24,7 +25,6 @@ from mirage.core.linear.client import (
     list_team_documents,
     list_team_issues,
     list_team_members,
-    list_team_projects,
     list_teams,
 )
 from mirage.core.linear.normalize import (
@@ -33,10 +33,8 @@ from mirage.core.linear.normalize import (
     normalize_cycle,
     normalize_document,
     normalize_issue,
-    normalize_project,
     normalize_team,
     normalize_user,
-    project_issue_rows,
 )
 from mirage.core.linear.pathing import (
     cycle_filename,
@@ -46,6 +44,7 @@ from mirage.core.linear.pathing import (
     project_filename,
     team_dirname,
 )
+from mirage.core.linear.projects import project_summaries
 from mirage.core.linear.scope import detect_scope
 from mirage.core.render.json import json_bytes, jsonl_bytes_by_created_at
 from mirage.types import ContentType, FileStat, FileType
@@ -209,33 +208,25 @@ async def _list_issue(
 async def _list_projects(
     accessor: LinearAccessor, match: ScopeMatch, entry: FileStat
 ) -> Listed:
-    team_id = match.slots["team_id"]
-    projects = await list_team_projects(accessor, team_id, match.limit)
-    team_issues = await list_team_issues(
-        accessor,
-        team_id,
-        projects=[str(project["id"]) for project in projects],
-    )
+    team = {
+        "id": match.slots["team_id"],
+        "key": entry.extra.get("team_key"),
+        "name": entry.extra.get("team_name"),
+    }
     rows = []
-    for project in projects:
-        rendered = json_bytes(
-            normalize_project(
-                project,
-                team_id=team_id,
-                team_key=entry.extra.get("team_key"),
-                team_name=entry.extra.get("team_name"),
-                issues=project_issue_rows(team_issues, project.get("id")),
+    summaries = project_summaries(accessor, team, limit=match.limit)
+    async with aclosing(summaries):
+        async for project, document in summaries:
+            rendered = json_bytes(document)
+            rows.append(
+                PROJECT(
+                    project_filename(project),
+                    project["id"],
+                    size=len(rendered),
+                    modified=project.get("updatedAt"),
+                    extra=kept_text(rendered),
+                )
             )
-        )
-        rows.append(
-            PROJECT(
-                project_filename(project),
-                project["id"],
-                size=len(rendered),
-                modified=project.get("updatedAt"),
-                extra=kept_text(rendered),
-            )
-        )
     return cut_listing(rows, match.limit)
 
 

@@ -48,11 +48,22 @@ labels { nodes { id name } }
 `
 
 export const TEAM_ISSUES_QUERY = `query TeamIssues(
-  $teamId: String!, $first: Int!, $after: String, $filter: IssueFilter
+  $teamId: String!, $first: Int!, $after: String
+) {
+  team(id: $teamId) {
+    issues(first: $first, after: $after) {
+      nodes {${ISSUE_FIELDS}}
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`
+
+export const PROJECT_ISSUES_QUERY = `query TeamIssues(
+  $teamId: String!, $first: Int!, $after: String, $filter: IssueFilter!
 ) {
   team(id: $teamId) {
     issues(first: $first, after: $after, filter: $filter) {
-      nodes {${ISSUE_FIELDS}}
+      nodes { id identifier title state { id name } url project { id } }
       pageInfo { hasNextPage endCursor }
     }
   }

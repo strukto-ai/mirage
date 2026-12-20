@@ -12,7 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.core.linear.queries import ISSUE_QUERY, TEAM_ISSUES_QUERY
+from mirage.core.linear.queries import (
+    ISSUE_QUERY,
+    PROJECT_ISSUES_QUERY,
+    TEAM_ISSUES_QUERY,
+)
 
 
 def _selection(query: str, opener: str) -> list[str]:
@@ -37,3 +41,9 @@ def test_the_listing_and_the_read_select_the_same_issue_fields():
     read = _selection(ISSUE_QUERY, "issue(id: $issueId) {")
     assert "identifier" in listed
     assert listed == read
+
+
+def test_project_issues_select_only_summary_fields_and_the_group_key():
+    assert _selection(PROJECT_ISSUES_QUERY, "nodes {") == (
+        "id identifier title state { id name } url project { id }".split()
+    )

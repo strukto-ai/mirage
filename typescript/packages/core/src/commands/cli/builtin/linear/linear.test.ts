@@ -176,6 +176,54 @@ describe('linear verbs', () => {
     expect(await variablesOf('TeamLabels')).toMatchObject([{ teamId: 'TEAM1' }])
   })
 
+  it.each([10, 51])('batches issues by project page for %i projects', async (count) => {
+    const projects = Array.from({ length: count - 1 }, (_, i) => ({
+      id: 'PROJ' + String(i + 2),
+      teamId: 'TEAM1',
+      name: 'Project ' + String(i + 2),
+      updatedAt: '2026-04-05T00:00:00Z',
+      seq: i + 2,
+    }))
+    const issues = projects.map((project) => ({
+      id: 'MORE' + String(project.seq),
+      teamId: 'TEAM1',
+      projectId: project.id,
+      identifier: 'ENG-' + String(100 + project.seq),
+      title: 'More',
+      createdAt: '2026-04-02T00:00:00Z',
+      updatedAt: '2026-04-02T00:00:00Z',
+      seq: project.seq,
+    }))
+    await linear.run.addRows({ projects, issues })
+    await linear.run.recordRequests()
+    const [out] = unwrap(
+      await reads.projectList(linear.accessor(), [], [], context({ flags: { team: 'ENG' } })),
+    )
+    const ids = ['PROJ1', ...projects.map((p) => p.id)]
+    const issueIds = ['ISSUE1', ...issues.map((i) => i.id)]
+    const listed = JSON.parse(DEC.decode(out as Uint8Array)) as Record<string, unknown>[]
+    expect(listed).toMatchObject(
+      ids.map((project_id, i) => ({
+        project_id,
+        issue_count: 1,
+        issues: [{ issue_id: issueIds[i] }],
+      })),
+    )
+    const batches = count === 10 ? [ids] : [ids.slice(0, 50), ids.slice(50)]
+    expect(await variablesOf('TeamIssues')).toMatchObject(
+      batches.map((batch) => ({ filter: { project: { id: { in: batch } } } })),
+    )
+    await linear.run.recordRequests()
+    const [single] = unwrap(
+      await reads.projectGet(linear.accessor(), [], ['PROJ1'], context({ flags: { team: 'ENG' } })),
+    )
+    expect(JSON.parse(DEC.decode(single as Uint8Array))).toEqual(listed[0])
+    expect(await linear.count('TeamProjects')).toBe(1)
+    expect(await variablesOf('TeamIssues')).toMatchObject([
+      { filter: { project: { id: { in: ['PROJ1'] } } } },
+    ])
+  })
+
   it('set-project resolves a project name on the issue team', async () => {
     await setProject(
       linear.accessor(),

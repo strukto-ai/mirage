@@ -381,6 +381,123 @@
       }
     },
     {
+      "id": "ln_cmd_project_list_groups_paged_issues",
+      "seq": 567021,
+      "targets": [
+        "cli-linear"
+      ],
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "teams": {
+                "nodes": [
+                  {
+                    "id": "team_plat",
+                    "key": "PLAT"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "team": {
+                "projects": {
+                  "nodes": [
+                    {
+                      "id": "a"
+                    },
+                    {
+                      "id": "b"
+                    },
+                    {
+                      "id": "empty"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "team": {
+                "issues": {
+                  "nodes": [
+                    {
+                      "project": {
+                        "id": "b"
+                      },
+                      "identifier": "PLAT-1"
+                    },
+                    {
+                      "project": {
+                        "id": "a"
+                      },
+                      "identifier": "PLAT-2"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": true,
+                    "endCursor": "next"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "team": {
+                "issues": {
+                  "nodes": [
+                    {
+                      "project": {
+                        "id": "b"
+                      },
+                      "identifier": "PLAT-3"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "command": "linear project list --team PLAT | jq -c '.[] | [.project_id, .issue_count, [.issues[].issue_key]]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"a\",1,[\"PLAT-2\"]]\n[\"b\",2,[\"PLAT-1\",\"PLAT-3\"]]\n[\"empty\",0,[]]\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "ln_cli_help_head",
       "seq": 567100,
       "targets": [

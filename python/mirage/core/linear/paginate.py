@@ -17,6 +17,8 @@
 # Copyright (c) Peter Schilling and contributors.
 # See licenses/third_party/schpet-linear-cli.txt for the permission notice.
 
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from typing import Any
 
 from mirage.accessor.linear import LinearAccessor
@@ -43,19 +45,19 @@ def next_cursor(info: Any, seen: set[str], subject: str) -> str | None:
     return cursor
 
 
-async def paginate_connection(
+async def connection_pages(
     accessor: LinearAccessor,
     query: str,
     variables: dict[str, Any] | None,
     path: tuple[str, ...],
     limit: int | None = None,
-) -> list[dict[str, Any]]:
+) -> AsyncGenerator[list[dict[str, Any]], None]:
     merged_vars = dict(variables or {})
-    merged_vars.setdefault("first", 50)
     merged_vars["after"] = None
     seen: set[str] = set()
-    nodes: list[dict[str, Any]] = []
-    while True:
+    remaining = limit
+    while remaining is None or remaining > 0:
+        merged_vars["first"] = 50 if remaining is None else min(50, remaining)
         data = await graphql_request(accessor, query, merged_vars)
         cursor: Any = data
         for key in path:
@@ -68,11 +70,27 @@ async def paginate_connection(
             raise LinearAPIError(
                 f"unexpected GraphQL shape at {'.'.join(path)}"
             )
-        nodes.extend(cursor["nodes"])
-        if limit is not None and len(nodes) >= limit:
-            break
+        page = cursor["nodes"]
+        if remaining is not None:
+            if len(page) > remaining:
+                page = page[:remaining]
+            remaining -= len(page)
+        yield page
+        if remaining == 0:
+            return
         after = next_cursor(cursor.get("pageInfo"), seen, "connection")
         if after is None:
             break
         merged_vars["after"] = after
-    return nodes
+
+
+async def paginate_connection(
+    accessor: LinearAccessor,
+    query: str,
+    variables: dict[str, Any] | None,
+    path: tuple[str, ...],
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    pages = connection_pages(accessor, query, variables, path, limit)
+    async with aclosing(pages):
+        return [node async for page in pages for node in page]

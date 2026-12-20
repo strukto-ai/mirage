@@ -19,7 +19,7 @@ import {
   listTeamMembers,
   listTeams,
   listTeamLabels,
-  listTeamProjects,
+  teamProjectPages,
   resolveUserId,
   type IssueFields,
 } from '../../../../core/linear/client.ts'
@@ -156,8 +156,10 @@ export async function resolveProjectId(
   if (projectName === undefined || projectName === null || projectName === '') {
     throw new Error('--project or --project-name is required')
   }
-  for (const project of await listTeamProjects(accessor.transport, teamId)) {
-    if (project.name === projectName && typeof project.id === 'string') return project.id
+  for await (const projects of teamProjectPages(accessor.transport, teamId)) {
+    for (const project of projects) {
+      if (project.name === projectName && typeof project.id === 'string') return project.id
+    }
   }
   throw enoent(projectName)
 }

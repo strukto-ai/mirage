@@ -21,7 +21,6 @@ import {
   listTeamIssues,
   listTeamLabels,
   listTeamMembers,
-  listTeamProjects,
   listTeams,
   resolveTeam,
   searchIssues,
@@ -32,11 +31,10 @@ import {
   normalizeDocument,
   normalizeIssue,
   normalizeLabel,
-  normalizeProject,
   normalizeTeam,
   normalizeUser,
-  projectIssueRows,
 } from '../../../../core/linear/normalize.ts'
+import { projectSummaries } from '../../../../core/linear/projects.ts'
 import { jsonBytes } from '../../../../core/render/json.ts'
 import { enoent } from '../../../../errors/fs.ts'
 import { IOResult } from '../../../../io/types.ts'
@@ -119,23 +117,9 @@ export async function projectList(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const team = await resolveTeam(accessor.transport, requireTeam(new FlagView(ctx.flags, ctx.spec)))
-  const teamId = stringOf(team, 'id')
-  const projects = await listTeamProjects(accessor.transport, teamId)
   const payload = []
-  for (const project of projects) {
-    const projectId = stringOf(project, 'id')
-    const rows = projectIssueRows(
-      await listTeamIssues(accessor.transport, teamId, undefined, [projectId]),
-      projectId,
-    )
-    payload.push(
-      normalizeProject(project, {
-        teamId,
-        teamKey: pickString(team, 'key'),
-        teamName: pickString(team, 'name'),
-        issues: rows,
-      }),
-    )
+  for await (const [, document] of projectSummaries(accessor.transport, team)) {
+    payload.push(document)
   }
   return [jsonBytes(payload), new IOResult()]
 }
@@ -147,27 +131,9 @@ export async function projectGet(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const team = await resolveTeam(accessor.transport, requireTeam(new FlagView(ctx.flags, ctx.spec)))
-  const teamId = stringOf(team, 'id')
   const projectId = firstText(texts, 'project id')
-  const projects = await listTeamProjects(accessor.transport, teamId)
-  for (const project of projects) {
-    if (project.id === projectId) {
-      const rows = projectIssueRows(
-        await listTeamIssues(accessor.transport, teamId, undefined, [projectId]),
-        projectId,
-      )
-      return [
-        jsonBytes(
-          normalizeProject(project, {
-            teamId,
-            teamKey: pickString(team, 'key'),
-            teamName: pickString(team, 'name'),
-            issues: rows,
-          }),
-        ),
-        new IOResult(),
-      ]
-    }
+  for await (const [, document] of projectSummaries(accessor.transport, team, { projectId })) {
+    return [jsonBytes(document), new IOResult()]
   }
   throw enoent(projectId)
 }

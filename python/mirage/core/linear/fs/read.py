@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from contextlib import aclosing
+
 from mirage.accessor.linear import LinearAccessor
 from mirage.core.hierarchy.fs.read import make_read
 from mirage.core.hierarchy.scope import ScopeMatch
@@ -20,9 +22,7 @@ from mirage.core.linear.client import (
     list_issue_comments,
     list_team_cycles,
     list_team_documents,
-    list_team_issues,
     list_team_members,
-    list_team_projects,
     list_teams,
 )
 from mirage.core.linear.fs.readdir import filtered_teams
@@ -31,11 +31,10 @@ from mirage.core.linear.normalize import (
     normalize_cycle,
     normalize_document,
     normalize_issue,
-    normalize_project,
     normalize_team,
     normalize_user,
-    project_issue_rows,
 )
+from mirage.core.linear.projects import project_summaries
 from mirage.core.linear.scope import detect_scope
 from mirage.core.render.json import json_bytes, jsonl_bytes_by_created_at
 from mirage.errors.fs import enoent
@@ -112,23 +111,13 @@ async def _read_project(
     team_id = match.slots["team_id"]
     project_id = match.slots["project_id"]
     teams = await list_teams(accessor)
-    team = next((item for item in teams if item.get("id") == team_id), {})
-    projects = await list_team_projects(accessor, team_id)
-    team_issues = await list_team_issues(
-        accessor, team_id, projects=[project_id]
+    team = next(
+        (item for item in teams if item.get("id") == team_id), {"id": team_id}
     )
-    for project in projects:
-        if project.get("id") == project_id:
-            project_issues = project_issue_rows(team_issues, project_id)
-            return json_bytes(
-                normalize_project(
-                    project,
-                    team_id=team_id,
-                    team_key=team.get("key"),
-                    team_name=team.get("name"),
-                    issues=project_issues,
-                )
-            )
+    summaries = project_summaries(accessor, team, project_id=project_id)
+    async with aclosing(summaries):
+        async for _, document in summaries:
+            return json_bytes(document)
     raise enoent(path.virtual)
 
 

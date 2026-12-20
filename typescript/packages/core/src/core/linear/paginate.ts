@@ -33,17 +33,18 @@ export function nextCursor(info: unknown, seen: Set<string>, subject: string): s
   return cursor
 }
 
-export async function paginateConnection(
+export async function* connectionPages(
   transport: LinearTransport,
   query: string,
   variables: Record<string, unknown>,
   path: readonly string[],
   limit?: number,
-): Promise<Record<string, unknown>[]> {
-  const merged: Record<string, unknown> = { first: 50, ...variables, after: null }
-  const nodes: Record<string, unknown>[] = []
+): AsyncGenerator<Record<string, unknown>[]> {
+  const merged: Record<string, unknown> = { ...variables, after: null }
   const seen = new Set<string>()
-  for (;;) {
+  let remaining = limit
+  while (remaining === undefined || remaining > 0) {
+    merged.first = remaining === undefined ? 50 : Math.min(50, remaining)
     let cursor: unknown = await transport.graphql(query, merged)
     for (const key of path) {
       if (!isRecord(cursor)) break
@@ -52,10 +53,29 @@ export async function paginateConnection(
     if (!isRecord(cursor) || !Array.isArray(cursor.nodes)) {
       throw new LinearApiError(`unexpected GraphQL shape at ${path.join('.')}`)
     }
-    for (const item of cursor.nodes as Record<string, unknown>[]) nodes.push(item)
-    if (limit !== undefined && nodes.length >= limit) return nodes
+    let page = cursor.nodes as Record<string, unknown>[]
+    if (remaining !== undefined) {
+      if (page.length > remaining) page = page.slice(0, remaining)
+      remaining -= page.length
+    }
+    yield page
+    if (remaining === 0) return
     const after = nextCursor(cursor.pageInfo, seen, 'connection')
-    if (after === null) return nodes
+    if (after === null) return
     merged.after = after
   }
+}
+
+export async function paginateConnection(
+  transport: LinearTransport,
+  query: string,
+  variables: Record<string, unknown>,
+  path: readonly string[],
+  limit?: number,
+): Promise<Record<string, unknown>[]> {
+  const nodes: Record<string, unknown>[] = []
+  for await (const page of connectionPages(transport, query, variables, path, limit)) {
+    for (const node of page) nodes.push(node)
+  }
+  return nodes
 }
