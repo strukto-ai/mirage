@@ -2,6 +2,8 @@ import { expect, it, vi } from 'vitest'
 import { WandbConfig } from '../../core/wandb/config.ts'
 import { WandbAPIError } from '../../core/wandb/errors.ts'
 import { RUN, RUN_CONFIG_SUMMARY } from '../../core/wandb/queries.ts'
+import { MemoryExhausted } from '../../io/errors.ts'
+import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
 import { captureLogs } from '../../test-utils.ts'
 import { ContentType, Limit, MountMode, PathSpec } from '../../types.ts'
@@ -221,4 +223,30 @@ it('closes the download when a file stream stops', async () => {
     break
   }
   expect(closed).toEqual(['/log'])
+})
+
+it('stops and closes a preview when its rows outgrow memory', async () => {
+  const vfs = new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab'], page_size: 3 }))
+  const file = path('lab/project/run/history.jsonl')
+  const pulled: number[] = []
+  let closed = 0
+  vi.spyOn(vfs.accessor.client, 'history').mockImplementation(async function* (_variables, limit) {
+    try {
+      for (const step of [0, 3, 6].slice(0, limit)) {
+        pulled.push(step)
+        yield await Promise.resolve({ _step: step, name: 'é' })
+      }
+    } finally {
+      closed++
+    }
+  })
+  const expected = new TextEncoder().encode('{"_step":0,"name":"é"}\n{"_step":3,"name":"é"}\n')
+  const budget = new MemoryBudget(expected.byteLength, () => 0)
+  expect(await runWithMemory(budget, () => vfs.firstLines(file, 2))).toEqual(expected)
+  expect(closed).toBe(1)
+  pulled.length = 0
+  const tight = new MemoryBudget(expected.byteLength, () => 1)
+  await expect(runWithMemory(tight, () => vfs.firstLines(file, 3))).rejects.toThrow(MemoryExhausted)
+  expect(pulled).toEqual([0, 3])
+  expect(closed).toBe(2)
 })

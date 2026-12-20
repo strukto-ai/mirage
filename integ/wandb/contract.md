@@ -29,7 +29,7 @@ The VFS queries follow the official SDK's GraphQL operations, inspected at
 - `api.py` and `users.py`: the User fields `id`, `name`, `username`, and `email`
   extend the run creator object without an extra account lookup.
 - `history.py`: `history(minStep, maxStep, samples)` returns JSON strings;
-  a window contains at most `page_size` integer steps and requests that many samples.
+  a window requests one sample per step, with a minimum width of two steps.
   Windows use inclusive `minStep`, exclusive `maxStep`, and continue through gaps.
 - `files.py`: `run.files` is a cursor connection; `directUrl`/`url(upload:false)`
   and `sizeBytes` describe original file downloads. `files(names: [...])` resolves
@@ -93,7 +93,7 @@ range, preserving the captured last-step boundary and avoiding duplicate rows.
 
 ## Request efficiency
 
-`requests.json` exercises 30 command steps in both implementations and asserts
+`requests.json` exercises 31 command steps in both implementations and asserts
 request counts, selected GraphQL fields, exact filename filtering, and cache
 invalidation. Project listings fetch run IDs in pages; a cached project listing
 also proves that its runs exist, avoiding a separate request when listing each run.

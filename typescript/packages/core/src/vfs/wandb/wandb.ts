@@ -27,8 +27,9 @@ export const VFS_MD = `\`\`\`text
 - \`run.json\` holds identity, creator, sweep, group, tags, timestamps,
   notes and system metrics; its \`read_only\` is W&B's permission, not the
   mount mode.
-- \`history.jsonl\` is the full unsampled history in logged order and can
-  be large; \`head\` streams a prefix.
+- \`history.jsonl\` holds unsampled rows in logged order. A full read
+  fails if the last step falls outside the configured range. A short
+  preview can still succeed within that range.
 - \`summary.json\` holds stored values, not history maxima.
 - \`files/\` keeps run-relative paths; \`files/wandb-metadata.json\`
   describes the machine and environment.`

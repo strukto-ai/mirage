@@ -39,7 +39,10 @@ async def _is_directory(
 
 
 async def read_stream(
-    accessor: WandbAccessor, path: PathSpec
+    accessor: WandbAccessor,
+    path: PathSpec,
+    *,
+    history_limit: int | None = None,
 ) -> AsyncIterator[bytes]:
     ps = parts(accessor, path)
     if len(ps) > 4 and ps[3] == "files":
@@ -56,7 +59,8 @@ async def read_stream(
         raise enoent(path)
     variables = run_vars(ps)
     if ps[3] == "history.jsonl":
-        async with aclosing(accessor.client.history(variables)) as rows:
+        history = accessor.client.history(variables, limit=history_limit)
+        async with aclosing(history) as rows:
             async for row in rows:
                 yield jsonl_bytes([row])
         return
@@ -81,8 +85,7 @@ async def first_lines(
         or n > accessor.config.page_size
     ):
         return None
-    rows = accessor.client.history(run_vars(ps), limit=n)
-    return jsonl_bytes([row async for row in rows])
+    return await materialize(read_stream(accessor, path, history_limit=n))
 
 
 def _render(name: str, run: Run, variables: RunVariables) -> bytes:

@@ -433,11 +433,18 @@ def supported(
             f"{listing(finds)} {agree(finds, 'ask')} {name} for the "
             "matching lines."
         )
-    asks = [
-        code(command)
-        for op, command in ASKS
-        if mount.answers(op) and runs(command.split())
-    ]
+    asks = []
+    for op, command in ASKS:
+        if not mount.answers(op) or not runs(command.split()):
+            continue
+        if mount.vfs.name == "wandb" and op == "first_lines":
+            parts.append(
+                "`head` can preview up to one page of lines from "
+                "`history.jsonl`. Byte counts, larger line counts and other "
+                "files use a regular read."
+            )
+        else:
+            asks.append(code(command))
     if asks:
         parts.append(
             f"{listing(asks)} {agree(asks, 'ask')} {name} instead of "

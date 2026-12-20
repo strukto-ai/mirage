@@ -30,6 +30,7 @@ async function isDirectory(
 export async function* readStream(
   accessor: WandbAccessor,
   path: PathSpec,
+  historyLimit?: number,
 ): AsyncGenerator<Uint8Array> {
   const ps = parts(accessor, path)
   if (ps.length > 4 && ps[3] === 'files') {
@@ -50,7 +51,8 @@ export async function* readStream(
   }
   const variables = runVars(ps)
   if (name === 'history.jsonl') {
-    for await (const row of accessor.client.history(variables)) yield jsonlBytes([row])
+    for await (const row of accessor.client.history(variables, historyLimit))
+      yield jsonlBytes([row])
     return
   }
   const run = await accessor.client.run(variables, METADATA.get(name))
@@ -65,9 +67,7 @@ export async function firstLines(
 ): Promise<Uint8Array | null> {
   const ps = parts(accessor, path)
   if (ps.length !== 4 || ps[3] !== 'history.jsonl' || n > accessor.config.pageSize) return null
-  const rows = []
-  for await (const row of accessor.client.history(runVars(ps), n)) rows.push(row)
-  return jsonlBytes(rows)
+  return materialize(readStream(accessor, path, n))
 }
 
 function render(name: string, run: Run, variables: RunVariables): Uint8Array {
