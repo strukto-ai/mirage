@@ -60,7 +60,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     } else {
         parse_config(config)?
     };
-    let one_character = |tab: &Vec<u8>| tab.len() == 1 || one_utf8_character(tab);
+    let one_character = |tab: &Vec<u8>| tab.len() == 1 || config.utf8 && one_utf8_character(tab);
     if config.names.len() != 2
         || config
             .delimiter
@@ -497,15 +497,17 @@ impl Join {
                 }
             }
             Some(b"\n") => fields.push((0, text.len())),
-            Some(delimiter) if self.config.utf8 && !delimiter.is_ascii() => {
-                // The tab is a whole character, so the search steps a
-                // character at a time and a byte inside one never matches; a
-                // byte that starts none is a character of its own.
+            Some(&[byte]) if self.config.utf8 && !byte.is_ascii() => {
+                // A tab of one byte that starts no character matches only
+                // where it stands alone, so the search steps a character at
+                // a time and a byte inside one never matches. A whole
+                // multibyte tab starts with a lead byte, which no character
+                // holds inside it, so the byte search below finds it.
                 let mut start = 0;
                 let mut at = 0;
                 while at < text.len() {
                     let len = unit_len(&text[at..]);
-                    if text[at..at + len] == *delimiter {
+                    if text[at..at + len] == [byte] {
                         fields.push((start, at));
                         start = at + len;
                     }
@@ -946,7 +948,7 @@ mod tests {
         let refused = "join: multi-character tab '\\303\\251'";
         assert_eq!(tab(false, "\u{c3}\u{a9}"), Err(refused.to_owned()));
         assert!(tab(true, "ab").is_err());
-        let options = r#"{"delimiter":"\u00c3\u00a9","separator":"\u00c3\u00a9"}"#;
+        let options = r#"{"delimiter":"\u00c3\u00a9","separator":"\u00c3\u00a9","utf8":true}"#;
         let joined = join(
             options,
             "1\u{e9}a\u{e9}\u{e9}\n".as_bytes(),
@@ -968,6 +970,15 @@ mod tests {
         let ee = options("\\u00c3\\u00a9");
         let joined = join(&ee, "1\u{e9}a\n".as_bytes(), "1\u{e9}b\n".as_bytes());
         assert_eq!(joined.0, "1\u{e9}a\u{e9}b\n".as_bytes());
+    }
+
+    #[test]
+    fn a_resolved_multibyte_tab_needs_a_utf8_locale() {
+        let config = config(
+            r#"{"keys":[0,0],"unpaired":[false,false],"paired":true,"filler":null,"columns":[],"auto_columns":false,"delimiter":null,"separator":" ","fold_case":false,"zero_terminated":false,"order":"warn","header":false,"names":["a","b"]}"#,
+            r#"{"delimiter":"\u00c3\u00a9","separator":"\u00c3\u00a9"}"#,
+        );
+        assert!(open(config.as_bytes()).is_err());
     }
 
     #[test]
