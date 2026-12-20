@@ -28,10 +28,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "( mkdir -p /data/wc_locale && cd /data/wc_locale && printf '\\303\\251\\n' > x && printf 'ab\\n' > y && export LC_ALL=C; printf 'h\\303\\251llo\\n' | wc -lwcmL; printf 'a\\302\\240b\\n' | wc -lwcmL; printf 'a\\377b\\tc\\n' | wc -lwcmL; wc -mL x y; export LC_ALL=C.UTF-8; wc -mL x y )",
+      "command": "( printf '\\303\\251\\n' > /data/wc_locale_x && printf 'ab\\n' > /data/wc_locale_y && export LC_ALL=C; printf 'h\\303\\251llo\\n' | wc -lwcmL; printf 'a\\302\\240b\\n' | wc -lwcmL; printf 'a\\377b\\tc\\n' | wc -lwcmL; wc -mL /data/wc_locale_x /data/wc_locale_y; export LC_ALL=C.UTF-8; wc -mL /data/wc_locale_x /data/wc_locale_y )",
       "expect": {
         "exit": 0,
-        "stdout": "      1       1       7       7       4\n      1       2       5       5       2\n      1       2       6       6       9\n3 0 x\n3 2 y\n6 2 total\n2 1 x\n3 2 y\n5 2 total\n",
+        "stdout": "      1       1       7       7       4\n      1       2       5       5       2\n      1       2       6       6       9\n3 0 /data/wc_locale_x\n3 2 /data/wc_locale_y\n6 2 total\n2 1 /data/wc_locale_x\n3 2 /data/wc_locale_y\n5 2 total\n",
         "stderr": ""
       },
       "flags": [

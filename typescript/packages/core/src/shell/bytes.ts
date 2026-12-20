@@ -208,7 +208,7 @@ export function utf8Locale(
     const value = env?.[name] ?? ''
     if (value !== '') {
       const codeset = value.split('@')[0]?.split('.').slice(1).join('.') ?? ''
-      return codeset.toLowerCase().replace(/[^a-z0-9]/g, '') === UTF8_CODESET
+      return codeset.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === UTF8_CODESET
     }
   }
   return unset

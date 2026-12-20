@@ -242,7 +242,9 @@ pub(crate) fn intervals(
     let mut merged: Vec<Interval> = Vec::new();
     for range in ranges {
         match merged.last_mut() {
-            Some(previous) if range.first <= previous.last.saturating_add(1) => {
+            // Ranges that overlap merge; ranges that only touch stay apart,
+            // so an output delimiter still goes between them.
+            Some(previous) if range.first <= previous.last => {
                 previous.last = previous.last.max(range.last);
             }
             _ => merged.push(range),
@@ -347,6 +349,37 @@ impl Pending {
     }
 }
 
+/// Where the last selected piece of a record ended, and the range it fell
+/// in.
+#[derive(Clone, Copy)]
+struct Written {
+    end: usize,
+    interval: usize,
+}
+
+impl Written {
+    fn new(end: usize, selection: &Selection) -> Self {
+        Self {
+            end,
+            interval: selection.interval,
+        }
+    }
+
+    /// Whether a selected piece at `start` is apart from the last one, so
+    /// an output delimiter goes before it: after a gap, or in another of
+    /// the ranges as typed. A complement's pieces part only at gaps.
+    fn starts_new_piece(
+        previous: &Option<Self>,
+        start: usize,
+        selection: &Selection,
+        options: &Options,
+    ) -> bool {
+        previous.is_some_and(|written| {
+            written.end != start || !options.complement && written.interval != selection.interval
+        })
+    }
+}
+
 /// What a record has selected and not yet written: an output delimiter,
 /// then the piece after it.
 struct Output {
@@ -413,11 +446,12 @@ struct Fields {
 enum Stage {
     /// -b or -c: `offset` counts the bytes or characters before the next
     /// one, `consumed` the record bytes read; a -b -n offset counts each
-    /// character as it is written, so it can run ahead of them.
+    /// character as it is written, so it can run ahead of them. `previous`
+    /// is where the last selected piece ended and the range it fell in.
     Positions {
         offset: usize,
         consumed: usize,
-        previous_end: Option<usize>,
+        previous: Option<Written>,
         selection: Selection,
     },
     Fields(Fields),
@@ -521,7 +555,7 @@ impl Line {
             Stage::Positions {
                 offset: 0,
                 consumed: 0,
-                previous_end: None,
+                previous: None,
                 selection: Selection::default(),
             }
         };
@@ -571,7 +605,7 @@ impl Line {
                 Stage::Positions {
                     offset,
                     consumed,
-                    previous_end,
+                    previous,
                     selection,
                 } => {
                     if !rest.is_empty() && selection.exhausted(ranges, options.complement) {
@@ -599,12 +633,14 @@ impl Line {
                     };
                     let position = *offset as u64 + 1;
                     let selected = selection.contains(position, ranges, options.complement);
-                    if run > 0 && (!selected || previous_end.is_none_or(|end| end == *offset)) {
+                    let separated = selected
+                        && Written::starts_new_piece(previous, *offset, selection, options);
+                    if run > 0 && !separated {
                         let same = selection.run_end(position, ranges) - position + 1;
                         let len = run.min(usize::try_from(same).unwrap_or(usize::MAX));
                         if selected {
                             out.extend_from_slice(&rest[..len]);
-                            *previous_end = Some(*offset + len);
+                            *previous = Some(Written::new(*offset + len, selection));
                         }
                         self.held.at += len;
                         *offset += len;
@@ -643,8 +679,9 @@ impl Line {
                         }
                     };
                     if selection.contains(*offset as u64, ranges, options.complement) {
-                        let separated = previous_end.is_some_and(|previous| previous != start);
-                        *previous_end = Some(*offset);
+                        let separated =
+                            Written::starts_new_piece(previous, start, selection, options);
+                        *previous = Some(Written::new(*offset, selection));
                         self.output.emit(piece, separated, options);
                     }
                 }

@@ -169,6 +169,7 @@ describe('utf8Locale', () => {
   it('reads only ASCII letters and digits of the codeset', () => {
     expect(utf8Locale({ LC_ALL: 'en_US.utf8' })).toBe(true)
     expect(utf8Locale({ LC_ALL: 'C.UTF\u00e98' })).toBe(true)
+    expect(utf8Locale({ LC_ALL: 'C.UTF\u212a8' })).toBe(true)
   })
 })
 

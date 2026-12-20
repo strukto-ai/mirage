@@ -45,12 +45,13 @@ fn execute(options: &[Value], input: &[u8], split: usize) -> Vec<u8> {
 }
 
 #[test]
-fn merges_sorted_intervals_once() {
+fn merges_overlapping_intervals_and_keeps_touching_ones_apart() {
     assert_eq!(
         intervals(b"3,1-2,2-4,8,6-7,12-", Mode::Bytes, "cut").unwrap(),
         [
             Interval { first: 1, last: 4 },
-            Interval { first: 6, last: 8 },
+            Interval { first: 6, last: 7 },
+            Interval { first: 8, last: 8 },
             Interval {
                 first: 12,
                 last: u64::MAX
@@ -502,4 +503,56 @@ fn huge_records_and_output_delimiters_drain_in_bounded_steps() {
             );
         }
     }
+}
+
+#[test]
+fn an_output_delimiter_parts_ranges_that_only_touch() {
+    let cut = |list: &str, mode: &str, extra: &[Value], input: &[u8]| {
+        let mut options = config(list, mode);
+        options.extend_from_slice(extra);
+        options.push(typed("output_delimiter", b":"));
+        [1, 2, 64].map(|split| execute(&options, input, split))
+    };
+    let all = |want: &[u8]| [want.to_vec(), want.to_vec(), want.to_vec()];
+    assert_eq!(
+        cut("1-2,3-4", "characters", &[], b"abcd\n"),
+        all(b"ab:cd\n")
+    );
+    assert_eq!(
+        cut("3-4,1-2", "characters", &[], b"abcd\n"),
+        all(b"ab:cd\n")
+    );
+    assert_eq!(cut("1,2", "characters", &[], b"abcd\n"), all(b"a:b\n"));
+    assert_eq!(cut("1-2,3", "bytes", &[], b"abcd\n"), all(b"ab:c\n"));
+    assert_eq!(cut("1-3,2-4", "characters", &[], b"abcd\n"), all(b"abcd\n"));
+    assert_eq!(cut("1-2,2-3", "characters", &[], b"abcd\n"), all(b"abc\n"));
+    assert_eq!(cut("1-,2", "characters", &[], b"abcd\n"), all(b"abcd\n"));
+    let complement = [switch("complement")];
+    assert_eq!(
+        cut("2,3", "characters", &complement, b"abcde\n"),
+        all(b"a:de\n")
+    );
+    assert_eq!(
+        cut("2,4", "characters", &complement, b"abcde\n"),
+        all(b"a:c:e\n")
+    );
+    let no_partial = [switch("no_partial")];
+    assert_eq!(
+        cut(
+            "1,2-4,5-6",
+            "bytes",
+            &no_partial,
+            "q\u{20ac}\u{e9}\n".as_bytes()
+        ),
+        all("q:\u{20ac}:\u{e9}\n".as_bytes())
+    );
+    assert_eq!(
+        cut(
+            "1-2,3-4",
+            "characters",
+            &[],
+            "\u{e9}\u{e9}\u{e9}\u{e9}\n".as_bytes()
+        ),
+        all("\u{e9}\u{e9}:\u{e9}\u{e9}\n".as_bytes())
+    );
 }

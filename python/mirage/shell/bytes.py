@@ -148,10 +148,8 @@ def utf8_locale(env: Mapping[str, str] | None, unset: bool = False) -> bool:
             codeset = value.partition("@")[0].partition(".")[2]
             return (
                 "".join(
-                    ch
-                    for ch in codeset.lower()
-                    if ch.isascii() and ch.isalnum()
-                )
+                    ch for ch in codeset if ch.isascii() and ch.isalnum()
+                ).lower()
                 == UTF8_CODESET
             )
     return unset

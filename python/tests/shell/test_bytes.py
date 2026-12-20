@@ -139,6 +139,7 @@ def test_utf8_locale_answers_unset_only_when_no_locale_is_set():
 def test_utf8_locale_reads_only_ascii_letters_and_digits_of_the_codeset():
     assert utf8_locale({"LC_ALL": "en_US.utf8"}) is True
     assert utf8_locale({"LC_ALL": "C.UTF\u00e98"}) is True
+    assert utf8_locale({"LC_ALL": "C.UTF\u212a8"}) is True
 
 
 def test_a_utf8_view_is_the_text_itself():
