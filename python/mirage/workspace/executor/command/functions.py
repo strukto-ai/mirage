@@ -230,9 +230,10 @@ async def run_shell_function(
         last_exec.exit_code = merged_io.exit_code
         return stdout, merged_io, last_exec
     except ExitSignal as sig:
-        # An `exec` replaced the shell: the actions went with it, so the
-        # ones the body took from its caller do not come back.
-        if sig.replaced is not None:
+        # An `exec` let go of the shell's actions, whether its file then
+        # ran or not, so the ones the body took from its caller do not
+        # come back.
+        if sig.cleared:
             lifted = (None, None)
         raise
     finally:

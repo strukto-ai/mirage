@@ -6,9 +6,12 @@ import pytest
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.context import reset_caller
 from mirage.io import IOResult
+from mirage.io.errors import PipeClosed
 from mirage.io.pipe import CAPACITY
 from mirage.io.stream import materialize
+from mirage.shell.console.job_console import JobConsole
 from mirage.shell.console.types import Channel
+from mirage.shell.constants import SIGPIPE
 from mirage.shell.join import shell_join
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.workspace.evaluation import EvaluationContext
@@ -182,6 +185,66 @@ async def test_a_command_that_raises_while_xargs_waits_for_input_ends_it():
     )
     with pytest.raises(RuntimeError, match="run gone"):
         await asyncio.wait_for(materialize(out), 10)
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_raised_between_waits_for_input_ends_xargs():
+    # The command for `a` raises while xargs starts the one for `b`, between
+    # its waits for input: its error still goes on at once, though the input
+    # stays open.
+    released = asyncio.Event()
+
+    async def input_stream():
+        yield b"a\n"
+        asyncio.get_running_loop().call_soon(released.set)
+        yield b"b\n"
+        await asyncio.Event().wait()
+
+    async def raises_for_a(
+        line, session_id, stdin=None, sink=None
+    ) -> IOResult:
+        if line != "echo a":
+            return IOResult()
+        await released.wait()
+        raise RuntimeError("run gone")
+
+    out, _, _ = await stream_xargs(
+        raises_for_a,
+        ["-P2", "-n1", "echo"],
+        EvaluationContext(make_session()),
+        input_stream(),
+    )
+    with pytest.raises(RuntimeError, match="run gone"):
+        await asyncio.wait_for(materialize(out), 10)
+
+
+@pytest.mark.asyncio
+async def test_a_run_stopped_while_xargs_waits_for_input_closes_the_input():
+    # Stopped while it waits for more input, xargs ends that read first, so
+    # the input is closed as the stop goes on.
+    waiting = asyncio.Event()
+    closed = asyncio.Event()
+
+    async def input_stream():
+        try:
+            yield b"a\n"
+            waiting.set()
+            await asyncio.Event().wait()
+        finally:
+            closed.set()
+
+    out, _, _ = await stream_xargs(
+        _out_and_err,
+        ["-P2", "-n1", "echo"],
+        EvaluationContext(make_session()),
+        input_stream(),
+    )
+    reading = asyncio.ensure_future(materialize(out))
+    await waiting.wait()
+    reading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reading
+    assert closed.is_set()
 
 
 async def _out_then_fails(line, session_id, stdin=None, sink=None) -> IOResult:
@@ -1004,6 +1067,124 @@ async def test_the_reader_goes_on_while_a_command_runs():
             "xargs: WARNING: a NUL character occurred in the input.  It "
             "cannot be passed through in the argument list.  Did you mean "
             "to use the --null option?\na\nb\n"
+        )
+    finally:
+        await ws.close()
+
+
+WAITS_FOR_THE_READER = (
+    "i=0; until [ -e /seen ] || [ $i -ge 60 ]; do sleep 0.05; i=$((i+1)); "
+    "done; echo waited=$((i>=60))"
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        (
+            "{ echo a; " + WAITS_FOR_THE_READER + "; } | xargs -t -n1 true",
+            "true a\ntrue 'waited=0'\n",
+        ),
+        (
+            "echo a | xargs -n1 sh -c 'echo err >&2; "
+            + WAITS_FOR_THE_READER
+            + "'",
+            "err\nwaited=0\n",
+        ),
+    ],
+)
+async def test_what_xargs_says_reaches_its_reader_as_it_says_it(
+    line, expected
+):
+    # xargs's stderr is its own fd 2, as its commands' is: a reader on the
+    # pipe under 2>&1 has each line as it is said, with no output after it
+    # to carry it, so a writer waiting for the reader to see it goes on.
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            line + ' 2>&1 | while IFS= read -r line; do echo "$line"; '
+            "touch /seen; done"
+        )
+        assert await io.stdout_str() == expected
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        (
+            'seq 5 | xargs -t -n1 echo 2>&1 | head -1; echo "${PIPESTATUS[*]}"',
+            "echo 1\n0 141 0\n",
+        ),
+        (
+            "seq 5 | xargs -n1 sh -c 'echo $0; exit 255' 2>&1 | head -1; "
+            'echo "${PIPESTATUS[*]}"',
+            "1\n0 141 0\n",
+        ),
+        (
+            "(trap '' PIPE; seq 5 | xargs -t -n1 echo 2>&1 | head -1; "
+            'echo "${PIPESTATUS[*]}")',
+            "echo 1\n0 123 0\n",
+        ),
+    ],
+)
+async def test_xargs_dies_of_its_own_write_to_a_pipe_its_reader_left(
+    line, expected
+):
+    # Under 2>&1 xargs's own next line (a trace, or what it says once head
+    # has had its line about a command that exited 255) meets the closed
+    # pipe, and SIGPIPE ends it, as it ends GNU's; a shell that ignores the
+    # signal has that write fail, and xargs goes on.
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(line)
+        assert await io.stdout_str() == expected
+    finally:
+        await ws.close()
+
+
+class ClosedStderr(JobConsole):
+    """A statement whose stderr is a pipe its reader left (`2>&1`)."""
+
+    async def emit(self, channel: Channel, data: bytes) -> None:
+        if channel == Channel.STDERR:
+            raise PipeClosed()
+        await super().emit(channel, data)
+
+
+@pytest.mark.asyncio
+async def test_a_commands_word_on_its_failed_write_fails_too_on_a_closed_stderr():
+    # Where the shell ignores SIGPIPE a command whose write meets the pipe
+    # its reader left fails it and says so on its stderr; when that is the
+    # closed pipe too, that write fails as well, and the command still ends
+    # with its write error's status.
+    session = make_session()
+    session.signal_traps = {SIGPIPE: ""}
+    out, io, _ = await stream_xargs(
+        FakeShell(),
+        ["-n1", "seq"],
+        EvaluationContext(session),
+        b"1 2 3",
+        statement=ClosedStderr(),
+    )
+    assert await anext(out) == b"ran:seq 1\n"
+    await out.aclose()
+    assert io.exit_code == 123
+
+
+@pytest.mark.asyncio
+async def test_xargs_says_its_notes_before_what_it_runs():
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            "printf 'a\\0b\\0' | xargs -0 -E x -t -n1 true 2>&1"
+        )
+        assert await io.stdout_str() == (
+            "xargs: warning: the -E option has no effect if -0 or -d is "
+            "used.\n\ntrue a\ntrue b\n"
         )
     finally:
         await ws.close()

@@ -53,6 +53,35 @@ describe('direct path execution', () => {
     },
   )
 
+  it.each([
+    ['exec /work/binary', false],
+    ['exec /work/missing', false],
+    ['exec /work/plain', false],
+    ['exec true', false],
+    ['exec nosuch_zz', true],
+  ])(
+    "gives back a function's caller actions after %s in it only if exec kept them",
+    async (line, kept) => {
+      // A function holds its caller's ERR and RETURN actions while it runs; an
+      // exec in it that let go of the shell's actions, whether its file then
+      // ran or not, leaves none to give back, as one outside a function leaves
+      // none, while a name it finds no file for keeps them.
+      const ws = makeWs()
+      await ws.dispatch('write', '/work/binary', [
+        Uint8Array.from('\x7fELF\x02\x01\x01\0binary', (c) => c.charCodeAt(0)),
+      ])
+      await ws.shell("chmod +x /work/binary; printf 'echo hi\\n' > /work/plain")
+      const ran = await ws.shell(
+        `trap 'echo ERR' ERR; trap 'echo RETURN' RETURN; f() { ${line}; }; f; echo AFTER`,
+      )
+      expect(stdoutStr(ran)).toBe('')
+      const result = await ws.shell('trap -p')
+      expect(stdoutStr(result)).toBe(
+        kept ? "trap -- 'echo ERR' ERR\ntrap -- 'echo RETURN' RETURN\n" : '',
+      )
+    },
+  )
+
   it('runs a program named by its path as it writes', async () => {
     // Mirage's own program under /usr/bin writes where the statement does, so
     // `yes` there ends once head has read its line.

@@ -184,22 +184,28 @@ export async function handleExecCommand(
     // bash lets go of the shell's actions once it has a file to run, so the
     // exec it refuses ends the shell without its EXIT action.
     clearTraps(session)
-    throw new ExitSignal(
+    const denied = new ExitSignal(
       CANNOT_EXECUTE_STATUS,
       concat([
         encodeText(`${shellVoice()}${refusedFile}: ${why}\n`),
         builtinError('exec', `${refusedFile}: cannot execute: ${why}`),
       ]),
     )
+    denied.cleared = true
+    throw denied
   }
   if (answer.failure !== null) {
-    if (head.includes('/') && answer.file !== null) clearTraps(session)
-    throw new ExitSignal(
+    const missing = new ExitSignal(
       NOT_FOUND_STATUS,
       head.includes('/') && answer.file !== null
         ? encodeText(`${shellVoice()}${answer.file}: ${answer.failure}\n`)
         : builtinError('exec', `${head}: not found`),
     )
+    if (head.includes('/') && answer.file !== null) {
+      clearTraps(session)
+      missing.cleared = true
+    }
+    throw missing
   }
   // The file the loader is handed, by the path it resolves to.
   const loaded = head.includes('/') ? resolvePath(head, session.cwd) : answer.file
@@ -216,12 +222,14 @@ export async function handleExecCommand(
       clearTraps(session)
       const voice = shellVoice()
       const left = scan.letters.includes('c') ? 'Exec format error' : 'Success'
-      throw new ExitSignal(
+      const binary = new ExitSignal(
         CANNOT_EXECUTE_STATUS,
         encodeText(
           `${voice}${loaded}: cannot execute binary file: Exec format error\n${voice}${loaded}: ${left}\n`,
         ),
       )
+      binary.cleared = true
+      throw binary
     }
   }
   // The file bash's search found runs by its path, as bash execs it.
@@ -252,6 +260,7 @@ export async function handleExecCommand(
   const replaced = new ExitSignal(io.exitCode, await io.materializeStderr(), io.stdout)
   replaced.replaced = head
   replaced.unrouted = true
+  replaced.cleared = true
   throw replaced
 }
 

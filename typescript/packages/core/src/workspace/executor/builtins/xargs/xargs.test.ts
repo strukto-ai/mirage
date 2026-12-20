@@ -22,8 +22,10 @@ import { FileStat, FileType, MountMode, type PathSpec } from '../../../../types.
 import { MountRegistry } from '../../../mount/registry.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 import { shellJoin } from '../../../../shell/join.ts'
-import type { JobConsole } from '../../../../shell/console/job_console.ts'
+import { JobConsole } from '../../../../shell/console/job_console.ts'
 import { Channel } from '../../../../shell/console/types.ts'
+import { PipeClosed } from '../../../../io/errors.ts'
+import { SIGPIPE } from '../../../../shell/constants.ts'
 import { ScriptedMachine, ok } from '../../../../../tests/fixtures/machine.ts'
 import type * as BytesModule from '../../../../utils/bytes.ts'
 
@@ -66,6 +68,14 @@ function text(value: string): Uint8Array {
 
 function bytes(...values: number[]): Uint8Array {
   return new Uint8Array(values)
+}
+
+/** A statement whose stderr is a pipe its reader left (`2>&1`). */
+class ClosedStderr extends JobConsole {
+  override async emit(channel: Channel, data: Uint8Array): Promise<void> {
+    if (channel === Channel.STDERR) throw new PipeClosed()
+    await super.emit(channel, data)
+  }
 }
 
 function shell(): { lines: string[]; fn: (line: string) => Promise<IOResult> } {
@@ -169,6 +179,54 @@ describe('xargs past its reader', () => {
     const context = new EvaluationContext(new SessionState({ sessionId: 'raised' }))
     const [out] = await handleXargs(fn, ['-P2', '-n1', 'echo'], context, input())
     await expect(materialize(out)).rejects.toThrow('run gone')
+  })
+
+  // The command for `a` raises while xargs starts the one for `b`, between its
+  // waits for input: its error still goes on at once, though the input stays
+  // open.
+  it('ends when a command raised between its waits for input', async () => {
+    let release = (): void => undefined
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    async function* input(): AsyncGenerator<Uint8Array> {
+      yield text('a\n')
+      setImmediate(release)
+      yield text('b\n')
+      await new Promise<void>(() => undefined)
+    }
+    const fn = async (line: string): Promise<IOResult> => {
+      if (line !== 'echo a') return new IOResult()
+      await released
+      throw new Error('run gone')
+    }
+    const context = new EvaluationContext(new SessionState({ sessionId: 'between' }))
+    const [out] = await handleXargs(fn, ['-P2', '-n1', 'echo'], context, input())
+    await expect(materialize(out)).rejects.toThrow('run gone')
+  })
+
+  // Stopped while it waits for more input, xargs ends that read, and its line
+  // ends with the stop.
+  it('ends when its line is stopped while it waits for input', async () => {
+    let waiting = (): void => undefined
+    const waited = new Promise<void>((resolve) => {
+      waiting = resolve
+    })
+    async function* input(): AsyncGenerator<Uint8Array> {
+      yield text('a\n')
+      waiting()
+      await new Promise<void>(() => undefined)
+    }
+    const fn = (line: string): Promise<IOResult> =>
+      Promise.resolve(new IOResult({ stdout: text(`out ${line}\n`) }))
+    const stop = new AbortController()
+    const context = new EvaluationContext(new SessionState({ sessionId: 'stopped' }))
+    context.frame.abortSignal = stop.signal
+    const [out] = await handleXargs(fn, ['-P2', '-n1', 'echo'], context, input())
+    const reading = materialize(out)
+    await waited
+    stop.abort()
+    await expect(reading).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   // A run that fails after the reader left has its stderr said once, and
@@ -518,6 +576,86 @@ describe('xargs reads on and reaps as GNU does', () => {
       const io = await ws.shell("printf 'a\\nb\\0c\\n' | xargs -n1 echo 2>&1")
       expect(new TextDecoder().decode(await materialize(io.stdout))).toBe(
         'xargs: WARNING: a NUL character occurred in the input.  It cannot be passed through in the argument list.  Did you mean to use the --null option?\na\nb\n',
+      )
+    } finally {
+      await ws.close()
+    }
+  })
+
+  const waitsForTheReader =
+    'i=0; until [ -e /seen ] || [ $i -ge 60 ]; do sleep 0.05; i=$((i+1)); done; echo waited=$((i>=60))'
+
+  it.each([
+    [`{ echo a; ${waitsForTheReader}; } | xargs -t -n1 true`, "true a\ntrue 'waited=0'\n"],
+    [`echo a | xargs -n1 sh -c 'echo err >&2; ${waitsForTheReader}'`, 'err\nwaited=0\n'],
+  ])('hands what it says to its reader as it says it: %s', async (line, expected) => {
+    // xargs's stderr is its own fd 2, as its commands' is: a reader on the
+    // pipe under 2>&1 has each line as it is said, with no output after it to
+    // carry it, so a writer waiting for the reader to see it goes on.
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(
+        `${line} 2>&1 | while IFS= read -r line; do echo "$line"; touch /seen; done`,
+      )
+      expect(new TextDecoder().decode(await materialize(io.stdout))).toBe(expected)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each([
+    [`seq 5 | xargs -t -n1 echo 2>&1 | head -1; echo "\${PIPESTATUS[*]}"`, 'echo 1\n0 141 0\n'],
+    [
+      `seq 5 | xargs -n1 sh -c 'echo $0; exit 255' 2>&1 | head -1; echo "\${PIPESTATUS[*]}"`,
+      '1\n0 141 0\n',
+    ],
+    [
+      `(trap '' PIPE; seq 5 | xargs -t -n1 echo 2>&1 | head -1; echo "\${PIPESTATUS[*]}")`,
+      'echo 1\n0 123 0\n',
+    ],
+  ])('dies of its own write to a pipe its reader left: %s', async (line, expected) => {
+    // Under 2>&1 xargs's own next line (a trace, or what it says once head has
+    // had its line about a command that exited 255) meets the closed pipe, and
+    // SIGPIPE ends it, as it ends GNU's; a shell that ignores the signal has
+    // that write fail, and xargs goes on.
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(line)
+      expect(new TextDecoder().decode(await materialize(io.stdout))).toBe(expected)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it("loses a command's word on its failed write onto a closed stderr", async () => {
+    // Where the shell ignores SIGPIPE a command whose write meets the pipe its
+    // reader left fails it and says so on its stderr; when that is the closed
+    // pipe too, that write fails as well, and the command still ends with its
+    // write error's status.
+    const session = new SessionState({ sessionId: 'ignored' })
+    session.signalTraps.set(SIGPIPE, '')
+    const fn = (line: string): Promise<IOResult> =>
+      Promise.resolve(new IOResult({ stdout: text(`ran:${line}\n`) }))
+    const [out, io] = await handleXargs(
+      fn,
+      ['-n1', 'seq'],
+      new EvaluationContext(session),
+      text('1 2 3'),
+      { statement: new ClosedStderr() },
+    )
+    const rows = (out as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+    const first = (await rows.next()).value as Uint8Array
+    expect(new TextDecoder().decode(first)).toBe('ran:seq 1\n')
+    await rows.return?.(undefined)
+    expect(io.exitCode).toBe(123)
+  })
+
+  it('says its notes before what it runs', async () => {
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell("printf 'a\\0b\\0' | xargs -0 -E x -t -n1 true 2>&1")
+      expect(new TextDecoder().decode(await materialize(io.stdout))).toBe(
+        'xargs: warning: the -E option has no effect if -0 or -d is used.\n\ntrue a\ntrue b\n',
       )
     } finally {
       await ws.close()

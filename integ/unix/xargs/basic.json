@@ -1215,10 +1215,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'a\\nb\\n' | xargs -t -n1 echo 2>&1; echo x | xargs sh -c 'echo err >&2; echo out; echo err2 >&2' 2>&1; printf '1\\n2\\n' | xargs -t -P2 -n1 sh -c 'if [ $0 = 1 ]; then sleep 0.3; fi; echo $0' 2>&1",
+      "command": "printf 'a\\nb\\n' | xargs -t -n1 echo 2>&1; echo x | xargs sh -c 'echo err >&2; echo out; echo err2 >&2' 2>&1; printf '1\\n2\\n' | xargs -t -P2 -n1 sh -c 'if [ $0 = 1 ]; then sleep 0.3; fi; echo $0' 2>&1; printf 'a\\0b\\0' | xargs -0 -E x -t -n1 true 2>&1; seq 5 | xargs -t -n1 echo 2>&1 | head -1; echo \"${PIPESTATUS[*]}\"; (trap '' PIPE; seq 5 | xargs -t -n1 echo 2>&1 | head -1; echo \"${PIPESTATUS[*]}\")",
       "expect": {
         "exit": 0,
-        "stdout": "echo a\na\necho b\nb\nerr\nout\nerr2\nsh -c 'if [ $0 = 1 ]; then sleep 0.3; fi; echo $0' 1\nsh -c 'if [ $0 = 1 ]; then sleep 0.3; fi; echo $0' 2\n2\n1\n",
+        "stdout": "echo a\na\necho b\nb\nerr\nout\nerr2\nsh -c 'if [ $0 = 1 ]; then sleep 0.3; fi; echo $0' 1\nsh -c 'if [ $0 = 1 ]; then sleep 0.3; fi; echo $0' 2\n2\n1\nxargs: warning: the -E option has no effect if -0 or -d is used.\n\ntrue a\ntrue b\necho 1\n0 141 0\necho 1\n0 123 0\n",
         "stderr": ""
       },
       "flags": [

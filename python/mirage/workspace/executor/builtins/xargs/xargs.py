@@ -89,6 +89,7 @@ from mirage.workspace.executor.builtins.shared import (
 )
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.executor.fork import fork_command
+from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.lookup.lookup import execs, shell_program
 from mirage.workspace.lookup.search import exec_failure, executable, stat_by
 from mirage.workspace.mount.registry import MountRegistry
@@ -1075,7 +1076,12 @@ async def _drain_child(
     broken = broken_pipe(words, session)
     if broken is not None:
         said, status = broken
-        await console.emit(Channel.STDERR, said)
+        try:
+            await console.emit(Channel.STDERR, said)
+        except PipeClosed:
+            # Its stderr is the closed pipe too (`2>&1`): that write
+            # fails as well, and the program ends as it would.
+            logger.debug("xargs: %s's stderr refused %r", words[0], said)
         return status, False
     return SIGPIPE_STATUS, True
 
@@ -1161,7 +1167,15 @@ async def _run_lines(
     crashed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
 
     async def say(text: str) -> None:
-        await out.emit(Channel.STDERR, encode_text(text))
+        # A write a closed pipe refuses kills xargs with SIGPIPE, as it
+        # kills GNU's; where its shell ignores the signal the write fails
+        # and xargs goes on.
+        try:
+            await out.emit(Channel.STDERR, encode_text(text))
+        except PipeClosed:
+            if SIGPIPE not in ignored_signals(session):
+                raise
+            logger.debug("xargs: its stderr refused %r", text)
 
     async def run(
         words: list[str], slot: int, console: _ChildConsole
@@ -1236,6 +1250,12 @@ async def _run_lines(
             failed = failed or status != 0
             if stop is None and _not_run(name, status, console.said):
                 stop = NOT_FOUND_STATUS
+            if signaled is not None or status == 255:
+                # Said once the reader has taken what came before it and
+                # the commands still running have had their turn, as GNU's
+                # says it once its command is gone.
+                await out.drain()
+                await run_first()
             if signaled is not None:
                 await say(f"xargs: {name}: terminated by signal {signaled}\n")
                 stop = _SIGNALED_STATUS
@@ -1256,6 +1276,7 @@ async def _run_lines(
     # An input that fails ends the reading: the commands it started end
     # first, and its error goes on after them.
     failure: Exception | None = None
+    pull: asyncio.Task[str | list[bytes]] | None = None
     try:
         while True:
             # The read runs at once, as one of input that is ready does,
@@ -1329,6 +1350,12 @@ async def _run_lines(
                 logger.debug("xargs command raised at teardown: %r", outcome)
         raise
     finally:
+        if pull is not None and not pull.done():
+            # Stopped while it waited for input: the read ends first, which
+            # closes the input as it unwinds, and the input is no longer
+            # being read when it is closed.
+            pull.cancel()
+            await asyncio.gather(pull, return_exceptions=True)
         await events.aclose()
     if failure is not None:
         raise failure
@@ -1345,6 +1372,7 @@ async def handle_xargs(
     registry: MountRegistry | None = None,
     processes: ProcessTable | None = None,
     links: NamespaceReader | None = None,
+    statement: JobConsole | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a command with words read from stdin (GNU xargs).
 
@@ -1378,6 +1406,10 @@ async def handle_xargs(
             each command joins; None starts a table of its own.
         links (NamespaceReader | None): the session's links, which PATH's
             entries and a path-spelled command word are followed through.
+        statement (JobConsole | None): where the statement writes: what
+            xargs and its commands say on stderr goes there as they say
+            it, as onto GNU's own fd 2; None keeps it on the result, among
+            the output.
     """
     session = context.session
     parse = parse_shell_options(SHELL_SPECS["xargs"], args or [])
@@ -1441,6 +1473,10 @@ async def handle_xargs(
     unclosed: list[OSError] = []
 
     async def events() -> AsyncGenerator[str | list[bytes], None]:
+        # With a statement to write to, its notes are said there first,
+        # as xargs says them before it reads.
+        if plan.notes and statement is not None:
+            yield plan.notes
         source = chunks(data)
         try:
             sink.begin()
@@ -1480,7 +1516,10 @@ async def handle_xargs(
     # xargs itself writes nothing to its stdout: once its reader leaves,
     # the commands it runs are the ones a write kills, and xargs ends
     # with what it makes of that (``output``).
-    merged = IOResult(stderr=notes or None, closed_stdout=ClosedPipe())
+    merged = IOResult(
+        stderr=notes if notes and statement is None else None,
+        closed_stdout=ClosedPipe(),
+    )
     merged.output = state = OutputState()
     node = ExecutionNode(command="xargs")
 
@@ -1491,8 +1530,12 @@ async def handle_xargs(
         # xargs's own stdout, which every command writes to as a forked
         # child does; what they and xargs say goes to its stderr once the
         # output written before it has been handed on, so the two keep
-        # the order they were written in (`2>&1`).
-        out = PipeConsole(errors=Relay(said, said), ordered=True)
+        # the order they were written in (`2>&1`), and with a statement
+        # to write to, goes there as it is said.
+        out = PipeConsole(
+            errors=Relay(said, said) if statement is None else statement,
+            ordered=True,
+        )
 
         async def drive() -> tuple[int | None, bool]:
             try:
@@ -1531,6 +1574,11 @@ async def handle_xargs(
                     break
             stop, failed = await driving
             settled = True
+        except PipeClosed:
+            # Its own write onto a stderr whose reader left (`2>&1` into a
+            # pipe) killed xargs with SIGPIPE, as it kills GNU's.
+            merged.exit_code = node.exit_code = SIGPIPE_STATUS
+            return
         finally:
             if not settled:
                 driving.cancel()
@@ -1585,4 +1633,5 @@ async def xargs_builtin(call: BuiltinCall) -> Result:
             call.job_table.processes if call.job_table is not None else None
         ),
         links=call.namespace.session_links(call.context.session),
+        statement=call.sink,
     )

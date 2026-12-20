@@ -74,6 +74,7 @@ import type { NamespaceLinks } from '../../../../view/types.ts'
 import { pump } from '../../background.ts'
 import { brokenPipe } from '../../broken_pipe.ts'
 import { forkCommand } from '../../fork.ts'
+import { ignoredSignals } from '../../traps.ts'
 import { readScriptBytes } from '../script/script.ts'
 import { EXEC_BYTES, STANDARD_WIDTH, UNUSED_BYTES } from '../constants.ts'
 import { absPath, environmentBytes } from '../shared.ts'
@@ -1058,7 +1059,14 @@ async function drainChild(
   const broken = brokenPipe(words, session)
   if (broken !== null) {
     const [said, code] = broken
-    await console.emit(Channel.STDERR, said)
+    try {
+      await console.emit(Channel.STDERR, said)
+    } catch (error) {
+      if (!(error instanceof PipeClosed)) throw error
+      // Its stderr is the closed pipe too (`2>&1`): that write fails as well,
+      // and the program ends as it would.
+      logger.debug?.(`xargs: ${words[0] ?? ''}'s stderr refused ${decodeText(said)}`)
+    }
     return [code, false]
   }
   return [SIGPIPE_STATUS, true]
@@ -1131,15 +1139,21 @@ async function runLines(
   const running = new Map<Ran, [string, number, ChildConsole]>()
   const ended: Ran[] = []
   let wake = null as (() => void) | null
-  // Settled once a command raises, so what it raised goes on at once, even
-  // while xargs waits for input.
-  let crash = (): void => undefined
-  const crashed = new Promise<undefined>((resolve) => {
-    crash = () => {
-      resolve(undefined)
+  // Set once a command raises, so what it raised goes on at once, even while
+  // xargs waits for input. Each wait listens on its own, so one input read
+  // after another leaves nothing behind.
+  let crashed = false as boolean
+  let crash = null as (() => void) | null
+  // A write a closed pipe refuses kills xargs with SIGPIPE, as it kills GNU's;
+  // where its shell ignores the signal the write fails and xargs goes on.
+  const say = async (text: string): Promise<void> => {
+    try {
+      await out.emit(Channel.STDERR, encodeText(text))
+    } catch (error) {
+      if (!(error instanceof PipeClosed) || !ignoredSignals(session).has(SIGPIPE)) throw error
+      logger.debug?.(`xargs: its stderr refused ${JSON.stringify(text)}`)
     }
-  })
-  const say = (text: string): Promise<void> => out.emit(Channel.STDERR, encodeText(text))
+  }
   // The command's status and the signal that ended it, null for one that
   // exited.
   const run = async (words: string[], slot: number, console: ChildConsole): Ran => {
@@ -1206,6 +1220,13 @@ async function runLines(
       const [status, signaled] = await finished
       failed ||= status !== 0
       if (stop === null && notRun(name, status, console.said)) stop = NOT_FOUND_STATUS
+      if (signaled !== null || status === 255) {
+        // Said once the reader has taken what came before it and the commands
+        // still running have had their turn, as GNU's says it once its command
+        // is gone.
+        await out.drain()
+        await runFirst()
+      }
       if (signaled !== null) {
         await say(`xargs: ${name}: terminated by signal ${String(signaled)}\n`)
         stop = SIGNALED_STATUS
@@ -1231,10 +1252,21 @@ async function runLines(
     for (;;) {
       let next: IteratorResult<XargsEvent> | undefined
       try {
-        next = await Promise.race([source.next(), crashed])
+        next = crashed
+          ? undefined
+          : await Promise.race([
+              source.next(),
+              new Promise<undefined>((resolve) => {
+                crash = () => {
+                  resolve(undefined)
+                }
+              }),
+            ])
       } catch (error) {
         failure = { error }
         break
+      } finally {
+        crash = null
       }
       if (next === undefined) {
         // A command raised while xargs waited for input: its error goes on
@@ -1283,7 +1315,8 @@ async function runLines(
       }
       finished.then(settle, () => {
         settle()
-        crash()
+        crashed = true
+        crash?.()
       })
     }
     while (running.size > 0) await oneEnds()
@@ -1339,9 +1372,16 @@ export async function handleXargs(
     processes?: ProcessTable | null
     /** The session's links, which PATH's entries and a path-spelled command word are followed through. */
     links?: NamespaceLinks | null
+    /**
+     * Where the statement writes: what xargs and its commands say on stderr
+     * goes there as they say it, as onto GNU's own fd 2; absent keeps it on
+     * the result, among the output.
+     */
+    statement?: JobConsole | null
   } = {},
 ): Promise<RedirectResult> {
   const session = context.session
+  const statement = options.statement ?? null
   const parse = parseShellOptions(SHELL_SPECS.xargs, args)
   const environment = environmentBytes(session)
   const room = EXEC_BYTES - environment - UNUSED_BYTES
@@ -1412,6 +1452,9 @@ export async function handleXargs(
   )
   const unclosed: unknown[] = []
   async function* events(signal: AbortSignal): AsyncGenerator<XargsEvent> {
+    // With a statement to write to, its notes are said there first, as xargs
+    // says them before it reads.
+    if (plan.notes !== '' && statement !== null) yield plan.notes
     const source = chunks(data, signal)
     try {
       sink.begin()
@@ -1455,7 +1498,7 @@ export async function handleXargs(
   // commands it runs are the ones a write kills, and xargs ends with what it
   // makes of that (`output`).
   const merged = new IOResult({
-    ...(plan.notes === '' ? {} : { stderr: encodeText(plan.notes) }),
+    ...(plan.notes === '' || statement !== null ? {} : { stderr: encodeText(plan.notes) }),
     closedStdout: { stderr: new Uint8Array(), exitCode: null },
   })
   const state = new OutputState()
@@ -1469,8 +1512,9 @@ export async function handleXargs(
     // xargs's own stdout, which every command writes to as a forked child
     // does; what they and xargs say goes to its stderr once the output written
     // before it has been handed on, so the two keep the order they were
-    // written in (`2>&1`).
-    const out = new PipeConsole(false, CAPACITY, null, new Relay(said, said), true)
+    // written in (`2>&1`), and with a statement to write to, goes there as it
+    // is said.
+    const out = new PipeConsole(false, CAPACITY, null, statement ?? new Relay(said, said), true)
     const drive = (async (): Promise<[number | null, boolean]> => {
       try {
         return await runLines(executeFn, events, context, plan.jobs, out, {
@@ -1500,8 +1544,11 @@ export async function handleXargs(
       }
       ended = true
     } catch (error) {
-      failure = true
-      throw error
+      // xargs's own write that a closed pipe refused is answered below.
+      if (!(error instanceof PipeClosed)) {
+        failure = true
+        throw error
+      }
     } finally {
       await source.return(undefined)
       if (!failure) {
@@ -1509,21 +1556,31 @@ export async function handleXargs(
         // writes into the closed pipe and dies of it (or, with SIGPIPE
         // ignored, fails its write), which stops xargs with 125 (or 123).
         if (!ended) out.closeReader()
-        const [stop, failed] = await drive
-        if (stop !== null) merged.exitCode = stop
-        else if (sink.failure !== null) {
-          // A command that failed outranks xargs's own error: GNU 4.10 exits
-          // 123 on `X1 'c` when X1 fails.
-          merged.exitCode = failed ? 123 : sink.failure[1]
-        } else merged.exitCode = failed ? 123 : 0
-        // A standard input that failed to read fails its close as GNU exits,
-        // after all else, and exits 1; GNU leaves the 123 of a command that
-        // failed as it is. Only a descriptor never open (`<&-`) has a reason
-        // of its own: the close itself fails.
-        if (unclosed.length > 0 && merged.exitCode !== 123) {
-          const reason = isUnopened(unclosed[0]) ? `: ${String(fsStrerror(unclosed[0]))}` : ''
-          merged.addStderr(encodeText(`xargs: error closing file${reason}\n`))
-          merged.exitCode = 1
+        const ran = await drive.catch((error: unknown) => {
+          if (error instanceof PipeClosed) return null
+          throw error
+        })
+        if (ran === null) {
+          // Its own write onto a stderr whose reader left (`2>&1` into a
+          // pipe) killed xargs with SIGPIPE, as it kills GNU's.
+          merged.exitCode = SIGPIPE_STATUS
+        } else {
+          const [stop, failed] = ran
+          if (stop !== null) merged.exitCode = stop
+          else if (sink.failure !== null) {
+            // A command that failed outranks xargs's own error: GNU 4.10 exits
+            // 123 on `X1 'c` when X1 fails.
+            merged.exitCode = failed ? 123 : sink.failure[1]
+          } else merged.exitCode = failed ? 123 : 0
+          // A standard input that failed to read fails its close as GNU
+          // exits, after all else, and exits 1; GNU leaves the 123 of a
+          // command that failed as it is. Only a descriptor never open
+          // (`<&-`) has a reason of its own: the close itself fails.
+          if (unclosed.length > 0 && merged.exitCode !== 123) {
+            const reason = isUnopened(unclosed[0]) ? `: ${String(fsStrerror(unclosed[0]))}` : ''
+            merged.addStderr(encodeText(`xargs: error closing file${reason}\n`))
+            merged.exitCode = 1
+          }
         }
         node.exitCode = merged.exitCode
       }
@@ -1546,5 +1603,6 @@ export async function xargsBuiltin(call: BuiltinCall): Promise<RedirectResult> {
     registry: call.registry,
     processes: call.jobTable?.processes ?? null,
     links: call.namespace.sessionLinks(call.context.session),
+    statement: call.sink ?? null,
   })
 }

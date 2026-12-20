@@ -215,15 +215,15 @@ async def handle_exec_command(
         # bash lets go of the shell's actions once it has a file to run, so
         # the exec it refuses ends the shell without its EXIT action.
         clear_traps(session)
-        raise ExitSignal(
+        denied = ExitSignal(
             CANNOT_EXECUTE_STATUS,
             stderr=encode_text(f"{shell_voice()}{refused}: {why}\n")
             + builtin_error("exec", f"{refused}: cannot execute: {why}"),
         )
+        denied.cleared = True
+        raise denied
     if answer.failure is not None:
-        if "/" in head and answer.file is not None:
-            clear_traps(session)
-        raise ExitSignal(
+        missing = ExitSignal(
             NOT_FOUND_STATUS,
             stderr=(
                 encode_text(
@@ -233,6 +233,10 @@ async def handle_exec_command(
                 else builtin_error("exec", f"{head}: not found")
             ),
         )
+        if "/" in head and answer.file is not None:
+            clear_traps(session)
+            missing.cleared = True
+        raise missing
     # The file the loader is handed, by the path it resolves to.
     loaded = resolve_path(head, session.cwd) if "/" in head else answer.file
     if loaded is not None and dispatch is not None:
@@ -246,13 +250,15 @@ async def handle_exec_command(
             clear_traps(session)
             voice = shell_voice()
             left = "Exec format error" if "c" in scan.letters else "Success"
-            raise ExitSignal(
+            binary = ExitSignal(
                 CANNOT_EXECUTE_STATUS,
                 stderr=encode_text(
                     f"{voice}{loaded}: cannot execute binary file: "
                     f"Exec format error\n{voice}{loaded}: {left}\n"
                 ),
             )
+            binary.cleared = True
+            raise binary
     if answer.file is not None:
         # The file bash's search found runs by its path, as bash execs it.
         words = (ran_file(answer.file), *words[1:])
@@ -283,7 +289,7 @@ async def handle_exec_command(
     replaced = ExitSignal(
         io.exit_code, stderr=await io.materialize_stderr(), stdout=io.stdout
     )
-    replaced.replaced, replaced.unrouted = head, True
+    replaced.replaced, replaced.unrouted, replaced.cleared = head, True, True
     raise replaced
 
 

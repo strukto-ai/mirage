@@ -65,6 +65,45 @@ def test_a_failed_exec_keeps_the_exit_action_only_for_a_name_it_finds_no_file_fo
     assert (b"CLEANUP\n" in result.stdout) is cleanup
 
 
+@pytest.mark.parametrize(
+    "line,kept",
+    [
+        ("exec /work/binary", False),
+        ("exec /work/missing", False),
+        ("exec /work/plain", False),
+        ("exec true", False),
+        ("exec nosuch_zz", True),
+    ],
+)
+def test_a_function_gives_back_its_callers_actions_only_if_its_exec_kept_them(
+    ws, line, kept
+):
+    # A function holds its caller's ERR and RETURN actions while it runs;
+    # an exec in it that let go of the shell's actions, whether its file
+    # then ran or not, leaves none to give back, as one outside a function
+    # leaves none, while a name it finds no file for keeps them.
+    asyncio.run(
+        ws.dispatch(
+            "write",
+            PathSpec.from_str_path("/work/binary"),
+            data=b"\x7fELF\x02\x01\x01\0binary",
+        )
+    )
+    _run(ws, "chmod +x /work/binary; printf 'echo hi\\n' > /work/plain")
+    ran = _run(
+        ws,
+        "trap 'echo ERR' ERR; trap 'echo RETURN' RETURN; "
+        f"f() {{ {line}; }}; f; echo AFTER",
+    )
+    assert ran.stdout == b""
+    result = _run(ws, "trap -p")
+    assert result.stdout == (
+        b"trap -- 'echo ERR' ERR\ntrap -- 'echo RETURN' RETURN\n"
+        if kept
+        else b""
+    )
+
+
 def test_a_program_named_by_its_path_writes_as_it_runs(ws):
     # Mirage's own program under /usr/bin writes where the statement does,
     # so `yes` there ends once head has read its line.
