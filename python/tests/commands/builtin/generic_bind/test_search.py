@@ -24,7 +24,7 @@ from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic_bind.search import capped_reads
 from mirage.commands.cli.builtin.git import GIT
 from mirage.errors.fs import eacces
-from mirage.types import MountMode, PathSpec
+from mirage.types import FileEntry, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
@@ -134,6 +134,7 @@ def _run(
     hide: tuple[str, ...] = (),
     pins: dict[str, str] | None = None,
     deny: tuple[str, ...] = (),
+    max_memory: int | None = None,
 ) -> tuple[bytes, bytes, int]:
     async def run() -> tuple[bytes, bytes, int]:
         vfs._store.dirs.update({"/d", "/d/sub"})
@@ -142,6 +143,7 @@ def _run(
             {"/": (vfs, MountMode.WRITE)},
             mode=MountMode.WRITE,
             cache=CacheConfig(),
+            **({} if max_memory is None else {"max_memory": max_memory}),
         )
         ws.mount("/").revisions = pins or {}
         try:
@@ -976,3 +978,31 @@ def test_a_failed_refusal_ask_leaves_the_folder_to_the_walk(line):
     # The ask is advisory: a file-system error from the hook is no refusal,
     # so the line answers as it does on a mount with no search hook.
     assert _run(FailingSearchRAM(), line) == _run(RAMVFS(), line)
+
+
+class AnsweringRAM(RAMVFS):
+    """A RAM mount whose search answers with a long list: the first file
+    below the folder, named 200 times over."""
+
+    def search_files(self, scope, query, *, controls):
+        return self._rows(scope)
+
+    async def _rows(self, scope):
+        base = scope.virtual.rstrip("/")
+        key = min(k for k in self._store.files if k.startswith(base + "/"))
+        row = FileStat(
+            name=key.rsplit("/", 1)[-1],
+            type=FileType.FILE,
+            size=len(self._store.files[key]),
+        )
+        for _ in range(200):
+            yield FileEntry(mounted_path(scope, key[len(base) :]), row)
+
+
+def test_a_dropped_answer_holds_none_of_the_kept_answers_allowance():
+    # The dotted folder's answer is asked only whether the mount refuses
+    # and then dropped, so the folder beside it has the whole allowance.
+    line = "rg -l ada /d/. /d/sub"
+    assert _run(AnsweringRAM(), line, max_memory=75_000) == _run(
+        RAMVFS(), line, max_memory=75_000
+    )

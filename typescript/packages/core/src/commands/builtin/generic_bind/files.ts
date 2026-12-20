@@ -169,13 +169,18 @@ export interface CommandFiles {
     text: string,
     opts: { wholeWord: boolean; ignoreCase: boolean; prune?: boolean },
   ) => Promise<PathSpec[] | null>
-  /** Grouped candidates for a directory, or null when the mount declines. */
+  /**
+   * Grouped candidates for a directory, or null when the mount declines. An
+   * answer the command drops (`kept: false`) holds none of the allowance its
+   * kept answers share.
+   */
   readonly searchFiles: (
     path: PathSpec,
     query: FileSearchQuery,
     run: {
       inline_bytes: number
       prune: boolean
+      kept?: boolean
     },
   ) => Promise<FileBatch | null>
   /** The lines of `path` that may contain `text`; null when the search cannot answer for this file. */
@@ -1443,16 +1448,18 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
         query: FileSearchQuery,
         run: Parameters<CommandFiles['searchFiles']>[2],
       ) => {
-        searchBudget ??= new BatchCollector()
+        const kept = run.kept ?? true
+        if (kept) searchBudget ??= new BatchCollector()
         const batch = (await call('search_files', path, [query], {
-          ...run,
-          search_budget: searchBudget,
+          inline_bytes: run.inline_bytes,
+          prune: run.prune,
+          search_budget: kept && searchBudget !== undefined ? searchBudget : new BatchCollector(),
         })) as FileBatch | null
         // With no literals an empty answer proves nothing: a mount that
         // matches only literals finds none in an empty list, so the walk
         // reads the files as when it declines.
         if (batch !== null && query.texts.length === 0 && batch.paths.size === 0) return null
-        searchAnswered ||= batch !== null
+        searchAnswered ||= kept && batch !== null
         return batch
       },
     ),

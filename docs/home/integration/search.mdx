@@ -205,8 +205,9 @@ metadata by naming the keyword parameters.
 
   `grep -v`, `rg -v`, output modes such as `rg --stats` and a pattern
   with no literal of 3 or more characters reach `search_files` with empty
-  `texts`; only the last comes with its `patterns`. Return `None`
-  (`null`) to let Mirage read the files instead.
+  `texts`; only the last comes with its `patterns`, and only when it is
+  typed on the line: patterns read from a file with `-f` come without
+  them. Return `None` (`null`) to let Mirage read the files instead.
 </Accordion>
 
 <Accordion title="Can I skip the directory listing too?">

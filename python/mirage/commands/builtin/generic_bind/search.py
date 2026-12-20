@@ -719,6 +719,7 @@ async def _asked(
     *,
     inline_bytes: int,
     prune: bool,
+    kept: bool = True,
 ) -> FileBatch | None:
     """The scope's answer to ``query``, or None when its mount declines
     or refuses the search. A mount refuses with a ValueError, whose
@@ -732,10 +733,12 @@ async def _asked(
         refusals (dict[str, str]): collects each refused scope's message.
         inline_bytes (int): the content the answer may carry.
         prune (bool): whether the answer may stand in for the walk.
+        kept (bool): whether the command keeps the answer; one it drops
+            holds none of the allowance its kept answers share.
     """
     try:
         return await files.search_files(
-            scope, query, inline_bytes=inline_bytes, prune=prune
+            scope, query, inline_bytes=inline_bytes, prune=prune, kept=kept
         )
     except UsageError:
         raise
@@ -762,7 +765,13 @@ async def _ask_refusal(
     """
     try:
         await _asked(
-            files, scope, query, refusals, inline_bytes=0, prune=False
+            files,
+            scope,
+            query,
+            refusals,
+            inline_bytes=0,
+            prune=False,
+            kept=False,
         )
     except OSError as exc:
         logger.debug("search refusal at %s: %s", scope.virtual, exc)

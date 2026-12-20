@@ -1687,16 +1687,19 @@ def command_files(
         *,
         inline_bytes: int,
         prune: bool,
+        kept: bool = True,
     ) -> FileBatch | None:
         nonlocal search_answered, search_budget
-        if search_budget is None:
+        if kept and search_budget is None:
             search_budget = BatchCollector()
+        # An answer the command drops (an ask whether the mount refuses)
+        # holds nothing of the allowance its kept answers share.
         batch = cast(
             FileBatch | None,
             await call(
                 "search_files",
                 path,
-                search_budget=search_budget,
+                search_budget=search_budget if kept else BatchCollector(),
                 query=query,
                 inline_bytes=inline_bytes,
                 prune=prune,
@@ -1707,7 +1710,7 @@ def command_files(
         # reads the files as when it declines.
         if batch is not None and not query.texts and not batch.paths:
             return None
-        search_answered |= batch is not None
+        search_answered |= kept and batch is not None
         return batch
 
     def answers(name: str) -> bool:

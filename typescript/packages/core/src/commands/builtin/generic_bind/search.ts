@@ -577,15 +577,16 @@ function queryFor(
  * the search. A mount refuses by throwing a plain `Error`, Python's
  * ValueError; its message is kept for the scope, and the walk then reports
  * the operand and reads nothing there. A subclass (a memory or policy
- * error, a usage error), a filesystem error or an abort is no refusal.
- * Mirrors Python's `_asked`.
+ * error, a usage error), a filesystem error or an abort is no refusal. An
+ * answer the command drops (`kept: false`) holds none of the allowance its
+ * kept answers share. Mirrors Python's `_asked`.
  */
 async function asked(
   files: CommandFiles,
   scope: PathSpec,
   query: FileSearchQuery,
   refusals: Map<string, string>,
-  options: { inline_bytes: number; prune: boolean },
+  options: { inline_bytes: number; prune: boolean; kept?: boolean },
 ): Promise<FileBatch | null> {
   try {
     return await files.searchFiles(scope, query, options)
@@ -615,7 +616,7 @@ async function askRefusal(
   refusals: Map<string, string>,
 ): Promise<void> {
   try {
-    await asked(files, scope, query, refusals, { inline_bytes: 0, prune: false })
+    await asked(files, scope, query, refusals, { inline_bytes: 0, prune: false, kept: false })
   } catch (err) {
     if (!isFsError(err) || hasAborted(files.signal)) throw err
     logger.debug?.(`search refusal at ${scope.virtual}: ${String(err)}`)

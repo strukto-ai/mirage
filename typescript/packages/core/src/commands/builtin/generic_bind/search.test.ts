@@ -16,7 +16,14 @@ import { expect, it, vi } from 'vitest'
 import { eacces } from '../../../errors/fs.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
-import { MountMode, PathSpec, type FileEntry, type FileSearchQuery } from '../../../types.ts'
+import {
+  FileStat,
+  FileType,
+  MountMode,
+  PathSpec,
+  type FileEntry,
+  type FileSearchQuery,
+} from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
@@ -128,10 +135,14 @@ async function run(
   hide?: string[],
   pins: Record<string, string> = {},
   deny?: string[],
+  maxMemory?: number,
 ): Promise<[string, string, number]> {
   for (const dir of ['/d', '/d/sub']) vfs.store.dirs.add(dir)
   for (const [key, data] of Object.entries(TREE)) vfs.store.files.set(key, ENC.encode(data))
-  const ws = new Workspace({ '/': vfs }, { mode: MountMode.WRITE })
+  const ws = new Workspace(
+    { '/': vfs },
+    { mode: MountMode.WRITE, ...(maxMemory === undefined ? {} : { maxMemory }) },
+  )
   for (const [path, rev] of Object.entries(pins)) ws.mount('/').revisions.set(path, rev)
   const scoped = hide !== undefined || deny !== undefined
   try {
@@ -828,3 +839,36 @@ it.each(['rg -lv ada /d', 'grep -rlv ada /d', 'rg -l ad /d/.'])(
     expect(await run(new FailingSearchRAM(), line)).toEqual(await run(new RAMVFS(), line))
   },
 )
+
+class AnsweringRAM extends RAMVFS {
+  override searchFiles(
+    scope: PathSpec,
+    _query: FileSearchQuery,
+    _controls: FileSearchControls,
+  ): BatchStream<FileEntry> {
+    const base = scope.virtual.replace(/\/+$/, '')
+    const key =
+      [...this.store.files.keys()]
+        .filter((k) => k.startsWith(`${base}/`))
+        .sort(compareCodePoints)[0] ?? ''
+    const stat = new FileStat({
+      name: key.split('/').at(-1) ?? '',
+      type: FileType.FILE,
+      size: this.store.files.get(key)?.byteLength ?? 0,
+    })
+    const path = mountedPath(scope, key.slice(base.length))
+    return (async function* () {
+      for (let i = 0; i < 200; i++) yield await Promise.resolve({ path, stat })
+    })()
+  }
+}
+
+// Twin of test_a_dropped_answer_holds_none_of_the_kept_answers_allowance: the
+// dotted folder's answer is asked only whether the mount refuses and then
+// dropped, so the folder beside it has the whole allowance.
+it('leaves a dropped answer out of the allowance kept answers share', async () => {
+  const line = 'rg -l ada /d/. /d/sub'
+  expect(await run(new AnsweringRAM(), line, undefined, {}, undefined, 75_000)).toEqual(
+    await run(new RAMVFS(), line, undefined, {}, undefined, 75_000),
+  )
+})

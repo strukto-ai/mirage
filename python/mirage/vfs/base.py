@@ -590,11 +590,12 @@ class BaseVFS:
         ``prog: operand: message`` for the scope's operand, read nothing
         below it and search the other operands, with the status of an
         operand they cannot read (2, or 0 under -q once a line matched).
-        A pattern with no literal of 3 or more characters asks with empty
-        ``texts`` and its ``patterns``; a search no index can narrow (-v,
-        or an output mode such as rg --stats) asks with empty ``texts``
-        and no ``patterns`` before it reads every file. Return None to
-        let the walk read the files.
+        A pattern typed on the line with no literal of 3 or more
+        characters asks with empty ``texts`` and its ``patterns``; a
+        search no index can narrow (-v, an output mode such as rg
+        --stats, or patterns read from a file with -f) asks with empty
+        ``texts`` and no ``patterns`` before it reads every file. Return
+        None to let the walk read the files.
 
         Args:
             scope (PathSpec): directory on this mount. Name each file
