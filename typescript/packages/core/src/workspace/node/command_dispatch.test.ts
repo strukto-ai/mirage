@@ -856,6 +856,7 @@ describe('a wrapper over a path-spelled program', () => {
     })
     try {
       await ws.shell("echo 'echo hi' > /s.sh")
+      await ws.dispatch('setattr', '/s.sh', [], { mode: 0o755 })
       const ran = await ws.shell('/s.sh')
       expect([ran.exitCode, text(ran.stdout)]).toEqual([0, 'hi\n'])
       expect((await ws.shell('/opt/ls')).exitCode).toBe(126)
@@ -1019,7 +1020,7 @@ describe('a path no file of Mirage answers', () => {
 
   it('runs in Mirage when Mirage holds the file', async () => {
     await withBox({}, async (ws, box) => {
-      await ws.shell("echo 'echo hi' > /data/s.sh")
+      await ws.shell("echo 'echo hi' > /data/s.sh; chmod +x /data/s.sh")
       const io = await ws.shell('/data/s.sh')
       expect([io.exitCode, text(io.stdout)]).toEqual([0, 'hi\n'])
       expect(box.ran).toEqual([])

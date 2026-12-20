@@ -94,7 +94,7 @@ from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.files import Files, reader_of
 from mirage.workspace.lookup.constants import SHELL_ONLY_BUILTINS
 from mirage.workspace.lookup.lookup import lookup_all
-from mirage.workspace.lookup.search import on_path
+from mirage.workspace.lookup.search import executable, on_path
 from mirage.workspace.lookup.types import Consumer, FoundFile, OffPath
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.session import SessionState, env_snapshot
@@ -171,7 +171,8 @@ class HeadAnswer:
         failure (str | None): the error it fails with (``No such file
             or directory``, ``Permission denied``); None when it runs.
         file (str | None): the file in the workspace PATH found for the
-            name, which runs by its path; None where it found none.
+            name, which runs by its path; for a path that cannot run,
+            the one it resolves to, which ``exec`` names; None otherwise.
         shadowed (bool): a shell function of the name stands in front
             of the program, which the run passes over.
     """
@@ -196,11 +197,13 @@ async def program_head(
 
     A head carrying a slash is a file the loader runs, which no
     builtin, function or CLI can claim, so it is statted where the
-    line would read it. Any other head is searched on PATH, as
-    ``execvp`` searches it: a file in the workspace runs, one without an
-    execute bit is ``Permission denied``, and a name PATH reaches none
-    of Mirage's programs for is missing. Where PATH leaves it to them,
-    it is looked up by name across the layers dispatch consults. A
+    line would read it: one the loader does not run (no execute bit, a
+    directory, a pipe) is ``Permission denied``, as on PATH. Any other
+    head is searched on PATH, as ``execvp`` searches it: a file in the
+    workspace runs, one without an execute bit is ``Permission
+    denied``, and a name PATH reaches none of Mirage's programs for is
+    missing. Where PATH leaves it to them, it is looked up by name
+    across the layers dispatch consults. A
     shell function is not found either, nor a builtin that is the
     shell's own: GNU execs the head through ``execvp``, which sees
     programs and nothing the shell defined, so ``f(){ :; }; find d
@@ -228,11 +231,13 @@ async def program_head(
     """
     missing = "No such file or directory"
     if "/" in head:
-        gone = (
-            stat_path is not None
-            and await stat_path(resolve_path(head, cwd)) is None
-        )
-        return HeadAnswer(missing if gone else None)
+        target = resolve_path(head, cwd)
+        row = await stat_path(target) if stat_path is not None else None
+        if stat_path is not None and row is None:
+            return HeadAnswer(missing, target)
+        if row is not None and not executable(row):
+            return HeadAnswer("Permission denied", target)
+        return HeadAnswer(None)
     sess = session
     if sess is None:
         return HeadAnswer(None)

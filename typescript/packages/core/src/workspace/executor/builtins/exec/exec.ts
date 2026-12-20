@@ -71,7 +71,7 @@ import {
   RedirectKind,
   type TSNodeLike,
 } from '../../../../shell/types.ts'
-import { PathSpec } from '../../../../types.ts'
+import { FileType, PathSpec } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
@@ -115,10 +115,12 @@ const logger = getLogger('mirage.workspace.executor.builtins.exec.exec')
  * run, and the replaced shell's actions go with it, EXIT included. A head no
  * program answers to (a builtin of the shell's own, a function, nothing) is
  * `exec: NAME: not found`, which ends the shell with 127 and runs its EXIT
- * action, as bash's does; a file PATH finds without an execute bit ends it
- * with 126, as the loader refuses it (`statPath` searches PATH for CMD as
- * the loader does; null leaves it to the name). `-c` runs CMD with an
- * empty environment; `-a` and
+ * action, as bash's does; a path that names no file is the loader's `No
+ * such file or directory` under the path it resolves to, also 127, and a
+ * file PATH finds or a path names without an execute bit ends it with 126,
+ * as the loader refuses it, as does a directory, which bash names one (`Is a
+ * directory`) (`statPath` searches PATH for CMD as the loader does; null
+ * leaves it to the name). `-c` runs CMD with an empty environment; `-a` and
  * `-l` name an argv[0] that mirage's programs do not read, and are refused.
  * The redirect-only form (`exec > file`) never reaches here: it is a
  * redirected statement, handled where redirects are applied.
@@ -162,16 +164,23 @@ export async function handleExecCommand(
   const answer = await programHead(head, session, registry, session.cwd, statPath, links, false)
   if (answer.failure === 'Permission denied' && answer.file !== null) {
     const refusedFile = answer.file
+    const row = statPath !== null ? await statPath(refusedFile) : null
+    const why = row !== null && row.type === FileType.DIRECTORY ? 'Is a directory' : answer.failure
     throw new ExitSignal(
       CANNOT_EXECUTE_STATUS,
       concat([
-        encodeText(`${shellVoice()}${refusedFile}: Permission denied\n`),
-        builtinError('exec', `${refusedFile}: cannot execute: Permission denied`),
+        encodeText(`${shellVoice()}${refusedFile}: ${why}\n`),
+        builtinError('exec', `${refusedFile}: cannot execute: ${why}`),
       ]),
     )
   }
   if (answer.failure !== null) {
-    throw new ExitSignal(NOT_FOUND_STATUS, builtinError('exec', `${head}: not found`))
+    throw new ExitSignal(
+      NOT_FOUND_STATUS,
+      head.includes('/') && answer.file !== null
+        ? encodeText(`${shellVoice()}${answer.file}: ${answer.failure}\n`)
+        : builtinError('exec', `${head}: not found`),
+    )
   }
   // The file bash's search found runs by its path, as bash execs it.
   const ran = answer.file === null ? words : [ranFile(answer.file), ...words.slice(1)]

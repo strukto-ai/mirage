@@ -56,7 +56,9 @@ import { ExecutionNode } from '../../../types.ts'
  * what the wrapper changed. `warned` is what the wrapper says before it runs
  * the program; its stderr goes to `sink`, where the wrapper's statement
  * writes, in order with its stdout, or lands on the result without one.
- * Mirrors Python's `_run_program`.
+ * `failure` leads the report of a program its line cannot run, in the
+ * wrapper's words (`nohup: failed to run command './x'`); null leaves the
+ * program's own. Mirrors Python's `_run_program`.
  */
 function runProgram(
   executeFn: ExecuteFn,
@@ -68,26 +70,30 @@ function runProgram(
   warned = '',
   sink?: JobConsole,
   broken: [Uint8Array, number] | null = null,
+  failure: string | null = null,
 ): RedirectResult {
   const node = new ExecutionNode({ command: name })
   const [stdout, io] = lineOutput(
     async (relay, signal) => {
       if (warned !== '') await relay.emit(Channel.STDERR, encodeText(warned))
-      return setProgramInvocation(session, () =>
-        setTraits(traits, async () => {
-          const ran = await executeFn(line, {
-            sessionId: session.sessionId,
-            signal,
-            sink: relay,
-            ...(stdin !== null ? { stdin } : {}),
-          })
-          for await (const chunk of chunks(ran.stdout ?? new Uint8Array()))
-            await relay.emit(Channel.STDOUT, chunk)
-          for await (const chunk of chunks(ran.stderr ?? new Uint8Array()))
-            await relay.emit(Channel.STDERR, chunk)
-          node.exitCode = ran.exitCode
-          return new IOResult({ exitCode: ran.exitCode })
-        }),
+      return setProgramInvocation(
+        session,
+        () =>
+          setTraits(traits, async () => {
+            const ran = await executeFn(line, {
+              sessionId: session.sessionId,
+              signal,
+              sink: relay,
+              ...(stdin !== null ? { stdin } : {}),
+            })
+            for await (const chunk of chunks(ran.stdout ?? new Uint8Array()))
+              await relay.emit(Channel.STDOUT, chunk)
+            for await (const chunk of chunks(ran.stderr ?? new Uint8Array()))
+              await relay.emit(Channel.STDERR, chunk)
+            node.exitCode = ran.exitCode
+            return new IOResult({ exitCode: ran.exitCode })
+          }),
+        failure,
       )
     },
     0,
@@ -151,6 +157,7 @@ export async function handleWrapper(
   const program = args.slice(answer.runsFrom)
   const wrapped = caller.process?.wrap(traits, line, execs(program, session, registry, routing))
   const worn = wrapped === true ? { ...traits, leads: false } : traits
+  const cannotRun = PROGRAM_WRAPPERS.get(name)?.cannotRun ?? null
   return runProgram(
     executeFn,
     name,
@@ -161,6 +168,9 @@ export async function handleWrapper(
     warned,
     sink,
     brokenPipe(program, session),
+    cannotRun === null
+      ? null
+      : cannotRun.replace(/: \{reason\}\n$/, '').replace('{name}', () => program[0] ?? ''),
   )
 }
 

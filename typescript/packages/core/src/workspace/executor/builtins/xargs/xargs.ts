@@ -25,7 +25,7 @@ import {
   unknownOptionError,
   usageHint,
 } from '../../../../commands/spec/usage.ts'
-import { boundedMapStream } from '../../../../concurrency/limiter.ts'
+import { boundedMapStream, ConcurrencyLimiter } from '../../../../concurrency/limiter.ts'
 import {
   ENOENT_REASON,
   setProgramInvocation,
@@ -59,10 +59,10 @@ import { mergeSignals } from '../../../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../../../utils/async_context.ts'
 import { concat, findBytes } from '../../../../utils/bytes.ts'
 import { shellQuote } from '../../../../utils/quote.ts'
-import { FileType, PathSpec } from '../../../../types.ts'
+import { FileStat, PathSpec } from '../../../../types.ts'
 import type { EvaluationContext } from '../../../evaluation.ts'
 import { execs, shellProgram } from '../../../lookup/lookup.ts'
-import { execFailure, statBy } from '../../../lookup/search.ts'
+import { execFailure, executable, statBy } from '../../../lookup/search.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import { VarAttr } from '../../../../shell/variable.ts'
 import type { SessionState } from '../../../session/session.ts'
@@ -952,10 +952,11 @@ function notRun(name: string, status: number, said: Uint8Array): boolean {
 
 /**
  * What xargs says, and the status it stops with, when it cannot exec its
- * command: 127 for nothing to run, 126 for a directory, a file PATH finds
- * without an execute bit, or a path exec refuses (`./file/child` is not a
- * directory), as GNU's exec answers; null when the command runs. Mirrors
- * Python's _unrunnable.
+ * command: 127 for nothing to run, 126 for a path the loader does not run (a
+ * directory, a pipe, a file without an execute bit), a file PATH finds
+ * without one, or a path exec refuses (`./file/child` is not a directory),
+ * as GNU's exec answers; null when the command runs. Mirrors Python's
+ * _unrunnable.
  */
 async function unrunnable(
   name: string,
@@ -984,7 +985,7 @@ async function unrunnable(
     if (said === null) throw err
     return [`xargs: ${name}: ${said}\n`, CANNOT_EXECUTE_STATUS]
   }
-  if ((row as { type?: string } | null)?.type === FileType.DIRECTORY) {
+  if (row instanceof FileStat && !executable(row)) {
     return [`xargs: ${name}: Permission denied\n`, CANNOT_EXECUTE_STATUS]
   }
   return null
@@ -1039,14 +1040,21 @@ async function drainChild(
  * Messages keep their place among the runs. A command nobody provides stops
  * xargs with GNU's 127 before it runs, one exiting 255 stops it with 124 once
  * it has run, and one a signal ends stops it with 125, each after GNU's
- * diagnostic; the commands already running finish. Each command is a process
- * xargs forks, a child of xargs's own, which its program then is (a nested
- * shell's `$$`), on a fork of the session, so one cannot see another's
- * variables; each drains inside its fork, since a stream can still read the
- * ambient session. Where the async context cannot keep concurrent forks apart
- * (a browser without AsyncLocalStorage) the lines run one at a time. The
- * results come back in input order, which is the order their output is
- * written in, with the stop status so far.
+ * diagnostic. The commands already running finish, each said if it too exits
+ * 255 or dies of a signal: a signal's 125 outranks 255's 124, which outranks a
+ * command xargs could not run. Each command is tried before the next is, as
+ * GNU's exec is, so once one cannot run a later one is neither tried nor
+ * traced; one already taken in when another exits 255 or dies of a signal
+ * still runs, as GNU has started it by then. Each command is a process xargs
+ * forks, a child of xargs's own, which its program then is (a nested shell's
+ * `$$`), on a fork of the session, so one cannot see another's variables;
+ * each drains inside its fork, since a stream can still read the ambient
+ * session. Where the async context cannot keep concurrent forks apart (a
+ * browser without AsyncLocalStorage) the lines run one at a time. The results
+ * come back in input order, which is the order their output is written in,
+ * with the stop status so far. GNU writes its own lines (a trace, a refusal, a
+ * status) as things happen, so under -P one it writes while an earlier command
+ * still runs comes here after that command's lines.
  */
 async function* runLines(
   executeFn: ExecuteFn,
@@ -1082,6 +1090,8 @@ async function* runLines(
   const stopping = new AbortController()
   // Read through a call: another command may stop the run during an await.
   const stopped = (): boolean => stop !== null
+  const trying = new ConcurrencyLimiter(1)
+  let execFailed = false
   const taken = new Set<number>()
   const stdin = opts.stdin == null ? new DeviceInput() : new SharedStdin(opts.stdin)
   // xargs execs its command, so a builtin that is also a program answers
@@ -1160,14 +1170,28 @@ async function* runLines(
     const words = event.map(decodeText)
     const name = words[0] ?? ''
     if (opts.trace === true) slot.push(new IOResult({ stderr: encodeText(trace(event)) }))
-    const refused =
-      registry !== null
-        ? await unrunnable(name, session, registry, opts.dispatch ?? null, opts.links ?? null)
-        : null
+    let refused: [string, number] | null = null
+    const release = await trying.acquire(signal)
+    try {
+      if (execFailed) return { results: [] }
+      if (registry !== null)
+        refused = await unrunnable(
+          name,
+          session,
+          registry,
+          opts.dispatch ?? null,
+          opts.links ?? null,
+        )
+      execFailed = refused !== null
+    } finally {
+      release()
+    }
     if (refused !== null) {
       const [line, code] = refused
       slot.push(new IOResult({ stderr: encodeText(line), exitCode: code }))
-      stop = code
+      // A command that exited 255 or died of a signal while this one was
+      // checked outranks it.
+      stop ??= code
       stopping.abort()
       return { results: slot }
     }
@@ -1189,9 +1213,12 @@ async function* runLines(
             : io.exitCode === 255
               ? `xargs: ${name}: exited with status 255; aborting\n`
               : null
-        if (reported !== null && !stopped()) {
+        if (reported !== null) {
           io.stderr = (await io.merge(new IOResult({ stderr: encodeText(reported) }))).stderr
-          stop = signaled === null ? 124 : SIGNALED_STATUS
+          // Each is said, even once xargs has stopped, and xargs ends with
+          // 125 if one died of a signal, else 124.
+          if (signaled !== null) stop = SIGNALED_STATUS
+          else if (stop !== SIGNALED_STATUS) stop = 124
           stopping.abort()
         }
       } catch (error) {

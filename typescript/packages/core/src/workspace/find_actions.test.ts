@@ -530,8 +530,9 @@ describe('find -exec isolation', () => {
 
   it('runs a slash-carrying -exec head through the loader', async () => {
     // bash hands a slash-carrying head to the loader, so a workspace
-    // script runs; one that is not there is GNU's execvp line, per match,
-    // with find's exit status untouched.
+    // script with an execute bit runs; one without it, a directory, or
+    // one that is not there, is GNU's execvp line, per match, with find's
+    // exit status untouched.
     const ws = singleMountWs()
     const out = async (line: string): Promise<[string, string, number]> => {
       const r = await ws.shell(line)
@@ -541,6 +542,12 @@ describe('find -exec isolation', () => {
       await ws.shell(
         "mkdir -p /w/d; touch /w/d/a.txt; printf '#!/bin/sh\\necho ran $1\\n' > /w/check.sh; cd /w",
       )
+      expect(await out('find d -name a.txt -exec ./check.sh {} \\; -print')).toEqual([
+        '',
+        "find: './check.sh': Permission denied\n",
+        0,
+      ])
+      await ws.shell('chmod +x /w/check.sh')
       expect(await out('find d -name a.txt -exec ./check.sh {} \\; -print')).toEqual([
         'ran d/a.txt\nd/a.txt\n',
         '',
@@ -554,6 +561,11 @@ describe('find -exec isolation', () => {
       expect(await out('find d -name a.txt -exec ./missing.sh {} \\; -print')).toEqual([
         '',
         "find: './missing.sh': No such file or directory\n",
+        0,
+      ])
+      expect(await out('find d -name a.txt -exec ./d {} \\; -print')).toEqual([
+        '',
+        "find: './d': Permission denied\n",
         0,
       ])
     } finally {

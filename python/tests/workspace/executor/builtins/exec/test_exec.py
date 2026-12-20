@@ -118,6 +118,22 @@ async def test_exec_command_runs_and_ends_the_line():
     io = await ws.shell("exec nosuchcmd; echo after", session_id="reader")
     assert (io.exit_code, await io.stdout_str()) == (127, "")
     assert io.stderr == b"bash: line 1: exec: nosuchcmd: not found\n"
+    io = await ws.shell(
+        "mkdir -p /data/dir; printf 'echo ran\\n' > /data/run.sh; "
+        "(exec /data/nope.sh); (cd /data && exec ./run.sh); (exec /data/dir); "
+        "(exec <(echo echo hi))",
+        session_id="reader",
+    )
+    assert io.exit_code == 126
+    assert io.stderr == (
+        b"bash: line 1: /data/nope.sh: No such file or directory\n"
+        b"bash: line 1: /data/run.sh: Permission denied\n"
+        b"bash: line 1: exec: /data/run.sh: cannot execute: Permission denied\n"
+        b"bash: line 1: /data/dir: Is a directory\n"
+        b"bash: line 1: exec: /data/dir: cannot execute: Is a directory\n"
+        b"bash: line 1: /dev/fd/63: Permission denied\n"
+        b"bash: line 1: exec: /dev/fd/63: cannot execute: Permission denied\n"
+    )
     io = await ws.shell("echo survived", session_id="reader")
     assert await io.stdout_str() == "survived\n"
     await ws.close()

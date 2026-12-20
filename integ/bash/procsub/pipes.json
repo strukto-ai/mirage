@@ -1229,11 +1229,11 @@
         "disk",
         "opfs"
       ],
-      "command": "f() { [[ -p $1 ]]; echo $?; [ -p /dev/null ]; echo $?; [ -x \"$1\" ]; echo $?; chmod 700 \"$1\"; [ -x \"$1\" ]; echo $?; }; f <(true)",
+      "command": "f() { [[ -p $1 ]]; echo $?; [ -p /dev/null ]; echo $?; [ -x \"$1\" ]; echo $?; chmod 700 \"$1\"; [ -x \"$1\" ]; echo $?; \"$1\"; echo $?; }; f <(true); <(yes); echo $?; (exec <(echo echo hi)); echo $?",
       "expect": {
         "exit": 0,
-        "stdout": "0\n1\n1\n0\n",
-        "stderr": ""
+        "stdout": "0\n1\n1\n0\n126\n126\n126\n",
+        "stderr": "environment: line 1: /dev/fd/63: Permission denied\nbash: line 1: /dev/fd/63: Permission denied\nbash: line 1: /dev/fd/63: Permission denied\nbash: line 1: exec: /dev/fd/63: cannot execute: Permission denied\n"
       }
     },
     {

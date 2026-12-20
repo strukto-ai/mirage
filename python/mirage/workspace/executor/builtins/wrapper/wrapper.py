@@ -71,6 +71,7 @@ def _run_program(
     warned: str = "",
     sink: JobConsole | None = None,
     broken: tuple[bytes, int] | None = None,
+    failure: str | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a wrapper's program in Mirage, as the program it execs, its
     output handed over as it runs: the process it runs as, and all it
@@ -89,13 +90,16 @@ def _run_program(
         broken (tuple[bytes, int] | None): what the program says and ends
             with when its reader leaves first and its shell ignores
             SIGPIPE (``broken_pipe``).
+        failure (str | None): what leads the report of a program its
+            line cannot run, in the wrapper's words (``nohup: failed to
+            run command './x'``); None leaves the program's own.
     """
     node = ExecutionNode(command=name)
 
     async def run(relay: JobConsole) -> IOResult:
         if warned:
             await relay.emit(Channel.STDERR, encode_text(warned))
-        token = set_program_invocation(session)
+        token = set_program_invocation(session, failure)
         worn = set_traits(traits)
         try:
             ran = await execute_fn(
@@ -201,6 +205,9 @@ async def handle_wrapper(
         warned,
         sink,
         broken_pipe(args[answer.runs_from :], session),
+        PROGRAM_WRAPPERS[name]
+        .cannot_run.removesuffix(": {reason}\n")
+        .format(name=args[answer.runs_from]),
     )
 
 

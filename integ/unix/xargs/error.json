@@ -639,11 +639,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'a\\nb\\n' | xargs -n1 sh -c 'echo $0; exit 255'; echo code=$?; printf 'a\\nb\\n' | xargs -n1 sh -c 'exit 127'; echo code=$?",
+      "command": "printf 'a\\nb\\n' | xargs -n1 sh -c 'echo $0; exit 255'; echo code=$?; printf 'a\\nb\\n' | xargs -n1 sh -c 'exit 127'; echo code=$?; printf 'a\\nb\\n' | xargs -P2 -n1 sh -c 'sleep 0.3; echo $0; exit 255' | sort; echo \"code=${PIPESTATUS[1]}\"",
       "expect": {
         "exit": 0,
-        "stdout": "a\ncode=124\ncode=123\n",
-        "stderr": "xargs: sh: exited with status 255; aborting\n"
+        "stdout": "a\ncode=124\ncode=123\na\nb\ncode=124\n",
+        "stderr": "xargs: sh: exited with status 255; aborting\nxargs: sh: exited with status 255; aborting\nxargs: sh: exited with status 255; aborting\n"
       }
     },
     {
@@ -989,11 +989,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'a\\nb\\n' | xargs -n1 sh -c 'kill -TERM $$; echo no'; echo rc=$?",
+      "command": "printf 'a\\nb\\n' | xargs -n1 sh -c 'kill -TERM $$; echo no'; echo rc=$?; printf 'a\\nb\\n' | xargs -P2 -n1 sh -c 'sleep 0.3; [ $0 = a ] && exit 255; sleep 0.3; kill -TERM $$'; echo rc=$?; printf 'a\\nb\\n' | xargs -P2 -n1 sh -c 'sleep 0.3; [ $0 = a ] && kill -TERM $$; sleep 0.3; exit 255'; echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "rc=125\n",
-        "stderr": "xargs: sh: terminated by signal 15\n"
+        "stdout": "rc=125\nrc=125\nrc=125\n",
+        "stderr": "xargs: sh: terminated by signal 15\nxargs: sh: exited with status 255; aborting\nxargs: sh: terminated by signal 15\nxargs: sh: terminated by signal 15\nxargs: sh: exited with status 255; aborting\n"
       }
     },
     {

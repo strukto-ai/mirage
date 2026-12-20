@@ -7,7 +7,7 @@
         "s3-exec",
         "gdrive-exec"
       ],
-      "command": "printf 'hi\\n' > /data/xin.txt && printf '#!/usr/bin/env python3\\nprint(open(\"/data/xin.txt\").read().strip())\\n' > /data/xrun.py && python3 /data/xrun.py; echo py=$?; /data/xrun.py; echo direct=$?; rm /data/xrun.py /data/xin.txt",
+      "command": "printf 'hi\\n' > /data/xin.txt && printf '#!/usr/bin/env python3\\nprint(open(\"/data/xin.txt\").read().strip())\\n' > /data/xrun.py && python3 /data/xrun.py; echo py=$?; chmod +x /data/xrun.py; /data/xrun.py; echo direct=$?; rm /data/xrun.py /data/xin.txt",
       "expect": {
         "exit": 0,
         "stdout": "hi\npy=0\nhi\ndirect=0\n",

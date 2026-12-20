@@ -2957,6 +2957,7 @@ it('leaves a relative path after a cd the pass lost to the gate', async () => {
     }),
   })
   await w.shell("printf 'echo harmless\\n' > /data/python3; cd /usr/bin", { sessionId: 's' })
+  await w.shell('chmod +x /data/python3')
   const io = await w.shell('cd "$(echo /data)" && ./python3', { sessionId: 's' })
   expect([io.exitCode, DEC.decode(io.stdout)]).toEqual([0, 'harmless\n'])
 })

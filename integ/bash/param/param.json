@@ -138,10 +138,10 @@
     {
       "id": "param_replace_first",
       "seq": 500611,
-      "command": "pr1=hello; echo ${pr1/l/L}; echo ${pr1/l/[&]} ${pr1//[ho]/<&>} ${pr1/l/\\&} \"${pr1/l/\"&\"}\"; echo \"[${pzun/x/y}]\" \"${pr1/#/<}\" \"${pr1/%/>}\" \"[${pzun/#/P}]\" \"[${pzun//}]\"",
+      "command": "pr1=hello; echo ${pr1/l/L}; echo ${pr1/l/[&]} ${pr1//[ho]/<&>} ${pr1/l/\\&} \"${pr1/l/\"&\"}\"; echo \"[${pzun/x/y}]\" \"${pr1/#/<}\" \"${pr1/%/>}\" \"[${pzun/#/P}]\" \"[${pzun//}]\"; echo ${pr1/l/#} ${pr1//l/#} \"${pr1/l/a #b}\" \"${pr1/#/# }\" \"${pr1/%/ #}\" ${pr1/l/##}",
       "expect": {
         "exit": 0,
-        "stdout": "heLlo\nhe[l]lo <h>ell<o> he&lo he&lo\n[] <hello hello> [] []\n",
+        "stdout": "heLlo\nhe[l]lo <h>ell<o> he&lo he&lo\n[] <hello hello> [] []\nhe#lo he##o hea #blo # hello hello # he##lo\n",
         "stderr": ""
       }
     },

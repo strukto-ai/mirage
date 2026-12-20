@@ -28,7 +28,7 @@
     {
       "id": "exec_path_refuses_elf",
       "seq": 10000006,
-      "command": "printf '\\177ELF\\002\\001\\001\\000binarydata' > /data/issue1556-elf; /data/issue1556-elf; echo rc=$?; echo alive",
+      "command": "printf '\\177ELF\\002\\001\\001\\000binarydata' > /data/issue1556-elf; chmod +x /data/issue1556-elf; /data/issue1556-elf; echo rc=$?; echo alive",
       "expect": {
         "exit": 0,
         "stdout": "rc=126\nalive\n",
@@ -48,7 +48,7 @@
     {
       "id": "exec_path_refuses_non_elf_binary",
       "seq": 10000008,
-      "command": "printf 'MZ\\000binarydata' > /data/issue1556-exe; command /data/issue1556-exe",
+      "command": "printf 'MZ\\000binarydata' > /data/issue1556-exe; chmod +x /data/issue1556-exe; command /data/issue1556-exe",
       "expect": {
         "exit": 126,
         "stdout": "",

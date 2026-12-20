@@ -40,35 +40,72 @@ def _run(ws: Workspace, line: str):
 
 
 def test_slash_head_word_runs_the_file(ws):
-    _run(ws, "printf 'echo ran\\n' > /work/run.sh")
+    _run(ws, "printf 'echo ran\\n' > /work/run.sh; chmod +x /work/run.sh")
     result = _run(ws, "/work/run.sh")
     assert result.exit_code == 0
     assert result.stdout == b"ran\n"
 
 
+@pytest.mark.parametrize(
+    "line,named",
+    [
+        ("/work/run.sh", "/work/run.sh"),
+        ("cd /work && ./run.sh", "./run.sh"),
+        ("command /work/run.sh", "/work/run.sh"),
+        ("/work/binary", "/work/binary"),
+        ("<(echo echo hi)", "/dev/fd/63"),
+        ("<(yes)", "/dev/fd/63"),
+    ],
+)
+def test_a_file_without_an_execute_bit_is_refused(ws, line, named):
+    # The loader refuses a file with no execute bit before it looks at
+    # what it holds, as a PATH search refuses one; chmod lets it run. A
+    # process substitution's pipe is no regular file and never runs, and
+    # is refused before it is read, so an endless producer ends too.
+    _run(ws, "printf 'echo ran\\n' > /work/run.sh")
+    asyncio.run(
+        ws.dispatch(
+            "write", PathSpec.from_str_path("/work/binary"), data=b"\x7fELF\0"
+        )
+    )
+    result = _run(ws, line)
+    assert result.exit_code == 126
+    assert result.stdout == b""
+    assert (
+        result.stderr == f"bash: line 1: {named}: Permission denied\n".encode()
+    )
+    _run(ws, "chmod +x /work/run.sh")
+    assert _run(ws, "/work/run.sh").stdout == b"ran\n"
+
+
 def test_relative_path_resolves_against_cwd(ws):
-    _run(ws, "printf 'echo rel\\n' > /work/run.sh")
+    _run(ws, "printf 'echo rel\\n' > /work/run.sh; chmod +x /work/run.sh")
     result = _run(ws, "cd /work && ./run.sh")
     assert result.stdout == b"rel\n"
 
 
 @pytest.mark.parametrize(
-    "line",
+    "line,by_path",
     [
-        "bash /work/run.sh",
-        "sh /work/run.sh",
-        "/work/run.sh",
-        "cd /work && ./run.sh",
-        "source /work/run.sh",
-        ". /work/run.sh",
+        ("bash /work/run.sh", False),
+        ("sh /work/run.sh", False),
+        ("/work/run.sh", True),
+        ("cd /work && ./run.sh", True),
+        ("source /work/run.sh", False),
+        (". /work/run.sh", False),
     ],
 )
-def test_scripts_need_no_exec_mode(ws, line):
+def test_scripts_need_no_exec_mode(ws, line, by_path):
     # EXEC is the interpreters' grant: the shell runs a script itself
     # and checks each of its commands like a typed one, while a python3
-    # shebang hands the file to python3, which checks.
+    # shebang hands the file to python3, which checks. Only a run by
+    # path needs the execute bit: bash, sh, source and `.` read the
+    # file without one.
     _run(ws, "printf 'echo ran\\n' > /work/run.sh")
     _run(ws, "printf '#!/usr/bin/env python3\\nprint(1)\\n' > /work/run.py")
+    _run(ws, "chmod +x /work/run.py")
+    if by_path:
+        _run(ws, "chmod +x /work/run.sh")
     assert _run(ws, "python3 /work/run.py").exit_code == 126
     assert _run(ws, "/work/run.py").exit_code == 126
     result = _run(ws, line)
@@ -81,15 +118,28 @@ def test_script_gets_dollar_zero_and_positionals(ws):
     # `sh FILE` shows identically, so the line ends on a literal and
     # this pins only what path execution adds.
     _run(ws, "printf 'echo $0:$1:end\\n' > /work/args.sh")
+    _run(ws, "chmod +x /work/args.sh")
     result = _run(ws, "/work/args.sh a b")
     assert result.stdout == b"/work/args.sh:a:end\n"
 
 
 def test_shebang_interpreter_options_apply(ws):
     _run(ws, "printf '#!/bin/bash -x\\necho traced\\n' > /work/t.sh")
+    _run(ws, "chmod +x /work/t.sh")
     result = _run(ws, "/work/t.sh")
     assert result.stdout == b"traced\n"
     assert result.stderr == b"+ echo traced\n"
+
+
+def test_a_pipe_with_an_execute_bit_is_refused(ws):
+    # Only a regular file runs: a process substitution's pipe given an
+    # execute bit is still no program.
+    result = _run(ws, 'f() { chmod 700 "$1"; "$1"; }; f <(echo echo hi)')
+    assert result.exit_code == 126
+    assert result.stdout == b""
+    assert result.stderr == (
+        b"environment: line 1: /dev/fd/63: Permission denied\n"
+    )
 
 
 def test_missing_file_is_127(ws):
@@ -101,21 +151,31 @@ def test_missing_file_is_127(ws):
 
 
 def test_directory_is_126(ws):
+    # The loader refuses a directory as EACCES: the shell names it a
+    # directory, a program that execs it says the loader's words.
     _run(ws, "mkdir -p /work/adir")
     result = _run(ws, "/work/adir")
     assert result.exit_code == 126
     assert result.stderr == b"bash: line 1: /work/adir: Is a directory\n"
+    result = _run(ws, "env /work/adir; echo $?; timeout 5 /work/adir")
+    assert result.exit_code == 126
+    assert result.stdout == b"126\n"
+    assert result.stderr == (
+        b"env: '/work/adir': Permission denied\n"
+        b"timeout: failed to run command '/work/adir': Permission denied\n"
+    )
 
 
 def test_unknown_interpreter_reports_command_not_found(ws):
     _run(ws, "printf '#!/usr/bin/env ruby\\nputs 1\\n' > /work/r.rb")
+    _run(ws, "chmod +x /work/r.rb")
     result = _run(ws, "/work/r.rb")
     assert result.exit_code == 127
     assert result.stderr == b"bash: line 1: ruby: command not found\n"
 
 
 def test_child_shell_state_does_not_leak(ws):
-    _run(ws, "printf 'cd /work\\nexit 3\\n' > /child.sh")
+    _run(ws, "printf 'cd /work\\nexit 3\\n' > /child.sh; chmod +x /child.sh")
     result = _run(ws, '/child.sh; echo "$?:$(pwd)"')
     assert result.stdout == b"3:/\n"
 
@@ -166,6 +226,7 @@ def test_a_hide_sees_the_executed_file():
         assert result.exit_code == 127, line
         assert b"No such file or directory" in result.stderr, line
         assert result.stdout == b"", line
+    _run(ws, "chmod +x /data/ok.sh")
     outside = _run(ws, "/data/ok.sh")
     assert outside.exit_code == 0
     assert outside.stdout == b"fine\n"
@@ -173,6 +234,7 @@ def test_a_hide_sees_the_executed_file():
 
 def test_env_split_string_shebang_runs_with_options(ws):
     _run(ws, "printf '#!/usr/bin/env -S bash -x\\necho ok\\n' > /work/s.sh")
+    _run(ws, "chmod +x /work/s.sh")
     result = _run(ws, "/work/s.sh")
     assert result.stdout == b"ok\n"
     assert result.stderr == b"+ echo ok\n"
@@ -246,6 +308,7 @@ def test_binary_execution_refused_before_parsing(ws, data, command):
     asyncio.run(
         ws.dispatch("write", PathSpec.from_str_path("/work/binary"), data=data)
     )
+    _run(ws, "chmod +x /work/binary")
     result = _run(ws, command)
     assert result.exit_code == 126
     assert not result.stdout
@@ -276,6 +339,7 @@ def test_binary_probe_preserves_shell_text_rules(ws, data, command, expected):
     asyncio.run(
         ws.dispatch("write", PathSpec.from_str_path("/work/text"), data=data)
     )
+    _run(ws, "chmod +x /work/text")
     result = _run(ws, command)
     assert result.exit_code == 0
     assert result.stdout == expected

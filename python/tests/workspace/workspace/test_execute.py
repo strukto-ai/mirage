@@ -901,6 +901,36 @@ async def test_invocation_shell_reenters_exact_session_and_expires(line):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line", ["again", "nohup again", "nice again", "timeout 5 again"]
+)
+async def test_invocation_shell_failure_is_the_shell_s_own(line):
+    # The handler's line is the shell's own, as `sh -c` runs one: a name
+    # it cannot find is not reported in the words of the program that
+    # started the handler.
+    ws = _make_ws()
+
+    async def again(config, paths, texts, ctx):
+        inner = await ctx.shell("nosuch")
+        return inner.stdout, inner
+
+    ws.register_cli(
+        "again",
+        CLI(
+            spec=CommandSpec(name="again"), handlers={"": CLIHandler(fn=again)}
+        ),
+    )
+    try:
+        io = await ws.shell(line)
+        assert await io.stderr_str() == (
+            "bash: line 1: nosuch: command not found\n"
+        )
+        assert io.exit_code == 127
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("named", [False, True])
 async def test_invocation_shell_does_not_admit_unrelated_calls(named):
     ws = _make_ws()

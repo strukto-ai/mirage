@@ -73,7 +73,7 @@ import { environmentBytes } from './builtins/shared.ts'
 import { forkCommand } from './fork.ts'
 import { SHELL_ONLY_BUILTINS } from '../lookup/constants.ts'
 import { lookupAll } from '../lookup/lookup.ts'
-import { onPath } from '../lookup/search.ts'
+import { executable, onPath } from '../lookup/search.ts'
 import { Consumer, OffPath } from '../lookup/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
@@ -130,7 +130,11 @@ export interface HeadAnswer {
    * denied`); null when it runs.
    */
   readonly failure: string | null
-  /** The file in the workspace PATH found for the name, which runs by its path; null where it found none. */
+  /**
+   * The file in the workspace PATH found for the name, which runs by its
+   * path; for a path that cannot run, the one it resolves to, which `exec`
+   * names; null otherwise.
+   */
   readonly file: string | null
   /** A shell function of the name stands in front of the program, which the run passes over. */
   readonly shadowed: boolean
@@ -149,14 +153,15 @@ export function ranFile(path: string): string {
  * What `execvp` comes to for a head word (`find -exec`, `exec`): whether it
  * finds the program, and whether a shell function shadows it. A head
  * carrying a slash is a file the loader runs, which no builtin, function or
- * CLI can claim, so it is statted where the line would read it. Any other
- * head is searched on PATH, as `execvp` searches it (`environ`: the PATH the
- * environment exports; the shell's own for its `exec`): a file in the
- * workspace runs, one without an execute bit is `Permission denied`, and a
- * name PATH reaches none of Mirage's programs for is missing. Where PATH
- * leaves it to them, it is looked up by name across the layers dispatch
- * consults, in `session`'s shell. Outside a workspace there is no stat and
- * the loader answers for itself.
+ * CLI can claim, so it is statted where the line would read it: one the
+ * loader does not run (no execute bit, a directory, a pipe) is `Permission
+ * denied`, as on PATH. Any other head is searched on PATH, as `execvp`
+ * searches it (`environ`: the PATH the environment exports; the shell's own
+ * for its `exec`): a file in the workspace runs, one without an execute bit
+ * is `Permission denied`, and a name PATH reaches none of Mirage's programs
+ * for is missing. Where PATH leaves it to them, it is looked up by name
+ * across the layers dispatch consults, in `session`'s shell. Outside a
+ * workspace there is no stat and the loader answers for itself.
  */
 export async function programHead(
   head: string,
@@ -169,8 +174,13 @@ export async function programHead(
 ): Promise<HeadAnswer> {
   const missing = 'No such file or directory'
   if (head.includes('/')) {
-    const gone = statPath !== null && (await statPath(resolvePath(head, cwd))) === null
-    return { failure: gone ? missing : null, file: null, shadowed: false }
+    const target = resolvePath(head, cwd)
+    const row = statPath !== null ? await statPath(target) : null
+    if (statPath !== null && row === null)
+      return { failure: missing, file: target, shadowed: false }
+    if (row !== null && !executable(row))
+      return { failure: 'Permission denied', file: target, shadowed: false }
+    return { failure: null, file: null, shadowed: false }
   }
   const sess = session
   // A shell function is not found either, nor a builtin that is the

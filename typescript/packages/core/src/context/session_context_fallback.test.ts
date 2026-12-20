@@ -738,6 +738,40 @@ describe('overlapping shell calls beside xargs', () => {
     },
   )
 
+  it.each(['again', 'nohup again', 'nice again', 'timeout 5 again'])(
+    "reports a callback's failure as the shell's own: %s",
+    async (line) => {
+      // The handler's line is the shell's own, as `sh -c` runs one: a name
+      // it cannot find is not reported in the words of the program that
+      // started the handler.
+      const ws = new Workspace({})
+      ws.registerCli(
+        'again',
+        new CLI({
+          spec: new CommandSpec({ name: 'again' }),
+          handlers: {
+            '': new CLIHandler({
+              fn: async (_config, _paths, _texts, ctx) => {
+                if (ctx.shell === undefined) throw new Error('missing invocation shell')
+                const inner = await ctx.shell('nosuch')
+                return [inner.stdout, inner]
+              },
+            }),
+          },
+        }),
+      )
+      try {
+        const io = await ws.shell(line)
+        expect([io.stderrText, io.exitCode]).toEqual([
+          'bash: line 1: nosuch: command not found\n',
+          127,
+        ])
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
   it.each([false, true])(
     'queues unrelated calls while a callback re-enters (named=%s)',
     async (named) => {

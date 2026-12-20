@@ -53,6 +53,22 @@ logger = logging.getLogger(__name__)
 EXECUTE_BITS = 0o111
 
 
+def executable(row: FileStat) -> bool:
+    """Whether the loader runs a file: a regular file carrying an execute
+    bit, any of the three. A directory, a pipe or a device never runs; a
+    file whose backend keeps no mode shows ``644`` and has no bit until
+    ``chmod`` gives it one.
+
+    Args:
+        row (FileStat): the file as the session stats it.
+    """
+    return (
+        row.type is FileType.FILE
+        and row.mode is not None
+        and bool(row.mode & EXECUTE_BITS)
+    )
+
+
 def stat_by(dispatch: DispatchFn) -> StatPath:
     """A stat through the op dispatcher, as the session sees each path,
     answering None for a path that does not open.
@@ -249,10 +265,7 @@ async def _file_at(
     found = await stat(target)
     if found is None or found.type is not FileType.FILE:
         return None
-    return FoundFile(
-        spelled,
-        executable=found.mode is not None and bool(found.mode & EXECUTE_BITS),
-    )
+    return FoundFile(spelled, executable=executable(found))
 
 
 def _followed(target: str, links: NamespaceReader | None) -> str | None:

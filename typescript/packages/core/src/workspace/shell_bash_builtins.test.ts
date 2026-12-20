@@ -392,6 +392,21 @@ const CASES: [string, string, string, string, number][] = [
   ['exec_bare_is_a_noop', 'exec; echo ok', 'ok\n', '', 0],
   ['exec_command_form_runs_and_ends_the_line', 'exec echo hi; echo after', 'hi\n', '', 0],
   [
+    'exec_refuses_a_path_the_loader_refuses',
+    "mkdir -p /data/dir; printf 'echo ran\\n' > /data/run.sh; " +
+      '(exec /data/nope.sh); (cd /data && exec ./run.sh); (exec /data/dir); ' +
+      '(exec <(echo echo hi))',
+    '',
+    'bash: line 1: /data/nope.sh: No such file or directory\n' +
+      'bash: line 1: /data/run.sh: Permission denied\n' +
+      'bash: line 1: exec: /data/run.sh: cannot execute: Permission denied\n' +
+      'bash: line 1: /data/dir: Is a directory\n' +
+      'bash: line 1: exec: /data/dir: cannot execute: Is a directory\n' +
+      'bash: line 1: /dev/fd/63: Permission denied\n' +
+      'bash: line 1: exec: /dev/fd/63: cannot execute: Permission denied\n',
+    126,
+  ],
+  [
     'exec_redirect_diverts_stdout',
     '( exec > /data/o.txt; echo a; echo b ); cat /data/o.txt',
     'a\nb\n',
