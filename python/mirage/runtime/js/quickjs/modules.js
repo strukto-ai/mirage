@@ -1921,8 +1921,11 @@
       throw cpFailure('ERR_FS_CP_SOCKET', 'Cannot copy a socket file: ' + to)
   }
   // One file's copy. A target already there goes first, as node unlinks
-  // it, so a link at dest is replaced rather than written through.
-  function copyFile(from, to, st, there, o) {
+  // it, so a link at dest is replaced rather than written through. A name
+  // the stat finds nothing at may still be a link that leads nowhere,
+  // which the WASI build's stat cannot tell from no name, so it goes too,
+  // unless the copy made its directory (fresh) and nothing can be there.
+  function copyFile(from, to, st, there, o, fresh) {
     copyRefused(st, to)
     if (there !== null && o.force === false) {
       if (!o.errorOnExist) return
@@ -1944,6 +1947,7 @@
       throw raise(e)
     }
     if (there !== null) fs.unlinkSync(to)
+    else if (!fresh) os.remove(to)
     write(to, copiedBytes(from), null, 'w')
     if (o.preserveTimestamps) check(os.utimes(to, st.atime, st.mtime), 'utime', to)
   }
@@ -1952,9 +1956,9 @@
   // Each filter question is yielded and its answer sent back, so cpSync
   // answers them as they come and cp waits on each.
   function* copyInto(from, to, st, there, o) {
-    const work = [[from, to, st, there]]
+    const work = [[from, to, st, there, false]]
     while (work.length > 0) {
-      const [src, dst, known, knownThere] = work.pop()
+      const [src, dst, known, knownThere, fresh] = work.pop()
       let sub = known
       let subThere = knownThere
       if (sub === null) {
@@ -1965,13 +1969,19 @@
         copyMismatch(src, dst, sub, subThere)
       }
       if (kind(sub.mode) !== os.S_IFDIR) {
-        copyFile(src, dst, sub, subThere, o)
+        copyFile(src, dst, sub, subThere, o, fresh)
         continue
       }
       if (subThere === null) check(os.mkdir(dst, sub.mode & 0o777), 'mkdir', dst)
       const names = listNames(src, src, 'opendir')
       for (let i = names.length - 1; i >= 0; i--) {
-        work.push([posix.join(src, names[i]), posix.join(dst, names[i]), null, null])
+        work.push([
+          posix.join(src, names[i]),
+          posix.join(dst, names[i]),
+          null,
+          null,
+          subThere === null,
+        ])
       }
     }
   }

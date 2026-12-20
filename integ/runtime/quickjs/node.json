@@ -1451,7 +1451,7 @@
     },
     {
       "id": "fs_cp_copies_devices_empty_and_waits_on_filters",
-      "note": "cpSync and copyFileSync copy a device as an empty file, as node's copy takes the size the source's stat gives; a link at the target is replaced, its file left alone; a copy into the source through a link fails; cpSync refuses a filter's promise, which fs.promises.cp waits on. Expected output is Node 24's, but for the last step: a copy into a directory below the source through a link, where Node 24 recurses until the name is too long and the shim fails as it does for a link to the source, writing nothing. A source entry that is a link to its own target is refused before the target goes, the message node gives one such file; Node 24's recursive copy reports EEXIST there.",
+      "note": "cpSync and copyFileSync copy a device as an empty file, as node's copy takes the size the source's stat gives; a link at the target is replaced, its file left alone; a copy into the source through a link fails; cpSync refuses a filter's promise, which fs.promises.cp waits on. Expected output is Node 24's, but for the last step: a copy into a directory below the source through a link, where Node 24 recurses until the name is too long and the shim fails as it does for a link to the source, writing nothing. A source entry that is a link to its own target is refused before the target goes, the message node gives one such file; Node 24's recursive copy reports EEXIST there. A link at the target that leads nowhere is replaced as well, its target never made, as node's lstat and unlink of the target do.",
       "world": {
         "machines": {
           "quickjs": {
@@ -1470,6 +1470,7 @@
               "src/sub/note.txt": "n",
               "target.txt": "t",
               "cp_same.js": "const fs = require('fs')\nfor (const [from, to] of [\n  ['/data/same/f', '/data/dst/f'],\n  ['/data/same', '/data/dst'],\n]) {\n  try {\n    fs.cpSync(from, to, { recursive: true, dereference: true })\n  } catch (e) {\n    console.log(e.code, e.message)\n  }\n}\nconsole.log(fs.readFileSync('/data/dst/f', 'utf8'))\n",
+              "cp_dangle.js": "const fs = require('fs')\nfs.cpSync('/data/src/keep.txt', '/data/dangle')\nfs.cpSync('/data/src', '/data/merge', { recursive: true })\nconsole.log(\n  fs.existsSync('/data/nowhere'),\n  fs.lstatSync('/data/dangle').isFile(),\n  fs.lstatSync('/data/merge/keep.txt').isFile(),\n)\n",
               "dst/f": "keep"
             }
           }
@@ -1477,7 +1478,7 @@
       },
       "steps": [
         {
-          "command": "ln -s /data/src /data/alias; ln -s /data/target.txt /data/link; ln -s /data/src/sub /data/sublink; mkdir /data/same; ln -s /data/dst/f /data/same/f",
+          "command": "ln -s /data/src /data/alias; ln -s /data/target.txt /data/link; ln -s /data/src/sub /data/sublink; mkdir /data/same; ln -s /data/dst/f /data/same/f; mkdir /data/merge; ln -s /data/nowhere /data/dangle; ln -s /data/nowhere /data/merge/keep.txt",
           "expect": {
             "exit": 0,
             "stdout": "",
@@ -1505,6 +1506,14 @@
           "expect": {
             "exit": 0,
             "stdout": "ERR_FS_CP_EINVAL src and dest cannot be the same /data/dst/f\nERR_FS_CP_EINVAL src and dest cannot be the same /data/dst/f\nkeep\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node /data/cp_dangle.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "false true true\n",
             "stderr": ""
           }
         }
