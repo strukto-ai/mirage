@@ -295,6 +295,37 @@ describe('lsGeneric', () => {
     expect(flight.peak).toBe(paths.length)
   })
 
+  // Under -R a probe may read its operand's whole subtree into the walk's
+  // cache, which keeps only the subtree a depth-first walk is in.
+  it('lists recursive operands one at a time', async () => {
+    const paths = ['/a', '/b', '/c']
+    const flight = { now: 0, peak: 0 }
+    const listing = async (p: PathSpec): Promise<string[]> => {
+      flight.now += 1
+      flight.peak = Math.max(flight.peak, flight.now)
+      for (let turn = 0; turn < 3; turn++) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+      flight.now -= 1
+      return paths.includes(key(p)) ? [`${key(p)}/item`] : []
+    }
+    const named = (p: PathSpec): Promise<FileStat> =>
+      Promise.resolve(
+        new FileStat({
+          name: key(p).split('/').pop() ?? '',
+          type: paths.includes(key(p)) ? FileType.DIRECTORY : FileType.FILE,
+        }),
+      )
+    const [body, io] = await drained(
+      lsGeneric(paths.map(spec), ctx({ recursive: true }), listing, named),
+    )
+    expect([io.exitCode, DEC.decode(body)]).toEqual([
+      LS_OK,
+      '/a:\nitem\n\n/b:\nitem\n\n/c:\nitem\n',
+    ])
+    expect(flight.peak).toBe(1)
+  })
+
   // An operand failing with an error ls does not report per operand fails the
   // command. After that, /b's listing lands but none of its entries is stat'ed,
   // and /c's batch stat lands but its listing is never asked.

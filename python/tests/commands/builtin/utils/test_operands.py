@@ -261,6 +261,29 @@ async def test_in_order_opens_an_operand_as_the_command_that_asked():
 
 
 @pytest.mark.asyncio
+async def test_each_operand_takes_the_next_item_as_soon_as_a_call_ends():
+    # The first item is slow: the quick ones after it end and the next
+    # ones start in their slots, so the fourth starts while the first
+    # still runs.
+    started: list[int] = []
+    overlapped = False
+
+    async def fn(item: int) -> int:
+        nonlocal overlapped
+        started.append(item)
+        if item == 0:
+            for _ in range(200):
+                if 3 in started:
+                    overlapped = True
+                    break
+                await asyncio.sleep(0)
+        return item * 10
+
+    assert await each_operand([0, 1, 2, 3, 4], fn, 2) == [0, 10, 20, 30, 40]
+    assert overlapped
+
+
+@pytest.mark.asyncio
 async def test_each_operand_raises_the_first_failure_in_operand_order():
     # The second item fails first and the first after it, so a loop over
     # the items would have met the first item's failure; the third is

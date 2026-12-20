@@ -18,6 +18,7 @@ import { REFUSED } from '../../spec/constants.ts'
 import type { ParsedFlagValue } from '../../spec/types.ts'
 import { mountKey, mountPrefixOf, underPath } from '../../../utils/key_prefix.ts'
 import { atOffsets, eachOperand, guarded, say } from '../utils/operands.ts'
+import { OPERAND_CONCURRENCY } from '../constants.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import {
   LINK_TARGET_KEY,
@@ -1527,29 +1528,35 @@ export async function lsGeneric(
   const probed: Operand[] = []
   const budgets = new Map<Operand, WalkBudget>()
   // The operands are probed together, OPERAND_CONCURRENCY at once, and
-  // reported in operand order.
-  const probes = await eachOperand(targets, async (p, stop) => {
-    const budget = recursive ? new WalkBudget(p, walkOpts.mounts) : undefined
-    const { links: seen, statPath: mountStat } = walkOpts
-    // Once another operand has failed, this one asks for nothing more: not
-    // its listing, an entry's stat, a link's target, nor a child mount's row.
-    const stopping: WalkOpts = {
-      ...walkOpts,
-      links: seen === null ? null : { ...seen, targetStat: guarded(stop, seen.targetStat) },
-      statPath: mountStat === null ? null : guarded(stop, mountStat),
-    }
-    const opts = budget === undefined ? stopping : { ...stopping, budget }
-    const said: LsWarning[] = []
-    const operand = await probeOperand(
-      guarded(stop, readdir),
-      guarded(stop, stat),
-      p,
-      opts,
-      said,
-      true,
-    )
-    return { operand, said, budget }
-  })
+  // reported in operand order. Under -R a probe may read its operand's whole
+  // subtree into the walk's cache, which keeps only the subtree a depth-first
+  // walk is in, so there the operands go one at a time.
+  const probes = await eachOperand(
+    targets,
+    async (p, stop) => {
+      const budget = recursive ? new WalkBudget(p, walkOpts.mounts) : undefined
+      const { links: seen, statPath: mountStat } = walkOpts
+      // Once another operand has failed, this one asks for nothing more: not
+      // its listing, an entry's stat, a link's target, nor a child mount's row.
+      const stopping: WalkOpts = {
+        ...walkOpts,
+        links: seen === null ? null : { ...seen, targetStat: guarded(stop, seen.targetStat) },
+        statPath: mountStat === null ? null : guarded(stop, mountStat),
+      }
+      const opts = budget === undefined ? stopping : { ...stopping, budget }
+      const said: LsWarning[] = []
+      const operand = await probeOperand(
+        guarded(stop, readdir),
+        guarded(stop, stat),
+        p,
+        opts,
+        said,
+        true,
+      )
+      return { operand, said, budget }
+    },
+    recursive ? 1 : OPERAND_CONCURRENCY,
+  )
   for (const { operand, said, budget } of probes) {
     warnings.push(...said)
     if (budget !== undefined) budgets.set(operand, budget)

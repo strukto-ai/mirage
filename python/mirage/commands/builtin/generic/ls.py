@@ -17,6 +17,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
+from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic.sort import engine_config
 from mirage.commands.builtin.utils import formatting
 from mirage.commands.builtin.utils.identity import Identity, identity_of
@@ -1910,8 +1911,12 @@ async def ls(
         return operand, p_ws, budget
 
     # The operands are probed together, OPERAND_CONCURRENCY at once, and
-    # reported in operand order.
-    for operand, p_ws, budget in await each_operand(paths, probed):
+    # reported in operand order. Under -R a probe may read its operand's
+    # whole subtree into the walk's cache, which keeps only the subtree a
+    # depth-first walk is in, so there the operands go one at a time.
+    for operand, p_ws, budget in await each_operand(
+        paths, probed, 1 if recursive else OPERAND_CONCURRENCY
+    ):
         warnings.extend(p_ws)
         if budget is not None:
             budgets[id(operand)] = budget

@@ -340,6 +340,34 @@ async def test_ls_asks_for_its_operands_together(options, asked, out):
 
 
 @pytest.mark.asyncio
+async def test_ls_lists_recursive_operands_one_at_a_time():
+    # Under -R a probe may read its operand's whole subtree into the
+    # walk's cache, which keeps only the subtree a depth-first walk is in.
+    paths = ["/a", "/b", "/c"]
+    tree = {path: _dir(path[1:]) for path in paths}
+    tree.update({f"{path}/item": _file("item") for path in paths})
+    readdir, stat = _make_fs_backend(tree)
+    flight = {"now": 0, "peak": 0}
+
+    async def listing(p: PathSpec, *args, **kwargs) -> list[str]:
+        flight["now"] += 1
+        flight["peak"] = max(flight["peak"], flight["now"])
+        for _ in range(3):
+            await asyncio.sleep(0)
+        flight["now"] -= 1
+        return await readdir(p, *args, **kwargs)
+
+    output, io = await ls(
+        [_spec(p) for p in paths], readdir=listing, stat=stat, recursive=True
+    )
+    assert (
+        await materialize(output) == b"/a:\nitem\n\n/b:\nitem\n\n/c:\nitem\n"
+    )
+    assert (io.exit_code, io.stderr or b"") == (LS_OK, b"")
+    assert flight["peak"] == 1
+
+
+@pytest.mark.asyncio
 async def test_ls_asks_nothing_more_about_the_other_operands_once_one_fails():
     # An operand failing with an error ls does not report per operand fails
     # the command. After that, /b's listing would land but none of its
