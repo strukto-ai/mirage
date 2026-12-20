@@ -103,7 +103,10 @@ export async function linesContaining(
     table = await schemaTable(accessor, match)
   } catch (err) {
     if (isEnoent(err)) return null
-    throw err
+    if (!(err instanceof TypeError || (err instanceof Error && err.name === 'TimeoutError')))
+      throw err
+    logger.debug?.(`airtable schema lookup failed (${err.name}), reading the file`)
+    return null
   }
   const fields = (Array.isArray(table.fields) ? table.fields : []).filter(
     (field): field is Record<string, unknown> => typeof field === 'object' && field !== null,
@@ -141,9 +144,15 @@ export async function linesContaining(
       },
     )
   } catch (err) {
-    // fetch rejects with a TypeError when the connection fails
-    if (!(err instanceof AirtableApiError || err instanceof TypeError)) throw err
-    logger.debug?.(`airtable search failed (${String(err)}); reading the file`)
+    if (
+      !(
+        err instanceof AirtableApiError ||
+        err instanceof TypeError ||
+        (err instanceof Error && err.name === 'TimeoutError')
+      )
+    )
+      throw err
+    logger.debug?.(`airtable search failed (${err.name}), reading the file`)
     return null
   }
   if (records.length > cap) return null

@@ -207,6 +207,19 @@
         "stdout": "{\"record_id\":\"recBudget00000001\",\"created_time\":\"2026-07-01T08:00:00.000Z\",\"fields\":{\"Item\":\"Cloud hosting\",\"Amount\":12500.5,\"Share\":0.42,\"Approved\":true}}\n0\n/roadmap/bases/Product_Roadmap__appRoadmapBase001/Features__tblFeatures000001/records.jsonl\n/roadmap/bases/Product_Roadmap__appRoadmapBase001/Features__tblFeatures000001/views/By_owner_priority__viwFeatByOwner003.jsonl\n/roadmap/bases/Product_Roadmap__appRoadmapBase001/Features__tblFeatures000001/views/Done__viwFeatDone000002.jsonl\n/roadmap/bases/Product_Roadmap__appRoadmapBase001/Features__tblFeatures000001/views/Grid_view__viwFeatGrid000001.jsonl\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "at_view_keeps_its_filter_on_search_fallback_and_head",
+      "seq": 720116,
+      "targets": [
+        "airtable"
+      ],
+      "command": "grep -c 'Name' /airtable/bases/Product_Roadmap__appRoadmapBase001/Features__tblFeatures000001/views/Done__viwFeatDone000002.jsonl; head -n 2 /airtable/bases/Product_Roadmap__appRoadmapBase001/Features__tblFeatures000001/views/Done__viwFeatDone000002.jsonl | jq -r .fields.Name",
+      "expect": {
+        "exit": 0,
+        "stdout": "4\nFull-text search\nRate limiter\n",
+        "stderr": ""
+      }
     }
   ]
 }
