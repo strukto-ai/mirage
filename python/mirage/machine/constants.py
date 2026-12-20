@@ -235,17 +235,31 @@ MIRAGE_FUSE_HINT = (
 # Every argv a machine runs goes under this POSIX sh prelude, with the
 # cwd as $1: a provider program's exec passes `-w /` (exec_args), and a
 # provider whose exec takes one command line dresses it (wrap_line), so
-# no provider's own cwd is used. An exec's `-e` can append to the image's
-# environment rather than replace a name it already sets, `-w` can
-# create a missing directory, and an SDK's cwd fails a missing one its
-# own way (E2B: exit 1). sh imports the environment last-wins, `cd`
-# fails loud (126) on a cwd the machine does not serve, and `exec` hands
-# over the argv unchanged. `cd` runs without CDPATH, so a relative cwd
-# resolves from `/` and prints nothing, while the program still sees the
-# guest's own CDPATH. The shell is named by path, /bin/sh, since the
-# command's PATH is the session's and may hold no sh; the argv after the
-# prelude is still found on it.
+# no provider's own cwd is used. An exec's `-w` can create a missing
+# directory, and an SDK's cwd fails a missing one its own way (E2B:
+# exit 1). `cd` fails loud (126) on a cwd the machine does not serve, and
+# `exec` hands over the argv unchanged. `cd` runs without CDPATH, so a
+# relative cwd resolves from `/` and prints nothing, while the program
+# still sees the guest's own CDPATH. The shell is named by path, /bin/sh,
+# since the command's PATH is the session's and may hold no sh; the argv
+# after the prelude is still found on it.
 EXEC_PRELUDE = 'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"'
+
+# What a provider program's exec runs a command with variables under
+# (env_argv): the front of the exec's input is a script of `export` lines
+# (env_input), each behind one character and an empty line after them,
+# which the prelude runs before it hands the rest of the input to the
+# argv. A value in the exec's arguments would be readable by every
+# account on the host for as long as the client runs; its input is read
+# by the two ends alone. `read` takes a pipe a byte at a time, so the
+# program gets every byte after the empty line. `mirage_env` and
+# `mirage_line` are the prelude's own, and the `eval` comes last, so a
+# variable of either name still gets its value.
+ENV_PRELUDE = (
+    'mirage_env=; while IFS= read -r mirage_line && [ -n "$mirage_line" ]; '
+    'do mirage_env="$mirage_env${mirage_line#?}\n"; done; '
+    'eval "$mirage_env"; exec "$@"'
+)
 
 # What a wrapper checks before it hands over to the program, so a program
 # the machine cannot run is reported in bash's words rather than in those
@@ -861,6 +875,37 @@ def pipe_line(
     if not env and cwd is None:
         return command
     return "exec " + wrap_line(("/bin/sh", "-c", command), env or {}, cwd)
+
+
+def env_input(env: Mapping[str, str]) -> bytes:
+    """The input ``ENV_PRELUDE`` takes ``env`` from: ``export 'NAME'='value'``
+    for each variable, both sides single-quoted so neither reaches the
+    shell as code, each line behind ``+`` so a value's own newline does
+    not end the script, then an empty line.
+
+    Args:
+        env (Mapping[str, str]): the variables.
+    """
+    script = "".join(
+        f"export {single_quote(name)}={single_quote(value)}\n"
+        for name, value in env.items()
+    )
+    lines = "".join(f"+{line}\n" for line in script.split("\n")[:-1])
+    return f"{lines}\n".encode(errors="surrogateescape")
+
+
+def env_argv(env: Mapping[str, str], argv: Sequence[str]) -> tuple[str, ...]:
+    """``argv`` under ``ENV_PRELUDE`` when ``env`` holds a variable, so
+    its exec's input must start with ``env_input(env)``; as given when it
+    holds none.
+
+    Args:
+        env (Mapping[str, str]): the variables.
+        argv (Sequence[str]): what the exec runs.
+    """
+    if not env:
+        return tuple(argv)
+    return ("/bin/sh", "-c", ENV_PRELUDE, "sh", *argv)
 
 
 # What the stop line exits with when no process carries the run's id: the

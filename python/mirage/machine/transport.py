@@ -19,7 +19,12 @@ from typing import ClassVar
 from mirage.io.types import ByteSource
 from mirage.machine.handle import MachineHandle
 from mirage.machine.mixin import PipeTransportMixin
-from mirage.machine.program import exec_args, open_program_pipe, run_program
+from mirage.machine.program import (
+    env_stdin,
+    exec_args,
+    open_program_pipe,
+    run_program,
+)
 from mirage.machine.types import MachinePipe
 from mirage.runtime.binding import answer_of
 from mirage.runtime.types import OutputFn, RunAnswer, RunResult
@@ -123,7 +128,10 @@ class ProgramMachine(MachineHandle, PipeTransportMixin):
     ) -> RunResult:
         head, tail = self.exec_words()
         return await self._exec_program(
-            exec_args(head, tail, env, cwd, argv), stdin, output, errors
+            exec_args(head, tail, env, cwd, argv),
+            env_stdin(env, stdin),
+            output,
+            errors,
         )
 
     async def open_pipe(
@@ -137,4 +145,5 @@ class ProgramMachine(MachineHandle, PipeTransportMixin):
             self.program,
             exec_args(head, tail, env or {}, cwd, ("/bin/sh", "-c", command)),
             self._extra_input(),
+            env,
         )

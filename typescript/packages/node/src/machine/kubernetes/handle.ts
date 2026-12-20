@@ -14,13 +14,18 @@
 
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { requireId } from '@struktoai/mirage-core/machine/config'
-import { notRunningHint, pipeLine, wrapLine } from '@struktoai/mirage-core/machine/constants'
+import {
+  envArgv,
+  notRunningHint,
+  pipeLine,
+  wrapLine,
+} from '@struktoai/mirage-core/machine/constants'
 import { ConnectionLostError } from '@struktoai/mirage-core/machine/errors'
 import { registerMachine } from '@struktoai/mirage-core/machine/registry'
 import type { MachinePipe } from '@struktoai/mirage-core/machine/types'
 import type { ConfigFields } from '@struktoai/mirage-core/runtime/config'
 import type { OutputFn, RunResult } from '@struktoai/mirage-core/runtime/types'
-import { openProgramPipe, reportedState } from '../program.ts'
+import { envStdin, openProgramPipe, reportedState } from '../program.ts'
 import { ProgramMachine } from '../transport.ts'
 import { KubernetesConfig } from './config.ts'
 import {
@@ -203,16 +208,18 @@ export class KubernetesMachine extends ProgramMachine<KubernetesConfig> {
     signal?: AbortSignal,
   ): Promise<RunResult> {
     // A run with no input takes no stdin, so its program's end of input
-    // does not ride kubectl's stream.
+    // does not ride kubectl's stream; one with variables takes them there,
+    // and its program still reads an empty pipe of the pod's.
     const given = stdin !== null && !(stdin instanceof Uint8Array && stdin.byteLength === 0)
-    const [head, tail] = this.execWords(given)
-    const line = wrapLine(argv, env, cwd)
+    const input = envStdin(env, given ? stdin : null)
+    const [head, tail] = this.execWords(input !== null)
+    const line = wrapLine(argv, {}, cwd)
     const said = new ExitLineFilter(errors)
     let done: RunResult
     try {
       done = await this.execProgram(
-        [...head, ...tail, '/bin/sh', '-c', given ? line : emptyStdin(line)],
-        given ? stdin : null,
+        [...head, ...tail, ...envArgv(env, ['/bin/sh', '-c', given ? line : emptyStdin(line)])],
+        input,
         output,
         (data) => said.write(data),
         signal,
@@ -240,8 +247,9 @@ export class KubernetesMachine extends ProgramMachine<KubernetesConfig> {
     const [head, tail] = this.execWords()
     return openProgramPipe(
       this.program,
-      [...head, ...tail, '/bin/sh', '-c', ownStdin(pipeLine(command, env, cwd))],
+      [...head, ...tail, ...envArgv(env, ['/bin/sh', '-c', ownStdin(pipeLine(command, {}, cwd))])],
       this.extraInput(),
+      env,
     )
   }
 }

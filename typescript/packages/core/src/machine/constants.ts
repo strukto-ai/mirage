@@ -199,18 +199,33 @@ export const MIRAGE_FUSE_HINT = `mount_type mirage needs a Linux machine, or a M
  * Every argv a machine runs goes under this POSIX sh prelude, with the
  * cwd as $1: a provider program's exec passes `-w /` (`execArgs`), and a
  * provider whose exec takes one command line dresses it (`wrapLine`), so
- * no provider's own cwd is used. An exec's `-e` can append to the image's
- * environment rather than replace a name it already sets, `-w` can
- * create a missing directory, and an SDK's cwd fails a missing one its
- * own way (E2B: exit 1). sh imports the environment last-wins, `cd`
- * fails loud (126) on a cwd the machine does not serve, and `exec` hands
- * over the argv unchanged. `cd` runs without CDPATH, so a relative cwd
- * resolves from `/` and prints nothing, while the program still sees the
- * guest's own CDPATH. The shell is named by path, /bin/sh, since the
- * command's PATH is the session's and may hold no sh; the argv after the
- * prelude is still found on it.
+ * no provider's own cwd is used. An exec's `-w` can create a missing
+ * directory, and an SDK's cwd fails a missing one its own way (E2B:
+ * exit 1). `cd` fails loud (126) on a cwd the machine does not serve, and
+ * `exec` hands over the argv unchanged. `cd` runs without CDPATH, so a
+ * relative cwd resolves from `/` and prints nothing, while the program
+ * still sees the guest's own CDPATH. The shell is named by path, /bin/sh,
+ * since the command's PATH is the session's and may hold no sh; the argv
+ * after the prelude is still found on it.
  */
 export const EXEC_PRELUDE = 'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"'
+
+/**
+ * What a provider program's exec runs a command with variables under
+ * (`envArgv`): the front of the exec's input is a script of `export` lines
+ * (`envInput`), each behind one character and an empty line after them,
+ * which the prelude runs before it hands the rest of the input to the
+ * argv. A value in the exec's arguments would be readable by every
+ * account on the host for as long as the client runs; its input is read
+ * by the two ends alone. `read` takes a pipe a byte at a time, so the
+ * program gets every byte after the empty line. `mirage_env` and
+ * `mirage_line` are the prelude's own, and the `eval` comes last, so a
+ * variable of either name still gets its value.
+ */
+export const ENV_PRELUDE =
+  'mirage_env=; while IFS= read -r mirage_line && [ -n "$mirage_line" ]; ' +
+  'do mirage_env="$mirage_env${mirage_line#?}\n"; done; ' +
+  'eval "$mirage_env"; exec "$@"'
 
 /**
  * What a wrapper checks before it hands over to the program, so a program the
@@ -819,6 +834,39 @@ export function pipeLine(
 ): string {
   if (Object.keys(env).length === 0 && cwd === null) return command
   return `exec ${wrapLine(['/bin/sh', '-c', command], env, cwd)}`
+}
+
+/**
+ * The input `ENV_PRELUDE` takes `env` from: `export 'NAME'='value'` for
+ * each variable, both sides single-quoted so neither reaches the shell as
+ * code, each line behind `+` so a value's own newline does not end the
+ * script, then an empty line. Mirrors Python's `env_input`.
+ *
+ * @param env the variables.
+ */
+export function envInput(env: Record<string, string>): Uint8Array {
+  const script = Object.entries(env)
+    .map(([name, value]) => `export ${singleQuote(name)}=${singleQuote(value)}\n`)
+    .join('')
+  const lines = script
+    .split('\n')
+    .slice(0, -1)
+    .map((line) => `+${line}\n`)
+    .join('')
+  return new TextEncoder().encode(`${lines}\n`)
+}
+
+/**
+ * `argv` under `ENV_PRELUDE` when `env` holds a variable, so its exec's
+ * input must start with `envInput(env)`; as given when it holds none.
+ * Mirrors Python's `env_argv`.
+ *
+ * @param env the variables.
+ * @param argv what the exec runs.
+ */
+export function envArgv(env: Record<string, string>, argv: readonly string[]): string[] {
+  if (Object.keys(env).length === 0) return [...argv]
+  return ['/bin/sh', '-c', ENV_PRELUDE, 'sh', ...argv]
 }
 
 // What the stop line exits with when no process carries the run's id: the

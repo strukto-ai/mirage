@@ -21,12 +21,14 @@ import { Workspace } from '../../workspace.ts'
 import {
   CGROUP_LINE,
   CHECK_MARK,
+  ENV_PRELUDE,
   EXEC_PRELUDE,
+  envInput,
   runArgv,
   runDoneMark,
   runExitMark,
 } from '@struktoai/mirage-core/machine/constants'
-import { ownSession } from './constants.ts'
+import { EMPTY_INPUT, ownSession } from './constants.ts'
 import { MicrosandboxMachine } from './handle.ts'
 import * as program from '../program.ts'
 import { captured, machineRuntime, on } from '../../../tests/fixtures/machine.ts'
@@ -362,13 +364,13 @@ describe('MicrosandboxMachine', () => {
           : said(options, 'output', 'diagnostic', 7),
       )
     try {
-      const runtime = new MicrosandboxMachine('box', { sandbox: 'box', env: { MARK: 'config' } })
+      const runtime = new MicrosandboxMachine('box', { sandbox: 'box' })
       const words = ['python3', 'a b', '$(literal)', '', '--flag'] as const
       const result = await answerOf((output, errors) =>
         machineRuntime(runtime).execute(
           [],
           words,
-          { flags: {}, cwd: PathSpec.fromStrPath('/work'), env: { MARK: 'request' }, stdin: input },
+          { flags: {}, cwd: PathSpec.fromStrPath('/work'), stdin: input },
           { kind: 'process', output, errors },
         ),
       )
@@ -388,8 +390,6 @@ describe('MicrosandboxMachine', () => {
             ...stream,
             '-w',
             '/',
-            '-e',
-            'MARK=request',
             '--',
             '/bin/sh',
             '-c',
@@ -412,6 +412,76 @@ describe('MicrosandboxMachine', () => {
       expect(DEC.decode(result.stdout)).toBe('output')
       expect(DEC.decode(result.stderr)).toBe('diagnostic')
       expect(result.exitCode).toBe(7)
+    } finally {
+      invoke.mockRestore()
+    }
+  })
+
+  it.each<[string, Uint8Array | null]>([
+    ['input', ENC.encode('input')],
+    ['no input', null],
+  ])("sends a run's variables with %s on its input, never its arguments", async (_label, given) => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue('r-u-n-i-d')
+    const invoke = vi
+      .spyOn(program, 'runProgram')
+      .mockImplementation((_exe, _hint, args, _stdin, options) =>
+        said(options, args[0] === 'status' ? '{"status":"Running"}' : ''),
+      )
+    try {
+      const runtime = new MicrosandboxMachine('box', { sandbox: 'box', env: { MARK: 'c' } })
+      const words = ['python3', '-V'] as const
+      await answerOf((output, errors) =>
+        machineRuntime(runtime).execute(
+          [],
+          words,
+          { flags: {}, cwd: PathSpec.fromStrPath('/work'), env: { MARK: 'secret' }, stdin: given },
+          { kind: 'process', output, errors },
+        ),
+      )
+      const runs = invoke.mock.calls.filter(
+        ([, , args]) => args[0] === 'exec' && args.at(-1) !== CGROUP_LINE,
+      )
+      expect(runs).toHaveLength(1)
+      const [, , args, stdin] = runs[0] ?? []
+      let command = [
+        '/bin/sh',
+        '-c',
+        EXEC_PRELUDE,
+        'sh',
+        '/work',
+        ...ownSession(
+          runArgv('runid', 'runid', words, [`bash: ${words[0]}: `, 'command not found', 'bash: ']),
+        ),
+      ]
+      if (given === null) command = ['/bin/sh', '-c', EMPTY_INPUT, 'sh', ...command]
+      expect(args).toEqual([
+        'exec',
+        'box',
+        '--quiet',
+        ...(given === null ? ['--stream'] : []),
+        '-w',
+        '/',
+        '--',
+        '/bin/sh',
+        '-c',
+        ENV_PRELUDE,
+        'sh',
+        ...command,
+      ])
+      expect(args?.some((arg) => arg.includes('secret'))).toBe(false)
+      const chunks = (stdin as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+      expect((await chunks.next()).value).toEqual(envInput({ MARK: 'secret' }))
+      const rest = chunks.next()
+      if (given !== null) {
+        expect((await rest).value).toEqual(given)
+        return
+      }
+      // With no input of its own, msb's input stays open until the run ends.
+      const first = await Promise.race([
+        rest.then(() => 'ended'),
+        Promise.resolve().then(() => 'pending'),
+      ])
+      expect(first).toBe('pending')
     } finally {
       invoke.mockRestore()
     }

@@ -20,7 +20,12 @@ import pytest
 
 from mirage.io.types import materialize
 from mirage.machine import program
-from mirage.machine.constants import pipe_line, wrap_line
+from mirage.machine.constants import (
+    ENV_PRELUDE,
+    env_input,
+    pipe_line,
+    wrap_line,
+)
 from mirage.machine.errors import ConnectionLostError
 from mirage.machine.kubernetes import KubernetesMachine
 from mirage.machine.kubernetes.handle import ExitLineFilter, exit_report_start
@@ -109,7 +114,7 @@ def test_mount_type_is_one_of_ssh_fuse_both():
 
 
 @pytest.mark.asyncio
-async def test_exec_line_carries_cwd_and_env_on_the_command():
+async def test_exec_line_carries_cwd_on_the_command_and_env_on_its_input():
     machine = FakeKubernetesMachine(
         config={
             "pod": "p",
@@ -139,30 +144,42 @@ async def test_exec_line_carries_cwd_and_env_on_the_command():
         "--",
         "/bin/sh",
         "-c",
-        wrap_line(
-            ("/bin/sh", "-c", "wc -l"), {"E": "1", "PWD": "/work"}, "/work"
-        ),
+        ENV_PRELUDE,
+        "sh",
+        "/bin/sh",
+        "-c",
+        wrap_line(("/bin/sh", "-c", "wc -l"), {}, "/work"),
     ]
-    assert stdin == b"a\n"
+    assert stdin == env_input({"E": "1", "PWD": "/work"}) + b"a\n"
 
 
 @pytest.mark.asyncio
-async def test_exec_line_with_no_input_takes_no_stdin():
+async def test_a_run_with_no_input_reads_an_empty_pipe_of_the_pods():
     machine = FakeKubernetesMachine(config={"pod": "p"})
     await machine.exec_line("wc -c", b"", {}, "/")
     args, stdin = machine.calls[-1]
     assert args == [
         "exec",
+        "--stdin",
         "--quiet",
         "p",
         "--",
         "/bin/sh",
         "-c",
-        ": | {\n"
-        + wrap_line(("/bin/sh", "-c", "wc -c"), {"PWD": "/"}, "/")
-        + "\n}",
+        ENV_PRELUDE,
+        "sh",
+        "/bin/sh",
+        "-c",
+        ": | {\n" + wrap_line(("/bin/sh", "-c", "wc -c"), {}, "/") + "\n}",
     ]
-    assert stdin is None
+    assert stdin == env_input({"PWD": "/"})
+    await machine._exec_argv(("wc", "-c"), b"", {}, "/", _drop, _drop)
+    args, stdin = machine.calls[-1]
+    assert (args[:2], stdin) == (["exec", "--quiet"], None)
+
+
+async def _drop(chunk: bytes) -> None:
+    return None
 
 
 class CutOffMachine(KubernetesMachine):
@@ -381,8 +398,18 @@ async def test_a_pipe_runs_its_command_in_its_cwd_with_its_env(monkeypatch):
     monkeypatch.setattr(program, "_spawn", as_cat)
     machine = KubernetesMachine("box", config={"pod": "p"})
     pipe = await machine.open_pipe("exec server", {"TOKEN": "t"}, "/srv")
-    line = pipe_line("exec server", {"TOKEN": "t"}, "/srv")
-    assert spawned[0][-1] == f'cat 2>/dev/null | {{ ({line}); kill "$$"; }}'
+    line = pipe_line("exec server", None, "/srv")
+    assert spawned[0][-7:] == (
+        "/bin/sh",
+        "-c",
+        ENV_PRELUDE,
+        "sh",
+        "/bin/sh",
+        "-c",
+        f'cat 2>/dev/null | {{ ({line}); kill "$$"; }}',
+    )
+    sent = env_input({"TOKEN": "t"})
+    assert await pipe.reader.readexactly(len(sent)) == sent
     await pipe.stop()
 
 

@@ -24,6 +24,7 @@ from mirage.machine.constants import EXEC_PRELUDE, not_running_hint
 from mirage.machine.errors import MachineUnreachableError
 from mirage.machine.microsandbox.config import MicrosandboxConfig
 from mirage.machine.microsandbox.constants import (
+    EMPTY_INPUT,
     INSPECT_TIMEOUT_SECONDS,
     MICROSANDBOX_HINT,
     PAUSED_DETAIL,
@@ -33,6 +34,7 @@ from mirage.machine.microsandbox.constants import (
     own_session,
 )
 from mirage.machine.program import (
+    env_stdin,
     exec_args,
     open_program_pipe,
     reported_state,
@@ -240,19 +242,29 @@ class MicrosandboxMachine(ProgramMachine):
         await self._reach()
         # Piped stdin skips --stream: msb fails more runs that close it early.
         # No stdin says --no-stdin, else msb's EOF to a finished guest fails it.
+        # A run with variables and no input of its own keeps --stream, so its
+        # output still arrives as written, and takes them on an input held
+        # open until it ends.
         words, tail = self.exec_words()
-        head = (
-            words if stdin is not None else (*words, "--stream", "--no-stdin")
+        command = (
+            "/bin/sh",
+            "-c",
+            EXEC_PRELUDE,
+            "sh",
+            cwd,
+            *own_session(argv),
         )
+        if stdin is None and env:
+            command = ("/bin/sh", "-c", EMPTY_INPUT, "sh", *command)
+        if stdin is not None:
+            head = words
+        elif env:
+            head = (*words, "--stream")
+        else:
+            head = (*words, "--stream", "--no-stdin")
         return await self._exec_program(
-            exec_args(
-                head,
-                tail,
-                env,
-                None,
-                ("/bin/sh", "-c", EXEC_PRELUDE, "sh", cwd, *own_session(argv)),
-            ),
-            stdin,
+            exec_args(head, tail, env, None, command),
+            env_stdin(env, stdin, hold_open=True),
             output,
             errors,
         )
@@ -275,4 +287,5 @@ class MicrosandboxMachine(ProgramMachine):
                 cwd,
                 ("/bin/sh", "-c", command),
             ),
+            env=env,
         )

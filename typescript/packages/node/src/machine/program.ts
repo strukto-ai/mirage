@@ -46,6 +46,8 @@ import {
   STOP_GRACE_SECONDS,
   STOP_POLL_SECONDS,
   darwinResourcesLine,
+  envArgv,
+  envInput,
   resourcesLine,
   stopSignal,
 } from '@struktoai/mirage-core/machine/constants'
@@ -888,16 +890,18 @@ export function reportedState(
 /**
  * A machine program's exec arguments, the same for every program that runs a
  * command in a box: the program's own words (`head`: `exec -i`, smolvm's
- * `machine exec --name M`), `/` as the working directory and each
- * variable as `-e`, the target or `--` (`tail`: `--` where the command is
- * a trailing var arg, so a line starting with a dash is not read as a
- * flag), then the command.
+ * `machine exec --name M`), `/` as the working directory, the target or
+ * `--` (`tail`: `--` where the command is a trailing var arg, so a line
+ * starting with a dash is not read as a flag), then the command.
  *
  * A `cwd` runs the command there through the prelude, which exits 126
  * when the box lacks it, and defers the chdir until the shell starts, so
  * an agent that blocks on a chdir into a passive sshfs prefix still
  * serves the mount's pipe. Null runs it from `/` as given, for a helper
- * pipe. Mirrors Python's `exec_args`.
+ * pipe. Variables never ride the arguments, which every account on the
+ * host can read while the client runs: the command goes under
+ * `ENV_PRELUDE`, and its input starts with them (`envStdin`,
+ * `openProgramPipe`). Mirrors Python's `exec_args`.
  */
 export function execArgs(
   head: readonly string[],
@@ -906,11 +910,31 @@ export function execArgs(
   cwd: string | null,
   argv: readonly string[],
 ): string[] {
-  const args = [...head, '-w', '/']
-  for (const [key, value] of Object.entries(env)) args.push('-e', `${key}=${value}`)
-  for (const item of tail) args.push(item)
-  if (cwd !== null) args.push('/bin/sh', '-c', EXEC_PRELUDE, 'sh', cwd)
-  return [...args, ...argv]
+  const command = cwd === null ? argv : ['/bin/sh', '-c', EXEC_PRELUDE, 'sh', cwd, ...argv]
+  return [...head, '-w', '/', ...tail, ...envArgv(env, command)]
+}
+
+/**
+ * A run's input behind the variables `ENV_PRELUDE` reads first
+ * (`envInput`); `stdin` as given when `env` holds none. With `holdOpen`,
+ * a run with no input of its own keeps the exec's open after the
+ * variables until the run ends, for a client that fails a run whose input
+ * ends early (msb); the program then reads an empty pipe the machine
+ * makes. Mirrors Python's `env_stdin`.
+ */
+export function envStdin(
+  env: Record<string, string>,
+  stdin: ByteSource | null,
+  holdOpen = false,
+): ByteSource | null {
+  if (Object.keys(env).length === 0) return stdin
+  const first = envInput(env)
+  if (stdin !== null) return asyncChain([first, stdin])
+  if (!holdOpen) return first
+  return (async function* held() {
+    yield first
+    await new Promise<never>(() => undefined)
+  })()
 }
 
 /**
@@ -1060,13 +1084,15 @@ export function pipeWriter(stream: Writable): PipeWriter {
  * the helper says on stderr is kept for `diagnostic`, so a mount that fails
  * can say why. Stopping ends the helper's input; one that has not closed
  * 100 ms later loses its process group and our ends of its pipes, which
- * output nobody read would otherwise hold open, exited or not. Mirrors
- * Python's `open_program_pipe`.
+ * output nobody read would otherwise hold open, exited or not. `env` is
+ * the variables a command under `ENV_PRELUDE` reads first, written ahead
+ * of anything else. Mirrors Python's `open_program_pipe`.
  */
 export async function openProgramPipe(
   executable: string,
   args: string[],
   extraInput?: readonly [string, Uint8Array],
+  env: Record<string, string> = {},
 ): Promise<MachinePipe> {
   const spawnOptions = { detached: process.platform !== 'win32' }
   const child =
@@ -1089,6 +1115,7 @@ export async function openProgramPipe(
   child.stdin.on('error', (err) => {
     logger.debug?.(`${executable} helper stdin closed: ${String(err)}`)
   })
+  if (Object.keys(env).length > 0) child.stdin.write(envInput(env))
   const exited = once(child, 'close').then(
     () => true,
     (err: unknown) => {

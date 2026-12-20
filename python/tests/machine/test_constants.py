@@ -49,6 +49,8 @@ from mirage.machine.constants import (
     TOOLS_PATH,
     darwin_start,
     decode_output,
+    env_argv,
+    env_input,
     is_run,
     machine_dir_line,
     mount_field,
@@ -1113,3 +1115,35 @@ def test_the_hangup_keeps_to_the_session_once_the_program_is_gone():
             ["/bin/sh", "-c", stop_line(tag)], check=False, timeout=10
         )
         program.stdout.close()
+
+
+def test_the_env_prelude_sets_each_value_exactly_and_passes_on_the_rest():
+    env = {
+        "PEM": "-----BEGIN-----\nab'c\"d $HOME `id` \\n\\\n\n",
+        "EMPTY": "",
+        "mirage_line": "kept",
+        "SPACE": "  a  ",
+    }
+    script = 'printf "%s|" "$PEM" "$EMPTY" "$mirage_line" "$SPACE"; cat'
+    done = subprocess.run(
+        env_argv(env, ("/bin/sh", "-c", script)),
+        input=env_input(env) + b"rest\n",
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    assert done.stdout == ("|".join(env.values()) + "|rest\n").encode()
+    assert env_argv({}, ("true",)) == ("true",)
+
+
+def test_a_variable_name_never_runs_as_code(tmp_path):
+    env = {"$(touch pwned)": "x"}
+    done = subprocess.run(
+        env_argv(env, ("true",)),
+        input=env_input(env),
+        capture_output=True,
+        cwd=tmp_path,
+        timeout=10,
+    )
+    assert b"$(touch pwned)" in done.stderr
+    assert not (tmp_path / "pwned").exists()

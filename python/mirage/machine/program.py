@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextvars import Context
 from dataclasses import replace
 
@@ -36,7 +36,7 @@ from mirage.execution.machine.types import MachineProcess
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.types import ProcessUsage
 from mirage.execution.types import MachinePid, MachineResources
-from mirage.io.stream import close_quietly, feed
+from mirage.io.stream import async_chain, close_quietly, feed
 from mirage.io.types import ByteSource
 from mirage.machine.constants import (
     BOOT_ID_PATH,
@@ -51,6 +51,8 @@ from mirage.machine.constants import (
     STOP_GRACE_SECONDS,
     STOP_POLL_SECONDS,
     darwin_resources_line,
+    env_argv,
+    env_input,
     faketime_env,
     resources_line,
     stop_signal,
@@ -997,14 +999,16 @@ def exec_args(
 ) -> list[str]:
     """A machine program's exec arguments, the same for every program that runs
     a command in a box: the program's own words, ``/`` as the working
-    directory and each variable as ``-e``, the target or ``--``, then
-    the command.
+    directory, the target or ``--``, then the command.
 
     A ``cwd`` runs the command there through the prelude, which exits
     126 when the box lacks it, and defers the chdir until the shell
     starts, so an agent that blocks on a chdir into a passive sshfs
     prefix still serves the mount's pipe. None runs it from ``/`` as
-    given, for a helper pipe.
+    given, for a helper pipe. Variables never ride the arguments, which
+    every account on the host can read while the client runs: the
+    command goes under ``ENV_PRELUDE``, and its input starts with them
+    (``env_stdin``, ``open_program_pipe``).
 
     Args:
         head (Sequence[str]): the program's exec words before the working
@@ -1017,13 +1021,41 @@ def exec_args(
             None for a helper pipe.
         argv (Sequence[str]): the command.
     """
-    args = [*head, "-w", "/"]
-    for key, value in env.items():
-        args += ["-e", f"{key}={value}"]
-    args += tail
-    if cwd is not None:
-        args += ["/bin/sh", "-c", EXEC_PRELUDE, "sh", cwd]
-    return [*args, *argv]
+    command = (
+        tuple(argv)
+        if cwd is None
+        else ("/bin/sh", "-c", EXEC_PRELUDE, "sh", cwd, *argv)
+    )
+    return [*head, "-w", "/", *tail, *env_argv(env, command)]
+
+
+def env_stdin(
+    env: Mapping[str, str], stdin: ByteSource | None, hold_open: bool = False
+) -> ByteSource | None:
+    """A run's input behind the variables ``ENV_PRELUDE`` reads first
+    (``env_input``); ``stdin`` as given when ``env`` holds none.
+
+    Args:
+        env (Mapping[str, str]): the run's variables.
+        stdin (ByteSource | None): the run's own input; None for none.
+        hold_open (bool): with no input of its own, keep the exec's open
+            after the variables until the run ends, for a client that
+            fails a run whose input ends early (msb); the program then
+            reads an empty pipe the machine makes.
+    """
+    if not env:
+        return stdin
+    first = env_input(env)
+    if stdin is not None:
+        return async_chain((first, stdin))
+    if not hold_open:
+        return first
+
+    async def held() -> AsyncIterator[bytes]:
+        yield first
+        await asyncio.Event().wait()
+
+    return held()
 
 
 async def cwd_refusal(
@@ -1174,6 +1206,7 @@ async def open_program_pipe(
     executable: str,
     args: list[str],
     extra_input: tuple[str, bytes] | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> MachinePipe:
     """Hold a byte transport to a machine helper until stopped.
 
@@ -1188,6 +1221,9 @@ async def open_program_pipe(
         args (list[str]): arguments starting a foreground helper.
         extra_input (tuple[str, bytes] | None): a flag and data the helper
             reads from the path that flag names, as for ``run_program``.
+        env (Mapping[str, str] | None): the variables a command under
+            ``ENV_PRELUDE`` reads first, written ahead of anything else;
+            None for none.
     """
     args, handed = _extra_channel(extra_input, args)
     try:
@@ -1206,6 +1242,8 @@ async def open_program_pipe(
         await child.wait()
         raise cancel
     assert child.stdin is not None and child.stdout is not None
+    if env:
+        child.stdin.write(env_input(env))
     said = bytearray()
 
     async def keep_tail() -> None:

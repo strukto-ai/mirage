@@ -51,6 +51,8 @@ import {
   TOOLS_PATH,
   darwinStart,
   decodeOutput,
+  envArgv,
+  envInput,
   isRun,
   mountField,
   machineDirLine,
@@ -1073,6 +1075,38 @@ onMac('a Mac', () => {
       program.kill('SIGKILL')
       await settled(program)
       if (child) sh(`kill -KILL ${String(child)}`)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('ENV_PRELUDE', () => {
+  it('sets each value exactly and passes on the rest of the input', () => {
+    const env = {
+      PEM: '-----BEGIN-----\nab\'c"d $HOME `id` \\n\\\n\n',
+      EMPTY: '',
+      mirage_line: 'kept',
+      SPACE: '  a  ',
+    }
+    const script = 'printf "%s|" "$PEM" "$EMPTY" "$mirage_line" "$SPACE"; cat'
+    const [program = '', ...args] = envArgv(env, ['/bin/sh', '-c', script])
+    const done = spawnSync(program, args, {
+      input: Buffer.concat([envInput(env), Buffer.from('rest\n')]),
+    })
+    expect(done.status).toBe(0)
+    expect(done.stdout.toString()).toBe(`${Object.values(env).join('|')}|rest\n`)
+    expect(envArgv({}, ['true'])).toEqual(['true'])
+  })
+
+  it('never runs a variable name as code', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'env-prelude-'))
+    try {
+      const env = { '$(touch pwned)': 'x' }
+      const [program = '', ...args] = envArgv(env, ['true'])
+      const done = spawnSync(program, args, { input: envInput(env), cwd: dir })
+      expect(done.stderr.toString()).toContain('$(touch pwned)')
+      expect(existsSync(join(dir, 'pwned'))).toBe(false)
+    } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })
