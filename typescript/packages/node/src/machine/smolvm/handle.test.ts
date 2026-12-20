@@ -20,7 +20,13 @@ import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Workspace } from '../../workspace.ts'
 import { buildMachine } from '@struktoai/mirage-core/machine/registry'
-import { CGROUP_LINE, EXEC_PRELUDE, runArgv } from '@struktoai/mirage-core/machine/constants'
+import {
+  CGROUP_LINE,
+  ENV_PRELUDE,
+  EXEC_PRELUDE,
+  envInput,
+  runArgv,
+} from '@struktoai/mirage-core/machine/constants'
 import { materialize, type ByteSource } from '@struktoai/mirage-core/io/types'
 import type { OutputFn, RunResult } from '@struktoai/mirage-core/runtime/types'
 import { isLineExecutor, isProcessExecutor } from '@struktoai/mirage-core/runtime/mixin'
@@ -121,11 +127,11 @@ describe('SmolvmMachine', () => {
       '-i',
       '-w',
       '/',
-      '-e',
-      'E=1',
-      '-e',
-      'PWD=/root/ws',
       '--',
+      '/bin/sh',
+      '-c',
+      ENV_PRELUDE,
+      'sh',
       '/bin/sh',
       '-c',
       EXEC_PRELUDE,
@@ -135,7 +141,9 @@ describe('SmolvmMachine', () => {
       '-c',
       'wc -l',
     ])
-    expect(DEC.decode(stdin ?? new Uint8Array())).toBe('a\nb\n')
+    expect(DEC.decode(stdin ?? new Uint8Array())).toBe(
+      DEC.decode(envInput({ E: '1', PWD: '/root/ws' })) + 'a\nb\n',
+    )
   })
 
   it('ends flags so a dashed line is not parsed as one', async () => {
@@ -143,6 +151,10 @@ describe('SmolvmMachine', () => {
     await runtime.execLine('--version', null, {}, '/')
     const args = runtime.calls[runtime.calls.length - 1]?.[0] ?? []
     expect(args.slice(args.indexOf('--') + 1)).toEqual([
+      '/bin/sh',
+      '-c',
+      ENV_PRELUDE,
+      'sh',
       '/bin/sh',
       '-c',
       EXEC_PRELUDE,
@@ -208,9 +220,11 @@ it('preserves argv through execute and shares the shell connection', async () =>
       '-i',
       '-w',
       '/',
-      '-e',
-      'E=request',
       '--',
+      '/bin/sh',
+      '-c',
+      ENV_PRELUDE,
+      'sh',
       '/bin/sh',
       '-c',
       EXEC_PRELUDE,
@@ -218,7 +232,7 @@ it('preserves argv through execute and shares the shell connection', async () =>
       '/work',
       ...runArgv('runid', 'runid', argv, [`bash: ${argv[0]}: `, 'command not found', 'bash: ']),
     ],
-    stdin,
+    new Uint8Array([...envInput({ E: 'request' }), ...stdin]),
   ])
   await answerOf((output, errors) =>
     machineRuntime(runtime).execute(

@@ -22,7 +22,9 @@ from mirage.commands.config import Context
 from mirage.io.types import materialize
 from mirage.machine.constants import (
     CGROUP_LINE,
+    ENV_PRELUDE,
     EXEC_PRELUDE,
+    env_input,
     run_argv,
 )
 from mirage.machine.smolvm import SmolvmMachine
@@ -192,11 +194,11 @@ async def test_exec_line_threads_cwd_env_stdin_and_real_stderr():
         "-i",
         "-w",
         "/",
-        "-e",
-        "E=1",
-        "-e",
-        "PWD=/root/workspace",
         "--",
+        "/bin/sh",
+        "-c",
+        ENV_PRELUDE,
+        "sh",
         "/bin/sh",
         "-c",
         EXEC_PRELUDE,
@@ -206,7 +208,7 @@ async def test_exec_line_threads_cwd_env_stdin_and_real_stderr():
         "-c",
         "wc -l",
     ]
-    assert stdin == b"a\nb\n"
+    assert stdin == env_input({"E": "1", "PWD": "/root/workspace"}) + b"a\nb\n"
 
 
 @pytest.mark.asyncio
@@ -215,6 +217,10 @@ async def test_exec_line_ends_flags_so_a_dashed_line_is_not_parsed():
     await runtime.exec_line("--version", None, {}, "/")
     args, _ = runtime.calls[-1]
     assert args[args.index("--") + 1 :] == [
+        "/bin/sh",
+        "-c",
+        ENV_PRELUDE,
+        "sh",
         "/bin/sh",
         "-c",
         EXEC_PRELUDE,
@@ -252,9 +258,11 @@ async def test_process_preserves_argv_and_shares_the_shell_connection(
             "-i",
             "-w",
             "/",
-            "-e",
-            "E=request",
             "--",
+            "/bin/sh",
+            "-c",
+            ENV_PRELUDE,
+            "sh",
             "/bin/sh",
             "-c",
             EXEC_PRELUDE,
@@ -267,7 +275,7 @@ async def test_process_preserves_argv_and_shares_the_shell_connection(
                 (f"bash: {argv[0]}: ", "command not found", "bash: "),
             ),
         ],
-        b"input",
+        env_input({"E": "request"}) + b"input",
     )
     line = Context(flags={"c": "pwd"}, cwd=work)
     await machine_answer(runtime, [], line, "line")

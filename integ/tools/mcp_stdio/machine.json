@@ -204,7 +204,7 @@
             },
             "config": {
               "env": {
-                "GREETING": "hi"
+                "GREETING": "hi, it's $HOME"
               }
             }
           }
@@ -215,7 +215,7 @@
           "command": "box where",
           "expect": {
             "exit": 0,
-            "stdout": "/etc hi\n",
+            "stdout": "/etc hi, it's $HOME\n",
             "stderr": ""
           }
         }

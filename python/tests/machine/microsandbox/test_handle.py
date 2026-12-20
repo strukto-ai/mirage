@@ -26,13 +26,15 @@ from mirage.execution.machine.types import FindingState
 from mirage.machine.constants import (
     CGROUP_LINE,
     CHECK_MARK,
+    ENV_PRELUDE,
     EXEC_PRELUDE,
+    env_input,
     run_argv,
     run_done_mark,
     run_exit_mark,
 )
 from mirage.machine.microsandbox import MicrosandboxMachine
-from mirage.machine.microsandbox.constants import own_session
+from mirage.machine.microsandbox.constants import EMPTY_INPUT, own_session
 from mirage.machine.registry import build_machine
 from mirage.runtime.types import RunResult
 from mirage.types import PathSpec
@@ -252,18 +254,14 @@ async def test_process_maps_the_msb_cli_contract(monkeypatch, stdin, stream):
         "box",
         {
             "provider": "microsandbox",
-            **{"sandbox": "box", "env": {"MARK": "config"}},
+            **{"sandbox": "box"},
         },
     )
     words = ("python3", "a b", "$(literal)", "", "--flag")
     result = await machine_answer(
         runtime,
         list(words),
-        Context(
-            cwd=PathSpec.from_str_path("/work"),
-            env={"MARK": "request"},
-            stdin=stdin,
-        ),
+        Context(cwd=PathSpec.from_str_path("/work"), stdin=stdin),
         kind="process",
     )
     assert [call for call in calls if call[1][:2] == ["exec", "box"]] == [
@@ -276,8 +274,6 @@ async def test_process_maps_the_msb_cli_contract(monkeypatch, stdin, stream):
                 *stream,
                 "-w",
                 "/",
-                "-e",
-                "MARK=request",
                 "--",
                 "/bin/sh",
                 "-c",
@@ -303,6 +299,88 @@ async def test_process_maps_the_msb_cli_contract(monkeypatch, stdin, stream):
     )
     # The msb client is the connection, so its death on a signal is one lost.
     assert set(connections) == {True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("given", [b"input", None])
+async def test_a_runs_variables_ride_its_input_never_its_arguments(
+    monkeypatch, given
+):
+    monkeypatch.setattr(
+        "mirage.machine.handle.uuid.uuid4",
+        lambda: SimpleNamespace(hex="run"),
+    )
+    calls = []
+
+    async def invoke(executable, hint, args, stdin, output, errors, **options):
+        if args[-1] == CGROUP_LINE:
+            return RunResult(exit_code=0)
+        if args[0] == "status":
+            await output(b'{"status":"Running"}')
+            return RunResult(exit_code=0)
+        calls.append((args, stdin))
+        return RunResult(exit_code=0)
+
+    monkeypatch.setattr("mirage.machine.transport.run_program", invoke)
+    runtime = build_machine(
+        "box",
+        {"provider": "microsandbox", "sandbox": "box", "env": {"MARK": "c"}},
+    )
+    words = ("python3", "-V")
+    await machine_answer(
+        runtime,
+        list(words),
+        Context(
+            cwd=PathSpec.from_str_path("/work"),
+            env={"MARK": "secret"},
+            stdin=given,
+        ),
+        kind="process",
+    )
+    [(args, stdin)] = calls
+    command = (
+        "/bin/sh",
+        "-c",
+        EXEC_PRELUDE,
+        "sh",
+        "/work",
+        *own_session(
+            run_argv(
+                "run",
+                "run",
+                words,
+                (f"bash: {words[0]}: ", "command not found", "bash: "),
+            )
+        ),
+    )
+    if given is None:
+        command = ("/bin/sh", "-c", EMPTY_INPUT, "sh", *command)
+    assert args == [
+        "exec",
+        "box",
+        "--quiet",
+        *(["--stream"] if given is None else []),
+        "-w",
+        "/",
+        "--",
+        "/bin/sh",
+        "-c",
+        ENV_PRELUDE,
+        "sh",
+        *command,
+    ]
+    assert not any("secret" in arg for arg in args)
+    chunks = aiter(stdin)
+    assert await anext(chunks) == env_input({"MARK": "secret"})
+    rest = asyncio.ensure_future(anext(chunks))
+    await asyncio.sleep(0)
+    if given is not None:
+        assert await rest == b"input"
+        return
+    # With no input of its own, msb's input stays open until the run ends.
+    assert not rest.done()
+    rest.cancel()
+    await asyncio.gather(rest, return_exceptions=True)
 
 
 @pytest.mark.asyncio

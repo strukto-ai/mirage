@@ -15,7 +15,12 @@
 from collections.abc import Mapping
 
 from mirage.io.types import ByteSource
-from mirage.machine.constants import not_running_hint, pipe_line, wrap_line
+from mirage.machine.constants import (
+    env_argv,
+    not_running_hint,
+    pipe_line,
+    wrap_line,
+)
 from mirage.machine.errors import ConnectionLostError
 from mirage.machine.kubernetes.config import KubernetesConfig
 from mirage.machine.kubernetes.constants import (
@@ -28,10 +33,15 @@ from mirage.machine.kubernetes.constants import (
     kubeconfig,
     own_stdin,
 )
-from mirage.machine.program import open_program_pipe, reported_state
+from mirage.machine.program import (
+    env_stdin,
+    open_program_pipe,
+    reported_state,
+)
 from mirage.machine.transport import ProgramMachine
 from mirage.machine.types import MachinePipe
 from mirage.runtime.types import OutputFn, RunResult
+from mirage.utils.quote import single_quote
 
 
 def exit_report_start(stderr: bytes) -> int:
@@ -189,21 +199,28 @@ class KubernetesMachine(ProgramMachine):
         errors: OutputFn,
     ) -> RunResult:
         # A run with no input takes no stdin, so its program's end of input
-        # does not ride kubectl's stream.
+        # does not ride kubectl's stream; one with variables takes them
+        # there, and its program still reads an empty pipe of the pod's.
         given = stdin is not None and stdin != b""
-        head, tail = self.exec_words(given)
-        line = wrap_line(argv, env, cwd)
+        stdin = env_stdin(env, stdin if given else None)
+        head, tail = self.exec_words(stdin is not None)
+        line = wrap_line(argv, {}, cwd)
         said = ExitLineFilter(errors)
         try:
             done = await self._exec_program(
                 [
                     *head,
                     *tail,
-                    "/bin/sh",
-                    "-c",
-                    line if given else empty_stdin(line),
+                    *env_argv(
+                        env,
+                        (
+                            "/bin/sh",
+                            "-c",
+                            line if given else empty_stdin(line),
+                        ),
+                    ),
                 ],
-                stdin if given else None,
+                stdin,
                 output,
                 said.write,
             )
@@ -226,14 +243,17 @@ class KubernetesMachine(ProgramMachine):
         cwd: str | None = None,
     ) -> MachinePipe:
         head, tail = self.exec_words()
+        # The relay starts on the pod's own PATH; the command's variables
+        # come through it and apply to the command alone.
+        line = pipe_line(command, None, cwd)
+        if env:
+            line = "exec " + " ".join(
+                single_quote(word)
+                for word in env_argv(env, ("/bin/sh", "-c", line))
+            )
         return await open_program_pipe(
             self.program,
-            [
-                *head,
-                *tail,
-                "/bin/sh",
-                "-c",
-                own_stdin(pipe_line(command, env, cwd)),
-            ],
+            [*head, *tail, "/bin/sh", "-c", own_stdin(line)],
             self._extra_input(),
+            env,
         )
