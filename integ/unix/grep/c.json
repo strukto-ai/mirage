@@ -526,6 +526,41 @@
         "stdout": "5120\n/data/grep-declarations.txt 4096\n3072\n4096\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "grep_inverted_count_across_blocks_and_nul_records",
+      "seq": 19019008,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "awk 'BEGIN { for (i=0; i<6000; i++) printf \"hit hit\\n\\nmiss\\n\"; printf \"last\" }' | grep -vc hit; printf 'miss\\0hit hit\\0\\0keep\\0last' | grep -zFvc -e hit -e keep; printf 'hit\\nhit' | grep -vc hit",
+      "expect": {
+        "exit": 1,
+        "stdout": "12001\n3\n0\n",
+        "stderr": ""
+      }
     }
   ]
 }

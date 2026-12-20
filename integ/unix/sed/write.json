@@ -632,6 +632,41 @@
       "flags": [
         "n"
       ]
+    },
+    {
+      "id": "sed_write_preserves_binary_records_across_blocks",
+      "seq": 13470330,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( head -c 98302 /dev/zero; printf '\\377\\nx\\0y\\n' ) | LC_ALL=C sed -n 'w /data/sed-binary.bin' && sha256sum < /data/sed-binary.bin && rm /data/sed-binary.bin",
+      "expect": {
+        "exit": 0,
+        "stdout": "7032ce21c39af391502328b217396c3e13960a88d04616579fcd83dea5672c8a  -\n",
+        "stderr": ""
+      }
     }
   ]
 }
