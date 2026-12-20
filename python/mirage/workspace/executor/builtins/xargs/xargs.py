@@ -1009,7 +1009,8 @@ class _ChildConsole(JobConsole):
     """A command's stdout and stderr, which are xargs's own, as a forked
     child's are: what it writes goes out among what the other commands
     write, in the order they write it. The start of its stderr is kept,
-    as much as ``_not_run`` reads.
+    as much as ``_not_run`` reads, and ``refused`` marks a write to its
+    stderr that a closed pipe refused.
 
     Args:
         out (PipeConsole): xargs's own stdout, which takes stderr in its
@@ -1022,11 +1023,16 @@ class _ChildConsole(JobConsole):
         self._out = out
         self._room = room
         self.said = b""
+        self.refused = False
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         if channel != Channel.STDOUT and len(self.said) < self._room:
             self.said += data[: self._room - len(self.said)]
-        await self._out.emit(channel, data)
+        try:
+            await self._out.emit(channel, data)
+        except PipeClosed:
+            self.refused = self.refused or channel != Channel.STDOUT
+            raise
 
     def pipe_for(self, channel: Channel) -> BytePipe | None:
         return self._out.pipe_for(channel)
@@ -1050,7 +1056,12 @@ async def _drain_child(
     (``trap '' PIPE``) its write fails instead, and it says so and ends
     as that program does (``broken_pipe``). A program that dies of it as
     the command's own process says so on that process
-    (``fork_command``); a status of 141 is no more than a status.
+    (``fork_command``); a status of 141 is no more than a status. A write
+    to its stderr that a closed pipe refuses (`2> >(...)` whose reader
+    left) kills it the same way, where the shell does not ignore
+    SIGPIPE: one it made as it ran ended it with 141, and one it handed
+    back with its result would have; what it wrote to stdout still goes
+    on.
 
     Args:
         child (Awaitable[IOResult]): the command's evaluation.
@@ -1064,13 +1075,23 @@ async def _drain_child(
     """
     io: IOResult | None = None
     broke = False
+    handed_back = False
     try:
         io = await child
-        await pump(console, Channel.STDERR, io.stderr)
+        try:
+            await pump(console, Channel.STDERR, io.stderr)
+        except PipeClosed:
+            handed_back = True
         await pump(console, Channel.STDOUT, io.stdout)
     except PipeClosed:
         broke = True
     status = SIGPIPE_STATUS if io is None else io.exit_code
+    if (
+        console.refused
+        and (handed_back or status == SIGPIPE_STATUS)
+        and SIGPIPE not in ignored_signals(session)
+    ):
+        return SIGPIPE_STATUS, True
     if not (broke and console.closed_reader):
         return status, False
     broken = broken_pipe(words, session)

@@ -999,10 +999,12 @@ async function unrunnable(
  * A command's stdout and stderr, which are xargs's own, as a forked child's
  * are: what it writes goes out among what the other commands write, in the
  * order they write it. The start of its stderr is kept, as much as `notRun`
- * reads (`room` bytes). Mirrors Python's `_ChildConsole`.
+ * reads (`room` bytes), and `refused` marks a write to its stderr that a closed
+ * pipe refused. Mirrors Python's `_ChildConsole`.
  */
 class ChildConsole extends JobConsole {
   said: Uint8Array = new Uint8Array()
+  refused = false
 
   constructor(
     private readonly out: PipeConsole,
@@ -1015,7 +1017,12 @@ class ChildConsole extends JobConsole {
     if (channel !== Channel.STDOUT && this.said.byteLength < this.room) {
       this.said = concat([this.said, data.subarray(0, this.room - this.said.byteLength)])
     }
-    await this.out.emit(channel, data)
+    try {
+      await this.out.emit(channel, data)
+    } catch (error) {
+      if (error instanceof PipeClosed) this.refused ||= channel !== Channel.STDOUT
+      throw error
+    }
   }
 
   override pipeFor(channel: Channel): BytePipe | null {
@@ -1036,7 +1043,11 @@ class ChildConsole extends JobConsole {
  * PIPE`) its write fails instead, and it says so and ends as that program
  * does (`brokenPipe`). A program that dies of it as the command's own process
  * says so on that process (`forkCommand`); a status of 141 is no more than a
- * status. Answers the command's status and whether it died of SIGPIPE.
+ * status. A write to its stderr that a closed pipe refuses (`2> >(...)` whose
+ * reader left) kills it the same way, where the shell does not ignore SIGPIPE:
+ * one it made as it ran ended it with 141, and one it handed back with its
+ * result would have; what it wrote to stdout still goes on. Answers the
+ * command's status and whether it died of SIGPIPE.
  */
 async function drainChild(
   child: Promise<IOResult>,
@@ -1046,15 +1057,27 @@ async function drainChild(
 ): Promise<[number, boolean]> {
   let io: IOResult | undefined
   let broke = false
+  let handedBack = false
   try {
     io = await child
-    await pump(console, Channel.STDERR, io.stderr)
+    try {
+      await pump(console, Channel.STDERR, io.stderr)
+    } catch (error) {
+      if (!(error instanceof PipeClosed)) throw error
+      handedBack = true
+    }
     await pump(console, Channel.STDOUT, io.stdout)
   } catch (error) {
     if (!(error instanceof PipeClosed)) throw error
     broke = true
   }
   const status = io === undefined ? SIGPIPE_STATUS : io.exitCode
+  if (
+    console.refused &&
+    (handedBack || status === SIGPIPE_STATUS) &&
+    !ignoredSignals(session).has(SIGPIPE)
+  )
+    return [SIGPIPE_STATUS, true]
   if (!(broke && console.closedReader)) return [status, false]
   const broken = brokenPipe(words, session)
   if (broken !== null) {

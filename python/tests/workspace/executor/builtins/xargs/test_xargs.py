@@ -1175,6 +1175,83 @@ async def test_a_commands_word_on_its_failed_write_fails_too_on_a_closed_stderr(
     assert io.exit_code == 123
 
 
+async def _hands_back_both(
+    line, session_id, stdin=None, sink=None
+) -> IOResult:
+    return IOResult(stdout=b"o\n", stderr=b"e\n")
+
+
+async def _dies_on_its_stderr(
+    line, session_id, stdin=None, sink=None
+) -> IOResult:
+    # A shell whose write to its stderr meets the closed pipe ends there
+    # with 141, as its own process.
+    try:
+        await sink.emit(Channel.STDERR, b"e\n")
+    except PipeClosed:
+        return IOResult(exit_code=141)
+    return IOResult(stdout=b"o\n")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fn,stdout",
+    [(_hands_back_both, b"o\n"), (_dies_on_its_stderr, b"")],
+)
+async def test_a_command_whose_stderr_a_closed_pipe_refuses_dies_of_sigpipe(
+    fn, stdout
+):
+    # A write to its stderr that the closed pipe refuses kills the command
+    # with SIGPIPE, as it kills GNU's: what it wrote to stdout still goes
+    # on, and xargs's own word on the signal meets the same pipe, which
+    # ends xargs with 141.
+    out, io, _ = await stream_xargs(
+        fn,
+        ["-n1", "sh"],
+        EvaluationContext(make_session()),
+        b"a b",
+        statement=ClosedStderr(),
+    )
+    assert await materialize(out) == stdout
+    assert io.exit_code == 141
+
+
+async def _goes_on_past_its_stderr(
+    line, session_id, stdin=None, sink=None
+) -> IOResult:
+    # A write it answers itself (a stage of its own pipeline that died of
+    # it), so it goes on.
+    try:
+        await sink.emit(Channel.STDERR, b"e\n")
+    except PipeClosed:
+        return IOResult(stdout=b"o\n")
+    return IOResult(stdout=b"o\n")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fn,ignored",
+    [(_goes_on_past_its_stderr, False), (_hands_back_both, True)],
+)
+async def test_a_command_that_outlives_a_refused_stderr_write_did_not_die(
+    fn, ignored
+):
+    # One that goes on past the refused write, or whose shell ignores
+    # SIGPIPE, ends with its own status, and its output goes on.
+    session = make_session()
+    if ignored:
+        session.signal_traps = {SIGPIPE: ""}
+    out, io, _ = await stream_xargs(
+        fn,
+        ["-n1", "sh"],
+        EvaluationContext(session),
+        b"a b",
+        statement=ClosedStderr(),
+    )
+    assert await materialize(out) == b"o\no\n"
+    assert io.exit_code == 0
+
+
 @pytest.mark.asyncio
 async def test_xargs_says_its_notes_before_what_it_runs():
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)

@@ -26,6 +26,7 @@ import { JobConsole } from '../../../../shell/console/job_console.ts'
 import { Channel } from '../../../../shell/console/types.ts'
 import { PipeClosed } from '../../../../io/errors.ts'
 import { SIGPIPE } from '../../../../shell/constants.ts'
+import type { ExecuteFn } from '../../../expand/types.ts'
 import { ScriptedMachine, ok } from '../../../../../tests/fixtures/machine.ts'
 import type * as BytesModule from '../../../../utils/bytes.ts'
 
@@ -649,6 +650,85 @@ describe('xargs reads on and reaps as GNU does', () => {
     await rows.return?.(undefined)
     expect(io.exitCode).toBe(123)
   })
+
+  it.each<[string, ExecuteFn, string]>([
+    [
+      'hands back its output',
+      () => Promise.resolve(new IOResult({ stdout: text('o\n'), stderr: text('e\n') })),
+      'o\n',
+    ],
+    [
+      'writes as it runs',
+      async (_line, opts) => {
+        // A shell whose write to its stderr meets the closed pipe ends there
+        // with 141, as its own process.
+        try {
+          await opts.sink?.emit(Channel.STDERR, text('e\n'))
+        } catch (error) {
+          if (!(error instanceof PipeClosed)) throw error
+          return new IOResult({ exitCode: 141 })
+        }
+        return new IOResult({ stdout: text('o\n') })
+      },
+      '',
+    ],
+  ])(
+    'counts a command whose stderr a closed pipe refuses as dead of SIGPIPE (%s)',
+    async (_, fn, stdout) => {
+      // A write to its stderr that the closed pipe refuses kills the command
+      // with SIGPIPE, as it kills GNU's: what it wrote to stdout still goes on,
+      // and xargs's own word on the signal meets the same pipe, which ends
+      // xargs with 141.
+      const [out, io] = await handleXargs(
+        fn,
+        ['-n1', 'sh'],
+        new EvaluationContext(new SessionState({ sessionId: 'refused' })),
+        text('a b'),
+        { statement: new ClosedStderr() },
+      )
+      expect(new TextDecoder().decode(await materialize(out))).toBe(stdout)
+      expect(io.exitCode).toBe(141)
+    },
+  )
+
+  it.each<[string, ExecuteFn, boolean]>([
+    [
+      'goes on past it',
+      async (_line, opts) => {
+        // A write it answers itself (a stage of its own pipeline that died of
+        // it), so it goes on.
+        try {
+          await opts.sink?.emit(Channel.STDERR, text('e\n'))
+        } catch (error) {
+          if (!(error instanceof PipeClosed)) throw error
+        }
+        return new IOResult({ stdout: text('o\n') })
+      },
+      false,
+    ],
+    [
+      'ignores SIGPIPE',
+      () => Promise.resolve(new IOResult({ stdout: text('o\n'), stderr: text('e\n') })),
+      true,
+    ],
+  ])(
+    'keeps the status of a command that outlives a refused stderr write (%s)',
+    async (_, fn, ignored) => {
+      // One that goes on past the refused write, or whose shell ignores
+      // SIGPIPE, ends with its own status, and its output goes on.
+      const session = new SessionState({ sessionId: 'outlived' })
+      if (ignored) session.signalTraps.set(SIGPIPE, '')
+      const [out, io] = await handleXargs(
+        fn,
+        ['-n1', 'sh'],
+        new EvaluationContext(session),
+        text('a b'),
+        { statement: new ClosedStderr() },
+      )
+      expect(new TextDecoder().decode(await materialize(out))).toBe('o\no\n')
+      expect(io.exitCode).toBe(0)
+    },
+  )
 
   it('says its notes before what it runs', async () => {
     const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })

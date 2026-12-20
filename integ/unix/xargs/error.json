@@ -954,10 +954,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "echo x | xargs sh -c 'kill -9 $$'; echo rc=$?",
+      "command": "echo x | xargs sh -c 'kill -9 $$'; echo rc=$?; ( exec 3> >(true); wait $!; printf 'a\\n' | xargs sh -c 'echo err >&2; echo out' 2>&3; echo rc=$? ); ( trap '' PIPE; exec 3> >(true); wait $!; printf 'a\\n' | xargs sh -c 'echo err >&2; echo out' 2>&3; echo rc=$? )",
       "expect": {
         "exit": 0,
-        "stdout": "rc=125\n",
+        "stdout": "rc=125\nrc=141\nout\nrc=0\n",
         "stderr": "xargs: sh: terminated by signal 9\n"
       }
     },
