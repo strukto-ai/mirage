@@ -206,6 +206,7 @@ from mirage.workspace.mount.listing import (
     keep_listing,
     keep_tree,
     kept_walk,
+    stored_prefix,
     stored_walk,
     unproven_miss,
 )
@@ -215,6 +216,7 @@ from mirage.workspace.mount.write_policy import (
     create_conditions,
     write_conditions,
 )
+from mirage.workspace.planner.constants import WALK_ROWS
 
 logger = logging.getLogger(__name__)
 
@@ -3116,13 +3118,18 @@ class MountEntry:
                             and self._lists
                             and not self._names_only
                         ):
+                            key = index_key(self.prefix, scope)
+                            limit = kwargs.get("limit")
                             try:
-                                kept = await index.stored_tree(
-                                    index_key(self.prefix, scope),
-                                    kwargs.get("limit"),
-                                )
+                                kept = await index.stored_tree(key, limit)
                             except WalkDeclinedError as exc:
                                 logger.debug("no cached %s: %s", name, exc)
+                                if (
+                                    name == "walk_tree"
+                                    and limit is not None
+                                    and limit > WALK_ROWS
+                                ):
+                                    return stored_prefix(index, key, limit)
                                 return None
                             if kept is not None:
                                 return (

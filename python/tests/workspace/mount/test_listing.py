@@ -21,6 +21,7 @@ import pytest
 from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
 from mirage.cache.index.scope import command_scope
 from mirage.core.object_store.fs.readdir import walk_key
+from mirage.errors.types import WalkDeclinedError
 from mirage.types import DirListing, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.base import BaseVFS
@@ -33,6 +34,7 @@ from mirage.workspace.mount.listing import (
     keep_listing,
     keep_tree,
     kept_walk,
+    stored_prefix,
     stored_walk,
 )
 
@@ -937,6 +939,24 @@ _WALKED = [
     ("d/a.txt", FileStat(name="a.txt", type=FileType.FILE, size=1)),
     ("e.txt", FileStat(name="e.txt", type=FileType.FILE, size=2)),
 ]
+
+
+@pytest.mark.asyncio
+async def test_cached_prefix_stops_before_unproven_siblings():
+    index = RAMIndexCacheStore()
+    await index.set_dir("/m", [_WALKED[0], _WALKED[2]])
+    await index.set_dir("/m/d", [("a.txt", _WALKED[1][1]), _WALKED[2]])
+    for limit, count in ((2, 1), (3, 2), (5, 4)):
+        walk = stored_prefix(index, "/m", limit)
+        rows = await anext(walk)
+        assert [rel for rel, _ in rows] == [
+            "d",
+            "d/a.txt",
+            "d/e.txt",
+            "e.txt",
+        ][:count]
+        with pytest.raises(WalkDeclinedError):
+            await anext(walk)
 
 
 @pytest.mark.asyncio

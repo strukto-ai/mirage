@@ -182,6 +182,57 @@ async function keepListings(
 }
 
 /**
+ * Stream a depth-first prefix, charging pending siblings against the same
+ * limit. Never pass the cut to later siblings or imply a complete listing.
+ * Mirrors Python's `stored_prefix`.
+ */
+export async function* storedPrefix(
+  index: IndexCacheStore,
+  key: string,
+  limit: number,
+): AsyncGenerator<[string, FileStat][]> {
+  const pending: [string, Iterator<[string, FileStat]>][] = []
+  const boundary = walkBoundary(WALK_ROWS)
+  let batch: [string, FileStat][] = []
+  let folder = ''
+  while (limit > 0) {
+    const children = await index.storedTree(
+      folder ? `${rstripSlash(key)}/${folder}` : key,
+      limit,
+      true,
+    )
+    if (children === null) break
+    limit -= children.size
+    if (limit === 0) pending.length = 0
+    pending.push([folder ? `${folder}/` : '', children.entries()])
+    while (pending.length) {
+      const frame = pending.at(-1)
+      if (frame === undefined) break
+      const [base, entries] = frame
+      const next = entries.next()
+      if (next.done) {
+        pending.pop()
+        continue
+      }
+      const [name, row] = next.value
+      const rel = base + name
+      batch.push([rel, row])
+      if (boundary(rel) || batch.length === WALK_ROWS) {
+        yield batch
+        batch = []
+      }
+      if (row.type === FileType.DIRECTORY) {
+        folder = rel
+        break
+      }
+    }
+    if (!pending.length) break
+  }
+  if (batch.length) yield batch
+  throw Object.assign(new Error('cached walk prefix exhausted'), { code: 'ENOTSUP' })
+}
+
+/**
  * A subtree read the index keeps, handed on as `walkTree` hands on a listing:
  * in a walk's order, the directory's own row left out. Mirrors Python's
  * `stored_walk`.

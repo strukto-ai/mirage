@@ -169,10 +169,12 @@ import {
   keepListing,
   keepTree,
   keptWalk,
+  storedPrefix,
   storedWalk,
   unprovenMiss,
 } from './listing.ts'
 import { coerceReadPolicy } from './read_policy.ts'
+import { WALK_ROWS } from '../planner/constants.ts'
 import { coerceWritePolicy, createConditions, writeConditions } from './write_policy.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -1915,15 +1917,17 @@ export class MountEntry {
     const answer = async (): Promise<unknown> => {
       let found: Handed | null = null
       if ((name === 'walk_tree' || name === 'read_tree') && this.lists && !this.namesOnly) {
+        const key = indexKey(this.prefix, scope)
+        const limit = kwargs.limit as number | undefined
         try {
-          const tree = await index.storedTree(
-            indexKey(this.prefix, scope),
-            kwargs.limit as number | undefined,
-          )
+          const tree = await index.storedTree(key, limit)
           if (tree !== null) return name === 'walk_tree' ? storedWalk(tree) : tree
         } catch (err) {
           if ((err as { declined?: boolean }).declined !== true) throw err
           logger.debug?.(`no cached ${name}: ${String(err)}`)
+          if (name === 'walk_tree' && limit !== undefined && limit > WALK_ROWS) {
+            return storedPrefix(index, key, limit)
+          }
           return null
         }
       }

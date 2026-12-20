@@ -32,6 +32,7 @@ import {
   keepListing,
   keepTree,
   keptWalk,
+  storedPrefix,
   storedWalk,
 } from './listing.ts'
 
@@ -992,6 +993,34 @@ describe('a streamed subtree read', () => {
     ['d/a.txt', new FileStat({ name: 'a.txt', type: FileType.FILE, size: 1 })],
     ['e.txt', new FileStat({ name: 'e.txt', type: FileType.FILE, size: 2 })],
   ]
+
+  it('stops a cached prefix before unproven siblings', async () => {
+    const index = new RAMIndexCacheStore({ ttl: 600 })
+    const dir = new FileStat({ name: 'd', type: FileType.DIRECTORY })
+    const a = new FileStat({ name: 'a.txt', type: FileType.FILE })
+    const e = new FileStat({ name: 'e.txt', type: FileType.FILE })
+    await index.setDir('/m', [
+      ['d', dir],
+      ['e.txt', e],
+    ])
+    await index.setDir('/m/d', [
+      ['a.txt', a],
+      ['e.txt', e],
+    ])
+    for (const [limit, count] of [
+      [2, 1],
+      [3, 2],
+      [5, 4],
+    ] as const) {
+      const walk = storedPrefix(index, '/m', limit)
+      const batch = await walk.next()
+      if (batch.done) throw new Error('expected a cached prefix')
+      expect(batch.value.map(([rel]) => rel)).toEqual(
+        ['d', 'd/a.txt', 'd/e.txt', 'e.txt'].slice(0, count),
+      )
+      await expect(walk.next()).rejects.toMatchObject({ code: 'ENOTSUP' })
+    }
+  })
 
   it('pauses a cached walk at the descendant limit', async () => {
     const tree = new Map([['d', new FileStat({ name: 'd', type: FileType.DIRECTORY })]])
