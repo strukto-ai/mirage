@@ -820,6 +820,9 @@ it('reads no tree a mount sits under on a walk across mounts', async () => {
   expect(vfs.trees).toEqual(['/r/e'])
 })
 
+// A remote mount that records its listings and stats; a listing waits for a
+// sibling's to arrive, a bounded number of loop turns so listings made one at
+// a time still finish, counting how many run at once.
 class ListedRAM extends TreeRAM {
   override readonly concurrentReads: number = 2
   override readonly indexTtl: number = 600
@@ -835,7 +838,9 @@ class ListedRAM extends TreeRAM {
     this.inFlight += 1
     this.peak = Math.max(this.peak, this.inFlight)
     try {
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      for (let turn = 0; turn < 200 && this.inFlight < this.concurrentReads; turn++) {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
       return await super.readdir(path)
     } finally {
       this.inFlight -= 1
