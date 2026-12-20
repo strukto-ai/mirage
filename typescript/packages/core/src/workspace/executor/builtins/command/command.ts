@@ -21,6 +21,7 @@ import type { RouteDecision } from '../../../../runtime/types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { CallStack } from '../../../../shell/call_stack.ts'
+import type { JobConsole } from '../../../../shell/console/index.ts'
 import { shellJoin } from '../../../../shell/join.ts'
 import type { ParseScope } from '../../../../shell/parse/scope.ts'
 import { singleQuote } from '../../../../utils/quote.ts'
@@ -121,7 +122,9 @@ function probe(
  * function table for the inner run so a shadowing function is skipped
  * while builtins and mount commands still resolve. Already expanded
  * operands are re-joined with shellJoin so they survive re-parsing as one
- * token each; the pipe stdin flows to the inner command. `-p` searches the
+ * token each; the pipe stdin flows to the inner command, and it writes where
+ * the statement writes (`sink`), as it runs, as `eval`'s line does: `command
+ * yes | head -n1` ends once head has read its line. `-p` searches the
  * standard PATH instead of the session's, the environment's PATH left as it
  * is, and the last of `-v`/`-V` wins. `answers` holds, under `-v` or `-V`,
  * what the machine that runs each name answered, by name, and `files` what
@@ -141,6 +144,7 @@ export async function handleCommandBuiltin(
   parser?: ParseScope,
   answers: ReadonlyMap<string, MachineAnswer> = new Map(),
   files: ReadonlyMap<string, OnPath> = new Map(),
+  sink?: JobConsole,
 ): Promise<RedirectResult> {
   const scan = scanOptions(args, 'pvV')
   if (scan.bad !== null) {
@@ -168,7 +172,7 @@ export async function handleCommandBuiltin(
   const found = onPath?.files[0]
   const words = standard && found !== undefined ? [found, ...rest.slice(1)] : rest
   const run = (): Promise<RedirectResult> =>
-    pastFunctions('command', executeFn, words, session, stdin, callStack)
+    pastFunctions('command', executeFn, words, session, stdin, callStack, undefined, sink)
   return standard && found === undefined ? pinHead(head, run) : run()
 }
 
@@ -179,7 +183,8 @@ export async function handleCommandBuiltin(
  * builtin to read (`builtin alias alias`), a reserved word (`command time`) and
  * an assignment (`command X=5`). Any other head goes as typed. A shadowing function is masked in the session for the inner
  * run while builtins and mount commands still resolve. `cmd` is the builtin
- * that runs them, named on the node. Mirrors Python's _past_functions.
+ * that runs them, named on the node, and `sink` is where the inner line
+ * writes as it runs. Mirrors Python's _past_functions.
  */
 async function pastFunctions(
   cmd: string,
@@ -189,6 +194,7 @@ async function pastFunctions(
   stdin: ByteSource | null,
   callStack: CallStack | null,
   routing?: RouteDecision<Runtime>,
+  sink?: JobConsole,
 ): Promise<RedirectResult> {
   const innerName = words[0] ?? ''
   const rest = shellJoin(words.slice(1))
@@ -211,6 +217,7 @@ async function pastFunctions(
       stdin,
       ...(callStack !== null ? { callStack } : {}),
       ...(routing !== undefined ? { routingDecision: routing } : {}),
+      ...(sink === undefined ? {} : { sink }),
     })
     return [io.stdout, io, new ExecutionNode({ command: cmd, exitCode: io.exitCode })]
   } finally {
@@ -234,6 +241,7 @@ export async function handleBuiltin(
   stdin: ByteSource | null = null,
   callStack: CallStack | null = null,
   routing?: RouteDecision<Runtime>,
+  sink?: JobConsole,
 ): Promise<RedirectResult> {
   let words = args
   const first = words[0]
@@ -260,6 +268,7 @@ export async function handleBuiltin(
     stdin,
     callStack,
     withoutCapture(routing, name),
+    sink,
   )
 }
 
@@ -272,6 +281,7 @@ export async function builtinBuiltin(call: BuiltinCall): Promise<RedirectResult>
     call.stdin,
     call.callStack,
     call.context.frame.routing,
+    call.sink,
   )
 }
 
@@ -307,5 +317,6 @@ export async function commandBuiltin(call: BuiltinCall): Promise<RedirectResult>
     call.parser,
     answers,
     files,
+    call.sink,
   )
 }

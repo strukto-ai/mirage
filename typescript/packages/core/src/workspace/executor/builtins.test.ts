@@ -2561,9 +2561,9 @@ describe('handleXargs', () => {
     expect(io.exitCode).toBe(0)
   })
 
-  it('-P runs side by side and keeps input order', async () => {
+  it('-P runs side by side', async () => {
     let shell = slowShell({ 'echo a': 50 }, {}, 2)
-    const [out, io] = await handleXargs(
+    const [, io] = await handleXargs(
       shell.fn,
       ['-P2', '-n1', 'echo'],
       new EvaluationContext(session),
@@ -2571,7 +2571,6 @@ describe('handleXargs', () => {
     )
     expect(shell.lines).toEqual(['echo a', 'echo b', 'echo c', 'echo d'])
     expect(shell.peak()).toBe(2)
-    expect(decode(await materialize(out))).toBe('ran:echo a\nran:echo b\nran:echo c\nran:echo d\n')
     expect(io.exitCode).toBe(0)
     shell = slowShell({}, {}, 4)
     await handleXargs(
@@ -2584,6 +2583,32 @@ describe('handleXargs', () => {
     shell = slowShell()
     await handleXargs(shell.fn, ['-n1', 'echo'], new EvaluationContext(session), enc('a b c d'))
     expect(shell.peak()).toBe(1)
+  })
+
+  it('-P writes each command as it runs', async () => {
+    // The commands write to xargs's own stdout as they run, as GNU's forked
+    // children do, so under -P one that ends first is read first: `echo a`
+    // holds its slot until `echo d` has run.
+    let ranD = (): void => undefined
+    const dRan = new Promise<void>((resolve) => {
+      ranD = resolve
+    })
+    const fn = async (script: string): Promise<IOResult> => {
+      if (script === 'echo a') {
+        await dRan
+        for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+      }
+      if (script === 'echo d') ranD()
+      return new IOResult({ stdout: enc(`ran:${script}\n`) })
+    }
+    const [out, io] = await handleXargs(
+      fn,
+      ['-P2', '-n1', 'echo'],
+      new EvaluationContext(session),
+      enc('a b c d'),
+    )
+    expect(decode(await materialize(out))).toBe('ran:echo b\nran:echo c\nran:echo d\nran:echo a\n')
+    expect(io.exitCode).toBe(0)
   })
 
   it('-P starts nothing after a command aborts', async () => {
@@ -2773,6 +2798,19 @@ describe('handleTimeout', () => {
     const [stdout, io, node] = await handleTimeout(...args)
     return [await materialize(stdout), io, node]
   }
+
+  it("keeps the command's stderr in its place among its output", async () => {
+    // The command's stderr goes where the statement writes as it writes it,
+    // once the stdout before it has been handed on, so the two keep the order
+    // GNU's command wrote them in where they meet.
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell("timeout 5 sh -c 'echo err >&2; echo out; echo err2 >&2' 2>&1")
+      expect(decode(await materialize(io.stdout))).toBe('err\nout\nerr2\n')
+    } finally {
+      await ws.close()
+    }
+  })
 
   it('parses duration units', () => {
     expect(durationSeconds('1')).toBe(1)

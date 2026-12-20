@@ -19,6 +19,7 @@ from mirage.context import pin_head, reset_caller
 from mirage.io.types import ByteSource
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.call_stack import CallStack
+from mirage.shell.console import JobConsole
 from mirage.shell.constants import STANDARD_PATH
 from mirage.shell.join import shell_join
 from mirage.shell.voice import shell_voice
@@ -140,6 +141,7 @@ async def handle_command_builtin(
     call_stack: CallStack | None = None,
     answers: Mapping[str, MachineAnswer] | None = None,
     files: Mapping[str, OnPath] | None = None,
+    sink: JobConsole | None = None,
 ) -> Result:
     """Run the ``command`` builtin (``command [-pVv] name [arg ...]``).
 
@@ -150,7 +152,9 @@ async def handle_command_builtin(
     expanded operands are re-joined with ``shlex`` so they survive
     re-parsing as one token each. The target runs in the caller's
     frames, as a builtin does in bash: an ``exit`` in it ends the shell
-    and a ``return`` the function. ``-p`` searches the standard PATH
+    and a ``return`` the function. It writes where the statement writes,
+    as it runs, as ``eval``'s line does: ``command yes | head -n1`` ends
+    once head has read its line. ``-p`` searches the standard PATH
     instead of the session's, the environment's PATH left as it is, and
     the last of ``-v``/``-V`` wins.
 
@@ -169,6 +173,8 @@ async def handle_command_builtin(
             name (``path_files``), the standard PATH under ``-p``, which
             the run under ``-p`` takes its program from too; None reads
             Mirage's own programs.
+        sink (JobConsole | None): where the statement writes, and so the
+            target; None returns its output.
     """
     scan = scan_options(args, "pvV")
     if scan.bad is not None:
@@ -197,7 +203,7 @@ async def handle_command_builtin(
             pinned = pin_head(head)
     try:
         return await _past_functions(
-            "command", execute_fn, rest, session, stdin, call_stack
+            "command", execute_fn, rest, session, stdin, call_stack, sink=sink
         )
     finally:
         if pinned is not None:
@@ -212,6 +218,7 @@ async def _past_functions(
     stdin: ByteSource | None,
     call_stack: CallStack | None,
     routing: RouteDecision[RuntimeIdentity] | None = None,
+    sink: JobConsole | None = None,
 ) -> Result:
     """Run ``words`` past a shell function or alias of their head's name.
 
@@ -234,6 +241,8 @@ async def _past_functions(
             the target as a line of its own.
         routing (RouteDecision | None): the placement the inner line
             runs under; None keeps the line's own.
+        sink (JobConsole | None): where the inner line writes as it
+            runs; None returns its output.
     """
     inner_name = words[0]
     inner = shell_join(words)
@@ -262,6 +271,7 @@ async def _past_functions(
             session_id=session.session_id,
             stdin=stdin,
             call_stack=call_stack,
+            sink=sink,
             **placement,
         )
     finally:
@@ -281,6 +291,7 @@ async def handle_builtin(
     stdin: ByteSource | None = None,
     call_stack: CallStack | None = None,
     routing: RouteDecision[RuntimeIdentity] | None = None,
+    sink: JobConsole | None = None,
 ) -> Result:
     """Run the ``builtin`` builtin (``builtin [shell-builtin [arg ...]]``).
 
@@ -299,6 +310,8 @@ async def handle_builtin(
         call_stack (CallStack | None): the caller's frames; None runs
             the target as a line of its own.
         routing (RouteDecision | None): the line's placement.
+        sink (JobConsole | None): where the statement writes, and so the
+            builtin; None returns its output.
     """
     if args[:1] == ["--"]:
         args = args[1:]
@@ -325,6 +338,7 @@ async def handle_builtin(
         stdin,
         call_stack,
         without_capture(routing, args[0]),
+        sink,
     )
 
 
@@ -341,6 +355,7 @@ async def builtin_builtin(call: BuiltinCall) -> Result:
         call.stdin,
         call.call_stack,
         call.context.frame.routing,
+        call.sink,
     )
 
 
@@ -381,4 +396,5 @@ async def command_builtin(call: BuiltinCall) -> Result:
         call.call_stack,
         answers,
         files,
+        call.sink,
     )

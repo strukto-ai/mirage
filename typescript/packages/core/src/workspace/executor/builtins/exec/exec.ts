@@ -20,12 +20,21 @@ import {
   pinHead,
   setProgramInvocation,
 } from '../../../../context/session_context.ts'
-import { enoent, isAborting, isEisdir, isMissingPath, strerrorOf } from '../../../../errors/fs.ts'
+import {
+  enoent,
+  fsStrerror,
+  isAborting,
+  isEisdir,
+  isMissingPath,
+  strerrorOf,
+} from '../../../../errors/fs.ts'
 import { SyncModeNotImplementedError } from '../../../../machine/sync/errors.ts'
 import { PipeInput, share, SharedInput } from '../../../../io/async_line_iterator.ts'
 import { PipeClosed } from '../../../../io/errors.ts'
 import { asyncChain, discardStreams } from '../../../../io/stream.ts'
 import { followedTarget } from '../../../../commands/builtin/utils/paths.ts'
+import { resolvePath } from '../../../../utils/path.ts'
+import { isBinary, readScriptBytes } from '../script/script.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import {
   DirectoryInput,
@@ -120,7 +129,11 @@ const logger = getLogger('mirage.workspace.executor.builtins.exec.exec')
  * file PATH finds or a path names without an execute bit ends it with 126,
  * as the loader refuses it, as does a directory, which bash names one (`Is a
  * directory`) (`statPath` searches PATH for CMD as the loader does; null
- * leaves it to the name). `-c` runs CMD with an empty environment; `-a` and
+ * leaves it to the name). A binary file is 126 too, which bash's exec says
+ * twice: the loader's `cannot execute binary file` and the file again with
+ * the errno it is left with, `Success`, or `Exec format error` under `-c`
+ * (`dispatch` reads the file; null runs it unread). `-c` runs CMD with an
+ * empty environment; `-a` and
  * `-l` name an argv[0] that mirage's programs do not read, and are refused.
  * The redirect-only form (`exec > file`) never reaches here: it is a
  * redirected statement, handled where redirects are applied.
@@ -140,6 +153,7 @@ export async function handleExecCommand(
   sink: JobConsole | null = null,
   statPath: StatPath | null = null,
   links: NamespaceLinks | null = null,
+  dispatch: DispatchFn | null = null,
 ): Promise<RedirectResult> {
   const scan = scanOptions(args, 'acl')
   const refused = scan.letters.find((f) => f === 'a' || f === 'l')
@@ -181,6 +195,28 @@ export async function handleExecCommand(
         ? encodeText(`${shellVoice()}${answer.file}: ${answer.failure}\n`)
         : builtinError('exec', `${head}: not found`),
     )
+  }
+  // The file the loader is handed, by the path it resolves to.
+  const loaded = head.includes('/') ? resolvePath(head, session.cwd) : answer.file
+  if (loaded !== null && dispatch !== null) {
+    let data: Uint8Array = new Uint8Array()
+    try {
+      data = await readScriptBytes(dispatch, loaded, session.cwd)
+    } catch (err) {
+      if (fsStrerror(err) === null) throw err
+      // The run reads it again and answers for a file it cannot.
+      logger.debug?.(`exec: ${loaded} reads as ${String(err)}`)
+    }
+    if (isBinary(data)) {
+      const voice = shellVoice()
+      const left = scan.letters.includes('c') ? 'Exec format error' : 'Success'
+      throw new ExitSignal(
+        CANNOT_EXECUTE_STATUS,
+        encodeText(
+          `${voice}${loaded}: cannot execute binary file: Exec format error\n${voice}${loaded}: ${left}\n`,
+        ),
+      )
+    }
   }
   // The file bash's search found runs by its path, as bash execs it.
   const ran = answer.file === null ? words : [ranFile(answer.file), ...words.slice(1)]
@@ -847,5 +883,6 @@ export function execBuiltin(call: BuiltinCall): Promise<RedirectResult> {
     call.sink ?? null,
     statBy(call.dispatch),
     call.namespace.sessionLinks(call.context.session),
+    call.dispatch,
   )
 }

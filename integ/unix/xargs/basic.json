@@ -1215,10 +1215,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'a\\nb\\n' | xargs -t -n1 echo 2>&1",
+      "command": "printf 'a\\nb\\n' | xargs -t -n1 echo 2>&1; echo x | xargs sh -c 'echo err >&2; echo out; echo err2 >&2' 2>&1; printf '1\\n2\\n' | xargs -t -P2 -n1 sh -c 'if [ $0 = 1 ]; then sleep 0.3; fi; echo $0' 2>&1",
       "expect": {
         "exit": 0,
-        "stdout": "echo a\na\necho b\nb\n",
+        "stdout": "echo a\na\necho b\nb\nerr\nout\nerr2\nsh -c 'if [ $0 = 1 ]; then sleep 0.3; fi; echo $0' 1\nsh -c 'if [ $0 = 1 ]; then sleep 0.3; fi; echo $0' 2\n2\n1\n",
         "stderr": ""
       },
       "flags": [

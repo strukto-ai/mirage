@@ -121,19 +121,28 @@ describe('xargs past its reader', () => {
   // input that then fails still leaves the stderr that settled, its failure
   // going on after it.
   it('says what settled when the input the reader left fails', async () => {
+    // The command still runs when the input fails, and stops short if xargs
+    // gives up on it, as a program it kills does: xargs lets it end first.
     let pulls = 0
+    let fail = (): void => undefined
+    const failed = new Promise<void>((resolve) => {
+      fail = resolve
+    })
     const input: AsyncIterable<Uint8Array> = {
       [Symbol.asyncIterator]: () => ({
-        next: (): Promise<IteratorResult<Uint8Array>> =>
-          (pulls += 1) === 1
-            ? Promise.resolve({ done: false, value: text('a\n') })
-            : Promise.reject(new Error('input gone')),
+        next: (): Promise<IteratorResult<Uint8Array>> => {
+          if ((pulls += 1) === 1) return Promise.resolve({ done: false, value: text('a\n') })
+          fail()
+          return Promise.reject(new Error('input gone'))
+        },
       }),
     }
-    const fn = (line: string): Promise<IOResult> =>
-      Promise.resolve(
-        new IOResult({ stdout: text(`out ${line}\n`), stderr: text(`err ${line}\n`) }),
-      )
+    const fn = async (line: string, opts?: { signal?: AbortSignal }): Promise<IOResult> => {
+      await failed
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+      if (opts?.signal?.aborted === true) throw new DOMException('stopped', 'AbortError')
+      return new IOResult({ stdout: text(`out ${line}\n`), stderr: text(`err ${line}\n`) })
+    }
     const context = new EvaluationContext(new SessionState({ sessionId: 'left' }))
     const [out, io] = await handleXargs(fn, ['-n1', 'echo'], context, input)
     const rows = (out as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
@@ -143,8 +152,8 @@ describe('xargs past its reader', () => {
     expect(new TextDecoder().decode(await materialize(io.stderr))).toBe('err echo a\n')
   })
 
-  // A run that fails after the reader left has its stderr said once; its
-  // task hands the failure back rather than throwing it, so xargs settles.
+  // A run that fails after the reader left has its stderr said once, and
+  // its failure goes on as the reader closes.
   it('says once the stderr of a run that fails after the reader left', async () => {
     const fn = async (
       _line: string,
@@ -159,7 +168,7 @@ describe('xargs past its reader', () => {
     const rows = (out as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
     const first = (await rows.next()).value as Uint8Array
     expect(new TextDecoder().decode(first)).toBe('x\n')
-    await rows.return?.(undefined)
+    await expect(rows.return?.(undefined)).rejects.toThrow('run gone')
     expect(new TextDecoder().decode(await materialize(io.stderr))).toBe('e\n')
   })
 })
@@ -411,10 +420,103 @@ describe('xargs exec refusals', () => {
 const EXITED = 'xargs: sh: exited with status 255; aborting\n'
 const KILLED = 'xargs: sh: terminated by signal 15\n'
 
+describe('xargs reads on and reaps as GNU does', () => {
+  it('sees a command that ended after it traces the next', async () => {
+    // GNU sees a command end as it reaps it, just before it starts the next,
+    // after tracing that one: `a` exits 255 while xargs waits for input, so
+    // `b` is traced and does not run. The input comes some turns after `a`
+    // returns, once its process has ended.
+    let end = (): void => undefined
+    const ended = new Promise<void>((resolve) => {
+      end = resolve
+    })
+    async function* input(): AsyncGenerator<Uint8Array> {
+      yield text('a\n')
+      await ended
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+      yield text('b\n')
+    }
+    const lines: string[] = []
+    const execute = (line: string): Promise<IOResult> => {
+      lines.push(line)
+      end()
+      return Promise.resolve(new IOResult({ exitCode: 255 }))
+    }
+    const [out, io] = await handleXargs(
+      execute,
+      ['-t', '-P2', '-n1', 'echo'],
+      new EvaluationContext(new SessionState({ sessionId: 'reaped' })),
+      input(),
+    )
+    await materialize(out)
+    expect(lines).toEqual(['echo a'])
+    expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(
+      'echo a\necho b\nxargs: echo: exited with status 255; aborting\n',
+    )
+    expect(io.exitCode).toBe(124)
+  })
+
+  it('starts a command once the reader took what came before', async () => {
+    // A reader waiting on the pipe takes what a command wrote before the next
+    // one gets to write, as GNU's forked commands find it: once head has its
+    // line, each later echo meets the closed pipe.
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell(
+        `(trap '' PIPE; seq 5 | xargs -n1 echo | head -n1 >/dev/null; echo "\${PIPESTATUS[*]}") 2>&1`,
+      )
+      expect(new TextDecoder().decode(await materialize(io.stdout))).toBe(
+        'echo: write error: Broken pipe\n'.repeat(4) + '0 123 0\n',
+      )
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('says what the reader finds while a command runs', async () => {
+    // GNU reads its input on while a command runs, so what the reader says
+    // about the next command goes out before the running one's output.
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const io = await ws.shell("printf 'a\\nb\\0c\\n' | xargs -n1 echo 2>&1")
+      expect(new TextDecoder().decode(await materialize(io.stdout))).toBe(
+        'xargs: WARNING: a NUL character occurred in the input.  It cannot be passed through in the argument list.  Did you mean to use the --null option?\na\nb\n',
+      )
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
 describe('xargs says each command that stops it', () => {
+  it('stops with 127 for a program its machine has no file for', async () => {
+    // A machine reports a program it has no file for in the words xargs
+    // handed the run (`xargs: NAME: No such file or directory`) and 127,
+    // which stops xargs with GNU's 127 as an exec failure does.
+    const lines: string[] = []
+    const fn = async (line: string, opts?: { sink?: JobConsole }): Promise<IOResult> => {
+      lines.push(line)
+      await opts?.sink?.emit(Channel.STDERR, text('xargs: tool: No such file or directory\n'))
+      return new IOResult({ exitCode: 127 })
+    }
+    const [out, io] = await handleXargs(
+      fn,
+      ['-n1', 'tool'],
+      new EvaluationContext(new SessionState({ sessionId: 'unfound' })),
+      text('a b'),
+    )
+    await materialize(out)
+    expect(lines).toEqual(['tool a'])
+    expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(
+      'xargs: tool: No such file or directory\n',
+    )
+    expect(io.exitCode).toBe(127)
+  })
+
   // Both commands run at once and each that exits 255 or dies of a signal is
-  // said, the second after the first has ended; a signal's 125 outranks 255's
-  // 124 in either order (findutils 4.10 on debian:stable-slim).
+  // said as it ends, so the second waits a moment past the first's end; a
+  // signal's 125 outranks 255's 124 in either order (findutils 4.10 on
+  // debian:stable-slim).
   it.each([
     [
       'both exit 255',
@@ -425,14 +527,14 @@ describe('xargs says each command that stops it', () => {
     [
       '255 then a signal',
       'if [ "$0" = a ]; then until [ -e /b ]; do sleep 0.01; done; touch /a; exit 255; fi; ' +
-        'touch /b; until [ -e /a ]; do sleep 0.01; done; kill -TERM $$',
+        'touch /b; until [ -e /a ]; do sleep 0.01; done; sleep 0.2; kill -TERM $$',
       EXITED + KILLED,
       125,
     ],
     [
       'a signal then 255',
       'if [ "$0" = a ]; then until [ -e /b ]; do sleep 0.01; done; touch /a; kill -TERM $$; fi; ' +
-        'touch /b; until [ -e /a ]; do sleep 0.01; done; exit 255',
+        'touch /b; until [ -e /a ]; do sleep 0.01; done; sleep 0.2; exit 255',
       KILLED + EXITED,
       125,
     ],
@@ -448,9 +550,9 @@ describe('xargs says each command that stops it', () => {
 
   it('keeps 124 for a refusal found after another command ended', async () => {
     // The first command exits 255 while the second's check is still out and
-    // finds the execute bit gone. GNU tried the second before the first
-    // ended, so the refusal is said and xargs ends with 124; GNU writes the
-    // refusal first, as it happens, where the lines here keep input order.
+    // finds the execute bit gone. GNU tried the second before it saw the
+    // first end, so the refusal is said first and the 255 once xargs waits
+    // for the first, and xargs ends with 124.
     let check = (): void => undefined
     const checking = new Promise<void>((resolve) => {
       check = resolve
@@ -483,15 +585,15 @@ describe('xargs says each command that stops it', () => {
     )
     await materialize(out)
     expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(
-      'xargs: /m: exited with status 255; aborting\nxargs: /m: Permission denied\n',
+      'xargs: /m: Permission denied\nxargs: /m: exited with status 255; aborting\n',
     )
     expect(io.exitCode).toBe(124)
   })
 
-  it('runs a command taken in before another ended', async () => {
-    // The first command exits 255 while the second's check is still out and
-    // the third waits its turn: GNU had started all three by then, so the
-    // second and third run.
+  it('runs a command tried before another ended', async () => {
+    // The first command exits 255 while the second's check is still out: GNU
+    // had tried the second before it saw the first end, so it runs, and xargs
+    // sees the first end before it tries the third, which it does not run.
     let check = (): void => undefined
     const checking = new Promise<void>((resolve) => {
       check = resolve
@@ -524,7 +626,7 @@ describe('xargs says each command that stops it', () => {
       text('a\nb\nc\n'),
       { dispatch, registry: new MountRegistry({}, MountMode.WRITE) },
     )
-    expect(new TextDecoder().decode(await materialize(out))).toBe('b\nc\n')
+    expect(new TextDecoder().decode(await materialize(out))).toBe('b\n')
     expect(new TextDecoder().decode(await materialize(io.stderr))).toBe(
       'xargs: /m: exited with status 255; aborting\n',
     )

@@ -25,10 +25,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'echo ran from script\\n' > /data/run.sh && /data/run.sh; echo exit=$?; (exec /data/run.sh); echo exit=$?; printf 'a\\nb\\nc\\n' | xargs -t -P2 -n1 /data/run.sh; echo exit=$?; env /data/run.sh; echo exit=$?; command /data/run.sh; echo exit=$?; timeout 5 /data/run.sh; echo exit=$?; chmod +x /data/run.sh && /data/run.sh",
+      "command": "printf 'echo ran from script\\n' > /data/run.sh && /data/run.sh; echo exit=$?; (exec /data/run.sh); echo exit=$?; printf 'a\\nb\\nc\\n' | xargs -t -P2 -n1 /data/run.sh; echo exit=$?; env /data/run.sh; echo exit=$?; command /data/run.sh; echo exit=$?; timeout 5 /data/run.sh; echo exit=$?; chmod +x /data/run.sh && /data/run.sh; printf '#!/bin/sh\\necho ran $1; chmod -x /data/xchmod.sh; sleep 0.4; echo done $1\\n' > /data/xchmod.sh; chmod +x /data/xchmod.sh; { echo a; sleep 0.2; echo b; } | xargs -t -P2 -n1 /data/xchmod.sh 2>&1; echo exit=$?; rm /data/xchmod.sh",
       "expect": {
         "exit": 0,
-        "stdout": "exit=126\nexit=126\nexit=126\nexit=126\nexit=126\nexit=126\nran from script\n",
+        "stdout": "exit=126\nexit=126\nexit=126\nexit=126\nexit=126\nexit=126\nran from script\n/data/xchmod.sh a\nran a\n/data/xchmod.sh b\nxargs: /data/xchmod.sh: Permission denied\ndone a\nexit=126\n",
         "stderr": "bash: line 1: /data/run.sh: Permission denied\nbash: line 1: /data/run.sh: Permission denied\nbash: line 1: exec: /data/run.sh: cannot execute: Permission denied\n/data/run.sh a\nxargs: /data/run.sh: Permission denied\nenv: '/data/run.sh': Permission denied\nbash: line 1: /data/run.sh: Permission denied\ntimeout: failed to run command '/data/run.sh': Permission denied\n"
       }
     },

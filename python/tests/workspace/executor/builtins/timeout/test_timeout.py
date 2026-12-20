@@ -484,6 +484,21 @@ async def test_output_goes_out_as_the_command_writes_it():
     await asyncio.wait_for(chunks.aclose(), 1)
 
 
+# The command's stderr goes where the statement writes as it writes it,
+# once the stdout before it has been handed on, so the two keep the order
+# GNU's command wrote them in where they meet.
+@pytest.mark.asyncio
+async def test_the_commands_stderr_keeps_its_place_among_its_output():
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            "timeout 5 sh -c 'echo err >&2; echo out; echo err2 >&2' 2>&1"
+        )
+        assert await io.stdout_str() == "err\nout\nerr2\n"
+    finally:
+        await ws.close()
+
+
 # timeout signals its command's whole process group, so the jobs the
 # command started end at the deadline too; --foreground signals the
 # command alone, and a job ignores INT. The two deadlines a job outlives

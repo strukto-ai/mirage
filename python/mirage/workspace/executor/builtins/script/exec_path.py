@@ -209,6 +209,7 @@ async def handle_exec_path(
                 session,
                 registry,
                 stdin,
+                sink=sink,
             )
         finally:
             reset_caller(pinned)

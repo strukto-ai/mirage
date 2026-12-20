@@ -27,6 +27,7 @@ from mirage.context import (
     set_program_invocation,
 )
 from mirage.context.session_context import RedirectGuard, RedirectResult
+from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import is_aborting, strerror_of
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import PipeInput, SharedInput, share
@@ -75,6 +76,7 @@ from mirage.shell.types import NodeType as NT
 from mirage.shell.types import Redirect, RedirectKind, TSNodeLike
 from mirage.shell.voice import shell_voice
 from mirage.types import FileType, PathSpec
+from mirage.utils.path import resolve_path
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.exec.constants import (
@@ -89,6 +91,10 @@ from mirage.workspace.executor.builtins.exec.constants import (
 )
 from mirage.workspace.executor.builtins.getopt import scan_options
 from mirage.workspace.executor.builtins.scope import _to_scope
+from mirage.workspace.executor.builtins.script.script import (
+    is_binary,
+    read_script_bytes,
+)
 from mirage.workspace.executor.builtins.shared import (
     builtin_error,
     builtin_usage,
@@ -129,6 +135,7 @@ async def handle_exec_command(
     sink: JobConsole | None = None,
     stat_path: StatPath | None = None,
     links: NamespaceReader | None = None,
+    dispatch: DispatchFn | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """The `exec` builtin without redirects.
 
@@ -143,9 +150,12 @@ async def handle_exec_command(
     is the loader's `No such file or directory` under the path it
     resolves to, also 127, and a file PATH finds or a path names
     without an execute bit ends it with 126, as the loader refuses it,
-    as does a directory, which bash names one (`Is a directory`).
-    `-c` runs CMD with an empty environment; `-a` and `-l` name an
-    argv[0] that mirage's programs do not read, and are refused. The
+    as does a directory, which bash names one (`Is a directory`). A
+    binary file is 126 too, which bash's exec says twice: the loader's
+    `cannot execute binary file` and the file again with the errno it is
+    left with, `Success`, or `Exec format error` under `-c`. `-c` runs
+    CMD with an empty environment; `-a` and `-l` name an argv[0] that
+    mirage's programs do not read, and are refused. The
     redirect-only form (`exec > file`) never reaches here: it is a
     redirected statement, handled where redirects are applied.
 
@@ -168,6 +178,8 @@ async def handle_exec_command(
             PATH for CMD as the loader does; None leaves it to the name.
         links (NamespaceReader | None): the session's links, which PATH's
             entries are followed through.
+        dispatch (DispatchFn | None): reads the file CMD names, which a
+            binary one bash refuses; None runs it unread.
     """
     scan = scan_options(args, "acl")
     refused = next((f for f in scan.letters if f in "al"), None)
@@ -214,6 +226,25 @@ async def handle_exec_command(
                 else builtin_error("exec", f"{head}: not found")
             ),
         )
+    # The file the loader is handed, by the path it resolves to.
+    loaded = resolve_path(head, session.cwd) if "/" in head else answer.file
+    if loaded is not None and dispatch is not None:
+        try:
+            data = await read_script_bytes(dispatch, loaded, session.cwd)
+        except FS_ERRORS as exc:
+            # The run reads it again and answers for a file it cannot.
+            logger.debug("exec: %s reads as %r", loaded, exc)
+            data = b""
+        if is_binary(data):
+            voice = shell_voice()
+            left = "Exec format error" if "c" in scan.letters else "Success"
+            raise ExitSignal(
+                CANNOT_EXECUTE_STATUS,
+                stderr=encode_text(
+                    f"{voice}{loaded}: cannot execute binary file: "
+                    f"Exec format error\n{voice}{loaded}: {left}\n"
+                ),
+            )
     if answer.file is not None:
         # The file bash's search found runs by its path, as bash execs it.
         words = (ran_file(answer.file), *words[1:])
@@ -1097,4 +1128,5 @@ async def exec_builtin(call: BuiltinCall) -> Result:
         call.sink,
         stat_by(call.dispatch),
         call.namespace.session_links(call.context.session),
+        call.dispatch,
     )

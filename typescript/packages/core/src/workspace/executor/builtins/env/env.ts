@@ -17,6 +17,7 @@ import type { RedirectResult } from '../../../../context/session_context.ts'
 import { isProgramInvocation, setProgramInvocation } from '../../../../context/session_context.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
+import type { JobConsole } from '../../../../shell/console/index.ts'
 import { BIN_PREFIX } from '../../../../shell/constants.ts'
 import { shellJoin } from '../../../../shell/join.ts'
 import type { ShellVar } from '../../../../shell/variable.ts'
@@ -159,11 +160,20 @@ export function envVars(
   return swapped
 }
 
+/**
+ * Run the `env` builtin: print the environment, or run a command under the
+ * modified one and restore the session's after. The command writes where the
+ * statement writes (`sink`), as it runs, since env execs it onto its own
+ * descriptors: `env yes | head -n1` ends once head has read its line, and its
+ * stderr keeps its place among its stdout (`2>&1`). Mirrors the Python
+ * `handle_env`.
+ */
 export async function handleEnv(
   executeFn: ExecuteFn,
   args: string[],
   session: SessionState,
   stdin: ByteSource | null = null,
+  sink?: JobConsole,
 ): Promise<RedirectResult> {
   const child = envChild(args, session)
   if (typeof child === 'string') return envError(child)
@@ -194,7 +204,12 @@ export async function handleEnv(
     // the program, and one it cannot run is reported in env's words.
     const io = await setProgramInvocation(
       session,
-      () => executeFn(shellJoin(command), { sessionId: session.sessionId, stdin }),
+      () =>
+        executeFn(shellJoin(command), {
+          sessionId: session.sessionId,
+          stdin,
+          ...(sink === undefined ? {} : { sink }),
+        }),
       `env: '${quoteText(command[0] ?? '')}'`,
     )
     return [io.stdout, io, new ExecutionNode({ command: 'env', exitCode: io.exitCode })]
@@ -207,5 +222,5 @@ export async function handleEnv(
 
 /** The `env` arm. */
 export async function envBuiltin(call: BuiltinCall): Promise<RedirectResult> {
-  return handleEnv(call.executeFn, [...call.argv.args], call.context.session, call.stdin)
+  return handleEnv(call.executeFn, [...call.argv.args], call.context.session, call.stdin, call.sink)
 }

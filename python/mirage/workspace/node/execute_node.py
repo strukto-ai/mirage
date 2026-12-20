@@ -1489,11 +1489,12 @@ async def _execute_node_body(
     # A sink turns this walk from "return your output" into "write your
     # output". Sequencing constructs pass it to their children so each
     # statement lands as it finishes, and so do a command (a function
-    # body, a nested shell), a pipeline (its last stage) and a redirect
-    # (what it routes), draining whatever they return after; everything
-    # else runs unchanged and has its result drained here. Only these
-    # kinds inherit a sink, so capture sites keep receiving their output
-    # as a value.
+    # body, a nested shell), a pipeline (its last stage), a timed one
+    # (whose report follows what it wrote) and a redirect (what it
+    # routes), draining whatever they return after; everything else runs
+    # unchanged and has its result drained here. Only these kinds
+    # inherit a sink, so capture sites keep receiving their output as a
+    # value.
     if (
         sink is not None
         and kind not in STREAMING_KINDS
@@ -1501,6 +1502,7 @@ async def _execute_node_body(
         not in (
             NodeKind.COMMAND,
             NodeKind.PIPELINE,
+            NodeKind.TIMED,
             NodeKind.REDIRECT,
             NodeKind.VAR_ASSIGN,
             NodeKind.VAR_ASSIGNS,

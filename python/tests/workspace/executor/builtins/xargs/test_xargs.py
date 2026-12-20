@@ -864,10 +864,10 @@ async def test_optional_value_replace_and_max_lines(args, lines):
 
 
 @pytest.mark.asyncio
-async def test_max_procs_runs_side_by_side_in_input_order():
+async def test_max_procs_runs_side_by_side():
     shell = SlowShell(delays={"echo a": 0.05}, gate=2)
     async with asyncio.timeout(10):
-        out, io, _ = await handle_xargs(
+        _, io, _ = await handle_xargs(
             shell,
             ["-P2", "-n1", "echo"],
             EvaluationContext(make_session()),
@@ -875,9 +875,6 @@ async def test_max_procs_runs_side_by_side_in_input_order():
         )
         assert shell.lines == ["echo a", "echo b", "echo c", "echo d"]
         assert shell.peak == 2
-        assert await materialize(out) == (
-            b"ran:echo a\nran:echo b\nran:echo c\nran:echo d\n"
-        )
     assert io.exit_code == 0
     shell = SlowShell(gate=4)
     async with asyncio.timeout(10):
@@ -893,6 +890,105 @@ async def test_max_procs_runs_side_by_side_in_input_order():
         shell, ["-n1", "echo"], EvaluationContext(make_session()), b"a b c d"
     )
     assert shell.peak == 1
+
+
+@pytest.mark.asyncio
+async def test_max_procs_writes_each_command_as_it_runs():
+    # The commands write to xargs's own stdout as they run, as GNU's
+    # forked children do, so under -P one that ends first is read first:
+    # `echo a` holds its slot until `echo d` has run.
+    d_ran = asyncio.Event()
+
+    async def execute(line, session_id, stdin=None, sink=None):
+        if line == "echo a":
+            await d_ran.wait()
+            for _ in range(20):
+                await asyncio.sleep(0)
+        if line == "echo d":
+            d_ran.set()
+        return IOResult(stdout=f"ran:{line}\n".encode())
+
+    async with asyncio.timeout(10):
+        out, io, _ = await handle_xargs(
+            execute,
+            ["-P2", "-n1", "echo"],
+            EvaluationContext(make_session()),
+            b"a b c d",
+        )
+    assert out == b"ran:echo b\nran:echo c\nran:echo d\nran:echo a\n"
+    assert io.exit_code == 0
+
+
+@pytest.mark.asyncio
+async def test_a_command_that_ended_is_seen_after_the_next_trace():
+    # GNU sees a command end as it reaps it, just before it starts the
+    # next, after tracing that one: `a` exits 255 while xargs waits for
+    # input, so `b` is traced and does not run. The input comes some turns
+    # after `a` returns, once its process has ended.
+    a_ended = asyncio.Event()
+
+    async def input_stream():
+        yield b"a\n"
+        await a_ended.wait()
+        for _ in range(100):
+            await asyncio.sleep(0)
+        yield b"b\n"
+
+    lines: list[str] = []
+
+    async def execute(line, session_id, stdin=None, sink=None):
+        lines.append(line)
+        a_ended.set()
+        return IOResult(exit_code=255)
+
+    _, io, _ = await asyncio.wait_for(
+        handle_xargs(
+            execute,
+            ["-t", "-P2", "-n1", "echo"],
+            EvaluationContext(make_session()),
+            input_stream(),
+        ),
+        10,
+    )
+    assert lines == ["echo a"]
+    assert await materialize(io.stderr) == (
+        b"echo a\necho b\nxargs: echo: exited with status 255; aborting\n"
+    )
+    assert io.exit_code == 124
+
+
+@pytest.mark.asyncio
+async def test_a_command_starts_once_the_reader_took_what_came_before():
+    # A reader waiting on the pipe takes what a command wrote before the
+    # next one gets to write, as GNU's forked commands find it: once head
+    # has its line, each later echo meets the closed pipe.
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            "(trap '' PIPE; seq 5 | xargs -n1 echo | head -n1 >/dev/null;"
+            ' echo "${PIPESTATUS[*]}") 2>&1'
+        )
+        assert await io.stdout_str() == (
+            "echo: write error: Broken pipe\n" * 4 + "0 123 0\n"
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_the_reader_goes_on_while_a_command_runs():
+    # GNU reads its input on while a command runs, so what the reader says
+    # about the next command goes out before the running one's output.
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell("printf 'a\\nb\\0c\\n' | xargs -n1 echo 2>&1")
+        assert await io.stdout_str() == (
+            "xargs: WARNING: a NUL character occurred in the input.  It "
+            "cannot be passed through in the argument list.  Did you mean "
+            "to use the --null option?\na\nb\n"
+        )
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio
@@ -1075,32 +1171,52 @@ async def test_parallel_mode_restores_parent_after_single_invocation_raises():
 
 
 @pytest.mark.asyncio
-async def test_parallel_abort_stops_an_open_input_and_joins_started_commands():
+async def test_parallel_abort_waits_for_the_input_and_joins_started_commands():
+    # GNU sees a command end only when it reaps it, which it does not do
+    # while it waits for input: `echo a` exits 255 while the input is
+    # open, and xargs stops once the next command line comes, before it
+    # runs, and waits for `echo b` (findutils 4.10).
     closed = asyncio.Event()
+    a_ended = asyncio.Event()
+    resumed = asyncio.Event()
 
     async def input_stream():
         try:
             yield b"a b "
-            await asyncio.Event().wait()
+            await a_ended.wait()
+            resumed.set()
+            yield b"c "
         finally:
             closed.set()
 
-    shell = SlowShell(
-        delays={"echo a": 0.01, "echo b": 0.1}, exit_codes={"echo a": 255}
-    )
+    lines: list[str] = []
+    joined: list[str] = []
+
+    async def execute(line, session_id, stdin=None, sink=None):
+        lines.append(line)
+        if line == "echo a":
+            a_ended.set()
+            return IOResult(exit_code=255)
+        await resumed.wait()
+        joined.append(line)
+        return IOResult()
+
     _, io, _ = await asyncio.wait_for(
         handle_xargs(
-            shell,
+            execute,
             ["-P2", "-n1", "echo"],
             EvaluationContext(make_session()),
             input_stream(),
         ),
-        1,
+        10,
     )
     assert io.exit_code == 124
-    assert shell.active == 0
-    assert shell.lines == ["echo a", "echo b"]
+    assert lines == ["echo a", "echo b"]
+    assert joined == ["echo b"]
     assert closed.is_set()
+    assert await materialize(io.stderr) == (
+        b"xargs: echo: exited with status 255; aborting\n"
+    )
 
 
 async def _fails_past_the_pipe(line, **kwargs):
@@ -1366,11 +1482,12 @@ async def test_replacement_size_is_counted_before_it_is_built():
     ],
     ids=["replace", "args", "lines", "null", "end-of-input"],
 )
-async def test_each_command_runs_before_the_next_is_built(
+async def test_one_command_is_built_ahead_of_the_one_running(
     monkeypatch, args, data, runs
 ):
-    # The reader pauses once a command is built, so one built command is
-    # held at a time however many one chunk of input makes.
+    # GNU builds the next command while one runs and waits for a slot
+    # with it, so one built command is held ahead of the one running,
+    # however many one chunk of input makes.
     built = 0
     real_ship = xargs_module._Collector.ship
 
@@ -1390,7 +1507,7 @@ async def test_each_command_runs_before_the_next_is_built(
         execute, args, EvaluationContext(make_session()), data
     )
     assert io.exit_code == 0
-    assert seen == list(range(1, runs + 1))
+    assert seen == [min(run + 1, runs) for run in range(1, runs + 1)]
 
 
 NO_ROOM = (
@@ -1617,6 +1734,30 @@ async def test_commands_are_tried_in_turn_so_the_first_refusal_stops():
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_a_program_its_machine_has_no_file_for_stops_with_127():
+    # A machine reports a program it has no file for in the words xargs
+    # handed the run (`xargs: NAME: No such file or directory`) and 127,
+    # which stops xargs with GNU's 127 as an exec failure does.
+    lines: list[str] = []
+
+    async def execute(line, session_id, stdin=None, sink=None):
+        lines.append(line)
+        await sink.emit(
+            Channel.STDERR, b"xargs: tool: No such file or directory\n"
+        )
+        return IOResult(exit_code=127)
+
+    _, io, _ = await handle_xargs(
+        execute, ["-n1", "tool"], EvaluationContext(make_session()), b"a b"
+    )
+    assert lines == ["tool a"]
+    assert await materialize(io.stderr) == (
+        b"xargs: tool: No such file or directory\n"
+    )
+    assert io.exit_code == 127
+
+
 EXITED = "xargs: sh: exited with status 255; aborting\n"
 KILLED = "xargs: sh: terminated by signal 15\n"
 
@@ -1634,14 +1775,14 @@ KILLED = "xargs: sh: terminated by signal 15\n"
         (
             'if [ "$0" = a ]; then until [ -e /b ]; do sleep 0.01; done;'
             " touch /a; exit 255; fi; touch /b;"
-            " until [ -e /a ]; do sleep 0.01; done; kill -TERM $$",
+            " until [ -e /a ]; do sleep 0.01; done; sleep 0.2; kill -TERM $$",
             EXITED + KILLED,
             125,
         ),
         (
             'if [ "$0" = a ]; then until [ -e /b ]; do sleep 0.01; done;'
             " touch /a; kill -TERM $$; fi; touch /b;"
-            " until [ -e /a ]; do sleep 0.01; done; exit 255",
+            " until [ -e /a ]; do sleep 0.01; done; sleep 0.2; exit 255",
             KILLED + EXITED,
             125,
         ),
@@ -1649,9 +1790,9 @@ KILLED = "xargs: sh: terminated by signal 15\n"
 )
 async def test_each_command_that_stops_xargs_is_said(script, stderr, code):
     # Both commands run at once and each that exits 255 or dies of a
-    # signal is said, the second after the first has ended; a signal's
-    # 125 outranks 255's 124 in either order (findutils 4.10 on
-    # debian:stable-slim).
+    # signal is said as it ends, so the second waits a moment past the
+    # first's end; a signal's 125 outranks 255's 124 in either order
+    # (findutils 4.10 on debian:stable-slim).
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     try:
         io = await asyncio.wait_for(
@@ -1666,10 +1807,9 @@ async def test_each_command_that_stops_xargs_is_said(script, stderr, code):
 @pytest.mark.asyncio
 async def test_a_refusal_found_after_another_command_ended_keeps_124():
     # The first command exits 255 while the second's check is still out
-    # and finds the execute bit gone. GNU tried the second before the
-    # first ended, so the refusal is said and xargs ends with 124; GNU
-    # writes the refusal first, as it happens, where the lines here keep
-    # input order.
+    # and finds the execute bit gone. GNU tried the second before it saw
+    # the first end, so the refusal is said first and the 255 once xargs
+    # waits for the first, and xargs ends with 124.
     checking = asyncio.Event()
     ended = asyncio.Event()
     modes = [0o755, 0o644]
@@ -1697,17 +1837,18 @@ async def test_a_refusal_found_after_another_command_ended_keeps_124():
         registry=MountRegistry(),
     )
     assert await materialize(io.stderr) == (
-        b"xargs: /m: exited with status 255; aborting\n"
         b"xargs: /m: Permission denied\n"
+        b"xargs: /m: exited with status 255; aborting\n"
     )
     assert io.exit_code == 124
 
 
 @pytest.mark.asyncio
-async def test_a_command_taken_in_before_another_ended_still_runs():
-    # The first command exits 255 while the second's check is still out
-    # and the third waits its turn: GNU had started all three by then,
-    # so the second and third run.
+async def test_a_command_tried_before_another_ended_still_runs():
+    # The first command exits 255 while the second's check is still out:
+    # GNU had tried the second before it saw the first end, so it runs,
+    # and xargs sees the first end before it tries the third, which it
+    # does not run.
     checking = asyncio.Event()
     ended = asyncio.Event()
     stats = 0
@@ -1739,7 +1880,7 @@ async def test_a_command_taken_in_before_another_ended_still_runs():
         dispatch=dispatch,
         registry=MountRegistry(),
     )
-    assert out == b"b\nc\n"
+    assert out == b"b\n"
     assert await materialize(io.stderr) == (
         b"xargs: /m: exited with status 255; aborting\n"
     )

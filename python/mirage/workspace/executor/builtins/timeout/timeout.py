@@ -278,6 +278,7 @@ async def handle_timeout(
     processes: ProcessTable | None = None,
     links: NamespaceReader | None = None,
     stat_path: StatPath | None = None,
+    sink: JobConsole | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run `timeout [OPTION] DURATION COMMAND [ARG...]` (GNU timeout).
 
@@ -311,6 +312,9 @@ async def handle_timeout(
             path-spelled command word follows to its program.
         stat_path (StatPath | None): dispatcher stat, which searches
             PATH for the command as execvp does; None asks the name.
+        sink (JobConsole | None): where the statement writes, which the
+            command's stderr goes to in its order with its stdout; None
+            settles it on the result.
     """
     session = context.session
     parse = parse_shell_options(SHELL_SPECS["timeout"], args or [])
@@ -402,6 +406,7 @@ async def handle_timeout(
         processes if processes is not None else ProcessTable(),
         shell_program(command[0], session, registry, links),
         broken_pipe(command, session) or (b"", SIGPIPE_STATUS),
+        sink,
     )
 
 
@@ -418,11 +423,14 @@ async def _supervise(
     processes: ProcessTable,
     nested: bool,
     broken: tuple[bytes, int],
+    sink: JobConsole | None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Start the inner line under the deadline and hand back its stdout
     as it writes it, as GNU's command writes to timeout's own stdout; the
     status, stderr and node settle once that stream ends, as GNU's
-    answer does.
+    answer does. Its stderr goes to ``sink`` as it writes it, once the
+    stdout it wrote before has been handed on, so the two keep their
+    order where they meet (``2>&1``).
 
     Args:
         execute_fn (Callable): shell evaluator for the inner line.
@@ -438,12 +446,14 @@ async def _supervise(
         nested (bool): the command is a nested shell (``shell_program``).
         broken (tuple[bytes, int]): the stderr and status the command
             ends with when its reader leaves before it does.
+        sink (JobConsole | None): where the statement writes; None
+            settles the command's stderr on the result.
     """
     foreground = flags.get("f") is True
     preserve = flags.get("p") is True
     verbose = flags.get("v") is True
     session = context.session
-    console = PipeConsole()
+    console = PipeConsole(errors=sink, ordered=sink is not None)
     held: list[IOResult] = []
     ran: list[tuple[bytes | None, IOResult]] = []
     child = child_context(context)
@@ -538,7 +548,10 @@ async def _supervise(
         # the one it returned (`ran`), or the watch's once a signal ended
         # it (`bash -c 'kill $$'`), given as soon as the watch has read
         # what the command printed. The line ran under the command's
-        # prefix assignments, which end as this settles.
+        # prefix assignments, which end as this settles. What it says
+        # from here on stays on the console, for the answer to keep or
+        # replace.
+        console.quiet()
         console.close_reader()
         killed = None if ran else process.ended_by
         if killed is not None:
@@ -919,4 +932,5 @@ async def timeout_builtin(call: BuiltinCall) -> Result:
         call.job_table.processes if call.job_table is not None else None,
         call.namespace.session_links(call.context.session),
         stat_by(call.dispatch),
+        call.sink,
     )

@@ -41,6 +41,7 @@ import { ProcessTable } from '../../../../execution/process/table.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { Channel, type JobConsole } from '../../../../shell/console/index.ts'
 import { PipeConsole } from '../../../../shell/console/pipe.ts'
+import { CAPACITY } from '../../../../io/pipe.ts'
 import {
   CANNOT_EXECUTE_STATUS,
   CONTINUE_SIGNALS,
@@ -329,9 +330,12 @@ interface Supervision {
  * the wait for it: a promise cannot be cancelled, so the signal is what
  * stops a `tail -f` from polling on after 124 was already returned. The
  * command's stdout goes out as it writes it, as GNU's command writes to
- * timeout's own stdout; the status, stderr and node settle once that stream
- * ends. `statPath` searches PATH for the command as execvp does; null asks
- * the name.
+ * timeout's own stdout, and its stderr goes to `statement` (where the
+ * statement writes) as it writes it, once the stdout it wrote before has been
+ * handed on, so the two keep their order where they meet (`2>&1`); the
+ * status, the rest of stderr and node settle once that stream ends.
+ * `statPath` searches PATH for the command as execvp does; null asks the
+ * name.
  */
 export async function handleTimeout(
   executeFn: ExecuteFn,
@@ -343,6 +347,7 @@ export async function handleTimeout(
   processes: ProcessTable = new ProcessTable(),
   links: NamespaceLinks | null = null,
   statPath: StatPath | null = null,
+  statement?: JobConsole,
 ): Promise<RedirectResult> {
   const session = context.session
   const parse = parseShellOptions(SHELL_SPECS.timeout, args)
@@ -407,7 +412,7 @@ export async function handleTimeout(
   }
 
   const nested = shellProgram(name, session, registry, links)
-  const sink = new PipeConsole()
+  const sink = new PipeConsole(false, CAPACITY, null, statement, statement !== undefined)
   // The inner result lands here as soon as it exists.
   const held: IOResult[] = []
   const abort = new AbortController()
@@ -526,6 +531,9 @@ export async function handleTimeout(
     const answered = settled
     const own = ran
     const killed = own === undefined ? process.endedBy : null
+    // What the command says from here on stays on the console, for the
+    // answer to keep or replace.
+    sink.quiet()
     sink.closeReader()
     abort.abort()
     const ended = await runCancellable(watch, abort.signal, STOP_WAIT_SECONDS * 1000).catch(
@@ -837,5 +845,6 @@ export async function timeoutBuiltin(call: BuiltinCall): Promise<RedirectResult>
     call.jobTable?.processes,
     call.namespace.sessionLinks(call.context.session),
     statBy(call.dispatch),
+    call.sink,
   )
 }

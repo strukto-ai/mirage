@@ -39,6 +39,17 @@ def _run(ws: Workspace, line: str):
     return asyncio.run(ws.shell(line))
 
 
+def test_a_program_named_by_its_path_writes_as_it_runs(ws):
+    # Mirage's own program under /usr/bin writes where the statement does,
+    # so `yes` there ends once head has read its line.
+    result = asyncio.run(
+        asyncio.wait_for(
+            ws.shell('/usr/bin/yes | head -n1; echo "${PIPESTATUS[*]}"'), 30
+        )
+    )
+    assert result.stdout == b"y\n141 0\n"
+
+
 def test_slash_head_word_runs_the_file(ws):
     _run(ws, "printf 'echo ran\\n' > /work/run.sh; chmod +x /work/run.sh")
     result = _run(ws, "/work/run.sh")
@@ -300,6 +311,7 @@ async def test_virtual_program_skips_functions_and_preserves_caller(ws):
         "command /work/binary",
         "env /work/binary",
         "exec /work/binary",
+        "exec -c /work/binary",
         "bash /work/binary",
         "sh /work/binary",
     ],
@@ -317,7 +329,14 @@ def test_binary_execution_refused_before_parsing(ws, data, command):
         if command.startswith(("bash ", "sh "))
         else "/work/binary: cannot execute binary file: Exec format error\n"
     )
-    if not command.startswith(("bash ", "sh ", "env ", "exec ")):
+    if command.startswith("exec "):
+        # bash's exec says it twice, the second time with the errno it is
+        # left with, which only -c leaves as the loader's.
+        left = "Exec format error" if " -c " in command else "Success"
+        message = (
+            f"bash: line 1: {message}bash: line 1: /work/binary: {left}\n"
+        )
+    elif not command.startswith(("bash ", "sh ", "env ")):
         message = f"bash: line 1: {message}"
     assert result.stderr.decode() == message
     assert _run(ws, "echo alive").stdout == b"alive\n"

@@ -25,7 +25,6 @@ import {
   unknownOptionError,
   usageHint,
 } from '../../../../commands/spec/usage.ts'
-import { boundedMapStream, ConcurrencyLimiter } from '../../../../concurrency/limiter.ts'
 import {
   ENOENT_REASON,
   setProgramInvocation,
@@ -43,9 +42,12 @@ import { chunks } from '../../../../io/cooperative.ts'
 import { PipeClosed } from '../../../../io/errors.ts'
 import { OutputStream, SharedStdin, yieldBytes } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
-import { DeviceInput, IOResult, materialize, OutputState } from '../../../../io/types.ts'
+import { DeviceInput, IOResult, OutputState } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import { Relay } from '../../../../commands/builtin/general/interpreter.ts'
+import { type BytePipe, CAPACITY } from '../../../../io/pipe.ts'
+import { JobConsole } from '../../../../shell/console/job_console.ts'
 import { PipeConsole } from '../../../../shell/console/pipe.ts'
 import { Channel } from '../../../../shell/console/types.ts'
 import {
@@ -992,75 +994,109 @@ async function unrunnable(
 }
 
 /**
- * Run one command into its pipe, keeping its stderr and status when cut
- * short; one cut short before answering died of SIGPIPE.
+ * A command's stdout and stderr, which are xargs's own, as a forked child's
+ * are: what it writes goes out among what the other commands write, in the
+ * order they write it. The start of its stderr is kept, as much as `notRun`
+ * reads (`room` bytes). Mirrors Python's `_ChildConsole`.
+ */
+class ChildConsole extends JobConsole {
+  said: Uint8Array = new Uint8Array()
+
+  constructor(
+    private readonly out: PipeConsole,
+    private readonly room: number,
+  ) {
+    super()
+  }
+
+  override async emit(channel: Channel, data: Uint8Array): Promise<void> {
+    if (channel !== Channel.STDOUT && this.said.byteLength < this.room) {
+      this.said = concat([this.said, data.subarray(0, this.room - this.said.byteLength)])
+    }
+    await this.out.emit(channel, data)
+  }
+
+  override pipeFor(channel: Channel): BytePipe | null {
+    return this.out.pipeFor(channel)
+  }
+
+  get closedReader(): boolean {
+    return this.out.closedReader
+  }
+}
+
+/**
+ * Run one command into xargs's own stdout; one cut short before answering
+ * died of SIGPIPE.
  *
  * A command whose write meets the pipe after xargs's reader left dies of
  * SIGPIPE, as GNU's child does; where the shell ignores SIGPIPE (`trap ''
  * PIPE`) its write fails instead, and it says so and ends as that program
  * does (`brokenPipe`). A program that dies of it as the command's own process
  * says so on that process (`forkCommand`); a status of 141 is no more than a
- * status. Answers whether the command died of SIGPIPE.
+ * status. Answers the command's status and whether it died of SIGPIPE.
  */
 async function drainChild(
   child: Promise<IOResult>,
-  output: IOResult,
-  pipe: PipeConsole,
+  console: ChildConsole,
   words: readonly string[],
   session: SessionState,
-): Promise<boolean> {
+): Promise<[number, boolean]> {
   let io: IOResult | undefined
   let broke = false
   try {
     io = await child
-    await pump(pipe, Channel.STDERR, io.stderr)
-    await pump(pipe, Channel.STDOUT, io.stdout)
+    await pump(console, Channel.STDERR, io.stderr)
+    await pump(console, Channel.STDOUT, io.stdout)
   } catch (error) {
     if (!(error instanceof PipeClosed)) throw error
     broke = true
-  } finally {
-    output.stderr = await pipe.snapshot(Channel.STDERR)
-    output.exitCode = io === undefined ? SIGPIPE_STATUS : io.exitCode
   }
-  if (!(broke && pipe.closedReader)) return false
+  const status = io === undefined ? SIGPIPE_STATUS : io.exitCode
+  if (!(broke && console.closedReader)) return [status, false]
   const broken = brokenPipe(words, session)
   if (broken !== null) {
-    const [said, status] = broken
-    output.stderr = concat([await materialize(output.stderr), said])
-    output.exitCode = status
-    return false
+    const [said, code] = broken
+    await console.emit(Channel.STDERR, said)
+    return [code, false]
   }
-  output.exitCode = SIGPIPE_STATUS
-  return true
+  return [SIGPIPE_STATUS, true]
 }
 
 /**
- * Run the builder's command lines as they arrive, at most `procs` at a time.
+ * Run the builder's command lines as they arrive, at most `procs` at a time,
+ * as GNU's xargs runs them.
  *
- * Messages keep their place among the runs. A command nobody provides stops
- * xargs with GNU's 127 before it runs, one exiting 255 stops it with 124 once
- * it has run, and one a signal ends stops it with 125, each after GNU's
+ * Each command writes to xargs's own stdout and stderr (`out`), as a forked
+ * child does, so what the commands write goes out in the order they write
+ * it, and xargs's own lines go out among it as it says them: a message from
+ * the reader as the input is read, which goes on while a command runs, and a
+ * trace just before its command starts. Each command is tried before the next
+ * is taken in: one nobody provides stops xargs with GNU's 127, and one the
+ * loader refuses with 126, before it runs. A command that ended is seen, as
+ * GNU reaps it, while xargs waits for a free slot, after it traced the next
+ * command and before it tries it, and once the input is done: one that exited
+ * 255 stops xargs with 124 and one a signal ended with 125, each after GNU's
  * diagnostic. The commands already running finish, each said if it too exits
- * 255 or dies of a signal: a signal's 125 outranks 255's 124, which outranks a
- * command xargs could not run. Each command is tried before the next is, as
- * GNU's exec is, so once one cannot run a later one is neither tried nor
- * traced; one already taken in when another exits 255 or dies of a signal
- * still runs, as GNU has started it by then. Each command is a process xargs
- * forks, a child of xargs's own, which its program then is (a nested shell's
- * `$$`), on a fork of the session, so one cannot see another's variables;
- * each drains inside its fork, since a stream can still read the ambient
- * session. Where the async context cannot keep concurrent forks apart (a
- * browser without AsyncLocalStorage) the lines run one at a time. The results
- * come back in input order, which is the order their output is written in,
- * with the stop status so far. GNU writes its own lines (a trace, a refusal, a
- * status) as things happen, so under -P one it writes while an earlier command
- * still runs comes here after that command's lines.
+ * 255 or dies of a signal: a signal's 125 outranks 255's 124, which outranks
+ * a command xargs could not run. Each command is a process xargs forks, a
+ * child of xargs's own, which its program then is (a nested shell's `$$`),
+ * on a fork of the session, so one cannot see another's variables; its slot
+ * is free once xargs has seen it end. A command starts once the reader has
+ * taken what the ones before it wrote, so one started after the reader left
+ * writes into the closed pipe. Where the async context cannot keep
+ * concurrent forks apart (a browser without AsyncLocalStorage) the lines run
+ * one at a time. An input that fails ends the reading: the commands it
+ * started end first, and its error goes on after them. Answers the status
+ * xargs stopped with, null when it ran to the end, and whether a command
+ * failed. Mirrors Python's `_run_lines`.
  */
-async function* runLines(
+async function runLines(
   executeFn: ExecuteFn,
   events: (signal: AbortSignal) => AsyncGenerator<XargsEvent>,
   context: EvaluationContext,
   procs: number,
+  out: PipeConsole,
   opts: {
     trace?: boolean
     slotVar?: string | null
@@ -1072,74 +1108,67 @@ async function* runLines(
     processes?: ProcessTable | null
     /** The session's links, which PATH's entries and a path-spelled command word are followed through. */
     links?: NamespaceLinks | null
-    /** Filled at teardown with the runs still going, for the caller to record. */
-    torn: IOResult[]
-    /**
-     * Aborted once xargs's reader has left; every command running or started
-     * after it then writes into a pipe whose reader is gone, as GNU's children
-     * write into the pipe xargs's own reader closed.
-     */
-    left: AbortSignal
   },
-): AsyncGenerator<[IOResult[], number | null]> {
+): Promise<[number | null, boolean]> {
   const session = context.session
   const slotVar = opts.slotVar ?? null
   const registry = opts.registry ?? null
   const table = opts.processes ?? new ProcessTable()
-  let stop: number | null = null
-  const stopping = new AbortController()
-  // Read through a call: another command may stop the run during an await.
-  const stopped = (): boolean => stop !== null
-  const trying = new ConcurrencyLimiter(1)
-  let execFailed = false
-  const taken = new Set<number>()
   const stdin = opts.stdin == null ? new DeviceInput() : new SharedStdin(opts.stdin)
-  // xargs execs its command, so a builtin that is also a program answers
-  // as the program, and one it cannot run is reported in xargs's words.
-  const active = new Map<Promise<unknown>, [IOResult, PipeConsole]>()
-  // The signal that ended the command, null for one that exited (or that
-  // xargs could not fork, which stops it).
-  const run = async (
-    words: string[],
-    output: IOResult,
-    pipe: PipeConsole,
-    signal: AbortSignal,
-  ): Promise<number | null> => {
+  const controller = new AbortController()
+  const signal =
+    mergeSignals(context.frame.abortSignal ?? undefined, controller.signal) ?? controller.signal
+  let stop = null as number | null
+  // Read through a call: a command that ended may stop the run during an
+  // await.
+  const stopped = (): boolean => stop !== null
+  let failed = false
+  const taken = new Set<number>()
+  type Ran = Promise<[number, number | null]>
+  const running = new Map<Ran, [string, number, ChildConsole]>()
+  const ended: Ran[] = []
+  let wake = null as (() => void) | null
+  const say = (text: string): Promise<void> => out.emit(Channel.STDERR, encodeText(text))
+  // The command's status and the signal that ended it, null for one that
+  // exited.
+  const run = async (words: string[], slot: number, console: ChildConsole): Ran => {
     const line = shellJoin(words)
+    // xargs execs its command, so a builtin that is also a program answers
+    // as the program, and one it cannot run is reported in xargs's words.
     const failure = `xargs: ${words[0] ?? ''}`
-    let slot = 0
-    while (taken.has(slot)) slot += 1
-    taken.add(slot)
     let broke = false as boolean
-    const command = async (evaluation: EvaluationContext, stop: AbortSignal): Promise<number> => {
+    const command = async (
+      evaluation: EvaluationContext,
+      stopped: AbortSignal,
+    ): Promise<number> => {
       const child = evaluation.session
       if (slotVar !== null) {
         child.vars.set(slotVar, { value: String(slot), attrs: new Set([VarAttr.Export]) })
       }
+      let status = 0
       await setProgramInvocation(
         child,
         async () => {
-          broke = await drainChild(
+          ;[status, broke] = await drainChild(
             executeFn(line, {
               sessionId: child.sessionId,
               context: evaluation,
               session: child,
               stdin,
-              signal: stop,
-              sink: pipe,
+              signal: stopped,
+              sink: console,
             }),
-            output,
-            pipe,
+            console,
             words,
             child,
           )
         },
         failure,
       )
-      return output.exitCode
+      return status
     }
     try {
-      const [code, signaled] = await forkCommand(
+      const [status, signaled] = await forkCommand(
         context,
         table,
         line,
@@ -1147,137 +1176,112 @@ async function* runLines(
         shellProgram(words[0] ?? '', session, registry, opts.links ?? null),
         signal,
       )
-      output.exitCode = code
-      return signaled === null && broke ? SIGPIPE : signaled
+      return [status, signaled === null && broke ? SIGPIPE : signaled]
     } catch (error) {
       if ((error as { code?: unknown }).code !== 'EAGAIN') throw error
-      output.stderr = encodeText(CANNOT_FORK)
-      output.exitCode = 1
+      await say(CANNOT_FORK)
       stop ??= 1
-      stopping.abort()
-      return null
-    } finally {
+      return [1, null]
+    }
+  }
+  // Each command that ended since xargs last looked, in the order they ended.
+  const reap = async (): Promise<void> => {
+    for (let finished = ended.shift(); finished !== undefined; finished = ended.shift()) {
+      const entry = running.get(finished)
+      running.delete(finished)
+      if (entry === undefined) continue
+      const [name, slot, console] = entry
       taken.delete(slot)
-    }
-  }
-  interface Run {
-    results: IOResult[]
-    task?: Promise<unknown>
-  }
-  const invoke = async (event: XargsEvent, signal: AbortSignal): Promise<Run> => {
-    const slot: IOResult[] = []
-    if (typeof event === 'string') return { results: [new IOResult({ stderr: encodeText(event) })] }
-    const words = event.map(decodeText)
-    const name = words[0] ?? ''
-    if (opts.trace === true) slot.push(new IOResult({ stderr: encodeText(trace(event)) }))
-    let refused: [string, number] | null = null
-    const release = await trying.acquire(signal)
-    try {
-      if (execFailed) return { results: [] }
-      if (registry !== null)
-        refused = await unrunnable(
-          name,
-          session,
-          registry,
-          opts.dispatch ?? null,
-          opts.links ?? null,
-        )
-      execFailed = refused !== null
-    } finally {
-      release()
-    }
-    if (refused !== null) {
-      const [line, code] = refused
-      slot.push(new IOResult({ stderr: encodeText(line), exitCode: code }))
-      // A command that exited 255 or died of a signal while this one was
-      // checked outranks it.
-      stop ??= code
-      stopping.abort()
-      return { results: slot }
-    }
-    const pipe = new PipeConsole()
-    if (opts.left.aborted) pipe.closeReader()
-    const io = new IOResult({ stdout: pipe.stream() })
-    slot.push(io)
-    const task = (async (): Promise<unknown> => {
-      try {
-        const signaled = await run(words, io, pipe, signal)
-        const said = await io.materializeStderr()
-        if (!stopped() && notRun(name, io.exitCode, said)) {
-          stop = NOT_FOUND_STATUS
-          stopping.abort()
-        }
-        const reported =
-          signaled !== null
-            ? `xargs: ${name}: terminated by signal ${String(signaled)}\n`
-            : io.exitCode === 255
-              ? `xargs: ${name}: exited with status 255; aborting\n`
-              : null
-        if (reported !== null) {
-          io.stderr = (await io.merge(new IOResult({ stderr: encodeText(reported) }))).stderr
-          // Each is said, even once xargs has stopped, and xargs ends with
-          // 125 if one died of a signal, else 124.
-          if (signaled !== null) stop = SIGNALED_STATUS
-          else if (stop !== SIGNALED_STATUS) stop = 124
-          stopping.abort()
-        }
-      } catch (error) {
-        stop ??= 1
-        pipe.end(error)
-        return error
-      } finally {
-        pipe.end()
+      const [status, signaled] = await finished
+      failed ||= status !== 0
+      if (stop === null && notRun(name, status, console.said)) stop = NOT_FOUND_STATUS
+      if (signaled !== null) {
+        await say(`xargs: ${name}: terminated by signal ${String(signaled)}\n`)
+        stop = SIGNALED_STATUS
+      } else if (status === 255) {
+        await say(`xargs: ${name}: exited with status 255; aborting\n`)
+        if (stop !== SIGNALED_STATUS) stop = 124
       }
-    })()
-    active.set(task, [io, pipe])
-    return Promise.resolve({ results: slot, task })
-  }
-
-  async function* admitted(signal: AbortSignal): AsyncGenerator<XargsEvent> {
-    const source = events(mergeSignals(signal, stopping.signal) ?? signal)
-    try {
-      while (!stopped()) {
-        const next = await source.next()
-        if (next.done === true) return
-        if (!stopped()) yield next.value
-      }
-    } catch (error) {
-      if (!stopped()) throw error
-    } finally {
-      await source.return(undefined)
     }
+  }
+  const oneEnds = async (): Promise<void> => {
+    while (ended.length === 0) {
+      await new Promise<void>((resolve) => {
+        wake = resolve
+      })
+      wake = null
+    }
+    await reap()
   }
   const width = procs !== 1 && asyncContextIsolatesTasks ? procs : 1
+  const source = events(signal)
+  let failure = null as { error: unknown } | null
   try {
-    for await (const job of boundedMapStream(
-      admitted,
-      invoke,
-      width,
-      context.frame.abortSignal ?? undefined,
-    )) {
-      yield [job.results, stop]
-      if (opts.left.aborted) {
-        for (const [, pipe] of active.values()) pipe.closeReader()
+    for (;;) {
+      let next: IteratorResult<XargsEvent>
+      try {
+        next = await source.next()
+      } catch (error) {
+        failure = { error }
+        break
       }
-      if (job.task !== undefined) {
-        await job.task
-        active.delete(job.task)
+      if (next.done === true) break
+      const event = next.value
+      if (typeof event === 'string') {
+        await say(event)
+        continue
       }
+      while (width > 0 && running.size >= width && !stopped()) await oneEnds()
+      if (stopped()) break
+      const words = event.map(decodeText)
+      const name = words[0] ?? ''
+      if (opts.trace === true) await say(trace(event))
+      await reap()
+      if (stopped()) break
+      const refused =
+        registry !== null
+          ? await unrunnable(name, session, registry, opts.dispatch ?? null, opts.links ?? null)
+          : null
+      if (refused !== null) {
+        const [said, code] = refused
+        stop = code
+        await say(said)
+        break
+      }
+      // The reader takes what the commands wrote before this one starts, as
+      // a reader waiting on the pipe takes it before a forked command gets to
+      // write.
+      await out.drain()
+      let slot = 0
+      while (taken.has(slot)) slot += 1
+      taken.add(slot)
+      const console = new ChildConsole(out, encodeText(xargsMissing(name)).byteLength + 1)
+      const finished = run(words, slot, console)
+      running.set(finished, [name, slot, console])
+      const settle = (): void => {
+        ended.push(finished)
+        wake?.()
+      }
+      finished.then(settle, settle)
     }
-    // The stop a command settled once it ended (a signal's) comes after its
-    // results.
-    yield [[], stop]
-  } finally {
-    for (const [, pipe] of active.values()) pipe.closeReader()
-    for (const error of await Promise.all(active.keys())) {
-      if (error === undefined || error instanceof PipeClosed) continue
-      if (!(error instanceof DOMException && error.name === 'AbortError'))
+    while (running.size > 0) await oneEnds()
+  } catch (error) {
+    controller.abort()
+    for (const outcome of await Promise.allSettled(running.keys())) {
+      if (outcome.status === 'fulfilled' || outcome.reason instanceof PipeClosed) continue
+      const reason = outcome.reason as unknown
+      if (!(reason instanceof DOMException && reason.name === 'AbortError'))
         logger.debug?.(
-          `xargs command raised at teardown: ${error instanceof Error ? error.message : String(error as unknown)}`,
+          `xargs command raised at teardown: ${reason instanceof Error ? reason.message : String(reason)}`,
         )
     }
-    for (const [io] of active.values()) opts.torn.push(io)
+    throw error
+  } finally {
+    await source.return(undefined)
+    controller.abort()
   }
+  if (failure !== null) throw failure.error
+  return [stop, failed]
 }
 
 /**
@@ -1421,6 +1425,9 @@ export async function handleXargs(
     } finally {
       await source.return?.(undefined)
     }
+    // The error that ended the input is said as the reader meets it, while
+    // the commands built before it may still run.
+    if (sink.failure !== null) yield sink.failure[0]
   }
   // xargs itself writes nothing to its stdout: once its reader leaves, the
   // commands it runs are the ones a write kills, and xargs ends with what it
@@ -1432,67 +1439,41 @@ export async function handleXargs(
   const state = new OutputState()
   merged.output = state
   const node = new ExecutionNode({ command: 'xargs' })
+  const said = (data: Uint8Array): Promise<void> => {
+    merged.addStderr(data)
+    return Promise.resolve()
+  }
   async function* output(): AsyncGenerator<Uint8Array> {
-    let stopped = null as number | null
-    let failed = false
-    const torn: IOResult[] = []
-    // Each run's stderr, said on `merged` only before the output that follows
-    // it, so a trace still precedes its command's output and a run of stderr
-    // with no output between is one piece.
-    const pending: Uint8Array[] = []
-    const publish = (): void => {
-      merged.addStderr(concat(pending.splice(0)))
-    }
-    async function record(io: IOResult): Promise<boolean> {
-      const said = await materialize(io.stderr)
-      if (io.exitCode === 255 && stopped === null) stopped = 124
-      if (stopped === null && notRun(command[0] ?? '', io.exitCode, said)) {
-        stopped = NOT_FOUND_STATUS
+    // xargs's own stdout, which every command writes to as a forked child
+    // does; what they and xargs say goes to its stderr once the output written
+    // before it has been handed on, so the two keep the order they were
+    // written in (`2>&1`).
+    const out = new PipeConsole(false, CAPACITY, null, new Relay(said, said), true)
+    const drive = (async (): Promise<[number | null, boolean]> => {
+      try {
+        return await runLines(executeFn, events, context, plan.jobs, out, {
+          trace: plan.flags.has('t'),
+          slotVar: plan.slotVar,
+          registry: options.registry ?? null,
+          dispatch: options.dispatch ?? null,
+          links: options.links ?? null,
+          stdin: childStdin,
+          processes: options.processes ?? null,
+        })
+      } catch (error) {
+        out.end(error)
+        throw error
+      } finally {
+        out.end()
       }
-      pending.push(said)
-      return io.exitCode !== 0
-    }
-    // Once the reader leaves, xargs goes on as GNU's does: what it runs writes
-    // into the closed pipe and dies of it (or, with SIGPIPE ignored, fails its
-    // write), which stops xargs with 125 (or 123). A run's result is recorded
-    // once its command ended, which the next pull of `lines` waits for.
-    const left = new AbortController()
-    const lines = runLines(executeFn, events, context, plan.jobs, {
-      trace: plan.flags.has('t'),
-      slotVar: plan.slotVar,
-      registry: options.registry ?? null,
-      dispatch: options.dispatch ?? null,
-      links: options.links ?? null,
-      stdin: childStdin,
-      processes: options.processes ?? null,
-      torn,
-      left: left.signal,
-    })
-    const unrecorded: IOResult[] = []
-    // The reader may leave while the relay waits at a yield.
-    const gone = (): boolean => left.signal.aborted
-    const relay = async function* (): AsyncGenerator<Uint8Array> {
-      for (let next = await lines.next(); next.done !== true; next = await lines.next()) {
-        const [ios, stop] = next.value
-        stopped = stop
-        for (const io of unrecorded.splice(0)) failed = (await record(io)) || failed
-        for (const io of ios) {
-          for await (const chunk of chunks(io.stdout ?? new Uint8Array())) {
-            if (gone()) break
-            publish()
-            yield chunk
-            if (gone()) break
-          }
-          if (gone()) unrecorded.push(io)
-          else failed = (await record(io)) || failed
-        }
-      }
-    }
-    const relayed = relay()
+    })()
+    // Awaited below unless the output failed with its error already.
+    drive.catch(() => undefined)
+    const source = out.stream()
     let ended = false
     let failure = false
     try {
-      for (let next = await relayed.next(); next.done !== true; next = await relayed.next()) {
+      for (let next = await source.next(); next.done !== true; next = await source.next()) {
         yield next.value
       }
       ended = true
@@ -1500,33 +1481,18 @@ export async function handleXargs(
       failure = true
       throw error
     } finally {
-      try {
-        if (!ended && !failure) {
-          // The reader left: drive the rest without handing anything on.
-          left.abort()
-          for (let next = await relayed.next(); next.done !== true; next = await relayed.next()) {
-            // Every command's output now meets a closed pipe.
-          }
-        }
-      } finally {
-        // What settled is said even when the rest the reader left fails,
-        // whose error goes on after it.
-        await relayed.return(undefined)
-        await lines.return(undefined)
-        // A run whose task failed after the reader left is in both.
-        const settled = unrecorded.splice(0)
-        for (const io of settled) failed = (await record(io)) || failed
-        for (const io of torn) {
-          if (!settled.includes(io)) failed = (await record(io)) || failed
-        }
-        // A reader that stops early still sees the runs it reached.
-        if (stopped !== null) merged.exitCode = stopped
+      await source.return(undefined)
+      if (!failure) {
+        // Once the reader leaves, xargs goes on as GNU's does: what it runs
+        // writes into the closed pipe and dies of it (or, with SIGPIPE
+        // ignored, fails its write), which stops xargs with 125 (or 123).
+        if (!ended) out.closeReader()
+        const [stop, failed] = await drive
+        if (stop !== null) merged.exitCode = stop
         else if (sink.failure !== null) {
-          const [text, code] = sink.failure
-          pending.push(encodeText(text))
           // A command that failed outranks xargs's own error: GNU 4.10 exits
           // 123 on `X1 'c` when X1 fails.
-          merged.exitCode = failed ? 123 : code
+          merged.exitCode = failed ? 123 : sink.failure[1]
         } else merged.exitCode = failed ? 123 : 0
         // A standard input that failed to read fails its close as GNU exits,
         // after all else, and exits 1; GNU leaves the 123 of a command that
@@ -1534,10 +1500,9 @@ export async function handleXargs(
         // of its own: the close itself fails.
         if (unclosed.length > 0 && merged.exitCode !== 123) {
           const reason = isUnopened(unclosed[0]) ? `: ${String(fsStrerror(unclosed[0]))}` : ''
-          pending.push(encodeText(`xargs: error closing file${reason}\n`))
+          merged.addStderr(encodeText(`xargs: error closing file${reason}\n`))
           merged.exitCode = 1
         }
-        publish()
         node.exitCode = merged.exitCode
       }
     }

@@ -28,10 +28,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "command echo hi there; ( command 'X=5' 2>&1; echo rc=$? \"[${X-unset}]\"; command time echo hi 2>&1; echo rc=$? )",
+      "command": "command echo hi there; ( command 'X=5' 2>&1; echo rc=$? \"[${X-unset}]\"; command time echo hi 2>&1; echo rc=$? ); command sh -c 'echo err >&2; echo out; echo err2 >&2' 2>&1; command yes | head -n1; echo \"rc=${PIPESTATUS[*]}\"; builtin eval yes | head -n1; echo \"rc=${PIPESTATUS[*]}\"; /usr/bin/yes | head -n1; echo \"rc=${PIPESTATUS[*]}\"",
       "expect": {
         "exit": 0,
-        "stdout": "hi there\nbash: line 1: X=5: command not found\nrc=127 [unset]\nbash: line 1: time: command not found\nrc=127\n",
+        "stdout": "hi there\nbash: line 1: X=5: command not found\nrc=127 [unset]\nbash: line 1: time: command not found\nrc=127\nerr\nout\nerr2\ny\nrc=141 0\ny\nrc=141 0\ny\nrc=141 0\n",
         "stderr": ""
       }
     },
