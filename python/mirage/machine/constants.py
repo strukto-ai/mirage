@@ -897,14 +897,18 @@ def env_input(env: Mapping[str, str]) -> bytes:
     'NAME'='value'`` for each variable, both sides single-quoted so
     neither reaches the shell as code, and under ``command`` so one the
     shell refuses does not end it, each line behind ``+`` so a value's own
-    newline does not end the script, then an empty line. A name that is no
-    shell name goes without its value, so the shell refuses it by name
-    and its words never carry the value.
+    newline does not end the script, then an empty line. Each name is
+    unset first, so one bash counts as a number (OPTIND, RANDOM) takes its
+    value as a plain string rather than evaluating it as arithmetic, where
+    ``$(...)`` would run. A name that is no shell name goes without its
+    value, so the shell refuses it by name and its words never carry the
+    value.
 
     Args:
         env (Mapping[str, str]): the variables.
     """
     script = "".join(
+        f"command unset {single_quote(name)} 2>/dev/null; "
         f"command export {single_quote(name)}={single_quote(value)}\n"
         if _SHELL_NAME.fullmatch(name)
         else f"command export {single_quote(name)}\n"

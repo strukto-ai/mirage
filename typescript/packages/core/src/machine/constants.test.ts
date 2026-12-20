@@ -1115,6 +1115,21 @@ describe('ENV_PRELUDE', () => {
     }
   })
 
+  it.each(['/bin/sh', 'bash'])('never runs a value bash counts as a number, under %s', (shell) => {
+    const dir = mkdtempSync(join(tmpdir(), 'env-prelude-'))
+    try {
+      const value = 'a[$(touch ran)]'
+      const env = { OPTIND: value, RANDOM: value, mirage_env: 'kept' }
+      const [, ...args] = envArgv(env, ['env'])
+      const done = spawnSync(shell, args, { input: envInput(env), cwd: dir })
+      const listed = done.stdout.toString().split('\n')
+      for (const [name, set] of Object.entries(env)) expect(listed).toContain(`${name}=${set}`)
+      expect(existsSync(join(dir, 'ran'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('hands no script to a command whose image exports its names', () => {
     const env = { SEEN: 'yes' }
     const script = 'printf "%s|%s|%s" "$SEEN" "${mirage_env-unset}" "${mirage_line-unset}"'

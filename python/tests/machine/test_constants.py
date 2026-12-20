@@ -1159,6 +1159,25 @@ def test_a_name_the_shell_cannot_set_is_left_and_the_command_runs(
     assert not (tmp_path / "pwned").exists()
 
 
+@pytest.mark.parametrize("shell", ["/bin/sh", "bash"])
+def test_a_value_bash_counts_as_a_number_still_never_runs(tmp_path, shell):
+    found = shutil.which(shell)
+    if found is None:
+        pytest.skip(f"{shell} is not on this host")
+    value = "a[$(touch ran)]"
+    env = {"OPTIND": value, "RANDOM": value, "mirage_env": "kept"}
+    done = subprocess.run(
+        [found, *env_argv(env, ("env",))[1:]],
+        input=env_input(env),
+        capture_output=True,
+        cwd=tmp_path,
+        timeout=10,
+    )
+    listed = done.stdout.decode().splitlines()
+    assert {f"{name}={value}" for name, value in env.items()} <= set(listed)
+    assert not (tmp_path / "ran").exists()
+
+
 def test_an_image_that_exports_the_preludes_names_gets_no_script():
     env = {"SEEN": "yes"}
     script = 'printf "%s|%s|%s" "$SEEN" "${mirage_env-unset}" "${mirage_line-unset}"'

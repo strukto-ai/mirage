@@ -853,9 +853,11 @@ export function pipeLine(
  * for each variable, both sides single-quoted so neither reaches the shell
  * as code, and under `command` so one the shell refuses does not end it,
  * each line behind `+` so a value's own newline does not end the script,
- * then an empty line. A name that is no shell name goes without its value,
- * so the shell refuses it by name and its words never carry the value.
- * Mirrors Python's `env_input`.
+ * then an empty line. Each name is unset first, so one bash counts as a
+ * number (OPTIND, RANDOM) takes its value as a plain string rather than
+ * evaluating it as arithmetic, where `$(...)` would run. A name that is no
+ * shell name goes without its value, so the shell refuses it by name and
+ * its words never carry the value. Mirrors Python's `env_input`.
  *
  * @param env the variables.
  */
@@ -866,7 +868,7 @@ export function envInput(env: Record<string, string>): Uint8Array {
   const script = Object.entries(env)
     .map(([name, value]) =>
       SHELL_NAME.test(name)
-        ? `command export ${singleQuote(name)}=${singleQuote(value)}\n`
+        ? `command unset ${singleQuote(name)} 2>/dev/null; command export ${singleQuote(name)}=${singleQuote(value)}\n`
         : `command export ${singleQuote(name)}\n`,
     )
     .join('')
