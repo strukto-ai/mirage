@@ -349,8 +349,10 @@ requests each served; `DELETE` disarms them and returns that list. Each waits
 for the run's pending requests, so a plan armed after a reset or a load is armed
 on the run it leaves. A reset of the tenant disarms them too. A case's
 `faults` field arms its plans for the length of its command and fails the case
-when one is left unspent; only gws targets wire it today
-(`vfs/google/retry.json`).
+when one is left unspent. Airtable, Google Workspace, HubSpot and Linear use
+the target's own fake or run. Box, Dropbox, OneDrive and SharePoint scope
+plans to the first mount's account. See `vfs/google/retry.json` and
+`cli/linear.json` for examples.
 
 `POST /_world/clock {"now": "<ISO time>"}` sets a tenant's clock running from that
 time at real speed, for a fake that stands in a simulated world with a time of

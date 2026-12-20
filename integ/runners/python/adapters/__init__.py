@@ -2116,8 +2116,8 @@ class LinearService:
     """Points linear mounts at the shared fake Linear GraphQL server.
 
     LINEAR_URL is an origin like every other service's variable, so the
-    graphql path is appended here rather than carried in the env var; only
-    /reset is reached on the bare origin.
+    graphql path is appended here rather than carried in the env var. The
+    reset and test controls use the bare origin.
 
     Args:
         base (str): LINEAR_URL origin.
@@ -3754,10 +3754,9 @@ async def teardown_target(
 
 
 def fault_base(service: "Service | None", target: dict) -> str | None:
-    """Where a case arms fault plans: the target's fake, scoped to this
-    run's world (gws), or to the account the target's first mount signs in
-    as, for a fake that tenants by bearer token. None for any other target,
-    whose faulting case is refused rather than run unfaulted.
+    """Return the target's fake scoped to the run or the first mount's account.
+
+    None means this target cannot run cases that request faults.
 
     Args:
         service (Service | None): the target's service, None for none.
@@ -3765,6 +3764,8 @@ def fault_base(service: "Service | None", target: dict) -> str | None:
     """
     if isinstance(service, GwsService):
         return service.url
+    if isinstance(service, (AirtableService, HubSpotService, LinearService)):
+        return service.base
     if isinstance(service, (BoxService, OneDriveService, SharePointService)):
         return f"{service.url}?_tenant={service.token}"
     if isinstance(service, DropboxService):

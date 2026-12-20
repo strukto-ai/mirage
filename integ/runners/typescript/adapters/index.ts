@@ -159,11 +159,8 @@ import { buildSecretsEnv } from './secrets.ts'
 export interface Open {
   ws: ExecWorkspace
   cleanup: () => Promise<void>
-  // The target's fake for this run, where a case arms fault plans: gws's
-  // run world, or the account a bearer-tenanted fake (box, dropbox, onedrive,
-  // sharepoint) reads off the first mount's token, as a `_tenant` query. A
-  // case naming faults on any other target is refused rather than run
-  // unfaulted.
+  // Arm faults on this run's fake, adding the first mount's account as
+  // `_tenant` for services that isolate by bearer token.
   faults?: string
   shadow?: () => ExecWorkspace
   mutate?: (path: string, content: Uint8Array) => Promise<void>
@@ -416,7 +413,7 @@ async function installTavily(ws: Workspace): Promise<{ close: () => Promise<void
 }
 
 /** Install `hubspot` against the HubSpot fake, as `tvly` above. */
-async function installHubSpot(ws: Workspace): Promise<{ close: () => Promise<void> }> {
+async function installHubSpot(ws: Workspace): ReturnType<typeof startFake> {
   const { hubspotSim } = await import('../../../../world/typescript/src/sims/hubspot/sim.ts')
   const { TOKEN } = await import('../../../../world/typescript/src/sims/hubspot/config.ts')
   const server = await startFake(hubspotSim, { fixtureRoot: join(integRoot(), 'fixtures') })
@@ -546,7 +543,11 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
     await store?.close()
     await secretsEnv?.cleanup()
   }
-  return { ws: ws as unknown as ExecWorkspace, cleanup }
+  return {
+    ws: ws as unknown as ExecWorkspace,
+    cleanup,
+    ...(hubspot ? { faults: hubspot.endpoint } : {}),
+  }
 }
 
 async function openDisk(target: Target, options?: OpenOptions): Promise<Open> {
@@ -1555,7 +1556,7 @@ async function openAirtable(target: Target): Promise<Open> {
       requests_per_second: 50,
     })
   }
-  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
+  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close(), faults: scoped }
 }
 
 async function openNotion(target: Target): Promise<Open> {
@@ -2586,7 +2587,7 @@ async function openLinear(target: Target): Promise<Open> {
   if (target.clis?.includes('linear') === true) {
     ws.registerCli('linear', LINEAR, { api_key: 'integ-key', base_url: graphql })
   }
-  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
+  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close(), faults: origin }
 }
 
 // The jaeger stack is a real jaeger all-in-one container, seeded over OTLP by

@@ -220,6 +220,153 @@
         "stdout": "4\nFull-text search\nRate limiter\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "at_grep_reads_records_after_a_broken_schema_response",
+      "seq": 720117,
+      "targets": [
+        "airtable"
+      ],
+      "clear_cache": true,
+      "note": "The first schema request lists the directory. The search gets a damaged gzip response and must fall back to an unfiltered read.",
+      "command": "grep -ic cloud /airtable/bases/Ops_Finance__appOpsFinance0002/Q3_Budget__tblQ3Budget000004/records.jsonl",
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/v0/meta/bases/:base/tables",
+          "status": 200,
+          "body": {
+            "tables": [
+              {
+                "id": "tblQ3Budget000004",
+                "name": "Q3 / Budget",
+                "fields": [],
+                "views": []
+              }
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "route": "/v0/meta/bases/:base/tables",
+          "status": 200,
+          "headers": {
+            "Content-Encoding": "gzip"
+          },
+          "text": "invalid"
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "at_grep_reads_records_after_a_broken_search_response",
+      "seq": 720118,
+      "targets": [
+        "airtable"
+      ],
+      "clear_cache": true,
+      "note": "The server fails the filtered search. The next request must read the file without a formula.",
+      "command": "grep -ic cloud /airtable/bases/Ops_Finance__appOpsFinance0002/Q3_Budget__tblQ3Budget000004/records.jsonl",
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/v0/:base/:table",
+          "status": 200,
+          "headers": {
+            "Content-Encoding": "gzip"
+          },
+          "text": "invalid"
+        },
+        {
+          "method": "GET",
+          "route": "/v0/:base/:table",
+          "query": "pageSize=100&maxRecords=21",
+          "status": 200,
+          "body": {
+            "records": [
+              {
+                "id": "recBudget00000001",
+                "fields": {
+                  "Item": "Cloud hosting"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "at_grep_propagates_a_schema_refusal",
+      "seq": 720119,
+      "targets": [
+        "airtable"
+      ],
+      "clear_cache": true,
+      "note": "The directory listing succeeds but the next schema request is refused. A normal file read would reveal a matching row.",
+      "command": "grep -ic cloud /airtable/bases/Ops_Finance__appOpsFinance0002/Q3_Budget__tblQ3Budget000004/records.jsonl",
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/v0/meta/bases/:base/tables",
+          "status": 200,
+          "body": {
+            "tables": [
+              {
+                "id": "tblQ3Budget000004",
+                "name": "Q3 / Budget",
+                "fields": [],
+                "views": []
+              }
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "route": "/v0/meta/bases/:base/tables",
+          "status": 403,
+          "body": {
+            "error": {
+              "type": "INVALID_PERMISSIONS_OR_MODEL_NOT_FOUND",
+              "message": "Schema refused"
+            }
+          }
+        }
+      ],
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "grep: Airtable API error (GET /meta/bases/appOpsFinance0002/tables): HTTP 403: INVALID_PERMISSIONS_OR_MODEL_NOT_FOUND: Schema refused\n"
+      }
+    },
+    {
+      "id": "at_grep_recovers_from_a_dropped_search_connection",
+      "seq": 720120,
+      "targets": [
+        "airtable"
+      ],
+      "clear_cache": true,
+      "command": "grep -ic cloud /airtable/bases/Ops_Finance__appOpsFinance0002/Q3_Budget__tblQ3Budget000004/records.jsonl",
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/v0/:base/:table",
+          "delay_ms": 0
+        }
+      ],
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
     }
   ]
 }

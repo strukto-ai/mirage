@@ -319,10 +319,11 @@
             "files": {
               "one/a.txt": "needle\n",
               "two/b.txt": "needle\n",
-              "two/c.txt": "needle\n"
+              "two/c.txt": "needle\n",
+              "updates/skipped.txt": "needle\n"
             }
           },
-          "/db/nested": {"vfs": "ram"}
+          "/db/nested": {"vfs": "ram", "files": {"visible.txt": "needle\n"}}
         }
       },
       "steps": [
@@ -330,10 +331,10 @@
           "command": "grep -r needle /db",
           "expect": {
             "exit": 2,
-            "stdout": "/db/one/a.txt:needle\n/db/two/b.txt:needle\n",
+            "stdout": "/db/one/a.txt:needle\n/db/two/b.txt:needle\n/db/nested/visible.txt:needle\n",
             "stderr": "grep: /db: stopped after 2 files (walk_limit); narrow the path\n",
-            "backend_reads": {"/db/two/b.txt": 0, "/db/two/c.txt": 0},
-            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "read": 0}
+            "backend_reads": {"/db/two/b.txt": 0, "/db/two/c.txt": 0, "/db/updates/skipped.txt": 0, "/db/nested/visible.txt": 1},
+            "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "read": 1}
           }
         }
       ]

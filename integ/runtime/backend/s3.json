@@ -32,6 +32,51 @@
       ]
     },
     {
+      "id": "s3_find_reaches_past_a_partial_recursive_listing",
+      "world": {
+        "command_limits": {
+          "ls": {
+            "walk_limit": 1
+          },
+          "find": {
+            "walk_limit": 5000
+          }
+        },
+        "mounts": {
+          "/s3": {
+            "vfs": "s3",
+            "scoped": true
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "touch /s3/a /s3/b /s3/c",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "ls -1R /s3",
+          "expect": {
+            "exit": 1,
+            "stdout": "/s3:\na\n",
+            "stderr": "ls: /s3: stopped after 1 files (walk_limit); narrow the path\n"
+          }
+        },
+        {
+          "command": "find /s3 -name c -print -quit",
+          "expect": {
+            "exit": 0,
+            "stdout": "/s3/c\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "s3_cache_invalidate",
       "world": {
         "machines": {
