@@ -18,7 +18,7 @@ import { EvaluationContext } from '../../../evaluation.ts'
 import { SessionState } from '../../../session/session.ts'
 import { handleXargs } from './xargs.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
-import { MountMode } from '../../../../types.ts'
+import { type FileStat, MountMode, type PathSpec } from '../../../../types.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 import { shellJoin } from '../../../../shell/join.ts'
 import type { JobConsole } from '../../../../shell/console/job_console.ts'
@@ -356,6 +356,23 @@ describe('xargs reports a signal only for a child that died of it', () => {
   })
 })
 
+/**
+ * Answers its next stat of `/data/a.txt` once `late` is set some loop turns
+ * after the call, as a backend's round trip can, so a run checked after it
+ * would finish its own check first.
+ */
+class LateStatRAM extends RAMVFS {
+  late = false
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    if (this.late && path.virtual === '/data/a.txt') {
+      this.late = false
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+    }
+    return super.stat(path)
+  }
+}
+
 describe('xargs exec refusals', () => {
   it('stops with 126 on a path exec refuses, as spelled', async () => {
     const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
@@ -367,6 +384,23 @@ describe('xargs exec refusals', () => {
       const refused = await ws.shell("printf 'a\\nb\\nc\\n' | xargs -P2 -n1 /data/a.txt")
       expect(refused.stderrText).toBe('xargs: /data/a.txt: Permission denied\n')
       expect(refused.exitCode).toBe(126)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('tries commands in turn, so the first refusal stops it', async () => {
+    // GNU tries each command before it starts the next, so under -P the
+    // first it cannot run stops it, and a later one is neither tried nor
+    // traced, however long the first one's check takes.
+    const ram = new LateStatRAM()
+    const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('echo x > /data/a.txt')
+      ram.late = true
+      const result = await ws.shell("printf 'a\\nb\\nc\\n' | xargs -t -P2 -n1 /data/a.txt")
+      expect(result.stderrText).toBe('/data/a.txt a\nxargs: /data/a.txt: Permission denied\n')
+      expect(result.exitCode).toBe(126)
     } finally {
       await ws.close()
     }

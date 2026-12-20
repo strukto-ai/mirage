@@ -10,6 +10,7 @@ from mirage.io.pipe import CAPACITY
 from mirage.io.stream import materialize
 from mirage.shell.console.types import Channel
 from mirage.shell.join import shell_join
+from mirage.types import FileStat, PathSpec
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.xargs import (
     handle_xargs as stream_xargs,
@@ -1573,6 +1574,42 @@ async def test_a_path_exec_refuses_stops_with_126_as_spelled():
         )
         assert await result.stderr_str() == (
             "xargs: /data/a.txt: Permission denied\n"
+        )
+        assert result.exit_code == 126
+    finally:
+        await ws.close()
+
+
+class LateStatRAM(RAMVFS):
+    """Answers its next stat of ``/data/a.txt`` once ``late`` is set some
+    loop turns after the call, as a backend's round trip can, so a run
+    checked after it would finish its own check first."""
+
+    late = False
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        if self.late and path.virtual == "/data/a.txt":
+            self.late = False
+            for _ in range(100):
+                await asyncio.sleep(0)
+        return await super().stat(path)
+
+
+@pytest.mark.asyncio
+async def test_commands_are_tried_in_turn_so_the_first_refusal_stops():
+    # GNU tries each command before it starts the next, so under -P the
+    # first it cannot run stops it, and a later one is neither tried nor
+    # traced, however long the first one's check takes.
+    ram = LateStatRAM()
+    ws = Workspace({"/data": ram}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("echo x > /data/a.txt")
+        ram.late = True
+        result = await ws.shell(
+            "printf 'a\\nb\\nc\\n' | xargs -t -P2 -n1 /data/a.txt"
+        )
+        assert await result.stderr_str() == (
+            "/data/a.txt a\nxargs: /data/a.txt: Permission denied\n"
         )
         assert result.exit_code == 126
     finally:

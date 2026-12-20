@@ -1075,12 +1075,14 @@ async def _run_lines(
     stops xargs with GNU's 127 before it runs, one exiting 255 stops it
     with 124 once it has run, and one a signal ends stops it with 125,
     each after GNU's diagnostic; the commands already running finish.
-    Each command is a process xargs forks, a child of xargs's own, which
-    its program then is (a nested shell's ``$$``), on a fork of the
-    session, so one cannot see another's variables; each drains inside
-    its fork, since a stream can still read the ambient session. Each
-    event's results come back in input order, which is the order their
-    output is written in, with the stop status so far.
+    Each command is tried before the next is, as GNU's exec is, so once
+    one cannot run a later one is neither tried nor traced. Each command
+    is a process xargs forks, a child of xargs's own, which its program
+    then is (a nested shell's ``$$``), on a fork of the session, so one
+    cannot see another's variables; each drains inside its fork, since a
+    stream can still read the ambient session. Each event's results come
+    back in input order, which is the order their output is written in,
+    with the stop status so far.
 
     Args:
         execute_fn (Callable): shell evaluator for each line.
@@ -1111,6 +1113,7 @@ async def _run_lines(
     table = processes if processes is not None else ProcessTable()
     stop: int | None = None
     stopping = asyncio.Event()
+    trying = asyncio.Lock()
     taken: set[int] = set()
     feed = SharedStdin(stdin) if stdin is not None else DeviceInput()
 
@@ -1179,11 +1182,14 @@ async def _run_lines(
         words = [decode_text(word) for word in event]
         if trace:
             results.append(IOResult(stderr=encode_text(_trace(event))))
-        refused = (
-            await _unrunnable(words[0], session, registry, dispatch, links)
-            if registry is not None
-            else None
-        )
+        async with trying:
+            if stop is not None:
+                return [], None
+            refused = (
+                await _unrunnable(words[0], session, registry, dispatch, links)
+                if registry is not None
+                else None
+            )
         if refused is not None:
             line, stop = refused
             results.append(IOResult(stderr=encode_text(line), exit_code=stop))

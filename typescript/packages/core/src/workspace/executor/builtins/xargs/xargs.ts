@@ -25,7 +25,7 @@ import {
   unknownOptionError,
   usageHint,
 } from '../../../../commands/spec/usage.ts'
-import { boundedMapStream } from '../../../../concurrency/limiter.ts'
+import { boundedMapStream, ConcurrencyLimiter } from '../../../../concurrency/limiter.ts'
 import {
   ENOENT_REASON,
   setProgramInvocation,
@@ -1040,14 +1040,16 @@ async function drainChild(
  * Messages keep their place among the runs. A command nobody provides stops
  * xargs with GNU's 127 before it runs, one exiting 255 stops it with 124 once
  * it has run, and one a signal ends stops it with 125, each after GNU's
- * diagnostic; the commands already running finish. Each command is a process
- * xargs forks, a child of xargs's own, which its program then is (a nested
- * shell's `$$`), on a fork of the session, so one cannot see another's
- * variables; each drains inside its fork, since a stream can still read the
- * ambient session. Where the async context cannot keep concurrent forks apart
- * (a browser without AsyncLocalStorage) the lines run one at a time. The
- * results come back in input order, which is the order their output is
- * written in, with the stop status so far.
+ * diagnostic; the commands already running finish. Each command is tried
+ * before the next is, as GNU's exec is, so once one cannot run a later one is
+ * neither tried nor traced. Each command is a process xargs forks, a child of
+ * xargs's own, which its program then is (a nested shell's `$$`), on a fork
+ * of the session, so one cannot see another's variables; each drains inside
+ * its fork, since a stream can still read the ambient session. Where the
+ * async context cannot keep concurrent forks apart (a browser without
+ * AsyncLocalStorage) the lines run one at a time. The results come back in
+ * input order, which is the order their output is written in, with the stop
+ * status so far.
  */
 async function* runLines(
   executeFn: ExecuteFn,
@@ -1083,6 +1085,7 @@ async function* runLines(
   const stopping = new AbortController()
   // Read through a call: another command may stop the run during an await.
   const stopped = (): boolean => stop !== null
+  const trying = new ConcurrencyLimiter(1)
   const taken = new Set<number>()
   const stdin = opts.stdin == null ? new DeviceInput() : new SharedStdin(opts.stdin)
   // xargs execs its command, so a builtin that is also a program answers
@@ -1161,14 +1164,22 @@ async function* runLines(
     const words = event.map(decodeText)
     const name = words[0] ?? ''
     if (opts.trace === true) slot.push(new IOResult({ stderr: encodeText(trace(event)) }))
-    const refused =
-      registry !== null
-        ? await unrunnable(name, session, registry, opts.dispatch ?? null, opts.links ?? null)
-        : null
+    let refused: [string, number] | null = null
+    const release = await trying.acquire(signal)
+    try {
+      if (stopped()) return { results: [] }
+      if (registry !== null)
+        refused = await unrunnable(
+          name,
+          session,
+          registry,
+          opts.dispatch ?? null,
+          opts.links ?? null,
+        )
+    } finally {
+      release()
+    }
     if (refused !== null) {
-      // Under -P another run's check may have refused first: xargs stops
-      // at the first command it cannot exec, and says so once.
-      if (stopped()) return { results: slot }
       const [line, code] = refused
       slot.push(new IOResult({ stderr: encodeText(line), exitCode: code }))
       stop = code
