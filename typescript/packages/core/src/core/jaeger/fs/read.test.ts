@@ -12,11 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { JaegerAccessor } from '../../../accessor/jaeger.ts'
-import { PathSpec } from '../../../types.ts'
+import { LISTING_TRUST_WINDOW } from '../../../cache/index/constants.ts'
+import { commandScope } from '../../../cache/index/scope.ts'
+import { PathSpec, ReadPolicy } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
-import type { JaegerTransport } from '../client.ts'
+import { JaegerApiError, type JaegerTransport } from '../client.ts'
+import { read } from './read.ts'
+import { readdir } from './readdir.ts'
 import type { JaegerConfig } from '../../../vfs/jaeger/config.ts'
 
 const TRACE_A = 'a'.repeat(32)
@@ -34,7 +38,7 @@ class RecordingTransport implements JaegerTransport {
   request(path: string, query?: Record<string, string | number | undefined>): Promise<unknown> {
     this.calls.push(query === undefined ? { path } : { path, query })
     const body = this.bodies[path]
-    if (body === undefined) return Promise.resolve({ data: [] })
+    if (body === undefined) return Promise.resolve({ operations: [] })
     return Promise.resolve(body)
   }
 }
@@ -47,31 +51,35 @@ function spec(virtual: string): PathSpec {
   return new PathSpec({ virtual, directory: virtual, vfsPath: stripSlash(virtual) })
 }
 
-import { JaegerApiError } from '../client.ts'
-import { read } from './read.ts'
-
 const DEC = new TextDecoder()
-const SERVICES = { '/api/services': { data: ['checkout'] } }
+const SERVICES = { '/api/v3/services': { services: ['checkout'] } }
+
+function traceDoc(traceId: string, service: string) {
+  return {
+    resourceSpans: [
+      {
+        resource: { attributes: [{ key: 'service.name', value: { stringValue: service } }] },
+        scopeSpans: [{ spans: [{ traceId, name: 'GET /cart' }] }],
+      },
+    ],
+  }
+}
 
 class ThrowingTransport implements JaegerTransport {
   constructor(private readonly status: number) {}
 
   request(path: string): Promise<unknown> {
-    if (path === '/api/services') return Promise.resolve({ data: ['checkout'] })
+    if (path === '/api/v3/services') return Promise.resolve({ services: ['checkout'] })
     return Promise.reject(new JaegerApiError('boom', this.status))
   }
 }
 
 describe('jaeger read', () => {
   it('renders a trace document', async () => {
-    const doc = {
-      traceID: TRACE_A,
-      spans: [{ operationName: 'POST /checkout', processID: 'p1' }],
-      processes: { p1: { serviceName: 'checkout' } },
-    }
+    const doc = traceDoc(TRACE_A, 'checkout')
     const transport = new RecordingTransport({
       ...SERVICES,
-      [`/api/traces/${TRACE_A}`]: { data: [doc] },
+      [`/api/v3/traces/${TRACE_A}`]: { result: doc },
     })
     const bytes = await read(accessor(transport), spec(`/services/checkout/traces/${TRACE_A}.json`))
     expect(JSON.parse(DEC.decode(bytes))).toEqual(doc)
@@ -80,14 +88,10 @@ describe('jaeger read', () => {
   it('refuses a trace addressed through a service that did not emit it', async () => {
     // stat and ls report this path absent, so cat must agree; reading by id
     // would otherwise serve any trace through any service directory.
-    const doc = {
-      traceID: TRACE_A,
-      spans: [{ operationName: 'POST /checkout', processID: 'p1' }],
-      processes: { p1: { serviceName: 'checkout' } },
-    }
+    const doc = traceDoc(TRACE_A, 'checkout')
     const transport = new RecordingTransport({
-      '/api/services': { data: ['checkout', 'search'] },
-      [`/api/traces/${TRACE_A}`]: { data: [doc] },
+      '/api/v3/services': { services: ['checkout', 'search'] },
+      [`/api/v3/traces/${TRACE_A}`]: { result: doc },
     })
     await expect(
       read(accessor(transport), spec(`/services/search/traces/${TRACE_A}.json`)),
@@ -97,7 +101,7 @@ describe('jaeger read', () => {
   it('refuses a trace under an unknown service', async () => {
     const transport = new RecordingTransport({
       ...SERVICES,
-      [`/api/traces/${TRACE_A}`]: { data: [{ traceID: TRACE_A }] },
+      [`/api/v3/traces/${TRACE_A}`]: { result: traceDoc(TRACE_A, 'nope') },
     })
     await expect(
       read(accessor(transport), spec(`/services/nope/traces/${TRACE_A}.json`)),
@@ -106,7 +110,10 @@ describe('jaeger read', () => {
 
   it('renders the operations list', async () => {
     const ops = [{ name: 'POST /checkout', spanKind: 'server' }]
-    const transport = new RecordingTransport({ ...SERVICES, '/api/operations': { data: ops } })
+    const transport = new RecordingTransport({
+      ...SERVICES,
+      '/api/v3/operations': { operations: ops },
+    })
     const bytes = await read(accessor(transport), spec('/services/checkout/operations.json'))
     expect(JSON.parse(DEC.decode(bytes))).toEqual(ops)
   })
@@ -116,7 +123,7 @@ describe('jaeger read', () => {
     await expect(
       read(accessor(transport), spec('/services/checkout/traces/zzz.json')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
-    expect(transport.calls.some((c) => c.path.startsWith('/api/traces/'))).toBe(false)
+    expect(transport.calls.some((c) => c.path.startsWith('/api/v3/traces/'))).toBe(false)
   })
 
   it('maps a missing trace to ENOENT', async () => {
@@ -140,4 +147,70 @@ describe('jaeger read', () => {
     // A matched directory kind is a real node being read as a file.
     await expect(read(accessor(t), spec('/services'))).rejects.toMatchObject({ code: 'EISDIR' })
   })
+})
+
+describe('jaeger service discovery', () => {
+  it('shares a service list within a command but checks each trace', async () => {
+    const traceB = 'b'.repeat(32)
+    const doc = traceDoc(TRACE_A, 'checkout')
+    const transport = new RecordingTransport({
+      '/api/v3/services': { services: ['checkout', 'search'] },
+      [`/api/v3/traces/${TRACE_A}`]: { result: doc },
+      [`/api/v3/traces/${traceB}`]: {
+        result: traceDoc(traceB, 'search'),
+      },
+    })
+    const client = accessor(transport)
+    await commandScope(async () => {
+      await readdir(client, spec('/services'))
+      const first = await read(client, spec(`/services/checkout/traces/${TRACE_A}.json`))
+      expect(JSON.parse(DEC.decode(first))).toEqual(doc)
+      await expect(
+        read(client, spec(`/services/search/traces/${TRACE_A}.json`)),
+      ).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(
+        read(client, spec(`/services/nope/traces/${traceB}.json`)),
+      ).rejects.toMatchObject({ code: 'ENOENT' })
+      const second = await read(client, spec(`/services/search/traces/${traceB}.json`))
+      expect(JSON.parse(DEC.decode(second))).toEqual(traceDoc(traceB, 'search'))
+    })
+    expect(transport.calls.map((call) => call.path)).toEqual([
+      '/api/v3/services',
+      `/api/v3/traces/${TRACE_A}`,
+      `/api/v3/traces/${TRACE_A}`,
+      `/api/v3/traces/${traceB}`,
+    ])
+  })
+
+  it.each(['forget', 'fresh', 'expired', 'next', 'direct'])(
+    'refreshes the service list after %s',
+    async (drop) => {
+      const services = ['checkout']
+      const transport = new RecordingTransport({ '/api/v3/services': { services } })
+      const client = accessor(transport)
+      if (drop === 'fresh') client.govern?.({ policy: ReadPolicy.FRESH, ttl: 600 })
+      const check = () =>
+        expect(read(client, spec('/services/checkout/operations.json'))).rejects.toMatchObject({
+          code: 'ENOENT',
+        })
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+      try {
+        await commandScope(async () => {
+          await readdir(client, spec('/services'))
+          services.length = 0
+          if (drop === 'forget') client.forget?.()
+          if (drop === 'expired') clock.mockReturnValue(LISTING_TRUST_WINDOW * 1000)
+          if (drop !== 'next' && drop !== 'direct') await check()
+        })
+        if (drop === 'next') await commandScope(check)
+        if (drop === 'direct') await check()
+      } finally {
+        clock.mockRestore()
+      }
+      expect(transport.calls.map((call) => call.path)).toEqual([
+        '/api/v3/services',
+        '/api/v3/services',
+      ])
+    },
+  )
 })

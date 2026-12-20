@@ -101,7 +101,10 @@ async def test_readdir_traces(accessor):
         with patch(
             "mirage.core.jaeger.fs.readdir.fetch_traces",
             new_callable=AsyncMock,
-            return_value=[{"traceID": TRACE_A}, {"traceID": TRACE_B}],
+            return_value={
+                TRACE_A: {"resourceSpans": []},
+                TRACE_B: {"resourceSpans": []},
+            },
         ):
             result = await readdir(accessor, spec("services/checkout/traces"))
     assert _names(result) == [f"{TRACE_A}.json", f"{TRACE_B}.json"]
@@ -110,9 +113,13 @@ async def test_readdir_traces(accessor):
 @pytest.mark.asyncio
 async def test_readdir_traces_stores_rendered_size(accessor):
     trace = {
-        "traceID": TRACE_A,
-        "spans": [{"spanID": "s1", "operationName": "GET /pay"}],
-        "processes": {"p1": {"serviceName": "checkout"}},
+        "resourceSpans": [
+            {
+                "scopeSpans": [
+                    {"spans": [{"traceId": TRACE_A, "name": "GET /pay"}]}
+                ]
+            }
+        ]
     }
     with patch(
         "mirage.core.jaeger.fs.readdir.fetch_services",
@@ -122,31 +129,11 @@ async def test_readdir_traces_stores_rendered_size(accessor):
         with patch(
             "mirage.core.jaeger.fs.readdir.fetch_traces",
             new_callable=AsyncMock,
-            return_value=[trace],
+            return_value={TRACE_A: trace},
         ):
             listed = await readdir(accessor, spec("services/checkout/traces"))
     assert listed.entries[0].size == len(json_bytes(trace))
     assert listed.entries[0].extra == {"trace_id": TRACE_A}
-
-
-@pytest.mark.asyncio
-async def test_readdir_traces_skips_malformed_ids(accessor):
-    with patch(
-        "mirage.core.jaeger.fs.readdir.fetch_services",
-        new_callable=AsyncMock,
-        return_value=["checkout"],
-    ):
-        with patch(
-            "mirage.core.jaeger.fs.readdir.fetch_traces",
-            new_callable=AsyncMock,
-            return_value=[
-                {"traceID": TRACE_A},
-                {"traceID": "not-a-trace-id"},
-                {},
-            ],
-        ):
-            result = await readdir(accessor, spec("services/checkout/traces"))
-    assert _names(result) == [f"{TRACE_A}.json"]
 
 
 @pytest.mark.asyncio
@@ -157,7 +144,7 @@ async def test_readdir_traces_threads_configured_window():
             default_from_timestamp="2026-01-01T00:00:00Z",
         )
     )
-    fake = AsyncMock(return_value=[])
+    fake = AsyncMock(return_value={})
     with patch(
         "mirage.core.jaeger.fs.readdir.fetch_services",
         new_callable=AsyncMock,
@@ -193,7 +180,7 @@ async def test_a_trace_listing_is_written_as_a_window(accessor):
         with patch(
             "mirage.core.jaeger.fs.readdir.fetch_traces",
             new_callable=AsyncMock,
-            return_value=[{"traceID": TRACE_A}],
+            return_value={TRACE_A: {"resourceSpans": []}},
         ):
             listed = await readdir(accessor, spec("services/checkout/traces"))
     assert isinstance(listed, DirListing)

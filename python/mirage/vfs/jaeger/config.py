@@ -23,12 +23,8 @@ class JaegerConfig(TimeoutConfig):
     host: str = "http://localhost:16686"
     """Jaeger query service URL."""
     default_trace_limit: int = 100
-    """The most traces one service's `traces/` listing shows, newest first.
-    An older trace is still readable by its id."""
-    # Jaeger's search endpoint takes an explicit microsecond window and its
-    # `lookback` parameter is ignored, so a window is always sent. Unset means
-    # "from the beginning": an implicit recent-only window would hide traces
-    # that read() happily serves.
+    """The maximum number of traces Jaeger returns for one service listing.
+    A trace outside the listing is still readable by its id."""
     default_from_timestamp: str | None = None
     """Lower bound of trace listings, an ISO 8601 timestamp. Unset searches
     from the beginning."""

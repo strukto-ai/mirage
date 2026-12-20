@@ -14,6 +14,7 @@
 
 import type { JaegerAccessor } from '../../../accessor/jaeger.ts'
 import type { PathSpec } from '../../../types.ts'
+import { asObject, records } from '../../../utils/records.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { makeRead } from '../../hierarchy/fs/read.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
@@ -22,20 +23,13 @@ import { JaegerApiError, fetchOperations, fetchTrace } from '../client.ts'
 import { assertService } from './readdir.ts'
 import { detectScope } from '../scope.ts'
 
-// Whether any span in the trace was emitted by the service. A trace is fetched
-// by id from the global endpoint, so the id alone does not place it under the
-// service directory it was addressed through. Membership is read from the
-// trace's own process table rather than the service listing, which is windowed
-// and limited and would hide a trace that really belongs.
-function hasService(trace: unknown, service: string): boolean {
-  if (trace === null || typeof trace !== 'object') return false
-  const processes = (trace as { processes?: unknown }).processes
-  if (processes === null || typeof processes !== 'object') return false
-  return Object.values(processes as Record<string, unknown>).some(
-    (p) =>
-      p !== null &&
-      typeof p === 'object' &&
-      (p as { serviceName?: unknown }).serviceName === service,
+// A service directory may only serve a trace whose OTLP resources name
+// that service, even if the trace has aged out of the listing.
+function hasService(trace: Record<string, unknown>, service: string): boolean {
+  return records(trace.resourceSpans).some((group) =>
+    records(asObject(group.resource).attributes).some(
+      (attr) => attr.key === 'service.name' && asObject(attr.value).stringValue === service,
+    ),
   )
 }
 
@@ -57,7 +51,7 @@ async function readTrace(
 ): Promise<Uint8Array> {
   const service = match.slots.service ?? ''
   await assertService(accessor, service, path.virtual)
-  let trace: unknown
+  let trace: Record<string, unknown>
   try {
     trace = await fetchTrace(accessor.transport, match.slots.trace_id ?? '')
   } catch (err) {

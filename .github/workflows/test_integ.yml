@@ -2798,7 +2798,7 @@ jobs:
         run: |
           docker run -d --name mirage-jaeger \
             -p 16686:16686 -p 4317:4317 -p 4318:4318 \
-            mirror.gcr.io/jaegertracing/jaeger:2.20.0
+            mirror.gcr.io/jaegertracing/jaeger:2.23.0
           ./python/.venv/bin/python integ/server/jaeger_seed.py \
             --host http://localhost:16686 --otlp http://localhost:4318
 

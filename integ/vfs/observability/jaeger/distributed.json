@@ -45,7 +45,7 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.spans | length' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
+      "command": "jq -r '[.resourceSpans[].scopeSpans[].spans[]] | length' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
       "expect": {
         "exit": 0,
         "stdout": "3\n",
@@ -58,7 +58,7 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.spans[].operationName' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json | sort",
+      "command": "jq -r '.resourceSpans[].scopeSpans[].spans[].name' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json | sort",
       "expect": {
         "exit": 0,
         "stdout": "GET /cart\nPOST /orders\ndb.query\n",
@@ -71,7 +71,7 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '[.processes[].serviceName] | sort | join(\",\")' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
+      "command": "jq -r '[.resourceSpans[].resource.attributes[] | select(.key==\"service.name\") | .value.stringValue] | sort | join(\",\")' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
       "expect": {
         "exit": 0,
         "stdout": "orders-api,web-frontend\n",
@@ -84,7 +84,7 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '[.spans[] | select(.references | length > 0)] | length' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
+      "command": "jq -r '[.resourceSpans[].scopeSpans[].spans[] | select(.parentSpanId)] | length' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
       "expect": {
         "exit": 0,
         "stdout": "2\n",
@@ -97,10 +97,10 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.spans[] | select(.operationName==\"db.query\") | .references[0].refType' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
+      "command": "jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name==\"db.query\") | .parentSpanId' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
       "expect": {
         "exit": 0,
-        "stdout": "CHILD_OF\n",
+        "stdout": "5555555555555555\n",
         "stderr": ""
       }
     },
@@ -110,7 +110,7 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.spans[] | select(.operationName==\"POST /orders\") | .references[0].spanID' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
+      "command": "jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name==\"POST /orders\") | .parentSpanId' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
       "expect": {
         "exit": 0,
         "stdout": "4444444444444444\n",
@@ -123,10 +123,10 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.spans[] | select(.operationName==\"db.query\") | .tags[] | select(.key==\"error\") | .value' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
+      "command": "jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name==\"db.query\") | .status.code' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
       "expect": {
         "exit": 0,
-        "stdout": "true\n",
+        "stdout": "2\n",
         "stderr": ""
       }
     },
@@ -136,7 +136,7 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.spans[] | select(.operationName==\"db.query\") | .tags[] | select(.key==\"db.system\") | .value' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
+      "command": "jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name==\"db.query\") | .attributes[] | select(.key==\"db.system\") | .value.stringValue' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
       "expect": {
         "exit": 0,
         "stdout": "postgresql\n",
@@ -149,10 +149,10 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.spans[] | select(.operationName==\"db.query\") | .duration' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
+      "command": "jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name==\"db.query\") | .endTimeUnixNano' /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json",
       "expect": {
         "exit": 0,
-        "stdout": "2000\n",
+        "stdout": "1767225720004000000\n",
         "stderr": ""
       }
     },
@@ -167,6 +167,19 @@
         "exit": 0,
         "stdout": "1\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "jg_dist_service_guard_between_valid_reads",
+      "seq": 612013,
+      "targets": [
+        "jaeger"
+      ],
+      "command": "cat /j/services/web-frontend/traces/ccccccccccccccccccccccccccccccc3.json /j/services/search-api/traces/ccccccccccccccccccccccccccccccc3.json /j/services/orders-api/traces/ccccccccccccccccccccccccccccccc3.json | jq -r '.resourceSpans[0].scopeSpans[0].spans[0].traceId'",
+      "expect": {
+        "exit": 0,
+        "stdout": "ccccccccccccccccccccccccccccccc3\nccccccccccccccccccccccccccccccc3\n",
+        "stderr": "cat: /j/services/search-api/traces/ccccccccccccccccccccccccccccccc3.json: No such file or directory\n"
       }
     }
   ]
