@@ -526,24 +526,32 @@ export class MirageToolOperations {
    * Use the normal line window for text. Images, PDFs and extensionless
    * files that need byte detection use the complete stored file.
    */
-  async readMedia(
+  readMedia(
     given: string,
     offset = 0,
     limit = DEFAULT_READ_LIMIT,
   ): Promise<ToolResult | WorkspaceMediaRead> {
     if (!mayBeMedia(given)) return this.read(given, offset, limit)
-    const versions = await this.versions()
-    const path = given.startsWith('/') ? given : `${rstripSlash(this.session.state.cwd)}/${given}`
-    let file
-    try {
-      file = await versions.read(path)
-    } catch (err) {
-      return this.readFailure(versions, path, err)
-    }
-    const media = mediaOf(path, file.data)
-    if (media === undefined) return this.numbered(file.data, file.markSeen, offset, limit)
-    file.markSeen()
-    return media
+    return oneCall(this.session, async (vfs) => {
+      const versions = (await this.versions()).through(vfs)
+      const path = given.startsWith('/') ? given : `${rstripSlash(this.session.state.cwd)}/${given}`
+      let file
+      try {
+        if ((await pathMode(vfs, path)) === MountMode.READ) {
+          const data = await vfs.read(path, { raw: true })
+          const media = mediaOf(path, data)
+          if (media !== undefined) return { ...media, data: new Uint8Array(data) }
+          return textResult(numberLines(decode(data), offset, limit))
+        }
+        file = await versions.read(path)
+      } catch (err) {
+        return this.readFailure(versions, path, err)
+      }
+      const media = mediaOf(path, file.data)
+      if (media === undefined) return this.numbered(file.data, file.markSeen, offset, limit)
+      file.markSeen()
+      return media
+    })
   }
 
   private async readFailure(

@@ -118,6 +118,45 @@ it('keeps the last writable version through a read-only preview', async () => {
   expect(DEC.decode(await ws.vfs.read(path))).toBe('edited\ntail\n')
 })
 
+it('keeps the last writable version through a read-only extensionless preview', async () => {
+  const path = '/notes'
+  const agent = await ws.session('agent')
+  await ws.vfs.write(path, 'old\n')
+  await agent.tools.readMedia(path)
+  await ws.vfs.write(path, 'new\ntail\n')
+  await ws.setSessionProfile('agent', SessionProfile({ mounts: { '/': 'read' } }))
+  expect(await agent.tools.readMedia(path, 0, 1)).toMatchObject({
+    content: [{ text: '     1\tnew\n' }],
+  })
+
+  await ws.setSessionProfile('agent', {})
+  const stale = await agent.tools.edit(path, 'new', 'edited')
+  expect(stale.isError).toBe(true)
+  expect(textOf(stale)).toContain('changed since it was read')
+  expect(DEC.decode(await ws.vfs.read(path))).toBe('new\ntail\n')
+  await agent.tools.readMedia(path, 0, 1)
+  expect((await agent.tools.edit(path, 'new', 'edited')).isError).toBeUndefined()
+  expect(DEC.decode(await ws.vfs.read(path))).toBe('edited\ntail\n')
+  expect((await agent.tools.write(path, 'replacement')).isError).toBe(true)
+})
+
+it('does not authorize overwrites after a read-only media attachment', async () => {
+  const path = '/paper.pdf'
+  const agent = await ws.session('agent')
+  await ws.vfs.write(path, '%PDF-1.7\nbody\n')
+  await ws.setSessionProfile('agent', SessionProfile({ mounts: { '/': 'read' } }))
+  const attachment = await agent.tools.readMedia(path)
+  const data = ENC.encode('%PDF-1.7\nbody\n')
+  expect(attachment).toMatchObject({ kind: 'file', data })
+  if (!(attachment.data instanceof Uint8Array)) throw new Error('Expected attachment bytes')
+  attachment.data[0] = 0
+  expect(await ws.vfs.read(path, { raw: true })).toEqual(data)
+  await ws.setSessionProfile('agent', {})
+  expect((await agent.tools.write(path, 'replacement')).isError).toBe(true)
+  await agent.tools.readMedia(path)
+  expect((await agent.tools.write(path, 'replacement')).isError).toBeUndefined()
+})
+
 it('preserves bytes in text edits or refuses the entire batch', async () => {
   const original = new Uint8Array([...ENC.encode('prefix:payload'), 255, 10])
   await ws.vfs.write('/text', '\ufeffprefix')
