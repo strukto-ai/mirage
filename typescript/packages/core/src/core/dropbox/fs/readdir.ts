@@ -21,7 +21,7 @@ import { getMetadata, listFolder, type DropboxEntry } from '../api.ts'
 import { CONTENT_HASH } from '../constants.ts'
 import { tokenOf } from '../fingerprint.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
-import { stripSlash } from '../../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 
 export function statFromEntry(entry: DropboxEntry): FileStat {
@@ -120,4 +120,41 @@ export async function readdir(
   if (limit !== undefined && files.length >= limit)
     return new DirListing({ entries: rows, partial: true })
   return rows
+}
+
+/**
+ * Every entry under a folder from one recursive `list_folder`, each as `stat`
+ * answers it from a listing. Dropbox matches paths without case, so each
+ * entry's place comes from its lowercased path and its name from the entry,
+ * as a listing of its folder names it. A folder Dropbox refuses to list (a
+ * missing path, a file) resolves null, so the walk's readdir reports it.
+ * Mirrors Python's `read_tree`.
+ */
+export async function readTree(
+  accessor: DropboxAccessor,
+  path: PathSpec,
+): Promise<Map<string, FileStat> | null> {
+  await checkPath(accessor, path)
+  const folder = dropboxPathFromKey(accessor.rootPath, stripSlash(path.mountPath))
+  let entries: DropboxEntry[]
+  try {
+    entries = await listFolder(accessor.tokenManager, folder, { recursive: true })
+  } catch (err) {
+    if (err instanceof DropboxApiError && err.status === 409) return null
+    throw err
+  }
+  const base = rstripSlash(folder.toLowerCase())
+  const depthOf = (e: DropboxEntry): number => (e.path_lower ?? '').split('/').length
+  const places = new Map<string, string>([[base, '']])
+  const found = new Map<string, FileStat>()
+  for (const entry of [...entries].sort((a, b) => depthOf(a) - depthOf(b))) {
+    const lower = entry.path_lower ?? ''
+    const parent = lower.slice(0, Math.max(lower.lastIndexOf('/'), 0))
+    const above = places.get(parent)
+    if (lower === base || above === undefined) continue
+    const rel = above === '' ? entry.name : `${above}/${entry.name}`
+    places.set(lower, rel)
+    found.set(rel, statFromEntry(entry))
+  }
+  return found
 }

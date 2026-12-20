@@ -12,6 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { TreeEntry } from '../tree_entry.ts'
+import { rowOf } from './stat.ts'
+import { treeListing } from '../../hierarchy/fs/readdir.ts'
+import { compareCodePoints } from '../../../utils/sort.ts'
 import { ensureRef } from '../repo.ts'
 import type { GitHubAccessor } from '../../../accessor/github.ts'
 import { enoent, enotdir } from '../../../errors/fs.ts'
@@ -19,7 +23,7 @@ import { DirListing, FileType, type FileStat, type PathSpec } from '../../../typ
 import { stripSlash } from '../../../utils/slash.ts'
 import { GitHubApiError } from '../client.ts'
 import { DEFER_STATUSES } from '../constants.ts'
-import { fetchDirTree, fetchHead, refreshTree, rowOf, treeListing } from '../tree.ts'
+import { fetchDirTree, fetchHead, refreshTree } from '../tree.ts'
 
 /**
  * A folder's listing, with every folder below it as seeds.
@@ -47,7 +51,12 @@ export async function readdir(
   const rel = stripSlash((path.pattern !== null ? path.dir : path).mountPath)
   if (!accessor.truncated) {
     const fetched = await refreshTree(accessor)
-    if (fetched !== null) return treeListing(fetched.tree, rel, fetched.version, path.virtual)
+    if (fetched !== null) {
+      const listing = treeListing(treeRows(fetched.tree), rel, fetched.version)
+      if (listing !== null) return listing
+      if (Object.hasOwn(fetched.tree, rel)) throw enotdir(path.virtual)
+      throw enoent(path.virtual)
+    }
   }
   if (rel !== '' && (entry === undefined || entry === null)) throw enoent(path.virtual)
   if (entry != null && entry.type !== FileType.DIRECTORY) throw enotdir(path.virtual)
@@ -62,4 +71,49 @@ export async function readdir(
     throw enoent(path.virtual)
   }
   return new DirListing({ entries: rows.map((row) => rowOf(row, row.path)) })
+}
+
+/**
+ * Every entry under a directory of the repository, each as its row, from one
+ * recursive tree. Null when GitHub truncates that tree, which then names only
+ * some paths, or when `path` is no directory in it, so the walk's readdir and
+ * stat report what is there. Mirrors `read_tree` in `mirage/core/github/fs/readdir.py`.
+ */
+export async function readTree(
+  accessor: GitHubAccessor,
+  path: PathSpec,
+): Promise<Map<string, FileStat> | null> {
+  if (accessor.truncated) return null
+  const fetched = await refreshTree(accessor)
+  if (fetched === null) return null
+  const base = stripSlash(path.mountPath)
+  if (base !== '' && fetched.tree[base]?.type !== 'tree') return null
+  const lead = base === '' ? '' : `${base}/`
+  const found = new Map<string, FileStat>()
+  for (const [key, entry] of Object.entries(fetched.tree)) {
+    if (key === base || !key.startsWith(lead)) continue
+    found.set(key.slice(lead.length), rowOf(entry, key.slice(key.lastIndexOf('/') + 1)))
+  }
+  return found
+}
+
+/**
+ * Each folder's rows, keyed by its repo-relative path ('' the root). The
+ * repository root always has a listing, even when the tree is empty, so an
+ * empty repository lists as empty rather than missing.
+ *
+ * Mirrors Python's `tree_rows`.
+ */
+export function treeRows(tree: Record<string, TreeEntry>): Map<string, FileStat[]> {
+  const folders = new Map<string, FileStat[]>([['', []]])
+  for (const [path, entry] of Object.entries(tree)) {
+    if (entry.type === 'tree' && !folders.has(path)) folders.set(path, [])
+    const cut = path.lastIndexOf('/')
+    const parent = cut < 0 ? '' : path.slice(0, cut)
+    const rows = folders.get(parent) ?? []
+    rows.push(rowOf(entry, path.slice(cut + 1)))
+    folders.set(parent, rows)
+  }
+  for (const rows of folders.values()) rows.sort((a, b) => compareCodePoints(a.name, b.name))
+  return folders
 }

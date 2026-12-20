@@ -13,10 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.hf_hub import HfHubAccessor
+from mirage.core.hf_hub.fs.stat import row_of
 from mirage.core.hf_hub.lookup import refusals_denied
 from mirage.core.hf_hub.repo import head_commit, mount_version
-from mirage.core.hf_hub.tree import fetch_repo_tree, tree_listing
-from mirage.types import DirListing, PathSpec
+from mirage.core.hf_hub.tree import fetch_repo_tree
+from mirage.core.hf_hub.tree_entry import TreeEntry
+from mirage.core.hierarchy.fs.readdir import tree_listing
+from mirage.errors.fs import enoent, enotdir
+from mirage.types import DirListing, FileStat, FileType, PathSpec
 
 
 async def readdir(accessor: HfHubAccessor, path_spec: PathSpec) -> DirListing:
@@ -42,9 +46,47 @@ async def readdir(accessor: HfHubAccessor, path_spec: PathSpec) -> DirListing:
     with refusals_denied(path_spec):
         head = await head_commit(accessor) or None
         tree = await fetch_repo_tree(accessor, head)
-    return tree_listing(
-        tree,
-        rel.strip("/"),
-        mount_version(head, accessor.key_prefix),
-        path_spec.virtual,
+    key = rel.strip("/")
+    listing = tree_listing(
+        tree_rows(tree), key, mount_version(head, accessor.key_prefix)
     )
+    if listing is not None:
+        return listing
+    parts = key.split("/")
+    for depth in range(len(parts), 0, -1):
+        found = tree.get("/".join(parts[:depth]))
+        if found is not None and not found.is_dir:
+            raise enotdir(path_spec.virtual)
+    raise enoent(path_spec.virtual)
+
+
+def tree_rows(tree: dict[str, TreeEntry]) -> dict[str, list[FileStat]]:
+    """Each folder's rows, keyed by its mount-relative path ("" the root).
+
+    The mount root always has a listing, even when the tree is empty, so
+    an empty repository lists as empty rather than missing. A tree row
+    names its parent folders implicitly, and a page boundary can deliver
+    a child before its parent's own row, so every folder above a path
+    gets a listing and a row in its parent; the folder's own row, when
+    the tree has one, takes that place.
+
+    Args:
+        tree (dict[str, TreeEntry]): the recursive tree, keyed by
+            mount-relative path.
+    """
+    folders: dict[str, dict[str, FileStat]] = {"": {}}
+    for path, entry in tree.items():
+        parent, _, name = path.rpartition("/")
+        folders.setdefault(parent, {})[name] = row_of(entry, name)
+        if entry.is_dir:
+            folders.setdefault(path, {})
+        while parent:
+            above, _, folder = parent.rpartition("/")
+            rows = folders.setdefault(above, {})
+            if folder not in rows:
+                rows[folder] = FileStat(name=folder, type=FileType.DIRECTORY)
+            parent = above
+    return {
+        folder: sorted(rows.values(), key=lambda row: row.name)
+        for folder, rows in folders.items()
+    }

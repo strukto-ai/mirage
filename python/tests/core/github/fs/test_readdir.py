@@ -17,7 +17,7 @@ import pytest
 from mirage.accessor.github import GitHubAccessor
 from mirage.core.api.errors import ApiError
 from mirage.core.github.client import GitHubApiError
-from mirage.core.github.fs.readdir import readdir
+from mirage.core.github.fs.readdir import read_tree, readdir
 from mirage.types import DirListing, FileType, PathSpec
 from tests.core.github.conftest import TREES, GitHubRepo, blob_sha
 
@@ -28,8 +28,8 @@ FILES = {
 }
 
 
-def _spec(rel: str) -> PathSpec:
-    virtual = "/" + rel if rel else "/"
+def _spec(rel: str, prefix: str = "") -> PathSpec:
+    virtual = f"{prefix}/{rel}" if rel else prefix or "/"
     return PathSpec(vfs_path=rel, virtual=virtual, directory=virtual)
 
 
@@ -200,3 +200,39 @@ async def test_readdir_reports_a_folder_the_fresh_tree_dropped_as_missing(
                 vfs_path="docs", virtual="/gh/docs", directory="/gh/docs"
             ),
         )
+
+
+@pytest.mark.asyncio
+async def test_tree_answers_each_entry_as_its_listing_does(repo):
+    await repo.create(
+        {"docs/a.txt": b"alpha", "docs/sub/b.txt": b"bb", "top.txt": b"t"}
+    )
+    accessor = repo.accessor()
+    found = await read_tree(accessor, _spec("docs", "/gh"))
+    assert found is not None
+    assert sorted(found) == ["a.txt", "sub", "sub/b.txt"]
+    listing = await readdir(accessor, _spec("docs", "/gh"))
+    assert {row.name: row for row in listing.entries} == {
+        "a.txt": found["a.txt"],
+        "sub": found["sub"],
+    }
+    assert sorted(await read_tree(accessor, _spec("", "/gh")) or {}) == [
+        "docs",
+        "docs/a.txt",
+        "docs/sub",
+        "docs/sub/b.txt",
+        "top.txt",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_tree_leaves_a_file_and_a_truncated_tree_to_the_walk(repo):
+    await repo.create({"docs/a.txt": b"alpha", "top.txt": b"t"})
+    accessor = repo.accessor()
+    assert await read_tree(accessor, _spec("top.txt", "/gh")) is None
+    assert await read_tree(accessor, _spec("nope", "/gh")) is None
+    await repo.truncate()
+    accessor = repo.accessor()
+    assert await read_tree(accessor, _spec("", "/gh")) is None
+    assert await read_tree(accessor, _spec("", "/gh")) is None
+    assert await repo.count("recursive") == 1

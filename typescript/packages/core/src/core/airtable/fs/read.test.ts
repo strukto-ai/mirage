@@ -169,6 +169,18 @@ describe('airtable read', () => {
     expect(await account.recordQueries()).toEqual([])
   })
 
+  it('refuses an unlisted view before fetching records', async () => {
+    const accessor = account.accessor()
+    const path = spec(DONE)
+    await expect(read(accessor, path, null, DIR, { limit: 1 })).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    await expect(readStream(accessor, path, null, DIR).next()).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    expect(await account.recordQueries()).toEqual([])
+  })
+
   it('answers ENOENT for a view gone since its listing', async () => {
     // the schema still lists the view; Airtable answers its id missing
     await account.run.removeRows('views', { id: 'viwDone0000000001' })

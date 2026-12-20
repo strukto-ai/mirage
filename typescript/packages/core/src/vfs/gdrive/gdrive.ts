@@ -21,14 +21,16 @@ import { buildDeltaHook } from '../../core/gdrive/events.ts'
 import { exists as gdriveExists } from '../../core/gdrive/fs/exists.ts'
 import { mkdir as gdriveMkdir } from '../../core/gdrive/fs/mkdir.ts'
 import { read as gdriveRead, readStream as gdriveStream } from '../../core/gdrive/fs/read.ts'
-import { readdir as gdriveReaddir } from '../../core/gdrive/fs/readdir.ts'
+import {
+  readdir as gdriveReaddir,
+  readTree as gdriveReadTree,
+} from '../../core/gdrive/fs/readdir.ts'
 import { rename as gdriveRename } from '../../core/gdrive/fs/rename.ts'
 import { rmR as gdriveRmR } from '../../core/gdrive/fs/rm.ts'
 import { rmdir as gdriveRmdir } from '../../core/gdrive/fs/rmdir.ts'
 import { filesContaining as gdriveFilesContaining } from '../../core/gdrive/search.ts'
 import { setAttrs as gdriveSetAttrs } from '../../core/gdrive/fs/set_attrs.ts'
 import { stat as gdriveStat } from '../../core/gdrive/fs/stat.ts'
-import { readTree as gdriveReadTree } from '../../core/gdrive/fs/tree.ts'
 import { truncate as gdriveTruncate } from '../../core/gdrive/fs/truncate.ts'
 import { unlink as gdriveUnlink } from '../../core/gdrive/fs/unlink.ts'
 import { write as gdriveWrite } from '../../core/gdrive/fs/write.ts'

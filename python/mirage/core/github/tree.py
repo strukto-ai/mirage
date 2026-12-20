@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
-from collections import defaultdict
 from typing import Any
 from urllib.parse import quote
 
@@ -27,9 +26,6 @@ from mirage.core.github.client import (
 from mirage.core.github.constants import DEFER_STATUSES
 from mirage.core.github.repo import ensure_ref
 from mirage.core.github.tree_entry import TreeEntry
-from mirage.errors.fs import enoent, enotdir
-from mirage.types import DirListing, FileStat, FileType
-from mirage.utils.filetype import content_type_for_path
 
 log = logging.getLogger(__name__)
 
@@ -237,83 +233,6 @@ async def point_row(
         return None
     row = next((entry for entry in rows if entry.path == name), None)
     return row, truncated
-
-
-def row_of(entry: TreeEntry, name: str) -> FileStat:
-    """The row for one tree row, the same from every route: a file's carries
-    its blob sha as its fingerprint, and every row its sha.
-
-    Args:
-        entry (TreeEntry): the git tree row.
-        name (str): the row's last path segment.
-    """
-    if entry.type == "tree":
-        return FileStat(
-            name=name, type=FileType.DIRECTORY, extra={"sha": entry.sha}
-        )
-    return FileStat(
-        name=name,
-        size=entry.size,
-        type=FileType.FILE,
-        content=content_type_for_path(name),
-        fingerprint=entry.sha,
-        extra={"sha": entry.sha},
-    )
-
-
-def tree_rows(tree: dict[str, TreeEntry]) -> dict[str, list[FileStat]]:
-    """Each folder's rows, keyed by its repo-relative path ("" the root).
-
-    The repository root always has a listing, even when the tree is
-    empty, so an empty repository lists as empty rather than missing.
-
-    Args:
-        tree (dict[str, TreeEntry]): the recursive tree, keyed by
-            repo-relative path.
-    """
-    folders: dict[str, list[FileStat]] = defaultdict(list)
-    folders[""] = []
-    for path, entry in tree.items():
-        if entry.type == "tree":
-            folders.setdefault(path, [])
-        parent, _, name = path.rpartition("/")
-        folders[parent].append(row_of(entry, name))
-    for rows in folders.values():
-        rows.sort(key=lambda row: row.name)
-    return dict(folders)
-
-
-def tree_listing(
-    tree: dict[str, TreeEntry], rel: str, version: str | None, virtual: str
-) -> DirListing:
-    """The listing of the folder ``rel`` out of the whole tree, with every
-    folder below it as seeds, all at ``version``.
-
-    Args:
-        tree (dict[str, TreeEntry]): the recursive tree.
-        rel (str): the folder, repo-relative ("" the root).
-        version (str | None): the head the tree was fetched at.
-        virtual (str): the path asked, for the error.
-
-    Raises:
-        NotADirectoryError: a file is at ``rel``.
-        FileNotFoundError: nothing is.
-    """
-    folders = tree_rows(tree)
-    if rel not in folders:
-        if rel in tree:
-            raise enotdir(virtual)
-        raise enoent(virtual)
-    lead = rel + "/" if rel else ""
-    return DirListing(
-        entries=folders[rel],
-        seeds={
-            folder[len(lead) :]: rows
-            for folder, rows in folders.items()
-            if folder != rel and folder.startswith(lead)
-        },
-        version=version,
-    )
 
 
 def reseat_tree(

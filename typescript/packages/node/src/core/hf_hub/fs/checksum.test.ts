@@ -17,7 +17,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { checksum } from '@struktoai/mirage-core/core/hf_hub/fs/checksum'
 import * as client from '@struktoai/mirage-core/core/hf_hub/client'
 import { codeOf, handle, ps } from '../../../../tests/core/hf_hub/_test_util.ts'
-import { parseEntry, rowOf } from '@struktoai/mirage-core/core/hf_hub/tree'
+import { rowOf } from '@struktoai/mirage-core/core/hf_hub/fs/stat'
+import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree'
 
 const SHA = 'a'.repeat(64)
 const LFS = { oid: SHA, size: 7, pointerSize: 135 }

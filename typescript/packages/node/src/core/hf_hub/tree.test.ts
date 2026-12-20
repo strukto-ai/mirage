@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { rowOf } from '@struktoai/mirage-core/core/hf_hub/fs/stat'
+import { treeRows } from '@struktoai/mirage-core/core/hf_hub/fs/readdir'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RAMFileCacheStore } from '@struktoai/mirage-core/cache/file/ram'
 import type { Evicted } from '@struktoai/mirage-core/cache/index/config'
@@ -27,8 +29,6 @@ import {
   nextCursor,
   parseEntry,
   pathsInfoUrl,
-  rowOf,
-  treeRows,
   treeUrl,
 } from '@struktoai/mirage-core/core/hf_hub/tree'
 import { readdir } from '@struktoai/mirage-core/core/hf_hub/fs/readdir'

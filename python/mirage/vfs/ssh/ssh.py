@@ -27,12 +27,12 @@ from mirage.core.ssh.fs.mkdir import mkdir as _mkdir
 from mirage.core.ssh.fs.pwrite import pwrite as _pwrite
 from mirage.core.ssh.fs.read import line_count as _line_count
 from mirage.core.ssh.fs.read import read as _read
+from mirage.core.ssh.fs.readdir import read_tree as _read_tree
 from mirage.core.ssh.fs.readdir import readdir as _readdir
 from mirage.core.ssh.fs.rename import rename as _rename
 from mirage.core.ssh.fs.rm import rm_r as _rm_r
 from mirage.core.ssh.fs.rmdir import rmdir as _rmdir
 from mirage.core.ssh.fs.set_attrs import set_attrs as _set_attrs
-from mirage.core.ssh.fs.stat import read_tree as _read_tree
 from mirage.core.ssh.fs.stat import realpath as _realpath
 from mirage.core.ssh.fs.stat import stat as _stat
 from mirage.core.ssh.fs.stream import follow as _follow

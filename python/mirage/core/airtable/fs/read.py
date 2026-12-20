@@ -37,22 +37,24 @@ from mirage.errors.fs import efbig, enoent
 from mirage.types import FileStat, PathSpec
 
 
-def ensure_listed(path: PathSpec, entry: FileStat | None) -> None:
-    """Refuse a file its parent listing does not hold.
+def _listed_view(
+    match: ScopeMatch, path: PathSpec, entry: FileStat | None
+) -> str | None:
+    """Return a listed view's id, or None for the table's records file.
 
-    ``make_read`` proves every file's parent by the row the mount hands.
-    A view file is named by its view id, so under a real ``views``
-    directory a wrong name, or another table's view id, is still the
-    reader's to prove: without this ``jq`` would read it while ``stat``
-    and ``cat`` call it absent, and a foreign id would reach the API as
-    a raw 422.
+    A real ``views`` directory can still be followed by a wrong name or
+    another table's view id. Reject either before the id reaches Airtable.
 
     Args:
+        match (ScopeMatch): the records or view file's match.
         path (PathSpec): the path, for the error.
         entry (FileStat | None): the row the parent's listing holds.
     """
+    if match.kind != "view":
+        return None
     if entry is None:
         raise enoent(path.virtual)
+    return match.slots["view_id"]
 
 
 async def _read_base_json(
@@ -88,10 +90,12 @@ async def _read_record_window(
     accessor: AirtableAccessor,
     match: ScopeMatch,
     path: PathSpec,
-    view: str | None,
+    entry: FileStat | None,
+    parent: FileStat | None,
     limit: int | None,
     offset: int | None,
 ) -> bytes:
+    view = _listed_view(match, path, entry)
     cap = accessor.config.max_read_records
     skip = offset or 0
     # A window is a record count pushed into maxRecords. One record past
@@ -117,35 +121,6 @@ async def _read_record_window(
     return records_jsonl(records[skip:])
 
 
-async def _read_records(
-    accessor: AirtableAccessor,
-    match: ScopeMatch,
-    path: PathSpec,
-    entry: FileStat | None,
-    parent: FileStat | None,
-    limit: int | None,
-    offset: int | None,
-) -> bytes:
-    return await _read_record_window(
-        accessor, match, path, None, limit, offset
-    )
-
-
-async def _read_view(
-    accessor: AirtableAccessor,
-    match: ScopeMatch,
-    path: PathSpec,
-    entry: FileStat | None,
-    parent: FileStat | None,
-    limit: int | None,
-    offset: int | None,
-) -> bytes:
-    ensure_listed(path, entry)
-    return await _read_record_window(
-        accessor, match, path, match.slots["view_id"], limit, offset
-    )
-
-
 read = make_read(
     detect_scope,
     readers={
@@ -153,8 +128,8 @@ read = make_read(
         "table_json": _read_table_json,
     },
     windowed={
-        "records": _read_records,
-        "view": _read_view,
+        "records": _read_record_window,
+        "view": _read_record_window,
     },
     parented=True,
 )
@@ -187,10 +162,7 @@ async def read_stream(
         return
     if parent is None:
         raise enoent(path.virtual)
-    view = None
-    if match.kind == "view":
-        ensure_listed(path, entry)
-        view = match.slots["view_id"]
+    view = _listed_view(match, path, entry)
     cap = accessor.config.max_read_records
     sent = 0
     pages = record_pages(

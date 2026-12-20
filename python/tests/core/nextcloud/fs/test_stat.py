@@ -2,9 +2,8 @@ import pytest
 
 from mirage.core.nextcloud.fs.read import read
 from mirage.core.nextcloud.fs.readdir import readdir
-from mirage.core.nextcloud.fs.stat import read_tree, stat
-from mirage.core.nextcloud.search import SearchEntry
-from mirage.types import ContentType, FileStat, FileType, PathSpec
+from mirage.core.nextcloud.fs.stat import stat
+from mirage.types import FileType, PathSpec
 
 
 @pytest.mark.asyncio
@@ -121,56 +120,3 @@ async def test_stat_size_matches_read_for_every_file(make_acc):
             assert info.size == len(body), trimmed
             files.append(trimmed)
     assert sorted(files) == ["/a.txt", "/docs/b.bin", "/empty.txt"]
-
-
-def _rows(*entries: SearchEntry):
-    async def search_files(_accessor, _path):
-        return list(entries)
-
-    return search_files
-
-
-@pytest.mark.asyncio
-async def test_tree_renders_each_row_as_a_listed_stat(make_acc, monkeypatch):
-    when = "2026-07-11T12:00:00+00:00"
-    monkeypatch.setitem(
-        read_tree.__globals__,
-        "search_files",
-        _rows(
-            SearchEntry("/docs/a.txt", "f", 3, when),
-            SearchEntry("/docs/sub", "d", None, when),
-            SearchEntry("/docs/sub/b.txt", "f", 0, None),
-            SearchEntry("/other.txt", "f", 1, when),
-        ),
-    )
-    found = await read_tree(make_acc({}), PathSpec.from_str_path("/docs"))
-    assert found == {
-        "a.txt": FileStat(
-            name="a.txt",
-            size=3,
-            modified=when,
-            type=FileType.FILE,
-            content=ContentType.TEXT,
-        ),
-        "sub": FileStat(name="sub", type=FileType.DIRECTORY, modified=when),
-        "sub/b.txt": FileStat(
-            name="b.txt", size=0, type=FileType.FILE, content=ContentType.TEXT
-        ),
-    }
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "rows",
-    [None, [SearchEntry("/docs/a.txt", "f", None, None)]],
-)
-async def test_tree_leaves_no_search_or_a_sizeless_file_to_the_walk(
-    make_acc, monkeypatch, rows
-):
-    async def search_files(_accessor, _path):
-        return rows
-
-    monkeypatch.setitem(read_tree.__globals__, "search_files", search_files)
-    assert (
-        await read_tree(make_acc({}), PathSpec.from_str_path("/docs")) is None
-    )

@@ -16,21 +16,15 @@ import { eacces, enoent, exdev } from '@struktoai/mirage-core/errors/fs'
 import { FileStat, FileType, type PathSpec } from '@struktoai/mirage-core/types'
 import { epochToIso, wallNs } from '@struktoai/mirage-core/utils/dates'
 import { contentTypeForPath } from '@struktoai/mirage-core/utils/filetype'
-import { parseEntries, treeCommand } from '@struktoai/mirage-core/core/posix/fs/stat'
 import { joinRoot } from '@struktoai/mirage-core/core/posix/utils'
 import { mountedPath, rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import { posixNormpath } from '@struktoai/mirage-core/utils/path'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
-import { modeType, S_IFDIR, S_IFREG } from '@struktoai/mirage-core/utils/stat_view'
+import { modeType } from '@struktoai/mirage-core/utils/stat_view'
 import type { Stats } from 'ssh2'
 import type { SSHAccessor } from '../../../accessor/ssh.ts'
 import { tokenOf } from '../fingerprint.ts'
 import { isNoSuchFile, isPermissionDenied, sftpCall } from '../utils.ts'
-import { getLogger } from '@struktoai/mirage-core/utils/log'
-
-const logger = getLogger('mirage.core.ssh.fs.stat')
-
-const FIND_TYPES: Readonly<Record<string, number>> = { d: S_IFDIR, f: S_IFREG }
 
 export interface SshAttrs {
   size?: number
@@ -114,57 +108,4 @@ export async function realpath(accessor: SSHAccessor, path: PathSpec): Promise<[
     if (isPermissionDenied(err)) throw eacces(path)
     throw err
   }
-}
-
-/**
- * Every file and directory under a directory, each as `stat` answers it, from
- * one find on the server, where a walk sends a readdir per directory.
- *
- * Only an exit of 0 with nothing on stderr, a directory at `p`, and entries
- * that are each a directory or a regular file answer: a server that runs no
- * commands, a find without `-printf` (busybox, BSD), an entry it could not
- * read, a link loop, a broken link or a special file leaves the walk to
- * readdir, which reports each as it does today. Mirrors Python's `read_tree`.
- */
-export async function readTree(
-  accessor: SSHAccessor,
-  p: PathSpec,
-): Promise<Map<string, FileStat> | null> {
-  const scope = joinRoot(accessor.config.root ?? '/', rawPathOf(p))
-  let status: number | null
-  let out: Uint8Array
-  let err: Uint8Array
-  const nowNs = wallNs()
-  try {
-    ;[status, out, err] = await accessor.run(treeCommand(scope))
-  } catch (error) {
-    logger.debug?.(`ssh tree left to the walk: ${String(error)}`)
-    return null
-  }
-  const found = status === 0 && err.length === 0 ? parseEntries(out) : null
-  if (found === null) return null
-  const rows = new Map<string, FileStat>()
-  let top = false
-  for (const row of found) {
-    const type = FIND_TYPES[row.kind]
-    if (type === undefined) return null
-    if (row.rel === '') {
-      top = type === S_IFDIR
-      continue
-    }
-    rows.set(
-      row.rel,
-      attrsToFileStat(
-        row.rel.split('/').pop() ?? row.rel,
-        {
-          mode: type | row.mode,
-          size: row.size,
-          mtime: row.mtime,
-          atime: row.atime,
-        },
-        nowNs,
-      ),
-    )
-  }
-  return top ? rows : null
 }

@@ -57,6 +57,26 @@ export async function heldPages<T>(
 }
 
 /**
+ * Reuse a complete tree's rows for one directory and its descendants. Keys
+ * are relative to the root (''). A missing folder leaves error selection
+ * to the backend. Mirrors Python's tree_listing.
+ */
+export function treeListing(
+  folders: ReadonlyMap<string, FileStat[]>,
+  rel: string,
+  version: string | null = null,
+): DirListing | null {
+  const entries = folders.get(rel)
+  if (entries === undefined) return null
+  const lead = rel === '' ? '' : rel + '/'
+  const seeds = new Map<string, FileStat[]>()
+  for (const [folder, rows] of folders) {
+    if (folder !== rel && folder.startsWith(lead)) seeds.set(folder.slice(lead.length), rows)
+  }
+  return new DirListing({ entries, seeds, version })
+}
+
+/**
  * A paged listing's rows, partial once they reach a walk's `limit`: its
  * lister stopped paging there, so a row past them may exist. Mirrors
  * Python's `cut_listing`.

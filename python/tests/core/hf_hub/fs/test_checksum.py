@@ -17,7 +17,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from mirage.core.hf_hub.fs.checksum import checksum
-from mirage.core.hf_hub.tree import parse_entry, row_of
+from mirage.core.hf_hub.fs.stat import row_of
+from mirage.core.hf_hub.tree import parse_entry
 from mirage.types import FileStat
 from tests.core.hf_hub.conftest import dir_row, file_row, ps
 

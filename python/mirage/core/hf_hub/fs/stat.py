@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
+from typing import Any
 
 from mirage.accessor.hf_hub import HfHubAccessor
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
@@ -20,9 +21,11 @@ from mirage.cache.index.ram import ListingCheckStore
 from mirage.core.hf_hub.client import HfHubError
 from mirage.core.hf_hub.lookup import refusals_denied
 from mirage.core.hf_hub.repo import head_commit, mount_version
-from mirage.core.hf_hub.tree import fetch_path, row_of
+from mirage.core.hf_hub.tree import fetch_path
+from mirage.core.hf_hub.tree_entry import TreeEntry
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, FileType, PathSpec
+from mirage.utils.filetype import content_type_for_path
 
 log = logging.getLogger(__name__)
 
@@ -101,3 +104,45 @@ async def _root_version(
     except HfHubError as exc:
         log.debug("head of %s not answered: %s", accessor.repo_id, exc)
         return None
+
+
+def row_of(entry: TreeEntry, name: str) -> FileStat:
+    """The row for one tree row, the same from every route.
+
+    Size is the row's, which is the Hub's *content* length even for an
+    LFS file; the 135-byte pointer never reaches here. Reporting the
+    pointer would make `wc -c` and `ls -l` lie and risk truncated copies
+    over FUSE, which is the rule ``FileStat.size`` exists to keep.
+
+    ``modified`` is None unless the mount asked for commit expansion:
+    a Hub file's only mtime is the commit that last touched it, and
+    stamping the repository's own lastModified onto every file would be
+    a confident lie about files that commit never touched.
+
+    Args:
+        entry (TreeEntry): the tree row.
+        name (str): the row's last path segment.
+    """
+    modified = entry.last_modified or None
+    if entry.is_dir:
+        return FileStat(name=name, type=FileType.DIRECTORY, modified=modified)
+    extra: dict[str, Any] = {"oid": entry.oid}
+    if entry.last_commit:
+        extra["last_commit"] = entry.last_commit
+    if entry.lfs_oid:
+        extra["lfs_oid"] = entry.lfs_oid
+    if entry.xet_hash:
+        extra["xet_hash"] = entry.xet_hash
+    return FileStat(
+        name=name,
+        size=entry.size,
+        modified=modified,
+        type=FileType.FILE,
+        content=content_type_for_path(name),
+        # git is content-addressed, so the object id is the strongest
+        # fingerprint any backend here has: identical bytes carry an
+        # identical oid, and a rewrite that changed nothing correctly
+        # reports nothing.
+        fingerprint=entry.oid or None,
+        extra=extra,
+    )

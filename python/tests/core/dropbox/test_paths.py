@@ -143,7 +143,7 @@ async def test_case_aliased_ancestor_is_refused_before_io(
             )
         else:
             module = (
-                "stat"
+                "readdir"
                 if operation == "read_tree"
                 else "rm"
                 if operation == "rm_r"

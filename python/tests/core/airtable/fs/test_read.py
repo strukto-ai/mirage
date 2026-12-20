@@ -175,6 +175,17 @@ async def test_a_read_with_no_rows_handed_proves_nothing(airtable_account):
 
 
 @pytest.mark.asyncio
+async def test_unlisted_view_never_fetches_records(airtable_account):
+    accessor = airtable_account.accessor()
+    path = _spec(DONE)
+    with pytest.raises(FileNotFoundError):
+        await read(accessor, path, None, DIR, limit=1)
+    with pytest.raises(FileNotFoundError):
+        await anext(read_stream(accessor, path, None, DIR))
+    assert await airtable_account.record_queries() == []
+
+
+@pytest.mark.asyncio
 async def test_a_view_gone_since_its_listing_is_enoent(airtable_account):
     # the schema still lists the view; Airtable answers its id missing
     await airtable_account.run.remove_rows(

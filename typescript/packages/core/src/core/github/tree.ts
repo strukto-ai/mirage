@@ -14,86 +14,11 @@
 
 import { ensureRef } from './repo.ts'
 import type { GitHubAccessor } from '../../accessor/github.ts'
-import { enoent, enotdir } from '../../errors/fs.ts'
-import { DirListing, FileStat, FileType } from '../../types.ts'
-import { contentTypeForPath } from '../../utils/filetype.ts'
 import { stripSlash } from '../../utils/slash.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
 import type { GitHubTreeItem } from './client.ts'
 import { GitHubApiError, type GitHubTransport } from './client.ts'
 import { DEFER_STATUSES } from './constants.ts'
 import type { TreeEntry } from './tree_entry.ts'
-
-/**
- * The row for one tree row, the same from every route: a file's carries its
- * blob sha as its fingerprint, and every row its sha.
- *
- * Mirrors Python's `row_of`.
- */
-export function rowOf(entry: TreeEntry, name: string): FileStat {
-  if (entry.type === 'tree') {
-    return new FileStat({ name, type: FileType.DIRECTORY, extra: { sha: entry.sha } })
-  }
-  return new FileStat({
-    name,
-    size: entry.size,
-    type: FileType.FILE,
-    content: contentTypeForPath(name),
-    fingerprint: entry.sha,
-    extra: { sha: entry.sha },
-  })
-}
-
-/**
- * Each folder's rows, keyed by its repo-relative path ('' the root). The
- * repository root always has a listing, even when the tree is empty, so an
- * empty repository lists as empty rather than missing.
- *
- * Mirrors Python's `tree_rows`.
- */
-export function treeRows(tree: Record<string, TreeEntry>): Map<string, FileStat[]> {
-  const folders = new Map<string, FileStat[]>([['', []]])
-  for (const [path, entry] of Object.entries(tree)) {
-    if (entry.type === 'tree' && !folders.has(path)) folders.set(path, [])
-    const cut = path.lastIndexOf('/')
-    const parent = cut < 0 ? '' : path.slice(0, cut)
-    const rows = folders.get(parent) ?? []
-    rows.push(rowOf(entry, path.slice(cut + 1)))
-    folders.set(parent, rows)
-  }
-  for (const rows of folders.values()) rows.sort((a, b) => compareCodePoints(a.name, b.name))
-  return folders
-}
-
-/**
- * The listing of the folder `rel` out of the whole tree, with every folder
- * below it as seeds, all at `version`.
- *
- * Mirrors Python's `tree_listing`.
- *
- * Throws:
- *   NotADirectoryError: a file is at `rel`.
- *   FileNotFoundError: nothing is.
- */
-export function treeListing(
-  tree: Record<string, TreeEntry>,
-  rel: string,
-  version: string | null,
-  virtual: string,
-): DirListing {
-  const folders = treeRows(tree)
-  const entries = folders.get(rel)
-  if (entries === undefined) {
-    if (Object.hasOwn(tree, rel)) throw enotdir(virtual)
-    throw enoent(virtual)
-  }
-  const lead = rel === '' ? '' : `${rel}/`
-  const seeds = new Map<string, FileStat[]>()
-  for (const [folder, rows] of folders) {
-    if (folder !== rel && folder.startsWith(lead)) seeds.set(folder.slice(lead.length), rows)
-  }
-  return new DirListing({ entries, seeds, version })
-}
 
 /**
  * Replace the accessor's tree, and the commit it names, with one response.

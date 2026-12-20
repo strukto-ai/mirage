@@ -7,6 +7,7 @@ from opendal.types import EntryMode
 from mirage.accessor.nextcloud import NextcloudAccessor
 from mirage.core.nextcloud.constants import SCOPE_ERROR
 from mirage.core.nextcloud.fs.stat import stat_of
+from mirage.core.nextcloud.search import search_files
 from mirage.errors.fs import enoent, enotdir, listing_error
 from mirage.types import FileStat, PathSpec
 from mirage.utils.key_prefix import mount_prefix_of, raw_path_of
@@ -125,3 +126,36 @@ async def readdir(
         )
         for e in names
     ]
+
+
+async def read_tree(
+    accessor: NextcloudAccessor, path: PathSpec
+) -> dict[str, FileStat] | None:
+    """Every file and folder under a directory, each as ``stat`` answers
+    it after a listing, from Nextcloud's file search: a page of a
+    thousand per request, where a walk sends one per folder. None from a
+    server without the search, for a path it cannot find or that is a
+    file, and when a file comes back without its length, which only a stat
+    of it fills.
+
+    Args:
+        accessor (NextcloudAccessor): Nextcloud accessor.
+        path (PathSpec): the directory.
+    """
+    found = await search_files(accessor, path)
+    if found is None:
+        return None
+    base = raw_path_of(path).strip("/")
+    lead = f"/{base}/" if base else "/"
+    rows: dict[str, FileStat] = {}
+    for entry in found:
+        if not entry.key.startswith(lead):
+            continue
+        folder = entry.kind == "d"
+        if not folder and entry.size is None:
+            return None
+        name = entry.key.rsplit("/", 1)[-1]
+        rows[entry.key[len(lead) :]] = stat_of(
+            name, folder, entry.size, entry.modified or ""
+        )
+    return rows

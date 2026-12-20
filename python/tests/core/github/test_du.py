@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.core.github.fs.stat import read_tree as github_read_tree
+from mirage.core.github.fs.readdir import read_tree as github_read_tree
 from mirage.core.github.tree_entry import TreeEntry
 from mirage.types import FileStat, FileType, PathSpec
 from tests.fixtures.answers import Answers, run_generic

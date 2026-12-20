@@ -19,9 +19,12 @@ import {
   batchRead as githubBatchRead,
   readStream as githubStream,
 } from '../../core/github/fs/read.ts'
-import { readdir as githubReaddir } from '../../core/github/fs/readdir.ts'
+import {
+  readdir as githubReaddir,
+  readTree as githubReadTree,
+} from '../../core/github/fs/readdir.ts'
 import { filesContaining as githubFilesContaining } from '../../core/github/search.ts'
-import { stat as githubStat, readTree as githubReadTree } from '../../core/github/fs/stat.ts'
+import { stat as githubStat } from '../../core/github/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { ListingVersion, VFSName } from '../../types.ts'

@@ -19,7 +19,8 @@ import type { HfAccountAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
 import * as client from '@struktoai/mirage-core/core/hf_hub/client'
 import { handle } from '../../../../tests/core/hf_hub/_test_util.ts'
 import { readStream } from '@struktoai/mirage-core/core/hf_hub/fs/stream'
-import { parseEntry, rowOf } from '@struktoai/mirage-core/core/hf_hub/tree'
+import { rowOf } from '@struktoai/mirage-core/core/hf_hub/fs/stat'
+import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree'
 
 const PATH = new PathSpec({ virtual: '/m/m/k.txt', vfsPath: 'm/k.txt', directory: '/m/m/' })
 // The row the listing of /m/m names for k.txt.

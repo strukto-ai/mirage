@@ -14,8 +14,18 @@
 
 import type { OneDriveAccessor } from '../../../accessor/onedrive.ts'
 import type { DirListing, FileStat, PathSpec } from '../../../types.ts'
-import { directoryPath, readdirItems } from '../../msgraph/drive.ts'
-import { driveLoc } from '../client.ts'
+import { GraphError, graphGet } from '../../msgraph/client.ts'
+import {
+  batchTree,
+  deltaTree,
+  directoryPath,
+  readdirItems,
+  virtualKey,
+} from '../../msgraph/drive.ts'
+import { driveBase, driveLoc } from '../client.ts'
+import { getLogger } from '../../../utils/log.ts'
+
+const logger = getLogger('mirage.core.onedrive.fs.readdir')
 
 export async function readdir(
   accessor: OneDriveAccessor,
@@ -24,4 +34,52 @@ export async function readdir(
 ): Promise<FileStat[] | DirListing> {
   const target = directoryPath(path)
   return readdirItems(accessor.config, driveLoc(accessor.config, target.vfsPath), target, limit)
+}
+
+/**
+ * Every item under a folder, each as a listing's stat renders it.
+ *
+ * A personal drive answers from one read of Graph's `/delta` feed
+ * (`deltaTree`): it starts the feed at any folder and carries each file's
+ * `cTag`, the token its listing row holds. OneDrive for Business starts the
+ * feed only at the drive root and leaves the `cTag` out, so its folders'
+ * listings go out batched instead (`batchTree`), as they do for a feed that
+ * does not answer and for a drive that will not say which kind it is. Which
+ * kind the drive is, Graph's `driveType`, is asked once per mount. Mirrors
+ * Python's `read_tree`.
+ */
+export async function readTree(
+  accessor: OneDriveAccessor,
+  path: PathSpec,
+  limit?: number,
+): Promise<Map<string, FileStat> | null> {
+  const config = accessor.config
+  const loc = driveLoc(config, path.vfsPath)
+  if (limit === undefined && (await driveType(accessor)) === 'personal') {
+    const found = await deltaTree(config, loc, virtualKey(path))
+    if (found !== null) return found
+  }
+  return batchTree(config, loc, path, limit)
+}
+
+/**
+ * The drive's Graph `driveType`, asked on first use and kept; '' while Graph
+ * refuses to say, which is asked again next time. Mirrors Python's
+ * `_drive_type`.
+ */
+async function driveType(accessor: OneDriveAccessor): Promise<string> {
+  if (accessor.driveType === null) {
+    let drive: Record<string, unknown>
+    try {
+      drive = await graphGet(accessor.config, driveBase(accessor.config), {
+        $select: 'driveType',
+      })
+    } catch (err) {
+      if (!(err instanceof GraphError)) throw err
+      logger.debug?.(`onedrive drive type unanswered: ${err.message}`)
+      return ''
+    }
+    accessor.driveType = typeof drive.driveType === 'string' ? drive.driveType : ''
+  }
+  return accessor.driveType
 }

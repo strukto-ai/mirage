@@ -35,17 +35,13 @@ import { exists as sshExists } from '../../core/ssh/fs/exists.ts'
 import { mkdir as sshMkdir } from '../../core/ssh/fs/mkdir.ts'
 import { pwrite as sshPwrite } from '../../core/ssh/fs/pwrite.ts'
 import { lineCount as sshLineCount, read as sshRead } from '../../core/ssh/fs/read.ts'
-import { readdir as sshReaddir } from '../../core/ssh/fs/readdir.ts'
+import { readdir as sshReaddir, readTree as sshReadTree } from '../../core/ssh/fs/readdir.ts'
 import { rename as sshRename } from '../../core/ssh/fs/rename.ts'
 import { rmR as sshRmR } from '../../core/ssh/fs/rm.ts'
 import { rmdir as sshRmdir } from '../../core/ssh/fs/rmdir.ts'
 import { filesContaining as sshFilesContaining } from '../../core/ssh/search.ts'
 import { setAttrs as sshSetAttrs } from '../../core/ssh/fs/set_attrs.ts'
-import {
-  realpath as sshRealpath,
-  stat as sshStat,
-  readTree as sshReadTree,
-} from '../../core/ssh/fs/stat.ts'
+import { realpath as sshRealpath, stat as sshStat } from '../../core/ssh/fs/stat.ts'
 import { follow as sshFollow, readStream as sshStream } from '../../core/ssh/fs/stream.ts'
 import { truncate as sshTruncate } from '../../core/ssh/fs/truncate.ts'
 import { unlink as sshUnlink } from '../../core/ssh/fs/unlink.ts'

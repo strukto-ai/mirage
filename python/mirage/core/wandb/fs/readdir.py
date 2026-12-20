@@ -3,6 +3,7 @@ from typing import Any
 
 from mirage.accessor.wandb import WandbAccessor
 from mirage.cache.index import IndexCacheStore
+from mirage.core.hierarchy.fs.readdir import tree_listing
 from mirage.core.wandb.errors import WandbAPIError
 from mirage.core.wandb.pathing import LEAVES, parts, run_vars, safe_name
 from mirage.core.wandb.queries import RUN_EXISTS
@@ -66,18 +67,10 @@ def _run_files(
     """
     if prefix and any(f["name"] == prefix for f in files):
         raise enotdir(path)
-    tree = file_tree(files)
-    if prefix not in tree:
+    listing = tree_listing(file_tree(files), prefix)
+    if listing is None:
         raise enoent(path)
-    stem = prefix + "/" if prefix else ""
-    return DirListing(
-        entries=tree[prefix],
-        seeds={
-            directory[len(stem) :]: rows
-            for directory, rows in tree.items()
-            if directory.startswith(stem) and directory != prefix
-        },
-    )
+    return listing
 
 
 async def readdir(

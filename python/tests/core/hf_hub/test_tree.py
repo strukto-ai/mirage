@@ -21,7 +21,8 @@ from mirage.cache.index import Evicted
 from mirage.cache.index.ram import RAMIndexCacheStore
 from mirage.cache.index.view import IndexView
 from mirage.core.hf_hub.client import HfHubError
-from mirage.core.hf_hub.fs.readdir import readdir
+from mirage.core.hf_hub.fs.readdir import readdir, tree_rows
+from mirage.core.hf_hub.fs.stat import row_of
 from mirage.core.hf_hub.tree import (
     collect,
     deletions_for,
@@ -31,8 +32,6 @@ from mirage.core.hf_hub.tree import (
     next_cursor,
     parse_entry,
     paths_info_url,
-    row_of,
-    tree_rows,
     tree_url,
 )
 from mirage.types import FileType, PathSpec

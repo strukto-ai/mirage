@@ -311,8 +311,11 @@ One backend per prefix (`vfs/`, `BaseVFS`): object stores, SaaS,
 databases, disk, RAM. Each backend is three layers with one name:
 `accessor/x.py` (client), `core/x/` (backend functions), `vfs/x/` (the
 `BaseVFS` subclass, whose methods are its ops, and its config model).
-File operations such as `read`, `write`, `stat` and `readdir` live in
-`core/x/fs/`. Shared service helpers, search and events stay in `core/x/`.
+File operations live in `core/x/fs/`. Group `read_tree` and `walk_tree` with
+`readdir`. They list metadata for descendants. `stat` describes one path and
+`read` returns file bytes. When one fetch proves a tree of directory listings,
+`core/hierarchy/fs/readdir.tree_listing` can reuse the rows below the requested
+folder. Shared service helpers, search and events stay in `core/x/`.
 `vfs/registry.py` (`known_vfs_names`, `build_vfs`) and the entry-point group
 `mirage.vfs` are the registry. A VFS never creates a symlink (`ln -s`
 lands in the namespace; disk reports a host link that stays in its root as

@@ -13,17 +13,20 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+from collections import defaultdict
+
 from mirage.accessor.github import GitHubAccessor
 from mirage.core.api.errors import ApiError
 from mirage.core.github.constants import DEFER_STATUSES
+from mirage.core.github.fs.stat import row_of
 from mirage.core.github.repo import ensure_ref
 from mirage.core.github.tree import (
     fetch_dir_tree,
     fetch_head,
     refresh_tree,
-    row_of,
-    tree_listing,
 )
+from mirage.core.github.tree_entry import TreeEntry
+from mirage.core.hierarchy.fs.readdir import tree_listing
 from mirage.errors.fs import enoent, enotdir
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 
@@ -58,7 +61,12 @@ async def readdir(
         fetched = await refresh_tree(accessor)
         if fetched is not None:
             tree, version = fetched
-            return tree_listing(tree, rel, version, path.virtual)
+            listing = tree_listing(tree_rows(tree), rel, version)
+            if listing is not None:
+                return listing
+            if rel in tree:
+                raise enotdir(path.virtual)
+            raise enoent(path.virtual)
     ref = await ensure_ref(accessor)
     if rel and entry is None:
         raise enoent(path.virtual)
@@ -82,3 +90,54 @@ async def readdir(
         )
         raise enoent(path.virtual) from exc
     return DirListing(entries=[row_of(row, row.path) for row in rows])
+
+
+async def read_tree(
+    accessor: GitHubAccessor, path: PathSpec
+) -> dict[str, FileStat] | None:
+    """Every entry under a directory of the repository, each as its row,
+    from one recursive tree. None when GitHub truncates that tree, which
+    then names only some paths, or when ``path`` is no directory in it,
+    so the walk's readdir and stat report what is there.
+
+    Args:
+        accessor (GitHubAccessor): backend handle.
+        path (PathSpec): the directory.
+    """
+    if accessor.tree_loaded and accessor.truncated:
+        return None
+    fetched = await refresh_tree(accessor)
+    if fetched is None:
+        return None
+    whole, _ = fetched
+    base = path.mount_path.strip("/")
+    if base and getattr(whole.get(base), "type", None) != "tree":
+        return None
+    lead = base + "/" if base else ""
+    return {
+        key[len(lead) :]: row_of(entry, key.rsplit("/", 1)[-1])
+        for key, entry in whole.items()
+        if key.startswith(lead) and key != base
+    }
+
+
+def tree_rows(tree: dict[str, TreeEntry]) -> dict[str, list[FileStat]]:
+    """Each folder's rows, keyed by its repo-relative path ("" the root).
+
+    The repository root always has a listing, even when the tree is
+    empty, so an empty repository lists as empty rather than missing.
+
+    Args:
+        tree (dict[str, TreeEntry]): the recursive tree, keyed by
+            repo-relative path.
+    """
+    folders: dict[str, list[FileStat]] = defaultdict(list)
+    folders[""] = []
+    for path, entry in tree.items():
+        if entry.type == "tree":
+            folders.setdefault(path, [])
+        parent, _, name = path.rpartition("/")
+        folders[parent].append(row_of(entry, name))
+    for rows in folders.values():
+        rows.sort(key=lambda row: row.name)
+    return dict(folders)

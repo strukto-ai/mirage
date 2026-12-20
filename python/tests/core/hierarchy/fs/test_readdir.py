@@ -21,6 +21,7 @@ from mirage.core.hierarchy.fs.readdir import (
     cut_listing,
     held_pages,
     make_readdir,
+    tree_listing,
 )
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.types import ContentType, DirListing, FileStat, FileType, PathSpec
@@ -317,3 +318,19 @@ def test_cut_listing_is_partial_once_the_rows_reach_the_limit():
     assert isinstance(cut, DirListing) and cut.partial
     assert cut_listing(rows, 3) == rows
     assert cut_listing(rows, None) == rows
+
+
+def test_tree_listing_reuses_only_descendants_at_the_fetched_version():
+    entries = [FileStat(name="sub", type=FileType.DIRECTORY)]
+    children = [FileStat(name="a", type=FileType.FILE)]
+    folders = {"": [], "doc": entries, "doc/sub": children, "docs": []}
+    listing = tree_listing(folders, "doc", "v1")
+    assert listing is not None
+    assert listing.version == "v1"
+    assert listing.entries is entries
+    assert list(listing.seeds) == ["sub"]
+    assert listing.seeds["sub"] is children
+    root = tree_listing(folders, "")
+    assert root is not None and root.entries == []
+    assert set(root.seeds) == {"doc", "doc/sub", "docs"}
+    assert tree_listing(folders, "missing") is None

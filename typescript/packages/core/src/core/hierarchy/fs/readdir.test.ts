@@ -22,6 +22,7 @@ import {
   cutListing,
   heldPages,
   makeReaddir,
+  treeListing,
   type EntryLister,
   type Guard,
   type Listed,
@@ -379,4 +380,24 @@ it('cuts a listing once its rows reach the limit', () => {
   expect(cut instanceof DirListing && cut.partial).toBe(true)
   expect(cutListing(rows, 3)).toBe(rows)
   expect(cutListing(rows, undefined)).toBe(rows)
+})
+
+it('reuses only descendant listings at the fetched version', () => {
+  const entries = [new FileStat({ name: 'sub', type: FileType.DIRECTORY })]
+  const children = [new FileStat({ name: 'a', type: FileType.FILE })]
+  const folders = new Map([
+    ['', []],
+    ['doc', entries],
+    ['doc/sub', children],
+    ['docs', []],
+  ])
+  const listing = treeListing(folders, 'doc', 'v1')
+  expect(listing?.version).toBe('v1')
+  expect(listing?.entries).toBe(entries)
+  expect([...(listing?.seeds.keys() ?? [])]).toEqual(['sub'])
+  expect(listing?.seeds.get('sub')).toBe(children)
+  const root = treeListing(folders, '')
+  expect(root?.entries).toEqual([])
+  expect([...(root?.seeds.keys() ?? [])]).toEqual(['doc', 'doc/sub', 'docs'])
+  expect(treeListing(folders, 'missing')).toBeNull()
 })

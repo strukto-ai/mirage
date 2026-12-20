@@ -16,13 +16,9 @@ from http import HTTPStatus
 
 import pytest
 
-from mirage.core.gdrive.fs.readdir import readdir
-from mirage.core.gdrive.fs.tree import (
-    PARENTS_PER_QUERY,
-    iter_tree,
-    list_level,
-    read_tree,
-)
+from mirage.core.gdrive.fs.readdir import read_tree, readdir
+from mirage.core.gdrive.fs.tree import PARENTS_PER_QUERY, list_level
+from mirage.core.gdrive.search import iter_tree
 from mirage.types import FileType, PathSpec
 from mirage.utils.clock import ManualClock
 from tests.fixtures.google_account import DRIVES, FILES, UNTIL_CLEARED

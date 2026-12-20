@@ -6,7 +6,6 @@ import { contentTypeForPath } from '@struktoai/mirage-core/utils/filetype'
 import { rawPathOf } from '@struktoai/mirage-core/utils/key_prefix'
 import { stripSlash } from '@struktoai/mirage-core/utils/slash'
 import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
-import { searchFiles } from '../search/index.ts'
 import { isNotFound } from '../util.ts'
 
 /**
@@ -29,40 +28,6 @@ export function statOf(
     type: FileType.FILE,
     content: contentTypeForPath(name),
   })
-}
-
-/**
- * Every file and folder under a directory, each as `stat` answers it after a
- * listing, from Nextcloud's file search: a page of a thousand per request,
- * where a walk sends one per folder. Null from a server without the search,
- * for a path it cannot find or that is a file, and when a file comes back
- * without its length, which only a stat of it fills. Mirrors `read_tree` in
- * `mirage/core/nextcloud/fs/stat.py`.
- */
-export async function readTree(
-  accessor: NextcloudAccessor,
-  path: PathSpec,
-): Promise<Map<string, FileStat> | null> {
-  const found = await searchFiles(accessor, path)
-  if (found === null) return null
-  const base = stripSlash(rawPathOf(path))
-  const lead = base === '' ? '/' : `/${base}/`
-  const rows = new Map<string, FileStat>()
-  for (const entry of found) {
-    if (!entry.key.startsWith(lead)) continue
-    const folder = entry.kind === 'd'
-    if (!folder && entry.size === null) return null
-    rows.set(
-      entry.key.slice(lead.length),
-      statOf(
-        entry.key.slice(entry.key.lastIndexOf('/') + 1),
-        folder,
-        entry.size,
-        entry.modified ?? '',
-      ),
-    )
-  }
-  return rows
 }
 
 /** What is at `path`, asked by its WebDAV path. Mirrors Python's `stat`. */

@@ -53,6 +53,33 @@ async def held_pages(
     return held
 
 
+def tree_listing(
+    folders: Mapping[str, list[FileStat]], rel: str, version: str | None = None
+) -> DirListing | None:
+    """Reuse a complete tree's rows for one directory and its descendants.
+
+    Args:
+        folders (Mapping[str, list[FileStat]]): listings keyed by relative
+            directory path, with the empty string for the root.
+        rel (str): folder to list. A missing folder leaves error selection
+            to the backend.
+        version (str | None): version of the fetch that supplied the rows.
+    """
+    entries = folders.get(rel)
+    if entries is None:
+        return None
+    lead = rel + "/" if rel else ""
+    return DirListing(
+        entries=entries,
+        seeds={
+            folder[len(lead) :]: rows
+            for folder, rows in folders.items()
+            if folder != rel and folder.startswith(lead)
+        },
+        version=version,
+    )
+
+
 def cut_listing(rows: list[FileStat], limit: int | None) -> Listed:
     """A paged listing's rows, partial once they reach a walk's ``limit``:
     its lister stopped paging there, so a row past them may exist.

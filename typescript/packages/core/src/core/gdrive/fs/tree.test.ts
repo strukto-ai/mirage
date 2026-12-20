@@ -23,8 +23,9 @@ import {
   GoogleAccount,
   UNTIL_CLEARED,
 } from '../../../../tests/core/google/account.ts'
-import { readdir } from './readdir.ts'
-import { PARENTS_PER_QUERY, iterTree, listLevel, readTree } from './tree.ts'
+import { iterTree } from '../search.ts'
+import { readdir, readTree } from './readdir.ts'
+import { PARENTS_PER_QUERY, listLevel } from './tree.ts'
 
 const DOC_MIME = 'application/vnd.google-apps.document'
 const EARLY = '2026-01-05T09:00:00.000Z'

@@ -13,10 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.dropbox import DropboxAccessor
-from mirage.core.dropbox.api import list_folder
-from mirage.core.dropbox.client import DropboxApiError
 from mirage.core.dropbox.fs.readdir import (
-    dropbox_path_from_key,
     stat_from_entry,
 )
 from mirage.core.dropbox.paths import check_path, spelled_otherwise
@@ -44,47 +41,3 @@ async def stat(accessor: DropboxAccessor, path: PathSpec) -> FileStat:
     if not path.vfs_path.strip("/"):
         return FileStat(name="/", type=FileType.DIRECTORY)
     return await _stat_from_api(accessor, path)
-
-
-async def read_tree(
-    accessor: DropboxAccessor, path: PathSpec
-) -> dict[str, FileStat] | None:
-    """Every entry under a folder from one recursive ``list_folder``,
-    each as ``stat`` answers it from a listing.
-
-    Dropbox matches paths without case, so each entry's place comes from
-    its lowercased path and its name from the entry, as a listing of its
-    folder names it. A folder Dropbox refuses to list (a missing path, a
-    file) answers None, so the walk's readdir reports it.
-
-    Args:
-        accessor (DropboxAccessor): backend handle.
-        path (PathSpec): the folder.
-    """
-    await check_path(accessor, path)
-    folder = dropbox_path_from_key(
-        accessor.root_path, path.mount_path.strip("/")
-    )
-    try:
-        entries = await list_folder(
-            accessor.token_manager, folder, recursive=True
-        )
-    except DropboxApiError as exc:
-        if exc.status == 409:
-            return None
-        raise
-    base = folder.lower().rstrip("/")
-    places: dict[str, str] = {base: ""}
-    found: dict[str, FileStat] = {}
-    for entry in sorted(
-        entries, key=lambda e: str(e.get("path_lower", "")).count("/")
-    ):
-        lower = str(entry.get("path_lower", ""))
-        parent, _, _ = lower.rpartition("/")
-        if lower == base or parent not in places:
-            continue
-        above = places[parent]
-        rel = f"{above}/{entry['name']}" if above else str(entry["name"])
-        places[lower] = rel
-        found[rel] = stat_from_entry(entry)
-    return found

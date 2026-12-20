@@ -34,10 +34,7 @@ from mirage.core.hf_hub.constants import (
     TREE_PAGE_SIZE_EXPANDED,
 )
 from mirage.core.hf_hub.tree_entry import TreeEntry
-from mirage.errors.fs import enoent, enotdir
-from mirage.types import DirListing, FileStat, FileType
 from mirage.utils import key_prefix as kp
-from mirage.utils.filetype import content_type_for_path
 from mirage.utils.fnmatch import fnmatchcase
 
 log = logging.getLogger(__name__)
@@ -363,116 +360,6 @@ async def fetch_repo_tree(
     if await walk_pages(accessor, url, page_params(False), result):
         raise truncated(accessor.repo_id)
     return result
-
-
-def row_of(entry: TreeEntry, name: str) -> FileStat:
-    """The row for one tree row, the same from every route.
-
-    Size is the row's, which is the Hub's *content* length even for an
-    LFS file; the 135-byte pointer never reaches here. Reporting the
-    pointer would make `wc -c` and `ls -l` lie and risk truncated copies
-    over FUSE, which is the rule ``FileStat.size`` exists to keep.
-
-    ``modified`` is None unless the mount asked for commit expansion:
-    a Hub file's only mtime is the commit that last touched it, and
-    stamping the repository's own lastModified onto every file would be
-    a confident lie about files that commit never touched.
-
-    Args:
-        entry (TreeEntry): the tree row.
-        name (str): the row's last path segment.
-    """
-    modified = entry.last_modified or None
-    if entry.is_dir:
-        return FileStat(name=name, type=FileType.DIRECTORY, modified=modified)
-    extra: dict[str, Any] = {"oid": entry.oid}
-    if entry.last_commit:
-        extra["last_commit"] = entry.last_commit
-    if entry.lfs_oid:
-        extra["lfs_oid"] = entry.lfs_oid
-    if entry.xet_hash:
-        extra["xet_hash"] = entry.xet_hash
-    return FileStat(
-        name=name,
-        size=entry.size,
-        modified=modified,
-        type=FileType.FILE,
-        content=content_type_for_path(name),
-        # git is content-addressed, so the object id is the strongest
-        # fingerprint any backend here has: identical bytes carry an
-        # identical oid, and a rewrite that changed nothing correctly
-        # reports nothing.
-        fingerprint=entry.oid or None,
-        extra=extra,
-    )
-
-
-def tree_rows(tree: dict[str, TreeEntry]) -> dict[str, list[FileStat]]:
-    """Each folder's rows, keyed by its mount-relative path ("" the root).
-
-    The mount root always has a listing, even when the tree is empty, so
-    an empty repository lists as empty rather than missing. A tree row
-    names its parent folders implicitly, and a page boundary can deliver
-    a child before its parent's own row, so every folder above a path
-    gets a listing and a row in its parent; the folder's own row, when
-    the tree has one, takes that place.
-
-    Args:
-        tree (dict[str, TreeEntry]): the recursive tree, keyed by
-            mount-relative path.
-    """
-    folders: dict[str, dict[str, FileStat]] = {"": {}}
-    for path, entry in tree.items():
-        parent, _, name = path.rpartition("/")
-        folders.setdefault(parent, {})[name] = row_of(entry, name)
-        if entry.is_dir:
-            folders.setdefault(path, {})
-        while parent:
-            above, _, folder = parent.rpartition("/")
-            folders.setdefault(above, {}).setdefault(
-                folder, FileStat(name=folder, type=FileType.DIRECTORY)
-            )
-            parent = above
-    return {
-        folder: sorted(rows.values(), key=lambda row: row.name)
-        for folder, rows in folders.items()
-    }
-
-
-def tree_listing(
-    tree: dict[str, TreeEntry], rel: str, version: str | None, virtual: str
-) -> DirListing:
-    """The listing of the folder ``rel`` out of the whole tree, with every
-    folder below it as seeds, all at ``version``.
-
-    Args:
-        tree (dict[str, TreeEntry]): the recursive tree.
-        rel (str): the folder, mount-relative ("" the root).
-        version (str | None): the mount version the tree was walked at.
-        virtual (str): the path asked, for the error.
-
-    Raises:
-        NotADirectoryError: a file is at ``rel`` or above it.
-        FileNotFoundError: nothing is.
-    """
-    folders = tree_rows(tree)
-    if rel not in folders:
-        parts = rel.split("/")
-        for depth in range(len(parts), 0, -1):
-            found = tree.get("/".join(parts[:depth]))
-            if found is not None and not found.is_dir:
-                raise enotdir(virtual)
-        raise enoent(virtual)
-    lead = rel + "/" if rel else ""
-    return DirListing(
-        entries=folders[rel],
-        seeds={
-            folder[len(lead) :]: rows
-            for folder, rows in folders.items()
-            if folder != rel and folder.startswith(lead)
-        },
-        version=version,
-    )
 
 
 def repo_files(tree: dict[str, TreeEntry]) -> list[str]:

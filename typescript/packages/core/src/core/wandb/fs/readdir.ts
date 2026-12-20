@@ -1,3 +1,4 @@
+import { treeListing } from '../../hierarchy/fs/readdir.ts'
 import type { WandbAccessor } from '../../../accessor/wandb.ts'
 import { ContentType, DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { enoent, enotdir } from '../../../errors/fs.ts'
@@ -47,17 +48,9 @@ export function fileTree(files: FileMetadata[]): Map<string, FileStat[]> {
  */
 function runFiles(path: PathSpec, prefix: string, files: FileMetadata[]): DirListing {
   if (prefix && files.some((f) => f.name === prefix)) throw enotdir(path)
-  const tree = fileTree(files)
-  const entries = tree.get(prefix)
-  if (!entries) throw enoent(path)
-  const stem = prefix ? prefix + '/' : ''
-  const seeds = new Map<string, FileStat[]>()
-  for (const [directory, rows] of tree) {
-    if (directory.startsWith(stem) && directory !== prefix) {
-      seeds.set(directory.slice(stem.length), rows)
-    }
-  }
-  return new DirListing({ entries, seeds })
+  const listing = treeListing(fileTree(files), prefix)
+  if (listing === null) throw enoent(path)
+  return listing
 }
 /** A directory's rows. Mirrors `readdir` in `mirage/core/wandb/fs/readdir.py`. */
 export async function readdir(

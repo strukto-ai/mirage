@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { contentTypeForPath } from '../../../utils/filetype.ts'
+import type { TreeEntry } from '../tree_entry.ts'
 import { ensureRef } from '../repo.ts'
 import type { GitHubAccessor } from '../../../accessor/github.ts'
 import { ListingCheckStore } from '../../../cache/index/ram.ts'
@@ -20,34 +22,10 @@ import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { GitHubApiError } from '../client.ts'
-import { fetchDirTree, fetchHead, pointRow, refreshTree, rowOf } from '../tree.ts'
+import { fetchDirTree, fetchHead, pointRow, refreshTree } from '../tree.ts'
 import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.core.github.fs.stat')
-
-/**
- * Every entry under a directory of the repository, each as its row, from one
- * recursive tree. Null when GitHub truncates that tree, which then names only
- * some paths, or when `path` is no directory in it, so the walk's readdir and
- * stat report what is there. Mirrors `read_tree` in `mirage/core/github/fs/stat.py`.
- */
-export async function readTree(
-  accessor: GitHubAccessor,
-  path: PathSpec,
-): Promise<Map<string, FileStat> | null> {
-  if (accessor.truncated) return null
-  const fetched = await refreshTree(accessor)
-  if (fetched === null) return null
-  const base = stripSlash(path.mountPath)
-  if (base !== '' && fetched.tree[base]?.type !== 'tree') return null
-  const lead = base === '' ? '' : `${base}/`
-  const found = new Map<string, FileStat>()
-  for (const [key, entry] of Object.entries(fetched.tree)) {
-    if (key === base || !key.startsWith(lead)) continue
-    found.set(key.slice(lead.length), rowOf(entry, key.slice(key.lastIndexOf('/') + 1)))
-  }
-  return found
-}
 
 /**
  * Stat one path in the repository.
@@ -144,4 +122,24 @@ async function rootVersion(
     logger.debug?.(`head of ${accessor.owner}/${accessor.repo} not answered: ${String(err)}`)
     return null
   }
+}
+
+/**
+ * The row for one tree row, the same from every route: a file's carries its
+ * blob sha as its fingerprint, and every row its sha.
+ *
+ * Mirrors Python's `row_of`.
+ */
+export function rowOf(entry: TreeEntry, name: string): FileStat {
+  if (entry.type === 'tree') {
+    return new FileStat({ name, type: FileType.DIRECTORY, extra: { sha: entry.sha } })
+  }
+  return new FileStat({
+    name,
+    size: entry.size,
+    type: FileType.FILE,
+    content: contentTypeForPath(name),
+    fingerprint: entry.sha,
+    extra: { sha: entry.sha },
+  })
 }

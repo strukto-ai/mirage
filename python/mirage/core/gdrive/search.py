@@ -14,13 +14,16 @@
 
 import logging
 import re
+from collections.abc import AsyncIterator
 
 import aiohttp
 
 from mirage.accessor.gdrive import GDriveAccessor
-from mirage.core.gdrive.fs.tree import PARENTS_PER_QUERY, iter_tree
+from mirage.core.gdrive.fs.readdir import listed_names
+from mirage.core.gdrive.fs.tree import PARENTS_PER_QUERY, list_level
 from mirage.core.gdrive.resolve import root_context
 from mirage.core.google.client import GoogleApiError
+from mirage.core.google.drive import FOLDER_MIME, DriveFile
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mounted_path
 
@@ -29,6 +32,52 @@ logger = logging.getLogger(__name__)
 # Drive keeps an amount as one word, so 45 does not find 45.00, nor 250
 # 1,250, where grep -w does.
 _NUMBER = re.compile(r"(?<!\S)\$?[\d.,]*\d[\d.,]*(?!\S)")
+
+
+async def iter_tree(
+    accessor: GDriveAccessor,
+    path: PathSpec,
+    folder_id: str,
+    drive_id: str | None,
+) -> AsyncIterator[tuple[str, DriveFile, bool]]:
+    """Walk a folder subtree, yielding (mount-relative path, item, is_dir).
+
+    Batch folders one level at a time with ``list_level``. Visit children
+    in listing order so each search result uses the same path as
+    ``readdir``, including the alias of any duplicate name.
+
+    Args:
+        accessor (GDriveAccessor): backend accessor.
+        path (PathSpec): directory to walk (mount-relative root allowed).
+        folder_id (str): the directory's folder id.
+        drive_id (str | None): its shared drive, if any.
+    """
+    level: list[tuple[str, str, str | None]] = [
+        (path.vfs_path, folder_id, drive_id)
+    ]
+    while level:
+        children = await list_level(
+            accessor, [(fid, did) for _, fid, did in level]
+        )
+        below: list[tuple[str, str, str | None]] = []
+        for rel, fid, did in level:
+            items = children[fid]
+            for name, item in sorted(
+                zip(listed_names(items), items, strict=True),
+                key=lambda pair: pair[0],
+            ):
+                child_rel = f"{rel}/{name}" if rel else name
+                is_dir = item.get("mimeType") == FOLDER_MIME
+                yield child_rel, item, is_dir
+                if is_dir:
+                    below.append(
+                        (
+                            child_rel,
+                            str(item["id"]),
+                            item.get("driveId") or did,
+                        )
+                    )
+        level = below
 
 
 async def files_containing(

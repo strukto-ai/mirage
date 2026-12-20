@@ -18,9 +18,6 @@
 import { asObject, pickString, stringOf } from '../../utils/records.ts'
 import * as kp from '../../utils/key_prefix.ts'
 import { fnmatchcase } from '../../utils/fnmatch.ts'
-import { enoent, enotdir } from '../../errors/fs.ts'
-import { DirListing, FileStat, FileType } from '../../types.ts'
-import { contentTypeForPath } from '../../utils/filetype.ts'
 import type { HfHubAccessor } from '../../accessor/hf_hub.ts'
 import { HfHubError, apiUrl, hubGetResponse, hubPost, revSegment } from './client.ts'
 import {
@@ -261,109 +258,6 @@ export async function fetchRepoTree(
     throw truncated(accessor.repoId)
   }
   return result
-}
-
-/**
- * The row for one tree row, the same from every route.
- *
- * Size is the row's, which is the Hub's *content* length even for an LFS
- * file; the 135-byte pointer never reaches here. `modified` is null unless the
- * mount asked for commit expansion: a Hub file's only mtime is the commit that
- * last touched it. git is content-addressed, so the object id is the file's
- * fingerprint. Mirrors Python's `row_of`.
- */
-export function rowOf(entry: TreeEntry, name: string): FileStat {
-  const modified = entry.lastModified === '' ? null : entry.lastModified
-  if (entry.type === 'directory') return new FileStat({ name, type: FileType.DIRECTORY, modified })
-  const extra: Record<string, unknown> = { oid: entry.oid }
-  if (entry.lastCommit !== '') extra.last_commit = entry.lastCommit
-  if (entry.lfsOid !== '') extra.lfs_oid = entry.lfsOid
-  if (entry.xetHash !== '') extra.xet_hash = entry.xetHash
-  return new FileStat({
-    name,
-    size: entry.size ?? null,
-    modified,
-    type: FileType.FILE,
-    content: contentTypeForPath(name),
-    fingerprint: entry.oid === '' ? null : entry.oid,
-    extra,
-  })
-}
-
-/**
- * Each folder's rows, keyed by its mount-relative path ('' the root).
- *
- * The mount root always has a listing, even when the tree is empty, so an
- * empty repository lists as empty rather than missing. A tree row names its
- * parent folders implicitly, and a page boundary can deliver a child before
- * its parent's own row, so every folder above a path gets a listing and a row
- * in its parent; the folder's own row, when the tree has one, takes that
- * place. Mirrors Python's `tree_rows`.
- */
-export function treeRows(tree: ReadonlyMap<string, TreeEntry>): Map<string, FileStat[]> {
-  const folders = new Map<string, Map<string, FileStat>>([['', new Map()]])
-  const rowsAt = (folder: string): Map<string, FileStat> => {
-    let rows = folders.get(folder)
-    if (rows === undefined) {
-      rows = new Map()
-      folders.set(folder, rows)
-    }
-    return rows
-  }
-  for (const [path, entry] of tree) {
-    const cut = path.lastIndexOf('/')
-    let parent = cut === -1 ? '' : path.slice(0, cut)
-    const name = path.slice(cut + 1)
-    rowsAt(parent).set(name, rowOf(entry, name))
-    if (entry.type === 'directory') rowsAt(path)
-    while (parent !== '') {
-      const up = parent.lastIndexOf('/')
-      const above = up === -1 ? '' : parent.slice(0, up)
-      const folder = parent.slice(up + 1)
-      const rows = rowsAt(above)
-      if (!rows.has(folder))
-        rows.set(folder, new FileStat({ name: folder, type: FileType.DIRECTORY }))
-      parent = above
-    }
-  }
-  return new Map(
-    [...folders].map(([folder, rows]) => [
-      folder,
-      [...rows.values()].sort((a, b) => compareCodePoints(a.name, b.name)),
-    ]),
-  )
-}
-
-/**
- * The listing of the folder `rel` out of the whole tree, with every folder
- * below it as seeds, all at `version`. Mirrors Python's `tree_listing`.
- *
- * Throws:
- *   NotADirectoryError: a file is at `rel` or above it.
- *   FileNotFoundError: nothing is.
- */
-export function treeListing(
-  tree: ReadonlyMap<string, TreeEntry>,
-  rel: string,
-  version: string | null,
-  virtual: string,
-): DirListing {
-  const folders = treeRows(tree)
-  const entries = folders.get(rel)
-  if (entries === undefined) {
-    const parts = rel.split('/')
-    for (let depth = parts.length; depth > 0; depth--) {
-      const found = tree.get(parts.slice(0, depth).join('/'))
-      if (found !== undefined && found.type !== 'directory') throw enotdir(virtual)
-    }
-    throw enoent(virtual)
-  }
-  const lead = rel === '' ? '' : `${rel}/`
-  const seeds = new Map<string, FileStat[]>()
-  for (const [folder, rows] of folders) {
-    if (folder !== rel && folder.startsWith(lead)) seeds.set(folder.slice(lead.length), rows)
-  }
-  return new DirListing({ entries, seeds, version })
 }
 
 /** The file paths of a tree, sorted, its directories left out. */

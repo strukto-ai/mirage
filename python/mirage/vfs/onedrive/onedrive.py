@@ -24,11 +24,11 @@ from mirage.core.onedrive.fs.create import create as _create
 from mirage.core.onedrive.fs.exists import exists as _exists
 from mirage.core.onedrive.fs.mkdir import mkdir as _mkdir
 from mirage.core.onedrive.fs.read import read as _read
+from mirage.core.onedrive.fs.readdir import read_tree as _read_tree
 from mirage.core.onedrive.fs.readdir import readdir as _readdir
 from mirage.core.onedrive.fs.rename import rename as _rename
 from mirage.core.onedrive.fs.rm import rm_r as _rm_r
 from mirage.core.onedrive.fs.rmdir import rmdir as _rmdir
-from mirage.core.onedrive.fs.stat import read_tree as _read_tree
 from mirage.core.onedrive.fs.stat import stat as _stat
 from mirage.core.onedrive.fs.stream import read_stream as _read_stream
 from mirage.core.onedrive.fs.truncate import truncate as _truncate

@@ -20,8 +20,8 @@ from mirage.core.github.config import GhConfig, GitHubConfig
 from mirage.core.github.constants import COMMIT_SHA, WALK_LIMIT
 from mirage.core.github.fs.read import batch_read as _batch_read
 from mirage.core.github.fs.read import read_stream as _read_stream
+from mirage.core.github.fs.readdir import read_tree as _read_tree
 from mirage.core.github.fs.readdir import readdir as _readdir
-from mirage.core.github.fs.stat import read_tree as _read_tree
 from mirage.core.github.fs.stat import stat as _stat
 from mirage.core.github.search import files_containing as _files_containing
 from mirage.core.github.tree_entry import TreeEntry

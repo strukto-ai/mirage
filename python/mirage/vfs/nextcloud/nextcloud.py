@@ -9,12 +9,12 @@ from mirage.core.nextcloud.fs.create import create as _create
 from mirage.core.nextcloud.fs.exists import exists as _exists
 from mirage.core.nextcloud.fs.mkdir import mkdir as _mkdir
 from mirage.core.nextcloud.fs.read import read as _read
+from mirage.core.nextcloud.fs.readdir import read_tree as _read_tree
 from mirage.core.nextcloud.fs.readdir import readdir as _readdir
 from mirage.core.nextcloud.fs.rename import rename as _rename
 from mirage.core.nextcloud.fs.rm import rm_r as _rm_r
 from mirage.core.nextcloud.fs.rmdir import rmdir as _rmdir
 from mirage.core.nextcloud.fs.set_attrs import set_attrs as _set_attrs
-from mirage.core.nextcloud.fs.stat import read_tree as _read_tree
 from mirage.core.nextcloud.fs.stat import stat as _stat
 from mirage.core.nextcloud.fs.stream import read_stream as _read_stream
 from mirage.core.nextcloud.fs.truncate import truncate as _truncate

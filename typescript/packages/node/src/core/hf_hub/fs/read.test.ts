@@ -18,7 +18,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as client from '@struktoai/mirage-core/core/hf_hub/client'
 import { read, rowToken } from '@struktoai/mirage-core/core/hf_hub/fs/read'
 import * as repo from '@struktoai/mirage-core/core/hf_hub/repo'
-import { parseEntry, rowOf } from '@struktoai/mirage-core/core/hf_hub/tree'
+import { rowOf } from '@struktoai/mirage-core/core/hf_hub/fs/stat'
+import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree'
 import { codeOf, handle, ps, rowAt, walking } from '../../../../tests/core/hf_hub/_test_util.ts'
 
 const PATH = new PathSpec({ virtual: '/m/m/k.txt', vfsPath: 'm/k.txt', directory: '/m/m/' })

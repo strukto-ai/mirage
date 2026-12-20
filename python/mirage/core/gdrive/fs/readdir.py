@@ -22,6 +22,7 @@ import aiohttp
 from mirage.accessor.gdrive import GDriveAccessor
 from mirage.core.gdrive.api import DriveApi
 from mirage.core.gdrive.fingerprint import drive_fingerprint
+from mirage.core.gdrive.fs.tree import list_level
 from mirage.core.gdrive.resolve import root_context
 from mirage.core.google.client import GoogleApiError
 from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT, DriveFile
@@ -402,3 +403,88 @@ async def readdir(
     # rows, it would pin a My-Drive-only root as the whole listing until
     # it expired, hiding Shared Drives after the cause clears.
     return rows if complete else DirListing(rows, partial=True)
+
+
+async def read_tree(
+    accessor: GDriveAccessor,
+    path: PathSpec,
+    entry: FileStat | None = None,
+    limit: int | None = None,
+) -> dict[str, FileStat] | None:
+    """Every item under a folder, each as its folder's listing renders it,
+    read a level at a time (``list_level``): a query per level and corpus
+    where a walk sends a listing per folder.
+
+    The folder's own children are its listing, so the mount root keeps
+    its Shared Drives and a folder that is not there raises what a
+    listing raises. Each item sits under the name its folder's listing
+    gives it, so of two items with one name the newest keeps it and the
+    other takes its id (``listed_rows``). None when that listing is short
+    (Shared Drives it could not list), or when a level below it fails, so
+    the walk lists what is there and reports, or skips, each folder on
+    its own.
+    None too once it holds more than ``limit`` items, which no level
+    is paged past.
+
+    Args:
+        accessor (GDriveAccessor): backend accessor.
+        path (PathSpec): the directory.
+        entry (FileStat | None): what is at the directory.
+        limit (int | None): the most entries a walk can still keep.
+    """
+    listed = await readdir(accessor, path, entry)
+    if isinstance(listed, DirListing):
+        return None
+    found: dict[str, FileStat] = {}
+    level = _placed(found, "", listed, None)
+    while level:
+        if limit is not None and len(found) > limit:
+            return None
+        left = None if limit is None else limit - len(found) + 1
+        try:
+            children = await list_level(accessor, list(level.values()), left)
+        except (OSError, aiohttp.ClientError, GoogleApiError) as exc:
+            logger.debug(
+                "drive tree of %s left to the walk: %s", path.virtual, exc
+            )
+            return None
+        if left is not None and sum(map(len, children.values())) >= left:
+            return None
+        below: dict[str, tuple[str, str | None]] = {}
+        for rel, (folder_id, drive_id) in level.items():
+            rows = sorted(
+                listed_rows(children[folder_id]), key=lambda row: row.name
+            )
+            below.update(_placed(found, rel, rows, drive_id))
+        level = below
+    if limit is not None and len(found) > limit:
+        return None
+    return found
+
+
+def _placed(
+    found: dict[str, FileStat],
+    rel: str,
+    rows: list[FileStat],
+    drive_id: str | None,
+) -> dict[str, tuple[str, str | None]]:
+    """Put a folder's rows into a tree read, and answer the folders among
+    them by path, each with its id and shared drive.
+
+    Args:
+        found (dict[str, FileStat]): the tree read so far.
+        rel (str): the folder's path below the read's top, "" for the top.
+        rows (list[FileStat]): the folder's rows, in listing order.
+        drive_id (str | None): the folder's shared drive.
+    """
+    folders: dict[str, tuple[str, str | None]] = {}
+    for row in rows:
+        key = f"{rel}/{row.name}" if rel else row.name
+        found[key] = row
+        folders.pop(key, None)
+        if row.type is FileType.DIRECTORY:
+            folders[key] = (
+                str(row.extra["file_id"]),
+                row.extra.get("drive_id") or drive_id,
+            )
+    return folders

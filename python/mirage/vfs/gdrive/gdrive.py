@@ -24,13 +24,13 @@ from mirage.core.gdrive.fs.exists import exists as _exists
 from mirage.core.gdrive.fs.mkdir import mkdir as _mkdir
 from mirage.core.gdrive.fs.read import read as _read
 from mirage.core.gdrive.fs.read import read_stream as _read_stream
+from mirage.core.gdrive.fs.readdir import read_tree as _read_tree
 from mirage.core.gdrive.fs.readdir import readdir as _readdir
 from mirage.core.gdrive.fs.rename import rename as _rename
 from mirage.core.gdrive.fs.rm import rm_r as _rm_r
 from mirage.core.gdrive.fs.rmdir import rmdir as _rmdir
 from mirage.core.gdrive.fs.set_attrs import set_attrs as _set_attrs
 from mirage.core.gdrive.fs.stat import stat as _stat
-from mirage.core.gdrive.fs.tree import read_tree as _read_tree
 from mirage.core.gdrive.fs.truncate import truncate as _truncate
 from mirage.core.gdrive.fs.unlink import unlink as _unlink
 from mirage.core.gdrive.fs.write import write as _write

@@ -24,10 +24,11 @@ from mirage.core.github.tree import (
     fetch_head,
     point_row,
     refresh_tree,
-    row_of,
 )
+from mirage.core.github.tree_entry import TreeEntry
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, FileType, PathSpec
+from mirage.utils.filetype import content_type_for_path
 
 log = logging.getLogger(__name__)
 
@@ -115,35 +116,6 @@ async def _walked(accessor: GitHubAccessor, rel: str) -> FileStat | None:
     return None
 
 
-async def read_tree(
-    accessor: GitHubAccessor, path: PathSpec
-) -> dict[str, FileStat] | None:
-    """Every entry under a directory of the repository, each as its row,
-    from one recursive tree. None when GitHub truncates that tree, which
-    then names only some paths, or when ``path`` is no directory in it,
-    so the walk's readdir and stat report what is there.
-
-    Args:
-        accessor (GitHubAccessor): backend handle.
-        path (PathSpec): the directory.
-    """
-    if accessor.tree_loaded and accessor.truncated:
-        return None
-    fetched = await refresh_tree(accessor)
-    if fetched is None:
-        return None
-    whole, _ = fetched
-    base = path.mount_path.strip("/")
-    if base and getattr(whole.get(base), "type", None) != "tree":
-        return None
-    lead = base + "/" if base else ""
-    return {
-        key[len(lead) :]: row_of(entry, key.rsplit("/", 1)[-1])
-        for key, entry in whole.items()
-        if key.startswith(lead) and key != base
-    }
-
-
 async def _root_version(
     accessor: GitHubAccessor,
     index: IndexCacheStore,
@@ -183,3 +155,25 @@ async def _root_version(
             exc,
         )
         return None
+
+
+def row_of(entry: TreeEntry, name: str) -> FileStat:
+    """The row for one tree row, the same from every route: a file's carries
+    its blob sha as its fingerprint, and every row its sha.
+
+    Args:
+        entry (TreeEntry): the git tree row.
+        name (str): the row's last path segment.
+    """
+    if entry.type == "tree":
+        return FileStat(
+            name=name, type=FileType.DIRECTORY, extra={"sha": entry.sha}
+        )
+    return FileStat(
+        name=name,
+        size=entry.size,
+        type=FileType.FILE,
+        content=content_type_for_path(name),
+        fingerprint=entry.sha,
+        extra={"sha": entry.sha},
+    )

@@ -1,11 +1,10 @@
 import pytest
 from aioresponses import aioresponses
-from yarl import URL
 
 from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
 from mirage.core.onedrive.fs.read import read
 from mirage.core.onedrive.fs.readdir import readdir
-from mirage.core.onedrive.fs.stat import read_tree, stat
+from mirage.core.onedrive.fs.stat import stat
 from mirage.types import FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 
@@ -283,120 +282,6 @@ async def test_a_listed_folder_carries_modified():
     assert result.modified == "2026-05-28T02:10:00Z"
     assert result.size is None
     assert result.extra["size_bytes"] == 9000
-
-
-_ME = "https://graph.microsoft.com/v1.0/me/drive"
-_FEED = [
-    {"id": "R", "name": "root", "root": {}, "folder": {}},
-    {
-        "id": "D",
-        "name": "Docs",
-        "parentReference": {"id": "R"},
-        "folder": {"childCount": 1},
-    },
-    {
-        "id": "f",
-        "name": "report.docx",
-        "parentReference": {"id": "D"},
-        "size": 4,
-        "file": {},
-        "cTag": "c-report",
-    },
-]
-
-
-@pytest.mark.asyncio
-async def test_tree_of_a_personal_drive_root_is_one_feed_read(
-    exact_cloud_paths,
-):
-    with aioresponses() as m:
-        m.get(f"{_ME}?$select=driveType", payload={"driveType": "personal"})
-        m.get(
-            f"{_ME}/root?$select=id,folder", payload={"id": "R", "folder": {}}
-        )
-        m.get(f"{_ME}/root/delta", payload={"value": _FEED})
-        found = await read_tree(_accessor(), PathSpec.from_str_path("/"))
-    assert sorted(found) == ["Docs", "Docs/report.docx"]
-    assert found["Docs/report.docx"].size == 4
-    assert found["Docs/report.docx"].fingerprint == "c-report"
-
-
-@pytest.mark.asyncio
-async def test_tree_below_the_root_reads_the_feed_of_a_personal_drive(
-    exact_cloud_paths,
-):
-    accessor = _accessor()
-    with aioresponses() as m:
-        m.get(f"{_ME}?$select=driveType", payload={"driveType": "personal"})
-        m.get(
-            f"{_DIR_URL}?$select=id,folder", payload={"id": "D", "folder": {}}
-        )
-        m.get(f"{_DIR_URL}:/delta", payload={"value": _FEED[1:]})
-        found = await read_tree(accessor, PathSpec.from_str_path("/Docs"))
-    assert list(found) == ["report.docx"]
-    assert accessor.drive_type == "personal"
-
-
-_BATCH = "https://graph.microsoft.com/v1.0/$batch"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["business", "documentLibrary"])
-async def test_tree_of_a_business_drive_batches_its_folders(
-    exact_cloud_paths, kind
-):
-    accessor = _accessor()
-    with aioresponses() as m:
-        m.get(f"{_ME}?$select=driveType", payload={"driveType": kind})
-        m.get(f"{_ME}/root/children", payload={"value": [_FEED[1]]})
-        m.post(
-            _BATCH,
-            payload={
-                "responses": [
-                    {"id": "0", "status": 200, "body": {"value": [_FEED[2]]}}
-                ]
-            },
-        )
-        found = await read_tree(accessor, PathSpec.from_str_path("/"))
-        sent = m.requests[("POST", URL(_BATCH))][0].kwargs["json"]
-    assert sorted(found) == ["Docs", "Docs/report.docx"]
-    assert found["Docs/report.docx"].fingerprint == "c-report"
-    assert sent == {
-        "requests": [
-            {
-                "id": "0",
-                "method": "GET",
-                "url": "/me/drive/root:/Docs:/children",
-            }
-        ]
-    }
-
-
-@pytest.mark.asyncio
-async def test_tree_batches_while_the_drive_type_is_refused():
-    accessor = _accessor()
-    with aioresponses() as m:
-        m.get(f"{_ME}?$select=driveType", status=403, payload={})
-        m.get(f"{_DIR_URL}:/children", payload={"value": [_FEED[2]]})
-        found = await read_tree(accessor, PathSpec.from_str_path("/Docs"))
-    assert list(found) == ["report.docx"]
-    assert accessor.drive_type is None
-
-
-@pytest.mark.asyncio
-async def test_tree_of_a_personal_drive_batches_when_the_feed_is_refused(
-    exact_cloud_paths,
-):
-    accessor = _accessor()
-    with aioresponses() as m:
-        m.get(f"{_ME}?$select=driveType", payload={"driveType": "personal"})
-        m.get(
-            f"{_DIR_URL}?$select=id,folder", payload={"id": "D", "folder": {}}
-        )
-        m.get(f"{_DIR_URL}:/delta", status=403, payload={})
-        m.get(f"{_DIR_URL}:/children", payload={"value": [_FEED[2]]})
-        found = await read_tree(accessor, PathSpec.from_str_path("/Docs"))
-    assert list(found) == ["report.docx"]
 
 
 pytestmark = pytest.mark.usefixtures("exact_cloud_paths")

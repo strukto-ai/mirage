@@ -29,11 +29,11 @@ from mirage.core.dropbox.fs.mkdir import mkdir as _mkdir
 from mirage.core.dropbox.fs.read import read as _read
 from mirage.core.dropbox.fs.read import read_by_path as _read_by_path
 from mirage.core.dropbox.fs.read import read_stream as _stream
+from mirage.core.dropbox.fs.readdir import read_tree as _read_tree
 from mirage.core.dropbox.fs.readdir import readdir as _readdir
 from mirage.core.dropbox.fs.rename import rename as _rename
 from mirage.core.dropbox.fs.rm import rm_r as _rm_r
 from mirage.core.dropbox.fs.rmdir import rmdir as _rmdir
-from mirage.core.dropbox.fs.stat import read_tree as _read_tree
 from mirage.core.dropbox.fs.stat import stat as _stat
 from mirage.core.dropbox.fs.unlink import unlink as _unlink
 from mirage.core.dropbox.fs.write import replace as _replace

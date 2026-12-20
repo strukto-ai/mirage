@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { contentTypeForPath } from '../../../utils/filetype.ts'
+import type { TreeEntry } from '../tree_entry.ts'
 import { ListingCheckStore } from '../../../cache/index/ram.ts'
 import type { IndexCacheStore } from '../../../cache/index/store.ts'
 import { FileStat, FileType } from '../../../types.ts'
@@ -21,7 +23,7 @@ import type { HfHubAccessor } from '../../../accessor/hf_hub.ts'
 import { HfHubError } from '../client.ts'
 import { refusalsDenied } from '../lookup.ts'
 import { headCommit, mountVersion } from '../repo.ts'
-import { fetchPath, rowOf } from '../tree.ts'
+import { fetchPath } from '../tree.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { getLogger } from '../../../utils/log.ts'
 
@@ -82,4 +84,31 @@ async function rootVersion(
     logger.debug?.(`head of ${accessor.repoId} not answered: ${String(err)}`)
     return null
   }
+}
+
+/**
+ * The row for one tree row, the same from every route.
+ *
+ * Size is the row's, which is the Hub's *content* length even for an LFS
+ * file; the 135-byte pointer never reaches here. `modified` is null unless the
+ * mount asked for commit expansion: a Hub file's only mtime is the commit that
+ * last touched it. git is content-addressed, so the object id is the file's
+ * fingerprint. Mirrors Python's `row_of`.
+ */
+export function rowOf(entry: TreeEntry, name: string): FileStat {
+  const modified = entry.lastModified === '' ? null : entry.lastModified
+  if (entry.type === 'directory') return new FileStat({ name, type: FileType.DIRECTORY, modified })
+  const extra: Record<string, unknown> = { oid: entry.oid }
+  if (entry.lastCommit !== '') extra.last_commit = entry.lastCommit
+  if (entry.lfsOid !== '') extra.lfs_oid = entry.lfsOid
+  if (entry.xetHash !== '') extra.xet_hash = entry.xetHash
+  return new FileStat({
+    name,
+    size: entry.size ?? null,
+    modified,
+    type: FileType.FILE,
+    content: contentTypeForPath(name),
+    fingerprint: entry.oid === '' ? null : entry.oid,
+    extra,
+  })
 }
