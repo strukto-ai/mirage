@@ -583,11 +583,13 @@ fn skip(files: &Files, section: &Section<'_>) -> Result<bool, i32> {
 /// taken as done; none when the patch names no source and target, names a
 /// dangerous one (said of only for the target, as GNU says it) or no source
 /// stands. The target keeps the source's mode. Writing it or removing the
-/// source failing stops the run with status 1.
+/// source failing stops the run with status 1. A section whose hunks stop
+/// the run (`unreadable`) is reported moved but moves nothing.
 async fn move_file(
     files: &mut Files,
     config: &Config,
     moved: &Move,
+    unreadable: bool,
 ) -> Result<Option<(Vec<u8>, Vec<u8>, Option<Vec<u8>>)>, i32> {
     let (from, to) = if config.reverse {
         (&moved.to, &moved.from)
@@ -617,7 +619,7 @@ async fn move_file(
         return Ok(None);
     }
     let note = [&b" ("[..], verb, b" from ", from, b")"].concat();
-    if files.dry_run || config.output.is_some() {
+    if files.dry_run || config.output.is_some() || unreadable {
         return Ok(Some((to.clone(), note, Some(from.clone()))));
     }
     let Ok(data) = files.whole(from, Opening::File).await else {
@@ -673,8 +675,9 @@ async fn patch_file(
     let fresh = creates || first.is_some_and(|hunk| hunk.old_start == 0 && hunk.sizes().0 == 0);
     let mut how = Vec::new();
     let mut source = None;
+    let unreadable = matches!(section.end, End::Fatal(..));
     let picked = match (&git.moved, &config.file) {
-        (Some(moved), _) => match move_file(files, config, moved).await? {
+        (Some(moved), _) => match move_file(files, config, moved, unreadable).await? {
             Some((name, note, from)) => {
                 (how, source) = (note, from);
                 Some(name)
