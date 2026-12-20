@@ -20,7 +20,8 @@ from mirage.accessor.langfuse import LangfuseAccessor
 from mirage.core.hierarchy.fs.readdir import make_readdir
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.langfuse.client import (
-    fetch_dataset_items,
+    LangfuseApiError,
+    fetch_dataset_id,
     fetch_dataset_runs,
     fetch_datasets,
     fetch_prompts,
@@ -120,8 +121,7 @@ async def _list_traces(
     # The listing carries root observations while a read renders the
     # whole trace with its observations and scores, so a size here would
     # cost one fetch_trace per entry. Traces and prompts stay size-unknown
-    # until a read hydrates them; the dataset .jsonl files below are sized
-    # because their listing already carries every item.
+    # until a read hydrates them.
     return DirListing(entries=_trace_rows(traces), partial=True)
 
 
@@ -153,16 +153,19 @@ async def _list_session_traces(
 async def _list_prompts(
     accessor: LangfuseAccessor, match: ScopeMatch
 ) -> DirListing:
-    prompts = await fetch_prompts(accessor.api)
+    prompts = await fetch_prompts(accessor.api, limit=match.limit)
     names = list(dict.fromkeys(p.get("name", "") for p in prompts))
-    return DirListing(entries=_dirs(names), window=True)
+    return DirListing(
+        entries=_dirs(names),
+        partial=match.limit is not None and len(prompts) >= match.limit,
+    )
 
 
 async def _list_prompt_versions(
     accessor: LangfuseAccessor, match: ScopeMatch
 ) -> list[FileStat]:
     prompt_name = match.slots["prompt_name"]
-    prompts = await fetch_prompts(accessor.api)
+    prompts = await fetch_prompts(accessor.api, name=prompt_name)
     rows: list[FileStat] = []
     for p in prompts:
         if p.get("name") != prompt_name:
@@ -180,27 +183,24 @@ async def _list_prompt_versions(
 async def _list_datasets(
     accessor: LangfuseAccessor, match: ScopeMatch
 ) -> DirListing:
-    datasets = await fetch_datasets(accessor.api)
+    datasets = await fetch_datasets(accessor.api, match.limit)
     return DirListing(
-        entries=_dirs([d.get("name", "") for d in datasets]), window=True
+        entries=_dirs([d.get("name", "") for d in datasets]),
+        partial=match.limit is not None and len(datasets) >= match.limit,
     )
 
 
 async def _list_dataset(
     accessor: LangfuseAccessor, match: ScopeMatch
-) -> list[FileStat]:
-    # One dataset_items call per dataset directory actually entered: the
-    # dataset listing carries no item payloads, so items.jsonl can only
-    # be sized here, and only for datasets the caller opens.
-    items = await fetch_dataset_items(
-        accessor.api, match.slots["dataset_name"]
-    )
+) -> list[FileStat] | None:
+    try:
+        await fetch_dataset_id(accessor.api, match.slots["dataset_name"])
+    except LangfuseApiError as exc:
+        if exc.status == 404:
+            return None
+        raise
     return [
-        FileStat(
-            name="items.jsonl",
-            type=FileType.FILE,
-            size=len(jsonl_bytes(items)),
-        ),
+        FileStat(name="items.jsonl", type=FileType.FILE),
         FileStat(name="runs", type=FileType.DIRECTORY),
     ]
 

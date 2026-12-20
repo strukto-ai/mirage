@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
 import harness
 import main as runner_main
+from request_budget import request_notes
 from suite_slice import parse_slice, select_slice
 
 from mirage.types import (
@@ -162,6 +163,11 @@ def selftest_case_validation() -> None:
 
     for name, case, needle in [
         (
+            "a request budget on a scenario case",
+            {"read": "fresh", "expect": {"requests": []}},
+            "requests need a plain case",
+        ),
+        (
             "a capacity_door without a mount_capacity",
             {"capacity_door": "load"},
             "capacity_door needs mount_capacity",
@@ -190,6 +196,56 @@ def selftest_case_validation() -> None:
         "cases: the shipped battery passes both gates",
         len(real) > 0,
         f"loaded {len(real)} cases",
+    )
+
+
+def selftest_request_budget(typescript: bool = False) -> None:
+    """Check both runners reject extra calls and incorrect page parameters.
+
+    Args:
+        typescript (bool): run the same examples through Node.
+    """
+    listing = {"method": "GET", "path": "/items", "query": {"limit": "1"}}
+    page = {
+        "method": "POST",
+        "path": "/graphql",
+        "operation": "Issues",
+        "variables": {"after": None},
+    }
+    expected = [listing, page]
+    attempts = [
+        [page, listing],
+        [listing, page, page],
+        [listing],
+        [{**listing, "query": {"limit": "100"}}, page],
+        [listing, {**page, "operation": "Projects"}],
+        [listing, {**page, "variables": {"after": "private-cursor"}}],
+    ]
+    if typescript:
+        proc = subprocess.run(
+            [
+                str(TSX),
+                "--eval",
+                "import('./runners/typescript/request_budget.ts').then(m => {"
+                f"const rows = {json.dumps(attempts)};"
+                "console.log(JSON.stringify(rows.map(actual =>"
+                f" m.requestNotes({json.dumps(expected)}, actual))))"
+                "})",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=ROOT,
+            check=True,
+        )
+        results = json.loads(proc.stdout)
+    else:
+        results = [request_notes(expected, actual) for actual in attempts]
+    host = "ts" if typescript else "py"
+    check(
+        f"request budgets ({host}) check counts and keep arguments private",
+        [bool(notes) for notes in results]
+        == [False, True, True, True, True, True]
+        and "private-cursor" not in str(results),
     )
 
 
@@ -2488,6 +2544,7 @@ def selftest_typescript_gates(require: bool) -> None:
         f"exit {code}: {err}",
     )
     selftest_case_target_defaults(typescript=True)
+    selftest_request_budget(typescript=True)
     selftest_nextcloud_suite(typescript=True)
     selftest_shared_suite(typescript=True)
     selftest_run_ids()
@@ -3533,6 +3590,7 @@ def selftest_runtime_parallel() -> None:
 def main() -> None:
     selftest_services_table()
     selftest_case_validation()
+    selftest_request_budget()
     selftest_mount_read()
     selftest_delete_refused()
     selftest_delete_flag()

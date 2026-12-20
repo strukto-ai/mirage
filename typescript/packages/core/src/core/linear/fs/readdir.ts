@@ -26,7 +26,6 @@ import {
   listTeamDocuments,
   listTeamIssues,
   listTeamMembers,
-  listTeamProjects,
   listTeams,
 } from '../client.ts'
 import {
@@ -34,12 +33,11 @@ import {
   normalizeCycle,
   normalizeDocument,
   normalizeIssue,
-  normalizeProject,
   normalizeTeam,
   normalizeUser,
-  projectIssueRows,
   SEARCHED_FIELDS,
 } from '../normalize.ts'
+import { projectSummaries } from '../projects.ts'
 import {
   cycleFilename,
   documentFilename,
@@ -188,31 +186,24 @@ async function listProjects(
   match: ScopeMatch,
   entry: FileStat,
 ): Promise<Listed> {
-  const teamId = match.slots.team_id ?? ''
-  const projects = await listTeamProjects(accessor.transport, teamId, match.limit)
-  const teamIssues = await listTeamIssues(
-    accessor.transport,
-    teamId,
-    undefined,
-    projects.map((project) => pickString(project, 'id')),
-  )
-  const rows = projects.map((project) => {
-    const projectId = pickString(project, 'id')
-    const projectIssues = projectIssueRows(teamIssues, projectId)
-    const rendered = jsonBytes(
-      normalizeProject(project, {
-        teamId,
-        teamKey: pickString(entry.extra, 'team_key') || null,
-        teamName: pickString(entry.extra, 'team_name') || null,
-        issues: projectIssues,
+  const team = {
+    id: match.slots.team_id,
+    key: entry.extra.team_key,
+    name: entry.extra.team_name,
+  }
+  const rows = []
+  for await (const [project, document] of projectSummaries(accessor.transport, team, {
+    limit: match.limit,
+  })) {
+    const rendered = jsonBytes(document)
+    rows.push(
+      PROJECT(projectFilename(project), pickString(project, 'id'), {
+        size: rendered.length,
+        modified: pickString(project, 'updatedAt'),
+        extra: keptText(rendered),
       }),
     )
-    return PROJECT(projectFilename(project), projectId, {
-      size: rendered.length,
-      modified: pickString(project, 'updatedAt'),
-      extra: keptText(rendered),
-    })
-  })
+  }
   return cutListing(rows, match.limit)
 }
 

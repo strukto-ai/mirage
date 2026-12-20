@@ -1,16 +1,31 @@
 import json
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Sequence
 
 from mirage.accessor.wandb import WandbAccessor
 from mirage.core.hierarchy.probe import parent_spec, rows_of
 from mirage.core.render.json import json_bytes, jsonl_bytes
-from mirage.core.wandb.fs.readdir import readdir
+from mirage.core.wandb.fs.readdir import leaf, readdir
 from mirage.core.wandb.metadata import run_metadata
 from mirage.core.wandb.pathing import LEAVES, parts, run_vars
-from mirage.core.wandb.queries import RUN, RUN_CONFIG, RUN_SUMMARY
-from mirage.errors.fs import eisdir, enoent
+from mirage.core.wandb.queries import (
+    RUN,
+    RUN_CONFIG,
+    RUN_CONFIG_SUMMARY,
+    RUN_SUMMARY,
+)
+from mirage.core.wandb.types import Run, RunVariables
+from mirage.errors.fs import eisdir, enoent, is_aborting
 from mirage.io.types import materialize
-from mirage.types import FileType, PathSpec
+from mirage.types import FileRead, FileType, PathSpec
+
+logger = logging.getLogger(__name__)
+
+_METADATA = {
+    "run.json": RUN,
+    "config.json": RUN_CONFIG,
+    "summary.json": RUN_SUMMARY,
+}
 
 
 async def _is_directory(
@@ -43,21 +58,85 @@ async def read_stream(
         async for row in accessor.client.history(variables):
             yield jsonl_bytes([row])
         return
-    query = {
-        "run.json": RUN,
-        "config.json": RUN_CONFIG,
-        "summary.json": RUN_SUMMARY,
-    }[ps[3]]
-    run = await accessor.client.run(variables, query)
-    if ps[3] == "run.json":
-        yield json_bytes(run_metadata(run, variables))
-    elif ps[3] == "config.json":
+    run = await accessor.client.run(variables, _METADATA[ps[3]])
+    yield _render(ps[3], run, variables)
+
+
+def _render(name: str, run: Run, variables: RunVariables) -> bytes:
+    if name == "run.json":
+        return json_bytes(run_metadata(run, variables))
+    if name == "config.json":
         raw = run.get("config") or "{}"
         config = json.loads(raw) if isinstance(raw, str) else raw
-        yield json_bytes({k: v["value"] for k, v in config.items()})
-    else:
-        raw = run.get("summaryMetrics") or "{}"
-        yield json_bytes(json.loads(raw) if isinstance(raw, str) else raw)
+        return json_bytes({k: v["value"] for k, v in config.items()})
+    metrics = run.get("summaryMetrics") or "{}"
+    return json_bytes(
+        json.loads(metrics) if isinstance(metrics, str) else metrics
+    )
+
+
+def read_many(
+    accessor: WandbAccessor,
+    paths: Sequence[PathSpec],
+    inline_bytes: int | None,
+) -> AsyncIterator[FileRead] | None:
+    """Combine only distinct metadata files from one run in a single request.
+
+    Args:
+        accessor (WandbAccessor): the configured account.
+        paths (Sequence[PathSpec]): the admitted whole-file reads.
+        inline_bytes (int | None): maximum bytes to retain across the batch.
+    """
+    if not 2 <= len(paths) <= len(_METADATA) or (
+        inline_bytes is not None and inline_bytes <= 0
+    ):
+        return None
+    first = parts(accessor, paths[0])
+    if len(first) != 4:
+        return None
+    prefix = "/".join(first[:3]) + "/"
+    files: dict[str, PathSpec] = {}
+    for path in paths:
+        if not path.vfs_path.startswith(prefix):
+            return None
+        name = path.vfs_path[len(prefix) :]
+        if name not in _METADATA or name in files:
+            return None
+        files[name] = path
+    return _read_group(accessor, run_vars(first), files, inline_bytes)
+
+
+async def _read_group(
+    accessor: WandbAccessor,
+    variables: RunVariables,
+    files: dict[str, PathSpec],
+    left: int | None,
+) -> AsyncIterator[FileRead]:
+    try:
+        if "run.json" in files:
+            run = await accessor.client.run(
+                variables,
+                RUN,
+                config="config.json" in files,
+                summary="summary.json" in files,
+            )
+        else:
+            run = await accessor.client.run(variables, RUN_CONFIG_SUMMARY)
+        for name, path in files.items():
+            if left == 0:
+                break
+            data = _render(name, run, variables)
+            if left is not None:
+                if len(data) > left:
+                    continue
+                left -= len(data)
+            yield FileRead(path, data, leaf(name))
+    except Exception as exc:
+        if is_aborting(exc):
+            raise
+        logger.debug(
+            "W&B batch left to individual reads: %s", type(exc).__name__
+        )
 
 
 async def read(accessor: WandbAccessor, path: PathSpec) -> bytes:

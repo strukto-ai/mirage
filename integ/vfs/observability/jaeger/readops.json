@@ -9,7 +9,7 @@
       "command": "wc -l /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "68 /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json\n",
+        "stdout": "51 /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json\n",
         "stderr": ""
       }
     },
@@ -22,7 +22,7 @@
       "command": "wc -c /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "1530 /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json\n",
+        "stdout": "1335 /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json\n",
         "stderr": ""
       }
     },
@@ -35,7 +35,7 @@
       "command": "wc -w /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "115 /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json\n",
+        "stdout": "82 /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json\n",
         "stderr": ""
       }
     },
@@ -48,7 +48,7 @@
       "command": "md5sum /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "83a65c2549691b99373a7c4642902269  /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json\n",
+        "stdout": "cf95592d630f4ebd3055266ed1c87056  /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json\n",
         "stderr": ""
       }
     },
@@ -61,7 +61,7 @@
       "command": "sha256sum /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "94b55137aaf3fa9668c2a950ef50c64284fdc551dc1133fde7b5d3f4a209b6d4  /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json\n",
+        "stdout": "ab23e57cb17abb1343bc58458ec7be9ae9f02399423b2d7c20ffa5f0d27bfd18  /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json\n",
         "stderr": ""
       }
     },
@@ -74,7 +74,7 @@
       "command": "head -n 3 /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"traceID\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1\",\n  \"spans\": [\n",
+        "stdout": "{\n  \"resourceSpans\": [\n    {\n",
         "stderr": ""
       }
     },
@@ -87,7 +87,7 @@
       "command": "tail -n 2 /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "  \"warnings\": null\n}",
+        "stdout": "  ]\n}",
         "stderr": ""
       }
     },
@@ -100,7 +100,7 @@
       "command": "head -c 24 /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"traceID\": \"aaaaaaaa",
+        "stdout": "{\n  \"resourceSpans\": [\n ",
         "stderr": ""
       }
     },
@@ -113,7 +113,7 @@
       "command": "xxd /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json | head -n 1",
       "expect": {
         "exit": 0,
-        "stdout": "00000000: 7b0a 2020 2274 7261 6365 4944 223a 2022  {.  \"traceID\": \"\n",
+        "stdout": "00000000: 7b0a 2020 2272 6573 6f75 7263 6553 7061  {.  \"resourceSpa\n",
         "stderr": ""
       }
     },
@@ -126,7 +126,7 @@
       "command": "base64 /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json | wc -c",
       "expect": {
         "exit": 0,
-        "stdout": "2067\n",
+        "stdout": "1804\n",
         "stderr": ""
       }
     },
@@ -152,7 +152,7 @@
       "command": "strings /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json | head -n 1",
       "expect": {
         "exit": 0,
-        "stdout": "  \"traceID\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1\",\n",
+        "stdout": "  \"resourceSpans\": [\n",
         "stderr": ""
       }
     },
@@ -165,7 +165,7 @@
       "command": "nl /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json | head -n 2",
       "expect": {
         "exit": 0,
-        "stdout": "     1\t{\n     2\t  \"traceID\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1\",\n",
+        "stdout": "     1\t{\n     2\t  \"resourceSpans\": [\n",
         "stderr": ""
       }
     },
@@ -178,7 +178,7 @@
       "command": "sed -n 2p /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "  \"traceID\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1\",\n",
+        "stdout": "  \"resourceSpans\": [\n",
         "stderr": ""
       }
     },
@@ -191,7 +191,7 @@
       "command": "cut -c1-6 /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json | head -n 2",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"tra\n",
+        "stdout": "{\n  \"res\n",
         "stderr": ""
       }
     },
@@ -204,7 +204,7 @@
       "command": "tac /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json | head -n 1",
       "expect": {
         "exit": 0,
-        "stdout": "}  \"warnings\": null\n",
+        "stdout": "}  ]\n",
         "stderr": ""
       }
     },
@@ -240,10 +240,10 @@
       "targets": [
         "jaeger"
       ],
-      "command": "grep -c traceID /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
+      "command": "grep -c traceId /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "4\n",
+        "stdout": "2\n",
         "stderr": ""
       }
     },
@@ -253,10 +253,10 @@
       "targets": [
         "jaeger"
       ],
-      "command": "grep -n operationName /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
+      "command": "grep -En '\"name\": \"(POST|charge-card)' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "7:      \"operationName\": \"POST /checkout\",\n35:      \"operationName\": \"charge-card\",\n",
+        "stdout": "23:              \"name\": \"POST /checkout\",\n41:              \"name\": \"charge-card\",\n",
         "stderr": ""
       }
     },
@@ -279,7 +279,7 @@
       "targets": [
         "jaeger"
       ],
-      "command": "rg -c operationName /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
+      "command": "rg -c '\"name\": \"(POST|charge-card)' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
         "stdout": "2\n",
@@ -295,7 +295,7 @@
       "command": "sort /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json | head -n 2",
       "expect": {
         "exit": 0,
-        "stdout": "          \"key\": \"http.method\",\n          \"key\": \"otel.scope.name\",\n",
+        "stdout": "                    \"stringValue\": \"POST\"\n                  \"key\": \"http.method\",\n",
         "stderr": ""
       }
     },
@@ -308,7 +308,7 @@
       "command": "uniq /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json | head -n 2",
       "expect": {
         "exit": 0,
-        "stdout": "{\n  \"traceID\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1\",\n",
+        "stdout": "{\n  \"resourceSpans\": [\n",
         "stderr": ""
       }
     },
@@ -399,7 +399,7 @@
       "command": "awk 'NR==2' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "  \"traceID\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1\",\n",
+        "stdout": "  \"resourceSpans\": [\n",
         "stderr": ""
       }
     }

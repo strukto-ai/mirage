@@ -44,7 +44,7 @@ bound each trace listing.
   Jaeger query service URL.
 </ResponseField>
 <ResponseField name="default_trace_limit" type={"int"} default={"100"}>
-  The most traces one service's `traces/` listing shows, newest first. An older trace is still readable by its id.
+  The maximum number of traces Jaeger returns for one service listing. A trace outside the listing is still readable by its id.
 </ResponseField>
 <ResponseField name="default_from_timestamp" type={"str"}>
   Lower bound of trace listings, an ISO 8601 timestamp. Unset searches from the beginning.
@@ -59,10 +59,10 @@ bound each trace listing.
 ## Behavior
 
 - **Read only:** the mount has no write operations.
-- **Trace listing:** `traces/` shows the newest `default_trace_limit` traces
+- **Trace listing:** `traces/` shows up to `default_trace_limit` traces
   (100) of the service between `default_from_timestamp` and
   `default_to_timestamp`; unset bounds search from the beginning up to now. A
-  trace older than the listing is still readable by its id, as long as one of
+  trace outside the listing is still readable by its id, as long as one of
   its spans comes from that service.
 - **Missing paths:** a service Jaeger does not know, a trace id that is not 16
   or 32 hex digits, and a trace without a span from the addressed service are

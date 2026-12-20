@@ -1,4 +1,4 @@
-import { Kind, parse, visit } from 'graphql'
+import { getDirectiveValues, GraphQLIncludeDirective, Kind, parse, visit } from 'graphql'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { WandbConfig } from '../../typescript/packages/core/src/core/wandb/config.ts'
@@ -63,7 +63,8 @@ export function checkRequests(results: RequestResult[], language: string): void 
       const document = parse(request.query)
       visit(document, {
         Field: (node) => {
-          fields.add(node.name.value)
+          const include = getDirectiveValues(GraphQLIncludeDirective, node, request.variables)
+          if (include?.if !== false) fields.add(node.name.value)
         },
       })
       const operation = document.definitions.find((d) => d.kind === Kind.OPERATION_DEFINITION)

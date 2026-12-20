@@ -19,7 +19,7 @@ import pytest
 from mirage.accessor.langfuse import LangfuseAccessor
 from mirage.core.langfuse.client import LangfuseApiError
 from mirage.core.langfuse.fs.stat import stat
-from mirage.core.render.json import json_bytes, jsonl_bytes
+from mirage.core.render.json import json_bytes
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 from mirage.vfs.langfuse.config import LangfuseConfig
 from mirage.vfs.langfuse.langfuse import LangfuseVFS
@@ -61,7 +61,7 @@ async def mounted_stat(accessor: LangfuseAccessor, path: str) -> FileStat:
         await ws.close()
 
 
-def listed(fetch: str, rows: list[dict[str, object]]):
+def listed(fetch: str, rows: list[dict[str, object]] | str):
     return patch(
         f"mirage.core.langfuse.fs.readdir.{fetch}",
         new_callable=AsyncMock,
@@ -109,15 +109,14 @@ async def test_stat_prompt_version_file(accessor):
 
 @pytest.mark.asyncio
 async def test_stat_dataset_items(accessor):
-    items = [{"id": "i-1", "input": "a"}]
     with (
         listed("fetch_datasets", [{"name": "qa-eval"}]),
-        listed("fetch_dataset_items", items),
+        listed("fetch_dataset_id", "ds-1"),
     ):
         result = await mounted_stat(accessor, "/datasets/qa-eval/items.jsonl")
     assert result.content == ContentType.TEXT
     assert result.name == "items.jsonl"
-    assert result.size == len(jsonl_bytes(items))
+    assert result.size is None
 
 
 @pytest.mark.asyncio
@@ -130,7 +129,7 @@ async def test_stat_dotfile_raises(accessor):
 async def test_stat_dataset_runs_dir(accessor):
     with (
         listed("fetch_datasets", [{"name": "qa-eval"}]),
-        listed("fetch_dataset_items", []),
+        listed("fetch_dataset_id", "ds-1"),
     ):
         result = await mounted_stat(accessor, "/datasets/qa-eval/runs")
     assert result.type == FileType.DIRECTORY

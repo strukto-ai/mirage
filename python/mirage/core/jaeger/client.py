@@ -14,8 +14,8 @@
 
 import json
 import re
-import time
-from datetime import datetime, timezone
+from collections import defaultdict
+from datetime import UTC, datetime
 from typing import Any
 
 import aiohttp
@@ -23,6 +23,7 @@ import aiohttp
 from mirage.accessor.jaeger import JaegerAccessor
 from mirage.core.api.client import api_request
 from mirage.core.api.errors import ApiError
+from mirage.utils.records import as_object, records, string_of
 
 TRACE_ID_RE = re.compile(r"^[0-9a-f]{16}$|^[0-9a-f]{32}$", re.IGNORECASE)
 
@@ -49,24 +50,6 @@ def is_trace_id(value: str) -> bool:
     return bool(TRACE_ID_RE.match(value))
 
 
-def _micros(iso: str | None, default: int) -> int:
-    """Convert an ISO-8601 timestamp to unix microseconds.
-
-    Args:
-        iso (str | None): timestamp, or None to use the default.
-        default (int): value used when iso is None.
-
-    Returns:
-        int: unix epoch microseconds.
-    """
-    if iso is None:
-        return default
-    parsed = datetime.fromisoformat(iso.replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return int(parsed.timestamp() * 1_000_000)
-
-
 def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
     """Map a Jaeger error response to a JaegerApiError.
 
@@ -83,13 +66,8 @@ def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
         body = json.loads(text)
     except ValueError:
         body = None
-    if isinstance(body, dict):
-        errors = body.get("errors")
-        if isinstance(errors, list) and errors:
-            first = errors[0]
-            if isinstance(first, dict) and first.get("msg"):
-                message = str(first["msg"])
-    return JaegerApiError(message, resp.status)
+    error = as_object(as_object(body).get("error"))
+    return JaegerApiError(string_of(error, "message") or message, resp.status)
 
 
 async def _get(
@@ -110,43 +88,53 @@ async def _get(
     return payload
 
 
-def _data_list(payload: dict[str, Any]) -> list[Any]:
-    data = payload.get("data")
-    return data if isinstance(data, list) else []
+def _trace_documents(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Split Jaeger's OTLP batch by trace id without losing resource data.
 
-
-async def fetch_services(
-    accessor: JaegerAccessor,
-) -> list[str]:
-    """List service names known to Jaeger.
+    A resource and even a single instrumentation scope may contain
+    spans from several traces. A distributed trace can span several
+    resources. Keep the OTLP envelopes in order and share the span
+    objects between the response and the per-trace documents.
 
     Args:
-        accessor (JaegerAccessor): jaeger accessor.
-
-    Returns:
-        list[str]: service names, self-instrumentation included.
+        payload (dict[str, Any]): response of the v3 trace query.
     """
-    payload = await _get(accessor, "/api/services")
-    return [str(name) for name in _data_list(payload)]
+    resources = as_object(payload.get("result")).get("resourceSpans")
+    if not isinstance(resources, list):
+        raise JaegerApiError("Jaeger response missing resourceSpans")
+    traces: dict[str, dict[str, Any]] = {}
+    for resource in records(resources):
+        scopes: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for scope in records(resource.get("scopeSpans")):
+            spans: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for span in records(scope.get("spans")):
+                trace_id = string_of(span, "traceId")
+                if is_trace_id(trace_id):
+                    spans[trace_id.lower()].append(span)
+            for trace_id, group in spans.items():
+                scopes[trace_id].append({**scope, "spans": group})
+        for trace_id, grouped in scopes.items():
+            doc = traces.setdefault(trace_id, {"resourceSpans": []})
+            doc["resourceSpans"].append({**resource, "scopeSpans": grouped})
+    return traces
+
+
+async def fetch_services(accessor: JaegerAccessor) -> list[str]:
+    payload = await _get(accessor, "/api/v3/services")
+    services = payload.get("services")
+    if not isinstance(services, list):
+        raise JaegerApiError("Jaeger response missing services")
+    return [name for name in services if isinstance(name, str)]
 
 
 async def fetch_operations(
     accessor: JaegerAccessor, service: str
 ) -> list[dict[str, Any]]:
-    """List operations recorded for a service.
-
-    An unknown service yields an empty list rather than an error, so callers
-    that need existence semantics must check the service list first.
-
-    Args:
-        accessor (JaegerAccessor): jaeger accessor.
-        service (str): service name.
-
-    Returns:
-        list[dict[str, Any]]: operation records.
-    """
-    payload = await _get(accessor, "/api/operations", {"service": service})
-    return [row for row in _data_list(payload) if isinstance(row, dict)]
+    payload = await _get(accessor, "/api/v3/operations", {"service": service})
+    operations = payload.get("operations")
+    if not isinstance(operations, list):
+        raise JaegerApiError("Jaeger response missing operations")
+    return records(operations)
 
 
 async def fetch_traces(
@@ -155,49 +143,44 @@ async def fetch_traces(
     limit: int = 100,
     from_timestamp: str | None = None,
     to_timestamp: str | None = None,
-) -> list[dict[str, Any]]:
-    """Search traces for a service within an explicit time window.
-
-    `service` is required by the API and `lookback` is ignored, so the window
-    is always sent as explicit microsecond bounds.
+) -> dict[str, dict[str, Any]]:
+    """Search a service's complete traces within the v3 query window.
 
     Args:
         accessor (JaegerAccessor): jaeger accessor.
         service (str): service name to search.
         limit (int): maximum traces to return.
-        from_timestamp (str | None): lower bound, or None for the beginning.
-        to_timestamp (str | None): upper bound, or None for now.
-
-    Returns:
-        list[dict[str, Any]]: trace documents.
+        from_timestamp (str | None): lower bound, or the Unix epoch.
+        to_timestamp (str | None): upper bound, or now.
     """
     params = {
-        "service": service,
-        "limit": limit,
-        "start": _micros(from_timestamp, 0),
-        "end": _micros(to_timestamp, time.time_ns() // 1000),
+        "query.service_name": service,
+        "query.search_depth": limit,
+        "query.start_time_min": from_timestamp or "1970-01-01T00:00:00Z",
+        "query.start_time_max": to_timestamp or datetime.now(UTC).isoformat(),
     }
-    payload = await _get(accessor, "/api/traces", params)
-    return [row for row in _data_list(payload) if isinstance(row, dict)]
+    try:
+        payload = await _get(accessor, "/api/v3/traces", params)
+    except JaegerApiError as exc:
+        if exc.status == 404 and str(exc) == "No traces found":
+            return {}
+        raise
+    return _trace_documents(payload)
 
 
 async def fetch_trace(
     accessor: JaegerAccessor, trace_id: str
 ) -> dict[str, Any]:
-    """Fetch one trace by id.
+    """Fetch one trace by its 64- or 128-bit id.
 
     Args:
         accessor (JaegerAccessor): jaeger accessor.
         trace_id (str): 16 or 32 hex digit trace id.
-
-    Returns:
-        dict[str, Any]: the trace document.
-
-    Raises:
-        JaegerApiError: the trace is missing or the API failed.
     """
-    payload = await _get(accessor, f"/api/traces/{trace_id}")
-    traces = [row for row in _data_list(payload) if isinstance(row, dict)]
-    if not traces:
+    payload = await _get(accessor, f"/api/v3/traces/{trace_id}")
+    traces = _trace_documents(payload)
+    key = trace_id.lower()
+    trace = traces.get(key) or traces.get(key.zfill(32))
+    if trace is None:
         raise JaegerApiError("trace not found", 404)
-    return traces[0]
+    return trace

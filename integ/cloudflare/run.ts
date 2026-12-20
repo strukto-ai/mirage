@@ -29,6 +29,7 @@ import {
   type Case,
   type ExecWorkspace,
 } from '../runners/typescript/execution.ts'
+import { requestBudget } from '../runners/typescript/request_budget.ts'
 import { GWS_TOKEN, seedGwsWorld } from '../runners/typescript/adapters/gws.ts'
 import {
   loadCases,
@@ -971,6 +972,7 @@ async function main(): Promise<void> {
   const runLane = async (selected: ReturnType<typeof plan>, base: string): Promise<void> => {
     for (const { target, cases } of selected) {
       const config = await OPENERS[target.service ?? '']!(target)
+      const simulator = target.service === 'linear' ? env('LINEAR_URL') : undefined
       // A session's inline permissions document rides in as a profile of its
       // own, the one way the API names what a session runs under.
       const profiles: Config = { ...(target.profiles ?? {}) }
@@ -1046,7 +1048,14 @@ async function main(): Promise<void> {
           let ran = false
           try {
             if (profiles !== undefined) await applyProfiles(base, id, profiles)
-            const { exitCode, out, err, elapsed, notes } = await runCase(ws, bound)
+            const { exitCode, out, err, elapsed, notes } = await runCase(
+              ws,
+              bound,
+              [],
+              simulator,
+              undefined,
+              simulator === undefined ? undefined : requestBudget,
+            )
             ran = true
             diffs = compare(bound, exitCode, out, err, elapsed, null, notes)
           } catch (e) {

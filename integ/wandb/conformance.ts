@@ -34,41 +34,32 @@ const FIXTURES = fileURLToPath(new URL('../fixtures', import.meta.url))
 checkSchema()
 const server = await startWandb(FIXTURES)
 try {
-  for (const version of ['0.21.1', '0.29.0']) {
-    const start = server.requests.length
-    const requirements = fileURLToPath(new URL(`./requirements-${version}.txt`, import.meta.url))
-    const script = fileURLToPath(new URL('./sdk.py', import.meta.url))
-    const run = [
-      'run',
-      '--isolated',
-      '--no-project',
-      '--python',
-      '3.12',
-      '--with-requirements',
-      requirements,
-    ]
-    await uv([...run, 'python', '-I', '-c', ''], `W&B SDK ${version} install`, 300000)
-    const output = await uv(
-      [...run, '--offline', 'python', '-I', script],
-      `W&B SDK ${version}`,
-      120000,
-      {
-        ...process.env,
-        WANDB_BASE_URL: server.base,
-        WANDB_API_KEY: API_KEY,
-        MIRAGE_WANDB_SDK_VERSION: version,
-        WANDB_CONSOLE: 'off',
-      },
-    )
-    assert(output.includes('"status": "passed"'), output)
-    for (const line of output.split('\n'))
-      if (line.startsWith('Known upstream') || line.startsWith('{')) console.log(line)
-    assert.deepEqual(
-      server.requests.slice(start).filter((request) => request.errors?.length),
-      [],
-      `SDK ${version} must not silently fall back after GraphQL failures`,
-    )
-  }
+  const requirements = fileURLToPath(new URL('./requirements.txt', import.meta.url))
+  const script = fileURLToPath(new URL('./sdk.py', import.meta.url))
+  const run = [
+    'run',
+    '--isolated',
+    '--no-project',
+    '--python',
+    '3.12',
+    '--with-requirements',
+    requirements,
+  ]
+  await uv([...run, 'python', '-I', '-c', ''], 'W&B SDK install', 300000)
+  const output = await uv([...run, '--offline', 'python', '-I', script], 'W&B SDK', 120000, {
+    ...process.env,
+    WANDB_BASE_URL: server.base,
+    WANDB_API_KEY: API_KEY,
+    WANDB_CONSOLE: 'off',
+  })
+  assert(output.includes('"status": "passed"'), output)
+  for (const line of output.split('\n'))
+    if (line.startsWith('Known upstream') || line.startsWith('{')) console.log(line)
+  assert.deepEqual(
+    server.requests.filter((request) => request.errors?.length),
+    [],
+    'The SDK must not silently fall back after GraphQL failures',
+  )
 } finally {
   await server.close()
 }

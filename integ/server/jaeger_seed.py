@@ -260,7 +260,7 @@ async def wait_for_services(query_host: str) -> None:
     """
     wanted = {"checkout-api", "search-api", "web-frontend", "orders-api"}
     for _ in range(POLL_ATTEMPTS):
-        data = query(query_host, "/api/services").get("data")
+        data = query(query_host, "/api/v3/services").get("services")
         if isinstance(data, list) and wanted <= {str(s) for s in data}:
             return
         await asyncio.sleep(POLL_DELAY)
@@ -275,7 +275,7 @@ async def seed(query_host: str, otlp_host: str) -> None:
         otlp_host (str): OTLP HTTP base URL.
     """
     for _ in range(POLL_ATTEMPTS):
-        if query(query_host, "/api/services"):
+        if query(query_host, "/api/v3/services"):
             break
         await asyncio.sleep(POLL_DELAY)
     # The query API answering says nothing about the OTLP receiver: they are

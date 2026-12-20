@@ -15,12 +15,15 @@
 from typing import Any
 
 from mirage.accessor.langfuse import LangfuseAccessor
-from mirage.core.langfuse.fs.read import read as _read
+from mirage.core.langfuse.fs.read import first_lines as _first_lines
+from mirage.core.langfuse.fs.read import read_stream as _read_stream
 from mirage.core.langfuse.fs.readdir import readdir as _readdir
 from mirage.core.langfuse.fs.stat import stat as _stat
+from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.langfuse.config import LangfuseConfig
+from mirage.vfs.types import ReadDirOptions
 
 VFS_MD = """\
 ```text
@@ -52,11 +55,16 @@ class LangfuseVFS(BaseVFS):
         self.config = config
         self.accessor = LangfuseAccessor(self.config)
 
-    async def readdir(self, path: PathSpec) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path)
+    async def readdir(
+        self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
+    ) -> list[FileStat] | DirListing:
+        return await _readdir(self.accessor, path, limit=options.limit)
 
-    async def read(self, path: PathSpec) -> bytes:
-        return await _read(self.accessor, path)
+    async def read(self, path: PathSpec) -> ByteSource:
+        return _read_stream(self.accessor, path)
+
+    async def first_lines(self, path: PathSpec, n: int) -> bytes | None:
+        return await _first_lines(self.accessor, path, n)
 
     async def stat(
         self, path: PathSpec, entry: FileStat | None = None

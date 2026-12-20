@@ -13,14 +13,23 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Accessor } from './base.ts'
+import { ResponseCache } from './responses.ts'
+import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
 import type { JaegerTransport } from '../core/jaeger/client.ts'
 import type { JaegerConfig } from '../vfs/jaeger/config.ts'
 
 export class JaegerAccessor extends Accessor {
+  readonly serviceNames = new ResponseCache<number, string[]>(LISTING_TRUST_WINDOW)
+  servicesStarted: number | null = null
+
   constructor(
     public readonly transport: JaegerTransport,
     public readonly config: JaegerConfig = {},
   ) {
     super()
+  }
+
+  override caches(): readonly ResponseCache<unknown, unknown>[] {
+    return [this.serviceNames]
   }
 }

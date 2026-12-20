@@ -19,6 +19,7 @@ import type { LangfuseConfig } from '../../vfs/langfuse/config.ts'
 import { apiRequest, buildUrl } from '../api/client.ts'
 import { ApiError } from '../api/errors.ts'
 import { cursorPages } from '../api/paginate.ts'
+import { PAGE_SIZE } from './constants.ts'
 
 export class LangfuseApiError extends ApiError {
   constructor(
@@ -119,7 +120,6 @@ const SCORE_FIELDS = 'details,subject'
 const EXPERIMENT_FIELDS = 'core,metadata,scores'
 // The experiments endpoint requires a lower bound; the epoch asks for all.
 const EXPERIMENTS_FROM = '1970-01-01T00:00:00.000Z'
-const PAGE_SIZE = 100
 
 async function collect(
   transport: LangfuseTransport,
@@ -223,11 +223,47 @@ export async function fetchSessions(
   return [...ids]
 }
 
+async function* numberedPages(
+  transport: LangfuseTransport,
+  path: string,
+  query: Record<string, string | undefined>,
+  limit?: number,
+): AsyncGenerator<Record<string, unknown>[]> {
+  if (limit !== undefined && limit <= 0) return
+  // A numbered page uses (page - 1) * size as its offset, including the final page.
+  const size = Math.min(limit ?? PAGE_SIZE, PAGE_SIZE)
+  for (let page = 1; ; page++) {
+    const body = asObject(await transport.request(path, { ...query, page, limit: size }))
+    const meta = asObject(body.meta)
+    const total = meta.totalPages
+    if (
+      !Array.isArray(body.data) ||
+      meta.page !== page ||
+      typeof total !== 'number' ||
+      !Number.isSafeInteger(total)
+    )
+      throw new LangfuseApiError('invalid Langfuse pagination')
+    const rows = getData(body)
+    if (!rows.length && page === 1 && (total === 0 || total === 1)) return
+    if (total < page || !rows.length) throw new LangfuseApiError('invalid Langfuse pagination')
+    yield limit === undefined ? rows : rows.slice(0, limit)
+    if (page >= total) return
+    if (limit !== undefined) {
+      limit -= rows.length
+      if (limit <= 0) return
+    }
+  }
+}
+
 export async function fetchPrompts(
   transport: LangfuseTransport,
+  name?: string,
+  limit?: number,
 ): Promise<Record<string, unknown>[]> {
-  const body = await transport.request('/api/public/v2/prompts')
-  return getData(body)
+  const rows: Record<string, unknown>[] = []
+  for await (const page of numberedPages(transport, '/api/public/v2/prompts', { name }, limit))
+    rows.push(...page)
+  return rows
 }
 
 export async function fetchPrompt(
@@ -243,21 +279,32 @@ export async function fetchPrompt(
 
 export async function fetchDatasets(
   transport: LangfuseTransport,
+  limit?: number,
 ): Promise<Record<string, unknown>[]> {
-  const body = await transport.request('/api/public/v2/datasets')
-  return getData(body)
+  const rows: Record<string, unknown>[] = []
+  for await (const page of numberedPages(transport, '/api/public/v2/datasets', {}, limit))
+    rows.push(...page)
+  return rows
 }
 
-export async function fetchDatasetItems(
+export function datasetItemPages(
   transport: LangfuseTransport,
   datasetName: string,
-  opts: { limit?: number } = {},
-): Promise<Record<string, unknown>[]> {
-  const body = await transport.request('/api/public/dataset-items', {
-    datasetName,
-    limit: opts.limit ?? 100,
-  })
-  return getData(body)
+  limit?: number,
+): AsyncGenerator<Record<string, unknown>[]> {
+  return numberedPages(transport, '/api/public/dataset-items', { datasetName }, limit)
+}
+
+export async function fetchDatasetId(
+  transport: LangfuseTransport,
+  datasetName: string,
+): Promise<string> {
+  const dataset = asObject(
+    await transport.request(`/api/public/v2/datasets/${encodeURIComponent(datasetName)}`),
+  )
+  if (typeof dataset.id !== 'string' || !dataset.id)
+    throw new LangfuseApiError('invalid Langfuse dataset')
+  return dataset.id
 }
 
 /** The experiments run on a dataset, or only the one named `runName`. */
@@ -266,10 +313,7 @@ export async function fetchDatasetRuns(
   datasetName: string,
   runName?: string,
 ): Promise<Record<string, unknown>[]> {
-  const dataset = asObject(
-    await transport.request(`/api/public/v2/datasets/${encodeURIComponent(datasetName)}`),
-  )
-  const datasetId = typeof dataset.id === 'string' ? dataset.id : ''
+  const datasetId = await fetchDatasetId(transport, datasetName)
   const query: Record<string, string | number | undefined> = {
     fromStartTime: EXPERIMENTS_FROM,
     datasetId,

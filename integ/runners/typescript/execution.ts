@@ -20,7 +20,22 @@ import type { FaultReport } from '../../../world/typescript/src/engine/fault.ts'
 const ENC = new TextEncoder()
 const DEC = new TextDecoder('utf-8', { ignoreBOM: true })
 
+export interface RequestExpectation {
+  method: string
+  path: string
+  query?: Record<string, string>
+  operation?: string | null
+  variables?: unknown
+}
+
+export type RequestProbe = (
+  base: string | undefined,
+  expected: RequestExpectation[],
+  run: () => Promise<ExecResult>,
+) => Promise<[ExecResult, string[]]>
+
 export interface Expect {
+  requests?: RequestExpectation[]
   exit: number
   stdout: string
   stderr: string
@@ -430,20 +445,16 @@ export function undecodable(streams: Record<string, Uint8Array>): string[] {
     .map(([name]) => `${name}: not UTF-8; pin the bytes with od -An -tx1`)
 }
 
-/**
- * The engine's fault plans under `base` (`/_run/<id>` included, or a `_tenant`
- * query naming the account), the tenant it names kept. Mirrors Python's
- * `faults_url`.
- */
-function faultsUrl(base: string): string {
+/** Keep the simulator's run prefix and tenant selector. */
+export function worldUrl(base: string, control: 'faults' | 'requests'): string {
   const url = new URL(base)
-  url.pathname = `${url.pathname.replace(/\/+$/, '')}/_world/faults`
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/_world/${control}`
   return url.toString()
 }
 
 /** Arm a case's fault plans on its target's fake, scoped to this run. */
 async function armFaults(base: string, plans: Record<string, unknown>[]): Promise<void> {
-  const r = await fetch(faultsUrl(base), {
+  const r = await fetch(worldUrl(base, 'faults'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ plans }),
@@ -458,7 +469,7 @@ async function armFaults(base: string, plans: Record<string, unknown>[]): Promis
  * proves nothing about the fault.
  */
 async function disarmFaults(base: string): Promise<string[]> {
-  const r = await fetch(faultsUrl(base), { method: 'DELETE' })
+  const r = await fetch(worldUrl(base, 'faults'), { method: 'DELETE' })
   if (!r.ok) throw new Error(`fault plans not disarmed: ${String(r.status)}`)
   const { plans } = (await r.json()) as { plans: FaultReport[] }
   return plans
@@ -472,6 +483,7 @@ export async function runCase(
   reasons: readonly string[] = [],
   faults?: string,
   probe?: RssProbe,
+  requestProbe?: RequestProbe,
 ): Promise<{
   exitCode: number
   out: string
@@ -519,13 +531,18 @@ export async function runCase(
     await armFaults(faults, c.faults)
   }
   let unspent: string[] = []
+  let requests: string[] = []
   let result: ExecResult
   let elapsed: number
   if (c.expect.rss !== undefined && probe === undefined)
     throw new Error(`case ${c.id}: rss needs the node runner's probe`)
   const base = c.expect.rss === undefined ? null : (probe?.baseline(c.id) ?? null)
   try {
-    result = await ws.shell(c.command, c.session === undefined ? {} : { sessionId: c.session })
+    const run = () => ws.shell(c.command, c.session === undefined ? {} : { sessionId: c.session })
+    if (c.expect.requests !== undefined) {
+      if (!requestProbe) throw new Error(`case ${c.id}: requests need the node runner's probe`)
+      ;[result, requests] = await requestProbe(faults, c.expect.requests, run)
+    } else result = await run()
     elapsed = (performance.now() - start) / 1000
   } finally {
     if (c.faults !== undefined && faults !== undefined) unspent = await disarmFaults(faults)
@@ -553,6 +570,7 @@ export async function runCase(
     notes: [
       ...undecodable({ stdout: result.stdout, stderr: result.stderr }),
       ...unspent,
+      ...requests,
       ...(checks ? explainNotes(predicted, recorded, result.exitCode, out, err) : []),
     ],
   }

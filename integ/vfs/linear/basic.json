@@ -1,8 +1,42 @@
 {
   "cases": [
     {
-      "id": "ln_root_ls",
+      "id": "ln_projects_ls",
       "seq": 560000,
+      "targets": [
+        "linear"
+      ],
+      "clear_cache": true,
+      "command": "ls /issues/teams/PLAT__Platform__team_plat/projects",
+      "expect": {
+        "exit": 0,
+        "stdout": "Search__prj_search.json\n",
+        "stderr": "",
+        "requests": [
+          {
+            "method": "POST",
+            "path": "/graphql",
+            "operation": "Teams",
+            "variables": { "after": null, "first": 50 }
+          },
+          {
+            "method": "POST",
+            "path": "/graphql",
+            "operation": "TeamProjects",
+            "variables": { "teamId": "team_plat", "after": null, "first": 50 }
+          },
+          {
+            "method": "POST",
+            "path": "/graphql",
+            "operation": "TeamIssues",
+            "variables": { "teamId": "team_plat", "filter": { "project": { "id": { "in": ["prj_search"] } } }, "after": null, "first": 50 }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ln_root_ls",
+      "seq": 560001,
       "targets": [
         "linear"
       ],
@@ -15,7 +49,7 @@
     },
     {
       "id": "ln_teams_ls",
-      "seq": 560001,
+      "seq": 560002,
       "targets": [
         "linear"
       ],
@@ -28,7 +62,7 @@
     },
     {
       "id": "ln_team_children_ls",
-      "seq": 560002,
+      "seq": 560003,
       "targets": [
         "linear"
       ],
@@ -41,7 +75,7 @@
     },
     {
       "id": "ln_issues_ls",
-      "seq": 560003,
+      "seq": 560004,
       "targets": [
         "linear"
       ],
@@ -54,7 +88,7 @@
     },
     {
       "id": "ln_members_ls",
-      "seq": 560004,
+      "seq": 560005,
       "targets": [
         "linear"
       ],
@@ -62,19 +96,6 @@
       "expect": {
         "exit": 0,
         "stdout": "Alex_Kim__usr_alex.json\nSam_Rivera__usr_sam.json\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "ln_projects_ls",
-      "seq": 560005,
-      "targets": [
-        "linear"
-      ],
-      "command": "ls /issues/teams/PLAT__Platform__team_plat/projects",
-      "expect": {
-        "exit": 0,
-        "stdout": "Search__prj_search.json\n",
         "stderr": ""
       }
     },

@@ -150,7 +150,7 @@ PROMPTS = [
     },
 ]
 
-DATASETS = ["eval-basic", "eval-empty"]
+DATASETS = ["eval-basic", "eval-empty", "eval-paged"]
 
 DATASET_ITEMS = [
     {
@@ -165,6 +165,14 @@ DATASET_ITEMS = [
         "input": {"question": "capital of japan"},
         "expectedOutput": {"answer": "tokyo"},
     },
+    *[
+        {
+            "id": f"paged-{i:03d}",
+            "datasetName": "eval-paged",
+            "input": {"index": i},
+        }
+        for i in range(101)
+    ],
 ]
 
 

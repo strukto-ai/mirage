@@ -38,7 +38,7 @@ class RecordingTransport implements JaegerTransport {
   request(path: string, query?: Record<string, string | number | undefined>): Promise<unknown> {
     this.calls.push(query === undefined ? { path } : { path, query })
     const body = this.bodies[path]
-    if (body === undefined) return Promise.resolve({ data: [] })
+    if (body === undefined) return Promise.resolve({ operations: [] })
     return Promise.resolve(body)
   }
 }
@@ -51,8 +51,13 @@ function spec(virtual: string): PathSpec {
   return new PathSpec({ virtual, directory: virtual, vfsPath: stripSlash(virtual) })
 }
 
-const SERVICES = { '/api/services': { data: ['checkout'] } }
-const LISTED = { ...SERVICES, '/api/traces': { data: [{ traceID: TRACE_A }] } }
+const SERVICES = { '/api/v3/services': { services: ['checkout'] } }
+const LISTED = {
+  ...SERVICES,
+  '/api/v3/traces': {
+    result: { resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: TRACE_A }] }] }] },
+  },
+}
 
 async function mountedStat(transport: JaegerTransport, path: string): Promise<FileStat> {
   const ws = new Workspace({ '/j/': new JaegerVFS({ accessor: accessor(transport) }) })

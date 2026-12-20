@@ -144,25 +144,16 @@ def normalize_project(
     }
 
 
-def project_issue_rows(
-    issues: list[dict[str, Any]], project_id: str | None
-) -> list[dict[str, Any]]:
-    rows = []
-    for issue in issues:
-        if pick_string(as_object(issue.get("project")), "id") != project_id:
-            continue
-        state = as_object(issue.get("state"))
-        rows.append(
-            {
-                "issue_id": pick_string(issue, "id"),
-                "issue_key": pick_string(issue, "identifier"),
-                "title": pick_string(issue, "title"),
-                "state_id": pick_string(state, "id"),
-                "state_name": pick_string(state, "name"),
-                "url": pick_string(issue, "url"),
-            }
-        )
-    return rows
+def normalize_project_issue(issue: dict[str, Any]) -> dict[str, Any]:
+    state = as_object(issue.get("state"))
+    return {
+        "issue_id": pick_string(issue, "id"),
+        "issue_key": pick_string(issue, "identifier"),
+        "title": pick_string(issue, "title"),
+        "state_id": pick_string(state, "id"),
+        "state_name": pick_string(state, "name"),
+        "url": pick_string(issue, "url"),
+    }
 
 
 def normalize_label(label: dict[str, Any]) -> dict[str, Any]:

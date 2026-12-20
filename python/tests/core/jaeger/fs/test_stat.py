@@ -58,7 +58,7 @@ def listed_traces(ids):
     return patch(
         "mirage.core.jaeger.fs.readdir.fetch_traces",
         new_callable=AsyncMock,
-        return_value=[{"traceID": tid} for tid in ids],
+        return_value={tid: {"resourceSpans": []} for tid in ids},
     )
 
 
@@ -120,7 +120,7 @@ async def test_stat_listed_trace():
     assert result.content == ContentType.JSON
     assert result.extra["trace_id"] == TRACE_A
     # The listing that proved existence also carried the rendered size.
-    assert result.size == len(json_bytes({"traceID": TRACE_A}))
+    assert result.size == len(json_bytes({"resourceSpans": []}))
 
 
 @pytest.mark.asyncio

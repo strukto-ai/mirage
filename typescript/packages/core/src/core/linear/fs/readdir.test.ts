@@ -76,14 +76,26 @@ describe('linear readdir projects', () => {
       ],
     })
     await linear.run.recordRequests()
+    const limited = await readdir(
+      linear.accessor(),
+      spec('/teams/ENG__Engineering__TEAM1/projects'),
+      new FileStat({ name: 'projects', type: FileType.DIRECTORY }),
+      null,
+      1,
+    )
+    expect(limited).toMatchObject({ partial: true })
+    expect(names(limited)).toEqual(['Mount__PROJ1.json'])
     const out = await readdir(
       linear.accessor(),
       spec('/teams/ENG__Engineering__TEAM1/projects'),
       new FileStat({ name: 'projects', type: FileType.DIRECTORY }),
     )
     expect(names(out)).toHaveLength(2)
+    const projects = (await linear.asked()).filter(([name]) => name === 'TeamProjects')
+    expect(projects.map(([, v]) => v.first)).toEqual([1, 50])
     const issues = (await linear.asked()).filter(([name]) => name === 'TeamIssues')
     expect(issues.map(([, variables]) => variables.filter)).toEqual([
+      { project: { id: { in: ['PROJ1'] } } },
       { project: { id: { in: ['PROJ1', 'PROJ2'] } } },
     ])
   })

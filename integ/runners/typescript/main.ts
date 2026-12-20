@@ -21,6 +21,7 @@ import { ConcurrencyLimiter } from '@struktoai/mirage-core/concurrency/limiter'
 import { ADAPTERS, openConsistency } from './adapters/index.ts'
 import type { EmitRow, ServiceEnv, Target, TargetRunner } from './harness.ts'
 import { bindMount, compare, ruleReasons, runCase, type Case } from './execution.ts'
+import { requestBudget } from './request_budget.ts'
 import { RSS } from './rss.ts'
 import { caseIds, parseSlice, selectSlice, targetCases } from './suite_slice.ts'
 import {
@@ -250,6 +251,7 @@ async function runCapacityCase(
       [],
       faults,
       RSS,
+      requestBudget,
     )
     emit?.push({
       target: target.id,
@@ -364,6 +366,7 @@ export async function runTarget(
         reasons,
         faults,
         RSS,
+        requestBudget,
       )
       if (emit !== null) {
         emit.push({

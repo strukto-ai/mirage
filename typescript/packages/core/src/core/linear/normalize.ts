@@ -119,7 +119,7 @@ export function normalizeProject(
     teamId: string
     teamKey: string | null
     teamName: string | null
-    issues: ReturnType<typeof projectIssueRows>
+    issues: ReturnType<typeof normalizeProjectIssue>[]
   },
 ) {
   const lead = asObject(project.lead)
@@ -178,20 +178,16 @@ export function normalizeDocument(document: JsonObject) {
   }
 }
 
-export function projectIssueRows(issues: readonly JsonObject[], projectId: string | null) {
-  return issues
-    .filter((issue) => pickString(asObject(issue.project), 'id') === projectId)
-    .map((issue) => {
-      const state = asObject(issue.state)
-      return {
-        issue_id: pickString(issue, 'id'),
-        issue_key: pickString(issue, 'identifier'),
-        title: pickString(issue, 'title'),
-        state_id: pickString(state, 'id'),
-        state_name: pickString(state, 'name'),
-        url: pickString(issue, 'url'),
-      }
-    })
+export function normalizeProjectIssue(issue: JsonObject) {
+  const state = asObject(issue.state)
+  return {
+    issue_id: pickString(issue, 'id'),
+    issue_key: pickString(issue, 'identifier'),
+    title: pickString(issue, 'title'),
+    state_id: pickString(state, 'id'),
+    state_name: pickString(state, 'name'),
+    url: pickString(issue, 'url'),
+  }
 }
 
 // The fields of an issue's JSON Linear's issue search reads; every other field

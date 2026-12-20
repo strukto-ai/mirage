@@ -13,13 +13,29 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JaegerAccessor } from '../../../accessor/jaeger.ts'
+import { soleCommandStarted } from '../../../cache/index/scope.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { DirListing, FileStat, FileType } from '../../../types.ts'
 import { makeReaddir } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { jsonBytes } from '../../render/json.ts'
-import { fetchOperations, fetchServices, fetchTraces, isTraceId } from '../client.ts'
+import { fetchOperations, fetchServices, fetchTraces } from '../client.ts'
 import { OPERATIONS_FILE, TOP_LEVEL_DIRS, detectScope } from '../scope.ts'
+
+/**
+ * Share one service list between a command's listing and guards, only for
+ * the latest command and for at most the listing trust window. Direct
+ * calls and fresh mounts always ask Jaeger.
+ */
+function serviceNames(accessor: JaegerAccessor): Promise<string[]> {
+  const started = soleCommandStarted()
+  if (started === null) return fetchServices(accessor.transport)
+  if (accessor.servicesStarted !== started) {
+    accessor.serviceNames.clear()
+    accessor.servicesStarted = started
+  }
+  return accessor.serviceNames.get(started, () => fetchServices(accessor.transport))
+}
 
 /**
  * Throw ENOENT unless the service is known to Jaeger.
@@ -33,7 +49,7 @@ export async function assertService(
   service: string,
   virtual: string,
 ): Promise<void> {
-  const services = await fetchServices(accessor.transport)
+  const services = await serviceNames(accessor)
   if (!services.includes(service)) throw enoent(virtual)
 }
 
@@ -60,7 +76,7 @@ export const EXTRAS = {
 }
 
 async function listServices(accessor: JaegerAccessor, _match: ScopeMatch): Promise<FileStat[]> {
-  const services = await fetchServices(accessor.transport)
+  const services = await serviceNames(accessor)
   return services.map((service) => new FileStat({ name: service, type: FileType.DIRECTORY }))
 }
 
@@ -91,9 +107,7 @@ async function listTraces(accessor: JaegerAccessor, match: ScopeMatch): Promise<
   if (to !== undefined && to !== '') opts.toTimestamp = to
   const traces = await fetchTraces(accessor.transport, service, opts)
   const rows: FileStat[] = []
-  for (const trace of traces) {
-    const traceId = typeof trace.traceID === 'string' ? trace.traceID : ''
-    if (!isTraceId(traceId)) continue
+  for (const [traceId, trace] of traces) {
     // The search endpoint returns complete trace documents, so the rendered
     // size is free here. Span order may differ from the by-id fetch, but
     // reordering the same spans leaves the byte length equal.
@@ -105,8 +119,7 @@ async function listTraces(accessor: JaegerAccessor, match: ScopeMatch): Promise<
       }),
     )
   }
-  // The newest defaultTraceLimit traces: one that ages out of the page is
-  // still in Jaeger, so the listing evicts nothing.
+  // A limited search can omit a trace that is still readable by id.
   return new DirListing({ entries: rows, window: true })
 }
 

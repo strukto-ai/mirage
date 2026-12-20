@@ -1,13 +1,24 @@
 import { materialize } from '../../../io/types.ts'
 import type { WandbAccessor } from '../../../accessor/wandb.ts'
-import { FileType, type PathSpec } from '../../../types.ts'
-import { eisdir, enoent } from '../../../errors/fs.ts'
+import { type FileRead, FileType, type PathSpec } from '../../../types.ts'
+import { eisdir, enoent, isAborting } from '../../../errors/fs.ts'
+import { getLogger } from '../../../utils/log.ts'
 import { jsonBytes, jsonlBytes } from '../../render/json.ts'
 import { LEAVES, parts, runVars } from '../pathing.ts'
-import { RUN, RUN_CONFIG, RUN_SUMMARY } from '../queries.ts'
+import { RUN, RUN_CONFIG, RUN_CONFIG_SUMMARY, RUN_SUMMARY } from '../queries.ts'
+import type { Run, RunVariables } from '../types.ts'
 import { runMetadata } from '../metadata.ts'
 import { parentSpec, rowsOf } from '../../hierarchy/probe.ts'
-import { readdir } from './readdir.ts'
+import { leaf, readdir } from './readdir.ts'
+
+const logger = getLogger('mirage.core.wandb.fs.read')
+
+const METADATA = new Map([
+  ['run.json', RUN],
+  ['config.json', RUN_CONFIG],
+  ['summary.json', RUN_SUMMARY],
+])
+
 async function isDirectory(
   accessor: WandbAccessor,
   path: PathSpec,
@@ -32,28 +43,88 @@ export async function* readStream(
       return
     }
   }
-  if (ps.length !== 4 || !LEAVES.includes(ps[3] ?? '')) {
+  const name = ps[3]
+  if (ps.length !== 4 || name === undefined || !LEAVES.includes(name)) {
     if (ps.length === 0 || (await isDirectory(accessor, path, ps.at(-1) ?? ''))) throw eisdir(path)
     throw enoent(path)
   }
   const variables = runVars(ps)
-  if (ps[3] === 'history.jsonl') {
+  if (name === 'history.jsonl') {
     for await (const row of accessor.client.history(variables)) yield jsonlBytes([row])
     return
   }
-  const query = ps[3] === 'run.json' ? RUN : ps[3] === 'config.json' ? RUN_CONFIG : RUN_SUMMARY
-  const run = await accessor.client.run(variables, query)
-  if (ps[3] === 'run.json') yield jsonBytes(runMetadata(run, variables))
-  else if (ps[3] === 'config.json') {
+  const run = await accessor.client.run(variables, METADATA.get(name))
+  yield render(name, run, variables)
+}
+
+function render(name: string, run: Run, variables: RunVariables): Uint8Array {
+  if (name === 'run.json') return jsonBytes(runMetadata(run, variables))
+  if (name === 'config.json') {
     const raw = run.config === '' ? '{}' : (run.config ?? '{}')
     const config =
       typeof raw === 'string' ? (JSON.parse(raw) as Record<string, { value: unknown }>) : raw
-    yield jsonBytes(Object.fromEntries(Object.entries(config).map(([k, v]) => [k, v.value])))
-  } else {
-    const raw = run.summaryMetrics === '' ? '{}' : (run.summaryMetrics ?? '{}')
-    yield jsonBytes(typeof raw === 'string' ? JSON.parse(raw) : raw)
+    return jsonBytes(Object.fromEntries(Object.entries(config).map(([k, v]) => [k, v.value])))
+  }
+  const raw = run.summaryMetrics === '' ? '{}' : (run.summaryMetrics ?? '{}')
+  return jsonBytes(typeof raw === 'string' ? JSON.parse(raw) : raw)
+}
+
+/** Combine only distinct metadata files from one run in a single request. */
+export function readMany(
+  accessor: WandbAccessor,
+  paths: readonly PathSpec[],
+  inlineBytes?: number,
+): AsyncIterable<FileRead> | null {
+  const firstPath = paths[0]
+  if (
+    firstPath === undefined ||
+    paths.length < 2 ||
+    paths.length > METADATA.size ||
+    (inlineBytes !== undefined && inlineBytes <= 0)
+  )
+    return null
+  const first = parts(accessor, firstPath)
+  if (first.length !== 4) return null
+  const prefix = first.slice(0, 3).join('/') + '/'
+  const files = new Map<string, PathSpec>()
+  for (const path of paths) {
+    if (!path.vfsPath.startsWith(prefix)) return null
+    const name = path.vfsPath.slice(prefix.length)
+    if (!METADATA.has(name) || files.has(name)) return null
+    files.set(name, path)
+  }
+  return readGroup(accessor, runVars(first), files, inlineBytes)
+}
+
+async function* readGroup(
+  accessor: WandbAccessor,
+  variables: RunVariables,
+  files: Map<string, PathSpec>,
+  left?: number,
+): AsyncGenerator<FileRead> {
+  try {
+    const run = files.has('run.json')
+      ? await accessor.client.run(variables, RUN, {
+          config: files.has('config.json'),
+          summary: files.has('summary.json'),
+        })
+      : await accessor.client.run(variables, RUN_CONFIG_SUMMARY)
+    for (const [name, path] of files) {
+      if (left === 0) break
+      const data = render(name, run, variables)
+      if (left !== undefined) {
+        if (data.byteLength > left) continue
+        left -= data.byteLength
+      }
+      yield { path, data, stat: leaf(name) }
+    }
+  } catch (error) {
+    if (isAborting(error)) throw error
+    const kind = error instanceof Error ? error.constructor.name : typeof error
+    logger.debug?.(`W&B batch left to individual reads: ${kind}`)
   }
 }
+
 export async function read(accessor: WandbAccessor, path: PathSpec): Promise<Uint8Array> {
   return materialize(readStream(accessor, path))
 }

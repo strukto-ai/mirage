@@ -89,17 +89,31 @@ async def test_readdir_projects_asks_only_for_their_issues(
         }
     )
     await linear_account.run.record_requests()
+    limited = await readdir(
+        accessor,
+        _at(f"{ENG}/projects"),
+        FileStat(name="projects", type=FileType.DIRECTORY),
+        limit=1,
+    )
+    assert limited.partial
+    assert [row.name for row in limited.entries] == ["Mount__PROJ1.json"]
     result = await readdir(
         accessor,
         _at(f"{ENG}/projects"),
         FileStat(name="projects", type=FileType.DIRECTORY),
     )
     assert len(result) == 2
+    assert [
+        v["first"]
+        for name, v in await linear_account.asked()
+        if name == "TeamProjects"
+    ] == [1, 50]
     issues = [
         v for name, v in await linear_account.asked() if name == "TeamIssues"
     ]
     assert [v["filter"] for v in issues] == [
-        {"project": {"id": {"in": ["PROJ1", "PROJ2"]}}}
+        {"project": {"id": {"in": ["PROJ1"]}}},
+        {"project": {"id": {"in": ["PROJ1", "PROJ2"]}}},
     ]
 
 

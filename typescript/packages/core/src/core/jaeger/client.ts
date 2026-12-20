@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { JsonObject } from '../../types.ts'
+import { asObject, records, stringOf } from '../../utils/records.ts'
 import type { JaegerConfig } from '../../vfs/jaeger/config.ts'
 import { apiRequest, buildUrl } from '../api/client.ts'
 import { ApiError } from '../api/errors.ts'
@@ -41,26 +43,16 @@ export interface JaegerTransport {
   request(path: string, query?: Record<string, string | number | undefined>): Promise<unknown>
 }
 
-// The parse comes before the status check, so a non-JSON error body reports
-// as invalid JSON rather than a bare status, matching the old transport.
 function errorOf(response: Response, text: string): JaegerApiError {
+  const fallback = `Jaeger API error: HTTP ${String(response.status)}`
   let body: unknown
   try {
     body = JSON.parse(text)
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return new JaegerApiError(`Jaeger API: invalid JSON: ${msg}`, response.status)
+  } catch {
+    return new JaegerApiError(fallback, response.status)
   }
-  let message = `Jaeger API error: HTTP ${String(response.status)}`
-  if (body !== null && typeof body === 'object') {
-    const errors = (body as Record<string, unknown>).errors
-    if (Array.isArray(errors) && errors.length > 0) {
-      const first = errors[0] as Record<string, unknown> | undefined
-      const msg = first?.msg
-      if (typeof msg === 'string' && msg !== '') message = msg
-    }
-  }
-  return new JaegerApiError(message, response.status)
+  const error = asObject(asObject(body).error)
+  return new JaegerApiError(stringOf(error, 'message') || fallback, response.status)
 }
 
 export class HttpJaegerTransport implements JaegerTransport {
@@ -95,38 +87,54 @@ export class HttpJaegerTransport implements JaegerTransport {
   }
 }
 
-function dataList(body: unknown): unknown[] {
-  if (body === null || typeof body !== 'object') return []
-  const data = (body as Record<string, unknown>).data
-  return Array.isArray(data) ? data : []
-}
-
-function micros(iso: string | undefined, fallback: number): number {
-  if (iso === undefined || iso === '') return fallback
-  const parsed = Date.parse(iso)
-  if (Number.isNaN(parsed)) return fallback
-  return parsed * 1000
+/**
+ * A single OTLP scope can carry spans from several traces. A distributed
+ * trace can span multiple resources. Keep envelope order and share the
+ * original span objects while grouping each trace under its own id.
+ */
+function traceDocuments(payload: unknown): Map<string, { resourceSpans: JsonObject[] }> {
+  const resources = asObject(asObject(payload).result).resourceSpans
+  if (!Array.isArray(resources)) throw new JaegerApiError('Jaeger response missing resourceSpans')
+  const traces = new Map<string, { resourceSpans: JsonObject[] }>()
+  for (const resource of records(resources)) {
+    const scopes = new Map<string, JsonObject[]>()
+    for (const scope of records(resource.scopeSpans)) {
+      const spans = new Map<string, JsonObject[]>()
+      for (const span of records(scope.spans)) {
+        const id = stringOf(span, 'traceId').toLowerCase()
+        if (!isTraceId(id)) continue
+        const group = spans.get(id) ?? []
+        group.push(span)
+        spans.set(id, group)
+      }
+      for (const [id, group] of spans) {
+        const grouped = scopes.get(id) ?? []
+        grouped.push({ ...scope, spans: group })
+        scopes.set(id, grouped)
+      }
+    }
+    for (const [id, grouped] of scopes) {
+      const trace = traces.get(id) ?? { resourceSpans: [] }
+      trace.resourceSpans.push({ ...resource, scopeSpans: grouped })
+      traces.set(id, trace)
+    }
+  }
+  return traces
 }
 
 export async function fetchServices(transport: JaegerTransport): Promise<string[]> {
-  const body = await transport.request('/api/services')
-  return dataList(body).map((name) => String(name))
+  const { services } = asObject(await transport.request('/api/v3/services'))
+  if (!Array.isArray(services)) throw new JaegerApiError('Jaeger response missing services')
+  return services.filter((name): name is string => typeof name === 'string')
 }
 
-/**
- * List operations recorded for a service.
- *
- * An unknown service yields an empty list rather than an error, so callers
- * that need existence semantics must check the service list first.
- */
 export async function fetchOperations(
   transport: JaegerTransport,
   service: string,
 ): Promise<Record<string, unknown>[]> {
-  const body = await transport.request('/api/operations', { service })
-  return dataList(body).filter(
-    (row): row is Record<string, unknown> => row !== null && typeof row === 'object',
-  )
+  const { operations } = asObject(await transport.request('/api/v3/operations', { service }))
+  if (!Array.isArray(operations)) throw new JaegerApiError('Jaeger response missing operations')
+  return records(operations)
 }
 
 export interface FetchTracesOptions {
@@ -135,37 +143,37 @@ export interface FetchTracesOptions {
   toTimestamp?: string
 }
 
-/**
- * Search traces for a service within an explicit time window.
- *
- * `service` is required by the API and `lookback` is ignored, so the window is
- * always sent as explicit microsecond bounds.
- */
+/** Search a service's complete traces within the v3 query window. */
 export async function fetchTraces(
   transport: JaegerTransport,
   service: string,
   opts: FetchTracesOptions = {},
-): Promise<Record<string, unknown>[]> {
-  const body = await transport.request('/api/traces', {
-    service,
-    limit: opts.limit ?? 100,
-    start: micros(opts.fromTimestamp, 0),
-    end: micros(opts.toTimestamp, Date.now() * 1000),
-  })
-  return dataList(body).filter(
-    (row): row is Record<string, unknown> => row !== null && typeof row === 'object',
-  )
+): Promise<Map<string, { resourceSpans: JsonObject[] }>> {
+  try {
+    return traceDocuments(
+      await transport.request('/api/v3/traces', {
+        'query.service_name': service,
+        'query.search_depth': opts.limit ?? 100,
+        'query.start_time_min': opts.fromTimestamp ?? '1970-01-01T00:00:00Z',
+        'query.start_time_max': opts.toTimestamp ?? new Date().toISOString(),
+      }),
+    )
+  } catch (err) {
+    if (err instanceof JaegerApiError && err.status === 404 && err.message === 'No traces found')
+      return new Map()
+    throw err
+  }
 }
 
 export async function fetchTrace(
   transport: JaegerTransport,
   traceId: string,
 ): Promise<Record<string, unknown>> {
-  const body = await transport.request(`/api/traces/${encodeURIComponent(traceId)}`)
-  const traces = dataList(body).filter(
-    (row): row is Record<string, unknown> => row !== null && typeof row === 'object',
+  const traces = traceDocuments(
+    await transport.request(`/api/v3/traces/${encodeURIComponent(traceId)}`),
   )
-  const first = traces[0]
-  if (first === undefined) throw new JaegerApiError('trace not found', 404)
-  return first
+  const key = traceId.toLowerCase()
+  const trace = traces.get(key) ?? traces.get(key.padStart(32, '0'))
+  if (trace === undefined) throw new JaegerApiError('trace not found', 404)
+  return trace
 }

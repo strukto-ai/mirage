@@ -18,7 +18,7 @@ from dataclasses import replace
 
 import pytest
 
-from mirage.errors.fs import enotdir, enotsup, walk_declined
+from mirage.errors.fs import eacces, enotdir, enotsup, walk_declined
 from mirage.errors.types import WalkLimitError
 from mirage.io.types import IOResult
 from mirage.types import FileStat, FileType, PathSpec
@@ -116,6 +116,71 @@ async def test_deferred_first_level_is_not_cut_by_the_subtree_bound():
     )
     assert await listing(PathSpec.from_str_path("/m")) == ["/m/a", "/m/b"]
     assert limits == [1, None]
+
+
+@pytest.mark.asyncio
+async def test_a_prefetch_failure_reaches_only_its_own_sibling():
+    calls = []
+    mount = _Mount()
+
+    async def read(path, *, level=False):
+        assert level
+        calls.append(path.virtual)
+        if path.virtual == "/":
+            return {name: FileStat(name=name, type=DIR) for name in "ab"}
+        if path.virtual == "/b":
+            raise eacces(path)
+        return {"leaf": FileStat(name="leaf", type=FILE)}
+
+    async with aclosing(SiblingReads(lambda _: 4)) as reads:
+        listing, _ = tree_walk(
+            read, mount.readdir, mount.stat, whole=False, reads=reads
+        )
+        assert await listing(PathSpec.from_str_path("/")) == ["/a", "/b"]
+        assert await listing(PathSpec.from_str_path("/a")) == ["/a/leaf"]
+        with pytest.raises(PermissionError):
+            await listing(PathSpec.from_str_path("/b"))
+    assert sorted(calls) == ["/", "/a", "/b"]
+    assert not mount.calls
+
+
+@pytest.mark.asyncio
+async def test_deferred_root_batch_distinguishes_empty_from_unavailable():
+    dirs = {name: FileStat(name=name, type=DIR) for name in "ab"}
+    rows = {"b/file": FileStat(name="file", type=FILE)}
+    mount = _Mount(rows, level=dirs)
+    read = defer_subtrees(mount.read_tree)
+    root = PathSpec.from_str_path("/")
+    assert await read(root) is None
+    assert await read(root, level=True) == dirs
+    assert await read(PathSpec.from_str_path("/a")) == {}
+    assert await read(PathSpec.from_str_path("/b")) == {"file": rows["b/file"]}
+    assert mount.levels == ["/"]
+    assert mount.asked == ["/"]
+
+    unavailable = defer_subtrees(_Mount(level=dirs).read_tree)
+    assert await unavailable(root) is None
+    assert await unavailable(PathSpec.from_str_path("/a")) is None
+
+
+@pytest.mark.asyncio
+async def test_deferred_probe_falls_back_only_for_an_unavailable_level():
+    root = PathSpec.from_str_path("/m")
+    rows = _found()
+    calls = []
+
+    async def read(path, *, limit=None, level=False):
+        calls.append((level, limit))
+        if level:
+            raise enotsup("ram", "read_tree", path)
+        return rows
+
+    assert await defer_subtrees(read)(root, limit=4) is rows
+    assert calls == [(True, 4), (False, 4)]
+    mount = _Mount(refuse=lambda _vfs, _op, path: eacces(path))
+    with pytest.raises(PermissionError):
+        await defer_subtrees(mount.read_tree)(root)
+    assert not mount.asked
 
 
 @pytest.mark.asyncio
@@ -443,8 +508,9 @@ async def test_a_level_lists_its_directory_and_answers_its_childrens_stats():
 
 
 @pytest.mark.asyncio
-async def test_a_level_that_gives_way_is_asked_once():
-    mount = _Mount()
+@pytest.mark.parametrize("refuse", [None, enotsup])
+async def test_a_level_that_gives_way_is_asked_once(refuse):
+    mount = _Mount(refuse=refuse)
     readdir, _ = tree_walk(mount.read_tree, mount.readdir, mount.stat, False)
     for _ in range(2):
         await readdir(PathSpec.from_str_path("/m"))
@@ -475,11 +541,14 @@ async def test_a_dotted_or_refused_operand_is_never_answered_from_an_earlier_ans
     dotted = PathSpec.from_str_path("/m/x/../a", cwd="/")
     await stat(dotted)
     await readdir(dotted)
+    assert (await stat(PathSpec.from_str_path("/m/a/b.txt"))).size == 2
+    assert (await stat(PathSpec.from_str_path("/m/b.txt"))).size == 2
+    await stat(PathSpec.from_str_path("/outside"))
     refused = replace(PathSpec.from_str_path("/m/e"), walk_error="ENOENT")
     await stat(refused)
     await readdir(refused)
     assert mount.asked == ["/m", "/m/a", "/m/e"]
-    assert mount.calls == ["stat /m/a", "stat /m/e"]
+    assert mount.calls == ["stat /m/a", "stat /outside", "stat /m/e"]
 
 
 def _limits(limits: dict[str, int]) -> MountView:
@@ -508,7 +577,7 @@ async def test_shortcuts_check_the_landing_and_dispatch_the_original_path():
         descendants=lambda path: ["/m/d/sub"] if path == "/m/d" else [],
     )
 
-    async def dispatch(name, path, **options):
+    async def dispatch(name, path, /, **options):
         calls.append((name, path, options))
         if name == "walk_tree":
             raise walk_declined("ram", name, path)
@@ -550,11 +619,81 @@ async def test_shortcuts_check_the_landing_and_dispatch_the_original_path():
     ]
 
 
+@pytest.mark.asyncio
+async def test_streamed_walk_declines_shortcuts_but_preserves_access_errors():
+    rows = _found()
+    mounts = replace(_limits({"/": -1}), answers=lambda *_: True)
+
+    async def stream():
+        yield list(rows.items())
+
+    async def dispatch(name, path, /, **options):
+        assert options == {"nofollow": True}
+        if path.virtual == "/unsupported":
+            raise enotsup("ram", name, path)
+        if path.virtual == "/link":
+            raise enotdir(path)
+        if path.virtual == "/denied":
+            raise eacces(path)
+        return (stream() if name == "walk_tree" else rows), IOResult()
+
+    root = PathSpec.from_str_path("/")
+    read = dispatched_read_tree(dispatch, mounts, None, crossing=False)
+    assert await read(root) is rows
+    walk = dispatched_walk_tree(dispatch, mounts, None)
+    pages = await walk(root)
+    assert pages is not None
+    assert [page async for page in pages] == [list(rows.items())]
+    for path in ("/unsupported", "/link"):
+        assert await walk(PathSpec.from_str_path(path)) is None
+    with pytest.raises(PermissionError):
+        await walk(PathSpec.from_str_path("/denied"))
+
+
 STOP = "stopped after {} files (walk_limit); narrow the path"
 
 
 async def _forty_names(path: PathSpec, limit: int | None = None) -> list[str]:
     return [f"{path.virtual}/{i}" for i in range(40)]
+
+
+@pytest.mark.asyncio
+async def test_uncapped_listing_preserves_depth_without_spending():
+    root = PathSpec.from_str_path("/m")
+    budget = WalkBudget(root, None)
+
+    async def readdir(path, **options):
+        assert path is root
+        assert options == {"remaining_depth": 3}
+        return ["/m/a", "/m/b"]
+
+    assert await budget.listing(readdir, root, remaining_depth=3) == [
+        "/m/a",
+        "/m/b",
+    ]
+    assert not budget.spent
+
+
+def test_file_fallback_reuses_its_position_without_stopping_the_owner():
+    budget = WalkBudget(PathSpec.from_str_path("/m"), _limits({"/m/": 2}))
+    first = budget.file_charge("/m/a")
+    assert first.check_owner(2)
+    assert first.charge_handler(1)
+    assert first.charge_handler(2)
+    assert budget.spent == {"/m": 1}
+    second = budget.file_charge("/m/b")
+    with pytest.raises(WalkLimitError):
+        second.charge_handler(1)
+    assert not second.charge_handler(1)
+    assert not budget.stopped_at("/m")
+    assert second.charge_handler(2)
+    third = budget.file_charge("/m/c")
+    with pytest.raises(WalkLimitError):
+        third.check_owner(2)
+    assert not third.check_owner(2)
+    assert budget.stopped_at("/m")
+    assert budget.spent == {"/m": 2}
+    assert budget.stopped == [f"/m: {STOP.format(1)}", f"/m: {STOP.format(2)}"]
 
 
 def test_a_walk_budget_stops_once_spent_and_opens_nothing_more():
