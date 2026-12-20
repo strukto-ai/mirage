@@ -48,8 +48,8 @@ from mirage.agents.openai_agents.constants import (
 )
 from mirage.concurrency.limiter import run_blocking
 from mirage.shell.constants import INTERRUPTED_STATUS
+from mirage.workspace.agent.io_text import with_decision_bytes
 from mirage.workspace.snapshot import apply_state_dict, read_tar
-from mirage.workspace.tools.io_text import with_decision_bytes
 from mirage.workspace.workspace import Workspace
 
 logger = logging.getLogger(__name__)

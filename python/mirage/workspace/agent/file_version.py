@@ -16,6 +16,7 @@ import base64
 import hashlib
 import logging
 import posixpath
+from collections.abc import Callable
 
 from mirage.errors.fs import stale_write
 from mirage.utils.path import resolve_path
@@ -40,15 +41,12 @@ def fingerprint(content: bytes) -> str:
 class FileVersionTracker:
     """Refuses a write to a file that moved under the agent.
 
-    Two stamps are kept per path because a read and an edit are
-    different promises: `read` records what the agent was shown, and
-    `read_for_edit` records what it is about to rewrite. A plain write
-    is checked against the read stamp, an edit against the edit stamp.
+    An edit checks the latest read, including a preview, and stamps the
+    version it will modify. A whole-file write checks the version shown
+    in full. A preview of a newer version cannot authorize an overwrite.
 
-    Stamps cover the rendered bytes, which is what the read tool hands
-    the agent. The TypeScript tracker stamps the stored bytes instead;
-    here that would let `edit` search bytes the agent never saw, since
-    this side's read tool has always rendered.
+    Reads, edits and version checks use the same stored bytes. A filetype
+    renderer can produce a view that would corrupt the file if written back.
 
     Args:
         vfs (Files): The file API to read and write through, run as the
@@ -60,9 +58,8 @@ class FileVersionTracker:
         self.vfs = vfs
         self._enabled = enabled
         self._read_versions: dict[str, str] = {}
-        self._edit_versions: dict[str, str] = {}
         self._writes: dict[str, int] = {}
-        self._seen: set[str] = set()
+        self._full_versions: dict[str, str] = {}
 
     def key(self, path: str) -> str:
         """The stamp key for a path: one key per file, not per spelling.
@@ -91,13 +88,27 @@ class FileVersionTracker:
     async def _current_version(self, path: str) -> str | None:
         if not await self.vfs.exists(path):
             return None
-        return fingerprint(await self.vfs.read(path))
+        return fingerprint(await self.vfs.read(path, raw=True))
 
-    async def _assert_version(self, path: str, expected: str) -> None:
-        if await self._current_version(path) != expected:
+    async def _assert_version(
+        self, path: str, key: str, edit_version: str | None
+    ) -> None:
+        expected = (
+            edit_version
+            if edit_version is not None
+            else self._read_versions.get(key)
+        )
+        if expected is None:
+            return
+        incomplete = (
+            edit_version is None and self._full_versions.get(key) != expected
+        )
+        if incomplete or await self._current_version(path) != expected:
             raise stale_write(path)
 
-    async def _record_write(self, path: str, key: str) -> None:
+    async def _record_write(
+        self, path: str, key: str, edit_version: str | None
+    ) -> None:
         # Stamp what a later read will return, not the bytes handed in.
         # A mount whose read op renders answers with something other than
         # what was stored, so stamping the input would make the very next
@@ -108,9 +119,14 @@ class FileVersionTracker:
         version = await self._current_version(path)
         if version is None:
             self._read_versions.pop(key, None)
+            self._full_versions.pop(key, None)
         else:
             self._read_versions[key] = version
-        self._edit_versions.pop(key, None)
+            if (
+                edit_version is None
+                or self._full_versions.get(key) == edit_version
+            ):
+                self._full_versions[key] = version
 
     def has_read(self, path: str) -> bool:
         """Whether a write may overwrite the file: the agent was shown all
@@ -121,18 +137,13 @@ class FileVersionTracker:
         Args:
             path (str): Virtual path.
         """
-        return not self._enabled or self.key(path) in self._seen
+        if not self._enabled:
+            return True
+        key = self.key(path)
+        version = self._full_versions.get(key)
+        return version is not None and version == self._read_versions.get(key)
 
-    def mark_seen(self, path: str) -> None:
-        """Record that the agent was shown all of the file.
-
-        Args:
-            path (str): Virtual path.
-        """
-        if self._enabled:
-            self._seen.add(self.key(path))
-
-    async def read(self, path: str) -> bytes:
+    async def read(self, path: str) -> tuple[bytes, Callable[[], None]]:
         """Read a file and record what the agent was shown.
 
         The bytes fetched may predate a write that lands while the read
@@ -145,43 +156,57 @@ class FileVersionTracker:
             path (str): Virtual path.
 
         Returns:
-            bytes: The stored bytes.
+            tuple[bytes, Callable[[], None]]: The stored bytes and a
+            callback to use only when this entire version was shown.
         """
         key = self.key(path)
         writes = self._writes.get(key)
-        content = await self.vfs.read(path)
-        if not self._enabled:
-            return content
-        if self._writes.get(key) != writes:
-            content = await self.vfs.read(path)
-        self._read_versions[key] = fingerprint(content)
-        return content
+        content = await self.vfs.read(path, raw=True)
+        version = None
+        if self._enabled:
+            if self._writes.get(key) != writes:
+                content = await self.vfs.read(path, raw=True)
+            version = fingerprint(content)
+            self._read_versions[key] = version
 
-    async def read_for_edit(self, path: str) -> bytes:
+        def mark_seen() -> None:
+            if version is not None and self._read_versions.get(key) == version:
+                self._full_versions[key] = version
+
+        return content, mark_seen
+
+    async def read_for_edit(self, path: str, edits: dict[str, str]) -> str:
         """Read a file the agent is about to rewrite.
 
         Args:
             path (str): Virtual path.
+            edits (dict[str, str]): Version stamps for this edit batch.
 
         Returns:
-            bytes: The stored bytes.
+            str: The stored text, preserving a leading byte order mark.
 
         Raises:
             StaleWriteError: The file moved since it was last read.
+            ValueError: The file cannot be edited as UTF-8 text.
         """
-        content = await self.vfs.read(path)
-        if not self._enabled:
-            return content
         key = self.key(path)
-        version = fingerprint(content)
-        read_version = self._read_versions.get(key)
-        if read_version is not None and read_version != version:
+        content = await self.vfs.read(path, raw=True)
+        version = fingerprint(content) if self._enabled else None
+        if (
+            version is not None
+            and self._read_versions.get(key, version) != version
+        ):
             raise stale_write(path)
-        self._edit_versions[key] = version
-        return content
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"file '{path}' is not valid UTF-8") from exc
+        if version is not None:
+            edits[key] = version
+        return text
 
     async def batch_write(
-        self, files: list[tuple[str, str]], edits: bool = False
+        self, files: list[tuple[str, str]], edits: dict[str, str] | None = None
     ) -> list[Exception | None]:
         """Write files, one or several, refusing all of them when any
         moved since it was read: every stamp is checked before any file
@@ -195,8 +220,8 @@ class FileVersionTracker:
         Args:
             files (list[tuple[str, str]]): each virtual path with its
                 text; no file twice.
-            edits (bool): check each file against the stamp its read for
-                edit took (``read_for_edit``), rather than its read stamp.
+            edits (dict[str, str] | None): Consume the stamps from this
+                batch's read_for_edit calls before any I/O.
 
         Returns:
             list[Exception | None]: one answer per file, in order: None
@@ -205,26 +230,28 @@ class FileVersionTracker:
         Raises:
             StaleWriteError: A file moved since it was last read.
         """
-        keys = [self.key(path) for path, _ in files]
+        pending: list[tuple[str, str, str | None]] = []
+        for path, _ in files:
+            key = self.key(path)
+            version = edits.pop(key, None) if edits is not None else None
+            if self._enabled and edits is not None and version is None:
+                raise stale_write(path)
+            pending.append((path, key, version))
         if self._enabled:
-            stamps = self._edit_versions if edits else self._read_versions
-            for (path, _), key in zip(files, keys, strict=True):
-                expected = stamps.get(key)
-                if expected is not None:
-                    await self._assert_version(path, expected)
+            for path, key, version in pending:
+                await self._assert_version(path, key, version)
         outcomes = await self.vfs.batch_write(
             [(path, content.encode("utf-8")) for path, content in files]
         )
-        for (path, _), key, outcome in zip(files, keys, outcomes, strict=True):
+        for (path, key, version), outcome in zip(
+            pending, outcomes, strict=True
+        ):
             if outcome is not None:
                 continue
             try:
-                await self._record_write(path, key)
+                await self._record_write(path, key, version)
             except Exception as exc:
                 logger.debug(
                     "stamping %s after its write failed: %s", path, exc
                 )
-                continue
-            if self._enabled and not edits:
-                self._seen.add(key)
         return outcomes

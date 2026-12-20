@@ -853,6 +853,10 @@ Backend file operations in `core/*/fs/`, pagination in `core/*/paginate`,
 CLI helpers in `commands/cli/builtin/` and shared directory traversal in
 `workspace/planner/` use the whole-host `battery` and `ts` filters.
 
+Agent actions in `workspace/agent/` and tool registration in `workspace/tools/`
+use the whole-host `battery` and `ts` filters and the `runtime` filters.
+The shared `integ/access/cases.json` checks file previews and overwrites.
+
 The `cut` and `tr` Rust engines and their shared stream adapters use the
 whole-host `battery` and `ts` filters. The paired cut corpus also pins
 invalid-list refusal before a missing input is inspected.

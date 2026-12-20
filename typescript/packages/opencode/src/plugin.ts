@@ -12,15 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ensureParents } from '@struktoai/mirage-core/workspace/tools/tool_operations'
+import { isUtf8 } from 'node:buffer'
+import { ensureParents } from '@struktoai/mirage-core/workspace/agent/operations'
 import { tool, type Plugin, type ToolContext, type ToolDefinition } from '@opencode-ai/plugin'
 import type { Workspace } from '@struktoai/mirage-node'
 import { encodeBase64 } from '@struktoai/mirage-core/utils/base64'
 import { singleQuote } from '@struktoai/mirage-core/utils/quote'
-import { FileVersionTracker } from '@struktoai/mirage-core/workspace/tools/file_version'
+import { FileVersionTracker } from '@struktoai/mirage-core/workspace/agent/file_version'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
-import { readWorkspaceFile } from '@struktoai/mirage-core/workspace/tools/read_file'
-import { decode, replaceText, withDecision } from '@struktoai/mirage-core/workspace/tools/io_text'
+import { readWorkspaceFile } from '@struktoai/mirage-core/workspace/agent/read_file'
+import { replaceText, withDecision } from '@struktoai/mirage-core/workspace/agent/io_text'
 
 const z = tool.schema
 
@@ -107,17 +108,26 @@ export function mirageTools(
       const w = await resolveWs(ws, ctx)
       const versions = trackerFor(trackers, w, ctx, staleWriteProtection, sessionId)
       try {
-        const result = await readWorkspaceFile(versions.vfs, filePath, versions.read.bind(versions))
-        if (result.kind === 'text') return result.content
+        let file: Awaited<ReturnType<typeof versions.read>> | undefined
+        const result = await readWorkspaceFile(versions.vfs, filePath, async (path) => {
+          file = await versions.read(path)
+          return file.data
+        })
+        if (result.kind === 'text') {
+          if (file && isUtf8(file.data)) file.markSeen()
+          return result.content
+        }
         if (result.kind === 'image' || result.kind === 'file') {
           const filename = result.path.split('/').pop() ?? result.path
+          const encoded = encodeBase64(result.data)
+          file?.markSeen()
           return {
             output: `${result.path} (${result.mimeType}, ${String(result.bytes)} bytes)`,
             attachments: [
               {
                 type: 'file' as const,
                 mime: result.mimeType,
-                url: `data:${result.mimeType};base64,${encodeBase64(result.data)}`,
+                url: `data:${result.mimeType};base64,${encoded}`,
                 filename,
               },
             ],
@@ -165,9 +175,10 @@ export function mirageTools(
     execute: async ({ filePath, oldString, newString, replaceAll }, ctx) => {
       const w = await resolveWs(ws, ctx)
       const versions = trackerFor(trackers, w, ctx, staleWriteProtection, sessionId)
+      const editVersions = new Map<string, string>()
       let current: string
       try {
-        current = decode(await versions.readForEdit(filePath))
+        current = await versions.readForEdit(filePath, editVersions)
       } catch (err) {
         if (await versions.vfs.exists(filePath)) return `Error: ${errMsg(err)}`
         return `Error: file '${filePath}' not found`
@@ -180,7 +191,7 @@ export function mirageTools(
         return `Error: string '${oldString}' appears ${String(count)} times. Use replaceAll=true`
       }
       try {
-        const [failure] = await versions.batchWrite([[filePath, next]], true)
+        const [failure] = await versions.batchWrite([[filePath, next]], editVersions)
         if (failure) throw failure
       } catch (err) {
         return `Error: ${errMsg(err)}`

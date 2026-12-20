@@ -23,14 +23,16 @@ from mirage.runtime.python.local.runtime import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.runtime.types import RunResult
 from mirage.types import Limit, PathSpec
+from mirage.vfs.base import BaseVFS
 from mirage.vfs.disk import DiskVFS
-from mirage.workspace.files import Files
-from mirage.workspace.store.ram import RAMWorkspaceStateStore
-from mirage.workspace.tools.constants import TOOL_NAMES
-from mirage.workspace.tools.tool_operations import (
+from mirage.workspace.agent.operations import (
     ToolResult,
     number_lines,
 )
+from mirage.workspace.files import Files
+from mirage.workspace.store.ram import RAMWorkspaceStateStore
+from mirage.workspace.tools.constants import TOOL_NAMES
+from tests.fixtures.vfs_io import render
 
 # The tools a workspace with no machine offers: every one but
 # code_execute, which needs a sandbox to run a program on.
@@ -82,6 +84,110 @@ async def test_read_offset_and_limit(ops, workspace):
     assert result.text == "     2\tb\n     3\tc\n"
 
 
+async def _render_tally(accessor, path: PathSpec, **kwargs) -> bytes:
+    return b"header:view"
+
+
+@pytest.mark.asyncio
+async def test_agent_reads_the_bytes_it_can_edit():
+    ram = render(RAMVFS(), ".tally", _render_tally)
+    with Workspace(
+        {"/data": ram},
+        mode=MountMode.WRITE,
+        profiles={"review": {"mounts": {"/data": "read"}}},
+    ) as ws:
+        path = "/data/file.tally"
+        await ws.vfs.write(path, b"header:stored")
+        reviewer = await ws.session("reader", profile="review")
+        assert (await reviewer.tools.read(path)).text == "     1\theader:view"
+        assert (await reviewer.tools.read(path, -1)).text.endswith(
+            "header:view"
+        )
+        assert (await ws.tools.read(path)).text == "     1\theader:stored"
+        assert not (await ws.tools.edit(path, "header", "new")).is_error
+        assert await ws.vfs.read(path, raw=True) == b"new:stored"
+        await ws.vfs.write(path, b"changed")
+        assert (await ws.tools.write(path, "overwrite")).is_error
+
+
+@pytest.mark.asyncio
+async def test_read_only_preview_keeps_the_last_writable_version(workspace):
+    path = "/notes.txt"
+    agent = await workspace.session("agent")
+    await workspace.vfs.write(path, b"old\n")
+    assert (await agent.tools.read(path)).text == "     1\told\n"
+    await workspace.vfs.write(path, b"new\ntail\n")
+    await workspace.set_session_profile("agent", {"mounts": {"/": "read"}})
+    preview = await agent.tools.read(path, limit=1)
+    assert preview.text == "     1\tnew\n"
+
+    await workspace.set_session_profile("agent", {})
+    stale = await agent.tools.edit(path, "new", "edited")
+    assert stale.is_error and "changed since it was read" in stale.text
+    await agent.tools.read(path)
+    assert not (await agent.tools.edit(path, "new", "edited")).is_error
+    assert await workspace.vfs.read(path) == b"edited\ntail\n"
+
+
+@pytest.mark.asyncio
+async def test_text_edits_preserve_bytes_or_refuse_the_entire_batch(
+    ops, workspace
+):
+    original = b"prefix:payload\xff\n"
+    await workspace.vfs.write("/text", b"\xef\xbb\xbfprefix")
+    await workspace.vfs.write("/binary", original)
+    result = await ops.batch_edit(
+        [
+            ("/text", "prefix", "new", False),
+            ("/binary", "prefix", "new", False),
+        ]
+    )
+    assert result.is_error
+    assert result.text == "Error: file '/binary' is not valid UTF-8"
+    assert await workspace.vfs.read("/binary") == original
+    assert await workspace.vfs.read("/text") == b"\xef\xbb\xbfprefix"
+    assert not (await ops.edit("/text", "prefix", "new")).is_error
+    assert await workspace.vfs.read("/text") == b"\xef\xbb\xbfnew"
+
+
+class _Lines(BaseVFS):
+    name = "lines"
+    caches_reads = True
+
+    def __init__(self):
+        super().__init__()
+        self.pulls = 0
+        self.closed = 0
+
+    async def read(self, path, offset=0, size=None):
+        return self.parts()
+
+    async def parts(self):
+        try:
+            for part in (b"skip\n\xc3", b"\xa9\r\n\n", b"last"):
+                self.pulls += 1
+                yield part
+        finally:
+            self.closed += 1
+
+
+@pytest.mark.asyncio
+async def test_read_only_preview_stops_and_leaves_no_partial_cache():
+    lines = _Lines()
+    with Workspace(
+        {"/logs": (lines, MountMode.READ), "/tmp": (RAMVFS(), MountMode.WRITE)}
+    ) as ws:
+        assert (await ws.shell("ln -s /logs/a /tmp/alias")).exit_code == 0
+        preview = await ws.tools.read("/tmp/alias", offset=1, limit=2)
+        assert preview.text == "     2\té\r\n     3\t\n"
+        assert (lines.pulls, lines.closed) == (2, 1)
+        full = await ws.tools.read("/logs/a")
+        assert full.text == "     1\tskip\n     2\té\r\n     3\t\n     4\tlast"
+        assert (lines.pulls, lines.closed) == (5, 2)
+        assert (await ws.tools.read("/logs/a", offset=10)).text == ""
+        assert (await ws.tools.read("/logs/a", limit=0)).text == ""
+
+
 @pytest.mark.asyncio
 async def test_read_missing(ops):
     result = await ops.read("/nonexistent.txt")
@@ -113,6 +219,48 @@ async def test_write_refuses_a_partly_read_file(ops, workspace):
     assert result.is_error is True
     assert "read all of it before overwriting it" in result.text
     assert await workspace.vfs.read("/three.txt") == b"1\n2\n3\n"
+
+
+@pytest.mark.asyncio
+async def test_a_negative_offset_never_counts_as_a_full_read(ops, workspace):
+    await workspace.vfs.write("/a.txt", b"top\nbottom\n")
+    await ops.read("/a.txt", offset=-1)
+    assert (await ops.write("/a.txt", "replace")).is_error
+
+
+@pytest.mark.asyncio
+async def test_preview_after_a_change_requires_a_new_full_read(ops, workspace):
+    await workspace.vfs.write("/a.txt", b"top\nold\n")
+    assert (await workspace.shell("ln -s /a.txt /alias")).exit_code == 0
+    await ops.read("/a.txt")
+    await workspace.vfs.write("/a.txt", b"top\nnew\n")
+    assert (await ops.read("/alias", limit=1)).text == "     1\ttop\n"
+    result = await ops.batch_write([("/other", "ok"), ("/a.txt", "replace")])
+    assert result.is_error
+    assert "read all of it before overwriting it" in result.text
+    assert not await workspace.vfs.exists("/other")
+    assert await workspace.vfs.read("/a.txt") == b"top\nnew\n"
+    await ops.read("/alias")
+    assert not (await ops.write("/a.txt", "replace")).is_error
+
+
+@pytest.mark.asyncio
+async def test_preview_keeps_a_full_read_of_the_same_version(ops, workspace):
+    await workspace.vfs.write("/a.txt", b"top\nold\n")
+    await ops.read("/a.txt")
+    await ops.read("/a.txt", limit=1)
+    assert not (await ops.edit("/a.txt", "top", "heading")).is_error
+    assert not (await ops.write("/a.txt", "replace")).is_error
+
+
+@pytest.mark.asyncio
+async def test_edit_after_a_preview_does_not_grant_overwrite(ops, workspace):
+    await ops.write("/a.txt", "top\nold\n")
+    await workspace.vfs.write("/a.txt", b"top\nnew\n")
+    await ops.read("/a.txt", limit=1)
+    assert not (await ops.edit("/a.txt", "top", "heading")).is_error
+    assert (await ops.write("/a.txt", "replace")).is_error
+    assert await workspace.vfs.read("/a.txt") == b"heading\nnew\n"
 
 
 @pytest.mark.asyncio
@@ -491,6 +639,22 @@ async def test_glob_matches_only_the_named_level(ops):
 
 
 @pytest.mark.asyncio
+async def test_file_actions_use_the_session_shell_and_files(ops):
+    await ops.call("shell", {"command": "printf 'axb\\na.b\\na.b\\n' > /log"})
+    result = await ops.call(
+        "grep",
+        {
+            "path": "/log",
+            "pattern": "a.b",
+            "fixed_strings": True,
+            "context": 1,
+            "max_count": 1,
+        },
+    )
+    assert result.text == "1-axb\n2:a.b\n3-a.b\n"
+
+
+@pytest.mark.asyncio
 async def test_grep_takes_gnu_options(ops):
     await ops.write("/src/a.py", "Needle\nhay\n")
     await ops.write("/src/b.txt", "needle\n")
@@ -654,7 +818,9 @@ async def test_a_stored_session_serves_the_first_call():
         {"/": ram}, mode=MountMode.WRITE, workspace_id="shared", store=store
     )
     try:
-        written = await Session(attached, "agent").tools.call(
+        tools = Session(attached, "agent").tools
+        assert tools.names() == FILE_TOOLS
+        written = await tools.call(
             "write", {"path": "/a.txt", "content": "x\n"}
         )
     finally:

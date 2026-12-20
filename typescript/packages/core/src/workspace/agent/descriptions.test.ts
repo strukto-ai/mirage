@@ -13,13 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { ToolFunction } from './functions.ts'
+import { ToolFunction } from '../tools/functions.ts'
 import {
   CODE_EXECUTE_DESCRIPTION,
   FUNCTION_LIST_LIMIT,
   codeExecuteDescription,
   signature,
-} from './tool_descriptions.ts'
+} from './descriptions.ts'
 
 function functionOf(name: string, description = ''): ToolFunction {
   const schema = {

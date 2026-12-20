@@ -36,8 +36,8 @@ from mirage.agents.pydantic_ai.convert import (
 from mirage.errors.fs import ebusy
 from mirage.types import FileType
 from mirage.utils.path import MAX_SYMLINK_HOPS, CycleError
+from mirage.workspace.agent.operations import ensure_parents
 from mirage.workspace.files import Files
-from mirage.workspace.tools.tool_operations import ensure_parents
 from mirage.workspace.workspace import Session, Workspace
 
 logger = logging.getLogger(__name__)

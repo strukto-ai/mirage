@@ -3,11 +3,11 @@ import type { StreamName } from '@struktoai/mirage-core/io/types'
 import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_execution'
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
 import { Session, type Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
-import { ioToStr } from '@struktoai/mirage-core/workspace/tools/io_text'
+import { ioToStr } from '@struktoai/mirage-core/workspace/agent/io_text'
 import {
   MirageToolOperations,
   type ToolResult,
-} from '@struktoai/mirage-core/workspace/tools/tool_operations'
+} from '@struktoai/mirage-core/workspace/agent/operations'
 
 export const LIMIT = 2048
 export const INTERVAL = 0.25

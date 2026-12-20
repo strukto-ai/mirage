@@ -18,7 +18,7 @@ from pydantic_ai.workspaces import CommandResult, FileEntry
 
 from mirage.io.types import IOResult
 from mirage.types import FileStat, FileType
-from mirage.workspace.tools.io_text import with_decision
+from mirage.workspace.agent.io_text import with_decision
 
 
 async def io_to_command_result(io: IOResult) -> CommandResult:

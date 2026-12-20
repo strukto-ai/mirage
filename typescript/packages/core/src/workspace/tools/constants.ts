@@ -12,14 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { CodeRuntime } from '../../runtime/types.ts'
-
-/** The command `code_execute` runs a program through on each sandbox. Mirrors Python's INTERPRETERS. */
-export const INTERPRETERS: Readonly<Record<CodeRuntime, string>> = {
-  monty: 'python3',
-  quickjs: 'node',
-}
-
 /** The session's built-in tools, in the order the entry points list them. */
 export const TOOL_NAMES = [
   'shell',

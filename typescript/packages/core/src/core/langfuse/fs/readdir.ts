@@ -190,8 +190,16 @@ async function listDataset(
   ]
 }
 
+function visibleRun(run: Record<string, unknown>): boolean {
+  const name = pickString(run, 'name')
+  return name !== '' && !name.startsWith('.')
+}
+
 async function listDatasetRuns(accessor: LangfuseAccessor, match: ScopeMatch): Promise<DirListing> {
-  const runs = await fetchDatasetRuns(accessor.transport, match.slots.dataset_name ?? '')
+  const runs = await fetchDatasetRuns(accessor.transport, match.slots.dataset_name ?? '', {
+    limit: match.limit,
+    accept: visibleRun,
+  })
   // The listing already carries the run document read() renders, so each run
   // file's exact size is free here.
   const rows = runs.map(
@@ -202,7 +210,11 @@ async function listDatasetRuns(accessor: LangfuseAccessor, match: ScopeMatch): P
         size: jsonlBytes([r]).byteLength,
       }),
   )
-  return new DirListing({ entries: rows, window: true })
+  return new DirListing({
+    entries: rows,
+    partial: match.limit !== undefined && rows.length >= match.limit,
+    window: true,
+  })
 }
 
 export const readdir = makeReaddir<LangfuseAccessor>(detectScope, {

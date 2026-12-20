@@ -18,7 +18,7 @@ import type { ShellExecution } from '@struktoai/mirage-core/workspace/shell_exec
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
 import type { ServerChannel } from 'ssh2'
 import { concat } from '@struktoai/mirage-core/utils/bytes'
-import { decisionLine } from '@struktoai/mirage-core/workspace/tools/io_text'
+import { decisionLine } from '@struktoai/mirage-core/workspace/agent/io_text'
 
 // How far the client may type or pipe ahead of whoever reads it before
 // the channel is paused and SSH flow control pushes back.

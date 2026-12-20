@@ -2,7 +2,7 @@ from dataclasses import replace
 
 from mirage.commands.cli.mcp.types import MCPTool
 from mirage.types import JsonValue
-from mirage.workspace.tools import tool_descriptions as shared
+from mirage.workspace.agent import descriptions as shared
 from mirage.workspace.tools.functions import ToolFunction
 
 TOOLS = [

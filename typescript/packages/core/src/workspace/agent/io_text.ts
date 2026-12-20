@@ -12,10 +12,41 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { chunks } from '../../io/cooperative.ts'
 import { PolicyDenied, describeDecision } from '../../policy/errors.ts'
 import type { PolicyDecision } from '../../types.ts'
 import type { ExecuteResult } from '../workspace/types.ts'
 import { errorVirtualPath, fsStrerror } from '../../errors/fs.ts'
+
+/** Keep only the requested lines, even when a skipped line spans chunks. */
+export async function* lineWindow(
+  source: AsyncIterable<Uint8Array>,
+  skip: number,
+  limit: number,
+): AsyncIterable<Uint8Array> {
+  for await (const data of chunks(source)) {
+    if (limit === 0) return
+    let start = 0
+    while (skip > 0) {
+      start = data.indexOf(10, start) + 1
+      if (start === 0) break
+      skip--
+    }
+    if (skip > 0) continue
+    let end = start
+    while (limit > 0) {
+      const found = data.indexOf(10, end)
+      if (found < 0) {
+        end = data.byteLength
+        break
+      }
+      end = found + 1
+      limit--
+    }
+    if (end > start) yield data.subarray(start, end)
+    if (limit === 0) return
+  }
+}
 
 export function decode(value: Uint8Array | null | undefined): string {
   if (value === null || value === undefined) return ''

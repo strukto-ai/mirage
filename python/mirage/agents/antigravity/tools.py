@@ -27,7 +27,7 @@ except ImportError as exc:
         "Install with: pip install google-antigravity"
     ) from exc
 
-from mirage.workspace.tools.tool_descriptions import (
+from mirage.workspace.agent.descriptions import (
     EDIT_DESCRIPTION,
     EDIT_INPUT,
     GLOB_DESCRIPTION,
@@ -43,7 +43,7 @@ from mirage.workspace.tools.tool_descriptions import (
     WRITE_DESCRIPTION,
     WRITE_INPUT,
 )
-from mirage.workspace.tools.tool_operations import (
+from mirage.workspace.agent.operations import (
     MirageToolOperations,
     ToolResult,
 )

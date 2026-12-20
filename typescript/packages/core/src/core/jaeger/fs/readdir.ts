@@ -98,14 +98,18 @@ async function listService(accessor: JaegerAccessor, match: ScopeMatch): Promise
 
 async function listTraces(accessor: JaegerAccessor, match: ScopeMatch): Promise<DirListing> {
   const service = match.slots.service ?? ''
+  const configured = accessor.config.defaultTraceLimit ?? 100
+  const depth =
+    match.limit !== undefined && match.limit > 0 ? Math.min(configured, match.limit) : configured
   const opts: { limit: number; fromTimestamp?: string; toTimestamp?: string } = {
-    limit: accessor.config.defaultTraceLimit ?? 100,
+    limit: depth,
   }
   const from = accessor.config.defaultFromTimestamp
   if (from !== undefined && from !== '') opts.fromTimestamp = from
   const to = accessor.config.defaultToTimestamp
   if (to !== undefined && to !== '') opts.toTimestamp = to
   const traces = await fetchTraces(accessor.transport, service, opts)
+  const reduced = depth < configured
   const rows: FileStat[] = []
   for (const [traceId, trace] of traces) {
     // The search endpoint returns complete trace documents, so the rendered
@@ -118,9 +122,10 @@ async function listTraces(accessor: JaegerAccessor, match: ScopeMatch): Promise<
         size: jsonBytes(trace).byteLength,
       }),
     )
+    if (reduced && rows.length === depth) break
   }
-  // A limited search can omit a trace that is still readable by id.
-  return new DirListing({ entries: rows, window: true })
+  // Even a short or empty shallow search can miss traces a deeper one finds.
+  return new DirListing({ entries: rows, partial: reduced, window: true })
 }
 
 export const readdir = makeReaddir<JaegerAccessor>(detectScope, {

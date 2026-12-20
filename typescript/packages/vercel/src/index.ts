@@ -30,12 +30,12 @@ import {
   SHELL_INPUT,
   WRITE_DESCRIPTION,
   WRITE_INPUT,
-} from '@struktoai/mirage-core/workspace/tools/tool_descriptions'
+} from '@struktoai/mirage-core/workspace/agent/descriptions'
 import {
   MirageToolOperations,
   type MirageToolOperationsOptions,
   type ToolResult,
-} from '@struktoai/mirage-core/workspace/tools/tool_operations'
+} from '@struktoai/mirage-core/workspace/agent/operations'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
 
 export { MIRAGE_SYSTEM_PROMPT, buildSystemPrompt } from '@struktoai/mirage-core/agents/prompt'

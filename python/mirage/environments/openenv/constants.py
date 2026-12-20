@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.types import JsonValue
-from mirage.workspace.tools.tool_descriptions import (
+from mirage.workspace.agent.descriptions import (
     CODE_EXECUTE_INPUT,
     EDIT_INPUT,
     GLOB_INPUT,

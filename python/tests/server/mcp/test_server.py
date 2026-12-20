@@ -23,8 +23,8 @@ from mirage.runtime.python.monty import MontyRuntime
 from mirage.server.mcp.server import MirageMcpServer
 from mirage.server.vfs_calls import VFS_CALLS
 from mirage.types import JsonValue, PathSpec
+from mirage.workspace.agent.operations import MCPTool, ToolResult
 from mirage.workspace.tools.constants import MCP_TOOL_NAMES
-from mirage.workspace.tools.tool_operations import MCPTool, ToolResult
 
 
 async def list_tools(server: MirageMcpServer) -> list[Tool]:

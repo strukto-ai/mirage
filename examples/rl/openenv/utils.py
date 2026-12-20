@@ -14,7 +14,7 @@
 
 from mirage.environments.openenv import MirageAction, MirageObservation
 from mirage.types import JsonValue
-from mirage.workspace.tools.tool_descriptions import (
+from mirage.workspace.agent.descriptions import (
     SHELL_DESCRIPTION,
     SHELL_INPUT,
 )

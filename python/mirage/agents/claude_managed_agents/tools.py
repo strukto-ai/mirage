@@ -36,7 +36,7 @@ except ImportError as exc:
     ) from exc
 
 from mirage.types import JsonValue
-from mirage.workspace.tools.tool_operations import (
+from mirage.workspace.agent.operations import (
     MirageToolOperations,
     ToolResult,
 )

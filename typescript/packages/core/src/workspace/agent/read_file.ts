@@ -1,5 +1,6 @@
 import { describeFile } from '../../commands/builtin/file_sniff.ts'
 import type { Files } from '../files.ts'
+import { decode } from './io_text.ts'
 import { ContentType, FileStat, FileType } from '../../types.ts'
 import {
   MIME_FOR_EXTENSION,
@@ -74,6 +75,13 @@ function mimeFor(path: string, bytes: Uint8Array, stat: FileStat): ReadFileMime 
   return sniffedMime(bytes, stat)
 }
 
+export function mayBeMedia(path: string): boolean {
+  const ext = extOf(path)
+  if (ext === '') return true
+  const mime = MIME_FOR_EXTENSION[ext]
+  return mime !== undefined && (MODEL_IMAGE_MIMES.has(mime) || mime === READ_FILE_MIME.PDF)
+}
+
 /**
  * A file a model takes as media, from the bytes already read: an image
  * the models read, or a PDF. Its extension decides; a name with none is
@@ -120,7 +128,7 @@ export async function readWorkspaceFile(
     return {
       ...base,
       kind: 'text',
-      content: new TextDecoder('utf-8', { fatal: false }).decode(data),
+      content: decode(data),
     }
   }
   if (MODEL_IMAGE_MIMES.has(mimeType)) {

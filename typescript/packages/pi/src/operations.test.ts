@@ -78,6 +78,16 @@ describe('mirageOperations.write', () => {
 })
 
 describe('mirageOperations.edit', () => {
+  it('keeps binary reads intact and refuses text edits on invalid UTF-8', async () => {
+    const ws = mkWs()
+    const data = new Uint8Array([97, 255])
+    await ws.vfs.write('/binary', data)
+    const ops = mirageOperations(ws)
+    expect(await ops.read.readFile('/binary')).toEqual(Buffer.from(data))
+    await expect(ops.edit.readFile('/binary')).rejects.toThrow("file '/binary' is not valid UTF-8")
+    expect(await ws.vfs.read('/binary')).toEqual(data)
+  })
+
   it('round-trips read + write', async () => {
     const ws = mkWs()
     await ws.vfs.write('/f.txt', 'old')
@@ -129,6 +139,20 @@ describe('mirageOperations stale write protection', () => {
       'changed since it was read; read it again before writing',
     )
     expect(DEC.decode(await ws.vfs.read('/f.txt'))).toBe('changed elsewhere')
+  })
+
+  it('restores overwrite permission on a complete read but never through grep', async () => {
+    const ws = mkWs()
+    const ops = mirageOperations(ws)
+    await ops.write.writeFile('/f.txt', 'old')
+    await ws.vfs.write('/f.txt', 'changed elsewhere')
+    await ops.grep.readFile('/f.txt')
+    await expect(ops.write.writeFile('/f.txt', 'bad')).rejects.toMatchObject({
+      code: 'STALE_WRITE',
+    })
+    expect((await ops.read.readFile('/f.txt')).toString()).toBe('changed elsewhere')
+    await ops.write.writeFile('/f.txt', 'replacement')
+    expect(DEC.decode(await ws.vfs.read('/f.txt'))).toBe('replacement')
   })
 
   it('can disable stale write protection', async () => {

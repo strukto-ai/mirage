@@ -505,7 +505,11 @@ session.tools.names(): readonly string[]
 
 `names()` lists the built-in tools the session's [profile](/home/policy/explain#which-tools-the-agent-gets) allows. Pass a name and the model's JSON arguments to `call`. The result carries the output in `content` and marks failures with `isError`.
 
-`write` and `edit` refuse an existing file until the session has read it in full. If the file changes, read it again. Every caller in the session shares that record.
+Built-in file actions use the session's VFS and its permissions. On a read-only path, `read` stops pulling a stream once it has the requested lines. A renderer or a policy that inspects the whole result can still require the full file. Media-aware adapters also fetch complete images, PDFs and files without an extension that require content detection.
+
+On a writable path, `read` and `edit` use stored bytes so an edit preserves content a custom renderer leaves out. A whole-file `write` requires a full read of the current version. A targeted `edit` checks for changes since the latest writable read, including a preview. If any file contains invalid UTF-8, the whole edit batch fails before writing. Callers in the same session share these checks.
+
+A read-only preview can stop before the end of the file, so it leaves the session's recorded version unchanged. If the file changes while the session has read-only access, Mirage may reject an edit as stale even after a preview shows the change. Once write access returns, reread the file before retrying the edit.
 
 | Tool | Answers |
 | --- | --- |
@@ -522,7 +526,7 @@ session.tools.names(): readonly string[]
   <ResponseField name="isError" type="boolean | undefined">`true` when the call failed.</ResponseField>
 </Expandable>
 
-`readMedia(path)` answers an image or a PDF as media instead of numbered text, for adapters that hand media to the model. `@struktoai/mirage-core/workspace/tools/tool_descriptions` (needs `pnpm add @struktoai/mirage-core`) has each tool's description and JSON schema to hand the model, and the [agent adapters](/typescript/agents/index) wire the tools into each framework. `new MirageToolOperations(session, false)`, from `@struktoai/mirage-core/workspace/tools/tool_operations`, is a table without the read guard.
+`readMedia(path)` answers an image or a PDF as media instead of numbered text, for adapters that hand media to the model. `@struktoai/mirage-core/workspace/agent/descriptions` (needs `pnpm add @struktoai/mirage-core`) has each tool's description and JSON schema to hand the model, and the [agent adapters](/typescript/agents/index) wire the tools into each framework. `new MirageToolOperations(session, false)`, from `@struktoai/mirage-core/workspace/agent/operations`, is a table without the read guard.
 
 ```ts
 await session.tools.call('read', { path: '/notes.txt' })

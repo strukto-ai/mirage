@@ -18,7 +18,7 @@ import { MountMode } from '@struktoai/mirage-core/types'
 import { SessionProfile, Workspace } from '@struktoai/mirage-node'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import * as shared from '@struktoai/mirage-core/workspace/tools/tool_descriptions'
+import * as shared from '@struktoai/mirage-core/workspace/agent/descriptions'
 import { MirageServer } from './server.ts'
 
 const DEC = new TextDecoder()

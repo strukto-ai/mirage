@@ -12,15 +12,18 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import re
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from aioresponses import aioresponses
 
 from mirage.accessor.jaeger import JaegerAccessor
 from mirage.core.jaeger.fs.readdir import readdir
 from mirage.core.render.json import json_bytes
 from mirage.types import DirListing, FileType, PathSpec
-from mirage.vfs.jaeger.config import JaegerConfig
+from mirage.vfs.jaeger import JaegerConfig, JaegerVFS
+from mirage.workspace import Workspace
 
 TRACE_A = "a" * 32
 TRACE_B = "b" * 32
@@ -151,7 +154,9 @@ async def test_readdir_traces_threads_configured_window():
         return_value=["checkout"],
     ):
         with patch("mirage.core.jaeger.fs.readdir.fetch_traces", fake):
-            await readdir(configured, spec("services/checkout/traces"))
+            await readdir(
+                configured, spec("services/checkout/traces"), limit=10
+            )
     assert fake.await_args.kwargs["limit"] == 5
     assert fake.await_args.kwargs["from_timestamp"] == "2026-01-01T00:00:00Z"
 
@@ -185,3 +190,47 @@ async def test_a_trace_listing_is_written_as_a_window(accessor):
             listed = await readdir(accessor, spec("services/checkout/traces"))
     assert isinstance(listed, DirListing)
     assert listed.window is True
+    assert listed.partial is False
+
+
+def _batch(*ids):
+    scope = {"spans": [{"traceId": i} for i in ids]}
+    return {"result": {"resourceSpans": [{"scopeSpans": [scope]}]}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "limit, returned", [(1, 1), (1, 2), (2, 0), (2, 1), (2, 2)]
+)
+async def test_walk_caps_trace_search_without_replacing_the_service_window(
+    limit, returned
+):
+    root = "/j/services/checkout/traces"
+    path = PathSpec.from_str_path(root)
+    url = "http://localhost:16686/api/v3"
+    traces = re.compile(rf"^{url}/traces\?.*$")
+    one = _batch(TRACE_B, TRACE_B.upper())
+    both = _batch("invalid", TRACE_B, TRACE_A, TRACE_B.upper())
+    mount = JaegerVFS(JaegerConfig(default_trace_limit=5))
+    with aioresponses() as api, Workspace({"/j": mount}) as ws:
+        api.get(
+            url + "/services", payload={"services": ["checkout"]}, repeat=True
+        )
+        api.get(traces, payload=(_batch(), one, both)[returned])
+        api.get(traces, payload=both)
+        limited, _ = await ws.dispatch("readdir", path, limit=limit)
+        expected = [f"{root}/{TRACE_B}.json", f"{root}/{TRACE_A}.json"]
+        assert limited == expected[: min(limit, returned)]
+        if limited:
+            assert (await ws.vfs.stat(limited[0])).size == len(
+                json_bytes(one["result"])
+            )
+        complete, _ = await ws.dispatch("readdir", path)
+        assert complete == expected
+        depths = [
+            call.kwargs["params"]["query.search_depth"]
+            for (_, request), calls in api.requests.items()
+            if request.path == "/api/v3/traces"
+            for call in calls
+        ]
+        assert depths == [limit, 5]

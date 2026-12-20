@@ -25,7 +25,7 @@ except ImportError as exc:
 
 from mirage.bridge.sync import on_owner_loop
 from mirage.runtime.types import CodeRuntime
-from mirage.workspace.tools.tool_operations import (
+from mirage.workspace.agent.operations import (
     DEFAULT_READ_LIMIT,
     MirageToolOperations,
 )

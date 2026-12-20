@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { Workspace } from '@struktoai/mirage-node'
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from '@earendil-works/pi-coding-agent'
 import type {
   BeforeAgentStartEvent,
   BeforeAgentStartEventResult,
@@ -78,7 +79,61 @@ function fakePi(): FakePi {
   return pi
 }
 
+async function fileTools(ws: Workspace) {
+  const pi = fakePi()
+  await extensionFactory(ws)(pi.api)
+  const read = pi.tools.find((tool) => tool.name === 'read')
+  const write = pi.tools.find((tool) => tool.name === 'write')
+  if (!read || !write) throw new Error('Missing file tools')
+  const ctx = { cwd: '/' } as Parameters<ToolDefinition['execute']>[4]
+  return {
+    read: (window: { offset?: number; limit?: number } = {}) =>
+      read.execute('read', { path: '/f.txt', ...window }, undefined, undefined, ctx),
+    write: (content: string) =>
+      write.execute('write', { path: '/f.txt', content }, undefined, undefined, ctx),
+  }
+}
+
 describe('mirageExtension', () => {
+  it('does not authorize an initial partial read', async () => {
+    const ws = mkWs()
+    await ws.vfs.write('/f.txt', 'first\nlast')
+    const tools = await fileTools(ws)
+    await tools.read({ limit: 1 })
+    await expect(tools.write('bad')).rejects.toMatchObject({ code: 'STALE_WRITE' })
+    await tools.read()
+    await tools.write('replacement')
+  })
+
+  it('only restores writes after Pi returns all of the changed text', async () => {
+    const ws = mkWs()
+    const tools = await fileTools(ws)
+    await tools.write('old')
+    await ws.vfs.write('/f.txt', 'first\nlast')
+    await tools.read({ limit: 1 })
+    await expect(tools.write('bad')).rejects.toMatchObject({ code: 'STALE_WRITE' })
+    await tools.read({ offset: 2 })
+    await expect(tools.write('bad')).rejects.toMatchObject({ code: 'STALE_WRITE' })
+    await tools.read({ offset: 1, limit: 2 })
+    await tools.write('replacement')
+    expect(await ws.vfs.read('/f.txt')).toEqual(new TextEncoder().encode('replacement'))
+  })
+
+  it('does not mark Pi byte limits, line limits or lossy binary reads as complete', async () => {
+    const ws = mkWs()
+    const tools = await fileTools(ws)
+    await tools.write('old')
+    for (const file of [
+      'a'.repeat(DEFAULT_MAX_BYTES + 1),
+      'a\n'.repeat(DEFAULT_MAX_LINES + 1),
+      new Uint8Array([97, 255]),
+    ]) {
+      await ws.vfs.write('/f.txt', file)
+      await tools.read()
+      await expect(tools.write('bad')).rejects.toMatchObject({ code: 'STALE_WRITE' })
+    }
+  })
+
   it('registers all 7 built-in tools by name', async () => {
     const pi = fakePi()
     const extension = mirageExtension(mkWs())

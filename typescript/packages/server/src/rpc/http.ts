@@ -14,7 +14,7 @@
 
 import { refused } from '../metrics.ts'
 import { DEFAULT_MAX_REQUEST_BODY_SIZE } from '@modelcontextprotocol/server'
-import type { MirageToolOperations } from '@struktoai/mirage-core/workspace/tools/tool_operations'
+import type { MirageToolOperations } from '@struktoai/mirage-core/workspace/agent/operations'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import type { BytePipe } from '@struktoai/mirage-core/io/pipe'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'

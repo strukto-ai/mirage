@@ -14,7 +14,7 @@
 
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import type { Shell, ShellAction, ShellResult, ShellOutputResult } from '@openai/agents'
-import { withDecision } from '@struktoai/mirage-core/workspace/tools/io_text'
+import { withDecision } from '@struktoai/mirage-core/workspace/agent/io_text'
 
 /**
  * A `Shell` that runs each command in the workspace's shell; pass it to

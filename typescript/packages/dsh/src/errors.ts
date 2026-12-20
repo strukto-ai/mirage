@@ -16,7 +16,7 @@ import { FsError } from '@deepseek-ai/dsh-fs'
 import type { FsErrorCode } from '@deepseek-ai/dsh-fs'
 import type { PolicyDecision } from '@struktoai/mirage-core/types'
 import { isMissingPath } from '@struktoai/mirage-core/errors/fs'
-import { withDecision } from '@struktoai/mirage-core/workspace/tools/io_text'
+import { withDecision } from '@struktoai/mirage-core/workspace/agent/io_text'
 
 export function assertNotAborted(signal: AbortSignal | undefined, operation: string): void {
   if (signal?.aborted === true) {

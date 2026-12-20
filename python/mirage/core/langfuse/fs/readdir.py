@@ -205,10 +205,20 @@ async def _list_dataset(
     ]
 
 
+def _visible_run(run: dict[str, Any]) -> bool:
+    name = run.get("name")
+    return isinstance(name, str) and bool(name) and not name.startswith(".")
+
+
 async def _list_dataset_runs(
     accessor: LangfuseAccessor, match: ScopeMatch
 ) -> DirListing:
-    runs = await fetch_dataset_runs(accessor.api, match.slots["dataset_name"])
+    runs = await fetch_dataset_runs(
+        accessor.api,
+        match.slots["dataset_name"],
+        limit=match.limit,
+        accept=_visible_run,
+    )
     # The listing already carries the run document read() renders, so
     # each run file's exact size is free here.
     rows = [
@@ -219,7 +229,11 @@ async def _list_dataset_runs(
         )
         for r in runs
     ]
-    return DirListing(entries=rows, window=True)
+    return DirListing(
+        entries=rows,
+        partial=match.limit is not None and len(rows) >= match.limit,
+        window=True,
+    )
 
 
 readdir = make_readdir(

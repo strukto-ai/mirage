@@ -126,6 +126,7 @@ async function collect(
   path: string,
   query: Record<string, string | number | undefined>,
   limit?: number,
+  accept?: (row: Record<string, unknown>) => boolean,
 ): Promise<Record<string, unknown>[]> {
   const out: Record<string, unknown>[] = []
   if (limit !== undefined && limit <= 0) return out
@@ -145,7 +146,9 @@ async function collect(
   })
   for await (const rows of pages) {
     for (const row of rows) {
-      out.push(row as Record<string, unknown>)
+      const record = row as Record<string, unknown>
+      if (accept && !accept(record)) continue
+      out.push(record)
       if (limit !== undefined && out.length >= limit) return out
     }
   }
@@ -311,7 +314,15 @@ export async function fetchDatasetId(
 export async function fetchDatasetRuns(
   transport: LangfuseTransport,
   datasetName: string,
-  runName?: string,
+  {
+    runName,
+    limit,
+    accept,
+  }: {
+    runName?: string
+    limit?: number | undefined
+    accept?: (row: Record<string, unknown>) => boolean
+  } = {},
 ): Promise<Record<string, unknown>[]> {
   const datasetId = await fetchDatasetId(transport, datasetName)
   const query: Record<string, string | number | undefined> = {
@@ -325,5 +336,5 @@ export async function fetchDatasetRuns(
       { type: 'string', column: 'name', operator: '=', value: runName },
     ])
   }
-  return collect(transport, '/api/public/experiments', query)
+  return collect(transport, '/api/public/experiments', query, limit, accept)
 }

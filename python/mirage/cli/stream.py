@@ -20,7 +20,7 @@ from mirage.cli.settings import is_local_url
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.shell.constants import INTERRUPTED_STATUS
 from mirage.types import Matched, PolicyDecision
-from mirage.workspace.tools.io_text import decision_line
+from mirage.workspace.agent.io_text import decision_line
 
 if TYPE_CHECKING:
     from aiohttp import BasicAuth

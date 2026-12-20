@@ -24,7 +24,7 @@ except ImportError as exc:
     ) from exc
 
 from mirage import __version__
-from mirage.workspace.tools.tool_descriptions import (
+from mirage.workspace.agent.descriptions import (
     EDIT_DESCRIPTION,
     EDIT_INPUT,
     GLOB_DESCRIPTION,
@@ -40,7 +40,7 @@ from mirage.workspace.tools.tool_descriptions import (
     WRITE_DESCRIPTION,
     WRITE_INPUT,
 )
-from mirage.workspace.tools.tool_operations import MirageToolOperations
+from mirage.workspace.agent.operations import MirageToolOperations
 from mirage.workspace.workspace import Session, Workspace
 
 

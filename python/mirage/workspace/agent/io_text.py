@@ -12,7 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import AsyncIterator
+from contextlib import aclosing
+
 from mirage.errors.fs import error_virtual_path, fs_strerror
+from mirage.io.cooperative import chunks
 from mirage.io.types import IOResult
 from mirage.policy import PolicyDenied, describe_decision
 from mirage.types import PolicyDecision
@@ -22,6 +26,42 @@ def decode(value: bytes | None) -> str:
     if value is None:
         return ""
     return value.decode("utf-8", errors="replace")
+
+
+async def line_window(
+    source: AsyncIterator[bytes], skip: int, limit: int
+) -> AsyncIterator[bytes]:
+    """Keep only the requested lines, even when a skipped line spans chunks.
+
+    Args:
+        source (AsyncIterator[bytes]): the open file.
+        skip (int): number of leading lines to discard.
+        limit (int): maximum number of lines to return.
+    """
+    async with aclosing(chunks(source)) as stream:
+        async for data in stream:
+            start = 0
+            if not limit:
+                return
+            while skip:
+                start = data.find(b"\n", start) + 1
+                if not start:
+                    break
+                skip -= 1
+            if skip:
+                continue
+            end = start
+            while limit:
+                found = data.find(b"\n", end)
+                if found < 0:
+                    end = len(data)
+                    break
+                end = found + 1
+                limit -= 1
+            if end > start:
+                yield data[start:end]
+            if not limit:
+                return
 
 
 def decision_line(decision: PolicyDecision | None) -> str:

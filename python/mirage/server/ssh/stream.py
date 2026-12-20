@@ -24,8 +24,8 @@ from asyncssh.editor import SSHLineEditorChannel
 from mirage.io.types import IOResult
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.console.types import Channel
+from mirage.workspace.agent.io_text import decision_line
 from mirage.workspace.shell_execution import ShellExecution
-from mirage.workspace.tools.io_text import decision_line
 
 logger = logging.getLogger(__name__)
 

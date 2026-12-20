@@ -22,7 +22,7 @@ export {
   SqlWorkspaceStateStore,
   type SqlWorkspaceStateStoreOptions,
 } from '@struktoai/mirage-core/workspace/store/sql'
-export { codeMode } from '@struktoai/mirage-core/workspace/tools/tool_operations'
+export { codeMode } from '@struktoai/mirage-core/workspace/agent/operations'
 export { RedisVFS, type RedisVFSOptions } from './vfs/redis/redis.ts'
 export { RedisStore, type RedisStoreOptions } from './vfs/redis/store.ts'
 export type { Connect, SocketLike } from './vfs/redis/resp.ts'

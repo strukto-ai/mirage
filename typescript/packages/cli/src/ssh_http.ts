@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { Duplex } from 'node:stream'
 import { debuglog } from 'node:util'
 import { INTERRUPTED_STATUS } from '@struktoai/mirage-core/shell/constants'
-import { decisionLine } from '@struktoai/mirage-core/workspace/tools/io_text'
+import { decisionLine } from '@struktoai/mirage-core/workspace/agent/io_text'
 import {
   ChannelInput,
   ChannelOutput,

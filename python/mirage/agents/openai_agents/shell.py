@@ -14,7 +14,7 @@
 
 from agents import ShellCommandRequest
 
-from mirage.workspace.tools.io_text import io_to_str
+from mirage.workspace.agent.io_text import io_to_str
 from mirage.workspace.workspace import Workspace
 
 

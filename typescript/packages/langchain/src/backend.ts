@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ensureParents } from '@struktoai/mirage-core/workspace/tools/tool_operations'
+import { ensureParents } from '@struktoai/mirage-core/workspace/agent/operations'
 import { TRUNCATION_NOTICE } from '@struktoai/mirage-core/commands/builtin/utils/limit'
 import type { Workspace } from '@struktoai/mirage-node'
 import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
@@ -41,7 +41,7 @@ import type {
   WriteResult,
 } from 'deepagents'
 import { ioToExecuteResponse, ioToFileInfos, ioToGrepMatches } from './convert.ts'
-import { decode, replaceText, withDecision } from '@struktoai/mirage-core/workspace/tools/io_text'
+import { decode, replaceText, withDecision } from '@struktoai/mirage-core/workspace/agent/io_text'
 
 const BINARY_EXTENSIONS: Readonly<Record<string, string>> = {
   '.3gpp': 'video/3gpp',

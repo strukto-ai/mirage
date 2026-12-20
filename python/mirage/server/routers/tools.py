@@ -30,7 +30,7 @@ from mirage.server.mcp.server import (
     tool_response,
 )
 from mirage.server.routers.vfs import json_body
-from mirage.workspace.tools.tool_operations import MCPTool
+from mirage.workspace.agent.operations import MCPTool
 from mirage.workspace.tools.types import ToolMatch, ToolSourceSummary
 
 logger = logging.getLogger(__name__)

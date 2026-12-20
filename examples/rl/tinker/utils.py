@@ -19,7 +19,7 @@ from tinker_cookbook.renderers.base import Message, ToolCall
 from tinker_cookbook.tool_use import ToolResult, simple_tool_result, tool
 
 from mirage import Workspace
-from mirage.workspace.tools.tool_descriptions import SHELL_DESCRIPTION
+from mirage.workspace.agent.descriptions import SHELL_DESCRIPTION
 
 
 class MirageShellTool:

@@ -21,15 +21,18 @@ import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import type { Route, VfsContext } from '../../policy/types.ts'
 import type { OutputFn, RunResult } from '../../runtime/types.ts'
+import { render } from '../../test-utils.ts'
 import { Limit, MountMode } from '../../types.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { PyodideRuntime } from '../../runtime/python/pyodide/runtime.ts'
+import type { ByteSource } from '../../io/types.ts'
+import { BaseVFS } from '../../vfs/base.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Files } from '../files.ts'
 import { RAMWorkspaceStateStore } from '../store/ram.ts'
 import { Session, Workspace } from '../workspace/workspace.ts'
-import { TOOL_NAMES } from './constants.ts'
-import { codeMode, MirageToolOperations } from './tool_operations.ts'
+import { TOOL_NAMES } from '../tools/constants.ts'
+import { codeMode, MirageToolOperations } from './operations.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
@@ -69,6 +72,206 @@ let ops: MirageToolOperations
 beforeEach(() => {
   ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
   ops = ws.tools
+})
+
+it('reads the bytes the agent can edit', async () => {
+  const ram = new RAMVFS()
+  render(ram, '.tally', () => Promise.resolve(ENC.encode('header:view')))
+  const own = new Workspace(
+    { '/data': ram },
+    {
+      mode: MountMode.WRITE,
+      profiles: { review: SessionProfile({ mounts: { '/data': 'read' } }) },
+    },
+  )
+  try {
+    const path = '/data/file.tally'
+    await own.vfs.write(path, 'header:stored')
+    const reviewer = await own.session('reader', { profile: 'review' })
+    expect(textOf(await reviewer.tools.read(path))).toBe('     1\theader:view')
+    expect(textOf(await reviewer.tools.read(path, -1))).toContain('header:view')
+    expect(textOf(await own.tools.read(path))).toBe('     1\theader:stored')
+    expect((await own.tools.edit(path, 'header', 'new')).isError).toBeUndefined()
+    expect(DEC.decode(await own.vfs.read(path, { raw: true }))).toBe('new:stored')
+    await own.vfs.write(path, 'changed')
+    expect((await own.tools.write(path, 'overwrite')).isError).toBe(true)
+  } finally {
+    await own.close()
+  }
+})
+
+it('keeps the last writable version through a read-only preview', async () => {
+  const path = '/notes.txt'
+  const agent = await ws.session('agent')
+  await ws.vfs.write(path, 'old\n')
+  expect(textOf(await agent.tools.read(path))).toBe('     1\told\n')
+  await ws.vfs.write(path, 'new\ntail\n')
+  await ws.setSessionProfile('agent', SessionProfile({ mounts: { '/': 'read' } }))
+  expect(textOf(await agent.tools.read(path, 0, 1))).toBe('     1\tnew\n')
+
+  await ws.setSessionProfile('agent', {})
+  const stale = await agent.tools.edit(path, 'new', 'edited')
+  expect(stale.isError).toBe(true)
+  expect(textOf(stale)).toContain('changed since it was read')
+  await agent.tools.read(path)
+  expect((await agent.tools.edit(path, 'new', 'edited')).isError).toBeUndefined()
+  expect(DEC.decode(await ws.vfs.read(path))).toBe('edited\ntail\n')
+})
+
+it('keeps the last writable version through a read-only extensionless preview', async () => {
+  const path = '/notes'
+  const agent = await ws.session('agent')
+  await ws.vfs.write(path, 'old\n')
+  await agent.tools.readMedia(path)
+  await ws.vfs.write(path, 'new\ntail\n')
+  await ws.setSessionProfile('agent', SessionProfile({ mounts: { '/': 'read' } }))
+  expect(await agent.tools.readMedia(path, 0, 1)).toMatchObject({
+    content: [{ text: '     1\tnew\n' }],
+  })
+
+  await ws.setSessionProfile('agent', {})
+  const stale = await agent.tools.edit(path, 'new', 'edited')
+  expect(stale.isError).toBe(true)
+  expect(textOf(stale)).toContain('changed since it was read')
+  expect(DEC.decode(await ws.vfs.read(path))).toBe('new\ntail\n')
+  await agent.tools.readMedia(path, 0, 1)
+  expect((await agent.tools.edit(path, 'new', 'edited')).isError).toBeUndefined()
+  expect(DEC.decode(await ws.vfs.read(path))).toBe('edited\ntail\n')
+  expect((await agent.tools.write(path, 'replacement')).isError).toBe(true)
+})
+
+it('does not authorize overwrites after a read-only media attachment', async () => {
+  const path = '/paper.pdf'
+  const agent = await ws.session('agent')
+  await ws.vfs.write(path, '%PDF-1.7\nbody\n')
+  await ws.setSessionProfile('agent', SessionProfile({ mounts: { '/': 'read' } }))
+  const attachment = await agent.tools.readMedia(path)
+  const data = ENC.encode('%PDF-1.7\nbody\n')
+  expect(attachment).toMatchObject({ kind: 'file', data })
+  if (!(attachment.data instanceof Uint8Array)) throw new Error('Expected attachment bytes')
+  attachment.data[0] = 0
+  expect(await ws.vfs.read(path, { raw: true })).toEqual(data)
+  await ws.setSessionProfile('agent', {})
+  expect((await agent.tools.write(path, 'replacement')).isError).toBe(true)
+  await agent.tools.readMedia(path)
+  expect((await agent.tools.write(path, 'replacement')).isError).toBeUndefined()
+})
+
+it('preserves bytes in text edits or refuses the entire batch', async () => {
+  const original = new Uint8Array([...ENC.encode('prefix:payload'), 255, 10])
+  await ws.vfs.write('/text', '\ufeffprefix')
+  await ws.vfs.write('/binary', original)
+  const result = await ops.batchEdit([
+    ['/text', 'prefix', 'new', false],
+    ['/binary', 'prefix', 'new', false],
+  ])
+  expect(result.isError).toBe(true)
+  expect(textOf(result)).toBe("Error: file '/binary' is not valid UTF-8")
+  expect(await ws.vfs.read('/binary')).toEqual(original)
+  expect(await ws.vfs.read('/text')).toEqual(ENC.encode('\ufeffprefix'))
+  expect((await ops.edit('/text', 'prefix', 'new')).isError).toBeUndefined()
+  expect(await ws.vfs.read('/text')).toEqual(ENC.encode('\ufeffnew'))
+})
+
+class Lines extends BaseVFS {
+  override readonly name = 'lines'
+  override readonly cachesReads = true
+  pulls = 0
+  closed = 0
+
+  override read(): Promise<ByteSource> {
+    return Promise.resolve(this.parts())
+  }
+
+  private async *parts(): AsyncIterable<Uint8Array> {
+    const data = ENC.encode('skip\né\r\n\nlast')
+    try {
+      for (const part of [data.slice(0, 6), data.slice(6, 10), data.slice(10)]) {
+        this.pulls++
+        yield await Promise.resolve(part)
+      }
+    } finally {
+      this.closed++
+    }
+  }
+}
+
+it('stops a read-only preview without caching a partial file', async () => {
+  const lines = new Lines()
+  const own = new Workspace({
+    '/logs': [lines, MountMode.READ],
+    '/tmp': [new RAMVFS(), MountMode.WRITE],
+  })
+  expect((await own.shell('ln -s /logs/a /tmp/alias')).exitCode).toBe(0)
+  const preview = await own.tools.read('/tmp/alias', 1, 2)
+  expect(textOf(preview)).toBe('     2\té\r\n     3\t\n')
+  expect([lines.pulls, lines.closed]).toEqual([2, 1])
+  expect(textOf(await own.tools.read('/logs/a'))).toBe(
+    '     1\tskip\n     2\té\r\n     3\t\n     4\tlast',
+  )
+  expect([lines.pulls, lines.closed]).toEqual([5, 2])
+  expect(textOf(await own.tools.read('/logs/a', 10))).toBe('')
+  expect(textOf(await own.tools.read('/logs/a', 0, 0))).toBe('')
+})
+
+it('streams text previews for media-aware agents and keeps extensionless media whole', async () => {
+  const lines = new Lines()
+  const own = new Workspace(
+    {
+      '/logs': [lines, MountMode.READ],
+      '/tmp': [new RAMVFS(), MountMode.WRITE],
+    },
+    { profiles: { review: SessionProfile({ mounts: { '/tmp': 'read' } }) } },
+  )
+  try {
+    const reviewer = await own.session('reader', { profile: 'review' })
+    expect(await reviewer.tools.readMedia('/logs/a.txt', 1, 2)).toMatchObject({
+      content: [{ text: '     2\té\r\n     3\t\n' }],
+    })
+    expect([lines.pulls, lines.closed]).toEqual([2, 1])
+    await own.vfs.write('/tmp/paper', '%PDF-1.7\nbody\n')
+    expect(await reviewer.tools.readMedia('/tmp/paper', 0, 1)).toMatchObject({
+      kind: 'file',
+      data: ENC.encode('%PDF-1.7\nbody\n'),
+    })
+  } finally {
+    await own.close()
+  }
+})
+
+it('never counts a negative offset as a full read', async () => {
+  await ws.vfs.write('/a.txt', 'top\nbottom\n')
+  await ops.read('/a.txt', -1)
+  expect((await ops.write('/a.txt', 'replace')).isError).toBe(true)
+})
+
+it('shares full media reads and text previews with the write guard', async () => {
+  await ws.vfs.write('/paper.pdf', '%PDF-1.7\nbody\n')
+  expect(await ops.readMedia('paper.pdf')).toMatchObject({
+    kind: 'file',
+    mimeType: 'application/pdf',
+  })
+  expect((await ops.write('/paper.pdf', 'replacement')).isError).toBeUndefined()
+  await ws.vfs.write('/note.txt', 'a\nold\n')
+  await ops.readMedia('/note.txt')
+  await ws.vfs.write('/note.txt', 'a\nnew\n')
+  expect(await ops.readMedia('/note.txt', 0, 1)).toMatchObject({
+    content: [{ text: '     1\ta\n' }],
+  })
+  expect((await ops.write('/note.txt', 'replacement')).isError).toBe(true)
+  expect(await ops.readMedia('/missing')).toMatchObject({ isError: true })
+})
+
+it('runs file actions on the same shell and files as the session', async () => {
+  await ops.call('shell', { command: "printf 'axb\\na.b\\na.b\\n' > /log" })
+  const result = await ops.call('grep', {
+    path: '/log',
+    pattern: 'a.b',
+    fixed_strings: true,
+    context: 1,
+    max_count: 1,
+  })
+  expect(textOf(result)).toBe('1-axb\n2:a.b\n3-a.b\n')
 })
 
 describe('grep', () => {
@@ -216,6 +419,41 @@ describe('write', () => {
     expect(result.isError).toBe(true)
     expect(result.content[0]?.text).toContain('read all of it before overwriting it')
     expect(DEC.decode(await ws.vfs.read('/three.txt'))).toBe('1\n2\n3\n')
+  })
+
+  it('requires a new full read after a preview of a changed file', async () => {
+    await ws.vfs.write('/a.txt', 'top\nold\n')
+    expect((await ws.shell('ln -s /a.txt /alias')).exitCode).toBe(0)
+    await ops.read('/a.txt')
+    await ws.vfs.write('/a.txt', 'top\nnew\n')
+    expect((await ops.read('/alias', 0, 1)).content[0]?.text).toBe('     1\ttop\n')
+    const result = await ops.batchWrite([
+      ['/other', 'ok'],
+      ['/a.txt', 'replace'],
+    ])
+    expect(result.isError).toBe(true)
+    expect(result.content[0]?.text).toContain('read all of it before overwriting it')
+    expect(await ws.vfs.exists('/other')).toBe(false)
+    expect(DEC.decode(await ws.vfs.read('/a.txt'))).toBe('top\nnew\n')
+    await ops.read('/alias')
+    expect((await ops.write('/a.txt', 'replace')).isError).not.toBe(true)
+  })
+
+  it('keeps a full read when previewing the same version', async () => {
+    await ws.vfs.write('/a.txt', 'top\nold\n')
+    await ops.read('/a.txt')
+    await ops.read('/a.txt', 0, 1)
+    expect((await ops.edit('/a.txt', 'top', 'heading')).isError).not.toBe(true)
+    expect((await ops.write('/a.txt', 'replace')).isError).not.toBe(true)
+  })
+
+  it('does not grant overwrite after an edit to a previewed version', async () => {
+    await ops.write('/a.txt', 'top\nold\n')
+    await ws.vfs.write('/a.txt', 'top\nnew\n')
+    await ops.read('/a.txt', 0, 1)
+    expect((await ops.edit('/a.txt', 'top', 'heading')).isError).not.toBe(true)
+    expect((await ops.write('/a.txt', 'replace')).isError).toBe(true)
+    expect(DEC.decode(await ws.vfs.read('/a.txt'))).toBe('heading\nnew\n')
   })
 
   it('overwrites a read file', async () => {
@@ -533,7 +771,9 @@ describe('a session', () => {
     await writer.flushSessions()
     const attached = open()
     try {
-      const written = await new Session(attached, 'agent').tools.call('write', {
+      const tools = new Session(attached, 'agent').tools
+      expect(tools.names()).toEqual(FILE_TOOLS)
+      const written = await tools.call('write', {
         path: '/a.txt',
         content: 'x\n',
       })

@@ -17,7 +17,7 @@ import logging
 from deepagents.backends.protocol import ExecuteResponse, FileInfo, GrepMatch
 
 from mirage.io.types import IOResult
-from mirage.workspace.tools.io_text import decode, with_decision
+from mirage.workspace.agent.io_text import decode, with_decision
 
 logger = logging.getLogger(__name__)
 

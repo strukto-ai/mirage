@@ -3,7 +3,7 @@ import errno
 from mirage.io.types import IOResult
 from mirage.policy import PolicyDenied
 from mirage.types import PolicyDecision
-from mirage.workspace.tools.io_text import (
+from mirage.workspace.agent.io_text import (
     decode,
     error_text,
     io_to_str,

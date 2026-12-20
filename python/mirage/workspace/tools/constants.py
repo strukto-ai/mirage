@@ -12,11 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.runtime.types import CodeRuntime
-
-# The command ``code_execute`` runs a program through on each sandbox.
-INTERPRETERS: dict[CodeRuntime, str] = {"monty": "python3", "quickjs": "node"}
-
 # The session's built-in tools, in the order the entry points list them.
 TOOL_NAMES = (
     "shell",

@@ -19,7 +19,7 @@ import {
   MirageToolOperations,
   type MirageToolOperationsOptions,
   type ToolResult,
-} from '@struktoai/mirage-core/workspace/tools/tool_operations'
+} from '@struktoai/mirage-core/workspace/agent/operations'
 import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
 

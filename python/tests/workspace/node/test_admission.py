@@ -41,6 +41,7 @@ from mirage.shell.parse import parse
 from mirage.types import Limit, MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.agent.io_text import with_decision
 from mirage.workspace.expand.classify import classify_parts
 from mirage.workspace.lookup import Consumer
 from mirage.workspace.node import execute_node as execute_node_module
@@ -53,7 +54,6 @@ from mirage.workspace.node.admission import (
     loop_command_held,
 )
 from mirage.workspace.node.explain import admit_line
-from mirage.workspace.tools.io_text import with_decision
 from tests.fixtures.command_trees import trees
 
 DOC = {

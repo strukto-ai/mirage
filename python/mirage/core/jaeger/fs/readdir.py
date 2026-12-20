@@ -127,13 +127,18 @@ async def _list_traces(
     accessor: JaegerAccessor, match: ScopeMatch
 ) -> DirListing:
     service = match.slots["service"]
+    configured = accessor.config.default_trace_limit
+    depth = configured
+    if match.limit is not None and match.limit > 0:
+        depth = min(configured, match.limit)
     traces = await fetch_traces(
         accessor,
         service,
-        limit=accessor.config.default_trace_limit,
+        limit=depth,
         from_timestamp=accessor.config.default_from_timestamp,
         to_timestamp=accessor.config.default_to_timestamp,
     )
+    reduced = depth < configured
     rows: list[FileStat] = []
     for trace_id, trace in traces.items():
         # The search endpoint returns complete trace documents, so the
@@ -147,8 +152,10 @@ async def _list_traces(
                 size=len(json_bytes(trace)),
             )
         )
-    # A limited search can omit a trace that is still readable by id.
-    return DirListing(entries=rows, window=True)
+        if reduced and len(rows) == depth:
+            break
+    # Even a short or empty shallow search can miss traces a deeper one finds.
+    return DirListing(entries=rows, partial=reduced, window=True)
 
 
 readdir = make_readdir(
