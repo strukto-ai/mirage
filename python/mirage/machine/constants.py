@@ -902,16 +902,16 @@ def env_input(env: Mapping[str, str]) -> bytes:
     value as a plain string rather than evaluating it as arithmetic, where
     ``$(...)`` would run. A name that is no shell name goes without its
     value, so the shell refuses it by name and its words never carry the
-    value.
+    value; ``--`` keeps one such as ``-p`` from being read as an option.
 
     Args:
         env (Mapping[str, str]): the variables.
     """
     script = "".join(
-        f"command unset {single_quote(name)} 2>/dev/null; "
-        f"command export {single_quote(name)}={single_quote(value)}\n"
+        f"command unset -- {single_quote(name)} 2>/dev/null; "
+        f"command export -- {single_quote(name)}={single_quote(value)}\n"
         if _SHELL_NAME.fullmatch(name)
-        else f"command export {single_quote(name)}\n"
+        else f"command export -- {single_quote(name)}\n"
         for name, value in env.items()
     )
     lines = "".join(f"+{line}\n" for line in script.split("\n")[:-1])

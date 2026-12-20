@@ -1137,17 +1137,24 @@ def test_the_env_prelude_sets_each_value_exactly_and_passes_on_the_rest():
     assert env_argv({}, ("true",)) == ("true",)
 
 
+@pytest.mark.parametrize("shell", ["/bin/sh", "bash"])
 def test_a_name_the_shell_cannot_set_is_left_and_the_command_runs(
-    tmp_path,
+    tmp_path, shell
 ):
+    found = shutil.which(shell)
+    if found is None:
+        pytest.skip(f"{shell} is not on this host")
     env = {
+        "TOKEN": "sample-token",
         "$(touch pwned)": "x",
         "a.b": "sample-secret",
+        "-p": "x",
         "UID": "0",
         "SEEN": "yes",
     }
+    argv = env_argv(env, ("/bin/sh", "-c", 'printf "%s" "$SEEN"'))
     done = subprocess.run(
-        env_argv(env, ("/bin/sh", "-c", 'printf "%s" "$SEEN"')),
+        [found, *argv[1:]],
         input=env_input(env),
         capture_output=True,
         cwd=tmp_path,
@@ -1155,7 +1162,9 @@ def test_a_name_the_shell_cannot_set_is_left_and_the_command_runs(
     )
     assert (done.returncode, done.stdout) == (0, b"yes")
     assert b"$(touch pwned)" in done.stderr and b"a.b" in done.stderr
+    assert b"-p" in done.stderr
     assert b"sample-secret" not in done.stderr
+    assert b"sample-token" not in done.stderr
     assert not (tmp_path / "pwned").exists()
 
 

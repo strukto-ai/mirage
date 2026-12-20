@@ -1099,16 +1099,25 @@ describe('ENV_PRELUDE', () => {
     expect(envArgv({}, ['true'])).toEqual(['true'])
   })
 
-  it('leaves a name the shell cannot set, and the command still runs', () => {
+  it.each(['/bin/sh', 'bash'])('leaves a name the shell cannot set, under %s', (shell) => {
     const dir = mkdtempSync(join(tmpdir(), 'env-prelude-'))
     try {
-      const env = { '$(touch pwned)': 'x', 'a.b': 'sample-secret', UID: '0', SEEN: 'yes' }
-      const [program = '', ...args] = envArgv(env, ['/bin/sh', '-c', 'printf "%s" "$SEEN"'])
-      const done = spawnSync(program, args, { input: envInput(env), cwd: dir })
+      const env = {
+        TOKEN: 'sample-token',
+        '$(touch pwned)': 'x',
+        'a.b': 'sample-secret',
+        '-p': 'x',
+        UID: '0',
+        SEEN: 'yes',
+      }
+      const [, ...args] = envArgv(env, ['/bin/sh', '-c', 'printf "%s" "$SEEN"'])
+      const done = spawnSync(shell, args, { input: envInput(env), cwd: dir })
       expect([done.status, done.stdout.toString()]).toEqual([0, 'yes'])
       expect(done.stderr.toString()).toContain('$(touch pwned)')
       expect(done.stderr.toString()).toContain('a.b')
+      expect(done.stderr.toString()).toContain('-p')
       expect(done.stderr.toString()).not.toContain('sample-secret')
+      expect(done.stderr.toString()).not.toContain('sample-token')
       expect(existsSync(join(dir, 'pwned'))).toBe(false)
     } finally {
       rmSync(dir, { recursive: true, force: true })
