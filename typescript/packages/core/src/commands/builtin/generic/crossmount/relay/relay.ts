@@ -89,7 +89,8 @@ export async function runRelay(
     })
   if (cmdName === 'sed')
     return runSed(scopes, textArgs, flagKwargs, dispatch, stdin, cwd, argv, sessionView?.snapshot())
-  if (cmdName === 'wc') return runWc(scopes, flagKwargs, dispatch, runSingle, cwd, vfs, stdin)
+  if (cmdName === 'wc')
+    return runWc(scopes, flagKwargs, dispatch, runSingle, cwd, vfs, stdin, sessionView?.snapshot())
   if (cmdName === 'ls') return runLs(scopes, flagKwargs, dispatch, vfs, sessionView)
   // Their walks read what they list, so each read warms the files after it,
   // as on one mount.
@@ -122,7 +123,7 @@ export async function runRelay(
       diff,
       ids,
       undefined,
-      undefined,
+      sessionView?.snapshot(),
       shell,
     )
   }

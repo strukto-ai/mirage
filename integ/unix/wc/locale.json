@@ -1,0 +1,84 @@
+{
+  "cases": [
+    {
+      "id": "wc_c_locale_counts_bytes_as_characters",
+      "seq": 17000101,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( printf '\\303\\251\\n' > /data/wc_locale_x && printf 'ab\\n' > /data/wc_locale_y && export LC_ALL=C; printf 'h\\303\\251llo\\n' | wc -lwcmL; printf 'a\\302\\240b\\n' | wc -lwcmL; printf 'a\\377b\\tc\\n' | wc -lwcmL; wc -mL /data/wc_locale_x /data/wc_locale_y; export LC_ALL=C.UTF-8; wc -mL /data/wc_locale_x /data/wc_locale_y )",
+      "expect": {
+        "exit": 0,
+        "stdout": "      1       1       7       7       4\n      1       2       5       5       2\n      1       2       6       6       9\n3 0 /data/wc_locale_x\n3 2 /data/wc_locale_y\n6 2 total\n2 1 /data/wc_locale_x\n3 2 /data/wc_locale_y\n5 2 total\n",
+        "stderr": ""
+      },
+      "flags": [
+        "l",
+        "w",
+        "c",
+        "m",
+        "L"
+      ]
+    },
+    {
+      "id": "wc_posixly_correct_ends_words_only_at_spaces",
+      "seq": 17000102,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( export LC_ALL=C.UTF-8; printf 'a\\302\\240b\\n' | wc -w; printf 'a\\302\\240b\\n' | POSIXLY_CORRECT=1 wc -w; export LC_ALL=C; printf 'a\\240b\\n' | wc -w; printf 'a\\240b\\n' | POSIXLY_CORRECT=1 wc -w )",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\n1\n2\n1\n",
+        "stderr": ""
+      },
+      "flags": [
+        "w"
+      ]
+    }
+  ]
+}

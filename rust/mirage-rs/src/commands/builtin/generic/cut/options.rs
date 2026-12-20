@@ -49,10 +49,9 @@ pub(super) struct Typed(
 pub(super) struct Selection {
     pub(super) list: Vec<u8>,
     pub(super) mode: Mode,
-    /// `None` for a byte no UTF-8 character is, which no field ends at.
-    /// GNU splits on that byte; fields here are decoded characters, so a
-    /// raw byte never ends one.
-    pub(super) delimiter: Option<char>,
+    /// The delimiter's bytes: one character of the locale, a lone byte
+    /// that starts no UTF-8 character included.
+    pub(super) delimiter: Vec<u8>,
     pub(super) complement: bool,
     pub(super) only_delimited: bool,
     pub(super) whitespace: Option<Whitespace>,
@@ -73,9 +72,18 @@ fn refusal(message: impl AsRef<str>) -> StreamError {
     )
 }
 
+/// Whether `raw` is one character of the locale: one byte in the C locale;
+/// under UTF-8 one whole character or a lone byte that starts none.
+fn one_character(raw: &[u8], utf8: bool) -> bool {
+    if !utf8 {
+        return raw.len() == 1;
+    }
+    utf8_character(raw).is_some()
+}
+
 /// The one character `raw` spells: `Some(None)` for a single byte that is
 /// no UTF-8, `None` for anything longer.
-fn one_character(raw: &[u8]) -> Option<Option<char>> {
+fn utf8_character(raw: &[u8]) -> Option<Option<char>> {
     let mut chunks = raw.utf8_chunks();
     let chunk = chunks.next()?;
     if chunks.next().is_some() {
@@ -101,7 +109,8 @@ fn one_character(raw: &[u8]) -> Option<Option<char>> {
 /// NUL. `-w` and `-F` are newer than debian:stable-slim's cut, so a line
 /// with `-w` is worded as debian:testing-slim words it (`an input
 /// delimiter makes sense`), and `-d` alone outside field mode as stable.
-pub(super) fn read(options: &[Typed]) -> Result<Selection, StreamError> {
+/// A delimiter is one character of the locale (`utf8` or C).
+pub(super) fn read(options: &[Typed], utf8: bool) -> Result<Selection, StreamError> {
     if let Some(Typed(name, _)) = options.iter().find(|Typed(name, text)| {
         !NAMES.contains(&name.as_str()) || (text.is_none() && name != "whitespace_delimited")
     }) {
@@ -123,11 +132,12 @@ pub(super) fn read(options: &[Typed]) -> Result<Selection, StreamError> {
                 return Err(refusal("only one list may be specified"));
             }
             (_, Some(mode), text) => list = Some((mode, text.unwrap_or_default())),
-            ("delimiter", _, Some([])) => delimiter = Some(Some('\0')),
+            ("delimiter", _, Some([])) => delimiter = Some(vec![0]),
             ("delimiter", _, Some(raw)) => {
-                let one = one_character(raw)
-                    .ok_or_else(|| refusal("the delimiter must be a single character"))?;
-                delimiter = Some(one);
+                if !one_character(raw, utf8) {
+                    return Err(refusal("the delimiter must be a single character"));
+                }
+                delimiter = Some(raw.to_vec());
             }
             ("w", ..) | ("whitespace_delimited", _, None) => whitespace = Some(Whitespace::Default),
             ("whitespace_delimited", _, Some(word)) if b"trimmed".starts_with(word) => {
@@ -181,14 +191,15 @@ pub(super) fn read(options: &[Typed]) -> Result<Selection, StreamError> {
         Some(raw) => Some(raw.to_vec()),
         None => typed("F").then(|| b" ".to_vec()),
     };
+    let whitespace =
+        whitespace.or((typed("F") && delimiter.is_none()).then_some(Whitespace::Default));
     Ok(Selection {
         list: list.to_vec(),
         mode,
-        delimiter: delimiter.unwrap_or(Some('\t')),
+        delimiter: delimiter.unwrap_or_else(|| b"\t".to_vec()),
         complement: typed("complement"),
         only_delimited: typed("only_delimited"),
-        whitespace: whitespace
-            .or((typed("F") && delimiter.is_none()).then_some(Whitespace::Default)),
+        whitespace,
         no_partial: typed("no_partial"),
         output_delimiter,
         zero_terminated: typed("zero_terminated"),
@@ -206,7 +217,7 @@ mod tests {
             .iter()
             .map(|&(name, text)| Typed(name.to_owned(), text.map(<[u8]>::to_vec)))
             .collect();
-        read(&options).map_err(|refusal| {
+        read(&options, true).map_err(|refusal| {
             assert_eq!(refusal.status, 1);
             refusal.message
         })
@@ -366,7 +377,7 @@ mod tests {
         ] {
             let selection = select(&options).unwrap();
             assert!(selection.whitespace.is_none(), "{options:?}");
-            assert_eq!(selection.delimiter, Some(','));
+            assert_eq!(selection.delimiter, b",");
             assert_eq!(selection.output_delimiter.as_deref(), Some(b" ".as_slice()));
         }
         for options in [
@@ -428,16 +439,30 @@ mod tests {
     #[test]
     fn reads_both_delimiters() {
         let delimiter = |text: &[u8]| select(&[F1, ("delimiter", Some(text))]).map(|s| s.delimiter);
-        assert_eq!(select(&[F1]).unwrap().delimiter, Some('\t'));
-        assert_eq!(delimiter(b","), Ok(Some(',')));
-        assert_eq!(delimiter(b""), Ok(Some('\0')));
-        assert_eq!(delimiter("é".as_bytes()), Ok(Some('é')));
-        assert_eq!(delimiter("😀".as_bytes()), Ok(Some('😀')));
-        assert_eq!(delimiter(b"\xff"), Ok(None));
+        assert_eq!(select(&[F1]).unwrap().delimiter, b"\t");
+        assert_eq!(delimiter(b","), Ok(b",".to_vec()));
+        assert_eq!(delimiter(b""), Ok(vec![0]));
+        assert_eq!(delimiter("é".as_bytes()), Ok("é".as_bytes().to_vec()));
+        assert_eq!(delimiter("😀".as_bytes()), Ok("😀".as_bytes().to_vec()));
+        assert_eq!(delimiter(b"\xff"), Ok(vec![0xff]));
         assert_eq!(
             select(&[F1, ("delimiter", Some(b",")), ("delimiter", Some(b":"))])
                 .map(|s| s.delimiter),
-            Ok(Some(':'))
+            Ok(b":".to_vec())
+        );
+        let in_c = |text: &[u8]| {
+            let typed = [
+                Typed("fields".to_owned(), Some(b"1".to_vec())),
+                Typed("delimiter".to_owned(), Some(text.to_vec())),
+            ];
+            read(&typed, false)
+                .map(|s| s.delimiter)
+                .map_err(|r| r.message)
+        };
+        assert_eq!(in_c(b"\xc3"), Ok(vec![0xc3]));
+        assert_eq!(
+            in_c("é".as_bytes()),
+            Err("cut: the delimiter must be a single character\nTry 'cut --help' for more information.".to_owned())
         );
         let output = |options: Line| {
             let mut typed = vec![F1];

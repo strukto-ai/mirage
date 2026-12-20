@@ -192,18 +192,26 @@ export function joinBytes(text: string): string {
  * name is `language[_territory][.codeset][@modifier]`, and glibc compares the
  * codeset with case and punctuation dropped, so `C.UTF-8`, `en_US.utf8` and
  * `de_DE.UTF-8@euro` all name UTF-8. Every UTF-8 name counts as installed,
- * where glibc falls back to the C locale for one it lacks. Mirrors Python's
- * `utf8_locale`.
+ * where glibc falls back to the C locale for one it lacks. Any other codeset
+ * reads as the C locale.
+ *
+ * With none of the three set, glibc runs in the C locale; `unset` is what a
+ * command answers there instead. `cut`, `fold` and `wc` count UTF-8
+ * characters with no locale set, as they always have here; every other
+ * command counts bytes, as GNU does. Mirrors Python's `utf8_locale`.
  */
-export function utf8Locale(env: Readonly<Record<string, string>> | undefined): boolean {
+export function utf8Locale(
+  env: Readonly<Record<string, string>> | undefined,
+  unset = false,
+): boolean {
   for (const name of LOCALE_VARS) {
     const value = env?.[name] ?? ''
     if (value !== '') {
       const codeset = value.split('@')[0]?.split('.').slice(1).join('.') ?? ''
-      return codeset.toLowerCase().replace(/[^a-z0-9]/g, '') === UTF8_CODESET
+      return codeset.replace(/[^A-Za-z0-9]/g, '').toLowerCase() === UTF8_CODESET
     }
   }
-  return false
+  return unset
 }
 
 /**

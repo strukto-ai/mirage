@@ -128,6 +128,20 @@ def test_utf8_locale_follows_setlocale_precedence(env, expected):
     assert utf8_locale(env) is expected
 
 
+def test_utf8_locale_answers_unset_only_when_no_locale_is_set():
+    assert utf8_locale(None, unset=True) is True
+    assert utf8_locale({"LC_ALL": ""}, unset=True) is True
+    assert utf8_locale({"LC_ALL": "C"}, unset=True) is False
+    assert utf8_locale({"LANG": "POSIX"}, unset=True) is False
+    assert utf8_locale({"LANG": "C.UTF-8"}, unset=True) is True
+
+
+def test_utf8_locale_reads_only_ascii_letters_and_digits_of_the_codeset():
+    assert utf8_locale({"LC_ALL": "en_US.utf8"}) is True
+    assert utf8_locale({"LC_ALL": "C.UTF\u00e98"}) is True
+    assert utf8_locale({"LC_ALL": "C.UTF\u212a8"}) is True
+
+
 def test_a_utf8_view_is_the_text_itself():
     raw = "规定é".encode() + b"\xff"
     view = byte_view(raw, True)

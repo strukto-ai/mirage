@@ -926,10 +926,13 @@ impl Numfmt {
         Ok(())
     }
 
+    /// Whether field `index` is selected; the ranges are sorted and
+    /// apart, so a binary search finds the one that could hold it.
     fn selected(&self, index: u64) -> bool {
+        let at = self.fields.partition_point(|range| range.last < index);
         self.fields
-            .iter()
-            .any(|range| range.first <= index && index <= range.last)
+            .get(at)
+            .is_some_and(|range| range.first <= index)
     }
 
     /// One record with its selected fields converted, as GNU cuts it

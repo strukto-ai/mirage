@@ -65,8 +65,9 @@ async function operandSize(
  * The run as counted, recounting it through the dispatcher if needed. A
  * mount's wc that succeeds without counts (one not built on the generic)
  * leaves its operand to the generic over the dispatcher, and only that
- * operand: the others keep what their own mount counted. Mirrors Python's
- * recount.
+ * operand: the others keep what their own mount counted. `env`, the
+ * session's environment, carries the locale that says what a character is.
+ * Mirrors Python's recount.
  */
 export async function recount(
   run: OperandRun,
@@ -75,11 +76,28 @@ export async function recount(
   cwd: string,
   vfs: Files | undefined,
   stdin: ByteSource | null,
+  env?: Record<string, string>,
 ): Promise<OperandRun> {
   if (run.io.records !== null || run.io.exitCode !== 0) return run
   const builder = DISPATCH_BUILDERS.get(Cmd.WC)
   if (builder === undefined) throw new Error('No dispatch builder for wc')
-  const [, io] = await runDispatch(builder, [run.scope], [], bag, dispatch, cwd, vfs, stdin)
+  const [, io] = await runDispatch(
+    builder,
+    [run.scope],
+    [],
+    bag,
+    dispatch,
+    cwd,
+    vfs,
+    stdin,
+    undefined,
+    [],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    env,
+  )
   return { scope: run.scope, data: new Uint8Array(0), io }
 }
 
@@ -101,6 +119,7 @@ export async function runWc(
   cwd = '/',
   vfs?: Files,
   stdin: ByteSource | null = null,
+  env?: Record<string, string>,
 ): Promise<CrossResult> {
   const parsed = parseFlags(flagKwargs)
   if (typeof parsed === 'string') {
@@ -112,7 +131,7 @@ export async function runWc(
   const each = { ...flagKwargs, total: 'never' }
   const runs: OperandRun[] = []
   for (const run of await runOperands(runSingle, Cmd.WC, scopes, [], each)) {
-    runs.push(await recount(run, each, dispatch, cwd, vfs, stdin))
+    runs.push(await recount(run, each, dispatch, cwd, vfs, stdin, env))
   }
   const rows: WcRow[] = []
   const sizes: (number | null)[] = []

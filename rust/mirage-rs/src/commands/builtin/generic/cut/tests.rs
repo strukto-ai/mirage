@@ -16,7 +16,7 @@ fn config(list: &str, mode: &str) -> Vec<Value> {
 }
 
 fn execute(options: &[Value], input: &[u8], split: usize) -> Vec<u8> {
-    let config = json!({ "options": options });
+    let config = json!({ "options": options, "utf8": true });
     let mut stream = open(&serde_json::to_vec(&config).unwrap()).unwrap();
     let mut output = Vec::new();
     for chunk in input.chunks(split.max(1)) {
@@ -45,12 +45,13 @@ fn execute(options: &[Value], input: &[u8], split: usize) -> Vec<u8> {
 }
 
 #[test]
-fn merges_sorted_intervals_once() {
+fn merges_overlapping_intervals_and_keeps_touching_ones_apart() {
     assert_eq!(
         intervals(b"3,1-2,2-4,8,6-7,12-", Mode::Bytes, "cut").unwrap(),
         [
             Interval { first: 1, last: 4 },
-            Interval { first: 6, last: 8 },
+            Interval { first: 6, last: 7 },
+            Interval { first: 8, last: 8 },
             Interval {
                 first: 12,
                 last: u64::MAX
@@ -189,7 +190,7 @@ fn selections_follow_input_order_with_complement_and_separators() {
 }
 
 #[test]
-fn replacement_decoding_and_no_partial_offsets_survive_every_split() {
+fn invalid_bytes_and_no_partial_offsets_survive_every_split() {
     let cases: &[&[u8]] = &[
         b"\xff\xfeabc",
         b"\xe2\x82x",
@@ -200,16 +201,18 @@ fn replacement_decoding_and_no_partial_offsets_survive_every_split() {
         b"\xe6\x95",
     ];
     for &input in cases {
-        let expected = [String::from_utf8_lossy(input).as_bytes(), b"\n"].concat();
+        let expected = [input, b"\n"].concat();
         for split in 1..=input.len() {
             assert_eq!(execute(&config("1-", "characters"), input, split), expected);
         }
     }
     let mut options = config("3", "bytes");
     options.push(switch("no_partial"));
-    assert_eq!(execute(&options, b"\xffabc\n", 1), b"\xffab\n");
+    assert_eq!(execute(&options, b"\xffabc\n", 1), b"b\n");
     options[0] = typed("bytes", b"4");
     assert_eq!(execute(&options, b"\xffabc\n", 2), b"c\n");
+    options[0] = typed("bytes", b"2");
+    assert_eq!(execute(&options, b"a\xffb\n", 1), b"\xff\n");
     options[0] = typed("bytes", b"2,5");
     options.push(typed("output_delimiter", b":"));
     assert_eq!(execute(&options, "éxé".as_bytes(), 1), "é:é\n".as_bytes());
@@ -220,7 +223,7 @@ fn fields_preserve_raw_passthrough_and_empty_fields() {
     let mut options = config("2", "fields");
     assert_eq!(
         execute(&options, b"\xffabc\nx\t\xffz\na\t\n\t\n", 1),
-        b"\xffabc\n\xef\xbf\xbdz\n\n\n"
+        b"\xffabc\n\xffz\n\n\n"
     );
     options.push(switch("only_delimited"));
     assert_eq!(execute(&options, b"raw\na\tb\n", 1), b"b\n");
@@ -231,7 +234,7 @@ fn fields_preserve_raw_passthrough_and_empty_fields() {
 }
 
 #[test]
-fn whole_records_write_what_decoding_them_writes() {
+fn whole_records_write_what_streaming_them_writes() {
     let input: &[u8] = b"a b c d e f\n\xff b c d e f\na \xff c d e f\na b c d \xffe f\n\
         a b c d e \xff\na b\n\nab\na  b c d e \xfe\xff\n";
     for (list, complement) in [
@@ -256,7 +259,7 @@ fn whole_records_write_what_decoding_them_writes() {
     let mut options = config("2", "fields");
     options.push(typed("delimiter", b" "));
     assert_eq!(execute(&options, b"a b \xff\n", 64), b"b\n");
-    assert_eq!(execute(&options, b"a \xff c\n", 64), b"\xef\xbf\xbd\n");
+    assert_eq!(execute(&options, b"a \xff c\n", 64), b"\xff\n");
 }
 
 #[test]
@@ -287,19 +290,55 @@ fn zero_records_and_unterminated_records_keep_terminators() {
 }
 
 #[test]
-fn raw_delimiter_sentinels_never_match_replacement_decoding() {
+fn a_raw_delimiter_byte_splits_and_never_matches_u_fffd() {
     let mut options = config("1", "fields");
     options.push(typed("delimiter", b"\xff"));
-    for input in [b"a\xffb\n".as_slice(), "a\u{fffd}b\n".as_bytes()] {
-        assert_eq!(execute(&options, input, 1), input);
-    }
+    assert_eq!(execute(&options, b"a\xffb\n", 1), b"a\n");
+    assert_eq!(
+        execute(&options, "a\u{fffd}b\n".as_bytes(), 1),
+        "a\u{fffd}b\n".as_bytes()
+    );
     options.push(switch("only_delimited"));
-    assert!(execute(&options, b"a\xffb\n", 1).is_empty());
+    assert_eq!(execute(&options, b"a\xffb\n", 1), b"a\n");
     for mode in ["bytes", "characters"] {
         assert_eq!(execute(&config("1", mode), b"a\xffb\n", 1), b"a\n");
     }
     options.push(typed("delimiter", "\u{fffd}".as_bytes()));
-    assert_eq!(execute(&options, b"a\xffb\n", 1), b"a\n");
+    assert!(execute(&options, b"a\xffb\n", 1).is_empty());
+    let mut options = config("2", "fields");
+    options.push(typed("delimiter", b"\xc3"));
+    assert_eq!(
+        execute(&options, "h\u{e9}llo\n".as_bytes(), 1),
+        "h\u{e9}llo\n".as_bytes()
+    );
+}
+
+#[test]
+fn the_c_locale_cuts_bytes_and_splits_on_any_delimiter_byte() {
+    let run = |options: &[Value], input: &[u8]| {
+        let config = json!({ "options": options, "utf8": false });
+        crate::run("cut", &config.to_string(), &[input]).0
+    };
+    assert_eq!(
+        run(&config("2", "characters"), "h\u{e9}llo\n".as_bytes()),
+        b"\xc3\n"
+    );
+    let mut options = config("2", "bytes");
+    options.push(switch("no_partial"));
+    assert_eq!(run(&options, "h\u{e9}llo\n".as_bytes()), b"\xc3\n");
+    let mut options = config("2", "fields");
+    options.push(typed("delimiter", b"\xc3"));
+    assert_eq!(run(&options, "h\u{e9}llo\n".as_bytes()), b"\xa9llo\n");
+    let mut options = config("1,3", "fields");
+    options.push(typed("delimiter", b"\xff"));
+    options.push(switch("only_delimited"));
+    assert_eq!(run(&options, b"a\xffb\xffc\n"), b"a\xffc\n");
+    let config = json!({ "options": [typed("fields", b"1"), typed("delimiter", "\u{e9}".as_bytes())], "utf8": false });
+    let refused = open(config.to_string().as_bytes()).err().unwrap();
+    assert_eq!(
+        refused.message,
+        format!("cut: the delimiter must be a single character\n{TRY}")
+    );
 }
 
 #[test]
@@ -354,13 +393,12 @@ fn an_undecided_first_field_is_held_and_streams_once_decided() {
     let line = long_line(MAX_HELD / 4);
     let raw = [line.as_slice(), b"\xff", &line, b"\n"].concat();
     let delimited = [line.as_slice(), b"\xff", &line, b"\tz\n"].concat();
-    let lossy = [line.as_slice(), "\u{fffd}".as_bytes(), &line, b"\n"].concat();
     let mut options = config("1", "fields");
     assert_eq!(execute(&options, &raw, 1), raw);
-    assert_eq!(execute(&options, &delimited, 1000), lossy);
+    assert_eq!(execute(&options, &delimited, 1000), raw);
     options.push(switch("only_delimited"));
     assert!(execute(&options, &raw, 1000).is_empty());
-    assert_eq!(execute(&options, &delimited, 1), lossy);
+    assert_eq!(execute(&options, &delimited, 1), raw);
     let options = config("2", "fields");
     assert_eq!(execute(&options, &raw, 1000), raw);
     assert_eq!(execute(&options, &delimited, 1), b"z\n");
@@ -397,7 +435,7 @@ fn a_first_field_past_the_cap_is_refused_after_the_output_before_it() {
         if only_delimited {
             options.push(switch("only_delimited"));
         }
-        let config = json!({ "options": options });
+        let config = json!({ "options": options, "utf8": true });
         let mut stream = open(&serde_json::to_vec(&config).unwrap()).unwrap();
         let mut output = Vec::new();
         let mut result = Ok(());
@@ -426,7 +464,7 @@ fn a_first_field_past_the_cap_is_refused_after_the_output_before_it() {
 #[test]
 fn cancel_frees_a_held_record_a_few_blocks_a_step_and_ignores_later_input() {
     let options = config("2", "fields");
-    let config = json!({ "options": options });
+    let config = json!({ "options": options, "utf8": true });
     let mut stream = open(&serde_json::to_vec(&config).unwrap()).unwrap();
     let mut out = Vec::new();
     for chunk in long_line(MAX_HELD / 2).chunks(1024) {
@@ -465,4 +503,56 @@ fn huge_records_and_output_delimiters_drain_in_bounded_steps() {
             );
         }
     }
+}
+
+#[test]
+fn an_output_delimiter_parts_ranges_that_only_touch() {
+    let cut = |list: &str, mode: &str, extra: &[Value], input: &[u8]| {
+        let mut options = config(list, mode);
+        options.extend_from_slice(extra);
+        options.push(typed("output_delimiter", b":"));
+        [1, 2, 64].map(|split| execute(&options, input, split))
+    };
+    let all = |want: &[u8]| [want.to_vec(), want.to_vec(), want.to_vec()];
+    assert_eq!(
+        cut("1-2,3-4", "characters", &[], b"abcd\n"),
+        all(b"ab:cd\n")
+    );
+    assert_eq!(
+        cut("3-4,1-2", "characters", &[], b"abcd\n"),
+        all(b"ab:cd\n")
+    );
+    assert_eq!(cut("1,2", "characters", &[], b"abcd\n"), all(b"a:b\n"));
+    assert_eq!(cut("1-2,3", "bytes", &[], b"abcd\n"), all(b"ab:c\n"));
+    assert_eq!(cut("1-3,2-4", "characters", &[], b"abcd\n"), all(b"abcd\n"));
+    assert_eq!(cut("1-2,2-3", "characters", &[], b"abcd\n"), all(b"abc\n"));
+    assert_eq!(cut("1-,2", "characters", &[], b"abcd\n"), all(b"abcd\n"));
+    let complement = [switch("complement")];
+    assert_eq!(
+        cut("2,3", "characters", &complement, b"abcde\n"),
+        all(b"a:de\n")
+    );
+    assert_eq!(
+        cut("2,4", "characters", &complement, b"abcde\n"),
+        all(b"a:c:e\n")
+    );
+    let no_partial = [switch("no_partial")];
+    assert_eq!(
+        cut(
+            "1,2-4,5-6",
+            "bytes",
+            &no_partial,
+            "q\u{20ac}\u{e9}\n".as_bytes()
+        ),
+        all("q:\u{20ac}:\u{e9}\n".as_bytes())
+    );
+    assert_eq!(
+        cut(
+            "1-2,3-4",
+            "characters",
+            &[],
+            "\u{e9}\u{e9}\u{e9}\u{e9}\n".as_bytes()
+        ),
+        all("\u{e9}\u{e9}:\u{e9}\u{e9}\n".as_bytes())
+    );
 }

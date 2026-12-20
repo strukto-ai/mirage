@@ -14,7 +14,7 @@ from mirage.workspace.lookup.constants import line_stream
 
 
 async def cut(paths, *, read_stream, stdin=None, flags=None):
-    config = cut_config(FlagView(flags or {}, spec=SPECS["cut"]))
+    config = cut_config(FlagView(flags or {}, spec=SPECS["cut"]), None)
     assert not isinstance(config, IOResult), config.stderr
     return await cut_generic(
         config,
@@ -78,7 +78,7 @@ async def cut(paths, *, read_stream, stdin=None, flags=None):
 )
 @pytest.mark.asyncio
 async def test_cut_refuses_in_its_config_before_any_operand(flags, stderr):
-    refusal = cut_config(FlagView(flags, spec=SPECS["cut"]))
+    refusal = cut_config(FlagView(flags, spec=SPECS["cut"]), None)
     assert isinstance(refusal, IOResult)
     assert refusal.exit_code == 1
     assert await materialize(refusal.stderr) == stderr
@@ -242,13 +242,16 @@ async def test_cut_preserves_a_bom_in_selected_fields():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["bytes", "characters", "fields"])
-async def test_cut_keeps_raw_delimiter_sentinels_distinct_from_replacement(
+async def test_cut_splits_on_a_raw_delimiter_byte_and_never_on_replacement(
     mode,
 ):
     # cut refuses an input delimiter outside field mode, so bytes and
     # characters read the raw byte with none.
     delimiter = {"delimiter": "\udcff"} if mode == "fields" else {}
-    for source in (b"a\xffb\n", b"a\xef\xbf\xbdb\n"):
+    for source, fields in (
+        (b"a\xffb\n", b"a\n"),
+        (b"a\xef\xbf\xbdb\n", b"a\xef\xbf\xbdb\n"),
+    ):
         output, io = await cut(
             [],
             read_stream=_no_stream,
@@ -257,12 +260,12 @@ async def test_cut_keeps_raw_delimiter_sentinels_distinct_from_replacement(
         )
         assert io.exit_code == 0
         assert await materialize(output) == (
-            source if mode == "fields" else b"a\n"
+            fields if mode == "fields" else b"a\n"
         )
     output, io = await cut(
         [],
         read_stream=_no_stream,
-        stdin=b"a\xffb\n",
+        stdin=b"a\xef\xbf\xbdb\n",
         flags={"fields": "1", "delimiter": "\udcff", "only_delimited": True},
     )
     assert io.exit_code == 0
@@ -324,7 +327,9 @@ def test_a_filter_stream_is_the_config_cut_runs(words):
     parsed = parse_flags(list(words), SPECS["cut"], "cut", "/", {})
     stream = line_stream("cut", words, "/", {})
     assert stream is not None and not stream.requests
-    expected = cut_config(FlagView(parsed.flag_kwargs, spec=SPECS["cut"]))
+    expected = cut_config(
+        FlagView(parsed.flag_kwargs, spec=SPECS["cut"]), None
+    )
     assert (stream.kind, stream.config) == ("cut", expected)
 
 

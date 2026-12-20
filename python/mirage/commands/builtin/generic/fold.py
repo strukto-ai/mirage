@@ -16,6 +16,7 @@ from mirage.io.types import ByteSource, IOResult
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused, scan
 from mirage.rs.stream import run_stream
+from mirage.shell.bytes import utf8_locale
 from mirage.types import JsonValue, PathSpec, PolymorphicReadFn, StatFn
 
 # GNU fold's line width when -w names none.
@@ -66,7 +67,8 @@ async def fold_generic(
 ) -> tuple[ByteSource | None, IOResult]:
     """Run fold over resolved operands, GNU semantics; mirrors foldGeneric.
 
-    Each operand is folded on its own, from column 0.
+    Each operand is folded on its own, from column 0. The locale says
+    whether a character is UTF-8 or a byte; with none set it is UTF-8.
 
     Args:
         parsed (FoldFlags): the options, read before the operands were.
@@ -88,6 +90,7 @@ async def fold_generic(
         "width": parsed.width,
         "spaces": parsed.break_spaces,
         "count": parsed.count,
+        "utf8": utf8_locale(ctx.env, unset=True),
     }
     io = IOResult(exit_code=int(any(isinstance(p, bytes) for p in order)))
     read = stdin_stream(stream, ctx.stdin)
