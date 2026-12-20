@@ -221,7 +221,7 @@ async function bodyOf(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-export async function servedOpenapi(): Promise<FakeAPI> {
+export async function servedOpenapi(document: Record<string, unknown> = SPEC): Promise<FakeAPI> {
   const fake: FakeAPI = {
     url: '',
     specUrl: '',
@@ -241,7 +241,7 @@ export async function servedOpenapi(): Promise<FakeAPI> {
         fake.specAuth.push(req.headers.authorization ?? null)
         const tenant = req.headers['x-tenant']
         fake.specTenant.push(typeof tenant === 'string' ? tenant : null)
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(SPEC))
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(document))
         return
       }
       if (path === '/oauth/token') {

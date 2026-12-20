@@ -135,11 +135,13 @@ def test_script_excludes_config_model():
 
 
 def test_script_excludes_an_mcp_tree_and_an_accessor():
-    with pytest.raises(ValueError, match="an MCP tree takes no script"):
+    with pytest.raises(
+        ValueError, match="a structured source takes no script or functions"
+    ):
         CLI(
             CommandSpec(name="pager"),
             script=ScriptSource("1"),
-            mcp=MCPSource(title="Issues", tools=()),
+            source=MCPSource(title="Issues", tools=()),
         )
     with pytest.raises(ValueError, match="cannot declare accessor"):
         CLI(

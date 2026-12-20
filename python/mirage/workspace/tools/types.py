@@ -18,10 +18,10 @@ from typing import Any, NotRequired, Protocol, TypedDict
 from pydantic import BaseModel
 
 from mirage.accessor.base import Accessor, NOOPAccessor
-from mirage.commands.cli import mcp
-from mirage.commands.cli.mcp.types import MCPSource
-from mirage.commands.cli.types import CLI
+from mirage.commands.cli.types import CLI, StructuredSource
+from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.mcp.config import MCPConfig
+from mirage.core.openapi.config import OpenAPIConfig
 from mirage.io.types import IOResult
 from mirage.types import JsonValue
 from mirage.utils.activity import Activity
@@ -40,7 +40,7 @@ class ResolvedToolInterfaces:
 class ToolRegistration(TypedDict):
     """One prepared tool, keyed by source name independently of its shell alias."""
 
-    spec: str | CLI | MCPSource
+    spec: str | CLI | StructuredSource
     config: NotRequired[dict[str, Any] | None]
     interfaces: NotRequired[ResolvedToolInterfaces]
 
@@ -103,28 +103,22 @@ class CLIShell(Protocol):
 
 
 @dataclass(frozen=True)
-class MCPInstall:
-    """A server whose tools are available independently of the shell.
-
-    Args:
-        name (str): the server's registration name.
-        source (MCPSource): the original list of tools.
-        config (MCPConfig): the validated connection settings.
-        accessor (mcp.MCPAccessor): the client shared by the server's tools.
-        activity (Activity): active calls that hold the client open.
-        code_mode (bool): expose tools as functions in code mode.
-        mcp (bool): expose tools individually over MCP.
-    """
+class StructuredInstall:
+    """A tool source that needs no command tree."""
 
     name: str
-    source: MCPSource
-    config: MCPConfig
-    accessor: "mcp.MCPAccessor"
+    source: StructuredSource
+    config: MCPConfig | GraphQLConfig | OpenAPIConfig
+    accessor: Accessor
     activity: Activity = field(
         default_factory=Activity, compare=False, repr=False
     )
     code_mode: bool = True
     mcp: bool = True
+    source_name: str | None = None
+
+
+ToolInstall = CLIInstall | StructuredInstall
 
 
 class ToolSourceSummary(TypedDict):
@@ -139,6 +133,8 @@ class ToolMatch(TypedDict):
     source: str
     description: str
     inputSchema: dict[str, JsonValue]
+    readOnlyHint: bool
+    outputSchema: NotRequired[dict[str, JsonValue]]
     cli: NotRequired[str]
     mcp: NotRequired[str]
     code_mode: NotRequired[dict[str, str]]

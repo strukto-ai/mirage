@@ -23,11 +23,10 @@ import { rowLimit } from '../../cache/index/factory.ts'
 import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { KeyLock } from '../../cache/lock.ts'
 import { buildToolEntries, type ConfigHost, type ToolBlock } from '../../config.ts'
-import { buildCli as buildMcpCli, mcpSource } from '../../commands/cli/mcp/build.ts'
+import { mcpSource } from '../../commands/cli/mcp/build.ts'
 import { parseMCPConfig, type MCPConfig } from '../../core/mcp/config.ts'
-import type { MCPSource } from '../../commands/cli/mcp/types.ts'
-import { CLI } from '../../commands/cli/types.ts'
-import { CommandSpec } from '../../commands/spec/types.ts'
+import { CLI, type StructuredSource } from '../../commands/cli/types.ts'
+import { CommandSpec, type CommandSpecInit } from '../../commands/spec/types.ts'
 import {
   type Caller,
   currentCaller,
@@ -182,12 +181,12 @@ import type { OpKwargs, SessionView } from '../../view/types.ts'
 import { runWithLineAbort } from '../abort.ts'
 import {
   type ToolFunction,
-  directMcp,
+  directStructured,
   installedFunctions,
   visibleFunctions,
 } from '../tools/functions.ts'
-import { checkInterfaces, checkSourceName } from '../tools/registry.ts'
-import type { CLIInstall, MCPInstall } from '../tools/types.ts'
+import { checkInterfaces, checkSourceName, sourceOf } from '../tools/registry.ts'
+import type { CLIInstall, ToolInstall } from '../tools/types.ts'
 import { Dispatcher } from '../dispatcher/index.ts'
 import { Documents } from '../documentation/documents.ts'
 import { LineHandle } from '../../execution/line/handle.ts'
@@ -285,15 +284,35 @@ export type { ExecuteOptions, MountSpec, SessionExecuteOptions, WorkspaceOptions
 
 /** The grammar a command tree reads a line with. Mirrors Python's `_tree_grammar`. */
 function treeGrammar(cli: CLI): Grammar {
-  return { spec: cli.spec, tree: true, passthrough: ownsArgv(cli) }
+  let { spec } = cli
+  const { source } = cli
+  if (source && 'operations' in source && spec.subcommands.length < source.operations.length) {
+    // A hidden tree handles uploads and stdin. Policies also name the
+    // operations that take JSON directly.
+    const commands = new Map(spec.subcommands.map((child) => [child.name, child]))
+    const init: CommandSpecInit = spec
+    spec = new CommandSpec({
+      ...init,
+      subcommands: source.operations.map(
+        (op) => commands.get(op.name) ?? new CommandSpec({ name: op.name }),
+      ),
+    })
+  }
+  return { spec, tree: true, passthrough: ownsArgv(cli) }
 }
 
 /** Let profiles name the original tools without installing a command. */
-function addMcpGrammar(grammars: Map<string, Grammar>, name: string, source: MCPSource): void {
-  if (grammars.has(name)) throw new Error(`MCP server name '${name}' is already in use`)
+function addToolGrammar(
+  grammars: Map<string, Grammar>,
+  name: string,
+  source: StructuredSource,
+): void {
+  const kind = 'tools' in source ? 'MCP server' : 'tool'
+  if (grammars.has(name)) throw new Error(`${kind} name '${name}' is already in use`)
+  const operations = 'tools' in source ? source.tools : source.operations
   const spec = new CommandSpec({
     name,
-    subcommands: source.tools.map((tool) => new CommandSpec({ name: tool.name })),
+    subcommands: operations.map((tool) => new CommandSpec({ name: tool.name })),
   })
   grammars.set(name, { spec, tree: true, passthrough: false })
 }
@@ -1410,7 +1429,7 @@ export class Workspace {
     name: string,
     config: Record<string, unknown>,
     options: { cli?: string; codeMode?: boolean; mcp?: boolean } = {},
-  ): Promise<MCPInstall | CLIInstall> {
+  ): Promise<ToolInstall> {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     const { cli, codeMode = true, mcp = true } = options
     checkSourceName(name)
@@ -1423,25 +1442,30 @@ export class Workspace {
         mcpSource(validated, this.registry.tools.machineFor(validated), signal),
       ),
     )
-    if (cli !== undefined)
-      return this.registerCli(cli, buildMcpCli({ ...source, server: name }), config, {
-        codeMode,
-        mcp,
-      })
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
-    const grammars = new Map(this.grammars())
-    addMcpGrammar(grammars, name, source)
-    this.checkTrees(grammars)
-    const install = this.registry.tools.installMcp(name, source, config, options)
-    this.restateTrees(grammars)
+    await this.registry.tools.extend(
+      {
+        [name]: {
+          spec: source,
+          config,
+          interfaces: { shell: cli !== undefined, alias: cli ?? name, codeMode, mcp },
+        },
+      },
+      () => {
+        this.treesChanged()
+      },
+    )
     this.toolsChanged()
+    const install = this.registry.tools.bySource(name)
+    if (!install) throw new Error('Tool unavailable')
     return install
   }
 
   /** Disconnect an MCP server by its original source name. */
   async unregisterMcp(name: string): Promise<void> {
     const install = this.registry.tools.bySource(name)
-    if (!install || ('cli' in install && !install.cli.mcp))
+    const source = install && sourceOf(install)
+    if (!install || !source || !('tools' in source))
       throw new Error(`MCP server '${name}' is not registered`)
     await this.unregisterCli(install.name)
   }
@@ -1966,7 +1990,7 @@ export class Workspace {
   private grammars(handed: readonly CLI[] = []): ReadonlyMap<string, Grammar> {
     const grammars = new Map([...BUILTIN_GRAMMARS, ...this.cliGrammars(handed)])
     for (const [name, install] of this.registry.tools.registrations()) {
-      if ('source' in install) addMcpGrammar(grammars, name, install.source)
+      if ('source' in install) addToolGrammar(grammars, name, install.source)
     }
     return grammars
   }
@@ -3870,7 +3894,7 @@ export class Session {
   }
 
   /** @internal */
-  callMcp(
+  callStructured(
     fn: ToolFunction,
     args: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
@@ -3879,7 +3903,7 @@ export class Session {
       const session = this.state
       return setCurrentSession(
         session,
-        () => directMcp(this.ws.registry, session, fn, args, stop),
+        () => directStructured(this.ws.registry, session, fn, args, stop),
         { owner: this.ws.sessionManager },
       )
     })
@@ -3890,7 +3914,7 @@ export class Session {
   }
 
   /** The functions this session can discover, as in SKILL.md, for programs, MCP or Codex programs. */
-  cliFunctions(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction> {
+  toolFunctions(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction> {
     let session: SessionState
     try {
       session = this.state

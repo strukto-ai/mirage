@@ -29,6 +29,7 @@ CASE_DIRS = (
     "console",
     "secrets",
     "turbofan",
+    "tools/graphql",
     "tools/mcp",
     "tools/openapi",
 )

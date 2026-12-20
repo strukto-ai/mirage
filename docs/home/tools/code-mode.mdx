@@ -154,13 +154,15 @@ in programs unless its `interfaces.code_mode` is `false`.
 | Source | Python | JavaScript |
 | --- | --- | --- |
 | [MCP server](/home/tools/mcp) named `deepwiki` | `mcp__deepwiki__read_wiki_structure` | `tools.mcp__deepwiki__read_wiki_structure` |
+| [GraphQL query](/home/tools/graphql) `ListTeams` under `work` | `mcp__work__list_teams` | `tools.mcp__work__list_teams` |
 | [OpenAPI spec](/home/tools/openapi) named `github` | `mcp__github__licenses_get` | `tools.mcp__github__licenses_get` |
 | [Functions file](/home/tools/custom#function-files) named `orders` | `mcp__orders__quote` | `tools.mcp__orders__quote` |
 | [CLI](/home/setup/clis) command `gh pr list` | `mcp__gh__pr_list` | `tools.mcp__gh__pr_list` |
 
 Under `code_mode: claude_code`, an MCP server's tools keep the server's
 own names in both languages, such as `read_wiki_structure`. A CLI takes
-its long options as keys with underscores.
+its long options as keys with underscores. GraphQL queries use the variable
+names from the document, such as `teamIds`.
 [Search](#find-tools-inside-a-program) shows each tool's exact name and
 arguments.
 
@@ -176,8 +178,10 @@ The top-level `code_mode` setting in `workspace.yaml` picks the shape.
 
 Generated CLI and OpenAPI tools include `outputSchema` in their MCP
 definitions when the handler declares a JSON result or the API describes
-one unambiguous JSON success response. A tool gets `readOnlyHint: true`
-only when every invocation is read-only.
+one unambiguous JSON success response. GraphQL queries describe the selected
+top-level response keys, including aliases. Without the server's schema,
+their field types stay open. A tool gets `readOnlyHint: true` only when
+every invocation is read-only.
 
 MCP and `codex` keep the original text in `content`. For an object schema,
 read the object directly from `structuredContent`. For other declared

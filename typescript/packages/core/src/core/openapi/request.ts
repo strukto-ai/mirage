@@ -28,6 +28,14 @@ export function percentEncoded(value: string): string {
   )
 }
 
+/** Whether the operation takes workspace files or standard input. */
+export function requiresCli(operation: OpenAPIOperation): boolean {
+  return (
+    bodyKind(operation.body) === 'raw' ||
+    operation.bindings.some((binding) => binding.style === 'file')
+  )
+}
+
 /**
  * Split a command's JSON object into the request it describes. A required key
  * must be given, and outside a JSON body not as null; a required key the spec

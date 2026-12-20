@@ -26,8 +26,8 @@ remove one.
 
 ## How arguments become flags
 
-An MCP tool's input schema, or an API operation's parameters and body,
-become one flag per property:
+Mirage creates one flag for each property of an MCP input schema, each
+OpenAPI parameter or body field, and each [GraphQL variable](/home/tools/graphql).
 
 | In the schema | The flag |
 | --- | --- |
@@ -39,7 +39,7 @@ become one flag per property:
 | a list of strings or numbers | a repeated flag: `--tags a --tags b`; `--no-tags` sends an empty list |
 | a value that may also come as a list of it | a repeated flag: two `--tags` send a list, one sends the value alone |
 | anything else: an object, a list of objects, another union | `--x JSON`, one JSON value, `null` included |
-| a required property | a required flag, unless the property has a `default`: that flag may be left out, and then an MCP tool applies its own default and an API operation is sent the default |
+| a required property | a required flag unless the property has a `default`. When omitted, MCP tools and GraphQL queries apply their own defaults. Mirage sends the declared default for an OpenAPI operation. |
 
 - `--help` lists each flag with the first line of its description and its
   default, and ends with the schema of the JSON flags.

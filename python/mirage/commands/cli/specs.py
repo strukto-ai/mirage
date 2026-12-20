@@ -15,6 +15,8 @@
 import importlib.metadata
 import logging
 
+from mirage.commands.cli.constants import SOURCE_CLIS
+from mirage.commands.cli.graphql.constants import NAME as GRAPHQL_CLI
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
 from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
 from mirage.commands.cli.types import CLI
@@ -57,7 +59,7 @@ BUILTIN_CLI_SPECS: dict[str, str] = {
 #     jira = "mypackage.clis:JIRA"
 #
 # The entry point must resolve to a CLI tree. Builtin, explicitly
-# registered and the reserved ``mcp`` names win over entry points,
+# registered and reserved source names win over entry points,
 # mirroring the ``mirage.vfs`` group.
 ENTRY_POINT_GROUP = "mirage.clis"
 _ENTRY_POINT_SPECS: dict[str, str] = {}
@@ -80,7 +82,7 @@ def _load_entry_point_clis() -> None:
         if (
             ep.name in CLI_SPECS
             or ep.name in BUILTIN_CLI_SPECS
-            or ep.name in (MCP_CLI, OPENAPI_CLI)
+            or ep.name in SOURCE_CLIS
         ):
             logger.debug("entry point %r shadowed by existing CLI", ep.name)
             continue
@@ -93,6 +95,8 @@ def register_cli_spec(spec: CLI) -> None:
     Args:
         spec (CLI): a program tree; its root ``name`` is the key.
     """
+    if spec.spec.name == GRAPHQL_CLI:
+        raise ValueError("CLI spec 'graphql' is reserved for source.graphql")
     if spec.spec.name == MCP_CLI:
         raise ValueError(
             f"CLI spec {MCP_CLI!r} is reserved for MCP servers; build one "
@@ -121,9 +125,7 @@ def unregister_cli_spec(name: str) -> None:
 
 def known_cli_names() -> list[str]:
     """Every name ``cli_spec_for`` resolves without a reference:
-    registered, builtin and installed. ``mcp`` and ``openapi`` are not;
-    each is built
-    from its server."""
+    registered, builtin and installed. Generated CLIs need their source."""
     _load_entry_point_clis()
     return sorted({*CLI_SPECS, *BUILTIN_CLI_SPECS, *_ENTRY_POINT_SPECS})
 
@@ -142,6 +144,8 @@ def cli_spec_for(name: str) -> CLI:
         name (str): registered/builtin/entry-point name, or a
             ``"source:ATTR"`` reference.
     """
+    if name == GRAPHQL_CLI:
+        raise ValueError("cli 'graphql' needs a document in source.graphql")
     if name == MCP_CLI:
         raise ValueError(
             f"cli {MCP_CLI!r} is built from its server: await mcp_cli(config)"

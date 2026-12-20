@@ -32,73 +32,154 @@ import { JobKey, StateKey } from './keys.ts'
 import { resolveToolOverrides, toStateDict } from './state.ts'
 import type { WorkspaceStateDict } from './types.ts'
 
+const fruit = {
+  title: 'Fruit',
+  server: 'fruit',
+  tools: [
+    {
+      name: 'list_items',
+      description: 'List fruit',
+      inputSchema: { type: 'object' },
+      annotations: {},
+    },
+  ],
+}
+
 describe('toStateDict', () => {
-  it('keeps the resolved OpenAPI output schema', async () => {
-    const schema = { type: 'array', items: { $ref: '#/components/schemas/Item' } }
-    const doc = {
-      openapi: '3.0.3',
-      paths: {
-        '/items': {
-          get: {
-            summary: 'List items',
-            responses: { '200': { $ref: '#/components/responses/Items' } },
+  it.each([false, true])(
+    'keeps the resolved OpenAPI output schema with shell=%s',
+    async (shell) => {
+      const schema = { type: 'array', items: { $ref: '#/components/schemas/Item' } }
+      const doc = {
+        openapi: '3.0.3',
+        paths: {
+          '/items': {
+            get: {
+              summary: 'List items',
+              responses: { '200': { $ref: '#/components/responses/Items' } },
+            },
           },
         },
-      },
-      components: {
-        responses: { Items: { content: { 'application/json': { schema } } } },
-        schemas: {
-          Item: { type: 'object', properties: { id: { type: 'integer', nullable: true } } },
+        components: {
+          responses: { Items: { content: { 'application/json': { schema } } } },
+          schemas: {
+            Item: { type: 'object', properties: { id: { type: 'integer', nullable: true } } },
+          },
         },
-      },
+      }
+      const ws = new Workspace({})
+      let state: WorkspaceStateDict
+      try {
+        ws.registerCli(
+          'catalog',
+          openapiCliOf(buildSource(doc)),
+          {
+            spec: 'catalog.json',
+            base_url: 'https://example.test',
+          },
+          { shell },
+        )
+        state = await toStateDict(ws)
+      } finally {
+        await ws.close()
+      }
+      const restored = await Workspace.fromState(state)
+      try {
+        expect(restored.clis().has('catalog')).toBe(shell)
+        expect((await toStateDict(restored)).tools).toEqual(state.tools)
+        const session = await restored.session('agent')
+        const [fn] = session.toolFunctions('code').values()
+        expect(fn?.kind).toBe('openapi')
+        expect(fn?.readOnly).toBe(true)
+        expect(fn?.outputSchema).toEqual({
+          type: 'array',
+          items: { type: 'object', properties: { id: { type: ['integer', 'null'] } } },
+        })
+      } finally {
+        await restored.close()
+      }
+    },
+  )
+
+  it('restores GraphQL without compiling CLI flags', async () => {
+    const document = 'query Items($help: String) { items(help: $help) { id } }'
+    const config = {
+      base_url: 'https://example.test/graphql',
+      headers: { Authorization: 'snapshot-secret' },
     }
     const ws = new Workspace({})
     let state: WorkspaceStateDict
     try {
-      ws.registerCli('catalog', openapiCliOf(buildSource(doc)), {
-        spec: 'catalog.json',
-        base_url: 'https://example.test',
+      await ws.addTools({
+        tracker: {
+          source: { graphql: document },
+          config,
+          interfaces: { cli: false, mcp: true, code_mode: false },
+        },
       })
       state = await toStateDict(ws)
+      expect(JSON.stringify(state.tools)).not.toContain('snapshot-secret')
+      const copied = await ws.copy()
+      try {
+        expect(await copied.tools.list()).toEqual(await ws.tools.list())
+      } finally {
+        await copied.close()
+      }
     } finally {
       await ws.close()
     }
-    const restored = await Workspace.fromState(state)
+    const restored = await Workspace.fromState(state, {}, {}, { tracker: config })
     try {
-      const session = await restored.session('agent')
-      const [fn] = session.cliFunctions('code').values()
-      expect(fn?.kind).toBe('openapi')
-      expect(fn?.readOnly).toBe(true)
-      expect(fn?.outputSchema).toEqual({
-        type: 'array',
-        items: { type: 'object', properties: { id: { type: ['integer', 'null'] } } },
+      expect(restored.clis().size).toBe(0)
+      expect(await restored.tools.search('Items', { code_mode: true })).toEqual([])
+      const [hit] = await restored.tools.search('Items')
+      expect(hit).not.toHaveProperty('cli')
+      expect(hit).toMatchObject({
+        mcp: 'mcp__tracker__items',
+        inputSchema: { properties: { help: { type: ['string', 'null'] } } },
       })
     } finally {
       await restored.close()
     }
   })
 
-  const fruit = {
-    title: 'Fruit',
-    server: 'fruit',
-    tools: [
-      {
-        name: 'list_items',
-        description: 'List fruit',
-        inputSchema: { type: 'object' },
-        annotations: {},
-      },
-    ],
-  }
+  it('never enables a command when restoring a native MCP snapshot', async () => {
+    const config = { url: 'https://example.test' }
+    const ws = new Workspace({}, { tools: { fruit: { spec: fruit, config } } })
+    let state: WorkspaceStateDict
+    try {
+      state = await toStateDict(ws)
+    } finally {
+      await ws.close()
+    }
+    const saved = state.tools?.[0]
+    if (!saved) throw new Error('missing fruit tool')
+    expect(saved.mcp_only).toBe(true)
+    expect(saved.shell_enabled).toBeUndefined()
+    const restored = await Workspace.fromState(state)
+    try {
+      expect(restored.clis().size).toBe(0)
+      const session = await restored.session('agent')
+      expect(session.toolFunctions('mcp').get('list_items')?.words).toEqual(['fruit', 'list_items'])
+    } finally {
+      await restored.close()
+    }
+  })
 
-  it('keeps a hidden CLI alias and its command policy', async () => {
+  it('keeps a format 11 hidden MCP CLI alias and its command policy', async () => {
     const cli = buildCli(fruit)
     const ws = new Workspace({})
     let state: WorkspaceStateDict
     try {
       ws.registerCli('fx', cli, { url: 'https://example.com' }, { shell: false, mcp: true })
-      await ws.session('restricted', { profile: SessionProfile({ commands: { fx: 'deny' } }) })
+      await ws.session('restricted', {
+        profile: SessionProfile({ commands: { fx: { 'list-items': 'deny' } } }),
+      })
       state = await toStateDict(ws)
+      const saved = state.tools?.[0]
+      expect(saved?.shell_enabled).toBe(false)
+      expect(saved?.mcp_only).toBeUndefined()
+      expect(saved).not.toHaveProperty('command_tree')
     } finally {
       await ws.close()
     }
@@ -107,6 +188,8 @@ describe('toStateDict', () => {
       expect(restored.clis().size).toBe(0)
       expect(await restored.tools.list()).toMatchObject([{ name: 'fruit', cli: null }])
       expect(restored.tools.mcp.has('list_items')).toBe(true)
+      const session = await restored.session('agent')
+      expect(session.toolFunctions('mcp').get('list_items')?.words).toEqual(['fx', 'list-items'])
       const restricted = await restored.session('restricted')
       expect(restricted.tools.mcp.has('list_items')).toBe(false)
       await restored.unregisterCli('fx')
@@ -240,21 +323,38 @@ describe('resolveToolOverrides', () => {
     try {
       expect(restored.clis().get('reports')?.cli).toBe(program)
       const session = await restored.session('agent')
-      expect([...session.cliFunctions('code').keys()]).toEqual(['mcp__yearly__yearly'])
-      expect([...session.cliFunctions('mcp').keys()]).toEqual(['mcp__shared__shared'])
+      expect([...session.toolFunctions('code').keys()]).toEqual(['mcp__yearly__yearly'])
+      expect([...session.toolFunctions('mcp').keys()]).toEqual(['mcp__shared__shared'])
     } finally {
       await restored.close()
     }
   })
 
-  it.each(['url', 'spec', 'base_url'])('refuses a secret tool endpoint through %s', async (key) => {
+  it.each([
+    ['mcp', 'url'],
+    ['openapi', 'spec'],
+    ['openapi', 'base_url'],
+    ['openapi', 'baseUrl'],
+    ['graphql', 'base_url'],
+    ['graphql', 'baseUrl'],
+  ])('refuses a secret %s endpoint through %s', async (kind, key) => {
     const source =
-      key === 'url'
+      kind === 'mcp'
         ? { mcp: { title: 'API', tools: [] }, mcp_only: true }
-        : { openapi: { title: 'API', operations: [] } }
+        : kind === 'graphql'
+          ? { graphql: 'query Viewer { viewer { id } }' }
+          : { openapi: { title: 'API', operations: [] } }
     const state = { tools: [{ name: 'api', ...source }] } as unknown as WorkspaceStateDict
     await expect(
       resolveToolOverrides(state, { api: { [key]: pointer } }, undefined),
+    ).rejects.toThrow(/public/)
+  })
+
+  it('refuses a secret endpoint on a replacement CLI', async () => {
+    const state = { tools: [{ name: 'fruit', spec: 'git' }] } as unknown as WorkspaceStateDict
+    const replacement = buildCli(fruit)
+    await expect(
+      resolveToolOverrides(state, { fruit: [replacement, { url: pointer }] }, undefined),
     ).rejects.toThrow(/public/)
   })
 

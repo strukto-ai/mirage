@@ -17,10 +17,12 @@ import type { CacheConfig, RedisCacheConfig } from './cache/file/config.ts'
 import type { IndexConfig, RedisIndexConfig } from './cache/index/config.ts'
 import { SOURCE_CLIS } from './commands/cli/constants.ts'
 import { functionsCli } from './commands/cli/functions/build.ts'
-import { buildCli as buildMcpCli, mcpSource } from './commands/cli/mcp/build.ts'
+import { mcpSource } from './commands/cli/mcp/build.ts'
 import { MCPToolsError } from './commands/cli/mcp/errors.ts'
 import { parseMCPConfig, type MCPConfig } from './core/mcp/config.ts'
-import { openapiCli } from './commands/cli/openapi/build.ts'
+import { buildSource as buildGraphQLSource } from './core/graphql/spec.ts'
+import { discoverSource as discoverOpenAPISource } from './commands/cli/openapi/index.ts'
+import type { OpenAPISource } from './core/openapi/types.ts'
 import { OpenAPISpecError } from './core/openapi/errors.ts'
 import { loadDocument } from './core/openapi/spec.ts'
 import { cliSpecFor } from './commands/cli/specs.ts'
@@ -682,6 +684,7 @@ interface ToolSource {
   script?: string
   functions?: string
   mcp?: string | Record<string, unknown>
+  graphql?: string
   openapi?: string | Record<string, unknown>
   program?: string
 }
@@ -819,7 +822,7 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
         Object.entries(source).every(
           ([kind, value]) =>
             (typeof value === 'string' && value.trim()) ||
-            (SOURCE_CLIS.has(kind) &&
+            ((kind === 'mcp' || kind === 'openapi') &&
               isPlainObject(value) &&
               isConfigPointer(value) &&
               value.from === STRUKTO &&
@@ -832,7 +835,7 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
       )
     validateDocument('config', source, at + '.source', { names: 'tool_source' })
     if (typeof source.cli === 'string' && SOURCE_CLIS.has(source.cli))
-      throw new Error(`${at}: use source.mcp or source.openapi directly`)
+      throw new Error(`${at}: use source.${source.cli} directly`)
     if (!isPlainObject(requested)) throw new Error(`${at}: interfaces must be a mapping`)
     validateDocument('config', requested, at + '.interfaces', { names: 'tool_interfaces' })
     for (const [key, value] of Object.entries(requested)) {
@@ -1340,7 +1343,8 @@ function toolSettings({
 }: ToolBlock<ToolSource>): Record<string, unknown> {
   if (
     configHoldsPointer(source as Record<string, unknown>) ||
-    (source.openapi !== undefined && isConfigPointer(config.base_url))
+    ((source.openapi !== undefined || source.graphql !== undefined) &&
+      (isConfigPointer(config.base_url) || isConfigPointer(config.baseUrl)))
   )
     throw new Error('tool source must be public. Put credentials in config.auth')
   const stdio = stdioCommand(source)
@@ -1420,26 +1424,23 @@ async function registrations(
       resolveConfigSecrets(toolSettings(block), sources, `tools.${name}.config`),
       signal,
     )
-    let spec: CLI
+    let spec: ToolRegistration['spec']
     if (source.mcp !== undefined) {
       try {
         const server = parseMCPConfig(config)
         if (admit !== undefined) await abortable(admit(`tools.${name}`, server), signal)
-        const listed = await mcpSource(server, machines.get(block.machine ?? '') ?? null, signal)
-        if (!interfaces.shell) {
-          out[name] = { spec: listed, config, interfaces }
-          continue
-        }
-        spec = buildMcpCli({ ...listed, server: name })
+        spec = await mcpSource(server, machines.get(block.machine ?? '') ?? null, signal)
       } catch (error) {
         throw named(name, error)
       }
     } else if (source.openapi !== undefined) {
       try {
-        spec = await sourceCli(config.spec as string, config, host, signal)
+        spec = await discoverSource(config.spec as string, config, interfaces.shell, host, signal)
       } catch (error) {
         throw named(name, error)
       }
+    } else if (source.graphql !== undefined) {
+      spec = buildGraphQLSource(source.graphql)
     } else {
       spec = await cliEntry(key, block, host)
     }
@@ -1447,7 +1448,7 @@ async function registrations(
       spec,
       config,
       interfaces:
-        spec.program != null && requested.code_mode === undefined
+        spec instanceof CLI && spec.program != null && requested.code_mode === undefined
           ? { ...interfaces, codeMode: false }
           : interfaces,
     }
@@ -1464,13 +1465,14 @@ function named(name: string, error: unknown): unknown {
   return error
 }
 
-async function sourceCli(
+async function discoverSource(
   spec: string,
   config: Record<string, unknown>,
+  shell: boolean,
   host?: ConfigHost,
   signal?: AbortSignal,
-): Promise<CLI> {
-  if (/^https?:\/\//.test(spec)) return openapiCli(config, undefined, signal)
+): Promise<OpenAPISource> {
+  if (/^https?:\/\//.test(spec)) return discoverOpenAPISource(config, undefined, signal, shell)
   if (!host) throw new Error('this host cannot read an OpenAPI file')
   let text: string
   try {
@@ -1479,5 +1481,5 @@ async function sourceCli(
     const reason = error instanceof Error ? error.message : String(error)
     throw new OpenAPISpecError(`cannot read the spec: ${reason}`, { cause: error })
   }
-  return openapiCli(config, loadDocument(text))
+  return discoverOpenAPISource(config, loadDocument(text), signal, shell)
 }

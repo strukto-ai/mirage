@@ -755,7 +755,7 @@ async def test_native_mcp_profiles_limit_individual_tools():
                 {"commands": {"fruit": {"add_item": "deny"}}},
             )
             assert "add_item" not in agent.tools.mcp
-            assert "add_item" not in agent.cli_functions("code")
+            assert "add_item" not in agent.tool_functions("code")
             assert (await saved.execute({"name": "pear"})).is_error
             assert (await agent.tools.mcp["list_items"].execute({})).text == (
                 "apple\nbanana"

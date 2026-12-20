@@ -92,6 +92,19 @@ or YAML file, read beside the YAML file when relative. A selection of
 more than 1024 operations is refused, so narrow a large spec such as
 GitHub's with `tags`.
 
+## Call an operation without a shell command
+
+Set `interfaces: {cli: false, mcp: true}` to offer the selected operations
+through MCP and Code Mode. Use the keys in each tool's input schema.
+For example, an update with a nullable `help` field can send
+`{"name": "pear", "help": null}` to clear the field, or omit `help` to
+leave it unchanged.
+
+Mirage sends these arguments directly to the API. On HTTP errors the tool
+reports the status and omits the response body. Operations that read a
+workspace file or standard input still run through the command handler
+and require inputs that can be expressed as flags.
+
 ## How an operation becomes a command
 
 GitHub's spec describes `GET /licenses/{license}` with operationId
@@ -264,8 +277,9 @@ description), create-address (no description), ...
     under `--body`;
   - has a parameter without a name, outside path, query, header and
     cookie, or in a style the command cannot write (`label`, `matrix`);
-  - has schemas past the size limit, or two inputs that become one flag;
-  - has an input with no flag name of its own, such as one named `help`.
+  - has schemas past the size limit or two inputs with the same tool argument key;
+  - needs a command handler and has two inputs that become one flag or
+    an input with no usable flag name, such as `help`.
 
   Under either setting the spec is refused when an operation named in
   `operations` is one of these, or when no selected operation can become

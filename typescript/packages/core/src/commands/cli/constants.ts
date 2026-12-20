@@ -14,14 +14,12 @@
 
 import gitLongOptions from '../../generated/git_long_options.json' with { type: 'json' }
 import gitSynopses from '../../generated/git_synopses.json' with { type: 'json' }
+import { NAME as GRAPHQL_CLI } from './graphql/constants.ts'
 import { NAME as MCP_CLI } from './mcp/constants.ts'
 import { NAME as OPENAPI_CLI } from './openapi/constants.ts'
 
-/**
- * The `cli:` names built from a remote source (an MCP server, an OpenAPI
- * spec) rather than looked up, so the YAML loader builds them first.
- */
-export const SOURCE_CLIS: ReadonlySet<string> = new Set([MCP_CLI, OPENAPI_CLI])
+/** These names require a source document or a server to build their CLI. */
+export const SOURCE_CLIS: ReadonlySet<string> = new Set([GRAPHQL_CLI, MCP_CLI, OPENAPI_CLI])
 
 // git prints usage errors at tree levels with exit 129; leaf spec errors
 // keep the GNU exit-2 machinery they already ride.

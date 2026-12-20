@@ -1428,6 +1428,8 @@ def search_answer(matches: list[Answer]) -> Answer:
                 "source": m["source"],
                 "mcp": m["mcp"],
                 "input_type": m["inputSchema"]["type"],
+                "read_only": m["readOnlyHint"],
+                "output_type": m.get("outputSchema", {}).get("type"),
             }
             for m in matches
         ]

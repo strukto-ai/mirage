@@ -32,7 +32,7 @@ import { normDir } from '@struktoai/mirage-core/utils/path'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
 import { parseLimit } from '@struktoai/mirage-core/utils/size'
 import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
-import type { CLIInstall, MCPInstall } from '@struktoai/mirage-core/workspace/tools/types'
+import type { ToolInstall } from '@struktoai/mirage-core/workspace/tools/types'
 import { WorkspaceRunner } from '@struktoai/mirage-core/workspace/runner'
 import type { RecordClient } from '@struktoai/mirage-core/workspace/record/types'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
@@ -108,7 +108,7 @@ export class WorkspaceEntry {
   programs: ScriptPolicy | null = null
   readonly mountConnections = new Map<string, string>()
   readonly toolConnections = new Map<string, string>()
-  readonly retiringConnections = new Map<CLIInstall | MCPInstall, string>()
+  readonly retiringConnections = new Map<ToolInstall, string>()
 
   /** Count retiring clients even when a new tool reuses the source name. */
   connectionNames(): Set<string> {

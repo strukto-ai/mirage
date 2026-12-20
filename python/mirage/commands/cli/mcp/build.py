@@ -16,6 +16,7 @@ import functools
 from collections.abc import Mapping, Sequence
 
 from mirage.accessor.mcp import MCPAccessor, refusal, timed_out
+from mirage.commands.cli.mcp.annotations import tool_read_only
 from mirage.commands.cli.mcp.call import call_tool, causes
 from mirage.commands.cli.mcp.constants import NAME
 from mirage.commands.cli.mcp.errors import MCPToolsError
@@ -113,7 +114,7 @@ def build_cli(source: MCPSource) -> CLI:
     handlers = {
         command_word(tool.name): CLIHandler(
             fn=functools.partial(call_tool, tool.name, inputs),
-            write=tool.annotations.get("readOnlyHint") is not True,
+            write=not tool_read_only(tool),
         )
         for tool, (_, inputs) in zip(source.tools, leaves)
     }
@@ -148,7 +149,7 @@ def build_cli(source: MCPSource) -> CLI:
         handlers=handlers,
         config_model=MCPConfig,
         accessor=MCPAccessor,
-        mcp=source,
+        source=source,
     )
 
 

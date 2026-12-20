@@ -15,7 +15,7 @@ WORKFLOW = ROOT / ".github/workflows/test_integ.yml"
 # cli.sh and the workflow list them, and the ones other runners own: the
 # battery's MCP and OpenAPI cases and the access suite's tool sources.
 TOOL_SUITES = ("code_mode", "functions", "mcp_stdio", "script")
-OTHER_TOOLS = ("mcp", "openapi", "sources")
+OTHER_TOOLS = ("graphql", "mcp", "openapi", "sources")
 
 
 def select(names: list[str], entries: str) -> list[str]:

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import aiofiles
 
-from mirage import openapi_cli
+from mirage.commands.cli.openapi import discover_source
 from mirage.core.openapi.spec import load_document
 from mirage.types import JsonValue
 
@@ -82,10 +82,10 @@ async def generate(
         "tags": tags,
         "operations": operations,
     }
-    cli = await openapi_cli(config, document)
+    source = await discover_source(config, document)
     return TEMPLATE.format(
         name=name,
-        source=pprint.pformat(cli.openapi, width=79),
+        source=pprint.pformat(source, width=79),
         attr=name.upper().replace("-", "_"),
     )
 

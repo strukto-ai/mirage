@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { MCPToolsError } from '@struktoai/mirage-core/commands/cli/mcp/errors'
+import { GraphQLSpecError } from '@struktoai/mirage-core/core/graphql/errors'
 import { OpenAPISpecError } from '@struktoai/mirage-core/core/openapi/errors'
 import { mountTarget, toolTarget } from '@struktoai/mirage-core/connections/bindings'
 import { InvalidConnection } from '@struktoai/mirage-core/connections/errors'
@@ -254,6 +255,7 @@ function refusedBuild(err: unknown, fixed: string): unknown {
     err instanceof z.ZodError ||
     err instanceof VFSConfigError ||
     err instanceof MCPToolsError ||
+    err instanceof GraphQLSpecError ||
     err instanceof OpenAPISpecError ||
     err instanceof WritePolicyError ||
     err instanceof SharedStorageError

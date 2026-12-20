@@ -194,8 +194,8 @@ describe('CLI registration', () => {
   it('rejects an MCP tree or an accessor beside a script, and an alias of two words', () => {
     const spec = new CommandSpec({ name: 'pager' })
     const script = new ScriptSource('1')
-    expect(() => new CLI({ spec, script, mcp: { title: 'Issues', tools: [] } })).toThrow(
-      /an MCP tree takes no script/,
+    expect(() => new CLI({ spec, script, source: { title: 'Issues', tools: [] } })).toThrow(
+      /a structured source takes no script or functions/,
     )
     expect(() => new CLI({ spec, script, accessor: () => new NOOPAccessor() })).toThrow(
       /cannot declare accessor/,

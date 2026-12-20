@@ -16,7 +16,7 @@ import copy
 
 import pytest
 
-from mirage.commands.cli.openapi import build_cli, openapi_cli
+from mirage.commands.cli.openapi import build_cli, discover_source, openapi_cli
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.spec import build_source
 from tests.fixtures.openapi_server import SPEC, TITLE, served_openapi
@@ -157,8 +157,8 @@ async def test_the_spec_is_read_from_its_url():
         cli = await openapi_cli(
             {"spec": fake.spec_url, "base_url": fake.url, "tags": None}
         )
-    assert cli.openapi is not None
-    assert [op.name for op in cli.openapi.operations] == [
+    assert cli.source is not None
+    assert [op.name for op in cli.source.operations] == [
         "list-items",
         "create-item",
         "replace-item",
@@ -167,6 +167,31 @@ async def test_the_spec_is_read_from_its_url():
         "put-blob",
         "list-pages",
     ]
+
+
+@pytest.mark.asyncio
+async def test_discovery_preserves_non_flag_inputs_for_structured_calls():
+    spec = copy.deepcopy(SPEC)
+    op = spec["paths"]["/items"]["get"]
+    op["parameters"][0]["name"] = "help"
+    config = {
+        "spec": "./items.yaml",
+        "base_url": "https://example.org",
+        "operations": ["listItems"],
+    }
+    source = await discover_source(config, spec, shell=False)
+    assert [op.name for op in source.operations] == ["list-items"]
+    assert source.operations[0].bindings[0].key == "help"
+    with pytest.raises(OpenAPISpecError, match="no option name"):
+        await discover_source(config, spec)
+
+
+@pytest.mark.asyncio
+async def test_discovery_keeps_an_existing_source_when_building_the_cli():
+    source = await discover_source(
+        {"spec": "./items.yaml", "base_url": "https://example.org"}, SPEC
+    )
+    assert build_cli(source).source is source
 
 
 @pytest.mark.asyncio
@@ -263,7 +288,7 @@ async def test_a_spec_that_cannot_be_fetched_is_refused():
             await openapi_cli(
                 {"spec": f"{fake.url}/gone/missing", "base_url": fake.url}
             )
-    assert str(caught.value).startswith("cannot read the spec: HTTP 404")
+    assert str(caught.value) == "cannot read the spec: HTTP 404"
 
 
 @pytest.mark.asyncio
@@ -273,7 +298,7 @@ async def test_a_spec_past_the_cap_is_refused():
             await openapi_cli(
                 {"spec": f"{fake.url}/items/huge", "base_url": fake.url}
             )
-    assert str(caught.value).startswith("cannot read the spec: ")
+    assert str(caught.value) == "cannot read the spec: response too large"
 
 
 def test_a_large_schema_is_cut_in_help():

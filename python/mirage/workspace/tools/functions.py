@@ -19,24 +19,34 @@ import logging
 import re
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
-from typing import Literal
+from typing import Literal, TypeGuard
 
 import jsonschema
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
+from mirage.accessor.graphql import GraphQLAccessor
+from mirage.accessor.openapi import OpenAPIAccessor
 from mirage.commands.builtin.utils.limit import guard_output, run_with_timeout
 from mirage.commands.cli import mcp
+from mirage.commands.cli.mcp.annotations import tool_read_only
 from mirage.commands.cli.mcp.types import MCPTool
+from mirage.commands.cli.openapi.constants import READ_METHODS
 from mirage.commands.cli.source import flag_leaf, flattened, takes_flags
 from mirage.commands.cli.types import FlagInput, FlagKind
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.spec.compile import argument_dest
-from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.spec.types import Argument, CommandSpec, WordKind
 from mirage.context import bind_caller, current_caller, reset_caller
+from mirage.core.graphql.errors import GraphQLRequestError
+from mirage.core.graphql.types import GraphQLOperation, GraphQLSource
 from mirage.core.openapi.constants import LITERAL_KEYS, MAP_KEYS
+from mirage.core.openapi.errors import OpenAPIRequestError
+from mirage.core.openapi.request import requires_cli
+from mirage.core.openapi.types import OpenAPIOperation, OpenAPISource
 from mirage.core.render.json import compact_json_text
 from mirage.errors.types import CommandTimeoutError
+from mirage.io.errors import MemoryExhausted
 from mirage.io.gateway import run_with_egress
 from mirage.policy.builtin.output_cap import (
     LINE_NAME,
@@ -50,7 +60,9 @@ from mirage.policy.types import (
     CommandContext,
     CommandRead,
     CommandResultContext,
+    CommandWord,
     ExecuteResultContext,
+    FlagFact,
     RouteContext,
 )
 from mirage.runtime.errors import FunctionError
@@ -66,7 +78,7 @@ from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.node.admission import resolved
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.constants import MCP_TOOL_NAMES, TOOL_NAMES
-from mirage.workspace.tools.registry import tool_name
+from mirage.workspace.tools.registry import source_of, tool_name
 from mirage.workspace.tools.search import (
     catalog,
     definitions,
@@ -77,7 +89,7 @@ from mirage.workspace.tools.types import (
     CLIInstall,
     CLIInvocation,
     CLIShell,
-    MCPInstall,
+    ToolInstall,
 )
 from mirage.workspace.types import ExecutionNode
 
@@ -144,7 +156,7 @@ def _nested_result(schema: JsonValue, *, names: bool = False) -> JsonValue:
 
 @dataclass(frozen=True)
 class ToolFunction:
-    """One subcommand of an installed CLI as a function a program calls.
+    """One installed operation shared across tool interfaces.
 
     Args:
         name (str): what a program calls it by, ``mcp__gh__pr_list``.
@@ -160,6 +172,8 @@ class ToolFunction:
             the words the line opens with in place of ``words``, each
             command's own options after its word, for a subcommand under
             commands that take options; None when none does.
+        operation (MCPTool | GraphQLOperation | OpenAPIOperation | None):
+            the native operation for calls that take structured inputs.
         owner (Activity | None): registration bound to a tool call, without
             retaining its accessor or credentials in the catalog.
         source_name (str): stable registration key, independent of the
@@ -178,7 +192,7 @@ class ToolFunction:
     lower: Callable[[Mapping[str, JsonValue]], list[str]]
     opening: Callable[[Mapping[str, JsonValue]], list[str]] | None = None
 
-    tool: MCPTool | None = None
+    operation: MCPTool | GraphQLOperation | OpenAPIOperation | None = None
     owner: Activity | None = None
     source_name: str = ""
     python_containers: bool = False
@@ -187,9 +201,13 @@ class ToolFunction:
     read_only: bool = False
 
     @property
+    def mcp_tool(self) -> MCPTool | None:
+        return self.operation if isinstance(self.operation, MCPTool) else None
+
+    @property
     def definition(self) -> dict[str, JsonValue] | None:
         """The MCP definition for discovery, preserving native provider metadata."""
-        if self.tool is None:
+        if self.mcp_tool is None:
             if not self.read_only and self.output_schema is None:
                 return None
             entry: dict[str, JsonValue] = {
@@ -210,25 +228,36 @@ class ToolFunction:
                     }
                 )
             return entry
-        return {
+        native: dict[str, JsonValue] = {
             **(
-                self.tool.definition
+                self.mcp_tool.definition
                 or {
                     "description": self.description,
                     "inputSchema": dict(self.input_schema),
-                    "annotations": dict(self.tool.annotations),
+                    "annotations": dict(self.mcp_tool.annotations),
                 }
             ),
             "name": self.name,
         }
+        hints = native.get("annotations")
+        if (
+            not self.read_only
+            and isinstance(hints, dict)
+            and hints.get("readOnlyHint") is True
+        ):
+            native["annotations"] = {**hints, "readOnlyHint": False}
+        return native
 
-    def mcp_result(self, text: str, failed: bool) -> dict[str, JsonValue]:
+    def mcp_result(
+        self, output: str | dict[str, JsonValue], failed: bool
+    ) -> dict[str, JsonValue]:
         """Render a generated call for MCP or Code Mode.
 
         Args:
-            text (str): the command's original output.
+            output (str | dict[str, JsonValue]): original text or parsed data.
             failed (bool): whether the command failed.
         """
+        text = output if isinstance(output, str) else compact_json_text(output)
         result: dict[str, JsonValue] = {
             "content": [{"type": "text", "text": text}],
             "isError": failed,
@@ -237,7 +266,11 @@ class ToolFunction:
             return result
         schema = self.output_schema
         try:
-            value = _parsed(text, strict=schema is not None)
+            value = (
+                _parsed(output, strict=schema is not None)
+                if isinstance(output, str)
+                else output
+            )
             if schema is not None:
                 jsonschema.validate(value, dict(schema), registry=Registry())
         except (
@@ -320,6 +353,8 @@ def flag_words(
     operands: Sequence[str],
     arguments: Mapping[str, JsonValue],
     defaulted: Collection[str] = (),
+    *,
+    null_switches: list[str] | None = None,
 ) -> list[str]:
     """The words an object becomes on a subcommand that takes one option
     or operand per property: the inverse of ``flag_object``.
@@ -334,6 +369,8 @@ def flag_words(
         arguments (Mapping[str, JsonValue]): the object.
         defaulted (Collection[str]): the properties the schema gives a
             default, which a null left out would send in its place.
+        null_switches (list[str] | None): when building policy facts, keep
+            explicit nulls and collect switches that cannot carry a value.
 
     A null property is left out, but sent as ``null`` to an option that
     takes JSON, and refused for a property in ``defaulted``; an empty
@@ -362,7 +399,13 @@ def flag_words(
         if value is None:
             if flag.key not in arguments:
                 continue
-            if flag.kind == "json":
+            if (
+                null_switches is not None
+                and flag.negation is not None
+                and not flag.many
+            ):
+                null_switches.append(flag.option)
+            elif null_switches is not None or flag.kind == "json":
                 words += _valued(flag.option, "null")
             elif flag.key in defaulted:
                 raise ValueError(
@@ -388,7 +431,12 @@ def flag_words(
         ):
             words.append(flag.negation)
         for item in values:
-            words += _valued(flag.option, _word(flag.kind, flag.option, item))
+            word = (
+                "null"
+                if null_switches is not None and item is None
+                else _word(flag.kind, flag.option, item)
+            )
+            words += _valued(flag.option, word)
     tail: list[str] = []
     for key in operands:
         value = arguments.get(key)
@@ -640,6 +688,15 @@ def _opened(
     return opened
 
 
+def _flag_inputs(
+    schema: Mapping[str, JsonValue],
+    operation: MCPTool | GraphQLOperation | OpenAPIOperation | None,
+) -> tuple[FlagInput, ...]:
+    if isinstance(operation, GraphQLOperation):
+        schema = operation.flag_schema
+    return flag_leaf("", "", schema)[1]
+
+
 def _sourced(
     name: str,
     words: tuple[str, ...],
@@ -647,7 +704,7 @@ def _sourced(
     schema: Mapping[str, JsonValue],
     flags: bool,
     *,
-    tool: MCPTool | None = None,
+    operation: MCPTool | GraphQLOperation | OpenAPIOperation | None = None,
     python_containers: bool = False,
 ) -> ToolFunction:
     """A subcommand built from a schema (an MCP tool, an OpenAPI operation,
@@ -661,7 +718,8 @@ def _sourced(
         description (str): what it does.
         schema (Mapping[str, JsonValue]): the JSON schema of its object.
         flags (bool): its line takes options.
-        tool (MCPTool | None): original MCP definition for a command alias.
+        operation (MCPTool | GraphQLOperation | OpenAPIOperation | None):
+            the operation whose input schema describes these arguments.
         python_containers (bool): the function converts JSON containers.
     """
     properties = schema.get("properties")
@@ -675,7 +733,7 @@ def _sourced(
     lower = (
         functools.partial(
             flag_words,
-            flag_leaf("", "", schema)[1],
+            _flag_inputs(schema, operation),
             {},
             (),
             defaulted=defaulted,
@@ -689,7 +747,7 @@ def _sourced(
         description,
         schema,
         lower,
-        tool=tool,
+        operation=operation,
         python_containers=python_containers,
     )
 
@@ -707,12 +765,16 @@ def _flag_schema(
     return (flat, True) if takes_flags(flat) else (schema, False)
 
 
-def _source_kind(install: CLIInstall | MCPInstall) -> str:
-    if isinstance(install, MCPInstall) or install.cli.mcp is not None:
+def _source_kind(install: ToolInstall) -> str:
+    source = source_of(install)
+    if isinstance(source, mcp.MCPSource):
         return "mcp"
-    cli = install.cli
-    if cli.openapi is not None:
+    if isinstance(source, GraphQLSource):
+        return "graphql"
+    if isinstance(source, OpenAPISource):
         return "openapi"
+    assert isinstance(install, CLIInstall)
+    cli = install.cli
     if cli.functions is not None:
         return "functions"
     if cli.script is not None:
@@ -722,30 +784,33 @@ def _source_kind(install: CLIInstall | MCPInstall) -> str:
     return "cli"
 
 
-def functions_of(install: CLIInstall | MCPInstall) -> list[ToolFunction]:
+def functions_of(install: ToolInstall) -> list[ToolFunction]:
     """The native tools or generated functions of one registration.
 
     Args:
-        install (CLIInstall | MCPInstall): the installed source.
+        install (ToolInstall): the installed source.
     """
     key = tool_name(install)
     kind = _source_kind(install)
     result = []
     for fn in _leaves_of(install, key):
         output: Mapping[str, JsonValue] | None
-        if fn.tool is not None:
-            schema = (fn.tool.definition or {}).get("outputSchema")
+        if fn.mcp_tool is not None:
+            schema = (fn.mcp_tool.definition or {}).get("outputSchema")
             output = schema if isinstance(schema, dict) else None
+            read_only = tool_read_only(fn.mcp_tool)
+        elif isinstance(fn.operation, (GraphQLOperation, OpenAPIOperation)):
+            output = fn.operation.output_schema
             read_only = (
-                fn.tool.annotations.get("readOnlyHint") is True
-                and fn.tool.annotations.get("destructiveHint", False) is False
+                isinstance(fn.operation, GraphQLOperation)
+                or fn.operation.method in READ_METHODS
             )
         else:
             assert isinstance(install, CLIInstall)
             leaf = install.cli.handlers.get(" ".join(fn.words[1:]))
             output = leaf.output_schema if leaf else None
             read_only = (
-                kind in ("cli", "openapi")
+                kind in ("cli", "graphql", "openapi")
                 and leaf is not None
                 and leaf.fn is not None
                 and not leaf.write
@@ -765,42 +830,48 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[ToolFunction]:
     return result
 
 
-def _leaves_of(
-    install: CLIInstall | MCPInstall, key: str
-) -> Iterator[ToolFunction]:
+def _has_cli_leaf(install: ToolInstall, name: str) -> TypeGuard[CLIInstall]:
+    """A hidden CLI can cover every operation or only those needing file I/O."""
+    return isinstance(install, CLIInstall) and name in install.cli.handlers
+
+
+def _leaves_of(install: ToolInstall, key: str) -> Iterator[ToolFunction]:
     head = install.name
-    if isinstance(install, MCPInstall):
-        for tool in install.source.tools:
-            yield ToolFunction(
-                tool.name,
-                (head, tool.name),
-                tool.description,
-                tool.input_schema,
-                json_words,
-                tool=tool,
+    source = source_of(install)
+    if isinstance(source, mcp.MCPSource):
+        for tool in source.tools:
+            if isinstance(install, CLIInstall):
+                yield _sourced(
+                    tool.name,
+                    (head, command_word(tool.name)),
+                    tool.description,
+                    *_flag_schema(tool.input_schema),
+                    operation=tool,
+                )
+            else:
+                yield ToolFunction(
+                    tool.name,
+                    (head, tool.name),
+                    tool.description,
+                    tool.input_schema,
+                    json_words,
+                    operation=tool,
+                )
+        return
+    if source is not None:
+        for op in source.operations:
+            cli_only = isinstance(op, OpenAPIOperation) and requires_cli(op)
+            yield _sourced(
+                identifier(PREFIX, key, op.name),
+                (head, op.name),
+                op.description,
+                op.input_schema,
+                _has_cli_leaf(install, op.name),
+                operation=None if cli_only else op,
             )
         return
+    assert isinstance(install, CLIInstall)
     cli = install.cli
-    if cli.mcp is not None:
-        for tool in cli.mcp.tools:
-            yield _sourced(
-                tool.name,
-                (head, command_word(tool.name)),
-                tool.description,
-                *_flag_schema(tool.input_schema),
-                tool=tool,
-            )
-        return
-    if cli.openapi is not None:
-        for operation in cli.openapi.operations:
-            yield _sourced(
-                identifier(PREFIX, key, operation.name),
-                (head, operation.name),
-                operation.description,
-                operation.input_schema,
-                True,
-            )
-        return
     if cli.functions is not None:
         for function in cli.functions.functions:
             yield _sourced(
@@ -834,7 +905,7 @@ def _parents_of(root: CommandSpec, path: tuple[str, ...]) -> list[CommandSpec]:
 
 
 def installed_functions(
-    installs: Mapping[str, CLIInstall | MCPInstall],
+    installs: Mapping[str, ToolInstall],
     target: Literal["code", "mcp", "codex"] = "code",
 ) -> dict[str, ToolFunction]:
     """The operations available to programs or individual MCP clients.
@@ -843,15 +914,15 @@ def installed_functions(
     different operations in a program and over MCP.
 
     Args:
-        installs (Mapping[str, CLIInstall | MCPInstall]): workspace registrations.
+        installs (Mapping[str, ToolInstall]): workspace registrations.
         target (Literal["code", "mcp", "codex"]): the interface to expose.
     """
     return resolve_functions(operations_of(installs), target)
 
 
 def operations_of(
-    installs: Mapping[str, CLIInstall | MCPInstall],
-) -> list[tuple[CLIInstall | MCPInstall, ToolFunction]]:
+    installs: Mapping[str, ToolInstall],
+) -> list[tuple[ToolInstall, ToolFunction]]:
     operations = [
         (install, fn)
         for _, install in sorted(installs.items())
@@ -862,7 +933,7 @@ def operations_of(
         return operations
     generated: set[str] = set()
     for index, (install, fn) in enumerate(operations):
-        if fn.tool is not None:
+        if fn.mcp_tool is not None:
             continue
         if fn.name in generated:
             fn = _qualified(fn, reserved)
@@ -873,7 +944,7 @@ def operations_of(
 
 
 def resolve_functions(
-    operations: Sequence[tuple[CLIInstall | MCPInstall, ToolFunction]],
+    operations: Sequence[tuple[ToolInstall, ToolFunction]],
     target: Literal["code", "mcp", "codex"],
 ) -> dict[str, ToolFunction]:
     table: dict[str, ToolFunction] = {}
@@ -891,13 +962,13 @@ def resolve_functions(
         taken.update(MCP_TOOL_NAMES)
     seen: set[str] = set()
     for _, fn in operations:
-        if target == "codex" and fn.tool is not None:
+        if target == "codex" and fn.mcp_tool is not None:
             continue
         if fn.name in seen:
             taken.add(fn.name)
         seen.add(fn.name)
     for install, fn in operations:
-        if fn.tool is not None and (target == "codex" or fn.name in taken):
+        if fn.mcp_tool is not None and (target == "codex" or fn.name in taken):
             fn = _qualified(fn, seen)
             seen.add(fn.name)
         enabled = install.mcp if target == "mcp" else install.code_mode
@@ -924,7 +995,7 @@ _PYTHON_RESERVED = frozenset(
 def _qualified(fn: ToolFunction, taken: set[str]) -> ToolFunction:
     base = (
         identifier(PREFIX, fn.source_name or fn.words[0], fn.name)
-        if fn.tool is not None
+        if fn.mcp_tool is not None
         else fn.name
     )
     name, index = base, 1
@@ -945,7 +1016,7 @@ def python_functions(
     taken = set(functions)
     result = {}
     for fn in functions.values():
-        if fn.tool is not None and (
+        if fn.mcp_tool is not None and (
             fn.name in _PYTHON_RESERVED or identifier(fn.name) != fn.name
         ):
             fn = _qualified(fn, taken)
@@ -1169,15 +1240,15 @@ def _validate_arguments(
     if function.lower is typed_words:
         return
     properties = function.input_schema.get("properties")
-    if function.tool is None and isinstance(properties, dict):
+    if function.mcp_tool is None and isinstance(properties, dict):
         unknown = [key for key in arguments if key not in properties]
         if unknown:
             raise ValueError(f"unknown argument: {', '.join(unknown)}")
     try:
         schema = _optional_defaults(
             function.input_schema
-            if function.tool is None
-            else function.tool.input_schema
+            if function.mcp_tool is None
+            else function.mcp_tool.input_schema
         )
         if function.python_containers:
             converted = copy.deepcopy(dict(schema))
@@ -1247,26 +1318,81 @@ def _failure(message: str) -> dict[str, JsonValue]:
     return {"content": [{"type": "text", "text": message}], "isError": True}
 
 
-def _mcp_words(
+def _policy_words(
     function: ToolFunction, arguments: Mapping[str, JsonValue]
-) -> list[str]:
-    """Read declared arguments as the CLI would, keeping native-only
-    properties together as a JSON operand.
+) -> tuple[list[str], tuple[str, ...]]:
+    """Separate null switches from the words that the CLI grammar can read.
+
+    A Boolean switch only expresses true or false. Its explicit null goes
+    straight into policy facts, since parsing --flag=null loses the value.
 
     Args:
-        function (ToolFunction): the original MCP tool and its CLI mapping.
-        arguments (Mapping[str, JsonValue]): the native MCP arguments.
+        function (ToolFunction): the tool and its optional CLI mapping.
+        arguments (Mapping[str, JsonValue]): the structured arguments.
     """
     if function.lower is json_words:
-        return json_words(arguments)
+        return json_words(arguments), ()
     properties = function.input_schema.get("properties")
     keys = properties if isinstance(properties, dict) else {}
     options = {k: v for k, v in arguments.items() if k in keys}
     extra = {k: v for k, v in arguments.items() if k not in keys}
-    return function.lower(options) + (json_words(extra) if extra else [])
+    nulls: tuple[str, ...] = ()
+    if any(
+        value is None or (isinstance(value, list) and None in value)
+        for value in options.values()
+    ):
+        inputs = _flag_inputs(function.input_schema, function.operation)
+        switches: list[str] = []
+        words = flag_words(inputs, {}, (), options, null_switches=switches)
+        nulls = tuple(switches)
+    else:
+        words = function.lower(options)
+    return words + (json_words(extra) if extra else []), nulls
 
 
-async def direct_mcp(
+async def _invoke_structured(
+    install: ToolInstall, function: ToolFunction, payload: dict[str, JsonValue]
+) -> dict[str, JsonValue]:
+    source = source_of(install)
+    accessor = install.accessor
+    op = function.operation
+    tool = function.mcp_tool
+    try:
+        if (
+            isinstance(source, mcp.MCPSource)
+            and isinstance(accessor, mcp.MCPAccessor)
+            and tool is not None
+            and any(item is tool for item in source.tools)
+        ):
+            answer = await accessor.call_tool(tool.name, payload)
+            return answer.model_dump(
+                mode="json", by_alias=True, exclude_unset=True
+            )
+        if (
+            isinstance(source, GraphQLSource)
+            and isinstance(accessor, GraphQLAccessor)
+            and isinstance(op, GraphQLOperation)
+            and any(item is op for item in source.operations)
+        ):
+            data = await accessor.execute(
+                source.document, op.operation_id, payload
+            )
+            return function.mcp_result(data, False)
+        if (
+            isinstance(source, OpenAPISource)
+            and isinstance(accessor, OpenAPIAccessor)
+            and isinstance(op, OpenAPIOperation)
+            and any(item is op for item in source.operations)
+        ):
+            return function.mcp_result(
+                await accessor.execute(op, payload), False
+            )
+    except (GraphQLRequestError, OpenAPIRequestError) as error:
+        return _failure(f"{function.words[-1]}: {error}")
+    return _failure(f"{function.name}: tool unavailable")
+
+
+async def direct_structured(
     registry: MountRegistry,
     session: SessionState,
     function: ToolFunction,
@@ -1278,7 +1404,7 @@ async def direct_mcp(
         registry (MountRegistry): workspace registrations and limits.
         session (SessionState): the caller.
         function (ToolFunction): tool from the visible catalog.
-        arguments (Mapping[str, JsonValue]): native MCP arguments.
+        arguments (Mapping[str, JsonValue]): structured arguments.
     """
     seconds = under_ceiling(
         line_timeout(registry.command_limits, session.command_limits),
@@ -1286,7 +1412,7 @@ async def direct_mcp(
     )
     try:
         return await run_with_timeout(
-            call_mcp(registry, session, function, arguments),
+            call_structured(registry, session, function, arguments),
             seconds,
             LINE_NAME,
         )
@@ -1294,38 +1420,26 @@ async def direct_mcp(
         return _failure(str(error))
 
 
-async def call_mcp(
+async def call_structured(
     registry: MountRegistry,
     session: SessionState,
     function: ToolFunction,
     arguments: Mapping[str, JsonValue],
 ) -> dict[str, JsonValue]:
-    """Check the CLI's policy facts and send the original MCP arguments.
+    """Check the CLI's policy facts and send the original arguments.
 
     Args:
         registry (MountRegistry): workspace registrations and policies.
         session (SessionState): the caller.
         function (ToolFunction): tool from the visible catalog.
-        arguments (Mapping[str, JsonValue]): native MCP arguments.
+        arguments (Mapping[str, JsonValue]): structured arguments.
     """
-    name, tool = function.words[0], function.tool
+    name = function.words[0]
     install = registry.tools.registration(name)
-    if (
-        install is None
-        or install.activity is not function.owner
-        or tool is None
-    ):
+    if install is None or install.activity is not function.owner:
         return _failure(f"{function.name}: tool unavailable")
-    source = (
-        install.source if isinstance(install, MCPInstall) else install.cli.mcp
-    )
     accessor = install.accessor
-    if (
-        source is None
-        or not any(item is tool for item in source.tools)
-        or not isinstance(accessor, mcp.MCPAccessor)
-    ):
-        return _failure(f"{function.name}: tool unavailable")
+    kind = "MCP" if function.mcp_tool is not None else "tool"
     denied = _failure(f"{function.name}: Permission denied")
     if not allowed(session, registry, session.cwd, function.words, node=True):
         return denied
@@ -1342,13 +1456,14 @@ async def call_mcp(
         try:
             payload = copy.deepcopy(dict(arguments))
             _validate_arguments(function, payload)
-            tokens = (*function.words, *_mcp_words(function, payload))
+            options, nulls = _policy_words(function, payload)
+            tokens = (*function.words, *options)
         except (TypeError, ValueError) as error:
-            logger.debug("Invalid MCP arguments: %s", type(error).__name__)
-            return _failure(f"{function.name}: invalid MCP arguments")
+            logger.debug("Invalid tool arguments: %s", type(error).__name__)
+            return _failure(f"{function.name}: invalid {kind} arguments")
         argv = tokens[1:]
         reading = None
-        if isinstance(install, CLIInstall):
+        if _has_cli_leaf(install, function.words[1]):
             grammar = registry
             if not install.shell_enabled:
                 grammar = copy.copy(registry)
@@ -1356,6 +1471,26 @@ async def call_mcp(
             reading = read_line(grammar, name, argv, argv, session.cwd)
             if reading.read is None or reading.program != function.words:
                 return denied
+        words = context_words(name, reading, ()) if reading else ()
+        read = (
+            reading.read
+            if reading
+            else CommandRead(function.words, operands=tokens[-1:])
+        )
+        if nulls:
+            assert read is not None
+            added = tuple(
+                CommandWord(f"{flag}=null", WordKind.OPTION, flag)
+                for flag in nulls
+            )
+            words += added
+            tokens += tuple(word.text for word in added)
+            argv = tokens[1:]
+            read = replace(
+                read,
+                flags=read.flags
+                + tuple(FlagFact(flag, ("null",)) for flag in nulls),
+            )
         line = shell_join(tokens)
         ctx = CommandContext(
             command=name,
@@ -1366,13 +1501,9 @@ async def call_mcp(
             session_id=sid,
             tokens=tokens,
             program=function.words,
-            words=context_words(name, reading, ()) if reading else (),
-            read=(
-                reading.read
-                if reading
-                else CommandRead(function.words, operands=tokens[-1:])
-            ),
-            write=tool.annotations.get("readOnlyHint") is not True,
+            words=words,
+            read=read,
+            write=not function.read_only,
             session=view,
             vfs=vfs,
             caller=caller,
@@ -1398,22 +1529,21 @@ async def call_mcp(
             current_caller().changed({"command": name, "invocation": ctx})
         )
         try:
-            answer = await run_with_egress(
+            result = await run_with_egress(
                 registry.network_of(session.network),
                 policies,
-                accessor.call_tool(tool.name, payload),
+                _invoke_structured(install, function, payload),
                 sid,
             )
+        except MemoryExhausted:
+            raise
         except Exception as error:
-            logger.debug("MCP call failed: %s", type(error).__name__)
-            return _failure(f"{function.name}: MCP call failed")
+            logger.debug("Tool call failed: %s", type(error).__name__)
+            return _failure(f"{function.name}: {kind} call failed")
         finally:
             reset_caller(bound)
             if ctx.write:
                 await registry.drop_caches(accessor)
-        result = answer.model_dump(
-            mode="json", by_alias=True, exclude_unset=True
-        )
         code = int(result.get("isError") is True)
         error_text = mcp_text(result) if code else ""
         if (
@@ -1454,14 +1584,14 @@ async def call_mcp(
             # separately, refusing a partial MCP envelope.
             if limit.max_bytes is not None and len(data) > limit.max_bytes:
                 return _failure(
-                    f"{function.name}: MCP result exceeds output limit"
+                    f"{function.name}: {kind} result exceeds output limit"
                 )
             if limit.max_lines is not None:
                 text = mcp_text(result).encode()
                 capped, _, _ = await guard_output(text, None, code, limit)
                 if capped != text:
                     return _failure(
-                        f"{function.name}: MCP result exceeds output limit"
+                        f"{function.name}: {kind} result exceeds output limit"
                     )
         return result
     finally:
@@ -1545,15 +1675,15 @@ async def _bound(
     registry: MountRegistry,
     session: SessionState,
 ) -> JsonValue:
-    if function.tool is None:
+    if function.operation is None:
         return await call_function(
             function, arguments, shell, registry.code_mode
         )
-    result = await call_mcp(registry, session, function, arguments)
+    result = await call_structured(registry, session, function, arguments)
     if registry.code_mode == "codex":
         return {"isError": False, **result}
     if result.get("isError") is True:
         raise FunctionError(function.name, mcp_text(result))
-    if "structuredContent" in result:
+    if function.mcp_tool is not None and "structuredContent" in result:
         return result["structuredContent"]
     return _parsed(mcp_text(result))

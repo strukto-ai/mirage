@@ -82,7 +82,12 @@ def _metadata_error_of(
     return OAuthGrantError(f"answered {response.status}", response.status)
 
 
-def _encoded(text: str) -> str:
+def encoded(text: str) -> str:
+    """Escape a credential for a query or a form with RFC 3986 encoding.
+
+    Args:
+        text (str): the field name or value.
+    """
     return quote(text, safe="")
 
 
@@ -117,12 +122,12 @@ def token_request(
         pairs.append(("client_id", oauth.client_id))
     else:
         secret = oauth.client_secret.get_secret_value()
-        pair = f"{_encoded(oauth.client_id)}:{_encoded(secret)}"
+        pair = f"{encoded(oauth.client_id)}:{encoded(secret)}"
         headers["Authorization"] = (
             f"Basic {base64.b64encode(pair.encode()).decode()}"
         )
     body = "&".join(
-        f"{_encoded(name)}={_encoded(value)}" for name, value in pairs
+        f"{encoded(name)}={encoded(value)}" for name, value in pairs
     )
     return headers, body.encode()
 
@@ -383,11 +388,11 @@ class GrantTokenManager(TokenManager):
             for text in held
             for form in (
                 text,
-                _encoded(text),
+                encoded(text),
                 re.sub(
                     r"%[0-9A-F]{2}",
                     lambda m: m.group().lower(),
-                    _encoded(text),
+                    encoded(text),
                 ),
             )
         ]

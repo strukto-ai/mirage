@@ -2,17 +2,18 @@
 title: "Tools for AI Agents: MCP Servers, APIs and CLIs"
 sidebarTitle: Overview
 icon: toolbox
-description: "Register an MCP server, an OpenAPI spec, a CLI or a file of functions once. An agent calls each operation as a shell command, an MCP tool or a Code Mode function, and an application through the SDK or HTTP."
+description: "Register an MCP server, an OpenAPI spec, a GraphQL document, a CLI or a file of functions once. An agent calls each operation as a shell command, an MCP tool or a Code Mode function, and an application through the SDK or HTTP."
 ---
 
-A tool gives an agent operations to call: an MCP server's tools, an
-API's endpoints, a CLI's subcommands or the functions in a Python file.
+An agent can call an MCP server's tools, named GraphQL queries, OpenAPI
+operations, CLI subcommands or the functions in a Python file.
 Each tool is one entry under `tools` in `workspace.yaml`, and its
 `source` says where the operations come from:
 
 | Source | Entry |
 | --- | --- |
 | [MCP server](/home/tools/mcp) | `source: {mcp: https://mcp.deepwiki.com/mcp}` |
+| [GraphQL queries](/home/tools/graphql) | `source: {graphql: "query Me { viewer { id } }"}` |
 | [OpenAPI spec](/home/tools/openapi) | `source: {openapi: ./spec.yaml}` |
 | [Built-in CLI](/home/setup/clis), such as `gh` or `slack` | `source: {cli: gh}` |
 | [Functions file](/home/tools/custom#function-files) | `source: {functions: ./orders.py}` |
@@ -27,7 +28,11 @@ For a standalone tool, put settings such as `auth` or `base_url` in
 
 ## Three ways to call a tool
 
-An agent can reach the same operation through three interfaces.
+A CLI is a tool source. Its subcommands become operations in the same
+registry as GraphQL queries, OpenAPI operations and MCP tools. Each operation
+has one input schema and one set of permissions across its enabled interfaces.
+
+For example, an agent can reach the same DeepWiki operation three ways.
 
 | Way | What the agent does |
 | --- | --- |
@@ -35,10 +40,10 @@ An agent can reach the same operation through three interfaces.
 | [MCP tool](/home/tools/mcp-tools) | calls `read_wiki_structure` from its MCP client's tool list |
 | [Code Mode function](/home/tools/code-mode) | calls `await mcp__deepwiki__read_wiki_structure(repoName="openai/openai-agents-python")` inside a Python or JavaScript program |
 
-Which ways a tool gets depends on its source:
+The source determines the defaults.
 
 - An MCP server's tools become MCP tools and Code Mode functions.
-- An OpenAPI spec, a CLI, a functions file or a script becomes a shell
+- A GraphQL document, an OpenAPI spec, a CLI, a functions file or a script becomes a shell
   command and Code Mode functions.
 - A program on a machine becomes a shell command.
 
@@ -53,6 +58,13 @@ tools:
     source: {mcp: https://mcp.deepwiki.com/mcp}
     interfaces: {cli: wiki, code_mode: false}
 ```
+
+To offer an API without a shell command, set `interfaces: {cli: false, mcp: true}`.
+MCP and Code Mode pass structured arguments directly to the service client.
+A JSON `null` stays distinct from an omitted argument. CLI tools keep their
+argument grammar, and OpenAPI calls that need workspace files or standard input
+use the workspace command handler. Disabling `cli` keeps the command out of
+shell lookup and help.
 
 ## Try it
 

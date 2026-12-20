@@ -15,12 +15,12 @@
 import json
 from importlib.resources import files
 
+from mirage.commands.cli.graphql.constants import NAME as GRAPHQL_CLI
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
 from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
 
-# The `cli:` names built from a remote source (an MCP server, an OpenAPI
-# spec) rather than looked up, so the YAML loader builds them first.
-SOURCE_CLIS = frozenset({MCP_CLI, OPENAPI_CLI})
+# These names require a source document or a server to build their CLI.
+SOURCE_CLIS = frozenset({GRAPHQL_CLI, MCP_CLI, OPENAPI_CLI})
 
 # git prints usage errors at tree levels with exit 129; leaf spec errors
 # keep the GNU exit-2 machinery they already ride.

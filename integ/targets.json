@@ -2731,6 +2731,38 @@
       ]
     },
     {
+      "id": "cli-graphql",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "linear",
+      "facet": "cli",
+      "clis": [
+        "tracker"
+      ],
+      "mounts": [
+        {
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "memory",
+          "mode": "exec"
+        }
+      ],
+      "sessions": {
+        "guarded": {
+          "commands": {
+            "tracker": {
+              "team-issues": {
+                "decision": "deny",
+                "reason": "team queries are off"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "id": "cli-mcp",
       "hosts": [
         "python",

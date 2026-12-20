@@ -179,7 +179,12 @@ def test_a_definition_without_a_description_gets_an_empty_one() -> None:
         "ship", "", schema, {}, {"name": "ship", "inputSchema": schema}
     )
     fn = ToolFunction(
-        "mcp__post__ship", ("post", "ship"), "", schema, json_words, tool=tool
+        "mcp__post__ship",
+        ("post", "ship"),
+        "",
+        schema,
+        json_words,
+        operation=tool,
     )
     entry = {
         "name": "mcp__post__ship",

@@ -139,7 +139,7 @@ async def test_a_refused_network_never_reaches_the_server(refusal):
         ws = Workspace({"/data": RAMVFS()}, network=refusal != "network")
         if refusal == "policy":
             ws.policies.add(_Refuse())
-        ws.register_cli("fx", build_cli(cli.mcp), config)
+        ws.register_cli("fx", build_cli(cli.source), config)
         try:
             result = await ws.shell("fx list-items")
         finally:

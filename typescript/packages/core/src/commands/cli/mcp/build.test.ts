@@ -172,7 +172,7 @@ describe('buildCli', () => {
 
   it('carries its source and config model', () => {
     const cli = buildCli(SOURCE)
-    expect(cli.mcp).toBe(SOURCE)
+    expect(cli.source).toBe(SOURCE)
     expect(cli.configModel).toBe(MCPConfig)
   })
 

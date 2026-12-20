@@ -46,7 +46,7 @@ from mirage.commands.cli.functions.build import functions_cli
 from mirage.commands.cli.mcp.errors import MCPToolsError
 from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.specs import cli_spec_for
-from mirage.commands.cli.types import CLI, placement_error
+from mirage.commands.cli.types import CLI, StructuredSource, placement_error
 from mirage.commands.spec.types import CommandSpec
 from mirage.connections.bindings import bind_mount, bind_tool
 from mirage.connections.config import (
@@ -55,9 +55,11 @@ from mirage.connections.config import (
     resolve_connections,
 )
 from mirage.connections.types import Connection
+from mirage.core.graphql.spec import build_source as build_graphql_source
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.spec import load_document
+from mirage.core.openapi.types import OpenAPISource
 from mirage.execution.process.config import ProcessPermissions
 from mirage.io.config import IOConfig
 from mirage.io.network import (
@@ -321,6 +323,7 @@ class ToolSource(TypedDict, total=False):
     script: str
     functions: str
     mcp: str | dict[str, Any]
+    graphql: str
     openapi: str | dict[str, Any]
     program: str
 
@@ -413,7 +416,7 @@ class ToolBlock(BaseModel):
                     "Keep credentials in config"
                 )
             if source.get("cli") in SOURCE_CLIS:
-                raise ValueError("use source.mcp or source.openapi directly")
+                raise ValueError(f"use source.{source['cli']} directly")
         if "program" in source:
             if not self.machine.strip() or self.machine in (HOST, IN_PROCESS):
                 raise ValueError("program requires a named sandbox machine")
@@ -489,8 +492,11 @@ def tool_settings(block: ToolBlock) -> dict[str, Any]:
     if block.connection is not None or isinstance(block.source, str):
         raise ValueError("resolve tool connections before use")
     if config_holds_pointer(block.source) or (
-        "openapi" in block.source
-        and is_config_pointer(block.config.get("base_url"))
+        ("openapi" in block.source or "graphql" in block.source)
+        and (
+            is_config_pointer(block.config.get("base_url"))
+            or is_config_pointer(block.config.get("baseUrl"))
+        )
     ):
         raise ValueError(
             "tool source must be public. Put credentials in config.auth"
@@ -901,21 +907,23 @@ def _tool_interfaces(name: str, block: ToolBlock) -> ResolvedToolInterfaces:
 
 def _registrations(
     blocks: Mapping[str, ToolBlock],
-    built: Mapping[str, CLI | MCPSource],
+    built: Mapping[str, MCPSource | OpenAPISource],
 ) -> dict[str, ToolRegistration]:
     entries: dict[str, ToolRegistration] = {}
     for name, block in blocks.items():
         interfaces = _tool_interfaces(name, block)
         key = interfaces.alias
-        native = "mcp" in block.source
-        spec: CLI | MCPSource
-        if native or "openapi" in block.source:
+        source = block.source
+        spec: CLI | StructuredSource
+        if "mcp" in source or "openapi" in source:
             if name not in built:
                 raise ValueError(
                     f"tools entry {name!r} needs discovery: "
                     "pass discovered=await discover_tools(config)"
                 )
             spec = built[name]
+        elif not isinstance(source, str) and "graphql" in source:
+            spec = build_graphql_source(source["graphql"])
         else:
             spec = _cli_entry(key, block)
         if isinstance(spec, CLI) and spec.program is not None:
@@ -1248,7 +1256,7 @@ class WorkspaceConfig(BaseModel):
             validate_sync_profile(name, profile, roots)
 
     def to_workspace_kwargs(
-        self, discovered: Mapping[str, CLI | MCPSource] | None = None
+        self, discovered: Mapping[str, MCPSource | OpenAPISource] | None = None
     ) -> dict[str, Any]:
         """Produce kwargs ready to splat into ``Workspace(**kwargs)``.
 
@@ -1260,8 +1268,8 @@ class WorkspaceConfig(BaseModel):
         the TypeScript ``configToWorkspaceArgs``, which is async.
 
         Args:
-            discovered (Mapping[str, CLI | MCPSource] | None): the discovered
-                servers and generated CLIs from :func:`discover_tools`.
+            discovered (Mapping[str, MCPSource | OpenAPISource] | None): the discovered
+                MCP and OpenAPI sources from :func:`discover_tools`.
 
         Raises:
             ValueError: an MCP server or OpenAPI entry needs discovery.
@@ -1611,8 +1619,8 @@ async def resolve_secrets(
 
 async def discover_tools(
     config: "WorkspaceConfig",
-) -> dict[str, CLI | MCPSource]:
-    """Discover native MCP tools and build any requested command trees.
+) -> dict[str, MCPSource | OpenAPISource]:
+    """Discover MCP tools and parse OpenAPI specifications.
 
     Call after :func:`resolve_secrets`. Network access honors the workspace
     and caller rules. An OpenAPI spec given as a path is read from disk.
@@ -1625,11 +1633,9 @@ async def discover_tools(
     its own machine (:func:`machine_tools`).
 
     Raises:
-        ValidationError: an entry's config is not its CLI's config.
-        MCPToolsError: a server could not be listed, its network refused
-            it, or its tools cannot be made into a CLI.
-        OpenAPISpecError: a spec could not be read, its network refused
-            it, or it cannot be made into a CLI.
+        ValidationError: a source has invalid settings.
+        MCPToolsError: a server could not be listed.
+        OpenAPISpecError: a spec could not be read or parsed.
     """
     tools = {
         name: block
@@ -1702,7 +1708,7 @@ async def _discover(
     network: NetworkSetting,
     machines: Mapping[str, MachineHandle],
     admit: Callable[[str, MCPConfig], Awaitable[None]] | None = None,
-) -> dict[str, CLI | MCPSource]:
+) -> dict[str, MCPSource | OpenAPISource]:
     blocks = {
         name: block
         for name, block in tools.items()
@@ -1711,11 +1717,11 @@ async def _discover(
     if not blocks:
         return {}
     rule = narrowed(network_bound(), network)
-    built: dict[str, CLI | MCPSource] = {}
+    built: dict[str, MCPSource | OpenAPISource] = {}
     for name, block in blocks.items():
         try:
             built[name] = await run_with_network(
-                rule, _source_cli(name, block, machines, admit)
+                rule, _discover_source(name, block, machines, admit)
             )
         except (MCPToolsError, OpenAPISpecError) as error:
             raise _named(name, error) from error
@@ -1735,32 +1741,29 @@ def _named(
     return type(error)(f"tools.{name}: {error}")
 
 
-async def _source_cli(
+async def _discover_source(
     name: str,
     block: ToolBlock,
     machines: Mapping[str, MachineHandle],
     admit: Callable[[str, MCPConfig], Awaitable[None]] | None = None,
-) -> CLI | MCPSource:
+) -> MCPSource | OpenAPISource:
     config = tool_settings(block)
     if "mcp" in block.source:
         server = MCPConfig.model_validate(config)
         if admit is not None:
             await admit(f"tools.{name}", server)
-        source = await mcp.mcp_source(server, machines.get(block.machine))
-        return (
-            mcp.build_cli(replace(source, server=name))
-            if block.shell
-            else source
-        )
+        return await mcp.mcp_source(server, machines.get(block.machine))
     spec = config["spec"]
     if spec.startswith(("http://", "https://")):
-        return await openapi.openapi_cli(config)
+        return await openapi.discover_source(config, shell=bool(block.shell))
     try:
         async with aiofiles.open(spec, encoding="utf-8") as file:
             text = await file.read()
     except OSError as error:
         raise OpenAPISpecError(f"cannot read the spec: {error}") from error
-    return await openapi.openapi_cli(config, load_document(text))
+    return await openapi.discover_source(
+        config, load_document(text), shell=bool(block.shell)
+    )
 
 
 def load_config(

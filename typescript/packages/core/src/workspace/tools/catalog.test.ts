@@ -89,7 +89,7 @@ it('keeps each installation distinct under command policy', async () => {
     })
     expect((await agent.tools.list()).map((row) => row.name)).toEqual(['work'])
     for (const target of ['code', 'mcp'] as const) {
-      const visible = agent.cliFunctions(target)
+      const visible = agent.toolFunctions(target)
       expect(visible.has('mcp__personal__version')).toBe(false)
       const version = visible.get('mcp__work__version')
       expect(version?.sourceName).toBe('work')
@@ -120,6 +120,7 @@ it('returns callable names and schemas from search', async () => {
       source: 'repo',
       description: tool?.description,
       inputSchema: tool?.inputSchema,
+      readOnlyHint: true,
       mcp: name,
     }
     expect(await ws.tools.search(name, { mcp: true, limit: 1 })).toEqual([expected])

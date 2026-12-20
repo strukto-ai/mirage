@@ -13,11 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { OpenAPIAccessor } from '../../../accessor/openapi.ts'
+import { ResponseTooLargeError } from '../../../core/api/errors.ts'
 import { OpenAPIConfig, parseOpenAPIConfig } from '../../../core/openapi/config.ts'
-import { OpenAPISpecError } from '../../../core/openapi/errors.ts'
+import { OpenAPIHTTPError, OpenAPISpecError } from '../../../core/openapi/errors.ts'
 import { bodyKind } from '../../../core/openapi/media.ts'
+import { requiresCli } from '../../../core/openapi/request.ts'
 import { buildSource, loadDocument } from '../../../core/openapi/spec.ts'
 import type { OpenAPIOperation, OpenAPISource } from '../../../core/openapi/types.ts'
+import { MemoryExhausted } from '../../../io/errors.ts'
 import { flagKwargName } from '../../spec/constants.ts'
 import { Argument, CommandSpec } from '../../spec/types.ts'
 import { commandClash, flagLeaf, inputsNote } from '../source.ts'
@@ -109,18 +112,23 @@ export function leaf(operation: OpenAPIOperation): [CommandSpec, FlagInput[], bo
   ]
 }
 
-/**
- * The CLI a spec's operations become, one subcommand an operation. Throws
- * OpenAPISpecError when two become one subcommand, or an argument has no
- * usable option name.
- */
-export function buildCli(source: OpenAPISource): CLI {
+function checkNames(source: OpenAPISource): void {
   const clash = commandClash(
     source.operations.map((op) => [op.operationId ?? `${op.method} ${op.path}`, op.name] as const),
     'operation',
   )
   if (clash !== null) throw new OpenAPISpecError(clash)
-  const leaves = source.operations.map((op) => leaf(op))
+}
+
+/**
+ * The CLI a spec's operations become, one subcommand an operation. Throws
+ * OpenAPISpecError when two become one subcommand, or an argument has no
+ * usable option name.
+ */
+export function buildCli(source: OpenAPISource, shell = true): CLI {
+  checkNames(source)
+  const operations = shell ? source.operations : source.operations.filter(requiresCli)
+  const leaves = operations.map((op) => leaf(op))
   return new CLI({
     spec: new CommandSpec({
       name: NAME,
@@ -129,7 +137,7 @@ export function buildCli(source: OpenAPISource): CLI {
       subcommands: leaves.map(([spec]) => spec),
     }),
     handlers: Object.fromEntries(
-      source.operations.map((op, index) => {
+      operations.map((op, index) => {
         const inputs = leaves[index]?.[1] ?? []
         const pages = leaves[index]?.[2] ?? false
         const fn: CLIVerbFn<OpenAPIAccessor> = (accessor, paths, texts, ctx) =>
@@ -146,8 +154,51 @@ export function buildCli(source: OpenAPISource): CLI {
     ),
     configModel: OpenAPIConfig,
     accessor: (config) => new OpenAPIAccessor(config as OpenAPIConfig),
-    openapi: source,
+    source,
   })
+}
+
+/**
+ * Read the spec and select operations. Only operations that take files or
+ * stdin require command options when the shell interface is disabled.
+ */
+export async function discoverSource(
+  config: OpenAPIConfig | Record<string, unknown>,
+  document?: Record<string, unknown>,
+  signal?: AbortSignal,
+  shell = true,
+): Promise<OpenAPISource> {
+  signal?.throwIfAborted()
+  const validated = parseOpenAPIConfig(config as Record<string, unknown>)
+  let parsed = document
+  if (parsed === undefined) {
+    if (!/^https?:\/\//.test(validated.spec)) {
+      throw new OpenAPISpecError(
+        `spec '${validated.spec}' is not an http(s) URL; pass the parsed document`,
+      )
+    }
+    let text: string
+    try {
+      text = await new OpenAPIAccessor(validated).fetchSpec(signal)
+    } catch (error) {
+      if (signal?.aborted || error instanceof MemoryExhausted) throw error
+      let reason = 'request failed'
+      if (error instanceof OpenAPIHTTPError) reason = `HTTP ${String(error.status)}`
+      else if (error instanceof ResponseTooLargeError) reason = 'response too large'
+      throw new OpenAPISpecError(`cannot read the spec: ${reason}`)
+    }
+    parsed = loadDocument(text)
+  }
+  const source = buildSource(
+    parsed,
+    validated.tags ?? null,
+    validated.operations ?? null,
+    validated.baseUrl,
+    validated.unsupported,
+    (op) => (shell || requiresCli(op) ? noOptionName(op) : null),
+  )
+  checkNames(source)
+  return source
 }
 
 /**
@@ -163,30 +214,5 @@ export async function openapiCli(
   document?: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<CLI> {
-  const validated = parseOpenAPIConfig(config as Record<string, unknown>)
-  let parsed = document
-  if (parsed === undefined) {
-    if (!/^https?:\/\//.test(validated.spec)) {
-      throw new OpenAPISpecError(
-        `spec '${validated.spec}' is not an http(s) URL; pass the parsed document`,
-      )
-    }
-    let text: string
-    try {
-      text = await new OpenAPIAccessor(validated).fetchSpec(signal)
-    } catch (error) {
-      const reason = error instanceof Error ? error.message || error.name : String(error)
-      throw new OpenAPISpecError(`cannot read the spec: ${reason}`, { cause: error })
-    }
-    parsed = loadDocument(text)
-  }
-  const source = buildSource(
-    parsed,
-    validated.tags ?? null,
-    validated.operations ?? null,
-    validated.baseUrl,
-    validated.unsupported,
-    noOptionName,
-  )
-  return buildCli(source)
+  return buildCli(await discoverSource(config, document, signal))
 }

@@ -32,3 +32,7 @@ class OpenAPIHTTPError(Exception):
         )
         self.status = status
         self.body = body
+
+
+class OpenAPIRequestError(Exception):
+    """A structured operation failed. Its message is safe for the caller."""
