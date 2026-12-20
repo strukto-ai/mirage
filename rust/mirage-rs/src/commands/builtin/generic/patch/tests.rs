@@ -289,23 +289,70 @@ fn an_end_held_hunk_is_found_after_a_long_prefix() {
 
 #[test]
 fn the_search_knows_every_line_it_reaches() {
-    for expected in -6..12 {
-        for used in 0..8 {
-            for last in -3..12 {
-                let mut reached = Vec::new();
-                search(expected, used, last, |at| {
-                    reached.push(at);
-                    false
-                });
-                for at in -14..16 {
+    let reference = |expected: i64, used: i64, first: i64, last: i64| -> Vec<i64> {
+        let mut raw = Vec::new();
+        if expected < used {
+            if expected <= last {
+                let farthest = 2 * expected - used;
+                raw.extend([farthest, used]);
+                raw.extend(farthest + 1..used.min(last + 1));
+                raw.extend(used + 1..=last);
+            }
+        } else {
+            raw.push(expected);
+            let mut step = 1;
+            while expected + step <= last || expected - step >= used {
+                if expected + step <= last {
+                    raw.push(expected + step);
+                }
+                if expected - step >= used {
+                    raw.push(expected - step);
+                }
+                step += 1;
+            }
+        }
+        raw.into_iter()
+            .filter(|at| (first..=last).contains(at))
+            .collect()
+    };
+
+    for first in [-4, 0, 3] {
+        for expected in -6..12 {
+            for used in 0..8 {
+                for last in -3..12 {
+                    let mut reached = Vec::new();
+                    search(expected, used, first, last, |at| {
+                        reached.push(at);
+                        false
+                    });
                     assert_eq!(
-                        is_tried(at, expected, used, last),
-                        reached.contains(&at),
-                        "{at} {expected} {used} {last}"
+                        reached,
+                        reference(expected, used, first, last),
+                        "order mismatch: {expected} {used} {first} {last}"
                     );
+                    for at in -14..16 {
+                        assert_eq!(
+                            is_tried(at, expected, used, first, last),
+                            reached.contains(&at),
+                            "{at} {expected} {used} {first} {last}"
+                        );
+                    }
                 }
             }
         }
+    }
+
+    for at in [-10, -1, 0, 2, 5, 6] {
+        assert_eq!(
+            is_tried(at, 1 << 48, 0, i64::MIN, 5),
+            (0..=5).contains(&at),
+            "upper i64::MIN at={at}"
+        );
+        assert_eq!(
+            is_tried(at, -(1 << 48), 2, 0, 5),
+            (0..=5).contains(&at),
+            "lower bounded at={at}"
+        );
     }
 }
 
@@ -683,6 +730,58 @@ fn a_huge_fuzz_costs_no_more_than_the_context_it_can_drop() {
     let mut host = Host::with(&[("f", "a\nb\nc\n")], APPLIED);
     assert_eq!(patch(&mut host, r#"{"fuzz": "9223372036854775807"}"#).0, 0);
     assert_eq!(file(&host, "f").as_deref(), Some("a\nX\nc\n"));
+}
+
+#[test]
+fn a_huge_hunk_line_number_does_not_hang_search() {
+    let mut upper_probes = Vec::new();
+    assert_eq!(
+        search(1 << 48, 0, 0, 5, |at| {
+            upper_probes.push(at);
+            false
+        }),
+        None
+    );
+    assert_eq!(upper_probes, vec![5, 4, 3, 2, 1, 0]);
+
+    let mut lower_probes = Vec::new();
+    assert_eq!(
+        search(-(1 << 48), 2, 0, 5, |at| {
+            lower_probes.push(at);
+            false
+        }),
+        None
+    );
+    assert_eq!(lower_probes, vec![2, 0, 1, 3, 4, 5]);
+
+    for line in [281_474_976_710_655i64, 281_474_976_710_656i64] {
+        let matching = format!("--- f\n+++ f\n@@ -{line},1 +1,1 @@\n-a\n+b\n");
+        let mut host = Host::with(&[("f", "a\n")], &matching);
+        assert_eq!(patch(&mut host, "{}").0, 0);
+        assert_eq!(file(&host, "f").as_deref(), Some("b\n"));
+
+        let missing = format!("--- f\n+++ f\n@@ -{line},1 +1,1 @@\n-z\n+b\n");
+        let mut host = Host::with(&[("f", "a\n")], &missing);
+        assert_eq!(patch(&mut host, "{}").0, 1);
+
+        let shifted =
+            format!("--- f\n+++ f\n@@ -{line},1 +1,1 @@\n-a\n+A\n@@ -2,1 +2,1 @@\n-b\n+B\n");
+        let mut host = Host::with(&[("f", "a\nb\n")], &shifted);
+        assert_eq!(patch(&mut host, "{}").0, 0);
+        assert_eq!(file(&host, "f").as_deref(), Some("A\nB\n"));
+    }
+
+    let pure_ctx_upper = "--- f\n+++ f\n@@ -281474976710656,1 +1,2 @@\n x\n+ins\n";
+    let mut host = Host::with(&[("f", "a\n")], pure_ctx_upper);
+    assert_eq!(patch(&mut host, r#"{"fuzz": "2"}"#).0, 0);
+    assert_eq!(file(&host, "f").as_deref(), Some("a\nins\n"));
+
+    let pure_ctx_shifted =
+        "--- f\n+++ f\n@@ -281474976710656,1 +1,1 @@\n-a\n+A\n@@ -2,1 +2,2 @@\n x\n+ins\n";
+    let mut host = Host::with(&[("f", "a\nb\n")], pure_ctx_shifted);
+    let (status, out, _) = patch(&mut host, r#"{"fuzz": "2"}"#);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("misordered hunks"), "{out}");
 }
 
 #[test]
