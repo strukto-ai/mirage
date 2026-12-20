@@ -236,6 +236,9 @@ class VFSStat:
         name (str | None): the path the row's file has once the links
             are followed, which names its inode however the path that
             reached it was spelled; None when the row is not a mount's.
+        mount (str | None): the prefix of the mount serving the row's
+            file when it was asked for, which names its device; None
+            when no mount serves it or the row is not a mount's.
     """
 
     size: int
@@ -251,6 +254,7 @@ class VFSStat:
     blocks: int | None = None
     source: FileStat | None = field(default=None, repr=False, compare=False)
     name: str | None = field(default=None, compare=False)
+    mount: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

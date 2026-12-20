@@ -80,8 +80,6 @@ export interface GuestFile {
 
 /** The run's `WasiFiles`, as the host answers it. */
 export interface GuestFiles {
-  /** The mount serving `path` now, `/` included; null with no workspace attached. */
-  mountOf(path: string): string | null
   stat(path: string): VFSStat
   lstat(path: string): VFSStat
   statOrNull(path: string, nofollow?: boolean): VFSStat | null
@@ -680,14 +678,13 @@ export class WasiFs {
 
   /**
    * The stat every runtime shares for one row, its device the mount the
-   * file is on.
+   * row names, `/` for a row no mount serves.
    *
    * @param row - the mount's row.
    * @param path - the path that names the inode when the row names none.
    */
   private posix(row: VFSStat, path: string): PosixStat {
-    const named = row.name ?? path
-    return posixStat(row, path, this.fs.mountOf(named) ?? '/')
+    return posixStat(row, path, row.mount ?? '/')
   }
 
   fd_filestat_get(fd: number, buf: number): number {

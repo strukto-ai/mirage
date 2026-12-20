@@ -580,6 +580,43 @@ describe('RuntimeFiles over a core', () => {
       await ws.close()
     }
   })
+
+  it('names on every row the mount serving its file now', async () => {
+    // A guest numbers a file's device off the row alone, so each answer
+    // carries the mount serving the file when it was asked, one added
+    // mid-run included. Mirrors test_files.py.
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.vfs.mkdir('/data/sub')
+      await ws.vfs.write('/data/sub/f', enc.encode('x'))
+      const prefixes = ['/data/']
+      const files = new RuntimeFiles(
+        workspaceBridge(
+          async (name, path, args, kwargs) =>
+            (await ws.vfs.dispatch(name, PathSpec.fromStrPath(path), args, kwargs))[0],
+        ),
+        new PrefixResolver(() => prefixes),
+        null,
+        new MountCore(ws.vfs),
+      )
+      expect((await files.stat('/data/sub/f')).mount).toBe('/data/')
+      const fd = await files.open('/data/sub/f', parseMode('r'))
+      try {
+        expect((await files.fstat(fd)).mount).toBe('/data/')
+        prefixes.unshift('/data/sub/')
+        expect((await files.stat('/data/sub/f')).mount).toBe('/data/sub/')
+        // An open file keeps the device it opened on.
+        expect((await files.fstat(fd)).mount).toBe('/data/')
+      } finally {
+        await files.close(fd)
+      }
+      const root = await files.viewStat('/')
+      expect(root).not.toBeNull()
+      expect(root?.mount).toBeUndefined()
+    } finally {
+      await ws.close()
+    }
+  })
 })
 
 /** A store with no pwrite whose write stops on an aborted signal, as an object store's streamed body does. */
@@ -612,6 +649,44 @@ class HeldStatRAM extends AbortableRAM {
     return row
   }
 }
+
+describe('RuntimeFiles open', () => {
+  it('names the mount the open reached, a link retargeted while it waits included', async () => {
+    // The handle is on the link's new target, so the device is the mount
+    // that file is on. Mirrors test_files.py.
+    const held = new HeldStatRAM()
+    const ws = new Workspace({ '/a': held, '/b': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.vfs.write('/a/f', enc.encode('a'))
+      await ws.vfs.write('/b/f', enc.encode('b'))
+      await ws.shell('ln -s /a/f /a/link')
+      const files = new RuntimeFiles(
+        workspaceBridge(
+          async (name, path, args, kwargs) =>
+            (await ws.vfs.dispatch(name, PathSpec.fromStrPath(path), args, kwargs))[0],
+        ),
+        new PrefixResolver(() => ['/a/', '/b/']),
+        null,
+        new MountCore(ws.vfs),
+      )
+      let go = (): void => undefined
+      held.armed = new Promise<void>((resolve) => (go = resolve))
+      const opening = files.open('/a/link', parseMode('r'))
+      await held.entered
+      await ws.shell('rm /a/link; ln -s /b/f /a/link')
+      go()
+      const fd = await opening
+      try {
+        expect(new TextDecoder().decode(await files.pread(fd, 0, 1))).toBe('b')
+        expect((await files.fstat(fd)).mount).toBe('/b/')
+      } finally {
+        await files.close(fd)
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+})
 
 describe('RuntimeFiles landing', () => {
   it('lands what a stopped run wrote, its abort notwithstanding', async () => {

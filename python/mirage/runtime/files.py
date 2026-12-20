@@ -356,6 +356,9 @@ class RuntimeFiles:
         self._live = [] if live is None else live
         self._read_tree = read_tree
         self._no_append: set[str] = set()
+        # The mount each open handle's file was on as it opened, which
+        # names its device while it stays open, as an open file's does.
+        self._opened_on: dict[int, str | None] = {}
         self._pending: set[asyncio.Task[Any]] = set()
         self._aborted = False
         self._limiter = ConcurrencyLimiter(LISTING_ENTRY_CONCURRENCY)
@@ -581,7 +584,10 @@ class RuntimeFiles:
                 if forget is not None:
                     forget()
                 if releases:
-                    await core.release(fh)
+                    try:
+                        await core.release(fh)
+                    finally:
+                        self._opened_on.pop(fh, None)
 
         call = (
             finish if self._caller is None else awaits_as(self._caller, finish)
@@ -663,7 +669,13 @@ class RuntimeFiles:
             perm (int | None): the mode bits a create gives the file;
                 None takes the mount's default.
         """
-        return await self._on_core(lambda core: core.open(path, mode, perm))
+        # The mount is asked of the file the open reached, once it is
+        # done: a link retargeted or a mount added while it ran is what
+        # the handle is on.
+        fh = await self._on_core(lambda core: core.open(path, mode, perm))
+        held = None if self._core is None else self._core.handles.get(fh)
+        self._opened_on[fh] = self.mount_of(path if held is None else held.key)
+        return fh
 
     async def pread(self, fh: int, offset: int, size: int) -> bytes:
         """Read through an open handle: what it holds, judged as a read
@@ -692,12 +704,16 @@ class RuntimeFiles:
         await self._on_core(lambda core: core.write(path, data, offset, fh))
 
     async def fstat(self, fh: int) -> VFSStat:
-        """The row an open handle stats by, the size it holds counted.
+        """The row an open handle stats by, the size it holds counted,
+        its device the mount its file was on as it opened, which a
+        rename, an unlink or a mount added since leaves as it was.
 
         Args:
             fh (int): the core's handle.
         """
-        return stat_row(await self._on_core(lambda core: core.fstat(fh)))
+        mount = self._opened_on.get(fh)
+        row = stat_row(await self._on_core(lambda core: core.fstat(fh)))
+        return dataclasses.replace(row, mount=mount)
 
     def unlinked(self, fh: int) -> bool:
         """Whether the name an open handle's file had went, so the file
@@ -734,7 +750,10 @@ class RuntimeFiles:
         Args:
             fh (int): the core's handle.
         """
-        await self._on_core(lambda core: core.release(fh), lands=True)
+        try:
+            await self._on_core(lambda core: core.release(fh), lands=True)
+        finally:
+            self._opened_on.pop(fh, None)
 
     async def discard(self, fh: int) -> None:
         """Let an open handle go without landing what it holds, after a
@@ -744,7 +763,12 @@ class RuntimeFiles:
         Args:
             fh (int): the core's handle.
         """
-        await self._on_core(lambda core: core.release(fh, False), lands=True)
+        try:
+            await self._on_core(
+                lambda core: core.release(fh, False), lands=True
+            )
+        finally:
+            self._opened_on.pop(fh, None)
 
     def prefixes(self) -> list[str]:
         """The workspace mount prefixes, longest first, slash-normalized.
@@ -864,9 +888,10 @@ class RuntimeFiles:
             )
         # One file is one inode whichever spelling reached it, so a copy
         # through a link onto the file itself is told apart (samefile).
-        return dataclasses.replace(
-            row, name=self.walked(path, follow=not nofollow)
-        )
+        # The mount serving it now names its device, so a guest asks
+        # the mount table nothing of its own.
+        name = self.walked(path, follow=not nofollow)
+        return dataclasses.replace(row, name=name, mount=self.mount_of(name))
 
     async def stat_or_none(
         self, path: str, *, nofollow: bool = False
@@ -908,7 +933,12 @@ class RuntimeFiles:
             return None
         if await self.listing_or_none(path) is None:
             return None
-        return VFSStat(size=DIR_SIZE, is_dir=True, mode=DIR_MODE)
+        return VFSStat(
+            size=DIR_SIZE,
+            is_dir=True,
+            mode=DIR_MODE,
+            mount=self.mount_of(self.walked(path)),
+        )
 
     async def listing_or_none(self, path: str) -> list[VFSEntry] | None:
         """The directory's unclassified rows, or None when it is not one.

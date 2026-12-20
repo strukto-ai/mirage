@@ -209,8 +209,7 @@ export class PyodideFs {
       fh === undefined ? sync.stat(this.nodes.pathOf(node)) : sync.fstat(fh),
     )
     if (node.unclassified === true) this.classifyNode(node, row)
-    const named = row.name ?? path
-    return fsAttr(row, node, named, this.mountOf(named) ?? '/')
+    return fsAttr(row, node, row.name ?? path, row.mount ?? '/')
   }
 
   private setattr(node: FSNode, attr: SetAttr): void {

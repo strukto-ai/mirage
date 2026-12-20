@@ -410,4 +410,8 @@ export interface VFSStat {
    * its inode however the path that reached it was spelled; absent when
    * the row is not a mount's. */
   name?: string
+  /** The prefix of the mount serving the row's file when it was asked
+   * for, which names its device; absent when no mount serves it or the
+   * row is not a mount's. */
+  mount?: string
 }

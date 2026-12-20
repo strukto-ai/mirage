@@ -60,7 +60,6 @@ export function guestFiles(call: GuestCaller): GuestFiles {
   const filesCall = (method: string, ...args: unknown[]): unknown =>
     call({ op: 'files', method, args })
   return {
-    mountOf: (path) => filesCall('mountOf', path) as string | null,
     stat: (path) => filesCall('stat', path) as VFSStat,
     lstat: (path) => filesCall('lstat', path) as VFSStat,
     statOrNull: (path, nofollow = false) =>

@@ -769,6 +769,35 @@ async def test_an_fstat_sees_a_change_by_path_at_once():
             await asyncio.to_thread(files.wait, files.close(fh))
 
 
+@pytest.mark.asyncio
+async def test_every_row_names_the_mount_serving_its_file_now():
+    # A guest numbers a file's device off the row alone, so each answer
+    # carries the mount serving the file when it was asked, one added
+    # mid-run included.
+    with Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        await ws.vfs.mkdir("/data/sub")
+        await ws.vfs.write("/data/sub/f", b"x")
+        prefixes = ["/data/"]
+        files = RuntimeFiles(
+            ws.vfs.dispatch,
+            asyncio.get_running_loop(),
+            PrefixResolver(lambda: prefixes),
+            files=ws.vfs,
+        )
+        assert (await files.stat("/data/sub/f")).mount == "/data"
+        fh = await files.open("/data/sub/f", parse_mode("r"))
+        try:
+            assert (await files.fstat(fh)).mount == "/data"
+            prefixes.insert(0, "/data/sub/")
+            assert (await files.stat("/data/sub/f")).mount == "/data/sub"
+            # An open file keeps the device it opened on.
+            assert (await files.fstat(fh)).mount == "/data"
+        finally:
+            await files.close(fh)
+        root = await files.view_stat("/")
+        assert root is not None and root.mount is None
+
+
 class _HeldStatRAM(RAMVFS):
     """A RAM mount whose next stat, once armed, answers only when the
     gate opens."""
@@ -785,6 +814,35 @@ class _HeldStatRAM(RAMVFS):
             self.entered.set()
             await gate
         return row
+
+
+@pytest.mark.asyncio
+async def test_an_open_file_names_the_mount_its_open_reached():
+    # A link retargeted while the open waits on its stat leaves the handle
+    # on the new target, so the device is the mount that file is on.
+    held = _HeldStatRAM()
+    with Workspace({"/a": held, "/b": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        await ws.vfs.write("/a/f", b"a")
+        await ws.vfs.write("/b/f", b"b")
+        await ws.shell("ln -s /a/f /a/link")
+        files = RuntimeFiles(
+            ws.vfs.dispatch,
+            asyncio.get_running_loop(),
+            PrefixResolver(lambda: ["/a/", "/b/"]),
+            files=ws.vfs,
+        )
+        gate: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        held.armed = gate
+        opening = asyncio.create_task(files.open("/a/link", parse_mode("r")))
+        await held.entered.wait()
+        await ws.shell("rm /a/link; ln -s /b/f /a/link")
+        gate.set_result(None)
+        fh = await opening
+        try:
+            assert await files.pread(fh, 0, 1) == b"b"
+            assert (await files.fstat(fh)).mount == "/b"
+        finally:
+            await files.close(fh)
 
 
 @pytest.mark.asyncio

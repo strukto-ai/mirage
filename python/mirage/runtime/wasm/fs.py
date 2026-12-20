@@ -811,15 +811,14 @@ class WasiFs:
 
     def _posix(self, row: VFSStat, path: str) -> PosixStat:
         """The stat every runtime shares for one row, its device the mount
-        the file is on.
+        the row names, `/` for the interpreter's own files.
 
         Args:
             row (VFSStat): the mount's row.
             path (str): the path that names the inode when the row names
                 none.
         """
-        named = row.name or path
-        return posix_stat(row, path, self._fs.mount_of(named) or "/")
+        return posix_stat(row, path, row.mount or "/")
 
     def fd_filestat_get(
         self, caller: "wasmtime.Caller", fd: int, buf: int
