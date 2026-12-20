@@ -282,15 +282,17 @@ export function opaqueReads(node: TSNodeLike): boolean {
  * The names one `cd` invocation reads implicitly.
  *
  * Bare `cd` goes to `$HOME`, `cd -` to `$OLDPWD`, and a searchable
- * relative operand tries `$CDPATH` first. Option words (`-L`/`-P`/
- * `--`) are not operands, and a word no static read can spell may
- * expand to any of the shapes, so it selects all three.
+ * relative operand tries `$CDPATH` first. After `--` even a word
+ * starting with a dash is an operand. A dynamic word may expand
+ * to any of the shapes, so it selects all three.
  */
 function cdReads(args: readonly (string | null)[]): ReadonlySet<string> {
   const operands: string[] = []
+  let options = true
   for (const arg of args) {
     if (arg === null) return new Set(['HOME', 'OLDPWD', 'CDPATH'])
-    if (arg === '-' || !arg.startsWith('-')) operands.push(arg)
+    if (options && arg === '--') options = false
+    else if (!options || arg === '-' || !arg.startsWith('-')) operands.push(arg)
   }
   const target = operands[0]
   if (target === undefined) return new Set(['HOME'])

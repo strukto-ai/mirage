@@ -292,19 +292,22 @@ def _cd_reads(args: tuple[str | None, ...]) -> frozenset[str]:
     """The names one ``cd`` invocation reads implicitly.
 
     Bare ``cd`` goes to ``$HOME``, ``cd -`` to ``$OLDPWD``, and a
-    searchable relative operand tries ``$CDPATH`` first. Option words
-    (``-L``/``-P``/``--``) are not operands, and a word no static read
-    can spell may expand to any of the shapes, so it selects all three.
+    searchable relative operand tries ``$CDPATH`` first. After ``--``
+    even a word starting with a dash is an operand. A dynamic word
+    may expand to any of the shapes, so it selects all three.
 
     Args:
         args (tuple[str | None, ...]): the invocation's argument words
             (``command_invocations``), None for a dynamic word.
     """
     operands: list[str] = []
+    options = True
     for arg in args:
         if arg is None:
             return frozenset({"HOME", "OLDPWD", "CDPATH"})
-        if arg == "-" or not arg.startswith("-"):
+        if options and arg == "--":
+            options = False
+        elif not options or arg == "-" or not arg.startswith("-"):
             operands.append(arg)
     if not operands:
         return frozenset({"HOME"})

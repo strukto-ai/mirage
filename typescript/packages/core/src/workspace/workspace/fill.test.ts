@@ -859,14 +859,17 @@ describe('fillEnv through execute', () => {
     }
   })
 
-  it('a relative cd fetches CDPATH', async () => {
+  it.each([
+    ['cd sub', 'sub'],
+    ['cd -- -src', '-src'],
+  ])('%s fetches CDPATH', async (line, name) => {
     const { calls, fetch } = countingSource({ CDPATH: '/pp' })
     registerSecrets('fake-cd-path', FakeConfig, fetch)
     const ws = makeWs({ CDPATH: { from: 'fake-cd-path', ref: 'c' } })
     try {
-      expect((await ws.shell('mkdir -p /pp/sub')).exitCode).toBe(0)
-      const io = await ws.shell('cd sub')
-      expect(stdoutStr(io)).toBe('/pp/sub\n')
+      expect((await ws.shell(`mkdir -p /pp/${name}`)).exitCode).toBe(0)
+      const io = await ws.shell(line)
+      expect(stdoutStr(io)).toBe(`/pp/${name}\n`)
       expect(calls).toEqual(['c'])
     } finally {
       await ws.close()
