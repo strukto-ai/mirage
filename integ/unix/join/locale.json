@@ -34,6 +34,41 @@
       "flags": [
         "t"
       ]
+    },
+    {
+      "id": "join_utf8_tab_matches_only_whole_characters",
+      "seq": 910202,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( printf '\\303\\251X\\n' > /data/join_tab_a && printf '\\303\\251Y\\n' > /data/join_tab_b && printf '1\\251X\\n' > /data/join_tab_c && printf '1\\251Y\\n' > /data/join_tab_d && export LC_ALL=C.UTF-8; join -t $'\\251' /data/join_tab_a /data/join_tab_b | od -An -tx1; echo rc=$?; join -t $'\\303' /data/join_tab_a /data/join_tab_b | od -An -tx1; echo rc=$?; join -t $'\\251' /data/join_tab_c /data/join_tab_d | od -An -tx1 )",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\nrc=0\n 31 a9 58 a9 59 0a\n",
+        "stderr": ""
+      },
+      "flags": [
+        "t"
+      ]
     }
   ]
 }

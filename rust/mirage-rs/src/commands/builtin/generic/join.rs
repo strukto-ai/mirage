@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::commands::builtin::utils::records::{Records, Take};
+use crate::utils::utf8::unit_len;
 use crate::{
     Stream, StreamError,
     constants::{KEPT, OUTPUT},
@@ -45,6 +46,10 @@ struct Config {
     /// Each operand as typed, for the order diagnostics.
     #[serde(deserialize_with = "crate::latin1_list")]
     names: Vec<Vec<u8>>,
+    /// The locale's characters are UTF-8, so a tab matches only where a
+    /// character starts.
+    #[serde(default)]
+    utf8: bool,
 }
 
 pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
@@ -181,6 +186,7 @@ impl Reading {
                 order: Order::Warn,
                 header: false,
                 names: Vec::new(),
+                utf8,
             },
             keys: [None; 2],
             names: Vec::new(),
@@ -491,6 +497,22 @@ impl Join {
                 }
             }
             Some(b"\n") => fields.push((0, text.len())),
+            Some(delimiter) if self.config.utf8 && !delimiter.is_ascii() => {
+                // The tab is a whole character, so the search steps a
+                // character at a time and a byte inside one never matches; a
+                // byte that starts none is a character of its own.
+                let mut start = 0;
+                let mut at = 0;
+                while at < text.len() {
+                    let len = unit_len(&text[at..]);
+                    if text[at..at + len] == *delimiter {
+                        fields.push((start, at));
+                        start = at + len;
+                    }
+                    at += len;
+                }
+                fields.push((start, text.len()));
+            }
             Some(delimiter) => {
                 let mut start = 0;
                 for at in memchr::memmem::find_iter(&text, delimiter) {
@@ -931,6 +953,21 @@ mod tests {
             "1\u{e9}b\n".as_bytes(),
         );
         assert_eq!(joined.0, "1\u{e9}a\u{e9}\u{e9}\u{e9}b\n".as_bytes());
+    }
+
+    #[test]
+    fn a_utf8_tab_never_matches_inside_a_character() {
+        let options =
+            |tab: &str| format!(r#"{{"delimiter":"{tab}","separator":"{tab}","utf8":true}}"#);
+        let left = "\u{e9}X\n".as_bytes();
+        let right = "\u{e9}Y\n".as_bytes();
+        assert_eq!(join(&options("\\u00a9"), left, right).0, b"");
+        assert_eq!(join(&options("\\u00c3"), left, right).0, b"");
+        let joined = join(&options("\\u00a9"), b"1\xa9X\n", b"1\xa9Y\n");
+        assert_eq!(joined.0, b"1\xa9X\xa9Y\n");
+        let ee = options("\\u00c3\\u00a9");
+        let joined = join(&ee, "1\u{e9}a\n".as_bytes(), "1\u{e9}b\n".as_bytes());
+        assert_eq!(joined.0, "1\u{e9}a\u{e9}b\n".as_bytes());
     }
 
     #[test]
