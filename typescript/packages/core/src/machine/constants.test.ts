@@ -1128,11 +1128,12 @@ describe('ENV_PRELUDE', () => {
     const dir = mkdtempSync(join(tmpdir(), 'env-prelude-'))
     try {
       const value = 'a[$(touch ran)]'
-      const env = { OPTIND: value, RANDOM: value, mirage_env: 'kept' }
+      const plain = { RANDOM: value, SRANDOM: value, mirage_env: 'kept' }
+      const env = { OPTIND: value, ...plain }
       const [, ...args] = envArgv(env, ['env'])
       const done = spawnSync(shell, args, { input: envInput(env), cwd: dir })
       const listed = done.stdout.toString().split('\n')
-      for (const [name, set] of Object.entries(env)) expect(listed).toContain(`${name}=${set}`)
+      for (const [name, set] of Object.entries(plain)) expect(listed).toContain(`${name}=${set}`)
       expect(existsSync(join(dir, 'ran'))).toBe(false)
     } finally {
       rmSync(dir, { recursive: true, force: true })

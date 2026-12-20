@@ -1174,7 +1174,8 @@ def test_a_value_bash_counts_as_a_number_still_never_runs(tmp_path, shell):
     if found is None:
         pytest.skip(f"{shell} is not on this host")
     value = "a[$(touch ran)]"
-    env = {"OPTIND": value, "RANDOM": value, "mirage_env": "kept"}
+    plain = {"RANDOM": value, "SRANDOM": value, "mirage_env": "kept"}
+    env = {"OPTIND": value, **plain}
     done = subprocess.run(
         [found, *env_argv(env, ("env",))[1:]],
         input=env_input(env),
@@ -1183,7 +1184,7 @@ def test_a_value_bash_counts_as_a_number_still_never_runs(tmp_path, shell):
         timeout=10,
     )
     listed = done.stdout.decode().splitlines()
-    assert {f"{name}={value}" for name, value in env.items()} <= set(listed)
+    assert {f"{name}={value}" for name, value in plain.items()} <= set(listed)
     assert not (tmp_path / "ran").exists()
 
 
