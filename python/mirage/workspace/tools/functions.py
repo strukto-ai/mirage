@@ -36,7 +36,7 @@ from mirage.commands.cli.source import flag_leaf, flattened, takes_flags
 from mirage.commands.cli.types import FlagInput, FlagKind
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.spec.compile import argument_dest
-from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.spec.types import Argument, CommandSpec, WordKind
 from mirage.context import bind_caller, current_caller, reset_caller
 from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.graphql.types import GraphQLOperation, GraphQLSource
@@ -60,7 +60,9 @@ from mirage.policy.types import (
     CommandContext,
     CommandRead,
     CommandResultContext,
+    CommandWord,
     ExecuteResultContext,
+    FlagFact,
     RouteContext,
 )
 from mirage.runtime.errors import FunctionError
@@ -352,7 +354,7 @@ def flag_words(
     arguments: Mapping[str, JsonValue],
     defaulted: Collection[str] = (),
     *,
-    policy: bool = False,
+    null_switches: list[str] | None = None,
 ) -> list[str]:
     """The words an object becomes on a subcommand that takes one option
     or operand per property: the inverse of ``flag_object``.
@@ -367,7 +369,8 @@ def flag_words(
         arguments (Mapping[str, JsonValue]): the object.
         defaulted (Collection[str]): the properties the schema gives a
             default, which a null left out would send in its place.
-        policy (bool): keep explicit nulls visible to policy for direct calls.
+        null_switches (list[str] | None): when building policy facts, keep
+            explicit nulls and collect switches that cannot carry a value.
 
     A null property is left out, but sent as ``null`` to an option that
     takes JSON, and refused for a property in ``defaulted``; an empty
@@ -396,7 +399,13 @@ def flag_words(
         if value is None:
             if flag.key not in arguments:
                 continue
-            if policy or flag.kind == "json":
+            if (
+                null_switches is not None
+                and flag.negation is not None
+                and not flag.many
+            ):
+                null_switches.append(flag.option)
+            elif null_switches is not None or flag.kind == "json":
                 words += _valued(flag.option, "null")
             elif flag.key in defaulted:
                 raise ValueError(
@@ -424,7 +433,7 @@ def flag_words(
         for item in values:
             word = (
                 "null"
-                if policy and item is None
+                if null_switches is not None and item is None
                 else _word(flag.kind, flag.option, item)
             )
             words += _valued(flag.option, word)
@@ -1298,29 +1307,34 @@ def _failure(message: str) -> dict[str, JsonValue]:
 
 def _policy_words(
     function: ToolFunction, arguments: Mapping[str, JsonValue]
-) -> list[str]:
-    """Read declared arguments as the CLI would, keeping native-only
-    properties together as a JSON operand.
+) -> tuple[list[str], tuple[str, ...]]:
+    """Separate null switches from the words that the CLI grammar can read.
+
+    A Boolean switch only expresses true or false. Its explicit null goes
+    straight into policy facts, since parsing --flag=null loses the value.
 
     Args:
         function (ToolFunction): the tool and its optional CLI mapping.
         arguments (Mapping[str, JsonValue]): the structured arguments.
     """
     if function.lower is json_words:
-        return json_words(arguments)
+        return json_words(arguments), ()
     properties = function.input_schema.get("properties")
     keys = properties if isinstance(properties, dict) else {}
     options = {k: v for k, v in arguments.items() if k in keys}
     extra = {k: v for k, v in arguments.items() if k not in keys}
+    nulls: tuple[str, ...] = ()
     if any(
         value is None or (isinstance(value, list) and None in value)
         for value in options.values()
     ):
         inputs = flag_leaf("", "", function.input_schema)[1]
-        words = flag_words(inputs, {}, (), options, policy=True)
+        switches: list[str] = []
+        words = flag_words(inputs, {}, (), options, null_switches=switches)
+        nulls = tuple(switches)
     else:
         words = function.lower(options)
-    return words + (json_words(extra) if extra else [])
+    return words + (json_words(extra) if extra else []), nulls
 
 
 async def _invoke_structured(
@@ -1429,7 +1443,8 @@ async def call_structured(
         try:
             payload = copy.deepcopy(dict(arguments))
             _validate_arguments(function, payload)
-            tokens = (*function.words, *_policy_words(function, payload))
+            options, nulls = _policy_words(function, payload)
+            tokens = (*function.words, *options)
         except (TypeError, ValueError) as error:
             logger.debug("Invalid tool arguments: %s", type(error).__name__)
             return _failure(f"{function.name}: invalid {kind} arguments")
@@ -1445,6 +1460,26 @@ async def call_structured(
             reading = read_line(grammar, name, argv, argv, session.cwd)
             if reading.read is None or reading.program != function.words:
                 return denied
+        words = context_words(name, reading, ()) if reading else ()
+        read = (
+            reading.read
+            if reading
+            else CommandRead(function.words, operands=tokens[-1:])
+        )
+        if nulls:
+            assert read is not None
+            added = tuple(
+                CommandWord(f"{flag}=null", WordKind.OPTION, flag)
+                for flag in nulls
+            )
+            words += added
+            tokens += tuple(word.text for word in added)
+            argv = tokens[1:]
+            read = replace(
+                read,
+                flags=read.flags
+                + tuple(FlagFact(flag, ("null",)) for flag in nulls),
+            )
         line = shell_join(tokens)
         ctx = CommandContext(
             command=name,
@@ -1455,12 +1490,8 @@ async def call_structured(
             session_id=sid,
             tokens=tokens,
             program=function.words,
-            words=context_words(name, reading, ()) if reading else (),
-            read=(
-                reading.read
-                if reading
-                else CommandRead(function.words, operands=tokens[-1:])
-            ),
+            words=words,
+            read=read,
             write=not function.read_only,
             session=view,
             vfs=vfs,

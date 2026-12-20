@@ -336,7 +336,7 @@ async def test_an_override_cannot_save_a_secret_as_a_tool_endpoint(kind, key):
     entry = {ToolKey.NAME: "api"}
     if kind == "mcp":
         entry[ToolKey.MCP] = {MCPKey.TITLE: "API", MCPKey.TOOLS: []}
-        entry[ToolKey.SHELL_ENABLED] = False
+        entry[ToolKey.MCP_ONLY] = True
     elif kind == "graphql":
         entry[ToolKey.GRAPHQL] = "query Viewer { viewer { id } }"
     else:
@@ -468,9 +468,8 @@ async def test_a_native_mcp_snapshot_never_enables_a_command():
     ) as ws:
         state = await to_state_dict(ws)
     (saved,) = state[StateKey.TOOLS]
-    assert saved.pop(ToolKey.SHELL_ENABLED) is False
-    assert ToolKey.MCP_ONLY not in saved
-    saved[ToolKey.MCP_ONLY] = True
+    assert saved[ToolKey.MCP_ONLY] is True
+    assert ToolKey.SHELL_ENABLED not in saved
     with await Workspace._from_state(state) as restored:
         assert not restored.clis()
         session = await restored.session("agent")
@@ -481,7 +480,7 @@ async def test_a_native_mcp_snapshot_never_enables_a_command():
 
 
 @pytest.mark.asyncio
-async def test_hidden_cli_keeps_its_alias_and_command_policy():
+async def test_v11_hidden_mcp_cli_keeps_its_alias_and_command_policy():
     cli = build_cli(FRUIT)
     ws = Workspace({})
     try:
@@ -492,6 +491,10 @@ async def test_hidden_cli_keeps_its_alias_and_command_policy():
             "restricted", profile={"commands": {"fx": {"list-items": "deny"}}}
         )
         state = await to_state_dict(ws)
+        (saved,) = state[StateKey.TOOLS]
+        assert saved[ToolKey.SHELL_ENABLED] is False
+        assert ToolKey.MCP_ONLY not in saved
+        assert "command_tree" not in saved
     finally:
         await ws.close()
     restored = await Workspace._from_state(state)
@@ -500,6 +503,11 @@ async def test_hidden_cli_keeps_its_alias_and_command_policy():
         (source,) = await restored.tools.list()
         assert source["name"] == "fruit" and source["cli"] is None
         assert "list_items" in restored.tools.mcp
+        session = await restored.session("agent")
+        assert session.tool_functions("mcp")["list_items"].words == (
+            "fx",
+            "list-items",
+        )
         restricted = await restored.session("restricted")
         assert "list_items" not in restricted.tools.mcp
         await restored.unregister_cli("fx")

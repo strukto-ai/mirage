@@ -154,10 +154,8 @@ describe('toStateDict', () => {
     }
     const saved = state.tools?.[0]
     if (!saved) throw new Error('missing fruit tool')
-    expect(saved.shell_enabled).toBe(false)
-    expect(saved.mcp_only).toBeUndefined()
-    delete saved.shell_enabled
-    saved.mcp_only = true
+    expect(saved.mcp_only).toBe(true)
+    expect(saved.shell_enabled).toBeUndefined()
     const restored = await Workspace.fromState(state)
     try {
       expect(restored.clis().size).toBe(0)
@@ -168,7 +166,7 @@ describe('toStateDict', () => {
     }
   })
 
-  it('keeps a hidden CLI alias and its command policy', async () => {
+  it('keeps a format 11 hidden MCP CLI alias and its command policy', async () => {
     const cli = buildCli(fruit)
     const ws = new Workspace({})
     let state: WorkspaceStateDict
@@ -178,6 +176,10 @@ describe('toStateDict', () => {
         profile: SessionProfile({ commands: { fx: { 'list-items': 'deny' } } }),
       })
       state = await toStateDict(ws)
+      const saved = state.tools?.[0]
+      expect(saved?.shell_enabled).toBe(false)
+      expect(saved?.mcp_only).toBeUndefined()
+      expect(saved).not.toHaveProperty('command_tree')
     } finally {
       await ws.close()
     }
@@ -186,6 +188,8 @@ describe('toStateDict', () => {
       expect(restored.clis().size).toBe(0)
       expect(await restored.tools.list()).toMatchObject([{ name: 'fruit', cli: null }])
       expect(restored.tools.mcp.has('list_items')).toBe(true)
+      const session = await restored.session('agent')
+      expect(session.toolFunctions('mcp').get('list_items')?.words).toEqual(['fx', 'list-items'])
       const restricted = await restored.session('restricted')
       expect(restricted.tools.mcp.has('list_items')).toBe(false)
       await restored.unregisterCli('fx')
@@ -336,7 +340,7 @@ describe('resolveToolOverrides', () => {
   ])('refuses a secret %s endpoint through %s', async (kind, key) => {
     const source =
       kind === 'mcp'
-        ? { mcp: { title: 'API', tools: [] }, shell_enabled: false }
+        ? { mcp: { title: 'API', tools: [] }, mcp_only: true }
         : kind === 'graphql'
           ? { graphql: 'query Viewer { viewer { id } }' }
           : { openapi: { title: 'API', operations: [] } }

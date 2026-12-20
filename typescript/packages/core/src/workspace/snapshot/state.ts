@@ -333,7 +333,8 @@ function cliSpecFromEntry(entry: CLISnapshot): ToolRegistration['spec'] {
       resources: source[MCPKey.RESOURCES] === true,
       prompts: source[MCPKey.PROMPTS] === true,
     }
-    if (entry.command_tree) return commandFor(server, entry.name, true) ?? server
+    if (entry.shell_enabled === false && !entry.mcp_only)
+      return commandFor(server, entry.name, true) ?? server
     return server
   }
   if (entry.functions !== undefined) return functionsCli(entry.functions)
@@ -421,14 +422,18 @@ function cliSnapshot(install: ToolInstall): CLISnapshot {
     [ToolKey.SPEC]: spec,
     [ToolKey.CONFIG]: cliConfigDump(model, install.config),
   }
-  if ('source' in install || install.shellEnabled === false) entry[ToolKey.SHELL_ENABLED] = false
+  if ('source' in install && 'tools' in install.source) {
+    entry[ToolKey.MCP_ONLY] = true
+    entry[ToolKey.MCP_ENABLED] = install.mcp
+  } else {
+    if ('source' in install || install.shellEnabled === false) entry[ToolKey.SHELL_ENABLED] = false
+    if (install.mcp === true) entry[ToolKey.MCP_ENABLED] = true
+  }
   if (install.sourceName !== undefined) entry[ToolKey.ALIAS] = install.name
   if (install.codeMode === false || ('cli' in install && install.cli.program !== null)) {
     entry[ToolKey.CODE_MODE] = install.codeMode === true
   }
-  if (install.mcp === true) entry[ToolKey.MCP_ENABLED] = true
   if (source && 'tools' in source) {
-    if ('cli' in install && install.shellEnabled === false) entry[ToolKey.COMMAND_TREE] = true
     entry[ToolKey.MCP] = {
       [MCPKey.TITLE]: source.title,
       ...(source.server === undefined ? {} : { [MCPKey.SERVER]: source.server }),

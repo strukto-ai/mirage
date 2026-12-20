@@ -17,6 +17,7 @@ import { GraphQLAccessor } from '../../../accessor/graphql.ts'
 import { GraphQLConfig } from '../../../core/graphql/config.ts'
 import { buildSource } from '../../../core/graphql/spec.ts'
 import { GraphQLRequestError } from '../../../core/graphql/errors.ts'
+import type { FlagFact } from '../../../policy/types.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 import { PathSpec } from '../../../types.ts'
 import { parseConfigWithSchema } from '../../../vfs/secrets.ts'
@@ -63,6 +64,50 @@ it('keeps the document fixed and passes typed variables across interfaces', asyn
       expect(execute.mock.lastCall?.slice(0, 3)).toEqual([DOCUMENT, 'ListTeams', variables])
     }
     expect(execute).toHaveBeenCalledTimes(4)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('distinguishes null from boolean switches in policy facts', async () => {
+  const execute = vi
+    .spyOn(GraphQLAccessor.prototype, 'execute')
+    .mockResolvedValue({ teams: { nodes: [] } })
+  const facts: (readonly FlagFact[])[] = []
+  const ws = new Workspace(
+    {},
+    {
+      policies: [
+        {
+          preCommand(ctx) {
+            const flags = ctx.read?.flags ?? []
+            facts.push(flags)
+            expect(ctx.words?.map((word) => word.text)).toEqual(ctx.tokens)
+            return flags.some((flag) => flag.name === '--active' && flag.values[0] === 'null')
+              ? { kind: 'deny', reason: 'null is disabled' }
+              : null
+          },
+        },
+      ],
+    },
+  )
+  try {
+    await ws.addTools(TOOLS)
+    const name = 'mcp__work__list_teams'
+    for (const args of [{}, { active: true }, { active: false }]) {
+      expect((await ws.tools.call(name, args)).isError).toBeFalsy()
+    }
+    expect((await ws.tools.call(name, { first: 2, active: null })).isError).toBe(true)
+    expect(facts).toEqual([
+      [],
+      [{ name: '--active', values: [] }],
+      [{ name: '--no-active', values: [] }],
+      [
+        { name: '--first', values: ['2'] },
+        { name: '--active', values: ['null'] },
+      ],
+    ])
+    expect(execute).toHaveBeenCalledTimes(3)
   } finally {
     await ws.close()
   }

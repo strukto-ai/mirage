@@ -30,7 +30,7 @@ import { MemoryExhausted } from '../../io/errors.ts'
 import { runWithEgress } from '../../io/gateway.ts'
 import { opQuestion } from '../../policy/decisions.ts'
 import { postCommandGate, postExecuteGate } from '../../policy/policies.ts'
-import type { CommandContext } from '../../policy/types.ts'
+import { type CommandContext, type CommandRead, CommandWord } from '../../policy/types.ts'
 import { resolved } from '../node/admission.ts'
 import { ExecutionNode } from '../types.ts'
 import { toolReadOnly } from '../../commands/cli/mcp/annotations.ts'
@@ -39,7 +39,12 @@ import { flagLeaf, flattened, takesFlags } from '../../commands/cli/source.ts'
 import type { FlagInput, FlagKind } from '../../commands/cli/types.ts'
 import { ownsArgv } from '../../commands/cli/walk.ts'
 import { argumentDest } from '../../commands/spec/compile.ts'
-import { type Argument, CommandSpec, type CommandSpecInit } from '../../commands/spec/types.ts'
+import {
+  type Argument,
+  CommandSpec,
+  type CommandSpecInit,
+  WordKind,
+} from '../../commands/spec/types.ts'
 import { LITERAL_KEYS, MAP_KEYS } from '../../core/openapi/constants.ts'
 import { compactJsonText } from '../../core/render/json.ts'
 import { type IOResult, materialize } from '../../io/types.ts'
@@ -314,6 +319,8 @@ function valued(option: string, text: string): string[] {
  * @param given the object.
  * @param defaulted the properties the schema gives a default, which a null
  *   left out would send in its place.
+ * @param nullSwitches when building policy facts, keep explicit nulls and
+ *   collect switches that cannot carry a value.
  */
 export function flagWords(
   inputs: readonly FlagInput[],
@@ -321,7 +328,7 @@ export function flagWords(
   operands: readonly string[],
   given: Readonly<Record<string, JsonValue>>,
   defaulted: ReadonlySet<string> = new Set(),
-  policy = false,
+  nullSwitches?: string[],
 ): string[] {
   const known = new Set([...inputs.map((flag) => flag.key), ...Object.keys(switches), ...operands])
   const unknown = Object.keys(given).filter((key) => !known.has(key))
@@ -338,7 +345,8 @@ export function flagWords(
     if (value === undefined) continue
     if (value === null) {
       if (!Object.hasOwn(given, flag.key)) continue
-      if (policy || flag.kind === 'json') words.push(...valued(flag.option, 'null'))
+      if (nullSwitches && flag.negation !== null && !flag.many) nullSwitches.push(flag.option)
+      else if (nullSwitches || flag.kind === 'json') words.push(...valued(flag.option, 'null'))
       else if (defaulted.has(flag.key))
         throw new Error(`${flag.option}: cannot send null; leave it out for its default`)
       continue
@@ -360,7 +368,7 @@ export function flagWords(
       words.push(
         ...valued(
           flag.option,
-          policy && item === null ? 'null' : word(flag.kind, flag.option, item),
+          nullSwitches && item === null ? 'null' : word(flag.kind, flag.option, item),
         ),
       )
   }
@@ -1083,10 +1091,14 @@ function failure(message: string): Record<string, JsonValue> {
   return { content: [{ type: 'text', text: message }], isError: true }
 }
 
-/** Read declared arguments as the CLI would, keeping native-only
- * properties together as a JSON operand. */
-function policyWords(fn: ToolFunction, args: Readonly<Record<string, JsonValue>>): string[] {
-  if (fn.lower === jsonWords) return jsonWords(args)
+/** A Boolean switch only expresses true or false. Keep null switches out of
+ * the CLI grammar because parsing --flag=null loses the value. */
+function policyWords(
+  fn: ToolFunction,
+  args: Readonly<Record<string, JsonValue>>,
+): { words: string[]; nulls: string[] } {
+  const nulls: string[] = []
+  if (fn.lower === jsonWords) return { words: jsonWords(args), nulls }
   const properties = fn.inputSchema.properties
   const keys =
     properties && typeof properties === 'object' && !Array.isArray(properties) ? properties : {}
@@ -1097,10 +1109,10 @@ function policyWords(fn: ToolFunction, args: Readonly<Record<string, JsonValue>>
     (value) => value === null || (Array.isArray(value) && value.includes(null)),
   )
   const words = hasNull
-    ? flagWords(flagLeaf('', '', fn.inputSchema)[1], {}, [], options, new Set(), true)
+    ? flagWords(flagLeaf('', '', fn.inputSchema)[1], {}, [], options, new Set(), nulls)
     : fn.lower(options)
   if (extra.length) words.push(compactJsonText(Object.fromEntries(extra)))
-  return words
+  return { words, nulls }
 }
 
 async function invokeStructured(
@@ -1211,10 +1223,13 @@ async function callStructured(
     const views = policies.views?.(sessionId, session)
     let payload: Record<string, JsonValue>
     let tokens: string[]
+    let nulls: string[]
     try {
       payload = structuredClone(args)
       await validateArguments(fn, payload)
-      tokens = [...fn.words, ...policyWords(fn, payload)]
+      const options = policyWords(fn, payload)
+      tokens = [...fn.words, ...options.words]
+      nulls = options.nulls
     } catch (error) {
       logger.debug?.('Invalid tool arguments', error instanceof Error ? error.name : 'Error')
       return failure(`${fn.name}: invalid ${kind} arguments`)
@@ -1237,6 +1252,24 @@ async function callStructured(
         reading.program.some((word, i) => word !== fn.words[i]))
     )
       return denied
+    const words = reading ? contextWords(name, reading, []) : []
+    let read: CommandRead = reading?.read ?? {
+      path: fn.words,
+      flags: [],
+      operands: tokens.slice(-1),
+    }
+    if (nulls.length) {
+      for (const flag of nulls) {
+        const text = `${flag}=null`
+        words.push(new CommandWord(text, WordKind.OPTION, flag))
+        tokens.push(text)
+        argv.push(text)
+      }
+      read = {
+        ...read,
+        flags: [...read.flags, ...nulls.map((name) => ({ name, values: ['null'] }))],
+      }
+    }
     const line = shellJoin(tokens)
     const ctx: CommandContext = {
       command: name,
@@ -1247,8 +1280,8 @@ async function callStructured(
       sessionId,
       tokens,
       program: fn.words,
-      words: reading ? contextWords(name, reading, []) : [],
-      read: reading?.read ?? { path: fn.words, flags: [], operands: tokens.slice(-1) },
+      words,
+      read,
       write: !fn.readOnly,
       ...views,
     }

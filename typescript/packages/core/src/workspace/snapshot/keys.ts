@@ -136,7 +136,6 @@ export const ToolKey = Object.freeze({
   CODE_MODE: 'code_mode',
   MCP_ENABLED: 'mcp_enabled',
   SHELL_ENABLED: 'shell_enabled',
-  COMMAND_TREE: 'command_tree',
   MCP_ONLY: 'mcp_only',
   ALIAS: 'alias',
   SPEC: 'spec',

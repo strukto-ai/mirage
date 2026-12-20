@@ -24,6 +24,8 @@ from mirage.commands.config import Context
 from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.graphql.spec import build_source
+from mirage.policy.base import Policy
+from mirage.policy.types import CommandContext, Deny, FlagFact
 
 DOCUMENT = """
 query Viewer { viewer { id } }
@@ -77,6 +79,43 @@ async def test_calls_share_the_fixed_document_and_typed_inputs(
             assert not (await ws.tools.call(name, variables)).is_error
             execute.assert_awaited_with(DOCUMENT, "ListTeams", variables)
         assert execute.await_count == 4
+
+
+class ActivePolicy(Policy):
+    def __init__(self) -> None:
+        self.facts: list[tuple[FlagFact, ...]] = []
+
+    async def pre_command(self, ctx: CommandContext) -> Deny | None:
+        assert ctx.read is not None
+        self.facts.append(ctx.read.flags)
+        assert tuple(word.text for word in ctx.words) == ctx.tokens
+        if FlagFact("--active", ("null",)) in ctx.read.flags:
+            return Deny("null is disabled")
+        return None
+
+
+@pytest.mark.asyncio
+async def test_policy_distinguishes_null_from_boolean_switches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    execute = AsyncMock(return_value={"teams": {"nodes": []}})
+    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    policy = ActivePolicy()
+    with Workspace({}, policies=[policy]) as ws:
+        await ws.add_tools(TOOLS)
+        name = "mcp__work__list_teams"
+        for args in ({}, {"active": True}, {"active": False}):
+            assert not (await ws.tools.call(name, args)).is_error
+        assert (
+            await ws.tools.call(name, {"first": 2, "active": None})
+        ).is_error
+        assert policy.facts == [
+            (),
+            (FlagFact("--active"),),
+            (FlagFact("--no-active"),),
+            (FlagFact("--first", ("2",)), FlagFact("--active", ("null",))),
+        ]
+        assert execute.await_count == 3
 
 
 @pytest.mark.asyncio

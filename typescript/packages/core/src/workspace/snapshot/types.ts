@@ -108,7 +108,6 @@ export interface CLISnapshot {
   mcp_enabled?: boolean
   shell_enabled?: boolean
   alias?: string
-  command_tree?: boolean
   mcp_only?: boolean
   spec: string
   config: Record<string, unknown> | null

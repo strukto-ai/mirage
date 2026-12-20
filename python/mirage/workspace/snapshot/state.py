@@ -298,19 +298,23 @@ def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
         ToolKey.SPEC: spec,
         ToolKey.CONFIG: cli_config_dump(install.config),
     }
-    if isinstance(install, StructuredInstall) or not install.shell_enabled:
-        entry[ToolKey.SHELL_ENABLED] = False
+    if isinstance(install, StructuredInstall) and isinstance(
+        source, MCPSource
+    ):
+        entry[ToolKey.MCP_ONLY] = True
+        entry[ToolKey.MCP_ENABLED] = install.mcp
+    else:
+        if isinstance(install, StructuredInstall) or not install.shell_enabled:
+            entry[ToolKey.SHELL_ENABLED] = False
+        if install.mcp:
+            entry[ToolKey.MCP_ENABLED] = True
     if install.source_name is not None:
         entry[ToolKey.ALIAS] = install.name
     if not install.code_mode or (
         isinstance(install, CLIInstall) and install.cli.program is not None
     ):
         entry[ToolKey.CODE_MODE] = install.code_mode
-    if install.mcp:
-        entry[ToolKey.MCP_ENABLED] = True
     if isinstance(source, MCPSource):
-        if isinstance(install, CLIInstall) and not install.shell_enabled:
-            entry[ToolKey.COMMAND_TREE] = True
         entry[ToolKey.MCP] = {
             MCPKey.TITLE: source.title,
             **(
@@ -420,7 +424,9 @@ def cli_spec_from_entry(
                 for tool in source[MCPKey.TOOLS]
             ),
         )
-        if entry.get(ToolKey.COMMAND_TREE):
+        if entry.get(ToolKey.SHELL_ENABLED) is False and not entry.get(
+            ToolKey.MCP_ONLY
+        ):
             return command_for(server, entry[ToolKey.NAME], True) or server
         return server
     if ToolKey.GRAPHQL in entry:
