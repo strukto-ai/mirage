@@ -66,7 +66,7 @@ vi.mock('@struktoai/mirage-core/core/hf_hub/repo', async (orig) => ({
 
 vi.mock('@struktoai/mirage-core/core/hf_hub/tree', async (orig) => ({
   ...(await orig<typeof TreeModule>()),
-  fetchTree: fetchTreeMock,
+  fetchRepoTree: fetchTreeMock,
 }))
 
 vi.mock('@struktoai/mirage-core/core/hf_hub/commit', async (orig) => ({

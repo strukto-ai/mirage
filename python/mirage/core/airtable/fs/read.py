@@ -17,8 +17,8 @@ from contextlib import aclosing
 
 from mirage.accessor.airtable import AirtableAccessor
 from mirage.core.airtable.client import (
+    collect_records,
     list_bases,
-    list_records,
     list_tables,
     record_pages,
 )
@@ -84,7 +84,7 @@ async def _read_table_json(
     return json_bytes(normalize_table(table, match.slots["base_id"]))
 
 
-async def _render_records(
+async def _read_record_window(
     accessor: AirtableAccessor,
     match: ScopeMatch,
     path: PathSpec,
@@ -99,7 +99,7 @@ async def _render_records(
     # through the rest of a large table first.
     wanted = cap + 1 if limit is None else min(skip + limit, cap + 1)
     try:
-        records = await list_records(
+        records = await collect_records(
             accessor,
             match.slots["base_id"],
             match.slots["table_id"],
@@ -126,7 +126,9 @@ async def _read_records(
     limit: int | None,
     offset: int | None,
 ) -> bytes:
-    return await _render_records(accessor, match, path, None, limit, offset)
+    return await _read_record_window(
+        accessor, match, path, None, limit, offset
+    )
 
 
 async def _read_view(
@@ -139,7 +141,7 @@ async def _read_view(
     offset: int | None,
 ) -> bytes:
     ensure_listed(path, entry)
-    return await _render_records(
+    return await _read_record_window(
         accessor, match, path, match.slots["view_id"], limit, offset
     )
 

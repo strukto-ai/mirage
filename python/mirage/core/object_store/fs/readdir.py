@@ -155,7 +155,7 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
     return readdir
 
 
-async def read_tree(
+async def collect_tree_entries(
     driver: ObjectStoreDriver[A, C],
     accessor: A,
     path: PathSpec,
@@ -215,14 +215,14 @@ def _root_row(path: PathSpec) -> FileStat:
     return FileStat(name=name, type=FileType.DIRECTORY)
 
 
-def make_tree(driver: ObjectStoreDriver[A, C]) -> TreeFn[A]:
+def make_read_tree(driver: ObjectStoreDriver[A, C]) -> TreeFn[A]:
     """Build ``read_tree`` over one driver: one recursive listing.
 
     Args:
         driver (ObjectStoreDriver): the store's native surface.
     """
 
-    async def tree(
+    async def read_tree(
         accessor: A, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
         """Every key under ``path`` as the walk's readdir and stat see it,
@@ -242,7 +242,7 @@ def make_tree(driver: ObjectStoreDriver[A, C]) -> TreeFn[A]:
             path (PathSpec): the directory.
             limit (int | None): the most entries a walk can still keep.
         """
-        rows = await read_tree(driver, accessor, path, limit)
+        rows = await collect_tree_entries(driver, accessor, path, limit)
         if not rows:
             return None
         prefix = kp.apply_dir(driver.key_prefix_of(accessor), path.mount_path)
@@ -275,7 +275,7 @@ def make_tree(driver: ObjectStoreDriver[A, C]) -> TreeFn[A]:
         found[""] = _root_row(path)
         return found
 
-    return tree
+    return read_tree
 
 
 def walk_key(rel: str) -> str:
@@ -306,7 +306,7 @@ def _settles_at(rel: str, is_dir: bool) -> str:
     return rel if is_dir else rel + "0"
 
 
-def make_walk(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
+def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
     """Build ``walk_tree`` over one driver: the recursive listing
     ``read_tree`` takes, handed on as its pages arrive, in a walk's order.
 
@@ -314,7 +314,7 @@ def make_walk(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
         driver (ObjectStoreDriver): the store's native surface.
     """
 
-    async def walk(
+    async def walk_tree(
         accessor: A, path: PathSpec
     ) -> AsyncIterator[list[tuple[str, FileStat]]]:
         """Every entry under ``path``, keyed below it, in a walk's order
@@ -415,4 +415,4 @@ def make_walk(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
         if listed and whole:
             yield [("", _root_row(path))]
 
-    return walk
+    return walk_tree

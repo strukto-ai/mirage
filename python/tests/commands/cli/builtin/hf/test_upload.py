@@ -144,7 +144,7 @@ def test_in_repo_base_refuses_climbing_out(value):
 
 
 @pytest.mark.asyncio
-@patch("mirage.commands.cli.builtin.hf.upload.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.upload.fetch_repo_tree")
 @patch("mirage.commands.cli.builtin.hf.upload.create_repo")
 @patch("mirage.commands.cli.builtin.hf.upload.commit")
 async def test_a_folder_deletes_the_matching_repo_files_it_does_not_readd(

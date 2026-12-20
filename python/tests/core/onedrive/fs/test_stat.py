@@ -5,7 +5,7 @@ from yarl import URL
 from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
 from mirage.core.onedrive.fs.read import read
 from mirage.core.onedrive.fs.readdir import readdir
-from mirage.core.onedrive.fs.stat import stat, tree
+from mirage.core.onedrive.fs.stat import read_tree, stat
 from mirage.types import FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 
@@ -315,7 +315,7 @@ async def test_tree_of_a_personal_drive_root_is_one_feed_read(
             f"{_ME}/root?$select=id,folder", payload={"id": "R", "folder": {}}
         )
         m.get(f"{_ME}/root/delta", payload={"value": _FEED})
-        found = await tree(_accessor(), PathSpec.from_str_path("/"))
+        found = await read_tree(_accessor(), PathSpec.from_str_path("/"))
     assert sorted(found) == ["Docs", "Docs/report.docx"]
     assert found["Docs/report.docx"].size == 4
     assert found["Docs/report.docx"].fingerprint == "c-report"
@@ -332,7 +332,7 @@ async def test_tree_below_the_root_reads_the_feed_of_a_personal_drive(
             f"{_DIR_URL}?$select=id,folder", payload={"id": "D", "folder": {}}
         )
         m.get(f"{_DIR_URL}:/delta", payload={"value": _FEED[1:]})
-        found = await tree(accessor, PathSpec.from_str_path("/Docs"))
+        found = await read_tree(accessor, PathSpec.from_str_path("/Docs"))
     assert list(found) == ["report.docx"]
     assert accessor.drive_type == "personal"
 
@@ -357,7 +357,7 @@ async def test_tree_of_a_business_drive_batches_its_folders(
                 ]
             },
         )
-        found = await tree(accessor, PathSpec.from_str_path("/"))
+        found = await read_tree(accessor, PathSpec.from_str_path("/"))
         sent = m.requests[("POST", URL(_BATCH))][0].kwargs["json"]
     assert sorted(found) == ["Docs", "Docs/report.docx"]
     assert found["Docs/report.docx"].fingerprint == "c-report"
@@ -378,7 +378,7 @@ async def test_tree_batches_while_the_drive_type_is_refused():
     with aioresponses() as m:
         m.get(f"{_ME}?$select=driveType", status=403, payload={})
         m.get(f"{_DIR_URL}:/children", payload={"value": [_FEED[2]]})
-        found = await tree(accessor, PathSpec.from_str_path("/Docs"))
+        found = await read_tree(accessor, PathSpec.from_str_path("/Docs"))
     assert list(found) == ["report.docx"]
     assert accessor.drive_type is None
 
@@ -395,7 +395,7 @@ async def test_tree_of_a_personal_drive_batches_when_the_feed_is_refused(
         )
         m.get(f"{_DIR_URL}:/delta", status=403, payload={})
         m.get(f"{_DIR_URL}:/children", payload={"value": [_FEED[2]]})
-        found = await tree(accessor, PathSpec.from_str_path("/Docs"))
+        found = await read_tree(accessor, PathSpec.from_str_path("/Docs"))
     assert list(found) == ["report.docx"]
 
 

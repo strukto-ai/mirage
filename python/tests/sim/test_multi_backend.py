@@ -164,7 +164,7 @@ def test_sim_github():
 
     ops = [e.op for e in trace.served()]
     assert "fetch_default_branch" in ops
-    assert "fetch_tree" in ops
+    assert "fetch_repo_tree" in ops
     assert "fetch_blob" in ops
 
 

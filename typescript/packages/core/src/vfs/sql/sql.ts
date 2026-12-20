@@ -21,7 +21,7 @@ import { mkdir as sqlMkdir } from '../../core/sql/fs/mkdir.ts'
 import { walk, type Walk } from '../../core/sql/path.ts'
 import { pwrite as sqlPwrite } from '../../core/sql/fs/pwrite.ts'
 import { read as sqlRead, batchRead as sqlBatchRead } from '../../core/sql/fs/read.ts'
-import { readdir as sqlReaddir, tree as sqlTree } from '../../core/sql/fs/readdir.ts'
+import { readdir as sqlReaddir, readTree as sqlReadTree } from '../../core/sql/fs/readdir.ts'
 import { rename as sqlRename } from '../../core/sql/fs/rename.ts'
 import { rmR as sqlRmR } from '../../core/sql/fs/rm.ts'
 import { rmdir as sqlRmdir } from '../../core/sql/fs/rmdir.ts'
@@ -161,7 +161,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return sqlTree(this.accessor, path, handed?.limit)
+    return sqlReadTree(this.accessor, path, handed?.limit)
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]> {

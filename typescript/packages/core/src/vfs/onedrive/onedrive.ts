@@ -12,7 +12,7 @@ import { readdir } from '../../core/onedrive/fs/readdir.ts'
 import { rename } from '../../core/onedrive/fs/rename.ts'
 import { rmR } from '../../core/onedrive/fs/rm.ts'
 import { rmdir } from '../../core/onedrive/fs/rmdir.ts'
-import { stat, tree } from '../../core/onedrive/fs/stat.ts'
+import { stat, readTree } from '../../core/onedrive/fs/stat.ts'
 import { readStream } from '../../core/onedrive/fs/stream.ts'
 import { truncate } from '../../core/onedrive/fs/truncate.ts'
 import { unlink } from '../../core/onedrive/fs/unlink.ts'
@@ -73,7 +73,7 @@ export class OneDriveVFS extends BaseVFS {
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return tree(this.accessor, path, handed?.limit)
+    return readTree(this.accessor, path, handed?.limit)
   }
 
   override write(path: PathSpec, data: ByteSource, signal?: AbortSignal): Promise<void> {

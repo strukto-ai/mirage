@@ -31,8 +31,8 @@ from mirage.core.machine.fs.read import last_lines as _last_lines
 from mirage.core.machine.fs.read import line_count as _line_count
 from mirage.core.machine.fs.read import read as _read
 from mirage.core.machine.fs.read import read_stream as _read_stream
+from mirage.core.machine.fs.readdir import read_tree as _read_tree
 from mirage.core.machine.fs.readdir import readdir as _readdir
-from mirage.core.machine.fs.readdir import tree as _tree
 from mirage.core.machine.fs.rename import rename as _rename
 from mirage.core.machine.fs.rm import rm_r as _rm_r
 from mirage.core.machine.fs.rmdir import rmdir as _rmdir
@@ -197,7 +197,7 @@ class MachineVFS(BaseVFS):
         if _has_hides(path):
             return None
         copies = await place.existing_copies(self.accessor, path)
-        shown = await _tree(self.accessor, copies.machines, path)
+        shown = await _read_tree(self.accessor, copies.machines, path)
         if shown is None:
             return None
         return {

@@ -36,7 +36,7 @@ import { rename as ramRename } from '../../core/ram/fs/rename.ts'
 import { copy as ramCopy } from '../../core/ram/fs/copy.ts'
 import { truncate as ramTruncate } from '../../core/ram/fs/truncate.ts'
 import { setAttrs as ramSetAttrs } from '../../core/ram/fs/set_attrs.ts'
-import { tree as ramTree } from '../../core/ram/fs/readdir.ts'
+import { readTree as ramReadTree } from '../../core/ram/fs/readdir.ts'
 
 export interface RAMVFSOptions {
   /** The most bytes the store may hold: a size like `100MB` or a count of
@@ -91,7 +91,7 @@ export class RAMVFS extends BaseVFS {
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return ramTree(this.accessor, path, handed?.limit)
+    return ramReadTree(this.accessor, path, handed?.limit)
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]> {

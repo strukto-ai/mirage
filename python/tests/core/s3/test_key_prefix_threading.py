@@ -2,7 +2,7 @@ import asyncio
 
 from mirage.accessor.s3 import S3Accessor
 from mirage.core.s3.fs.read import read
-from mirage.core.s3.fs.readdir import readdir, tree
+from mirage.core.s3.fs.readdir import read_tree, readdir
 from mirage.types import PathSpec
 from mirage.vfs.s3 import S3Config
 from tests.e2e.s3_mock import patch_s3_multi
@@ -56,6 +56,6 @@ def test_tree_strips_key_prefix_from_keys():
         config = _make_config(key_prefix="prod")
         accessor = S3Accessor(config)
         path = PathSpec(vfs_path="dir", virtual="/dir", directory="/dir")
-        found = asyncio.run(tree(accessor, path))
+        found = asyncio.run(read_tree(accessor, path))
     assert found is not None
     assert sorted(found) == ["", "a.txt", "b.txt"]

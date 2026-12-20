@@ -35,7 +35,7 @@ import { HfHubError, hubBytes, resolveUrl } from '../../../../core/hf_hub/client
 import { Absence, classifyAbsence, headCommit, revisionUrl } from '../../../../core/hf_hub/repo.ts'
 import { ABSENT_STATUSES, MAX_DOWNLOAD_WORKERS } from '../../../../core/hf_hub/constants.ts'
 import { GLOB_CHARS } from '../../../../utils/glob_walk.ts'
-import { fetchTree, filterRepoPaths, repoFiles } from '../../../../core/hf_hub/tree.ts'
+import { fetchRepoTree, filterRepoPaths, repoFiles } from '../../../../core/hf_hub/tree.ts'
 import type { TreeEntry } from '../../../../core/hf_hub/tree_entry.ts'
 import { repoTypeOf, requireOperands, textOut } from './accessor.ts'
 import { ensureDir } from '../../operand.ts'
@@ -230,7 +230,7 @@ async function fetchAll(
  */
 async function listedOrEmpty(accessor: HfHubAccessor): Promise<Map<string, TreeEntry>> {
   try {
-    return await fetchTree(accessor)
+    return await fetchRepoTree(accessor)
   } catch (err) {
     if (err instanceof HfHubError && ABSENT_STATUSES.has(err.status)) return new Map()
     throw err

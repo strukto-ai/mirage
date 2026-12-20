@@ -21,7 +21,7 @@ import {
   type RunAnswer,
 } from '../../../../tests/core/ssh/_test_utils.ts'
 import { treeCommand } from '@struktoai/mirage-core/core/posix/fs/stat'
-import { attrsToFileStat, stat, tree } from './stat.ts'
+import { attrsToFileStat, stat, readTree } from './stat.ts'
 
 function spec(p: string): PathSpec {
   return PathSpec.fromStrPath(p)
@@ -127,7 +127,7 @@ function scope(vfsPath = ''): PathSpec {
   return new PathSpec({ virtual, directory: virtual, vfsPath, rawPath: virtual })
 }
 
-describe('tree', () => {
+describe('readTree', () => {
   it('renders each entry as stat does', async () => {
     const out =
       TOP +
@@ -135,7 +135,7 @@ describe('tree', () => {
       'd 700 4096 1700000003.0 1700000003.0 1000 1000 2 8 sub\0' +
       'f 4600 0 1700000004.2 1700000004.0 1000 1000 1 0 sub/b b.md\0'
     const accessor = new RunAccessor('data', [0, ENC.encode(out), new Uint8Array()])
-    const rows = await tree(accessor, scope('in'))
+    const rows = await readTree(accessor, scope('in'))
     expect(accessor.sent).toEqual([treeCommand('data/in')])
     expect([...(rows?.keys() ?? [])].sort()).toEqual(['a.txt', 'sub', 'sub/b b.md'])
     expect(rows?.get('a.txt')).toEqual(
@@ -158,7 +158,10 @@ describe('tree', () => {
   })
 
   it('has no rows for an empty directory', async () => {
-    const rows = await tree(new RunAccessor('/', [0, ENC.encode(TOP), new Uint8Array()]), scope())
+    const rows = await readTree(
+      new RunAccessor('/', [0, ENC.encode(TOP), new Uint8Array()]),
+      scope(),
+    )
     expect(rows).toEqual(new Map())
   })
 
@@ -176,6 +179,6 @@ describe('tree', () => {
     ],
     ['a closed connection', new Error('closed')],
   ])('leaves the walk on %s', async (_name, answer) => {
-    expect(await tree(new RunAccessor('/', answer), scope())).toBeNull()
+    expect(await readTree(new RunAccessor('/', answer), scope())).toBeNull()
   })
 })

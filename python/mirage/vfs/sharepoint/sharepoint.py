@@ -7,8 +7,8 @@ from mirage.core.sharepoint.fs.create import create as _create
 from mirage.core.sharepoint.fs.exists import exists as _exists
 from mirage.core.sharepoint.fs.mkdir import mkdir as _mkdir
 from mirage.core.sharepoint.fs.read import read as _read
+from mirage.core.sharepoint.fs.readdir import read_tree as _read_tree
 from mirage.core.sharepoint.fs.readdir import readdir as _readdir
-from mirage.core.sharepoint.fs.readdir import tree as _tree
 from mirage.core.sharepoint.fs.rename import rename as _rename
 from mirage.core.sharepoint.fs.rm import rm_r as _rm_r
 from mirage.core.sharepoint.fs.rmdir import rmdir as _rmdir
@@ -89,7 +89,7 @@ class SharePointVFS(BaseVFS):
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path, limit)
+        return await _read_tree(self.accessor, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False

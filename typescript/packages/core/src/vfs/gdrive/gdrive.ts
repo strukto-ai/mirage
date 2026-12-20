@@ -28,7 +28,7 @@ import { rmdir as gdriveRmdir } from '../../core/gdrive/fs/rmdir.ts'
 import { filesContaining as gdriveFilesContaining } from '../../core/gdrive/search.ts'
 import { setAttrs as gdriveSetAttrs } from '../../core/gdrive/fs/set_attrs.ts'
 import { stat as gdriveStat } from '../../core/gdrive/fs/stat.ts'
-import { tree as gdriveTree } from '../../core/gdrive/fs/tree.ts'
+import { readTree as gdriveReadTree } from '../../core/gdrive/fs/tree.ts'
 import { truncate as gdriveTruncate } from '../../core/gdrive/fs/truncate.ts'
 import { unlink as gdriveUnlink } from '../../core/gdrive/fs/unlink.ts'
 import { write as gdriveWrite } from '../../core/gdrive/fs/write.ts'
@@ -135,7 +135,7 @@ export class GoogleDriveVFS extends BaseVFS {
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return gdriveTree(this.accessor, path, handed?.entry, handed?.limit)
+    return gdriveReadTree(this.accessor, path, handed?.entry, handed?.limit)
   }
 
   override write(

@@ -34,7 +34,7 @@ def stat_of(
     )
 
 
-async def tree(
+async def read_tree(
     accessor: NextcloudAccessor, path: PathSpec
 ) -> dict[str, FileStat] | None:
     """Every file and folder under a directory, each as ``stat`` answers

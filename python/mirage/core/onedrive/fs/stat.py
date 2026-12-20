@@ -60,7 +60,7 @@ async def stat(accessor: OneDriveAccessor, path: PathSpec) -> FileStat:
     )
 
 
-async def tree(
+async def read_tree(
     accessor: OneDriveAccessor, path: PathSpec, limit: int | None = None
 ) -> dict[str, FileStat] | None:
     """Every item under a folder, each as a listing's stat renders it.

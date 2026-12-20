@@ -21,7 +21,7 @@ from mirage.context.session_context import (
     current_caller,
     reset_caller,
 )
-from mirage.core.machine.fs.readdir import readdir, tree
+from mirage.core.machine.fs.readdir import read_tree, readdir
 from mirage.core.machine.fs.stat import stat_entry
 from mirage.errors.types import DotWalkLoop
 from mirage.runtime.types import RunAnswer
@@ -216,12 +216,12 @@ async def test_tree_merges_every_machine_and_leaves_a_failure_to_the_walk():
         listing(b"f 644 2 0 0 0 0 1 0 y\0", b"f 644 2 9 0 0 0 1 0 s/both\0"),
     )
     accessor = bound(a, b)
-    found = await tree(accessor, ["a", "b"], spec("/d"))
+    found = await read_tree(accessor, ["a", "b"], spec("/d"))
     assert found is not None
     assert sorted(found) == ["s/both", "x", "y"]
     assert (found["s/both"].machine, found["s/both"].written_ms) == ("b", 9000)
     gone = ScriptedMachine("gone", lambda line, data: failed(b"find: lost\n"))
-    assert await tree(bound(a, gone), ["a", "gone"], spec("/d")) is None
+    assert await read_tree(bound(a, gone), ["a", "gone"], spec("/d")) is None
 
 
 @pytest.mark.asyncio
@@ -250,7 +250,7 @@ async def test_tree_lists_nothing_below_a_name_whose_copy_shown_is_a_file():
         ),
     )
     b = ScriptedMachine("b", listing(b"f 644 2 9 0 0 0 1 0 x\0"))
-    found = await tree(bound(a, b), ["a", "b"], spec("/d"))
+    found = await read_tree(bound(a, b), ["a", "b"], spec("/d"))
     assert found is not None
     assert sorted(found) == ["x", "z"]
     assert found["x"].machine == "b"
@@ -279,13 +279,13 @@ async def test_a_kernel_s_view_lists_as_the_command_s_machine_has_it():
     assert [(s.name, s.nlink) for s in listed if s.name == "proc"] == [
         ("proc", 2)
     ]
-    found = await tree(accessor, ["a", "b"], root)
+    found = await read_tree(accessor, ["a", "b"], root)
     assert found is not None
     assert sorted(found) == ["proc", "proc/uptime"]
     assert found["proc/uptime"].machine == "a"
     token = bind_caller(current_caller().changed({"preferred_machine": "b"}))
     try:
-        found = await tree(accessor, ["a", "b"], root)
+        found = await read_tree(accessor, ["a", "b"], root)
         assert found is not None
         assert sorted(found) == ["proc", "proc/only-b", "proc/uptime"]
     finally:

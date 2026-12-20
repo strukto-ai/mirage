@@ -44,7 +44,10 @@ import {
   read as machineRead,
   readStream as machineReadStream,
 } from '../../core/machine/fs/read.ts'
-import { readdir as machineReaddir, tree as machineTree } from '../../core/machine/fs/readdir.ts'
+import {
+  readdir as machineReaddir,
+  readTree as machineReadTree,
+} from '../../core/machine/fs/readdir.ts'
 import { rename as machineRename } from '../../core/machine/fs/rename.ts'
 import { rmR as machineRmR } from '../../core/machine/fs/rm.ts'
 import { rmdir as machineRmdir } from '../../core/machine/fs/rmdir.ts'
@@ -220,7 +223,7 @@ export class MachineVFS extends BaseVFS {
   override async readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
     if (hasHides(path)) return null
     const copies = await existingCopies(this.accessor, path)
-    const shown = await machineTree(this.accessor, copies.machines, path)
+    const shown = await machineReadTree(this.accessor, copies.machines, path)
     if (shown === null) return null
     const stats = new Map<string, FileStat>()
     for (const [rel, one] of shown) stats.set(rel, holderStat(rel.split('/').pop() ?? rel, one))

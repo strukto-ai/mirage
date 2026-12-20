@@ -5,7 +5,7 @@ import { buildDeltaHook } from '../../core/sharepoint/events.ts'
 import { exists } from '../../core/sharepoint/fs/exists.ts'
 import { mkdir } from '../../core/sharepoint/fs/mkdir.ts'
 import { read } from '../../core/sharepoint/fs/read.ts'
-import { readdir, tree } from '../../core/sharepoint/fs/readdir.ts'
+import { readdir, readTree } from '../../core/sharepoint/fs/readdir.ts'
 import { rename } from '../../core/sharepoint/fs/rename.ts'
 import { rmR } from '../../core/sharepoint/fs/rm.ts'
 import { rmdir } from '../../core/sharepoint/fs/rmdir.ts'
@@ -81,7 +81,7 @@ export class SharePointVFS extends BaseVFS {
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return tree(this.accessor, path, handed?.limit)
+    return readTree(this.accessor, path, handed?.limit)
   }
 
   override write(path: PathSpec, data: ByteSource, signal?: AbortSignal): Promise<void> {

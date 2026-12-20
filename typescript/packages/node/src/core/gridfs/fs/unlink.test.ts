@@ -32,7 +32,7 @@ vi.mock('../client.ts', async () => {
 import { currentCaller, bindCaller } from '@struktoai/mirage-core/context/session_context'
 import { exists } from './exists.ts'
 import { read } from './read.ts'
-import { readdir, tree } from './readdir.ts'
+import { readdir, readTree } from './readdir.ts'
 import { stat } from './stat.ts'
 import { readStream } from './stream.ts'
 import { unlink } from './unlink.ts'
@@ -112,7 +112,7 @@ describe('gridfs unlink', () => {
     await seedAndRm()
     const accessor = makeAccessor(store)
     await expect(readdir(accessor, ROOT)).resolves.toEqual([])
-    expect(await tree(accessor, ROOT)).toBeFalsy()
+    expect(await readTree(accessor, ROOT)).toBeFalsy()
     await expect(exists(accessor, A_TXT)).resolves.toBe(false)
     await expect(codeOf(stat(accessor, A_TXT))).resolves.toBe('ENOENT')
     await expect(codeOf(read(accessor, A_TXT))).resolves.toBe('ENOENT')

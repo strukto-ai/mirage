@@ -35,7 +35,7 @@ from mirage.core.sql.constants import (
 from mirage.core.sql.fs.mkdir import mkdir
 from mirage.core.sql.fs.pwrite import pwrite
 from mirage.core.sql.fs.read import read
-from mirage.core.sql.fs.readdir import readdir, tree
+from mirage.core.sql.fs.readdir import read_tree, readdir
 from mirage.core.sql.fs.rename import rename
 from mirage.core.sql.fs.rm import rm_r
 from mirage.core.sql.fs.set_attrs import set_attrs
@@ -233,7 +233,7 @@ async def sealed(
 
 
 async def listing(sync: SqlSync) -> list[str]:
-    return sorted((await tree(sync.accessor, at("/"))) or {})
+    return sorted((await read_tree(sync.accessor, at("/"))) or {})
 
 
 async def patch_of(
@@ -1402,14 +1402,14 @@ async def test_bounded_tree_counts_symlink_target_bytes(
     driver.seen.clear()
     assert (
         await run_with_memory(
-            MemoryBudget(room - 1, lambda: 0), tree(sync.accessor, root)
+            MemoryBudget(room - 1, lambda: 0), read_tree(sync.accessor, root)
         )
         is None
     )
     assert all("link_target" not in sql for sql in driver.seen)
 
     snapshot = await run_with_memory(
-        MemoryBudget(room, lambda: 0), tree(sync.accessor, root)
+        MemoryBudget(room, lambda: 0), read_tree(sync.accessor, root)
     )
     assert snapshot is not None
     assert snapshot["link"].extra[LINK_TARGET_KEY] == target

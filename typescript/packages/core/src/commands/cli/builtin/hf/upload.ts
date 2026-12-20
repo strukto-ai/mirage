@@ -34,7 +34,7 @@ import {
 } from '../../../../core/hf_hub/constants.ts'
 import {
   deletionsFor,
-  fetchTree,
+  fetchRepoTree,
   filterRepoPaths,
   repoFiles,
 } from '../../../../core/hf_hub/tree.ts'
@@ -216,7 +216,7 @@ export async function uploadCmd(
   const added = new Set(additions.map((add) => add.path))
   const doomed =
     collected.fromDir && deletions.length > 0
-      ? deletionsFor(repoFiles(await fetchTree(hub)), deletions, base).filter(
+      ? deletionsFor(repoFiles(await fetchRepoTree(hub)), deletions, base).filter(
           (path) => !added.has(path),
         )
       : []

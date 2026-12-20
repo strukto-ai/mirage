@@ -62,9 +62,9 @@ export async function stat(accessor: OneDriveAccessor, path: PathSpec): Promise<
  * listings go out batched instead (`batchTree`), as they do for a feed that
  * does not answer and for a drive that will not say which kind it is. Which
  * kind the drive is, Graph's `driveType`, is asked once per mount. Mirrors
- * Python's `tree`.
+ * Python's `read_tree`.
  */
-export async function tree(
+export async function readTree(
   accessor: OneDriveAccessor,
   path: PathSpec,
   limit?: number,

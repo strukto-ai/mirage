@@ -15,7 +15,7 @@
 from mirage.accessor.hf_hub import HfHubAccessor
 from mirage.core.hf_hub.lookup import refusals_denied
 from mirage.core.hf_hub.repo import head_commit, mount_version
-from mirage.core.hf_hub.tree import fetch_tree, tree_listing
+from mirage.core.hf_hub.tree import fetch_repo_tree, tree_listing
 from mirage.types import DirListing, PathSpec
 
 
@@ -41,7 +41,7 @@ async def readdir(accessor: HfHubAccessor, path_spec: PathSpec) -> DirListing:
     rel = (path_spec.dir if path_spec.pattern else path_spec).mount_path
     with refusals_denied(path_spec):
         head = await head_commit(accessor) or None
-        tree = await fetch_tree(accessor, head)
+        tree = await fetch_repo_tree(accessor, head)
     return tree_listing(
         tree,
         rel.strip("/"),

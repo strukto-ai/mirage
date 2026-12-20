@@ -306,7 +306,7 @@ async def walk_pages(
     return url
 
 
-async def fetch_tree(
+async def fetch_repo_tree(
     accessor: HfHubAccessor, revision: str | None = None
 ) -> dict[str, TreeEntry]:
     """Every path under the mount's subtree, in one paged walk.

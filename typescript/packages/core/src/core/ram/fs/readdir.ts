@@ -72,9 +72,9 @@ export async function readdir(accessor: RAMAccessor, path: PathSpec): Promise<Fi
  * Every key under a directory, each as `stat` answers it; null when `path` is
  * no directory, or when a key's parent is none (a file restored without its
  * folder), so the walk's readdir and stat report what is there. Mirrors
- * Python's `tree`.
+ * Python's `read_tree`.
  */
-export function tree(
+export function readTree(
   accessor: RAMAccessor,
   path: PathSpec,
   limit?: number,

@@ -2,7 +2,7 @@ import pytest
 
 from mirage.core.nextcloud.fs.read import read
 from mirage.core.nextcloud.fs.readdir import readdir
-from mirage.core.nextcloud.fs.stat import stat, tree
+from mirage.core.nextcloud.fs.stat import read_tree, stat
 from mirage.core.nextcloud.search import SearchEntry
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 
@@ -134,7 +134,7 @@ def _rows(*entries: SearchEntry):
 async def test_tree_renders_each_row_as_a_listed_stat(make_acc, monkeypatch):
     when = "2026-07-11T12:00:00+00:00"
     monkeypatch.setitem(
-        tree.__globals__,
+        read_tree.__globals__,
         "search_files",
         _rows(
             SearchEntry("/docs/a.txt", "f", 3, when),
@@ -143,7 +143,7 @@ async def test_tree_renders_each_row_as_a_listed_stat(make_acc, monkeypatch):
             SearchEntry("/other.txt", "f", 1, when),
         ),
     )
-    found = await tree(make_acc({}), PathSpec.from_str_path("/docs"))
+    found = await read_tree(make_acc({}), PathSpec.from_str_path("/docs"))
     assert found == {
         "a.txt": FileStat(
             name="a.txt",
@@ -170,5 +170,7 @@ async def test_tree_leaves_no_search_or_a_sizeless_file_to_the_walk(
     async def search_files(_accessor, _path):
         return rows
 
-    monkeypatch.setitem(tree.__globals__, "search_files", search_files)
-    assert await tree(make_acc({}), PathSpec.from_str_path("/docs")) is None
+    monkeypatch.setitem(read_tree.__globals__, "search_files", search_files)
+    assert (
+        await read_tree(make_acc({}), PathSpec.from_str_path("/docs")) is None
+    )

@@ -20,9 +20,9 @@ import pytest
 
 from mirage.core.object_store.driver import TreeEntry
 from mirage.core.object_store.fs.readdir import (
+    make_read_tree,
     make_readdir,
-    make_tree,
-    make_walk,
+    make_walk_tree,
     walk_key,
 )
 from mirage.types import DirListing, FileStat, FileType
@@ -92,7 +92,9 @@ def test_readdir_root_of_an_empty_store_does_not_raise(accessor):
 
 def test_tree_answers_each_entry_and_implied_directory(accessor):
     store = FakeStore({"a.txt": b"hi", "dir/sub/f.txt": b"x", "/": b""})
-    found = asyncio.run(make_tree(make_driver(store))(accessor, spec("/")))
+    found = asyncio.run(
+        make_read_tree(make_driver(store))(accessor, spec("/"))
+    )
     assert found is not None
     assert sorted(found) == ["", "a.txt", "dir", "dir/sub", "dir/sub/f.txt"]
     assert found[""].type == FileType.DIRECTORY
@@ -109,7 +111,7 @@ def test_tree_answers_each_entry_and_implied_directory(accessor):
     ids=["file-and-prefix", "empty-segment"],
 )
 def test_tree_declines_what_readdir_lists_its_own_way(accessor, objects):
-    tree = make_tree(make_driver(FakeStore(objects)))
+    tree = make_read_tree(make_driver(FakeStore(objects)))
     assert asyncio.run(tree(accessor, spec("/dir"))) is None
 
 
@@ -120,7 +122,7 @@ def test_tree_declines_a_row_without_a_size(accessor):
     driver = replace(
         make_driver(FakeStore({"dir/a.txt": b"x"})), list_subtree=list_subtree
     )
-    assert asyncio.run(make_tree(driver)(accessor, spec("/dir"))) is None
+    assert asyncio.run(make_read_tree(driver)(accessor, spec("/dir"))) is None
 
 
 def test_readdir_stops_at_a_walks_limit_and_marks_the_listing_partial(
@@ -189,7 +191,7 @@ def test_a_cut_listing_reads_on_until_a_kept_file_proves_a_directory(
 
 def test_tree_answers_none_past_a_walks_limit(accessor):
     store = FakeStore({f"dir/f{i}.txt": b"x" for i in range(5)})
-    tree = make_tree(make_driver(store))
+    tree = make_read_tree(make_driver(store))
     assert asyncio.run(tree(accessor, spec("/dir"), 3)) is None
     assert len(asyncio.run(tree(accessor, spec("/dir"), 5))) == 6
 
@@ -204,7 +206,9 @@ async def _walked(walk, accessor, path):
 def test_walk_hands_on_entries_in_a_walks_order(accessor):
     names = ["a.txt", "a/b", "a-b/c", "a b", "dir/sub/f.txt", "dir.txt", "z"]
     store = FakeStore({name: b"x" for name in names})
-    found = asyncio.run(_walked(make_walk(make_driver(store)), accessor, "/"))
+    found = asyncio.run(
+        _walked(make_walk_tree(make_driver(store)), accessor, "/")
+    )
     *rows, (own, root) = found
     assert (own, root.type) == ("", FileType.DIRECTORY)
     rels = [rel for rel, _ in rows]
@@ -231,7 +235,7 @@ def test_walk_hands_on_entries_in_a_walks_order(accessor):
 def test_walk_vouches_for_a_marker_only_directory(accessor):
     store = FakeStore({"dir/": b""})
     found = asyncio.run(
-        _walked(make_walk(make_driver(store)), accessor, "/dir")
+        _walked(make_walk_tree(make_driver(store)), accessor, "/dir")
     )
     assert [(rel, row.name, row.type) for rel, row in found] == [
         ("", "dir", FileType.DIRECTORY)
@@ -241,7 +245,7 @@ def test_walk_vouches_for_a_marker_only_directory(accessor):
 def test_walk_of_a_missing_directory_names_nothing(accessor):
     store = FakeStore({"other/a": b"x"})
     found = asyncio.run(
-        _walked(make_walk(make_driver(store)), accessor, "/dir")
+        _walked(make_walk_tree(make_driver(store)), accessor, "/dir")
     )
     assert found == []
 
@@ -251,7 +255,7 @@ def test_walk_lists_a_name_that_is_a_key_and_a_prefix_as_a_directory(
 ):
     store = FakeStore({"dir/a": b"f", "dir/a/b.txt": b"x", "dir/c": b"y"})
     found = asyncio.run(
-        _walked(make_walk(make_driver(store)), accessor, "/dir")
+        _walked(make_walk_tree(make_driver(store)), accessor, "/dir")
     )
     assert [(rel, row.type) for rel, row in found] == [
         ("a", FileType.DIRECTORY),
@@ -262,7 +266,9 @@ def test_walk_lists_a_name_that_is_a_key_and_a_prefix_as_a_directory(
 
 def test_walk_lists_a_spaced_file_its_prefix_made_a_directory(accessor):
     store = FakeStore({"a b": b"f", "a b/c": b"x", "a b.txt": b"y"})
-    found = asyncio.run(_walked(make_walk(make_driver(store)), accessor, "/"))
+    found = asyncio.run(
+        _walked(make_walk_tree(make_driver(store)), accessor, "/")
+    )
     assert [(rel, row.type) for rel, row in found] == [
         ("a b", FileType.DIRECTORY),
         ("a b/c", FileType.FILE),
@@ -300,7 +306,7 @@ def test_walk_names_the_directories_above_an_empty_segment(
 ):
     store = FakeStore(objects)
     found = asyncio.run(
-        _walked(make_walk(make_driver(store)), accessor, "/dir")
+        _walked(make_walk_tree(make_driver(store)), accessor, "/dir")
     )
     assert [(rel, row.type) for rel, row in found] == rows
 
@@ -315,7 +321,7 @@ def test_walk_lists_no_further_than_its_reader_reads(accessor):
             pulled.append(entry.key)
             yield entry
 
-    walk = make_walk(replace(base, list_subtree=list_subtree))
+    walk = make_walk_tree(replace(base, list_subtree=list_subtree))
 
     async def first() -> list[tuple[str, FileStat]]:
         batches = walk(accessor, spec("/many"))
@@ -341,7 +347,7 @@ def test_walk_hands_on_a_directory_above_empty_segments_early(accessor):
             pulled.append(entry.key)
             yield entry
 
-    walk = make_walk(replace(base, list_subtree=list_subtree))
+    walk = make_walk_tree(replace(base, list_subtree=list_subtree))
 
     async def first() -> list[tuple[str, FileStat]]:
         batches = walk(accessor, spec("/dir"))

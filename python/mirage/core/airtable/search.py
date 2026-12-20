@@ -17,7 +17,7 @@ import logging
 import aiohttp
 
 from mirage.accessor.airtable import AirtableAccessor
-from mirage.core.airtable.client import list_records
+from mirage.core.airtable.client import collect_records
 from mirage.core.airtable.errors import AirtableAPIError
 from mirage.core.airtable.fs.readdir import schema_table
 from mirage.core.airtable.normalize import records_jsonl
@@ -142,7 +142,7 @@ async def lines_containing(
     )
     cap = accessor.config.max_read_records
     try:
-        records = await list_records(
+        records = await collect_records(
             accessor,
             match.slots["base_id"],
             match.slots["table_id"],

@@ -29,7 +29,7 @@ from mirage.core.github.tree import (
     ensure_tree,
     fetch_dir_page,
     fetch_dir_tree,
-    fetch_tree,
+    fetch_repo_tree,
     point_row,
     refresh_tree,
     tree_rows,
@@ -62,7 +62,7 @@ async def _folder_sha(repo: GitHubRepo, folder: str) -> str:
 async def test_tree_requests_encode_reference_once(repo, ref):
     await repo.create({"a.txt": b"a"})
     account = repo.accessor().account
-    for fetch in (fetch_tree, fetch_dir_page, fetch_dir_tree):
+    for fetch in (fetch_repo_tree, fetch_dir_page, fetch_dir_tree):
         with pytest.raises(ApiError):
             await fetch(account, repo.owner, repo.name, ref)
     listed = await repo.run.call("GET", "/_world/requests")
@@ -76,9 +76,9 @@ async def test_tree_requests_encode_reference_once(repo, ref):
 
 
 @pytest.mark.asyncio
-async def test_fetch_tree_parses_entries(repo):
+async def test_fetch_repo_tree_parses_entries(repo):
     await repo.create({"src/main.py": b"m" * 120})
-    tree, truncated, _ = await fetch_tree(
+    tree, truncated, _ = await fetch_repo_tree(
         repo.accessor().account, repo.owner, repo.name, "main"
     )
     assert truncated is False
@@ -92,13 +92,13 @@ async def test_fetch_tree_parses_entries(repo):
 
 
 @pytest.mark.asyncio
-async def test_fetch_tree_excludes_submodule_gitlinks(repo):
+async def test_fetch_repo_tree_excludes_submodule_gitlinks(repo):
     await repo.create({"main.py": b"x = 1\n"})
     await repo.link("extern", PINNED)
     assert "extern" in [
         row["path"] for row in (await repo.tree("main", True))["tree"]
     ]
-    tree, _, _ = await fetch_tree(
+    tree, _, _ = await fetch_repo_tree(
         repo.accessor().account, repo.owner, repo.name, "main"
     )
     assert list(tree) == ["main.py"]
@@ -118,21 +118,21 @@ async def test_fetch_dir_tree_excludes_submodule_gitlinks(repo):
 
 
 @pytest.mark.asyncio
-async def test_fetch_tree_truncation_warning(repo, caplog):
+async def test_fetch_repo_tree_truncation_warning(repo, caplog):
     await repo.create({"a/b.txt": b"b"})
     await repo.truncate()
     with caplog.at_level(logging.WARNING):
-        await fetch_tree(
+        await fetch_repo_tree(
             repo.accessor().account, repo.owner, repo.name, "main"
         )
     assert "truncated" in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_fetch_tree_asks_the_recursive_tree_of_its_ref(repo):
+async def test_fetch_repo_tree_asks_the_recursive_tree_of_its_ref(repo):
     await repo.create({"a.txt": b"a"})
     await repo.branch("v1")
-    await fetch_tree(repo.accessor().account, repo.owner, repo.name, "v1")
+    await fetch_repo_tree(repo.accessor().account, repo.owner, repo.name, "v1")
     assert await repo.log() == [("recursive", "v1")]
 
 
@@ -412,6 +412,6 @@ async def test_recursive_tree_requires_a_listing(repo, reply):
     await repo.create({"a.txt": b"a"})
     await repo.answer("recursive", reply)
     with pytest.raises(GitHubApiError, match="carries no tree"):
-        await fetch_tree(
+        await fetch_repo_tree(
             repo.accessor().account, repo.owner, repo.name, "main"
         )

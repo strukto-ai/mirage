@@ -23,7 +23,7 @@ import { rename } from '../../core/nextcloud/fs/rename.ts'
 import { rmR } from '../../core/nextcloud/fs/rm.ts'
 import { rmdir } from '../../core/nextcloud/fs/rmdir.ts'
 import { setAttrs } from '../../core/nextcloud/fs/set_attrs.ts'
-import { stat, tree } from '../../core/nextcloud/fs/stat.ts'
+import { stat, readTree } from '../../core/nextcloud/fs/stat.ts'
 import { readStream } from '../../core/nextcloud/fs/stream.ts'
 import { truncate } from '../../core/nextcloud/fs/truncate.ts'
 import { unlink } from '../../core/nextcloud/fs/unlink.ts'
@@ -65,7 +65,7 @@ export class NextcloudVFS extends BaseVFS {
   }
 
   override readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
-    return tree(this.accessor, path)
+    return readTree(this.accessor, path)
   }
 
   override checksum(path: PathSpec, algorithm: string): Promise<string | null> {

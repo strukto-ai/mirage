@@ -44,7 +44,7 @@ import { setAttrs as sshSetAttrs } from '../../core/ssh/fs/set_attrs.ts'
 import {
   realpath as sshRealpath,
   stat as sshStat,
-  tree as sshTree,
+  readTree as sshReadTree,
 } from '../../core/ssh/fs/stat.ts'
 import { follow as sshFollow, readStream as sshStream } from '../../core/ssh/fs/stream.ts'
 import { truncate as sshTruncate } from '../../core/ssh/fs/truncate.ts'
@@ -111,7 +111,7 @@ export class SSHVFS extends BaseVFS {
   }
 
   override readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
-    return sshTree(this.accessor, path)
+    return sshReadTree(this.accessor, path)
   }
 
   override lineCount(path: PathSpec): Promise<number | null> {

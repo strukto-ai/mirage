@@ -186,7 +186,7 @@ interface RecordOptions {
 }
 
 /** Collect `recordPages` in the same order with the same options. */
-export async function listRecords(
+export async function collectRecords(
   accessor: AirtableAccessor,
   baseId: string,
   tableId: string,

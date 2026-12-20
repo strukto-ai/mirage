@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OneDriveAccessor } from '../../../accessor/onedrive.ts'
 import { type FileStat, PathSpec } from '../../../types.ts'
 import { readdir } from './readdir.ts'
-import { stat, tree } from './stat.ts'
+import { stat, readTree } from './stat.ts'
 
 function answer(body: unknown): void {
   vi.stubGlobal(
@@ -104,14 +104,14 @@ const FEED = [
   },
 ]
 
-describe('OneDrive tree', () => {
+describe('OneDrive readTree', () => {
   it('reads the feed of a personal drive root in one read', async () => {
     routes({
       [query(ME, 'driveType')]: { driveType: 'personal' },
       [query(`${ME}/root`, 'id,folder')]: { id: 'R', folder: {} },
       [`${ME}/root/delta`]: { value: FEED },
     })
-    const found = await tree(
+    const found = await readTree(
       new OneDriveAccessor({ accessToken: 'token' }),
       PathSpec.fromStrPath('/od', ''),
     )
@@ -127,7 +127,7 @@ describe('OneDrive tree', () => {
       [query(`${ME}/root:/Docs`, 'id,folder')]: { id: 'D', folder: {} },
       [`${ME}/root:/Docs:/delta`]: { value: FEED.slice(1) },
     })
-    const found = await tree(accessor, PathSpec.fromStrPath('/od/Docs', 'Docs'))
+    const found = await readTree(accessor, PathSpec.fromStrPath('/od/Docs', 'Docs'))
     expect([...(found?.keys() ?? [])]).toEqual(['report.docx'])
     expect(accessor.driveType).toBe('personal')
   })
@@ -143,7 +143,7 @@ describe('OneDrive tree', () => {
       [],
       sent,
     )
-    const found = await tree(
+    const found = await readTree(
       new OneDriveAccessor({ accessToken: 'token' }),
       PathSpec.fromStrPath('/od', ''),
     )
@@ -157,7 +157,7 @@ describe('OneDrive tree', () => {
   it('batches while the drive type is refused', async () => {
     const accessor = new OneDriveAccessor({ accessToken: 'token' })
     routes({ [`${ME}/root:/Docs:/children`]: { value: [FEED[2]] } }, [query(ME, 'driveType')])
-    const found = await tree(accessor, PathSpec.fromStrPath('/od/Docs', 'Docs'))
+    const found = await readTree(accessor, PathSpec.fromStrPath('/od/Docs', 'Docs'))
     expect([...(found?.keys() ?? [])]).toEqual(['report.docx'])
     expect(accessor.driveType).toBeNull()
   })
@@ -171,7 +171,7 @@ describe('OneDrive tree', () => {
       },
       [`${ME}/root:/Docs:/delta`],
     )
-    const found = await tree(
+    const found = await readTree(
       new OneDriveAccessor({ accessToken: 'token' }),
       PathSpec.fromStrPath('/od/Docs', 'Docs'),
     )

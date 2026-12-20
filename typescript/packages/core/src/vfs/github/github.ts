@@ -21,7 +21,7 @@ import {
 } from '../../core/github/fs/read.ts'
 import { readdir as githubReaddir } from '../../core/github/fs/readdir.ts'
 import { filesContaining as githubFilesContaining } from '../../core/github/search.ts'
-import { stat as githubStat, tree as githubTree } from '../../core/github/fs/stat.ts'
+import { stat as githubStat, readTree as githubReadTree } from '../../core/github/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { ListingVersion, VFSName } from '../../types.ts'
@@ -130,7 +130,7 @@ export class GitHubVFS extends BaseVFS {
   }
 
   override readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
-    return githubTree(this.accessor, path)
+    return githubReadTree(this.accessor, path)
   }
 
   override filesContaining(

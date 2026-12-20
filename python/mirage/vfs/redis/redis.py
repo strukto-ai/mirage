@@ -29,8 +29,8 @@ from mirage.core.redis.fs.mkdir import mkdir as _mkdir
 from mirage.core.redis.fs.read import batch_read as _batch_read
 from mirage.core.redis.fs.read import read as _read
 from mirage.core.redis.fs.read import read_many as _read_many
+from mirage.core.redis.fs.readdir import read_tree as _read_tree
 from mirage.core.redis.fs.readdir import readdir as _readdir
-from mirage.core.redis.fs.readdir import tree as _tree
 from mirage.core.redis.fs.rename import rename as _rename
 from mirage.core.redis.fs.rm import rm_r as _rm_r
 from mirage.core.redis.fs.rmdir import rmdir as _rmdir
@@ -149,7 +149,7 @@ class RedisVFS(BaseVFS):
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path, limit)
+        return await _read_tree(self.accessor, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False

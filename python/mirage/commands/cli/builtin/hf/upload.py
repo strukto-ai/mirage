@@ -39,7 +39,7 @@ from mirage.core.hf_hub.constants import (
 )
 from mirage.core.hf_hub.tree import (
     deletions_for,
-    fetch_tree,
+    fetch_repo_tree,
     filter_repo_paths,
     repo_files,
 )
@@ -239,7 +239,7 @@ async def upload_cmd(
         [
             path
             for path in deletions_for(
-                repo_files(await fetch_tree(hub)), deletions, base
+                repo_files(await fetch_repo_tree(hub)), deletions, base
             )
             if path not in added
         ]

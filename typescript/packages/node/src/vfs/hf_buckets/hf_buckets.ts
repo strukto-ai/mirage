@@ -23,7 +23,7 @@ import { create as hfCreate } from '../../core/hf_buckets/fs/create.ts'
 import { exists as hfExists } from '../../core/hf_buckets/fs/exists.ts'
 import { mkdir as hfMkdir } from '../../core/hf_buckets/fs/mkdir.ts'
 import { read as hfRead } from '../../core/hf_buckets/fs/read.ts'
-import { readdir as hfReaddir, tree as hfTree } from '../../core/hf_buckets/fs/readdir.ts'
+import { readdir as hfReaddir, readTree as hfReadTree } from '../../core/hf_buckets/fs/readdir.ts'
 import { rmR as hfRmR } from '../../core/hf_buckets/fs/rm.ts'
 import { stat as hfStat } from '../../core/hf_buckets/fs/stat.ts'
 import { readStream as hfStream } from '../../core/hf_buckets/fs/stream.ts'
@@ -59,7 +59,7 @@ export class HfBucketsVFS extends BaseVFS {
   override readonly readsRanges: boolean = true
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return hfTree(this.accessor, path, handed?.limit)
+    return hfReadTree(this.accessor, path, handed?.limit)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {

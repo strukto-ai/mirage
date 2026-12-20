@@ -104,9 +104,9 @@ async function* walkPaths(
  * Every key under a directory from one scan, each as `stat` answers it,
  * fetched in one pipeline; null when `path` is no directory, or when a key's
  * parent is none (a file another client left without its folder), so the
- * walk's readdir and stat report what is there. Mirrors Python's `tree`.
+ * walk's readdir and stat report what is there. Mirrors Python's `read_tree`.
  */
-export async function tree(
+export async function readTree(
   accessor: RedisAccessor,
   path: PathSpec,
   limit?: number,

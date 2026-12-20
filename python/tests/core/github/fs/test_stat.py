@@ -17,8 +17,7 @@ import pytest
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.core.github.client import GitHubApiError
 from mirage.core.github.fs.readdir import readdir
-from mirage.core.github.fs.stat import stat
-from mirage.core.github.fs.stat import tree as subtree
+from mirage.core.github.fs.stat import read_tree, stat
 from mirage.types import ContentType, FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.github import GitHubVFS
 from mirage.workspace import Workspace
@@ -184,7 +183,7 @@ async def test_tree_answers_each_entry_as_its_listing_does(repo):
         {"docs/a.txt": b"alpha", "docs/sub/b.txt": b"bb", "top.txt": b"t"}
     )
     vfs = _vfs(repo)
-    found = await subtree(vfs.accessor, _under("/gh/docs"))
+    found = await read_tree(vfs.accessor, _under("/gh/docs"))
     assert found is not None
     assert sorted(found) == ["a.txt", "sub", "sub/b.txt"]
     listing = await readdir(vfs.accessor, _under("/gh/docs"))
@@ -192,7 +191,7 @@ async def test_tree_answers_each_entry_as_its_listing_does(repo):
         "a.txt": found["a.txt"],
         "sub": found["sub"],
     }
-    assert sorted(await subtree(vfs.accessor, ROOT) or {}) == [
+    assert sorted(await read_tree(vfs.accessor, ROOT) or {}) == [
         "docs",
         "docs/a.txt",
         "docs/sub",
@@ -205,10 +204,10 @@ async def test_tree_answers_each_entry_as_its_listing_does(repo):
 async def test_tree_leaves_a_file_and_a_truncated_tree_to_the_walk(repo):
     await repo.create({"docs/a.txt": b"alpha", "top.txt": b"t"})
     vfs = _vfs(repo)
-    assert await subtree(vfs.accessor, _under("/gh/top.txt")) is None
-    assert await subtree(vfs.accessor, _under("/gh/nope")) is None
+    assert await read_tree(vfs.accessor, _under("/gh/top.txt")) is None
+    assert await read_tree(vfs.accessor, _under("/gh/nope")) is None
     await repo.truncate()
     vfs = _vfs(repo)
-    assert await subtree(vfs.accessor, ROOT) is None
-    assert await subtree(vfs.accessor, ROOT) is None
+    assert await read_tree(vfs.accessor, ROOT) is None
+    assert await read_tree(vfs.accessor, ROOT) is None
     assert await repo.count("recursive") == 1

@@ -87,7 +87,7 @@ function settleWithin<T>(work: Promise<T>, ms: number): Promise<'done' | 'pendin
 
 /** Pause the first tree walk until released; one-shot. */
 function gateWalk(): { walking: Promise<void>; release: () => void } {
-  const original = tree.fetchTree
+  const original = tree.fetchRepoTree
   let armed = true
   let signal = (): void => undefined
   let release = (): void => undefined
@@ -97,7 +97,7 @@ function gateWalk(): { walking: Promise<void>; release: () => void } {
   const released = new Promise<void>((resolve) => {
     release = resolve
   })
-  vi.spyOn(tree, 'fetchTree').mockImplementation(async (...args) => {
+  vi.spyOn(tree, 'fetchRepoTree').mockImplementation(async (...args) => {
     if (armed) {
       armed = false
       signal()

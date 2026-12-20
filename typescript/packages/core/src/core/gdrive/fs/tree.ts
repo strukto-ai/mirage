@@ -116,9 +116,9 @@ export async function listLevel(
  * Null when that listing is short (Shared Drives it could not list),
  * or when a level below it fails, so the walk lists what is there and reports,
  * or skips, each folder on its own; null too once it holds more than `limit`
- * items, which no level is paged past. Mirrors Python's `tree`.
+ * items, which no level is paged past. Mirrors Python's `read_tree`.
  */
-export async function tree(
+export async function readTree(
   accessor: GDriveAccessor,
   path: PathSpec,
   entry?: FileStat | null,

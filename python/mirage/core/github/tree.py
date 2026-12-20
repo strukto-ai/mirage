@@ -59,7 +59,7 @@ def _tree_entries(
     ]
 
 
-async def fetch_tree(
+async def fetch_repo_tree(
     account: GitHubAccount,
     owner: str,
     repo: str,
@@ -354,7 +354,7 @@ async def refresh_tree(
     """
     generation = accessor.generation
     ref = await ensure_ref(accessor)
-    tree, truncated, head = await fetch_tree(
+    tree, truncated, head = await fetch_repo_tree(
         accessor.account, accessor.owner, accessor.repo, ref
     )
     # A drop while GitHub answered may be for the very write this tree

@@ -21,7 +21,7 @@ import { fileDriver, type TestDriver } from '../../../tests/fixtures/sql_file_dr
 import { SqlAccessor } from '../../accessor/sql.ts'
 import type { Context } from '../../commands/config.ts'
 import { read } from '../../core/sql/fs/read.ts'
-import { tree } from '../../core/sql/fs/readdir.ts'
+import { readTree } from '../../core/sql/fs/readdir.ts'
 import {
   type HostPatch,
   type Publication,
@@ -166,7 +166,9 @@ class Host {
   }
 
   async listing(): Promise<string[]> {
-    return [...((await tree(this.sync.accessor, PathSpec.fromStrPath('/')))?.keys() ?? [])].sort()
+    return [
+      ...((await readTree(this.sync.accessor, PathSpec.fromStrPath('/')))?.keys() ?? []),
+    ].sort()
   }
 }
 

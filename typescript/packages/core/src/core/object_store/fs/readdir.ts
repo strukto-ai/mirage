@@ -143,9 +143,9 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
  * Every key under a directory, in one recursive listing: every key under the
  * directory's prefix, as `listSubtree` gives them, markers included; null
  * once the listing passes `limit` keys, before it pages further. Mirrors
- * Python's `read_tree`.
+ * Python's `collect_tree_entries`.
  */
-export async function readTree<A extends Accessor, C>(
+export async function collectTreeEntries<A extends Accessor, C>(
   driver: ObjectStoreDriver<A, C>,
   accessor: A,
   path: PathSpec,
@@ -204,11 +204,11 @@ function rootRow(path: PathSpec): FileStat {
  * stat answer instead, when nothing is under the prefix, when a row has no
  * size, when a key has an empty segment, and when one name is both a file and
  * a prefix, which a readdir lists as a directory; and null for a subtree of
- * more than `limit` keys. Mirrors Python's `make_tree`.
+ * more than `limit` keys. Mirrors Python's `make_read_tree`.
  */
-export function makeTree<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): TreeFn<A> {
-  return async (accessor, path, limit) => {
-    const rows = await readTree(driver, accessor, path, limit)
+export function makeReadTree<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): TreeFn<A> {
+  return async function readTree(accessor, path, limit) {
+    const rows = await collectTreeEntries(driver, accessor, path, limit)
     if (rows === null || rows.length === 0) return null
     const prefix = kp.applyDir(driver.keyPrefixOf(accessor), path.mountPath)
     const found = new Map<string, FileStat>()
@@ -281,10 +281,10 @@ function settlesAt(rel: string, isDir: boolean): string {
  * listing read to its end that holds neither, nor a file of no size, and names
  * at least the directory's marker ends with the directory's own row under
  * `''`, as `readTree` answers it: that row vouches for the walk as a whole
- * read, which the mount keeps. Mirrors Python's `make_walk`.
+ * read, which the mount keeps. Mirrors Python's `make_walk_tree`.
  */
-export function makeWalk<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): WalkFn<A> {
-  return async function* walk(accessor, path) {
+export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): WalkFn<A> {
+  return async function* walkTree(accessor, path) {
     const prefix = kp.applyDir(driver.keyPrefixOf(accessor), path.mountPath)
     const dirs = new Set<string>()
     const files = new Map<string, FileStat>()

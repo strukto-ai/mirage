@@ -19,7 +19,7 @@ import pytest
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index.constants import LISTING_TRUST_WINDOW
 from mirage.core.api.errors import ApiError
-from mirage.core.github.tree import fetch_tree
+from mirage.core.github.tree import fetch_repo_tree
 from mirage.types import (
     HiddenPaths,
     MountMode,
@@ -60,7 +60,7 @@ def _vfs(repo: GitHubRepo):
 async def _truncated_vfs(repo: GitHubRepo) -> GitHubVFS:
     # Built truncated, as TypeScript's create builds it.
     async with repo.accessor().account as account:
-        tree, truncated, _ = await fetch_tree(
+        tree, truncated, _ = await fetch_repo_tree(
             account, repo.owner, repo.name, "main"
         )
     return GitHubVFS(

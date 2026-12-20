@@ -234,7 +234,7 @@ export async function walkPages(
  * answer and the mtimes came free. Only a repository too big for one page
  * falls back to the bare walk, and pays one wasted request for the attempt.
  */
-export async function fetchTree(
+export async function fetchRepoTree(
   accessor: HfHubAccessor,
   revision?: string,
 ): Promise<Map<string, TreeEntry>> {

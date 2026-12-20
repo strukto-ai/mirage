@@ -6,7 +6,7 @@ import {
   installFakeOperator,
 } from '../../../../tests/core/nextcloud/mock.ts'
 import type { SearchEntry } from '../search/index.ts'
-import { stat, tree } from './stat.ts'
+import { stat, readTree } from './stat.ts'
 
 const searched = vi.hoisted(() => ({ rows: null as SearchEntry[] | null }))
 vi.mock('../search/index.ts', () => ({ searchFiles: () => Promise.resolve(searched.rows) }))
@@ -33,7 +33,7 @@ describe('nextcloud stat', () => {
   })
 })
 
-describe('nextcloud tree', () => {
+describe('nextcloud readTree', () => {
   const accessor = (): NextcloudAccessor =>
     new NextcloudAccessor({ url: 'https://cloud.example/remote.php/dav/files/user/' })
 
@@ -46,7 +46,7 @@ describe('nextcloud tree', () => {
       { key: '/docs/sub/b.txt', kind: 'f', size: 0, modified: null },
       { key: '/other.txt', kind: 'f', size: 1, modified: when },
     ]
-    const found = await tree(accessor(), PathSpec.fromStrPath('/docs'))
+    const found = await readTree(accessor(), PathSpec.fromStrPath('/docs'))
     expect(found).toEqual(
       new Map([
         [
@@ -74,6 +74,6 @@ describe('nextcloud tree', () => {
     ['a sizeless file', [{ key: '/docs/a.txt', kind: 'f', size: null, modified: null }]],
   ])('leaves %s to the walk', async (_label, rows) => {
     searched.rows = rows
-    expect(await tree(accessor(), PathSpec.fromStrPath('/docs'))).toBeNull()
+    expect(await readTree(accessor(), PathSpec.fromStrPath('/docs'))).toBeNull()
   })
 })

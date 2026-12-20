@@ -245,7 +245,7 @@ class RecordOptions(TypedDict, total=False):
     sort: Sequence[str]
 
 
-async def list_records(
+async def collect_records(
     accessor: AirtableAccessor,
     base_id: str,
     table_id: str,

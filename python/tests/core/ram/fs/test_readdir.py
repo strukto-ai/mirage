@@ -15,7 +15,7 @@
 import pytest
 
 from mirage.accessor.ram import RAMAccessor
-from mirage.core.ram.fs.readdir import keys_under, readdir, tree
+from mirage.core.ram.fs.readdir import keys_under, read_tree, readdir
 from mirage.types import PathSpec
 from mirage.vfs.ram.store import RAMStore
 
@@ -172,7 +172,7 @@ async def test_readdir_orphan_below_a_missing_dir_is_not_found():
 
 @pytest.mark.asyncio
 async def test_tree_answers_each_key_below_the_directory(accessor):
-    found = await tree(accessor, PathSpec.from_str_path("/sub"))
+    found = await read_tree(accessor, PathSpec.from_str_path("/sub"))
     assert found is not None
     assert sorted(found) == ["c.txt", "d.txt", "deep", "deep/e.txt"]
 
@@ -180,7 +180,7 @@ async def test_tree_answers_each_key_below_the_directory(accessor):
 @pytest.mark.asyncio
 async def test_tree_declines_a_file_whose_folder_is_missing(accessor):
     accessor.store.files["/missing/a.txt"] = b"x"
-    assert await tree(accessor, PathSpec.from_str_path("/")) is None
+    assert await read_tree(accessor, PathSpec.from_str_path("/")) is None
 
 
 def test_root_snapshot_survives_a_membership_change(accessor):

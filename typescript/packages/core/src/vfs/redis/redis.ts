@@ -28,7 +28,7 @@ import {
   batchRead as redisBatchRead,
   readMany as redisReadMany,
 } from '../../core/redis/fs/read.ts'
-import { readdir as redisReaddir, tree as redisTree } from '../../core/redis/fs/readdir.ts'
+import { readdir as redisReaddir, readTree as redisReadTree } from '../../core/redis/fs/readdir.ts'
 import { rename as redisRename } from '../../core/redis/fs/rename.ts'
 import { rmR as redisRmR } from '../../core/redis/fs/rm.ts'
 import { rmdir as redisRmdir } from '../../core/redis/fs/rmdir.ts'
@@ -128,7 +128,7 @@ export class RedisVFS extends BaseVFS {
   override readonly local: boolean = true
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return redisTree(this.accessor, path, handed?.limit)
+    return redisReadTree(this.accessor, path, handed?.limit)
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]> {

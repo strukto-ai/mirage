@@ -18,7 +18,7 @@ import {
   getRecord,
   listBases,
   listComments,
-  listRecords,
+  collectRecords,
   listTables,
 } from '../../../../core/airtable/client.ts'
 import {
@@ -87,7 +87,7 @@ async function recordListBody(
   const cap = accessor.maxReadRecords
   const view = fl.asStr('view')
   const formula = fl.asStr('formula')
-  const records = await listRecords(accessor, baseId, fl.asStr('table', ''), {
+  const records = await collectRecords(accessor, baseId, fl.asStr('table', ''), {
     ...(view !== undefined ? { view } : {}),
     ...(formula !== undefined ? { formula } : {}),
     maxRecords: asked ?? cap + 1,

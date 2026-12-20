@@ -25,7 +25,7 @@ import { exists } from '@struktoai/mirage-core/core/redis/fs/exists'
 import { mkdir } from '@struktoai/mirage-core/core/redis/fs/mkdir'
 import { read, batchRead } from '@struktoai/mirage-core/core/redis/fs/read'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
-import { readdir, tree } from '@struktoai/mirage-core/core/redis/fs/readdir'
+import { readdir, readTree } from '@struktoai/mirage-core/core/redis/fs/readdir'
 import { rename } from '@struktoai/mirage-core/core/redis/fs/rename'
 import { rmR } from '@struktoai/mirage-core/core/redis/fs/rm'
 import { rmdir } from '@struktoai/mirage-core/core/redis/fs/rmdir'
@@ -520,12 +520,12 @@ describe.skipIf(skip)('core/redis ops', () => {
     expect(await exists(acc, spec('/t'))).toBe(false)
   })
 
-  it('tree reads every key under a directory with its stat', async () => {
+  it('readTree reads every key under a directory with its stat', async () => {
     await mkdir(acc, spec('/d'))
     await mkdir(acc, spec('/d/s'))
     await write(acc, spec('/d/a'), ENC.encode('abc'))
     await write(acc, spec('/d/s/b'), ENC.encode('defg'))
-    const found = await tree(acc, spec('/d'))
+    const found = await readTree(acc, spec('/d'))
     expect(
       [...(found ?? new Map<string, FileStat>()).entries()].map(([k, st]) => [k, st.type, st.size]),
     ).toEqual([
@@ -534,9 +534,9 @@ describe.skipIf(skip)('core/redis ops', () => {
       ['s', 'directory', null],
     ])
     for (const [rel, st] of found ?? []) expect(st).toEqual(await stat(acc, spec(`/d/${rel}`)))
-    expect(await tree(acc, spec('/d/a'))).toBeNull()
+    expect(await readTree(acc, spec('/d/a'))).toBeNull()
     await store.setFile('/d/missing/b', ENC.encode('b'))
-    expect(await tree(acc, spec('/d'))).toBeNull()
+    expect(await readTree(acc, spec('/d'))).toBeNull()
   })
 
   it('readdir returns mount-prefixed entries', async () => {

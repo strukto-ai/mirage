@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { makeReaddir, makeTree } from '@struktoai/mirage-core/core/object_store/fs/readdir'
+import { makeReaddir, makeReadTree } from '@struktoai/mirage-core/core/object_store/fs/readdir'
 import { DRIVER } from '../driver.ts'
 
 export const readdir = makeReaddir(DRIVER)
-export const tree = makeTree(DRIVER)
+export const readTree = makeReadTree(DRIVER)

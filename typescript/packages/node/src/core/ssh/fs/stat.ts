@@ -124,9 +124,9 @@ export async function realpath(accessor: SSHAccessor, path: PathSpec): Promise<[
  * that are each a directory or a regular file answer: a server that runs no
  * commands, a find without `-printf` (busybox, BSD), an entry it could not
  * read, a link loop, a broken link or a special file leaves the walk to
- * readdir, which reports each as it does today. Mirrors Python's `tree`.
+ * readdir, which reports each as it does today. Mirrors Python's `read_tree`.
  */
-export async function tree(
+export async function readTree(
   accessor: SSHAccessor,
   p: PathSpec,
 ): Promise<Map<string, FileStat> | null> {

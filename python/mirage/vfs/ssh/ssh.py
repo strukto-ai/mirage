@@ -32,9 +32,9 @@ from mirage.core.ssh.fs.rename import rename as _rename
 from mirage.core.ssh.fs.rm import rm_r as _rm_r
 from mirage.core.ssh.fs.rmdir import rmdir as _rmdir
 from mirage.core.ssh.fs.set_attrs import set_attrs as _set_attrs
+from mirage.core.ssh.fs.stat import read_tree as _read_tree
 from mirage.core.ssh.fs.stat import realpath as _realpath
 from mirage.core.ssh.fs.stat import stat as _stat
-from mirage.core.ssh.fs.stat import tree as _tree
 from mirage.core.ssh.fs.stream import follow as _follow
 from mirage.core.ssh.fs.stream import read_stream as _read_stream
 from mirage.core.ssh.fs.truncate import truncate as _truncate
@@ -90,7 +90,7 @@ class SSHVFS(BaseVFS):
         return await _realpath(self.accessor, path)
 
     async def read_tree(self, path: PathSpec) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path)
+        return await _read_tree(self.accessor, path)
 
     async def line_count(self, path: PathSpec) -> int | None:
         return await _line_count(self.accessor, path)

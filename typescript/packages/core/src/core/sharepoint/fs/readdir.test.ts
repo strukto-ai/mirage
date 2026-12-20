@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { SharePointAccessor } from '../../../accessor/sharepoint.ts'
 import { type FileStat, PathSpec } from '../../../types.ts'
-import { readdir, tree } from './readdir.ts'
+import { readdir, readTree } from './readdir.ts'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -82,18 +82,18 @@ function library(sent: unknown[] = []): void {
   )
 }
 
-describe('SharePoint tree', () => {
+describe('SharePoint readTree', () => {
   it("leaves the sites and a site's libraries to the walk", async () => {
     library()
     const accessor = new SharePointAccessor({ accessToken: 'token' })
-    expect(await tree(accessor, PathSpec.fromStrPath('/sp', ''))).toBeNull()
-    expect(await tree(accessor, PathSpec.fromStrPath('/sp/Team', 'Team'))).toBeNull()
+    expect(await readTree(accessor, PathSpec.fromStrPath('/sp', ''))).toBeNull()
+    expect(await readTree(accessor, PathSpec.fromStrPath('/sp/Team', 'Team'))).toBeNull()
   })
 
   it('batches the folders of a library', async () => {
     const sent: unknown[] = []
     library(sent)
-    const found = await tree(
+    const found = await readTree(
       new SharePointAccessor({ accessToken: 'token' }),
       PathSpec.fromStrPath('/sp/Team/Documents', 'Team/Documents'),
     )

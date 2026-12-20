@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.core.hf_buckets.driver import DRIVER
-from mirage.core.object_store.fs.readdir import make_readdir, make_tree
+from mirage.core.object_store.fs.readdir import make_read_tree, make_readdir
 
 readdir = make_readdir(DRIVER)
-tree = make_tree(DRIVER)
+read_tree = make_read_tree(DRIVER)

@@ -89,7 +89,7 @@ async def _walk_paths(
         yield item
 
 
-async def tree(
+async def read_tree(
     accessor: RedisAccessor, path: PathSpec, limit: int | None = None
 ) -> dict[str, FileStat] | None:
     """Every key under a directory from one scan, each as ``stat``

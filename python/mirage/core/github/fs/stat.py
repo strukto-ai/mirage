@@ -115,7 +115,7 @@ async def _walked(accessor: GitHubAccessor, rel: str) -> FileStat | None:
     return None
 
 
-async def tree(
+async def read_tree(
     accessor: GitHubAccessor, path: PathSpec
 ) -> dict[str, FileStat] | None:
     """Every entry under a directory of the repository, each as its row,

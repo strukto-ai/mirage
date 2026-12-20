@@ -76,7 +76,7 @@ def test_mount_prefix_is_stripped():
         "unlink",
         "rmdir",
         "rm_r",
-        "tree",
+        "read_tree",
         "copy_source",
         "copy_destination",
         "rename_source",
@@ -144,7 +144,7 @@ async def test_case_aliased_ancestor_is_refused_before_io(
         else:
             module = (
                 "stat"
-                if operation == "tree"
+                if operation == "read_tree"
                 else "rm"
                 if operation == "rm_r"
                 else operation

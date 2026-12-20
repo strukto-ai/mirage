@@ -52,9 +52,9 @@ export async function readdir(
  *
  * Null above the libraries and for a library that is not there: the sites and
  * a site's libraries are walked, and the walk reads each library's tree on its
- * own. Mirrors Python's `tree`.
+ * own. Mirrors Python's `read_tree`.
  */
-export async function tree(
+export async function readTree(
   accessor: SharePointAccessor,
   path: PathSpec,
   limit?: number,

@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { makeReaddir, makeTree, makeWalk } from '../../object_store/fs/readdir.ts'
+import { makeReaddir, makeReadTree, makeWalkTree } from '../../object_store/fs/readdir.ts'
 import { DRIVER } from '../driver.ts'
 
 export const readdir = makeReaddir(DRIVER)
-export const tree = makeTree(DRIVER)
-export const walk = makeWalk(DRIVER)
+export const readTree = makeReadTree(DRIVER)
+export const walkTree = makeWalkTree(DRIVER)

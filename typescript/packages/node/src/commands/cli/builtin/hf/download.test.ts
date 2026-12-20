@@ -43,7 +43,7 @@ vi.mock('@struktoai/mirage-core/core/hf_hub/repo', async (orig) => ({
 
 vi.mock('@struktoai/mirage-core/core/hf_hub/tree', async (orig) => ({
   ...(await orig<typeof TreeModule>()),
-  fetchTree: fetchTreeMock,
+  fetchRepoTree: fetchTreeMock,
 }))
 
 function exists(code: string, path: string): Error {

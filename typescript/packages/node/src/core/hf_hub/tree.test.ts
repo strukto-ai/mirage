@@ -23,7 +23,7 @@ import {
   deletionsFor,
   filterRepoPaths,
   fetchPath,
-  fetchTree,
+  fetchRepoTree,
   nextCursor,
   parseEntry,
   pathsInfoUrl,
@@ -148,14 +148,14 @@ describe('collect', () => {
   })
 })
 
-describe('fetchTree', () => {
+describe('fetchRepoTree', () => {
   it('keeps one expanded page when the repo fits in it', async () => {
     const spy = vi
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValue(
         page([{ ...fileRow('a.txt'), lastCommit: { id: 'c', date: '2025-01-01T00:00:00.000Z' } }]),
       )
-    const tree = await fetchTree(handle())
+    const tree = await fetchRepoTree(handle())
     expect(spy).toHaveBeenCalledTimes(1)
     expect(spy.mock.calls[0]?.[2]?.expand).toBe('true')
     expect(tree.get('a.txt')?.lastModified).toBe('2025-01-01T00:00:00.000Z')
@@ -169,7 +169,7 @@ describe('fetchTree', () => {
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValueOnce(page([fileRow('a.txt')], 'https://h/p2'))
       .mockResolvedValueOnce(page([fileRow('a.txt'), fileRow('b.txt')]))
-    const tree = await fetchTree(handle())
+    const tree = await fetchRepoTree(handle())
     expect(spy).toHaveBeenCalledTimes(2)
     expect(spy.mock.calls[1]?.[2]?.expand).toBe('false')
     expect([...tree.keys()].sort()).toEqual(['a.txt', 'b.txt'])
@@ -181,7 +181,7 @@ describe('fetchTree', () => {
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValueOnce(page([fileRow('a.txt')], 'https://h/p2'))
       .mockResolvedValueOnce(page([fileRow('b.txt')]))
-    const tree = await fetchTree(handle({ expandCommits: true }))
+    const tree = await fetchRepoTree(handle({ expandCommits: true }))
     expect(spy.mock.calls[1]?.[1]).toBe('https://h/p2')
     // The cursor URL carries the whole query already.
     expect(spy.mock.calls[1]?.[2]).toBeUndefined()
@@ -191,7 +191,7 @@ describe('fetchTree', () => {
 
   it('forced bare never expands', async () => {
     const spy = vi.spyOn(client, 'hubGetResponse').mockResolvedValue(page([fileRow('a.txt')]))
-    await fetchTree(handle({ expandCommits: false }))
+    await fetchRepoTree(handle({ expandCommits: false }))
     expect(spy).toHaveBeenCalledTimes(1)
     expect(spy.mock.calls[0]?.[2]?.expand).toBe('false')
     spy.mockRestore()
@@ -204,7 +204,7 @@ describe('fetchTree', () => {
     const spy = vi
       .spyOn(client, 'hubGetResponse')
       .mockRejectedValue(new HfHubError('nope', 404, 'EntryNotFound'))
-    expect((await fetchTree(handle())).size).toBe(0)
+    expect((await fetchRepoTree(handle())).size).toBe(0)
     spy.mockRestore()
   })
 
@@ -219,7 +219,7 @@ describe('fetchTree', () => {
     const spy = vi
       .spyOn(client, 'hubGetResponse')
       .mockRejectedValue(new HfHubError('nope', status, code))
-    await expect(fetchTree(handle())).rejects.toBeInstanceOf(HfHubError)
+    await expect(fetchRepoTree(handle())).rejects.toBeInstanceOf(HfHubError)
     spy.mockRestore()
   })
 
@@ -229,7 +229,7 @@ describe('fetchTree', () => {
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValueOnce(page([fileRow('a.txt')], 'https://h/p2'))
       .mockRejectedValueOnce(new HfHubError('gone', 404, 'EntryNotFound'))
-    await expect(fetchTree(handle({ expandCommits: false }))).rejects.toBeInstanceOf(HfHubError)
+    await expect(fetchRepoTree(handle({ expandCommits: false }))).rejects.toBeInstanceOf(HfHubError)
     spy.mockRestore()
   })
 
@@ -241,7 +241,7 @@ describe('fetchTree', () => {
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValueOnce(page([fileRow('a.txt')], 'https://h/p2'))
       .mockRejectedValueOnce(new HfHubError('gone', 404, 'EntryNotFound'))
-    await expect(fetchTree(handle({ expandCommits: true }))).rejects.toBeInstanceOf(HfHubError)
+    await expect(fetchRepoTree(handle({ expandCommits: true }))).rejects.toBeInstanceOf(HfHubError)
     spy.mockRestore()
   })
 
@@ -252,13 +252,13 @@ describe('fetchTree', () => {
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValueOnce(page([fileRow('a.txt')], 'https://h/p2'))
       .mockRejectedValueOnce(new HfHubError('gone', 404, 'EntryNotFound'))
-    expect((await fetchTree(handle())).size).toBe(0)
+    expect((await fetchRepoTree(handle())).size).toBe(0)
     spy.mockRestore()
   })
 
   it('rethrows a real failure', async () => {
     const spy = vi.spyOn(client, 'hubGetResponse').mockRejectedValue(new HfHubError('boom', 500))
-    await expect(fetchTree(handle())).rejects.toThrow('boom')
+    await expect(fetchRepoTree(handle())).rejects.toThrow('boom')
     spy.mockRestore()
   })
 })
@@ -316,7 +316,7 @@ describe('rowOf', () => {
   })
 })
 
-describe('fetchTree page ceiling', () => {
+describe('fetchRepoTree page ceiling', () => {
   it('refuses a listing it could not finish', async () => {
     // The listing is seeded as the mount's whole index, so a partial one
     // reads as complete and every file past the ceiling becomes a
@@ -324,7 +324,7 @@ describe('fetchTree page ceiling', () => {
     const spy = vi
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValue(page([fileRow('a.txt')], 'https://h/next'))
-    await expect(fetchTree(handle())).rejects.toThrow(/listing exceeds/)
+    await expect(fetchRepoTree(handle())).rejects.toThrow(/listing exceeds/)
     spy.mockRestore()
   })
 })

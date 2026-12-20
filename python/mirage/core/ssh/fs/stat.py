@@ -126,7 +126,7 @@ async def realpath(accessor: SSHAccessor, path: PathSpec) -> tuple[PathSpec]:
     return (mounted_path(path, "/" + key),)
 
 
-async def tree(
+async def read_tree(
     accessor: SSHAccessor,
     path_spec: PathSpec,
 ) -> dict[str, FileStat] | None:

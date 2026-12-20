@@ -19,7 +19,7 @@ import { readdir } from './fs/readdir.ts'
 import { rename } from './fs/rename.ts'
 import { rmR } from './fs/rm.ts'
 import { rmdir } from './fs/rmdir.ts'
-import { stat, tree } from './fs/stat.ts'
+import { stat, readTree } from './fs/stat.ts'
 import { unlink } from './fs/unlink.ts'
 import { replace, write } from './fs/write.ts'
 import { ABSENT_WRITE } from '../../cache/types.ts'
@@ -36,7 +36,7 @@ const OPERATIONS = [
   'unlink',
   'rmdir',
   'rmR',
-  'tree',
+  'readTree',
   'copy_source',
   'copy_destination',
   'rename_source',
@@ -89,7 +89,7 @@ describe('case-aliased ancestors', () => {
           operation.endsWith('_destination') ? path : publicPath,
         )
       } else {
-        const ops = { stat, readdir, mkdir, unlink, rmdir, rmR, tree }
+        const ops = { stat, readdir, mkdir, unlink, rmdir, rmR, readTree }
         await ops[operation as keyof typeof ops](accessor, path)
       }
     }

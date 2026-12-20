@@ -29,9 +29,9 @@ const logger = getLogger('mirage.core.github.fs.stat')
  * Every entry under a directory of the repository, each as its row, from one
  * recursive tree. Null when GitHub truncates that tree, which then names only
  * some paths, or when `path` is no directory in it, so the walk's readdir and
- * stat report what is there. Mirrors `tree` in `mirage/core/github/fs/stat.py`.
+ * stat report what is there. Mirrors `read_tree` in `mirage/core/github/fs/stat.py`.
  */
-export async function tree(
+export async function readTree(
   accessor: GitHubAccessor,
   path: PathSpec,
 ): Promise<Map<string, FileStat> | null> {

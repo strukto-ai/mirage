@@ -43,7 +43,7 @@ import { FILE, FLUSH_BYTES, READ_BYTES, SQL, TREE_ENTRY_BYTES } from './constant
 import { mkdir } from './fs/mkdir.ts'
 import { pwrite } from './fs/pwrite.ts'
 import { read } from './fs/read.ts'
-import { readdir, tree } from './fs/readdir.ts'
+import { readdir, readTree } from './fs/readdir.ts'
 import { rename } from './fs/rename.ts'
 import { rmR } from './fs/rm.ts'
 import { setAttrs } from './fs/set_attrs.ts'
@@ -244,7 +244,7 @@ async function sealed(
 }
 
 async function listing(sync: SqlSync): Promise<string[]> {
-  return [...((await tree(sync.accessor, at('/')))?.keys() ?? [])].sort()
+  return [...((await readTree(sync.accessor, at('/')))?.keys() ?? [])].sort()
 }
 
 function inodeCount(driver: TestDriver): number {
@@ -1259,7 +1259,7 @@ describe('SqlSync', () => {
     ])
     receiptOf(await sync.publish(seal, bytes))
     const room = TREE_ENTRY_BYTES + 'link'.length + ENC.encode(target).byteLength
-    const snapshot = (): ReturnType<typeof tree> => tree(sync.accessor, at('/'))
+    const snapshot = (): ReturnType<typeof readTree> => readTree(sync.accessor, at('/'))
 
     driver.seen.length = 0
     expect(await runWithMemory(new MemoryBudget(room - 1, () => 0), snapshot)).toBeNull()

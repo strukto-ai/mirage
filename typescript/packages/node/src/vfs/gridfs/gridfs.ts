@@ -26,7 +26,10 @@ import { create as gridfsCreate } from '../../core/gridfs/fs/create.ts'
 import { exists as gridfsExists } from '../../core/gridfs/fs/exists.ts'
 import { mkdir as gridfsMkdir } from '../../core/gridfs/fs/mkdir.ts'
 import { read as gridfsRead } from '../../core/gridfs/fs/read.ts'
-import { readdir as gridfsReaddir, tree as gridfsTree } from '../../core/gridfs/fs/readdir.ts'
+import {
+  readdir as gridfsReaddir,
+  readTree as gridfsReadTree,
+} from '../../core/gridfs/fs/readdir.ts'
 import { rename as gridfsRename } from '../../core/gridfs/fs/rename.ts'
 import { rmR as gridfsRmR } from '../../core/gridfs/fs/rm.ts'
 import { rmdir as gridfsRmdir } from '../../core/gridfs/fs/rmdir.ts'
@@ -63,7 +66,7 @@ export class GridFSVFS extends BaseVFS {
   override readonly readsRanges: boolean = true
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return gridfsTree(this.accessor, path, handed?.limit)
+    return gridfsReadTree(this.accessor, path, handed?.limit)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {

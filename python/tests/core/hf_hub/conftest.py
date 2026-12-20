@@ -51,7 +51,7 @@ def head(monkeypatch):
 def tree(monkeypatch):
     """The tree a listing walks, answered locally: empty until seeded."""
     mock = AsyncMock(return_value={})
-    monkeypatch.setattr("mirage.core.hf_hub.fs.readdir.fetch_tree", mock)
+    monkeypatch.setattr("mirage.core.hf_hub.fs.readdir.fetch_repo_tree", mock)
     return mock
 
 

@@ -46,7 +46,7 @@ async def stat(accessor: DropboxAccessor, path: PathSpec) -> FileStat:
     return await _stat_from_api(accessor, path)
 
 
-async def tree(
+async def read_tree(
     accessor: DropboxAccessor, path: PathSpec
 ) -> dict[str, FileStat] | None:
     """Every entry under a folder from one recursive ``list_folder``,

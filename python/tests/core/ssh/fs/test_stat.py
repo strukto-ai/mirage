@@ -16,7 +16,7 @@ import asyncssh
 import pytest
 
 from mirage.core.posix.fs.stat import tree_command
-from mirage.core.ssh.fs.stat import attrs_to_file_stat, tree
+from mirage.core.ssh.fs.stat import attrs_to_file_stat, read_tree
 from mirage.types import FileType, PathSpec
 from mirage.utils.dates import epoch_to_iso, wall_ns
 from tests.fixtures.ssh_run import RunAccessor
@@ -39,7 +39,7 @@ async def test_tree_renders_each_entry_as_stat_does():
         b"f 4600 0 1700000004.2 1700000004.0 1000 1000 1 0 sub/b b.md\0"
     )
     accessor = RunAccessor("data", (0, out, b""))
-    rows = await tree(accessor, _scope("in"))
+    rows = await read_tree(accessor, _scope("in"))
     assert accessor.sent == [tree_command("data/in")]
     assert rows is not None
     assert sorted(rows) == ["a.txt", "sub", "sub/b b.md"]
@@ -64,7 +64,7 @@ async def test_tree_renders_each_entry_as_stat_does():
 
 @pytest.mark.asyncio
 async def test_an_empty_directory_has_no_rows():
-    assert await tree(RunAccessor("/", (0, TOP, b"")), _scope()) == {}
+    assert await read_tree(RunAccessor("/", (0, TOP, b"")), _scope()) == {}
 
 
 @pytest.mark.asyncio
@@ -84,7 +84,7 @@ async def test_an_empty_directory_has_no_rows():
     ],
 )
 async def test_anything_but_a_clean_find_leaves_the_walk(answer):
-    assert await tree(RunAccessor("/", answer), _scope()) is None
+    assert await read_tree(RunAccessor("/", answer), _scope()) is None
 
 
 @pytest.mark.parametrize(

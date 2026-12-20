@@ -33,8 +33,8 @@ from mirage.core.dropbox.fs.readdir import readdir as _readdir
 from mirage.core.dropbox.fs.rename import rename as _rename
 from mirage.core.dropbox.fs.rm import rm_r as _rm_r
 from mirage.core.dropbox.fs.rmdir import rmdir as _rmdir
+from mirage.core.dropbox.fs.stat import read_tree as _read_tree
 from mirage.core.dropbox.fs.stat import stat as _stat
-from mirage.core.dropbox.fs.stat import tree as _tree
 from mirage.core.dropbox.fs.unlink import unlink as _unlink
 from mirage.core.dropbox.fs.write import replace as _replace
 from mirage.core.dropbox.fs.write import write as _write
@@ -105,7 +105,7 @@ class DropboxVFS(BaseVFS):
         return await _stat(self.accessor, path)
 
     async def read_tree(self, path: PathSpec) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path)
+        return await _read_tree(self.accessor, path)
 
     async def exists(self, path: PathSpec) -> bool:
         return await _exists(self.accessor, path)

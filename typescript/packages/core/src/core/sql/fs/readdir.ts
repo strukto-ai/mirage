@@ -79,9 +79,9 @@ function treeStats(
 /**
  * Every entry under a directory, each as `stat` answers it,
  * keyed by its relative path. Decline an oversized snapshot so the walk can list directories.
- * Mirrors Python's `tree`.
+ * Mirrors Python's `read_tree`.
  */
-export async function tree(
+export async function readTree(
   accessor: SqlAccessor,
   path: PathSpec,
   limit?: number,

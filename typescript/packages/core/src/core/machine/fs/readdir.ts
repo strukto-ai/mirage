@@ -135,7 +135,7 @@ export async function readdir(
  * @param machines the machines holding the directory.
  * @param path the directory.
  */
-export async function tree(
+export async function readTree(
   accessor: MachineAccessor,
   machines: string[],
   path: PathSpec,

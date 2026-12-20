@@ -13,12 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.core.object_store.fs.readdir import (
+    make_read_tree,
     make_readdir,
-    make_tree,
-    make_walk,
+    make_walk_tree,
 )
 from mirage.core.s3.driver import DRIVER
 
 readdir = make_readdir(DRIVER)
-tree = make_tree(DRIVER)
-walk = make_walk(DRIVER)
+read_tree = make_read_tree(DRIVER)
+walk_tree = make_walk_tree(DRIVER)

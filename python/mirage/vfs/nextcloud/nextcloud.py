@@ -14,8 +14,8 @@ from mirage.core.nextcloud.fs.rename import rename as _rename
 from mirage.core.nextcloud.fs.rm import rm_r as _rm_r
 from mirage.core.nextcloud.fs.rmdir import rmdir as _rmdir
 from mirage.core.nextcloud.fs.set_attrs import set_attrs as _set_attrs
+from mirage.core.nextcloud.fs.stat import read_tree as _read_tree
 from mirage.core.nextcloud.fs.stat import stat as _stat
-from mirage.core.nextcloud.fs.stat import tree as _tree
 from mirage.core.nextcloud.fs.stream import read_stream as _read_stream
 from mirage.core.nextcloud.fs.truncate import truncate as _truncate
 from mirage.core.nextcloud.fs.unlink import unlink as _unlink
@@ -56,7 +56,7 @@ class NextcloudVFS(BaseVFS):
         return await _stat(self.accessor, path)
 
     async def read_tree(self, path: PathSpec) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path)
+        return await _read_tree(self.accessor, path)
 
     async def checksum(
         self,

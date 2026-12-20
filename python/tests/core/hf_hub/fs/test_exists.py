@@ -44,6 +44,6 @@ async def test_exists_is_false_for_an_absence(loaded):
 async def test_exists_lets_a_refusal_through(accessor):
     # "Cannot see the repo" is not "the file is absent".
     refused = AsyncMock(side_effect=HfHubError("expired", 401))
-    with patch("mirage.core.hf_hub.fs.readdir.fetch_tree", refused):
+    with patch("mirage.core.hf_hub.fs.readdir.fetch_repo_tree", refused):
         with pytest.raises(PermissionError):
             await _exists(accessor, ps("a.txt"))

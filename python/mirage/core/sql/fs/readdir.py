@@ -93,14 +93,14 @@ def _tree_stats(
     }
 
 
-async def tree(
+async def read_tree(
     accessor: SqlAccessor,
     path: PathSpec,
     limit: int | None = None,
 ) -> dict[str, FileStat] | None:
     """Every entry under a directory, each as ``stat``
     answers it, keyed by its relative path. Decline an oversized snapshot
-    so the walk can list directories. Mirrors TypeScript's ``tree``."""
+    so the walk can list directories. Mirrors TypeScript's ``readTree``."""
     w = await walk(accessor, path)
     node = target(w)
     if node is None or not is_dir(node):

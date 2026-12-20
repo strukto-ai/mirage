@@ -19,7 +19,7 @@ import { ContentType, type FileStat, FileType, PathSpec } from '../../../types.t
 import { entryAt } from '../../../../tests/workspace/fixtures/handed.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { readdir } from './readdir.ts'
-import { stat, tree } from './stat.ts'
+import { stat, readTree } from './stat.ts'
 import { GitHubRepo, TREES, blobSha } from '../../../../tests/core/github/repo.ts'
 import { onLog } from '../../../test-utils.ts'
 
@@ -188,12 +188,12 @@ describe('the root stat names the head commit', () => {
   })
 })
 
-describe('tree', () => {
+describe('readTree', () => {
   // Mirrors test_tree_answers_each_entry_as_its_listing_does.
   it('answers each entry as its listing does', async () => {
     await repo.create({ 'docs/a.txt': 'alpha', 'docs/sub/b.txt': 'bb', 'top.txt': 't' })
     const accessor = repo.accessor()
-    const found = await tree(accessor, under('/gh/docs'))
+    const found = await readTree(accessor, under('/gh/docs'))
     if (found === null) throw new Error('expected a tree')
     expect([...found.keys()].sort()).toEqual(['a.txt', 'sub', 'sub/b.txt'])
     const listing = await readdir(accessor, under('/gh/docs'))
@@ -203,7 +203,7 @@ describe('tree', () => {
         ['sub', found.get('sub')],
       ]),
     )
-    expect([...((await tree(accessor, ROOT)) ?? new Map()).keys()].sort()).toEqual([
+    expect([...((await readTree(accessor, ROOT)) ?? new Map()).keys()].sort()).toEqual([
       'docs',
       'docs/a.txt',
       'docs/sub',
@@ -216,12 +216,12 @@ describe('tree', () => {
   it('leaves a file and a truncated tree to the walk', async () => {
     await repo.create({ 'docs/a.txt': 'alpha', 'top.txt': 't' })
     const accessor = repo.accessor()
-    expect(await tree(accessor, under('/gh/top.txt'))).toBeNull()
-    expect(await tree(accessor, under('/gh/nope'))).toBeNull()
+    expect(await readTree(accessor, under('/gh/top.txt'))).toBeNull()
+    expect(await readTree(accessor, under('/gh/nope'))).toBeNull()
     await repo.truncate()
     const walker = repo.accessor()
-    expect(await tree(walker, ROOT)).toBeNull()
-    expect(await tree(walker, ROOT)).toBeNull()
+    expect(await readTree(walker, ROOT)).toBeNull()
+    expect(await readTree(walker, ROOT)).toBeNull()
     expect(await repo.count('recursive')).toBe(1)
   })
 })

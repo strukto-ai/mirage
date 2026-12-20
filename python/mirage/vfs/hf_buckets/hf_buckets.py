@@ -19,8 +19,8 @@ from mirage.core.hf_buckets.fs.create import create as _create
 from mirage.core.hf_buckets.fs.exists import exists as _exists
 from mirage.core.hf_buckets.fs.mkdir import mkdir as _mkdir
 from mirage.core.hf_buckets.fs.read import read as _read
+from mirage.core.hf_buckets.fs.readdir import read_tree as _read_tree
 from mirage.core.hf_buckets.fs.readdir import readdir as _readdir
-from mirage.core.hf_buckets.fs.readdir import tree as _tree
 from mirage.core.hf_buckets.fs.rm import rm_r as _rm_r
 from mirage.core.hf_buckets.fs.stat import stat as _stat
 from mirage.core.hf_buckets.fs.stream import read_stream as _read_stream
@@ -74,7 +74,7 @@ class HfBucketsVFS(BaseVFS):
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path, limit)
+        return await _read_tree(self.accessor, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False

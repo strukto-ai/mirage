@@ -17,7 +17,7 @@ import pytest
 from mirage.context import session_context as caller
 from mirage.core.gridfs.fs.exists import exists
 from mirage.core.gridfs.fs.read import read
-from mirage.core.gridfs.fs.readdir import readdir, tree
+from mirage.core.gridfs.fs.readdir import read_tree, readdir
 from mirage.core.gridfs.fs.stat import stat
 from mirage.core.gridfs.fs.stream import read_stream
 from mirage.core.gridfs.fs.unlink import unlink
@@ -90,7 +90,7 @@ async def test_rm_then_the_name_reads_as_gone(store: FakeStore):
     await _seed_and_rm(store)
     accessor = make_accessor()
     assert await readdir(accessor, ROOT) == []
-    assert not await tree(accessor, ROOT)
+    assert not await read_tree(accessor, ROOT)
     assert await exists(accessor, A_TXT) is False
     with pytest.raises(FileNotFoundError):
         await stat(accessor, A_TXT)

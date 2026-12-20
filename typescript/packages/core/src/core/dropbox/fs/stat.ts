@@ -40,9 +40,9 @@ export async function stat(accessor: DropboxAccessor, path: PathSpec): Promise<F
  * entry's place comes from its lowercased path and its name from the entry,
  * as a listing of its folder names it. A folder Dropbox refuses to list (a
  * missing path, a file) resolves null, so the walk's readdir reports it.
- * Mirrors Python's `tree`.
+ * Mirrors Python's `read_tree`.
  */
-export async function tree(
+export async function readTree(
   accessor: DropboxAccessor,
   path: PathSpec,
 ): Promise<Map<string, FileStat> | null> {

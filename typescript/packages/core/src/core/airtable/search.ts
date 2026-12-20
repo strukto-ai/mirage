@@ -16,7 +16,7 @@ import type { AirtableAccessor } from '../../accessor/airtable.ts'
 import { isEnoent } from '../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { recordQueries } from '../../utils/record_search.ts'
-import { listRecords } from './client.ts'
+import { collectRecords } from './client.ts'
 import { AirtableApiError } from './errors.ts'
 import { recordsJsonl } from './normalize.ts'
 import { schemaTable } from './fs/readdir.ts'
@@ -130,11 +130,16 @@ export async function linesContaining(
   const cap = accessor.maxReadRecords
   let records
   try {
-    records = await listRecords(accessor, match.slots.base_id ?? '', match.slots.table_id ?? '', {
-      ...(match.slots.view_id !== undefined ? { view: match.slots.view_id } : {}),
-      formula,
-      maxRecords: cap + 1,
-    })
+    records = await collectRecords(
+      accessor,
+      match.slots.base_id ?? '',
+      match.slots.table_id ?? '',
+      {
+        ...(match.slots.view_id !== undefined ? { view: match.slots.view_id } : {}),
+        formula,
+        maxRecords: cap + 1,
+      },
+    )
   } catch (err) {
     // fetch rejects with a TypeError when the connection fails
     if (!(err instanceof AirtableApiError || err instanceof TypeError)) throw err

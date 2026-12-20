@@ -28,8 +28,8 @@ from mirage.core.sql.fs.mkdir import mkdir as _mkdir
 from mirage.core.sql.fs.pwrite import pwrite as _pwrite
 from mirage.core.sql.fs.read import batch_read as _batch_read
 from mirage.core.sql.fs.read import read as _read
+from mirage.core.sql.fs.readdir import read_tree as _read_tree
 from mirage.core.sql.fs.readdir import readdir as _readdir
-from mirage.core.sql.fs.readdir import tree as _tree
 from mirage.core.sql.fs.rename import rename as _rename
 from mirage.core.sql.fs.rm import rm_r as _rm_r
 from mirage.core.sql.fs.rmdir import rmdir as _rmdir
@@ -235,7 +235,7 @@ class SqlVFS(BaseVFS):
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path, limit)
+        return await _read_tree(self.accessor, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False

@@ -51,7 +51,7 @@ from mirage.core.hf_hub.repo import (
     revision_url,
 )
 from mirage.core.hf_hub.tree import (
-    fetch_tree,
+    fetch_repo_tree,
     filter_repo_paths,
     repo_files,
 )
@@ -321,7 +321,7 @@ async def _listed_or_empty(accessor: HfHubAccessor) -> dict[str, TreeEntry]:
         accessor (HfHubAccessor): the Hub handle for the repository.
     """
     try:
-        return await fetch_tree(accessor)
+        return await fetch_repo_tree(accessor)
     except HfHubError as exc:
         if exc.status not in ABSENT_STATUSES:
             raise

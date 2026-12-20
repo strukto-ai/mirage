@@ -126,7 +126,7 @@ async def list_level(
     return children
 
 
-async def tree(
+async def read_tree(
     accessor: GDriveAccessor,
     path: PathSpec,
     entry: FileStat | None = None,

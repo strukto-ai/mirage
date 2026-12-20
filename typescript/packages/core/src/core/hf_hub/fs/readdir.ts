@@ -17,7 +17,7 @@ import { stripSlash } from '../../../utils/slash.ts'
 import type { HfHubAccessor } from '../../../accessor/hf_hub.ts'
 import { refusalsDenied } from '../lookup.ts'
 import { headCommit, mountVersion } from '../repo.ts'
-import { fetchTree, treeListing } from '../tree.ts'
+import { fetchRepoTree, treeListing } from '../tree.ts'
 
 /**
  * A folder's listing, with every folder below it as seeds.
@@ -32,7 +32,7 @@ export async function readdir(accessor: HfHubAccessor, pathSpec: PathSpec): Prom
   const rel = stripSlash((pathSpec.pattern === null ? pathSpec : pathSpec.dir).mountPath)
   const [head, tree] = await refusalsDenied(pathSpec, async () => {
     const found = (await headCommit(accessor)) || null
-    return [found, await fetchTree(accessor, found ?? undefined)] as const
+    return [found, await fetchRepoTree(accessor, found ?? undefined)] as const
   })
   return treeListing(tree, rel, mountVersion(head, accessor.keyPrefix), pathSpec.virtual)
 }

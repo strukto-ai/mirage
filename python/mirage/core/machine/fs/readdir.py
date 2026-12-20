@@ -121,7 +121,7 @@ async def readdir(
     return [holder_stat(name, merged[name]) for name in sorted(merged)]
 
 
-async def tree(
+async def read_tree(
     accessor: MachineAccessor, machines: list[str], path: PathSpec
 ) -> dict[str, Holder] | None:
     """The copy shown of every entry under a directory on the machines

@@ -101,7 +101,7 @@ SLACK_OPS = frozenset(
 GITHUB_OPS = frozenset(
     {
         "fetch_default_branch",
-        "fetch_tree",
+        "fetch_repo_tree",
         "fetch_head",
         "fetch_dir_page",
         "fetch_blob",
@@ -808,14 +808,14 @@ class _GitHubConnection:
             perform,
         )
 
-    async def fetch_tree(
+    async def fetch_repo_tree(
         self, account: Any, owner: str, repo: str, ref: str
     ) -> tuple[dict[str, Any], bool, Any]:
         async def perform() -> tuple[dict[str, Any], bool, Any]:
-            return await self._fake.fetch_tree(account, owner, repo, ref)
+            return await self._fake.fetch_repo_tree(account, owner, repo, ref)
 
         return await self._network.request(
-            "fetch_tree",
+            "fetch_repo_tree",
             {"owner": owner, "repo": repo, "ref": ref},
             perform,
         )
@@ -939,8 +939,8 @@ def route_github(
         )
         stack.enter_context(
             patch(
-                "mirage.core.github.tree.fetch_tree",
-                new=conn.fetch_tree,
+                "mirage.core.github.tree.fetch_repo_tree",
+                new=conn.fetch_repo_tree,
             )
         )
         stack.enter_context(

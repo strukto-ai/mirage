@@ -69,7 +69,7 @@ async def readdir(accessor: RAMAccessor, path: PathSpec) -> list[FileStat]:
     ]
 
 
-async def tree(
+async def read_tree(
     accessor: RAMAccessor, path: PathSpec, limit: int | None = None
 ) -> dict[str, FileStat] | None:
     """Every key under a directory, each as ``stat`` answers it; None

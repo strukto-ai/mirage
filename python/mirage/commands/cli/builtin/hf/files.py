@@ -25,7 +25,7 @@ from mirage.core.hf_hub.client import repo_url
 from mirage.core.hf_hub.commit import commit
 from mirage.core.hf_hub.constants import EMPTY_COMMIT_WARNING
 from mirage.core.hf_hub.repo import head_commit
-from mirage.core.hf_hub.tree import deletions_for, fetch_tree, repo_files
+from mirage.core.hf_hub.tree import deletions_for, fetch_repo_tree, repo_files
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -51,7 +51,7 @@ async def delete_cmd(
     repo_id, *patterns = list(texts)
     stderr = ""
     hub = hub_for(accessor, repo_id, repo_type_of(fl), fl.as_str("revision"))
-    deletions = deletions_for(repo_files(await fetch_tree(hub)), patterns)
+    deletions = deletions_for(repo_files(await fetch_repo_tree(hub)), patterns)
     reply = await commit(
         hub,
         deletions=deletions,

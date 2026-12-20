@@ -22,7 +22,7 @@ import {
   makeDriver,
   spec,
 } from '../../../../tests/core/object_store/fakes.ts'
-import { makeReaddir, makeTree, makeWalk, walkKey } from './readdir.ts'
+import { makeReaddir, makeReadTree, makeWalkTree, walkKey } from './readdir.ts'
 
 const accessor = new FakeAccessor()
 
@@ -81,11 +81,11 @@ describe('object_store readdir', () => {
   })
 })
 
-// Mirrors the make_tree tests in test_readdir.py.
-describe('object_store makeTree', () => {
+// Mirrors the make_read_tree tests in test_readdir.py.
+describe('object_store makeReadTree', () => {
   it('answers each entry and implied directory', async () => {
     const store = new FakeStore({ 'a.txt': 'hi', 'dir/sub/f.txt': 'x', '/': '' })
-    const found = await makeTree(makeDriver(store))(accessor, spec('/'))
+    const found = await makeReadTree(makeDriver(store))(accessor, spec('/'))
     expect([...(found ?? new Map()).keys()].sort()).toEqual([
       '',
       'a.txt',
@@ -102,8 +102,8 @@ describe('object_store makeTree', () => {
     ['file-and-prefix', { 'dir/a': 'f', 'dir/a/b.txt': 'x' }],
     ['empty-segment', { 'dir/a//b.txt': 'x' }],
   ])('declines what readdir lists its own way: %s', async (_label, objects) => {
-    const tree = makeTree(makeDriver(new FakeStore(objects)))
-    await expect(tree(accessor, spec('/dir'))).resolves.toBeNull()
+    const readTree = makeReadTree(makeDriver(new FakeStore(objects)))
+    await expect(readTree(accessor, spec('/dir'))).resolves.toBeNull()
   })
 
   it('declines a row without a size', async () => {
@@ -114,7 +114,7 @@ describe('object_store makeTree', () => {
         yield { key: 'dir/a.txt' }
       },
     }
-    await expect(makeTree(driver)(accessor, spec('/dir'))).resolves.toBeNull()
+    await expect(makeReadTree(driver)(accessor, spec('/dir'))).resolves.toBeNull()
   })
 
   // Twin of test_tree_answers_none_past_a_walks_limit.
@@ -122,9 +122,9 @@ describe('object_store makeTree', () => {
     const store = new FakeStore(
       Object.fromEntries([0, 1, 2, 3, 4].map((i) => [`dir/f${String(i)}.txt`, 'x'])),
     )
-    const tree = makeTree(makeDriver(store))
-    await expect(tree(accessor, spec('/dir'), 3)).resolves.toBeNull()
-    expect((await tree(accessor, spec('/dir'), 5))?.size).toBe(6)
+    const readTree = makeReadTree(makeDriver(store))
+    await expect(readTree(accessor, spec('/dir'), 3)).resolves.toBeNull()
+    expect((await readTree(accessor, spec('/dir'), 5))?.size).toBe(6)
   })
 })
 
@@ -198,19 +198,19 @@ it('reads a cut listing on until a kept file proves a directory', async () => {
 })
 
 async function walked(
-  walk: ReturnType<typeof makeWalk<FakeAccessor, FakeStore>>,
+  walkTree: ReturnType<typeof makeWalkTree<FakeAccessor, FakeStore>>,
   path: string,
 ): Promise<[string, FileStat][]> {
   const out: [string, FileStat][] = []
-  for await (const batch of walk(accessor, spec(path))) out.push(...batch)
+  for await (const batch of walkTree(accessor, spec(path))) out.push(...batch)
   return out
 }
 
-describe('object_store makeWalk', () => {
+describe('object_store makeWalkTree', () => {
   it("hands on entries in a walk's order", async () => {
     const names = ['a.txt', 'a/b', 'a-b/c', 'a b', 'dir/sub/f.txt', 'dir.txt', 'z']
     const store = new FakeStore(Object.fromEntries(names.map((name) => [name, 'x'])))
-    const found = await walked(makeWalk(makeDriver(store)), '/')
+    const found = await walked(makeWalkTree(makeDriver(store)), '/')
     const own = found.pop()
     expect([own?.[0], own?.[1].type]).toEqual(['', FileType.DIRECTORY])
     const rels = found.map(([rel]) => rel)
@@ -237,7 +237,7 @@ describe('object_store makeWalk', () => {
 
   it('vouches for a marker-only directory', async () => {
     const store = new FakeStore({ 'dir/': '' })
-    const found = await walked(makeWalk(makeDriver(store)), '/dir')
+    const found = await walked(makeWalkTree(makeDriver(store)), '/dir')
     expect(found.map(([rel, row]) => [rel, row.name, row.type])).toEqual([
       ['', 'dir', FileType.DIRECTORY],
     ])
@@ -245,12 +245,12 @@ describe('object_store makeWalk', () => {
 
   it('names nothing for a missing directory', async () => {
     const store = new FakeStore({ 'other/a': 'x' })
-    expect(await walked(makeWalk(makeDriver(store)), '/dir')).toEqual([])
+    expect(await walked(makeWalkTree(makeDriver(store)), '/dir')).toEqual([])
   })
 
   it('lists a name that is a key and a prefix as a directory', async () => {
     const store = new FakeStore({ 'dir/a': 'f', 'dir/a/b.txt': 'x', 'dir/c': 'y' })
-    const found = await walked(makeWalk(makeDriver(store)), '/dir')
+    const found = await walked(makeWalkTree(makeDriver(store)), '/dir')
     expect(found.map(([rel, row]) => [rel, row.type])).toEqual([
       ['a', FileType.DIRECTORY],
       ['a/b.txt', FileType.FILE],
@@ -260,7 +260,7 @@ describe('object_store makeWalk', () => {
 
   it('lists a spaced file its prefix made a directory', async () => {
     const store = new FakeStore({ 'a b': 'f', 'a b/c': 'x', 'a b.txt': 'y' })
-    const found = await walked(makeWalk(makeDriver(store)), '/')
+    const found = await walked(makeWalkTree(makeDriver(store)), '/')
     expect(found.map(([rel, row]) => [rel, row.type])).toEqual([
       ['a b', FileType.DIRECTORY],
       ['a b/c', FileType.FILE],
@@ -291,7 +291,7 @@ describe('object_store makeWalk', () => {
       ],
     ],
   ])('names the directories above an empty segment (%s)', async (_, objects, rows) => {
-    const found = await walked(makeWalk(makeDriver(new FakeStore(objects))), '/dir')
+    const found = await walked(makeWalkTree(makeDriver(new FakeStore(objects))), '/dir')
     expect(found.map(([rel, row]) => [rel, row.type])).toEqual(rows)
   })
 
@@ -303,7 +303,7 @@ describe('object_store makeWalk', () => {
     )
     const pulled: string[] = []
     const base = makeDriver(store)
-    const walk = makeWalk({
+    const walkTree = makeWalkTree({
       ...base,
       listSubtree: async function* (conn, stem) {
         for await (const entry of base.listSubtree(conn, stem)) {
@@ -312,7 +312,7 @@ describe('object_store makeWalk', () => {
         }
       },
     })
-    const batches = walk(accessor, spec('/many'))[Symbol.asyncIterator]()
+    const batches = walkTree(accessor, spec('/many'))[Symbol.asyncIterator]()
     const first = await batches.next()
     await batches.return?.()
     if (first.done === true) throw new Error('the walk handed on no batch')
@@ -330,7 +330,7 @@ describe('object_store makeWalk', () => {
     )
     const pulled: string[] = []
     const base = makeDriver(store)
-    const walk = makeWalk({
+    const walkTree = makeWalkTree({
       ...base,
       listSubtree: async function* (conn, stem) {
         for await (const entry of base.listSubtree(conn, stem)) {
@@ -339,7 +339,7 @@ describe('object_store makeWalk', () => {
         }
       },
     })
-    const batches = walk(accessor, spec('/dir'))[Symbol.asyncIterator]()
+    const batches = walkTree(accessor, spec('/dir'))[Symbol.asyncIterator]()
     const first = await batches.next()
     await batches.return?.()
     if (first.done === true) throw new Error('the walk handed on no batch')

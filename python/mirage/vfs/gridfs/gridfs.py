@@ -22,8 +22,8 @@ from mirage.core.gridfs.fs.create import create as _create
 from mirage.core.gridfs.fs.exists import exists as _exists
 from mirage.core.gridfs.fs.mkdir import mkdir as _mkdir
 from mirage.core.gridfs.fs.read import read as _read
+from mirage.core.gridfs.fs.readdir import read_tree as _read_tree
 from mirage.core.gridfs.fs.readdir import readdir as _readdir
-from mirage.core.gridfs.fs.readdir import tree as _tree
 from mirage.core.gridfs.fs.rename import rename as _rename
 from mirage.core.gridfs.fs.rm import rm_r as _rm_r
 from mirage.core.gridfs.fs.rmdir import rmdir as _rmdir
@@ -79,7 +79,7 @@ class GridFSVFS(BaseVFS):
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path, limit)
+        return await _read_tree(self.accessor, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False

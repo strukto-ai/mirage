@@ -5,7 +5,7 @@ from aioresponses import aioresponses
 from yarl import URL
 
 from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
-from mirage.core.sharepoint.fs.readdir import readdir, tree
+from mirage.core.sharepoint.fs.readdir import read_tree, readdir
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
 
@@ -184,7 +184,7 @@ async def test_tree_above_the_libraries_is_left_to_the_walk(
     exact_cloud_paths, virtual
 ):
     with aioresponses() as m:
-        assert await tree(_accessor(), _sp(virtual)) is None
+        assert await read_tree(_accessor(), _sp(virtual)) is None
         assert not m.requests
 
 
@@ -221,7 +221,7 @@ async def test_tree_of_a_library_batches_its_folders():
                 ]
             },
         )
-        found = await tree(_accessor(), _sp("/sp/Engineering/Documents"))
+        found = await read_tree(_accessor(), _sp("/sp/Engineering/Documents"))
         sent = m.requests[("POST", URL(f"{_BASE}/$batch"))][0].kwargs["json"]
     assert sorted(found) == ["readme.md", "src", "src/main.py"]
     assert sent["requests"][0]["url"] == (

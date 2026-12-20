@@ -32,7 +32,7 @@ import { rename as dropboxRename } from '../../core/dropbox/fs/rename.ts'
 import { rmR as dropboxRmR } from '../../core/dropbox/fs/rm.ts'
 import { rmdir as dropboxRmdir } from '../../core/dropbox/fs/rmdir.ts'
 import { filesContaining as dropboxFilesContaining } from '../../core/dropbox/search.ts'
-import { stat as dropboxStat, tree as dropboxTree } from '../../core/dropbox/fs/stat.ts'
+import { stat as dropboxStat, readTree as dropboxReadTree } from '../../core/dropbox/fs/stat.ts'
 import { unlink as dropboxUnlink } from '../../core/dropbox/fs/unlink.ts'
 import { replace as dropboxReplace, write as dropboxWrite } from '../../core/dropbox/fs/write.ts'
 import { truncateByRewrite } from '../../core/generic/rewrite.ts'
@@ -82,7 +82,7 @@ export class DropboxVFS extends BaseVFS {
   override readonly readsRanges: boolean = true
 
   override readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
-    return dropboxTree(this.accessor, path)
+    return dropboxReadTree(this.accessor, path)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {

@@ -58,7 +58,7 @@ async def readdir(
     )
 
 
-async def tree(
+async def read_tree(
     accessor: SharePointAccessor, path: PathSpec, limit: int | None = None
 ) -> dict[str, FileStat] | None:
     """Every item under a folder of a document library, each as its

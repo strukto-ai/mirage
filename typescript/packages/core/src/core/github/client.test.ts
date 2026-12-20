@@ -25,7 +25,7 @@ import {
   streamRaw,
 } from './client.ts'
 import { RAW_BASE } from './constants.ts'
-import { fetchDirTree, fetchDirPage, fetchTree } from './tree.ts'
+import { fetchDirTree, fetchDirPage, fetchRepoTree } from './tree.ts'
 
 interface Seen {
   url: string
@@ -396,7 +396,7 @@ describe('tree reference encoding', () => {
     async (ref) => {
       REPLY = { status: 200, body: '{"tree":[],"truncated":false}' }
       const client = transport()
-      await fetchTree(client, 'o', 'r', ref)
+      await fetchRepoTree(client, 'o', 'r', ref)
       await fetchDirPage(client, 'o', 'r', ref)
       await fetchDirTree(client, 'o', 'r', ref)
       expect(SEEN.map(({ url }) => url)).toEqual([

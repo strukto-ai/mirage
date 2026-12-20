@@ -139,7 +139,7 @@ export async function refreshTree(accessor: GitHubAccessor): Promise<{
   version: string | null
 } | null> {
   const generation = accessor.generation
-  const { tree, truncated, sha } = await fetchTree(
+  const { tree, truncated, sha } = await fetchRepoTree(
     accessor.account.transport,
     accessor.owner,
     accessor.repo,
@@ -204,7 +204,7 @@ export async function pointRow(
  *   `truncated` flag, and the head commit sha, or null when the response
  *   names none.
  */
-export async function fetchTree(
+export async function fetchRepoTree(
   transport: GitHubTransport,
   owner: string,
   repo: string,

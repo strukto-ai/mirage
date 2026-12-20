@@ -18,7 +18,7 @@ import type { FileStat, PathSpec } from '../../../types.ts'
 import { efbig, enoent, isEnoent } from '../../../errors/fs.ts'
 import { makeRead, perKind, type ReadWindow } from '../../hierarchy/fs/read.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
-import { listBases, listRecords, listTables, recordPages } from '../client.ts'
+import { listBases, collectRecords, listTables, recordPages } from '../client.ts'
 import { AirtableApiError } from '../errors.ts'
 import { normalizeBase, normalizeTable, recordsJsonl } from '../normalize.ts'
 import { schemaTable } from './readdir.ts'
@@ -65,7 +65,7 @@ async function readTableJson(
   return jsonBytes(normalizeTable(table, match.slots.base_id ?? ''))
 }
 
-async function renderRecords(
+async function readRecordWindow(
   accessor: AirtableAccessor,
   match: ScopeMatch,
   path: PathSpec,
@@ -81,7 +81,7 @@ async function renderRecords(
   const wanted = limit === null ? cap + 1 : Math.min(skip + limit, cap + 1)
   let found: Record<string, unknown>[]
   try {
-    found = await listRecords(accessor, match.slots.base_id ?? '', match.slots.table_id ?? '', {
+    found = await collectRecords(accessor, match.slots.base_id ?? '', match.slots.table_id ?? '', {
       ...(view !== undefined ? { view } : {}),
       maxRecords: wanted,
     })
@@ -103,7 +103,7 @@ function readRecords(
   _parent: FileStat | null,
   window: ReadWindow,
 ): Promise<Uint8Array> {
-  return renderRecords(accessor, match, path, undefined, window)
+  return readRecordWindow(accessor, match, path, undefined, window)
 }
 
 async function readView(
@@ -115,7 +115,7 @@ async function readView(
   window: ReadWindow,
 ): Promise<Uint8Array> {
   ensureListed(path, entry)
-  return renderRecords(accessor, match, path, match.slots.view_id ?? '', window)
+  return readRecordWindow(accessor, match, path, match.slots.view_id ?? '', window)
 }
 
 export const read = makeRead<AirtableAccessor>(

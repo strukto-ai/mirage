@@ -41,11 +41,13 @@ async def _blob_stream(config, owner, repo, blob_sha):
 def tree_calls(monkeypatch):
     calls = []
 
-    async def _fetch_tree(config, owner, repo, ref):
+    async def _fetch_repo_tree(config, owner, repo, ref):
         calls.append((owner, repo, ref))
         return dict(TREE), False, None
 
-    monkeypatch.setattr("mirage.core.github.tree.fetch_tree", _fetch_tree)
+    monkeypatch.setattr(
+        "mirage.core.github.tree.fetch_repo_tree", _fetch_repo_tree
+    )
     return calls
 
 
@@ -98,7 +100,7 @@ async def test_an_empty_repo_hydrates_once(tree_calls, monkeypatch):
         tree_calls.append((owner, repo, ref))
         return {}, False, None
 
-    monkeypatch.setattr("mirage.core.github.tree.fetch_tree", _empty)
+    monkeypatch.setattr("mirage.core.github.tree.fetch_repo_tree", _empty)
     vfs = GitHubVFS(CONFIG, "o", "r", "main")
     for _ in range(3):
         await ensure_tree(vfs.accessor)
@@ -176,7 +178,7 @@ async def test_always_reads_current_github_blob_after_probe(
 ):
     sha = "v1"
 
-    async def fetch_tree(*args, **kwargs):
+    async def fetch_repo_tree(*args, **kwargs):
         return (
             {"f.txt": TreeEntry(path="f.txt", type="blob", sha=sha, size=2)},
             False,
@@ -189,7 +191,9 @@ async def test_always_reads_current_github_blob_after_probe(
     async def fetch_blob(config, owner, repo, blob_sha):
         return blob_sha.encode()
 
-    monkeypatch.setattr("mirage.core.github.tree.fetch_tree", fetch_tree)
+    monkeypatch.setattr(
+        "mirage.core.github.tree.fetch_repo_tree", fetch_repo_tree
+    )
     monkeypatch.setattr(
         "mirage.core.github.tree.fetch_dir_page", fetch_dir_page
     )

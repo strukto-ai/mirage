@@ -30,7 +30,7 @@ from mirage.core.gdrive.fs.rm import rm_r as _rm_r
 from mirage.core.gdrive.fs.rmdir import rmdir as _rmdir
 from mirage.core.gdrive.fs.set_attrs import set_attrs as _set_attrs
 from mirage.core.gdrive.fs.stat import stat as _stat
-from mirage.core.gdrive.fs.tree import tree as _tree
+from mirage.core.gdrive.fs.tree import read_tree as _read_tree
 from mirage.core.gdrive.fs.truncate import truncate as _truncate
 from mirage.core.gdrive.fs.unlink import unlink as _unlink
 from mirage.core.gdrive.fs.write import write as _write
@@ -127,7 +127,7 @@ class GoogleDriveVFS(BaseVFS):
         entry: FileStat | None = None,
         limit: int | None = None,
     ) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path, entry, limit)
+        return await _read_tree(self.accessor, path, entry, limit)
 
     async def write(
         self,

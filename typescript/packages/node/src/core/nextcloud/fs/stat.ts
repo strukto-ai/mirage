@@ -36,10 +36,10 @@ export function statOf(
  * listing, from Nextcloud's file search: a page of a thousand per request,
  * where a walk sends one per folder. Null from a server without the search,
  * for a path it cannot find or that is a file, and when a file comes back
- * without its length, which only a stat of it fills. Mirrors `tree` in
+ * without its length, which only a stat of it fills. Mirrors `read_tree` in
  * `mirage/core/nextcloud/fs/stat.py`.
  */
-export async function tree(
+export async function readTree(
   accessor: NextcloudAccessor,
   path: PathSpec,
 ): Promise<Map<string, FileStat> | null> {
