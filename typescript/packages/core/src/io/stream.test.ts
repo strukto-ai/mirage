@@ -24,8 +24,10 @@ import {
   ensureStream,
   feed,
   rechunk,
+  sliceStream,
   yieldBytes,
 } from './stream.ts'
+import { YIELD_CALLS } from './yield_budget.ts'
 
 async function* fromChunks(chunks: Uint8Array[]): AsyncIterable<Uint8Array> {
   await Promise.resolve()
@@ -41,6 +43,45 @@ async function collect(stream: AsyncIterable<Uint8Array>): Promise<string> {
   for await (const c of stream) out.push(new TextDecoder().decode(c))
   return out.join('')
 }
+
+it('returns a custom iterator exactly once when a window ends mid-chunk', async () => {
+  let pulls = 0
+  let closes = 0
+  const source: AsyncIterableIterator<Uint8Array> = {
+    [Symbol.asyncIterator]() {
+      return this
+    },
+    next() {
+      pulls++
+      return Promise.resolve({ done: false, value: encode('abc') })
+    },
+    return() {
+      closes++
+      return Promise.resolve({ done: true, value: undefined })
+    },
+  }
+  const window = sliceStream(source, 1, 1)
+  expect(await collect(window)).toBe('b')
+  await window.return()
+  expect([pulls, closes]).toEqual([1, 1])
+})
+
+it.each(['', 'x'])('yields while skipping ready chunks of %j', async (text) => {
+  const part = encode(text)
+  async function* source(): AsyncGenerator<Uint8Array> {
+    await Promise.resolve()
+    let turned = false
+    setImmediate(() => {
+      turned = true
+    })
+    for (let i = 0; i < YIELD_CALLS; i++) yield part
+    expect(turned).toBe(true)
+    yield encode('ab')
+    throw new Error('read past the requested window')
+  }
+  const window = sliceStream(source(), part.byteLength * YIELD_CALLS, 1)
+  expect(await collect(window)).toBe('a')
+})
 
 describe('drain', () => {
   it('consumes all chunks from a stream', async () => {

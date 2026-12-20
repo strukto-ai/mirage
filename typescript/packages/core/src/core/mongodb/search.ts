@@ -15,11 +15,9 @@
 import type { MongoDBAccessor } from '../../accessor/mongodb.ts'
 import type { PathSpec } from '../../types.ts'
 import { recordQueries } from '../../utils/record_search.ts'
-import { iterDocuments } from './client.ts'
 import { entityGuard } from './readdir.ts'
 import { detectScope } from './scope.ts'
-import { applyElision, elisionPaths, renderDoc } from './stream.ts'
-import { PRIMARY_KEY } from './types.ts'
+import { documentLines } from './stream.ts'
 
 // The words a document's line holds whatever its keys and strings say:
 // Extended JSON's type wrappers and their keys, the JSON literals, a double's
@@ -166,23 +164,5 @@ export async function linesContaining(
   const queries = recordQueries(text, RECORD_KEYS, false)
   if (queries === null) return null
   await entityGuard(accessor, match, path.virtual)
-  return matching(accessor, match.slots.database ?? '', match.slots.name ?? '', queries)
-}
-
-async function* matching(
-  accessor: MongoDBAccessor,
-  database: string,
-  name: string,
-  queries: readonly string[],
-): AsyncIterableIterator<Uint8Array> {
-  const elide = elisionPaths(accessor, database, name)
-  const encoder = new TextEncoder()
-  for await (const doc of iterDocuments(accessor, database, name, {
-    filter: holdsFilter(queries),
-    sort: { [PRIMARY_KEY]: 1 },
-    batchSize: 100,
-  })) {
-    const final = elide.size > 0 ? applyElision(doc, elide) : doc
-    yield encoder.encode(`${renderDoc(final)}\n`)
-  }
+  return documentLines(accessor, match, { filter: holdsFilter(queries) })
 }

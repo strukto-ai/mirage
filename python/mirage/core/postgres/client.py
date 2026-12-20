@@ -283,9 +283,7 @@ async def fetch_bounded_rows(
         limit (int): maximum rows to inspect.
         max_bytes (int): maximum JSONL bytes to transfer.
     """
-    columns = {
-        column["name"] for column in await fetch_columns(conn, schema, name)
-    }
+    columns = await column_names(conn, schema, name)
     pk = await fetch_row_key(conn, schema, name)
     rows = await fetch_bounded_query(
         conn,
@@ -336,6 +334,20 @@ async def fetch_bounded_query(
     return [
         {k: v for k, v in dict(row).items() if k != marker} for row in rows
     ]
+
+
+async def column_names(
+    conn: asyncpg.Connection, schema: str, entity: str
+) -> set[str]:
+    """A relation's column names, which a byte-bounded page keeps its
+    size marker clear of.
+
+    Args:
+        conn (asyncpg.Connection): the connection.
+        schema (str): the owning schema.
+        entity (str): the relation.
+    """
+    return {c["name"] for c in await fetch_columns(conn, schema, entity)}
 
 
 async def fetch_columns(

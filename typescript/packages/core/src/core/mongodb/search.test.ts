@@ -74,6 +74,43 @@ describe('linesContaining', () => {
     ])
   })
 
+  it('closes the cursor after the first match when the reader stops', async () => {
+    const events: string[] = []
+    const driver = stubMongoDriver({
+      listDatabases: () => Promise.resolve(['shop']),
+      listCollections: () => Promise.resolve(['orders']),
+      iterDocuments: async function* <T>() {
+        try {
+          const docs = [0, 1].map((_id) => ({ _id, who: 'lovelace' }))
+          for await (const doc of arrayIter(docs)<T>()) {
+            events.push('read')
+            yield doc
+          }
+        } finally {
+          events.push('closed')
+        }
+      },
+    })
+    const accessor = new MongoDBAccessor(driver, MongoDBConfig.parse({ uri: 'mongodb://h' }))
+    const answer = await linesContaining(accessor, path(), 'lovelace')
+    expect(events).toEqual([])
+    if (answer === null) throw new Error('expected a stream')
+    for await (const line of answer) {
+      expect(new TextDecoder().decode(line)).toBe('{"_id": 0, "who": "lovelace"}\n')
+      break
+    }
+    expect(events).toEqual(['read', 'closed'])
+  })
+
+  it('refuses a hidden collection before opening a cursor', async () => {
+    const asked: [string, string, MongoIterOptions | undefined][] = []
+    const accessor = accessorOf([], asked, { databases: ['other'] })
+    await expect(linesContaining(accessor, path(), 'lovelace')).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    expect(asked).toEqual([])
+  })
+
   it.each([
     ['date', "a date's wrapper key"],
     ['oid', "an ObjectId's wrapper key"],

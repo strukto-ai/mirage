@@ -58,7 +58,7 @@ class MountRow:
             a command's walk resolves through beside the mount's.
         calls (frozenset[str]): the functions the mount's VFS answers
             itself: each dispatcher call it defines, and ``read_range``
-            when its reads fetch only the range asked for.
+            when the backend accepts byte windows.
         keeps_listings (bool): the mount keeps listings past the command
             that fetched them (an index ttl above zero), so a stat it
             answers may come from one as it was then.

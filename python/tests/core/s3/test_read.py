@@ -29,6 +29,7 @@ from mirage.core.generic.constants import LINE_WINDOW
 from mirage.core.object_store.driver import ObjectMeta
 from mirage.core.s3 import read as read_module
 from mirage.core.s3.client import create_s3_client
+from mirage.observe.context import RecordingScope
 from mirage.types import FileRead, PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.s3 import S3VFS, S3Config
@@ -126,6 +127,75 @@ async def _rows(vfs: BaseVFS, paths: list[PathSpec], **options) -> dict:
 
 def _specs(*keys: str) -> list[PathSpec]:
     return [PathSpec.from_str_path("/" + key) for key in keys]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("offset", "size", "expected"),
+    [(2, 3, b"\na2"), (7, None, b"3\n"), (99, 2, b"")],
+)
+async def test_read_slices_a_store_ignoring_range(
+    s3_mount, monkeypatch, offset, size, expected
+):
+    vfs = s3_mount()
+    config = vfs.accessor.config
+    client = await vfs.accessor.cached_client(lambda: create_s3_client(config))
+    get = client.get_object
+    path = PathSpec.from_str_path("/d/a.txt")
+    with Workspace({"/d": vfs}) as ws:
+        if offset < len(FILES["a.txt"]):
+            assert await ws.vfs.read(path, offset, size) == expected
+
+        async def whole(**kwargs):
+            kwargs.pop("Range")
+            return await get(**kwargs)
+
+        monkeypatch.setattr(client, "get_object", whole)
+        assert await ws.vfs.read(path, offset, size) == expected
+
+
+@pytest.mark.asyncio
+async def test_ignored_range_stops_and_closes_before_the_suffix(
+    s3_mount, monkeypatch
+):
+    vfs = s3_mount()
+    config = vfs.accessor.config
+    client = await vfs.accessor.cached_client(lambda: create_s3_client(config))
+
+    class Body:
+        closes = 0
+
+        async def iter_chunks(self, size):
+            yield b"01"
+            yield b"2345"
+            pytest.fail("read past the requested window")
+
+        def close(self):
+            self.closes += 1
+
+    body = Body()
+
+    async def whole(**kwargs):
+        assert kwargs["Range"] == "bytes=1-3"
+        return {
+            "Body": body,
+            "ContentLength": 12,
+            "ResponseMetadata": {"HTTPStatusCode": 200},
+            "ETag": '"tag"',
+            "VersionId": "v3",
+        }
+
+    monkeypatch.setattr(client, "get_object", whole)
+    scope = RecordingScope()
+    try:
+        data = await read_module.read(vfs.accessor, _specs("a.txt")[0], 1, 3)
+    finally:
+        scope.close()
+    assert data == b"123"
+    assert [(r.bytes, r.fingerprint, r.revision) for r in scope.records] == [
+        (6, "tag", "v3")
+    ]
+    assert body.closes == 1
 
 
 @pytest.mark.asyncio

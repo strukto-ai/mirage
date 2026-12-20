@@ -21,6 +21,7 @@ from mirage.core.api.paginate import (
     HAS_MORE_PAGES,
     PageShape,
     cursor_items,
+    cursor_pages,
     has_more_cursor,
     offset_cursor,
 )
@@ -139,6 +140,7 @@ def test_the_default_shape_is_notions():
     assert HAS_MORE_PAGES.items_key == "results"
     assert has_more_cursor({"has_more": True, "next_cursor": "c"}) == "c"
     assert has_more_cursor({"has_more": False, "next_cursor": "c"}) is None
+    assert has_more_cursor({"has_more": "false", "next_cursor": "c"}) is None
     assert offset_cursor({"offset": ""}) is None
 
 
@@ -148,3 +150,28 @@ async def test_empty_limit_avoids_the_request(limit):
     pager = _Pager([])
     assert await cursor_items(pager.fetch, max_results=limit) == []
     assert pager.cursors == []
+
+
+@pytest.mark.asyncio
+async def test_pages_use_a_custom_shape_for_records_and_continuation():
+    pager = _Pager([{"records": [1], "offset": "c1"}, {"records": [2]}])
+    shape = PageShape(items_key="records", next_cursor=offset_cursor)
+    pages = [page async for page in cursor_pages(pager.fetch, shape=shape)]
+    assert pages == [[1], [2]]
+    assert pager.cursors == [None, "c1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [0, 2, 3])
+async def test_page_limit_stops_before_the_next_request(limit):
+    pager = _Pager(
+        [
+            {"results": [1, 2], "has_more": True, "next_cursor": "c1"},
+            {"results": [3, 4], "has_more": True, "next_cursor": "c2"},
+        ]
+    )
+    pages = [
+        page async for page in cursor_pages(pager.fetch, max_results=limit)
+    ]
+    assert pages == {0: [], 2: [[1, 2]], 3: [[1, 2], [3]]}[limit]
+    assert pager.cursors == [None, "c1"][: len(pages)]

@@ -254,9 +254,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    */
   readonly listingsPin: string | null = null
   /**
-   * Whether `read` fetches a byte window from the store itself. When false
-   * the caller reads the whole file and slices it, so `read` is only ever
-   * handed a window by a VFS that sets this.
+   * Whether `read` accepts offset and size. Otherwise the mount takes the
+   * requested window from the bytes or stream the backend returns.
    */
   readonly readsRanges: boolean = false
 
@@ -401,11 +400,13 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * an `async *` one that yields chunks. Mirage collects a stream for a
    * caller that needs the bytes whole and hands bytes to a streaming caller
    * as one chunk. A window reaches this only when `readsRanges` is set: the
-   * caller otherwise reads the whole file and slices it. A window comes with
-   * `handed.version`, the token of the stat its reader sized the file by
-   * (`FileStat.fingerprint`), and a read that checks it fails with EIO once
-   * the file is another version, so the windows of one reading are one
-   * version of the file, as the reads through one descriptor are.
+   * mount otherwise takes the window from the bytes or stream. Release
+   * resources in a finally block so a consumer can stop before EOF.
+   * The workspace handles the caller's stream option.
+   * A window comes with `handed.version`, the fingerprint of the stat its
+   * reader sized the file by. A read that checks it fails with EIO if the
+   * version has changed so a reader never combines windows from different
+   * file versions.
    * Throw MissingPathError only if the key also rules out a directory,
    * including one implied by deeper keys.
    */

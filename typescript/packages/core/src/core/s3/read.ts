@@ -16,6 +16,8 @@ import type { S3Accessor } from '../../accessor/s3.ts'
 import { publishRead } from '../../cache/context.ts'
 import { boundedMapStream } from '../../concurrency/limiter.ts'
 import { eacces, enoent, fsError } from '../../errors/fs.ts'
+import { sliceStream } from '../../io/stream.ts'
+import { materialize } from '../../io/types.ts'
 import { record, revisionFor, startOp } from '../../observe/context.ts'
 import type { FileRead, ReadRange } from '../../types.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
@@ -23,6 +25,7 @@ import { rawPathOf } from '../../utils/key_prefix.ts'
 import { getLogger } from '../../utils/log.ts'
 import { isUnsatisfiableRange, rangeHeader } from '../../utils/ranges.ts'
 import { stripSlash } from '../../utils/slash.ts'
+import { bodyChunks } from '../api/client.ts'
 import { LINE_WINDOW } from '../generic/constants.ts'
 import { leadingLines, trailingLines } from '../generic/lines.ts'
 import { objectStat } from '../object_store/stat.ts'
@@ -70,6 +73,13 @@ export async function read(
   options: ReadRange = {},
   version: string | null = null,
 ): Promise<Uint8Array> {
+  interface GetResponse {
+    Body?: AsyncIterable<Uint8Array> | { transformToWebStream(): ReadableStream<Uint8Array> }
+    ContentRange?: string
+    ETag?: string
+    VersionId?: string
+    $metadata?: { httpStatusCode?: number }
+  }
   const virtual = path.virtual
   const rawPath = rawPathOf(path)
   // `virtual` retains the mount prefix (e.g. /s3/foo) for snapshot records;
@@ -89,18 +99,35 @@ export async function read(
   if (range !== null) input.Range = range
   const timer = startOp()
   try {
-    const resp = (await (
-      client as unknown as {
-        send: (cmd: unknown) => Promise<{ Body?: unknown; ETag?: string; VersionId?: string }>
+    const resp = await (client as unknown as { send(cmd: unknown): Promise<GetResponse> }).send(
+      new GetObjectCommand(input),
+    )
+    // A gateway may ignore Range and return the entire object.
+    let bytes: Uint8Array
+    let received = 0
+    if (
+      range !== null &&
+      resp.$metadata?.httpStatusCode === 200 &&
+      !resp.ContentRange &&
+      resp.Body
+    ) {
+      const source =
+        Symbol.asyncIterator in resp.Body
+          ? resp.Body
+          : bodyChunks(resp.Body.transformToWebStream(), undefined, false)
+      async function* counted(): AsyncIterable<Uint8Array> {
+        for await (const chunk of source) {
+          received += chunk.byteLength
+          yield chunk
+        }
       }
-    ).send(new GetObjectCommand(input))) as {
-      Body?: unknown
-      ETag?: string
-      VersionId?: string
+      bytes = await materialize(sliceStream(counted(), options.offset, options.size))
+    } else {
+      bytes = await streamToBuffer(resp.Body)
+      received = bytes.byteLength
     }
-    const bytes = await streamToBuffer(resp.Body)
     const { fingerprint, revision } = fpRevFromS3Response(resp)
-    record('read', virtual, VFSName.S3, bytes.byteLength, timer, {
+    record('read', virtual, VFSName.S3, received, timer, {
       fingerprint,
       revision,
     })

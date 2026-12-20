@@ -444,13 +444,46 @@ describe('Mount.call', () => {
     const ram = new RAMVFS()
     ram.store.files.set('/f', new Uint8Array(16))
     const budget = new MemoryBudget(8, () => 0)
+    const built = makeMount(MountMode.WRITE, new Built())
+    await expect(runWithMemory(budget, () => built.call('read', '/ram/f'))).rejects.toThrow(
+      MemoryExhausted,
+    )
     await expect(
-      runWithMemory(budget, () => makeMount(MountMode.WRITE, new Built()).call('read', '/ram/f')),
+      runWithMemory(budget, () => built.call('read', '/ram/f', [], { size: 1 })),
     ).rejects.toThrow(MemoryExhausted)
     const read = await runWithMemory(budget, () =>
       makeMount(MountMode.WRITE, ram).call('read', '/ram/f'),
     )
     expect((read as Uint8Array).byteLength).toBe(16)
+  })
+
+  it('closes a stream without ranges after the requested bytes', async () => {
+    class WindowStream extends StubVFS {
+      closed = 0
+      override async *read(path: PathSpec): AsyncIterable<Uint8Array> {
+        try {
+          const rec = recordStream('read', path.virtual, this.name)
+          if (rec !== null) rec.fingerprint = 'v1'
+          yield await Promise.resolve(new TextEncoder().encode('abc'))
+          yield new TextEncoder().encode('def')
+          throw new Error('read past the requested window')
+        } finally {
+          this.closed++
+        }
+      }
+    }
+    const vfs = new WindowStream()
+    const mount = new MountEntry({ prefix: '/s/', vfs })
+    const path = PathSpec.fromStrPath('/s/f')
+    const budget = new MemoryBudget(2, () => 0)
+    const [data, version] = await readVersioned(path, () =>
+      runWithMemory(budget, () => mount.call('read', path.virtual, [], { offset: 2, size: 2 })),
+    )
+    expect([data, version, vfs.closed]).toEqual([new TextEncoder().encode('cd'), null, 1])
+    await expect(
+      runWithMemory(budget, () => mount.call('read', path.virtual, [], { offset: 2, size: 3 })),
+    ).rejects.toThrow(MemoryExhausted)
+    expect(vfs.closed).toBe(2)
   })
 
   it('throws on unknown op', async () => {

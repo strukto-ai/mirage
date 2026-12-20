@@ -14,7 +14,13 @@
 
 import { describe, expect, it } from 'vitest'
 import { PaginationStalledError } from './errors.ts'
-import { HAS_MORE_PAGES, cursorItems, hasMoreCursor, offsetCursor } from './paginate.ts'
+import {
+  HAS_MORE_PAGES,
+  cursorItems,
+  cursorPages,
+  hasMoreCursor,
+  offsetCursor,
+} from './paginate.ts'
 
 class Pager {
   readonly cursors: (string | null)[] = []
@@ -98,6 +104,33 @@ describe('cursorItems', () => {
     expect(HAS_MORE_PAGES.itemsKey).toBe('results')
     expect(hasMoreCursor({ has_more: true, next_cursor: 'c' })).toBe('c')
     expect(hasMoreCursor({ has_more: false, next_cursor: 'c' })).toBeNull()
+    expect(hasMoreCursor({ has_more: 'false', next_cursor: 'c' })).toBeNull()
     expect(offsetCursor({ offset: '' })).toBeNull()
+  })
+})
+
+describe('cursorPages', () => {
+  it('uses a custom shape for both the records and the continuation', async () => {
+    const pager = new Pager([{ records: [1], offset: 'c1' }, { records: [2] }])
+    const shape = { itemsKey: 'records', nextCursor: offsetCursor }
+    const pages = []
+    for await (const page of cursorPages(pager.fetch, shape)) pages.push(page)
+    expect(pages).toEqual([[1], [2]])
+    expect(pager.cursors).toEqual([null, 'c1'])
+  })
+
+  it.each([
+    { limit: 0, expected: [] },
+    { limit: 2, expected: [[1, 2]] },
+    { limit: 3, expected: [[1, 2], [3]] },
+  ])('stops before the next request at $limit items', async ({ limit, expected }) => {
+    const pager = new Pager([
+      { results: [1, 2], has_more: true, next_cursor: 'c1' },
+      { results: [3, 4], has_more: true, next_cursor: 'c2' },
+    ])
+    const pages = []
+    for await (const page of cursorPages(pager.fetch, HAS_MORE_PAGES, limit)) pages.push(page)
+    expect(pages).toEqual(expected)
+    expect(pager.cursors).toEqual([null, 'c1'].slice(0, pages.length))
   })
 })

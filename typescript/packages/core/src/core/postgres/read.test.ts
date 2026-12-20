@@ -21,7 +21,7 @@ vi.mock('./client.ts', () => ({
   fetchRows: vi.fn(),
   fetchBoundedRows: vi.fn(),
   fetchRowKey: vi.fn(),
-  fetchColumns: vi.fn(),
+  columnNames: vi.fn(),
   fetchLastRows: vi.fn(),
   fetchRowsAfter: vi.fn(),
   // The line calls prove the entity directory first, through the guards,
@@ -43,7 +43,7 @@ import { PostgresConfig } from '../../vfs/postgres/config.ts'
 import type { PgDriver } from './_driver.ts'
 import * as client from './client.ts'
 import * as _schema from './_schema_json.ts'
-import { firstLines, follow, lastLines, lineCount, read, readStream, rowLine } from './read.ts'
+import { firstLines, follow, lastLines, lineCount, read, readStream } from './read.ts'
 
 const STUB_DRIVER: PgDriver = {
   query: () => Promise.resolve({ rows: [], rowCount: 0 }),
@@ -315,14 +315,6 @@ describe('whole-read byte budget', () => {
   })
 })
 
-// Twin of test_a_row_line_spells_numbers_as_typescript_does.
-it('spells a row line number as JSON.stringify does', () => {
-  const row = { a: 1e19, b: 0.00001, c: 3.4e38, d: { n: [1.5e-7, 2.0] } }
-  expect(rowLine(row)).toBe(
-    '{"a":10000000000000000000,"b":0.00001,"c":3.4e+38,"d":{"n":[1.5e-7,2]}}',
-  )
-})
-
 describe('read stand-ins', () => {
   const ROWS = new PathSpec({
     virtual: '/public/tables/users/rows.jsonl',
@@ -342,9 +334,9 @@ describe('read stand-ins', () => {
     vi.mocked(client.countRows).mockReset()
     vi.mocked(client.fetchRows).mockReset()
     vi.mocked(client.fetchRowKey).mockResolvedValue([])
-    vi.mocked(client.fetchColumns).mockResolvedValue([
-      { name: 'id', type: 'int4', nullable: false },
-    ])
+    vi.mocked(client.columnNames)
+      .mockReset()
+      .mockResolvedValue(new Set(['id']))
     vi.mocked(client.listSchemas).mockImplementation((_accessor, allow) =>
       Promise.resolve(['public', 'secret'].filter((s) => allow == null || allow.includes(s))),
     )
@@ -395,6 +387,19 @@ describe('read stand-ins', () => {
       2,
       new Set(['id']),
     ])
+  })
+
+  it('skips page metadata for a keyless stream', async () => {
+    vi.mocked(client.estimateSize).mockResolvedValue([1, 10])
+    vi.mocked(client.fetchBoundedRows).mockResolvedValue([{ id: 1 }])
+    vi.mocked(client.fetchRowsAfter).mockClear()
+    const chunks = []
+    for await (const chunk of readStream(makeAccessor(), ROWS, null, ENTITY)) {
+      chunks.push(decode(chunk))
+    }
+    expect(chunks).toEqual(['{"id":1}\n'])
+    expect(client.columnNames).not.toHaveBeenCalled()
+    expect(client.fetchRowsAfter).not.toHaveBeenCalled()
   })
 
   // Twin of test_a_keyed_table_streams_in_pages_up_to_its_ceiling.

@@ -19,8 +19,9 @@ import type { Limit, MountMode, PathSpec } from '../types.ts'
  * What the namespace's reader knows about one mount: its prefix, its VFS's
  * name (recorded on each op), its mode as it is now, which sessions are told
  * of it (null for every one), the functions the VFS answers itself (the
- * dispatcher's names, `read_range` for a ranged read), the globs its search
- * covers (null for every file) and its VFS's `walkLimit` (-1 for no cap).
+ * dispatcher's names, `read_range` when the backend accepts byte windows),
+ * the globs its search covers (null for every file) and its VFS's `walkLimit`
+ * (-1 for no cap).
  * Mirrors Python's `MountRow`.
  */
 export interface MountRow {

@@ -16,7 +16,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import aclosing
 from dataclasses import replace
 from functools import partial
-from typing import Any, TypeVar
+from typing import Any, TypedDict, TypeVar, Unpack
 from urllib.parse import quote, urlencode
 
 import aiohttp
@@ -235,7 +235,36 @@ async def webhook_payloads(
     )
 
 
+class RecordOptions(TypedDict, total=False):
+    """Options shared by the paged and collected record requests."""
+
+    view: str | None
+    formula: str | None
+    max_records: int | None
+    fields: Sequence[str]
+    sort: Sequence[str]
+
+
 async def list_records(
+    accessor: AirtableAccessor,
+    base_id: str,
+    table_id: str,
+    **options: Unpack[RecordOptions],
+) -> list[dict[str, Any]]:
+    """Collect the pages in table or view order.
+
+    Args:
+        accessor (AirtableAccessor): the account.
+        base_id (str): the base.
+        table_id (str): the table, by id or by name.
+        **options (RecordOptions): the options of :func:`record_pages`.
+    """
+    pages = record_pages(accessor, base_id, table_id, **options)
+    async with aclosing(pages):
+        return [record async for page in pages for record in page]
+
+
+async def record_pages(
     accessor: AirtableAccessor,
     base_id: str,
     table_id: str,
@@ -245,8 +274,8 @@ async def list_records(
     max_records: int | None = None,
     fields: Sequence[str] = (),
     sort: Sequence[str] = (),
-) -> list[dict[str, Any]]:
-    """A table's records in the API's order, or a view's.
+) -> AsyncGenerator[list[dict[str, Any]], None]:
+    """Yield one page at a time in table or view order.
 
     Without a view Airtable calls the order arbitrary; it is the order
     the table hands out, stable between calls, and the only one a
@@ -261,12 +290,18 @@ async def list_records(
         formula (str | None): an Airtable formula (``filterByFormula``);
             only the records it is true for are listed.
         max_records (int | None): stop after this many records, both on
-            the wire (``maxRecords``) and in the collector.
+            the wire (``maxRecords``) and across all pages.
         fields (Sequence[str]): only these fields, by id or by name.
         sort (Sequence[str]): fields to sort by, the first foremost, each
             ascending unless it ends in ``:desc``.
     """
-    params = _record_params(view, formula, max_records)
+    params: Params = {"pageSize": PAGE_SIZE}
+    if view is not None:
+        params["view"] = view
+    if formula is not None:
+        params["filterByFormula"] = formula
+    if max_records is not None:
+        params["maxRecords"] = max_records
     if fields:
         params["fields[]"] = list(fields)
     for index, key in enumerate(sort):
@@ -275,66 +310,16 @@ async def list_records(
             field, direction = key, "asc"
         params[f"sort[{index}][field]"] = field
         params[f"sort[{index}][direction]"] = direction
-    records = await cursor_items(
-        partial(
-            _page,
-            accessor,
-            base_id,
-            _table_path(base_id, table_id),
-            params,
-        ),
-        max_results=max_records,
-        shape=RECORDS,
-    )
-    return as_rows(records)
-
-
-async def record_pages(
-    accessor: AirtableAccessor,
-    base_id: str,
-    table_id: str,
-    *,
-    view: str | None = None,
-    max_records: int | None = None,
-) -> AsyncGenerator[list[dict[str, Any]], None]:
-    """A table's records as :func:`list_records` lists them, one page at
-    a time, the next page fetched only when the caller pulls it.
-
-    Args:
-        accessor (AirtableAccessor): the account.
-        base_id (str): the base.
-        table_id (str): the table, by id or by name.
-        view (str | None): a view, by id or by name; its filter and
-            order apply.
-        max_records (int | None): stop after this many records on the
-            wire (``maxRecords``).
-    """
     pages = cursor_pages(
         partial(
-            _page,
-            accessor,
-            base_id,
-            _table_path(base_id, table_id),
-            _record_params(view, None, max_records),
+            _page, accessor, base_id, _table_path(base_id, table_id), params
         ),
         shape=RECORDS,
+        max_results=max_records,
     )
     async with aclosing(pages):
         async for page in pages:
             yield as_rows(page)
-
-
-def _record_params(
-    view: str | None, formula: str | None, max_records: int | None
-) -> Params:
-    params: Params = {"pageSize": PAGE_SIZE}
-    if view is not None:
-        params["view"] = view
-    if formula is not None:
-        params["filterByFormula"] = formula
-    if max_records is not None:
-        params["maxRecords"] = max_records
-    return params
 
 
 async def get_record(

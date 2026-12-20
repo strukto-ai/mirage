@@ -12,8 +12,10 @@ from mirage.commands.builtin.grep_stream import (
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.pipe import CAPACITY
 from mirage.io.types import IOResult, materialize
-from mirage.types import MountMode
+from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
@@ -122,3 +124,55 @@ async def test_grep_lines_gnu_answers(line, stdout, stderr, status):
             await io.stderr_str(),
             io.exit_code,
         ) == (stdout, stderr, status)
+
+
+_ROWS = (b"hit first\n",) + (b"miss\n",) * 14 + (b"hit last\n",)
+# A shell writer may fill the pipe past the chunk its reader accepted.
+_PIPE_PULLS = 1 + CAPACITY // CHUNK_SIZE
+
+
+class _StreamedRAM(RAMVFS):
+    reads_ranges = False
+    pulled = 0
+    closed = False
+    eof = False
+
+    async def read(self, path: PathSpec) -> AsyncIterator[bytes]:
+        try:
+            for row in _ROWS:
+                self.pulled += 1
+                yield row.ljust(CHUNK_SIZE - 1, b"x") + b"\n"
+            self.eof = True
+        finally:
+            self.closed = True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "bound"),
+    [
+        ("head -n 1 /data/log", "hit first\n", 1),
+        ("grep -m 1 hit /data/log", "hit first\n", 1),
+        ("cat /data/log | head -n 1", "hit first\n", _PIPE_PULLS),
+        ("cat /data/log | grep -m 1 hit", "hit first\n", _PIPE_PULLS),
+        ("cat /data/log | grep -q hit", "", _PIPE_PULLS),
+        ("cat /data/log | grep hit", "hit first\nhit last\n", None),
+    ],
+)
+async def test_shell_closes_the_backend_when_the_reader_stops(
+    line, stdout, bound
+):
+    files = _StreamedRAM()
+    with Workspace({"/data": files}, mode=MountMode.WRITE) as ws:
+        await ws.shell(f"truncate -s {len(_ROWS) * CHUNK_SIZE} /data/log")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, "", 0)
+        assert files.closed
+        if bound is None:
+            assert files.eof and files.pulled == len(_ROWS)
+        else:
+            assert not files.eof and 0 < files.pulled <= bound

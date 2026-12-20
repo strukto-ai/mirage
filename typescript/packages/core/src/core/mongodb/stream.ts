@@ -16,6 +16,7 @@ import { stripSlash } from '../../utils/slash.ts'
 import { type DBRef, EJSON, type Long } from 'bson'
 import type { MongoDBAccessor } from '../../accessor/mongodb.ts'
 import { PathSpec } from '../../types.ts'
+import type { MongoIterOptions } from './_driver.ts'
 import {
   countDocuments,
   findDocuments,
@@ -67,11 +68,7 @@ export function applyElision(
   return out
 }
 
-export function elisionPaths(
-  accessor: MongoDBAccessor,
-  database: string,
-  name: string,
-): Set<string> {
+function elisionPaths(accessor: MongoDBAccessor, database: string, name: string): Set<string> {
   const key = `${database}.${name}`
   const fields = accessor.config.elideFields[key] ?? []
   return new Set(fields)
@@ -157,19 +154,26 @@ export async function* readStream(
   // (a redirect, a runtime's open), so it proves the collection itself
   // rather than trusting the names in the path.
   await entityGuard(accessor, scope, ps.virtual)
-  const elide = elisionPaths(accessor, scope.slots.database ?? '', scope.slots.name ?? '')
-  const batchSize = options.batchSize ?? 100
-  for await (const doc of iterDocuments(
-    accessor,
-    scope.slots.database ?? '',
-    scope.slots.name ?? '',
-    {
-      sort: { [PRIMARY_KEY]: 1 },
-      batchSize,
-    },
-  )) {
+  yield* documentLines(accessor, scope, options)
+}
+
+/** Stream a guarded collection or view in documents.jsonl order. */
+export async function* documentLines(
+  accessor: MongoDBAccessor,
+  scope: ScopeMatch,
+  { filter, batchSize = 100 }: Pick<MongoIterOptions, 'filter' | 'batchSize'> = {},
+): AsyncIterableIterator<Uint8Array> {
+  const database = scope.slots.database ?? ''
+  const name = scope.slots.name ?? ''
+  const elide = elisionPaths(accessor, database, name)
+  const encoder = new TextEncoder()
+  for await (const doc of iterDocuments(accessor, database, name, {
+    ...(filter === undefined ? {} : { filter }),
+    sort: { [PRIMARY_KEY]: 1 },
+    batchSize,
+  })) {
     const final = elide.size > 0 ? applyElision(doc, elide) : doc
-    yield new TextEncoder().encode(`${renderDoc(final)}\n`)
+    yield encoder.encode(`${renderDoc(final)}\n`)
   }
 }
 

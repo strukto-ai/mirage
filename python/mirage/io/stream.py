@@ -28,6 +28,7 @@ from mirage.concurrency.limiter import owned_task, settle
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.types import ByteSource, materialize  # noqa: F401
+from mirage.io.yield_budget import YieldBudget
 
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -427,15 +428,20 @@ def slice_stream(
         skipped, remaining = offset, size
         if remaining == 0:
             return
+        budget = YieldBudget()
         async for part in ensure_stream(source):
-            cut = min(skipped, len(part))
-            skipped -= cut
-            part = part[cut:]
+            # Skipped and empty chunks never reach the consumer's budget.
+            if len(part) <= skipped:
+                skipped -= len(part)
+                await budget.run()
+                continue
+            if skipped:
+                part = part[skipped:]
+                skipped = 0
             if remaining is not None:
                 part = part[:remaining]
                 remaining -= len(part)
-            if part:
-                yield part
+            yield part
             if remaining == 0:
                 return
 

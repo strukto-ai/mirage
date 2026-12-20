@@ -16,13 +16,12 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
-import asyncpg
 import orjson
 
 from mirage.accessor.postgres import PostgresAccessor
 from mirage.core.hierarchy.read import make_read, per_kind
 from mirage.core.hierarchy.scope import ScopeMatch
-from mirage.core.postgres import client
+from mirage.core.postgres import client, normalize
 from mirage.core.postgres._schema_json import (
     build_database_json,
     build_entity_schema_json,
@@ -30,7 +29,6 @@ from mirage.core.postgres._schema_json import (
 from mirage.core.postgres.readdir import entity_guard
 from mirage.core.postgres.scope import detect_scope
 from mirage.core.postgres.semantic import build_entity_semantic_json
-from mirage.core.render.json import ecma_numbers
 from mirage.errors.fs import efbig
 from mirage.types import FileStat, PathSpec
 
@@ -101,17 +99,6 @@ async def _read_entity_rows(
     )
 
 
-def row_line(row: dict[str, Any]) -> str:
-    """One row as rows.jsonl spells it, each number as ECMAScript's
-    ``Number::toString`` does (``number_text``), as TypeScript's
-    ``JSON.stringify`` writes it.
-
-    Args:
-        row (dict[str, Any]): a canonicalized row.
-    """
-    return orjson.dumps(ecma_numbers(row), default=str).decode()
-
-
 async def read_rows(
     accessor: PostgresAccessor,
     schema: str,
@@ -179,15 +166,12 @@ async def read_rows(
             )
     if data is None or whole and len(data) > cfg.max_read_rows:
         raise efbig(path)
-    if not data:
-        return b""
-    body = bytearray()
-    for row in data:
-        line = (row_line(row) + "\n").encode()
-        if whole and len(body) + len(line) > cfg.max_read_bytes:
-            raise efbig(path)
-        body.extend(line)
-    return bytes(body)
+    if not whole:
+        return _lines(data)
+    body = normalize.bounded_jsonl(data, cfg.max_read_bytes)
+    if body is None:
+        raise efbig(path)
+    return body
 
 
 async def _first_rows(
@@ -228,7 +212,7 @@ def _lines(rows: list[dict[str, Any]]) -> bytes:
     Args:
         rows (list[dict[str, Any]]): canonicalized rows.
     """
-    return b"".join((row_line(row) + "\n").encode() for row in rows)
+    return b"".join(normalize.row_line(row) for row in rows)
 
 
 async def _last_rows(
@@ -327,7 +311,8 @@ async def read_stream(
         pool = await accessor.pool()
         async with pool.acquire() as conn:
             pk = await client.fetch_row_key(conn, schema, entity)
-            columns = await _column_names(conn, schema, entity)
+            if pk:
+                columns = await client.column_names(conn, schema, entity)
     if not pk:
         yield await read(accessor, path, None, parent)
         return
@@ -355,7 +340,7 @@ async def read_stream(
             continue
         page = bytearray()
         for row in rows:
-            line = (row_line(row) + "\n").encode()
+            line = normalize.row_line(row)
             rows_out += 1
             bytes_out += len(line)
             if rows_out > cfg.max_read_rows or bytes_out > cfg.max_read_bytes:
@@ -367,22 +352,6 @@ async def read_stream(
             yield bytes(page)
         if len(rows) < limit:
             return
-
-
-async def _column_names(
-    conn: asyncpg.Connection, schema: str, entity: str
-) -> set[str]:
-    """A relation's column names, which a byte-bounded page keeps its
-    size marker clear of.
-
-    Args:
-        conn (asyncpg.Connection): the connection.
-        schema (str): the owning schema.
-        entity (str): the relation.
-    """
-    return {
-        c["name"] for c in await client.fetch_columns(conn, schema, entity)
-    }
 
 
 async def _follow_rows(
@@ -418,7 +387,7 @@ async def _follow_rows(
         rows, after = await client.fetch_last_rows(
             conn, schema, entity, pk, max(min(n, cap + 1), 1)
         )
-        columns = await _column_names(conn, schema, entity)
+        columns = await client.column_names(conn, schema, entity)
     if len(rows) > cap:
         raise efbig(path)
     return _followed_rows(

@@ -14,13 +14,12 @@
 
 import type { DifyAccessor } from '../../accessor/dify.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
-import { sliceWindow } from '../../utils/ranges.ts'
+import { sliceStream } from '../../io/stream.ts'
+import { materialize } from '../../io/types.ts'
 import { fileEntry } from '../hierarchy/probe.ts'
 import { joinLines } from '../slug_tree/read.ts'
 import { scalarString } from '../slug_tree/rows.ts'
-import { getDocumentSegments, iterSegmentPages } from './client.ts'
-
-const ENC = new TextEncoder()
+import { iterSegmentPages } from './client.ts'
 
 export function segmentText(segment: Record<string, unknown>): string {
   return scalarString(segment.content) ?? ''
@@ -29,9 +28,8 @@ export function segmentText(segment: Record<string, unknown>): string {
 /**
  * Read a document, optionally only a byte range of it.
  *
- * A document is rendered here from its segments, so its bytes do not exist
- * until we make them and the window can only be taken afterwards, the same
- * way the rendered branches of gdrive, slack and discord take theirs.
+ * Offsets count rendered UTF-8 bytes, including segment separators.
+ * Pull pages only through the end of the requested window.
  *
  * Args:
  *   accessor: Dify accessor.
@@ -45,10 +43,11 @@ export async function read(
   entry: FileStat | null = null,
   options?: { offset?: number; size?: number },
 ): Promise<Uint8Array> {
-  const found = fileEntry(path, entry)
-  const segments = await getDocumentSegments(accessor, String(found.extra.document_id))
-  const rendered = ENC.encode(segments.map((segment) => segmentText(segment)).join('\n'))
-  return sliceWindow(rendered, options?.offset ?? 0, options?.size ?? null)
+  if (options?.size === 0) {
+    fileEntry(path, entry)
+    return new Uint8Array()
+  }
+  return materialize(sliceStream(readStream(accessor, path, entry), options?.offset, options?.size))
 }
 
 export async function* readStream(

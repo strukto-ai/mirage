@@ -36,6 +36,9 @@ from mirage.core.s3.driver import DRIVER, _quoted, meta_of
 from mirage.core.s3.types import S3Conn
 from mirage.errors.fs import eacces, enoent, fs_error
 from mirage.errors.types import FsCondition
+from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.stream import slice_stream
+from mirage.io.types import materialize
 from mirage.observe.context import record, revision_for, start_op
 from mirage.types import FileRead, PathSpec
 from mirage.utils.key_prefix import raw_path_of
@@ -107,13 +110,34 @@ async def read(
     try:
         resp = await client.get_object(**kwargs)
         async with closing_body(resp["Body"]) as body:
-            data = cast(bytes, await body.read())
+            # A gateway may ignore Range and return the entire object.
+            status = resp.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if (
+                window is not None
+                and status == 200
+                and not resp.get("ContentRange")
+            ):
+                received = 0
+
+                async def counted() -> AsyncIterator[bytes]:
+                    nonlocal received
+                    async with aclosing(
+                        body.iter_chunks(CHUNK_SIZE)
+                    ) as chunks:
+                        async for chunk in chunks:
+                            received += len(chunk)
+                            yield chunk
+
+                data = await materialize(slice_stream(counted(), offset, size))
+            else:
+                data = cast(bytes, await body.read())
+                received = len(data)
         fingerprint, revision = _fp_rev_from_s3_response(resp)
         record(
             "read",
             virtual,
             "s3",
-            len(data),
+            received,
             timer,
             fingerprint=fingerprint,
             revision=revision,

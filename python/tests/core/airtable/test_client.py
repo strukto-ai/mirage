@@ -14,6 +14,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Any
 
 import pytest
@@ -29,6 +30,7 @@ from mirage.core.airtable.client import (
     list_comments,
     list_records,
     list_tables,
+    record_pages,
     update_records,
 )
 from mirage.core.airtable.errors import AirtableAPIError
@@ -103,6 +105,29 @@ async def test_list_records_pages_through_every_offset(airtable_account):
     assert "offset" not in calls[0]
     assert calls[1]["offset"] and calls[2]["offset"] != calls[1]["offset"]
     assert all(c["pageSize"] == "100" for c in calls)
+
+
+@pytest.mark.asyncio
+async def test_record_pages_apply_options_and_stop_on_close(airtable_account):
+    pages = record_pages(
+        airtable_account.accessor(),
+        ROADMAP,
+        FEATURES,
+        formula=DONE_FORMULA,
+        fields=["Priority"],
+        sort=["Priority:desc"],
+        max_records=4,
+    )
+    assert await airtable_account.record_queries() == []
+    async with aclosing(pages):
+        first = await anext(pages)
+        assert [r["fields"] for r in first] == [
+            {"Priority": 7},
+            {"Priority": 5},
+            {"Priority": 3},
+        ]
+    [call] = await airtable_account.record_queries()
+    assert call["maxRecords"] == "4"
 
 
 @pytest.mark.asyncio
