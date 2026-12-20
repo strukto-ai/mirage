@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import AsyncIterator, Sequence
 from unittest.mock import ANY, patch
 
 import pytest
@@ -14,9 +15,11 @@ from mirage.commands.builtin.generic.wc import (
 )
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.errors.fs import enoent
 from mirage.io.types import PathRecord, materialize
 from mirage.rs import run_stream
-from mirage.types import FileStat, MountMode, PathSpec
+from mirage.types import FileRead, FileStat, FileType, MountMode, PathSpec
+from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
@@ -796,6 +799,75 @@ async def test_wc_asks_the_sizes_of_operands_no_batch_read_answered_together() -
             "wc: /m/y: No such file or directory\n"
             "wc: /m/z: No such file or directory\n"
         )
+        assert vfs.most == 3
+    finally:
+        await ws.close()
+
+
+UNSIZED = {"a": b"x", "b": b"xx", "c": b"xxx"}
+
+
+class UnsizedVFS(BaseVFS):
+    """A mount whose stat knows no size and whose batch read answers stats
+    alone, so ``wc -c`` reads each file; a read waits for the others to
+    arrive, a bounded number of loop turns so reads made one at a time
+    still finish, counting how many run at once."""
+
+    name = "unsized"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.running = 0
+        self.most = 0
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        if not path.vfs_path:
+            return FileStat(name="/", type=FileType.DIRECTORY)
+        if path.vfs_path not in UNSIZED:
+            raise enoent(path)
+        return FileStat(name=path.vfs_path, type=FileType.FILE)
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        self.running += 1
+        self.most = max(self.most, self.running)
+        try:
+            for _ in range(200):
+                if self.running >= len(UNSIZED):
+                    break
+                await asyncio.sleep(0)
+            return UNSIZED[path.vfs_path][offset:][:size]
+        finally:
+            self.running -= 1
+
+    def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> AsyncIterator[FileRead] | None:
+        if first_lines != 0:
+            return None
+        return self._stats(paths)
+
+    async def _stats(
+        self, paths: Sequence[PathSpec]
+    ) -> AsyncIterator[FileRead]:
+        for path in paths:
+            if path.vfs_path in UNSIZED:
+                yield FileRead(path, b"", await self.stat(path))
+
+
+@pytest.mark.asyncio
+async def test_wc_reads_the_files_a_stat_gives_no_size_together() -> None:
+    vfs = UnsizedVFS()
+    ws = Workspace({"/m": vfs})
+    try:
+        io = await ws.shell("wc -c /m/a /m/b /m/c")
+        assert io.exit_code == 0
+        assert await io.stdout_str() == "1 /m/a\n2 /m/b\n3 /m/c\n6 total\n"
         assert vfs.most == 3
     finally:
         await ws.close()

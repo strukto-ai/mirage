@@ -32,8 +32,7 @@ import { listedNames } from '../utils/files0.ts'
 import { mountsOf } from '../utils/links.ts'
 import type { MountView } from '../../../view/types.ts'
 import { chunks } from '../../../io/cooperative.ts'
-import { boundedMap } from '../../../concurrency/limiter.ts'
-import { atOffsets } from '../utils/operands.ts'
+import { atOffsets, eachOperand } from '../utils/operands.ts'
 import { formatRecords } from '../utils/output.ts'
 import { isStdin, regularInput, resolveSource, stdinStream } from '../utils/stream.ts'
 
@@ -307,7 +306,7 @@ async function formatMulti(
   paths: readonly PathSpec[],
   parsed: WcFlags,
   ctx: Context,
-  stream: ReadStreamFn,
+  stream: ReadStreamFn<[path: PathSpec, signal?: AbortSignal]>,
   listedFrom: string | null,
   lineCount?: (p: PathSpec) => Promise<number | null>,
   sizeOf?: (p: PathSpec) => Promise<number | null>,
@@ -333,20 +332,29 @@ async function formatMulti(
   let unsized = false
   const stdinSized = paths.some((p) => isStdin(p)) ? await stdinSize(ctx.stdin) : null
   // Sizes taken from stats are asked together, as many as the mount takes at
-  // once, so operands no batch read answered (missing ones) cost one round.
+  // once, so operands no batch read answered (missing ones) cost one round; a
+  // file whose stat gives no size is read and counted in it.
   const together =
     paths[0] === undefined ? 1 : (mountsOf(ctx)?.concurrentReads?.(paths[0].virtual) ?? 1)
   const presized =
     sized !== null && listedFrom === null && paths.length > 1 && together > 1
-      ? await boundedMap(
+      ? await eachOperand(
           paths,
-          (p): Promise<{ size: number | null } | { error: unknown } | null> =>
-            isStdin(p)
-              ? Promise.resolve(null)
-              : sized(p).then(
-                  (size) => ({ size }),
-                  (error: unknown) => ({ error }),
-                ),
+          async (p, stop): Promise<{ size: number | null } | { error: unknown } | null> => {
+            if (isStdin(p)) return null
+            try {
+              // Once another operand has failed, a read not yet sent is never
+              // sent, its own stat out or not, and one under way stops at its
+              // next pull.
+              const size =
+                (await sized(p)) ??
+                (await wc(chunks(stream(p, stop), stop, false), ctx, parsed)).bytes
+              return { size }
+            } catch (error) {
+              if (!isFsError(error)) throw error
+              return { error }
+            }
+          },
           together,
         )
       : null
@@ -442,7 +450,7 @@ export async function wcGeneric(
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
-  stream: ReadStreamFn,
+  stream: ReadStreamFn<[path: PathSpec, signal?: AbortSignal]>,
   lineCount?: (p: PathSpec) => Promise<number | null>,
   sizeOf?: (p: PathSpec) => Promise<number | null>,
   statSize?: (p: PathSpec) => Promise<number | null>,

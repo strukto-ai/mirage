@@ -24,6 +24,7 @@ import { fsErrorLine } from '../../../errors/render.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { boundedMap } from '../../../concurrency/limiter.ts'
+import { abortable, hasAborted, makeAbortError } from '../../../utils/abort.ts'
 import { OPERAND_CONCURRENCY } from '../constants.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -180,6 +181,64 @@ function statted(
     },
     OPERAND_CONCURRENCY,
   )
+}
+
+/**
+ * Each item's `fn`, `workers` at once, a slot taking the next item as soon as
+ * its call ends, answered in item order as a loop over the items answers
+ * them: the first item in order whose `fn` throws is the one that throws
+ * here. Once one has, the items after it are told to stop through their
+ * `stop`, which their work checks before each call it makes, and are no
+ * longer waited on, and none is started; those before it run on, as one of
+ * them may still fail first. Mirrors Python's `each_operand`, whose work is
+ * cancelled instead.
+ */
+export async function eachOperand<T, R>(
+  items: readonly T[],
+  fn: (item: T, stop: AbortSignal) => Promise<R>,
+  workers = OPERAND_CONCURRENCY,
+): Promise<R[]> {
+  const answers = new Array<R>(items.length)
+  const failures = new Map<number, unknown>()
+  const running = new Map<number, AbortController>()
+  const remaining = items.entries()
+  let first = items.length
+  const worker = async (): Promise<void> => {
+    for (const [index, item] of remaining) {
+      if (index > first) return
+      const stop = new AbortController()
+      running.set(index, stop)
+      try {
+        answers[index] = await abortable(fn(item, stop.signal), stop.signal)
+      } catch (failure) {
+        // Stopped for an earlier item's failure, which is the one thrown.
+        if (stop.signal.aborted) continue
+        failures.set(index, failure)
+        if (index < first) {
+          first = index
+          for (const [later, other] of running) if (later > index) other.abort()
+        }
+      } finally {
+        running.delete(index)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, workers), items.length) }, worker))
+  if (failures.size > 0) throw failures.get(Math.min(...failures.keys()))
+  return answers
+}
+
+/**
+ * `fn`, refused with `stop`'s abort instead of started once `stop` has fired,
+ * as the command's files refuse a call once the line's signal has: how an
+ * operand's work under `eachOperand` asks the backend for nothing more once
+ * told to stop.
+ */
+export function guarded<A extends unknown[], R>(
+  stop: AbortSignal,
+  fn: (...args: A) => Promise<R>,
+): (...args: A) => Promise<R> {
+  return (...args) => (hasAborted(stop) ? Promise.reject(makeAbortError(stop)) : fn(...args))
 }
 
 /**

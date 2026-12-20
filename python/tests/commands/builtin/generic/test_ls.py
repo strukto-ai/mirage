@@ -283,6 +283,132 @@ async def test_ls_stats_directory_operands_only_for_metadata_sorts(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "options,asked,out",
+    [
+        (
+            {"sort_by": LsSortBy.NONE},
+            "readdir",
+            b"/a:\nitem\n\n/b:\nitem\n\n/c:\nitem\n",
+        ),
+        (
+            {"sort_by": LsSortBy.NONE, "list_dir": True},
+            "stat",
+            b"/a\n/b\n/c\n",
+        ),
+        (
+            {"sort_by": LsSortBy.TIME},
+            "stat",
+            b"/c:\nitem\n\n/b:\nitem\n\n/a:\nitem\n",
+        ),
+    ],
+    ids=["listing", "list_dir", "time_sort"],
+)
+async def test_ls_asks_for_its_operands_together(options, asked, out):
+    # The first operand's answer comes last; what ls prints still
+    # follows the operands.
+    paths = ["/a", "/b", "/c"]
+    tree = {
+        path: replace(_dir(path[1:]), modified=f"2026-01-0{day}T00:00:00Z")
+        for path, day in zip(paths, (1, 2, 3))
+    }
+    tree.update({f"{path}/item": _file("item") for path in paths})
+    readdir, stat = _make_fs_backend(tree)
+    flight = {"now": 0, "peak": 0}
+
+    def tracked(call, name):
+        async def run(p: PathSpec, *args, **kwargs):
+            if name == asked and p.virtual in paths:
+                flight["now"] += 1
+                flight["peak"] = max(flight["peak"], flight["now"])
+                for _ in range(len(paths) - paths.index(p.virtual)):
+                    await asyncio.sleep(0)
+                flight["now"] -= 1
+            return await call(p, *args, **kwargs)
+
+        return run
+
+    output, io = await ls(
+        [_spec(p) for p in paths],
+        readdir=tracked(readdir, "readdir"),
+        stat=tracked(stat, "stat"),
+        **options,
+    )
+    assert await materialize(output) == out
+    assert (io.exit_code, io.stderr or b"") == (LS_OK, b"")
+    assert flight["peak"] == len(paths)
+
+
+@pytest.mark.asyncio
+async def test_ls_lists_recursive_operands_one_at_a_time():
+    # Under -R a probe may read its operand's whole subtree into the
+    # walk's cache, which keeps only the subtree a depth-first walk is in.
+    paths = ["/a", "/b", "/c"]
+    tree = {path: _dir(path[1:]) for path in paths}
+    tree.update({f"{path}/item": _file("item") for path in paths})
+    readdir, stat = _make_fs_backend(tree)
+    flight = {"now": 0, "peak": 0}
+
+    async def listing(p: PathSpec, *args, **kwargs) -> list[str]:
+        flight["now"] += 1
+        flight["peak"] = max(flight["peak"], flight["now"])
+        for _ in range(3):
+            await asyncio.sleep(0)
+        flight["now"] -= 1
+        return await readdir(p, *args, **kwargs)
+
+    output, io = await ls(
+        [_spec(p) for p in paths], readdir=listing, stat=stat, recursive=True
+    )
+    assert (
+        await materialize(output) == b"/a:\nitem\n\n/b:\nitem\n\n/c:\nitem\n"
+    )
+    assert (io.exit_code, io.stderr or b"") == (LS_OK, b"")
+    assert flight["peak"] == 1
+
+
+@pytest.mark.asyncio
+async def test_ls_asks_nothing_more_about_the_other_operands_once_one_fails():
+    # An operand failing with an error ls does not report per operand fails
+    # the command. After that, /b's listing would land but none of its
+    # entries is stat'ed, and /c's batch stat would land but its listing is
+    # never asked.
+    held = asyncio.Event()
+    listed: list[str] = []
+    asked: list[str] = []
+
+    async def failing(p: PathSpec, *args, **kwargs) -> list[str]:
+        listed.append(p.virtual)
+        if p.virtual == "/a":
+            for _ in range(3):
+                await asyncio.sleep(0)
+            raise RuntimeError("backend down")
+        await held.wait()
+        return [f"{p.virtual}/x", f"{p.virtual}/y"]
+
+    async def counted(p: PathSpec, *args, **kwargs) -> FileStat:
+        asked.append(p.virtual)
+        return _file(p.virtual.rsplit("/", 1)[-1])
+
+    async def batch_stat(p: PathSpec) -> FileStat | None:
+        if p.virtual == "/c":
+            await held.wait()
+        return None
+
+    with pytest.raises(RuntimeError, match="backend down"):
+        await ls(
+            [_spec("/a"), _spec("/b"), _spec("/c")],
+            readdir=failing,
+            stat=counted,
+            indicator=LsIndicator.CLASSIFY,
+            batch_stat=batch_stat,
+        )
+    held.set()
+    await asyncio.sleep(0)
+    assert (listed, asked) == (["/a", "/b"], [])
+
+
+@pytest.mark.asyncio
 async def test_ls_all_measures_each_name_once_for_width_sort():
     tree = {"/": _dir("/")}
     for name in ("apple.txt", "Banana.txt", "CHERRY.txt"):

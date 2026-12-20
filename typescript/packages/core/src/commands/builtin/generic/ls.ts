@@ -17,7 +17,8 @@ import { FlagView } from '../../spec/flag_view.ts'
 import { REFUSED } from '../../spec/constants.ts'
 import type { ParsedFlagValue } from '../../spec/types.ts'
 import { mountKey, mountPrefixOf, underPath } from '../../../utils/key_prefix.ts'
-import { atOffsets, say } from '../utils/operands.ts'
+import { atOffsets, eachOperand, guarded, say } from '../utils/operands.ts'
+import { OPERAND_CONCURRENCY } from '../constants.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import {
   LINK_TARGET_KEY,
@@ -958,8 +959,7 @@ async function sortOperands(
   timeKind: LsTimeKind,
   quote: Quote | null,
 ): Promise<Operand[]> {
-  const keys: FileStat[] = []
-  for (const operand of operands) keys.push(await operandKey(operand, sortBy, stat))
+  const keys = await eachOperand(operands, (operand) => operandKey(operand, sortBy, stat))
   const order = await orderRows(keys, sortBy, reverse, timeKind, false, quote)
   return order.flatMap((i) => operands[i] ?? [])
 }
@@ -1465,8 +1465,12 @@ export async function lsGeneric(
     // -d turns every operand into a plain row, sorted together and printed
     // with no headers.
     const collected: { row: FileStat; href: string }[] = []
-    for (const p of targets) {
-      const row = await operandRow(p, stat, links, childMounts, ctx.stdin ?? null, deref)
+    const foundRows = await eachOperand(
+      targets,
+      async (p) =>
+        [p, await operandRow(p, stat, links, childMounts, ctx.stdin ?? null, deref)] as const,
+    )
+    for (const [p, row] of foundRows) {
       if (row instanceof FileStat) collected.push({ row, href: p.virtual })
       else warnings.push(row)
     }
@@ -1523,10 +1527,38 @@ export async function lsGeneric(
   }
   const probed: Operand[] = []
   const budgets = new Map<Operand, WalkBudget>()
-  for (const p of targets) {
-    const budget = recursive ? new WalkBudget(p, walkOpts.mounts) : undefined
-    const opts = budget === undefined ? walkOpts : { ...walkOpts, budget }
-    const operand = await probeOperand(readdir, stat, p, opts, warnings, true)
+  // The operands are probed together, OPERAND_CONCURRENCY at once, and
+  // reported in operand order. Under -R a probe may read its operand's whole
+  // subtree into the walk's cache, which keeps only the subtree a depth-first
+  // walk is in, so there the operands go one at a time.
+  const probes = await eachOperand(
+    targets,
+    async (p, stop) => {
+      const budget = recursive ? new WalkBudget(p, walkOpts.mounts) : undefined
+      const { links: seen, statPath: mountStat } = walkOpts
+      // Once another operand has failed, this one asks for nothing more: not
+      // its listing, an entry's stat, a link's target, nor a child mount's row.
+      const stopping: WalkOpts = {
+        ...walkOpts,
+        links: seen === null ? null : { ...seen, targetStat: guarded(stop, seen.targetStat) },
+        statPath: mountStat === null ? null : guarded(stop, mountStat),
+      }
+      const opts = budget === undefined ? stopping : { ...stopping, budget }
+      const said: LsWarning[] = []
+      const operand = await probeOperand(
+        guarded(stop, readdir),
+        guarded(stop, stat),
+        p,
+        opts,
+        said,
+        true,
+      )
+      return { operand, said, budget }
+    },
+    recursive ? 1 : OPERAND_CONCURRENCY,
+  )
+  for (const { operand, said, budget } of probes) {
+    warnings.push(...said)
     if (budget !== undefined) budgets.set(operand, budget)
     probed.push(operand)
   }

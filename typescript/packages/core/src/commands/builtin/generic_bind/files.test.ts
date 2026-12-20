@@ -210,6 +210,45 @@ describe('dirAwareStat and dirAwareStream', () => {
   })
 })
 
+// The stop an operand's work is handed (`eachOperand`) fires while the stat
+// before its read is out: once the stat lands, the read is never sent, on a
+// mount, where the directory check stats, and across mounts, where the read
+// itself stats first too.
+describe('a read stopped while its stat is out', () => {
+  it.each([
+    ['on a mount, through the directory check', 'mount'],
+    ['across mounts, through the directory check', 'across'],
+    ['across mounts, through the read itself', 'read'],
+  ] as const)('sends no read (%s)', async (_, how) => {
+    const calls: string[] = []
+    const backend = keyed({ stored: { '/f': 'x' } }, calls)
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const dispatch: DispatchFn = async (name, p, args, kwargs) => {
+      const answer = backend(name, p, args, kwargs)
+      if (name === 'stat') await held
+      return answer
+    }
+    const ctx = contextFor(dispatch)
+    const files = how === 'mount' ? await guarded(ctx) : commandFiles(ctx)
+    const stop = new AbortController()
+    const reading = drain(
+      how === 'read'
+        ? files.read(at('/f'), 0, null, stop.signal)
+        : dirAwareStream(files, ctx)(at('/f'), stop.signal),
+    )
+    for (let turn = 0; turn < 200 && !calls.includes('stat /f'); turn++) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    stop.abort()
+    release()
+    await expect(reading).rejects.toMatchObject({ name: 'AbortError' })
+    expect(calls).toEqual(['stat /f'])
+  })
+})
+
 describe('the abort guard', () => {
   it('forwards every call while the signal is quiet and starts none once it fired', async () => {
     const calls: string[] = []

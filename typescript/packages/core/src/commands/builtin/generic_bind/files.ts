@@ -95,13 +95,15 @@ export interface CommandFiles {
   readonly exists: (path: PathSpec) => Promise<boolean>
   readonly readdir: WalkCall<string[]>
   /**
-   * `read(path, offset?, size?)`: the stored bytes or a window of them,
-   * opened at the first pull; `materialize` collects them.
+   * `read(path, offset?, size?, signal?)`: the stored bytes or a window of
+   * them, opened at the first pull; `materialize` collects them. A read that
+   * stats first (across mounts) sends nothing once `signal` has fired.
    */
   readonly read: (
     path: PathSpec,
     offset?: number,
     size?: number | null,
+    signal?: AbortSignal,
   ) => AsyncIterable<Uint8Array>
   /**
    * Whether the read cache holds a copy a read would be served from; it
@@ -1096,9 +1098,12 @@ async function* streamRefusingDirs(
   files: CommandFiles,
   ctx: Context,
   p: PathSpec,
+  signal?: AbortSignal,
 ): AsyncIterable<Uint8Array> {
   await statRefusingDirs(files, ctx, p)
-  yield* files.read(p)
+  // A stop that fired while the stat was out sends no read.
+  if (hasAborted(signal)) throw makeAbortError(signal)
+  yield* files.read(p, 0, null, signal)
 }
 
 // The per-operand read stream, `read(path)`, the read family takes:
@@ -1106,13 +1111,14 @@ async function* streamRefusingDirs(
 // backend read runs (sftp reads of a directory raise an opaque `Failure`,
 // not ENOENT), and an ENOENT for an implicit keyed-backend directory or a
 // namespace-only mount parent is refined the same way `dirAwareStat` does,
-// before the generic formats the stderr line (#457). Mirrors Python's
-// `dir_aware_stream`.
+// before the generic formats the stderr line (#457). Once `signal` has
+// fired, a stream whose stat is out sends no read. Mirrors Python's
+// `dir_aware_stream`, whose cancelled task sends none either.
 export function dirAwareStream(
   files: CommandFiles,
   ctx: Context,
-): (p: PathSpec) => AsyncIterable<Uint8Array> {
-  return (p) => streamRefusingDirs(files, ctx, p)
+): (p: PathSpec, signal?: AbortSignal) => AsyncIterable<Uint8Array> {
+  return (p, signal) => streamRefusingDirs(files, ctx, p, signal)
 }
 
 /**
@@ -1200,7 +1206,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
 
   let rawStat: (path: PathSpec) => Promise<FileStat>
   let rawReaddir: WalkCall<string[]>
-  let rawStream: (path: PathSpec) => AsyncIterable<Uint8Array>
+  let rawStream: (path: PathSpec, signal?: AbortSignal) => AsyncIterable<Uint8Array>
   if (crossing) {
     // A run across mounts can hand its output on as it drains, after its
     // handler returned (`streams`): every call these files make opens as the
@@ -1218,7 +1224,7 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
           await dispatch('readdir', path, [], listingOptions(path, limit, remainingDepth))
         )[0] as string[],
     )
-    rawStream = (path) => callerStream(dispatch, caller, path)
+    rawStream = (path, signal) => callerStream(dispatch, caller, path, signal)
   } else {
     rawStat = async (path) => (await offered?.stat(path)) ?? dispatchedStat(dispatch, path)
     rawReaddir = async (path, nofollow, limit, remainingDepth) =>
@@ -1245,10 +1251,11 @@ export function commandFiles(ctx: Context, paths: readonly PathSpec[] = []): Com
     path: PathSpec,
     offset = 0,
     size: number | null = null,
+    signal?: AbortSignal,
   ): AsyncIterable<Uint8Array> => {
     const source =
       offset === 0 && size === null
-        ? rawStream(path)
+        ? rawStream(path, signal)
         : dispatchedStream(dispatch, path, offset, size, versions.get(path.virtual))
     return reading === undefined ? source : chunks(source, ctx.signal, reading.split)
   }

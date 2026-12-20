@@ -217,14 +217,15 @@ export function showsHeaders(verbose: boolean, quiet: boolean, count: number): b
  * Every stdin operand shares one cursor, so a later `-` never replays bytes
  * an earlier one read, and the cursor never closes the input a later one may
  * still read. `sole` says stdin has exactly one reader, which takes the input
- * itself, so a scan that stops early closes it. `dash` is as in `isStdin`.
+ * itself, so a scan that stops early closes it. `dash` is as in `isStdin`. A
+ * backend read's further arguments (a window, a stop) pass through to it.
  */
-export function stdinStream(
-  read: (path: PathSpec) => AsyncIterable<Uint8Array>,
+export function stdinStream<A extends unknown[] = []>(
+  read: (path: PathSpec, ...rest: A) => AsyncIterable<Uint8Array>,
   stdin: ByteSource | null,
   sole = false,
   dash = true,
-): (path: PathSpec) => AsyncIterable<Uint8Array> {
+): (path: PathSpec, ...rest: A) => AsyncIterable<Uint8Array> {
   const input = resolveSource(stdin)
   const source = input[Symbol.asyncIterator]()
   async function* inputStream(): AsyncIterable<Uint8Array> {
@@ -237,8 +238,8 @@ export function stdinStream(
   }
   // Bind the backend stream while its mount cache context is active.
   // Byte consumption stays lazy; only stdin needs a shared cursor.
-  return (path) => {
-    if (!isStdin(path, dash)) return read(path)
+  return (path, ...rest) => {
+    if (!isStdin(path, dash)) return read(path, ...rest)
     const named = stdinByName(stdin, path)
     if (named !== null) return named
     return sole ? input : inputStream()

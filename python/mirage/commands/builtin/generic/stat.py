@@ -23,7 +23,11 @@ from mirage.commands.builtin.utils.links import (
     mounts_of,
     stdin_link,
 )
-from mirage.commands.builtin.utils.operands import at_offsets, operand_stat
+from mirage.commands.builtin.utils.operands import (
+    at_offsets,
+    each_operand,
+    operand_stat,
+)
 from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.paths import vfs_stat_path
 from mirage.commands.builtin.utils.stream import is_stdin, stdin_fstat
@@ -904,21 +908,31 @@ async def _file_systems(
         warnings (list[tuple[int, str]] | None): ``--printf``'s escape
             warnings, or None for ``-c``.
     """
+
+    async def found(
+        p: PathSpec,
+    ) -> tuple[str, CapacityResult] | Exception | None:
+        if p.raw_path == "-":
+            return None
+        try:
+            await probe(p)
+            return await statfs(p) if statfs is not None else _NO_FILE_SYSTEM
+        except FS_ERRORS as exc:
+            return exc.with_traceback(None)
+
     lines: list[str] = []
     notes: list[tuple[int, int, bytes]] = []
     failed = False
-    for p in paths:
-        if p.raw_path == "-":
+    # The operands are asked about together, OPERAND_CONCURRENCY at once,
+    # and reported in operand order.
+    answers = await each_operand(paths, found)
+    for p, answer in zip(paths, answers, strict=True):
+        if answer is None:
             notes.append((len(lines), 0, encode_text(f"stat: {_FS_STDIN}\n")))
             failed = True
             continue
-        try:
-            await probe(p)
-            kind, cap = (
-                await statfs(p) if statfs is not None else _NO_FILE_SYSTEM
-            )
-        except FS_ERRORS as exc:
-            strerror = fs_strerror(exc)
+        if isinstance(answer, Exception):
+            strerror = fs_strerror(answer)
             notes.append(
                 (
                     len(lines),
@@ -932,6 +946,7 @@ async def _file_systems(
             )
             failed = True
             continue
+        kind, cap = answer
         render = partial(
             _render_fs_directive, kind=kind, cap=cap, name=p.raw_path
         )
@@ -1003,48 +1018,23 @@ async def stat(
         return await _file_systems(
             paths, _FS_LAYOUT if c is None else c, probe, statfs, warnings
         )
-    lines: list[str] = []
-    notes: list[tuple[int, int, bytes]] = []
-    failed = False
-    for p in paths:
-        if p.raw_path == "-" or (L and is_stdin(p, dash=False)):
-            try:
-                attached = await stdin_fstat(stdin)
-            except FS_ERRORS as exc:
-                line = (
-                    f"stat: cannot stat standard input: {fs_strerror(exc)}\n"
-                    if p.raw_path == "-"
-                    else fs_error_line("stat", p, enoent(p))
-                )
-                notes.append((len(lines), 0, encode_text(line)))
-                failed = True
-                continue
-            _report(
-                lines,
-                notes,
-                _render_one(attached, p.raw_path, c, identity, warnings),
-                warnings,
-            )
-            continue
-        # GNU stat lstats: a symlink operand reports the link itself,
-        # not its target, unless -L asks to dereference. A link has no
-        # backend inode, so the namespace is the only authority for it.
-        linked = (
-            None
-            if L
-            else stdin_link(p, stdin)
-            or (links.stat_at(p.virtual) if links is not None else None)
-        )
-        if linked is not None:
-            _report(
-                lines,
-                notes,
-                _render_one(linked, p.raw_path, c, identity, warnings),
-                warnings,
-            )
-            continue
+
+    async def found(p: PathSpec) -> FileStat | Exception:
         try:
-            s = await operand_stat(
+            if p.raw_path == "-" or (L and is_stdin(p, dash=False)):
+                return await stdin_fstat(stdin)
+            # GNU stat lstats: a symlink operand reports the link itself,
+            # not its target, unless -L asks to dereference. A link has no
+            # backend inode, so the namespace is the only authority for it.
+            linked = (
+                None
+                if L
+                else stdin_link(p, stdin)
+                or (links.stat_at(p.virtual) if links is not None else None)
+            )
+            if linked is not None:
+                return linked
+            return await operand_stat(
                 p,
                 stat_fn=stat_fn,
                 stat_path=stat_path,
@@ -1053,10 +1043,24 @@ async def stat(
                 follow=L,
             )
         except FS_ERRORS as exc:
+            return exc.with_traceback(None)
+
+    lines: list[str] = []
+    notes: list[tuple[int, int, bytes]] = []
+    failed = False
+    # The operands are stat'ed together, OPERAND_CONCURRENCY at once, and
+    # reported in operand order.
+    stats = await each_operand(paths, found)
+    for p, s in zip(paths, stats, strict=True):
+        if isinstance(s, Exception):
             # GNU stat keeps reporting the remaining operands, exit 1.
-            notes.append(
-                (len(lines), 0, encode_text(fs_error_line("stat", p, exc)))
-            )
+            if p.raw_path == "-":
+                line = f"stat: cannot stat standard input: {fs_strerror(s)}\n"
+            elif L and is_stdin(p, dash=False):
+                line = fs_error_line("stat", p, enoent(p))
+            else:
+                line = fs_error_line("stat", p, s)
+            notes.append((len(lines), 0, encode_text(line)))
             failed = True
             continue
         _report(

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import inspect
 from collections.abc import (
     AsyncIterator,
@@ -21,6 +22,7 @@ from collections.abc import (
     Sequence,
 )
 from dataclasses import replace
+from typing import cast
 
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.concurrency.limiter import bounded_map
@@ -229,6 +231,74 @@ async def _statted(
             return exc.with_traceback(None)
 
     return await bounded_map(paths, one, OPERAND_CONCURRENCY)
+
+
+async def each_operand[T, R](
+    items: Sequence[T],
+    fn: Callable[[T], Awaitable[R]],
+    workers: int = OPERAND_CONCURRENCY,
+) -> list[R]:
+    """Each item's ``fn``, ``workers`` at once, a slot taking the next
+    item as soon as its call ends, answered in item order as a loop over
+    the items answers them: the first item in order whose ``fn`` raises
+    is the one that raises here. Once one has, the items after it are
+    cancelled and none is started; those before it run on, as one of
+    them may still fail first. Mirrors TypeScript's ``eachOperand``.
+
+    Args:
+        items (Sequence[T]): the operands, or what stands for each.
+        fn (Callable[[T], Awaitable[R]]): the work for one.
+        workers (int): how many are out at once.
+    """
+    answers: list[R | None] = [None] * len(items)
+    failures: dict[int, Exception] = {}
+    running: dict[int, asyncio.Task[R]] = {}
+    remaining = iter(enumerate(items))
+    first = len(items)
+
+    async def worker() -> None:
+        nonlocal first
+        for index, item in remaining:
+            if index > first:
+                return
+            call = asyncio.ensure_future(fn(item))
+            running[index] = call
+            try:
+                answers[index] = await call
+            except asyncio.CancelledError:
+                # Cancelled here for an earlier item's failure, rather
+                # than with the whole map.
+                me = asyncio.current_task()
+                if not call.cancelled() or (
+                    me is not None and me.cancelling()
+                ):
+                    raise
+            except Exception as exc:
+                failures[index] = exc
+                if index < first:
+                    first = index
+                    for later, other in running.items():
+                        if later > index:
+                            other.cancel()
+            finally:
+                running.pop(index, None)
+
+    workers_out = [
+        asyncio.create_task(worker())
+        for _ in range(min(max(1, workers), len(items)))
+    ]
+    try:
+        await asyncio.gather(*workers_out)
+    finally:
+        for task in (*workers_out, *running.values()):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(
+            *workers_out, *running.values(), return_exceptions=True
+        )
+    if failures:
+        raise failures[min(failures)]
+    return cast(list[R], answers)
 
 
 def in_order[T](

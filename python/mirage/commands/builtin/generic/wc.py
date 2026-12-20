@@ -7,7 +7,7 @@ from typing import Any, Callable, TypeAlias
 
 from mirage.commands.builtin.utils.files0 import listed_names
 from mirage.commands.builtin.utils.links import mounts_of
-from mirage.commands.builtin.utils.operands import at_offsets
+from mirage.commands.builtin.utils.operands import at_offsets, each_operand
 from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.stream import (
     is_stdin,
@@ -22,7 +22,6 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint, word_refusal_error
 from mirage.commands.spec.word_choice import WordMatch, match_word
-from mirage.concurrency.limiter import bounded_map
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror, is_unopened
 from mirage.errors.render import ZERO_LENGTH_NAME, fs_error_line
@@ -474,7 +473,8 @@ async def format_multi(
     unsized = False
     # Sizes taken from stats are asked together, as many as the mount
     # takes at once, so operands no batch read answered (missing ones)
-    # cost one round.
+    # cost one round; a file whose stat gives no size is read and counted
+    # in it.
     together = (
         mounts.concurrent_reads(paths[0].virtual)
         if paths and mounts is not None and mounts.concurrent_reads is not None
@@ -497,11 +497,17 @@ async def format_multi(
             if is_stdin(path):
                 return None
             try:
-                return await size_of_path(path), None
+                size = await size_of_path(path)
+                if size is None:
+                    source = read(path)
+                    if inspect.isawaitable(source):
+                        source = await source
+                    size = (await wc(source, flags=flags)).bytes_
+                return size, None
             except FS_ERRORS as exc:
                 return None, exc
 
-        presized = await bounded_map(paths, size_or_error, together)
+        presized = await each_operand(paths, size_or_error, together)
 
     async def size_at(run: int, path: PathSpec) -> int | None:
         early = None if presized is None else presized[run]

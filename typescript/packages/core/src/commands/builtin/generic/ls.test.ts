@@ -253,6 +253,125 @@ describe('lsGeneric', () => {
     },
   )
 
+  // The first operand's answer comes last; what ls prints still follows the
+  // operands.
+  it.each([
+    ['listing', { U: true }, 'readdir', '/a:\nitem\n\n/b:\nitem\n\n/c:\nitem\n'],
+    ['list_dir', { U: true, directory: true }, 'stat', '/a\n/b\n/c\n'],
+    ['time_sort', { t: true }, 'stat', '/c:\nitem\n\n/b:\nitem\n\n/a:\nitem\n'],
+  ] as const)('asks for its operands together (%s)', async (_case, flags, asked, out) => {
+    const paths = ['/a', '/b', '/c']
+    const flight = { now: 0, peak: 0 }
+    const tracked = async <T>(name: string, p: PathSpec, answer: T): Promise<T> => {
+      const at = paths.indexOf(key(p))
+      if (name === asked && at >= 0) {
+        flight.now += 1
+        flight.peak = Math.max(flight.peak, flight.now)
+        for (let turn = at; turn < paths.length; turn++) {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+        }
+        flight.now -= 1
+      }
+      return answer
+    }
+    const [body, io] = await drained(
+      lsGeneric(
+        paths.map(spec),
+        ctx(flags),
+        (p) => tracked('readdir', p, paths.includes(key(p)) ? [`${key(p)}/item`] : []),
+        (p) =>
+          tracked(
+            'stat',
+            p,
+            new FileStat({
+              name: key(p).split('/').pop() ?? '',
+              type: paths.includes(key(p)) ? FileType.DIRECTORY : FileType.FILE,
+              modified: `2026-01-0${String(paths.indexOf(key(p)) + 2)}T00:00:00Z`,
+            }),
+          ),
+      ),
+    )
+    expect([io.exitCode, DEC.decode(body)]).toEqual([LS_OK, out])
+    expect(flight.peak).toBe(paths.length)
+  })
+
+  // Under -R a probe may read its operand's whole subtree into the walk's
+  // cache, which keeps only the subtree a depth-first walk is in.
+  it('lists recursive operands one at a time', async () => {
+    const paths = ['/a', '/b', '/c']
+    const flight = { now: 0, peak: 0 }
+    const listing = async (p: PathSpec): Promise<string[]> => {
+      flight.now += 1
+      flight.peak = Math.max(flight.peak, flight.now)
+      for (let turn = 0; turn < 3; turn++) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+      flight.now -= 1
+      return paths.includes(key(p)) ? [`${key(p)}/item`] : []
+    }
+    const named = (p: PathSpec): Promise<FileStat> =>
+      Promise.resolve(
+        new FileStat({
+          name: key(p).split('/').pop() ?? '',
+          type: paths.includes(key(p)) ? FileType.DIRECTORY : FileType.FILE,
+        }),
+      )
+    const [body, io] = await drained(
+      lsGeneric(paths.map(spec), ctx({ recursive: true }), listing, named),
+    )
+    expect([io.exitCode, DEC.decode(body)]).toEqual([
+      LS_OK,
+      '/a:\nitem\n\n/b:\nitem\n\n/c:\nitem\n',
+    ])
+    expect(flight.peak).toBe(1)
+  })
+
+  // An operand failing with an error ls does not report per operand fails the
+  // command. After that, /b's listing lands but none of its entries is stat'ed,
+  // and /c's batch stat lands but its listing is never asked.
+  it('asks nothing more about the other operands once one fails', async () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const listed: string[] = []
+    const asked: string[] = []
+    const failing = async (p: PathSpec): Promise<string[]> => {
+      listed.push(key(p))
+      if (key(p) === '/a') {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        throw new Error('backend down')
+      }
+      await held
+      return [`${key(p)}/x`, `${key(p)}/y`]
+    }
+    const counted = (p: PathSpec): Promise<FileStat> => {
+      asked.push(key(p))
+      return Promise.resolve(
+        new FileStat({ name: key(p).split('/').pop() ?? '', type: FileType.FILE }),
+      )
+    }
+    const batchStat = async (p: PathSpec): Promise<FileStat | null> => {
+      if (key(p) === '/c') await held
+      return null
+    }
+    await expect(
+      lsGeneric(
+        ['/a', '/b', '/c'].map(spec),
+        ctx({ classify: true }),
+        failing,
+        counted,
+        null,
+        undefined,
+        'ls',
+        batchStat,
+      ),
+    ).rejects.toThrow('backend down')
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect([listed, asked]).toEqual([['/a', '/b'], []])
+  })
+
   // On a mount that keeps no listing index each entry's stat is a
   // backend request; a whole directory's worth at once is a burst.
   it('stats one entry at a time', async () => {

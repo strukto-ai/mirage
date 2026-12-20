@@ -60,7 +60,8 @@ AWK_USAGE = "awk: usage: awk [-F fs] [-v var=val] 'program' [file ...]"
 EXEC_PLACEHOLDER = "{}"
 
 # How many of one command's operands are in flight at once: the per-mount
-# runs of a cross-mount line, or the stats a command takes before it reads.
+# runs of a cross-mount line, the stats a command takes before it reads,
+# or the stats and listings ls and stat report.
 OPERAND_CONCURRENCY = 4
 
 # The most entries of a subtree one walk reads whole: a subtree read past it

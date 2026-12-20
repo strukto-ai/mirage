@@ -17,6 +17,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
+from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic.sort import engine_config
 from mirage.commands.builtin.utils import formatting
 from mirage.commands.builtin.utils.identity import Identity, identity_of
@@ -26,7 +27,11 @@ from mirage.commands.builtin.utils.links import (
     owed_names,
     stdin_link,
 )
-from mirage.commands.builtin.utils.operands import at_offsets, say
+from mirage.commands.builtin.utils.operands import (
+    at_offsets,
+    each_operand,
+    say,
+)
 from mirage.commands.builtin.utils.output import (
     format_optional_records,
     format_records,
@@ -1453,9 +1458,9 @@ async def _sort_operands(
     time_kind: LsTimeKind = LsTimeKind.MTIME,
     quote: Quote | None = None,
 ) -> list[Operand]:
-    keys = [
-        await _operand_key(o, sort_by=sort_by, stat=stat) for o in operands
-    ]
+    keys = await each_operand(
+        operands, functools.partial(_operand_key, sort_by=sort_by, stat=stat)
+    )
     return [
         operands[i]
         for i in _order_rows(
@@ -1818,10 +1823,18 @@ async def ls(
         # printed with no headers.
         rows: list[FileStat] = []
         row_hrefs: list[str] = []
-        for p in paths:
-            row = await _operand_row(
-                p, stat, links, child_mounts, stdin, deref
-            )
+        found_rows = await each_operand(
+            paths,
+            functools.partial(
+                _operand_row,
+                stat=stat,
+                links=links,
+                child_mounts=child_mounts,
+                stdin=stdin,
+                deref=deref,
+            ),
+        )
+        for p, row in zip(paths, found_rows, strict=True):
             if isinstance(row, LsWarning):
                 warnings.append(row)
                 continue
@@ -1889,9 +1902,21 @@ async def ls(
     )
     operands: list[Operand] = []
     budgets: dict[int, WalkBudget] = {}
-    for p in paths:
+
+    async def probed(
+        p: PathSpec,
+    ) -> tuple[Operand, list[LsWarning], WalkBudget | None]:
         budget = WalkBudget(p, mounts) if recursive else None
         operand, p_ws = await probe(p, budget=budget)
+        return operand, p_ws, budget
+
+    # The operands are probed together, OPERAND_CONCURRENCY at once, and
+    # reported in operand order. Under -R a probe may read its operand's
+    # whole subtree into the walk's cache, which keeps only the subtree a
+    # depth-first walk is in, so there the operands go one at a time.
+    for operand, p_ws, budget in await each_operand(
+        paths, probed, 1 if recursive else OPERAND_CONCURRENCY
+    ):
         warnings.extend(p_ws)
         if budget is not None:
             budgets[id(operand)] = budget

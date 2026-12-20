@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { enoent } from '../../../errors/fs.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
@@ -305,6 +306,39 @@ describe('stat -c directive formatting', () => {
     await expect(statGeneric([], ctx('%n'), () => Promise.resolve(fs()))).rejects.toThrow(
       "stat: missing operand\nTry 'stat --help' for more information.",
     )
+  })
+
+  // The first operand's answer comes last; the report still follows the
+  // operands, the missing one's line in its place.
+  it.each([
+    ['stat', {}, "cannot statx '/data/gone'"],
+    ['file_system', { file_system: true }, "cannot read file system information for '/data/gone'"],
+  ] as const)('asks for its operands together (%s)', async (_case, flags, refusal) => {
+    const names = ['/data/a', '/data/gone', '/data/c']
+    const flight = { now: 0, peak: 0 }
+    const slowStat = async (p: PathSpec): Promise<FileStat> => {
+      flight.now += 1
+      flight.peak = Math.max(flight.peak, flight.now)
+      for (let turn = names.indexOf(p.virtual); turn < names.length; turn++) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+      flight.now -= 1
+      if (p.virtual === '/data/gone') throw enoent(p)
+      return fs({ name: p.virtual.split('/').pop() ?? '' })
+    }
+    const result = await statGeneric(
+      names.map((name) => PathSpec.fromStrPath(name)),
+      { ...ctx('%n'), flags: { format: '%n', ...flags } } as unknown as Context,
+      slowStat,
+    )
+    if (result === null) throw new Error('statGeneric returned null')
+    const [out, io] = result
+    expect(DEC.decode(await materialize(out))).toBe('/data/a\n/data/c\n')
+    expect([io.exitCode, DEC.decode(await materialize(io.stderr))]).toEqual([
+      1,
+      `stat: ${refusal}: No such file or directory\n`,
+    ])
+    expect(flight.peak).toBe(names.length)
   })
 })
 
