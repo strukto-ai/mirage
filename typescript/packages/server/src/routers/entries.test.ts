@@ -92,6 +92,7 @@ describe('saved connections', () => {
       'airtable',
       'discord',
       'github',
+      'graphql',
       'linear',
       'mcp',
       'notion',
@@ -103,7 +104,11 @@ describe('saved connections', () => {
     expect(github['app.repositories']?.type).toBe('list')
     expect(github.token?.required).toBe(false)
     expect(github.base_url).toBeUndefined()
-    for (const [kind, names] of Object.entries({ mcp: ['url'], openapi: ['spec', 'base_url'] })) {
+    for (const [kind, names] of Object.entries({
+      graphql: ['base_url'],
+      mcp: ['url'],
+      openapi: ['spec', 'base_url'],
+    })) {
       const spec = fields[kind] ?? []
       expect(spec.filter((f) => !f.secret).map((f) => f.name)).toEqual(names)
       expect(spec.filter((f) => f.secret).map((f) => f.name)).toEqual(['token'])
@@ -119,6 +124,7 @@ describe('saved connections', () => {
       { 'app.app_id': '7', 'app.installation_id': 42, 'app.repositories': ['mirage'] },
       'app.private_key',
     ],
+    ['graphql', { base_url: 'https://example.org/graphql' }, 'token'],
     ['mcp', { url: 'https://mcp.example.com/tools' }, 'token'],
     [
       'openapi',

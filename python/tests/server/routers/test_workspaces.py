@@ -2883,7 +2883,7 @@ async def test_a_create_a_policy_refuses_never_reaches_the_server(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_source_shorthand_exposes_only_public_sources_to_policy(
+async def test_connections_expose_only_public_sources_to_policy(
     tmp_path, monkeypatch
 ):
     store = memory_resource_store()
@@ -2891,6 +2891,7 @@ async def test_source_shorthand_exposes_only_public_sources_to_policy(
     spec = "https://orders.example.org/spec"
     for name, kind, fields in [
         ("wiki", "mcp", {"url": url}),
+        ("graph", "graphql", {"base_url": "https://example.org/graphql"}),
         (
             "orders",
             "openapi",
@@ -2927,6 +2928,10 @@ async def test_source_shorthand_exposes_only_public_sources_to_policy(
     body = _minimal_config()
     tools = {
         "search": {"source": "mcp", "connection": "wiki"},
+        "reports": {
+            "source": {"graphql": "query List { items }"},
+            "connection": "graph",
+        },
         "api": {"source": "openapi", "connection": "orders"},
     }
     body["config"]["tools"] = tools
@@ -2950,6 +2955,10 @@ async def test_source_shorthand_exposes_only_public_sources_to_policy(
             assert live.status_code == 403
             expected = {
                 "search": {"source": {"mcp": url}, "connection": "wiki"},
+                "reports": {
+                    **tools["reports"],
+                    "config": {"base_url": "https://example.org/graphql"},
+                },
                 "api": {
                     "source": {"openapi": spec},
                     "connection": "orders",

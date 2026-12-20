@@ -17,8 +17,10 @@ import pytest
 from mirage import Workspace
 from mirage.commands.cli.graphql import build_cli
 from mirage.commands.cli.specs import cli_spec_for, register_cli_spec
+from mirage.config import WorkspaceConfig
 from mirage.core.graphql.errors import GraphQLSpecError
 from mirage.core.graphql.spec import build_source
+from mirage.secrets.config import SecretRef
 from mirage.workspace.snapshot.state import to_state_dict
 
 DOCUMENT = "query GetTeam($teamId: ID!) { team(id: $teamId) { name } }"
@@ -26,13 +28,21 @@ CONFIG = {"base_url": "https://example.invalid/graphql"}
 
 
 @pytest.mark.asyncio
-async def test_queries_keep_their_alias_and_policy_across_restore() -> None:
+@pytest.mark.parametrize("typed", [False, True])
+async def test_queries_keep_their_alias_and_policy_across_restore(
+    typed: bool,
+) -> None:
+    config = dict(CONFIG)
+    if typed:
+        config["schema_sdl"] = (
+            "type Query { team(id: ID!): Team! } type Team { name: String! }"
+        )
     with Workspace({}) as ws:
         await ws.add_tools(
             {
                 "tracker": {
                     "source": {"graphql": DOCUMENT},
-                    "config": CONFIG,
+                    "config": config,
                     "interfaces": {"cli": "work", "mcp": True},
                 }
             }
@@ -55,7 +65,14 @@ async def test_queries_keep_their_alias_and_policy_across_restore() -> None:
         }
         assert hit["outputSchema"] == {
             "type": "object",
-            "properties": {"team": {}},
+            "properties": {
+                "team": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string"}},
+                }
+                if typed
+                else {},
+            },
         }
         assert (
             "--team-id"
@@ -108,3 +125,45 @@ async def test_graphql_is_a_source_and_supports_mcp_only() -> None:
         (hit,) = await ws.tools.search("GetTeam")
         assert "cli" not in hit and hit["mcp"] == "mcp__work__get_team"
         assert (await ws.shell("work get-team --help")).exit_code == 127
+
+
+@pytest.mark.parametrize("key", ["schema_sdl", "schemaSdl"])
+@pytest.mark.parametrize("typed", [False, True])
+def test_schema_must_be_public_before_binding_a_connection(
+    key: str, typed: bool
+) -> None:
+    raw = {"from": "env", "key": "SECRET"}
+    pointer = SecretRef.model_validate(raw) if typed else raw
+    with pytest.raises(ValueError, match="schema_sdl must be public"):
+        WorkspaceConfig.model_validate(
+            {
+                "mounts": {},
+                "tools": {
+                    "work": {
+                        "connection": "tracker",
+                        "source": {"graphql": DOCUMENT},
+                        "config": {key: pointer},
+                    }
+                },
+            }
+        )
+
+
+@pytest.mark.asyncio
+async def test_structured_query_refuses_clashing_schema_spellings() -> None:
+    with Workspace({}) as ws:
+        with pytest.raises(ValueError, match="schema"):
+            await ws.add_tools(
+                {
+                    "work": {
+                        "interfaces": {"cli": False},
+                        "source": {"graphql": "query Scores { score }"},
+                        "config": {
+                            **CONFIG,
+                            "schema_sdl": "type Query { score: Int }",
+                            "schemaSdl": "type Query { score: String }",
+                        },
+                    }
+                }
+            )
+        assert await ws.tools.list() == []

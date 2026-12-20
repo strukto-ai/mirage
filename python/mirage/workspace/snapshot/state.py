@@ -86,7 +86,6 @@ from mirage.runtime.types import CODE_MODE, CodeMode, Language, ScriptSource
 from mirage.secrets.config import SecretSource
 from mirage.secrets.sources import (
     config_holds_pointer,
-    is_config_pointer,
     resolve_config_secrets,
     resolve_sources_for,
 )
@@ -394,11 +393,13 @@ def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
 
 def cli_spec_from_entry(
     entry: dict[str, Any],
+    config: dict[str, Any] | None = None,
 ) -> str | CLI | StructuredSource:
     """Restore the source before the registry selects its interfaces.
 
     Args:
         entry (dict[str, Any]): one captured ``tools`` entry.
+        config (dict[str, Any] | None): the replacement configuration, if any.
 
     Raises:
         ValueError: the captured script names a language no runtime can
@@ -430,7 +431,11 @@ def cli_spec_from_entry(
             return command_for(server, entry[ToolKey.NAME], True) or server
         return server
     if ToolKey.GRAPHQL in entry:
-        return build_source(entry[ToolKey.GRAPHQL])
+        if config is None:
+            config = entry.get(ToolKey.CONFIG)
+        return build_source(
+            entry[ToolKey.GRAPHQL], (config or {}).get("schema_sdl")
+        )
     described = entry.get(ToolKey.OPENAPI)
     if isinstance(described, dict):
         return OpenAPISource(
@@ -752,12 +757,20 @@ async def resolve_tool_overrides(
         source = cli.source if isinstance(cli, CLI) else cli
         if (
             isinstance(source, MCPSource)
-            and is_config_pointer(config.get("url"))
+            and config_holds_pointer({"url": config.get("url")})
         ) or (
             isinstance(source, (OpenAPISource, GraphQLSource))
-            and any(
-                is_config_pointer(config.get(key))
-                for key in ("spec", "base_url", "baseUrl")
+            and config_holds_pointer(
+                {
+                    key: config.get(key)
+                    for key in (
+                        "spec",
+                        "base_url",
+                        "baseUrl",
+                        "schema_sdl",
+                        "schemaSdl",
+                    )
+                }
             )
         ):
             raise ValueError(
@@ -955,8 +968,8 @@ def build_mount_args(
             # survives the round trip like a shared live VFS.
             spec, config = override
         else:
-            spec = cli_spec_from_entry(e)
             config = override if override is not None else e[ToolKey.CONFIG]
+            spec = cli_spec_from_entry(e, config)
         if (
             isinstance(spec, (str, CLI))
             and ToolKey.CODE_MODE not in e

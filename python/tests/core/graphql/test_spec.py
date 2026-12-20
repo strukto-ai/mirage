@@ -162,3 +162,94 @@ def test_syntax_errors_do_not_echo_the_document(document: str) -> None:
     with pytest.raises(GraphQLSpecError) as error:
         build_source(document)
     assert str(error.value) == "invalid GraphQL document"
+
+
+def test_schema_types_only_selected_fields_and_merges_fragments() -> None:
+    sdl = """
+    type Query { users: [User]!, user: User }
+    enum Status { OPEN CLOSED }
+    scalar Date
+    type User {
+      id: ID!, status: Status, updated: Date!, scores: [[Float!]!]
+      active: Boolean!, age: Int, hidden: String
+    }
+    """
+    document = """
+    fragment Details on User { id scores updated }
+    query Users($show: Boolean!) {
+      members: users { ...Details }
+      members: users { ... on User { key: id status } ...Details }
+      user @include(if: $show) { __typename active age }
+    }
+    """
+    (query,) = build_source(document, sdl).operations
+    assert query.output_schema == {
+        "type": "object",
+        "properties": {
+            "members": {
+                "type": "array",
+                "items": {
+                    "type": ["object", "null"],
+                    "properties": {
+                        "id": {"type": "string"},
+                        "scores": {
+                            "type": ["array", "null"],
+                            "items": {
+                                "type": "array",
+                                "items": {"type": "number"},
+                            },
+                        },
+                        "updated": {"not": {"type": "null"}},
+                        "key": {"type": "string"},
+                        "status": {
+                            "type": ["string", "null"],
+                            "enum": ["OPEN", "CLOSED", None],
+                        },
+                    },
+                },
+            },
+            "user": {
+                "type": ["object", "null"],
+                "properties": {
+                    "__typename": {"type": "string"},
+                    "active": {"type": "boolean"},
+                    "age": {"type": ["integer", "null"]},
+                },
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "sdl",
+    [
+        "type Query { private_value: Missing }",
+        "type Query { private_value: String }",
+        "type Query { private_value: }",
+        "type Query { viewer: String }",
+    ],
+)
+def test_schema_validation_does_not_quote_the_document_or_schema(
+    sdl: str,
+) -> None:
+    with pytest.raises(GraphQLSpecError, match="schema") as error:
+        build_source("query PrivateQuery { viewer { id } }", sdl)
+    assert "private" not in str(error.value).lower()
+
+
+def test_limits_fragment_expansion_in_result_schemas() -> None:
+    document = "query A { ...F13 } fragment F0 on Query { id }" + "".join(
+        f"fragment F{i} on Query {{"
+        f" a: child {{ ...F{i - 1} }} b: child {{ ...F{i - 1} }} }}"
+        for i in range(1, 14)
+    )
+    with pytest.raises(GraphQLSpecError, match="too large"):
+        build_source(document, "type Query { id: String child: Query }")
+
+
+def test_repeated_enums_share_the_result_schema_budget() -> None:
+    values = " ".join(f"V{i}" for i in range(100))
+    fields = " ".join(f"f{i}: states" for i in range(100))
+    sdl = f"type Query {{ states: [State!]! }} enum State {{ {values} }}"
+    with pytest.raises(GraphQLSpecError, match="too large"):
+        build_source(f"query A {{ {fields} }}", sdl)

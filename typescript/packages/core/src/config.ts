@@ -890,6 +890,11 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
     }
     if ('openapi' in source && 'spec' in config)
       throw new Error(`${at}: set the spec once in source.openapi`)
+    if (
+      'graphql' in source &&
+      configHoldsPointer({ schema_sdl: config.schema_sdl, schemaSdl: config.schemaSdl })
+    )
+      throw new Error(`${at}: GraphQL schema_sdl must be public`)
   }
 }
 
@@ -1344,7 +1349,7 @@ function toolSettings({
   if (
     configHoldsPointer(source as Record<string, unknown>) ||
     ((source.openapi !== undefined || source.graphql !== undefined) &&
-      (isConfigPointer(config.base_url) || isConfigPointer(config.baseUrl)))
+      configHoldsPointer({ base_url: config.base_url, baseUrl: config.baseUrl }))
   )
     throw new Error('tool source must be public. Put credentials in config.auth')
   const stdio = stdioCommand(source)
@@ -1440,7 +1445,7 @@ async function registrations(
         throw named(name, error)
       }
     } else if (source.graphql !== undefined) {
-      spec = buildGraphQLSource(source.graphql)
+      spec = buildGraphQLSource(source.graphql, config.schema_sdl ?? config.schemaSdl)
     } else {
       spec = await cliEntry(key, block, host)
     }

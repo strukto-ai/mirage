@@ -20,7 +20,7 @@ import { buildCli as openapiCommand } from '../../commands/cli/openapi/index.ts'
 import { GraphQLConfig } from '../../core/graphql/config.ts'
 import { parseOpenAPIConfig } from '../../core/openapi/config.ts'
 import { requiresCli } from '../../core/openapi/request.ts'
-import { parseConfigWithSchema } from '../../vfs/secrets.ts'
+import { parseConfigWithSchema, refuseRepeatedFields } from '../../vfs/secrets.ts'
 import { MCPAccessor, buildCli as mcpCommand } from '../../commands/cli/mcp/index.ts'
 import { cliSpecFor } from '../../commands/cli/specs.ts'
 import { CLI, type StructuredSource } from '../../commands/cli/types.ts'
@@ -229,6 +229,7 @@ export class ToolRegistry {
         validated = parseMCPConfig(config ?? {})
         accessor = new MCPAccessor(validated, this.machineFor(validated))
       } else if ('document' in source) {
+        refuseRepeatedFields(config ?? {})
         validated = parseConfigWithSchema(GraphQLConfig, config ?? {})
         accessor = new GraphQLAccessor(validated)
       } else {

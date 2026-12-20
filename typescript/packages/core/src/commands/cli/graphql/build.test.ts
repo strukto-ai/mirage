@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
+import { loadWorkspaceConfig } from '../../../config.ts'
 import { GraphQLSpecError } from '../../../core/graphql/errors.ts'
 import { buildSource } from '../../../core/graphql/spec.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
@@ -24,14 +25,20 @@ import { buildCli } from './index.ts'
 const DOCUMENT = 'query GetTeam($teamId: ID!) { team(id: $teamId) { name } }'
 const CONFIG = { base_url: 'https://example.invalid/graphql' }
 
-it('keeps the query alias and command policy across restore', async () => {
+it.each([false, true])('restores alias and command policy, typed=%s', async (typed) => {
+  const config = typed
+    ? {
+        ...CONFIG,
+        schema_sdl: 'type Query { team(id: ID!): Team! } type Team { name: String! }',
+      }
+    : CONFIG
   const ws = new Workspace({})
   let state
   try {
     await ws.addTools({
       tracker: {
         source: { graphql: DOCUMENT },
-        config: CONFIG,
+        config,
         interfaces: { cli: 'work', mcp: true },
       },
     })
@@ -55,7 +62,12 @@ it('keeps the query alias and command policy across restore', async () => {
           properties: { teamId: { type: ['string', 'integer'] } },
           required: ['teamId'],
         },
-        outputSchema: { type: 'object', properties: { team: {} } },
+        outputSchema: {
+          type: 'object',
+          properties: {
+            team: typed ? { type: 'object', properties: { name: { type: 'string' } } } : {},
+          },
+        },
       },
     ])
     expect((await restored.shell('work get-team --help')).stdoutText).toContain('--team-id')
@@ -103,6 +115,43 @@ it('installs GraphQL as its own source and supports MCP only', async () => {
     expect(hit).not.toHaveProperty('cli')
     expect(hit?.mcp).toBe('mcp__work__get_team')
     expect((await ws.shell('work get-team --help')).exitCode).toBe(127)
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each(['schema_sdl', 'schemaSdl'])('requires a public %s before binding a connection', (key) => {
+  expect(() =>
+    loadWorkspaceConfig({
+      mounts: {},
+      tools: {
+        work: {
+          connection: 'tracker',
+          source: { graphql: DOCUMENT },
+          config: { [key]: { from: 'env', key: 'SECRET' } },
+        },
+      },
+    }),
+  ).toThrow('schema_sdl must be public')
+})
+
+it('rejects conflicting schema spellings even for a shell-disabled query', async () => {
+  const ws = new Workspace({})
+  try {
+    await expect(
+      ws.addTools({
+        work: {
+          interfaces: { cli: false },
+          source: { graphql: 'query Scores { score }' },
+          config: {
+            ...CONFIG,
+            schema_sdl: 'type Query { score: Int }',
+            schemaSdl: 'type Query { score: String }',
+          },
+        },
+      }),
+    ).rejects.toThrow(/schema/i)
+    expect(await ws.tools.list()).toEqual([])
   } finally {
     await ws.close()
   }

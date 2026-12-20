@@ -24,6 +24,7 @@ export const CONNECTION_PROVIDERS: ReadonlyMap<string, ConnectionProvider> = new
     'github',
     { credential: 'token', cli: 'gh', mount: ['owner', 'repo', 'ref'], tool: ['repo', 'branch'] },
   ],
+  ['graphql', { credential: 'token', endpoints: ['base_url'], tool: ['schema_sdl'] }],
   ['linear', { credential: 'api_key', cli: 'linear', mount: ['team_ids'], tool: ['team_ids'] }],
   ['mcp', { credential: 'token', endpoints: ['url'], mount: ['view'] }],
   ['notion', { credential: 'api_key', cli: 'ntn', mount: [] }],

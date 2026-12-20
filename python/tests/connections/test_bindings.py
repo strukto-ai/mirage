@@ -27,7 +27,10 @@ TOKEN = "test-credential"
 MCP = "https://tools.example.org/mcp"
 SPEC = "https://orders.example.org/openapi.json"
 BASE = "https://orders.example.org/api"
+DOCUMENT = "query Orders { orders { total } }"
+SCHEMA = "type Query { orders: [Order!]! } type Order { total: Int! }"
 CONNECTIONS = {
+    "reports": Connection("graphql", {"base_url": BASE, "token": TOKEN}),
     "wiki": Connection("mcp", {"url": MCP, "token": TOKEN}),
     "orders": Connection(
         "openapi", {"spec": SPEC, "base_url": BASE, "token": TOKEN}
@@ -45,7 +48,7 @@ def test_infer_mountable_provider(kind):
     assert infer_vfs(kind) == kind
 
 
-@pytest.mark.parametrize("kind", ["openapi", "unknown"])
+@pytest.mark.parametrize("kind", ["graphql", "openapi", "unknown"])
 def test_no_default_for_tool_only_or_unknown_provider(kind):
     with pytest.raises(ValueError, match="no default VFS"):
         infer_vfs(kind)
@@ -147,6 +150,29 @@ async def test_source_shorthand_keeps_connection_restrictions(block):
 
 
 @pytest.mark.asyncio
+async def test_managed_graphql_keeps_the_host_document_and_typed_results():
+    source = {"graphql": DOCUMENT}
+    config = {"schema_sdl": SCHEMA}
+    tool = {"source": source, "connection": "reports", "config": config}
+    bound = bind_tool("reports", CONNECTIONS, source, config)
+    assert bound["config"] == {
+        "base_url": BASE,
+        "auth": {"type": "bearer", "token": TOKEN},
+        "schema_sdl": SCHEMA,
+    }
+    with Workspace({}) as ws:
+        await ws.add_tools({"api": tool}, connections=CONNECTIONS)
+        source["graphql"] = "query Other { items }"
+        assert bound["source"] == {"graphql": DOCUMENT}
+        (hit,) = await ws.tools.search("Orders")
+        orders = hit["outputSchema"]["properties"]["orders"]
+        assert orders["type"] == "array"
+        assert orders["items"]["properties"]["total"]["type"] == "integer"
+        assert TOKEN not in str(hit)
+        assert config == {"schema_sdl": SCHEMA}
+
+
+@pytest.mark.asyncio
 async def test_live_openapi_shorthand_uses_the_approved_spec(monkeypatch):
     operation = {"operationId": "list", "summary": "List orders"}
     document = {"openapi": "3.0.0", "paths": {"/orders": {"get": operation}}}
@@ -181,6 +207,14 @@ def test_mount_refuses_tool_settings_and_account_overrides(name, config):
 @pytest.mark.parametrize(
     ("name", "source", "config"),
     [
+        ("reports", {"graphql": DOCUMENT}, {"base_url": MCP}),
+        ("reports", {"graphql": DOCUMENT}, {"auth": {}}),
+        ("reports", {"graphql": DOCUMENT}, {"oauth": {}}),
+        ("reports", {"graphql": DOCUMENT}, {"headers": {"Host": "other"}}),
+        ("reports", {"graphql": DOCUMENT, "cli": "gh"}, {}),
+        ("reports", {"graphql": " "}, {}),
+        ("reports", {"openapi": SPEC}, {}),
+        ("orders", {"graphql": DOCUMENT}, {}),
         ("notes", {"cli": "ntn"}, {"api_key": "other"}),
         ("notes", {"cli": "ntn"}, {"base_url": BASE}),
         ("notes", {"cli": "linear"}, {}),

@@ -2679,12 +2679,18 @@ describe('MCP CLIs in a create', () => {
     }
   })
 
-  it('shows policy only public sources for shorthand at explain, create and live install', async () => {
+  it('shows policy only public sources for connections at explain, create and live install', async () => {
     const store = memoryResourceStore()
     const url = 'https://tools.example.org/mcp'
     const spec = 'https://orders.example.org/spec'
     const sealed = { token: 'test-credential' }
     await store.createEntry('connection', { name: 'wiki', type: 'mcp', fields: { url }, sealed })
+    await store.createEntry('connection', {
+      name: 'graph',
+      type: 'graphql',
+      fields: { base_url: 'https://example.org/graphql' },
+      sealed,
+    })
     await store.createEntry('connection', {
       name: 'orders',
       type: 'openapi',
@@ -2706,6 +2712,7 @@ describe('MCP CLIs in a create', () => {
     const post = (url: string, payload: object) => app.inject({ method: 'POST', url, payload })
     const tools = {
       search: { source: 'mcp', connection: 'wiki' },
+      reports: { source: { graphql: 'query List { items }' }, connection: 'graph' },
       api: { source: 'openapi', connection: 'orders' },
     }
     const config = { mounts: { '/docs': { connection: 'wiki' } }, tools }
@@ -2718,6 +2725,7 @@ describe('MCP CLIs in a create', () => {
       expect(live.statusCode).toBe(403)
       const expected = {
         search: { source: { mcp: url }, connection: 'wiki' },
+        reports: { ...tools.reports, config: { base_url: 'https://example.org/graphql' } },
         api: {
           source: { openapi: spec },
           connection: 'orders',

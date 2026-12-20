@@ -459,6 +459,10 @@ class ToolBlock(BaseModel):
                     raise ValueError(f"{key} must be a mapping")
         if "openapi" in source and "spec" in self.config:
             raise ValueError("set the spec once in source.openapi")
+        if "graphql" in source and config_holds_pointer(
+            {key: self.config.get(key) for key in ("schema_sdl", "schemaSdl")}
+        ):
+            raise ValueError("GraphQL schema_sdl must be public")
         return self
 
     async def resolved(
@@ -493,9 +497,8 @@ def tool_settings(block: ToolBlock) -> dict[str, Any]:
         raise ValueError("resolve tool connections before use")
     if config_holds_pointer(block.source) or (
         ("openapi" in block.source or "graphql" in block.source)
-        and (
-            is_config_pointer(block.config.get("base_url"))
-            or is_config_pointer(block.config.get("baseUrl"))
+        and config_holds_pointer(
+            {key: block.config.get(key) for key in ("base_url", "baseUrl")}
         )
     ):
         raise ValueError(
@@ -923,7 +926,9 @@ def _registrations(
                 )
             spec = built[name]
         elif not isinstance(source, str) and "graphql" in source:
-            spec = build_graphql_source(source["graphql"])
+            spec = build_graphql_source(
+                source["graphql"], block.config.get("schema_sdl")
+            )
         else:
             spec = _cli_entry(key, block)
         if isinstance(spec, CLI) and spec.program is not None:

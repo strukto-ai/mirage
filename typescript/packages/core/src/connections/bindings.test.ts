@@ -24,7 +24,10 @@ const token = 'test-credential'
 const mcp = 'https://tools.example.org/mcp'
 const spec = 'https://orders.example.org/openapi.json'
 const base = 'https://orders.example.org/api'
+const query = 'query Orders { orders { total } }'
+const schema = 'type Query { orders: [Order!]! } type Order { total: Int! }'
 const connections = {
+  reports: { type: 'graphql', fields: { base_url: base, token } },
   wiki: { type: 'mcp', fields: { url: mcp, token } },
   orders: { type: 'openapi', fields: { spec, base_url: base, token } },
   work: { type: 'github', fields: { token } },
@@ -38,7 +41,7 @@ it.each(['airtable', 'discord', 'github', 'linear', 'mcp', 'notion', 'slack'])(
   },
 )
 
-it.each(['openapi', 'unknown'])('refuses to infer a VFS for %s', (kind) => {
+it.each(['graphql', 'openapi', 'unknown'])('refuses to infer a VFS for %s', (kind) => {
   expect(() => inferVfs(kind)).toThrow(/no default VFS/)
 })
 
@@ -115,6 +118,41 @@ it('installs live OpenAPI shorthand with the approved spec', async () => {
   }
 })
 
+it('keeps the host document and typed results on a managed GraphQL connection', async () => {
+  const source = { graphql: query }
+  const config = { schema_sdl: schema }
+  const tool = { source, connection: 'reports', config }
+  const bound = bindTool('reports', connections, source, config)
+  expect(bound.config).toEqual({
+    base_url: base,
+    auth: { type: 'bearer', token },
+    schema_sdl: schema,
+  })
+  const ws = new Workspace({})
+  try {
+    await ws.addTools({ api: tool }, { connections })
+    source.graphql = 'query Other { items }'
+    expect(bound.source).toEqual({ graphql: query })
+    const hits = await ws.tools.search('Orders')
+    expect(hits).toMatchObject([
+      {
+        outputSchema: {
+          properties: {
+            orders: {
+              type: 'array',
+              items: { properties: { total: { type: 'integer' } } },
+            },
+          },
+        },
+      },
+    ])
+    expect(JSON.stringify(hits)).not.toContain(token)
+    expect(config).toEqual({ schema_sdl: schema })
+  } finally {
+    await ws.close()
+  }
+})
+
 it.each([
   ['work', { branch: 'main' }],
   ['work', { token: 'other' }],
@@ -127,6 +165,14 @@ it.each([
 })
 
 it.each([
+  ['reports', { graphql: query }, { base_url: mcp }],
+  ['reports', { graphql: query }, { auth: {} }],
+  ['reports', { graphql: query }, { oauth: {} }],
+  ['reports', { graphql: query }, { headers: { Host: 'other' } }],
+  ['reports', { graphql: query, cli: 'gh' }, {}],
+  ['reports', { graphql: ' ' }, {}],
+  ['reports', { openapi: spec }, {}],
+  ['orders', { graphql: query }, {}],
   ['notes', { cli: 'ntn' }, { api_key: 'other' }],
   ['notes', { cli: 'ntn' }, { base_url: base }],
   ['notes', { cli: 'linear' }, {}],

@@ -203,17 +203,22 @@ Pass the settings listed below in the mount's or tool's `config`. Omit
 | `notion` | `api_key` | [`notion`](/home/setup/notion) | [`{cli: ntn}`](/home/setup/cli/ntn) |
 | `slack` | `token` | [`slack`](/home/setup/slack) with `start_time`, `end_time` | [`{cli: slack}`](/home/setup/cli/slack) |
 | `mcp` | `url`, bearer `token` | [`mcp`](/home/tools/mcp#read-resources-as-files) with `view` | [`mcp`](/home/tools/mcp) |
+| `graphql` | `base_url`, bearer `token` | No mount | [`{graphql: document}`](/home/tools/graphql) with optional `schema_sdl` |
 | `openapi` | `spec`, `base_url`, bearer `token` | No mount | [`openapi`](/home/tools/openapi) with `tags`, `operations`, `unsupported` |
 
 For a GitHub App, save `app.app_id`, `app.installation_id` and
 `app.private_key`. Optionally set `app.repositories`.
 
-Built-in account providers use fixed endpoints. For MCP and OpenAPI, save
+Built-in account providers use fixed endpoints. For GraphQL, MCP and OpenAPI, save
 HTTPS URLs without embedded credentials, query strings or fragments.
 Use `source: mcp` or `source: openapi` with a matching `connection` to
 read the destination from the saved account. Mirage checks the public
 URL against workspace policy before reading the credential. If you
 provide an explicit source URL, it must match the saved `url` or `spec` exactly.
+
+For GraphQL, put named queries in `source.graphql`. The connection provides
+the full endpoint and bearer token. A host can reuse it for several documents.
+The only tool setting it accepts is the optional public `schema_sdl`.
 
 A script or function cannot bind a connection. Only the host can attach
 one, including when an agent has permission to add tools over MCP.

@@ -69,7 +69,7 @@ def _credentials(
                 for k, v in fields.items()
             },
         }
-    if account.type in ("mcp", "openapi"):
+    if account.type in ("graphql", "mcp", "openapi"):
         return {"auth": {"type": "bearer", "token": fields["token"]}}
     return {provider.credential: fields[provider.credential]}
 
@@ -118,13 +118,15 @@ def tool_target(
         config (Mapping[str, Any]): the caller's tool settings.
     """
     provider = CONNECTION_PROVIDERS[kind]
-    expected = (
-        {"cli": provider.cli}
-        if provider.cli is not None
-        else connection_source(kind, fields)
-    )
     if isinstance(source, str):
         source = connection_source(source, fields)
+    document = source.get("graphql")
+    if kind == "graphql" and isinstance(document, str) and document.strip():
+        expected = {"graphql": document}
+    elif provider.cli is not None:
+        expected = {"cli": provider.cli}
+    else:
+        expected = connection_source(kind, fields)
     if source != expected:
         raise InvalidConnection(
             f"connection {name!r} does not match this source or destination"
@@ -132,7 +134,7 @@ def tool_target(
     if config.keys() - provider.tool:
         raise InvalidConnection("unsupported connection setting")
     settings = dict(config)
-    if kind == "openapi":
+    if kind in ("graphql", "openapi"):
         settings["base_url"] = fields["base_url"]
     return {"source": expected, "config": settings}
 

@@ -49,7 +49,6 @@ import { CODE_MODE } from '../../runtime/constants.ts'
 import { type CodeMode, ScriptSource } from '../../runtime/types.ts'
 import {
   configHoldsPointer,
-  isConfigPointer,
   resolveConfigSecrets,
   resolveSourcesFor,
 } from '../../secrets/sources.ts'
@@ -317,7 +316,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
  * carried to the selector, which would report the workspace's machines
  * for a language that never existed.
  */
-function cliSpecFromEntry(entry: CLISnapshot): ToolRegistration['spec'] {
+function cliSpecFromEntry(entry: CLISnapshot, config = entry.config): ToolRegistration['spec'] {
   const source = entry.mcp
   if (source !== undefined) {
     const server: MCPSource = {
@@ -338,7 +337,8 @@ function cliSpecFromEntry(entry: CLISnapshot): ToolRegistration['spec'] {
     return server
   }
   if (entry.functions !== undefined) return functionsCli(entry.functions)
-  if (entry.graphql !== undefined) return buildSource(entry.graphql)
+  if (entry.graphql !== undefined)
+    return buildSource(entry.graphql, config?.schema_sdl ?? config?.schemaSdl)
   const described = entry.openapi
   if (described !== undefined) {
     return {
@@ -573,10 +573,14 @@ export async function resolveToolOverrides(
     if (
       source &&
       ('tools' in source
-        ? isConfigPointer(config.url)
-        : isConfigPointer(config.spec) ||
-          isConfigPointer(config.base_url) ||
-          isConfigPointer(config.baseUrl))
+        ? configHoldsPointer({ url: config.url })
+        : configHoldsPointer({
+            spec: config.spec,
+            base_url: config.base_url,
+            baseUrl: config.baseUrl,
+            schema_sdl: config.schema_sdl,
+            schemaSdl: config.schemaSdl,
+          }))
     )
       throw new Error('tool source must be public. Put credentials in config.auth')
     if (cli instanceof CLI && !(cli.configModel instanceof z.ZodObject)) {
@@ -764,7 +768,7 @@ export function buildMountArgs(
     // round trip like a shared live VFS.
     const [spec, config] = Array.isArray(override)
       ? override
-      : [cliSpecFromEntry(e), override ?? e.config]
+      : [cliSpecFromEntry(e, override ?? e.config), override ?? e.config]
     if (
       (typeof spec === 'string' || spec instanceof CLI) &&
       e.code_mode === undefined &&

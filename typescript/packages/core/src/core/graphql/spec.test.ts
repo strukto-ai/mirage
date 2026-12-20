@@ -136,3 +136,81 @@ it.each([
 ])('rejects unsupported syntax without echoing the document: %s', (document) => {
   expect(() => buildSource(document)).toThrow(new GraphQLSpecError('invalid GraphQL document'))
 })
+
+it('types only selected fields and merges fragments with a supplied schema', () => {
+  const sdl = `
+    type Query { users: [User]!, user: User }
+    enum Status { OPEN CLOSED }
+    scalar Date
+    type User {
+      id: ID!, status: Status, updated: Date!, scores: [[Float!]!]
+      active: Boolean!, age: Int, hidden: String
+    }
+  `
+  const document = `
+    fragment Details on User { id scores updated }
+    query Users($show: Boolean!) {
+      members: users { ...Details }
+      members: users { ... on User { key: id status } ...Details }
+      user @include(if: $show) { __typename active age }
+    }
+  `
+  const [query] = buildSource(document, sdl).operations
+  expect(query?.outputSchema).toEqual({
+    type: 'object',
+    properties: {
+      members: {
+        type: 'array',
+        items: {
+          type: ['object', 'null'],
+          properties: {
+            id: { type: 'string' },
+            scores: {
+              type: ['array', 'null'],
+              items: { type: 'array', items: { type: 'number' } },
+            },
+            updated: { not: { type: 'null' } },
+            key: { type: 'string' },
+            status: { type: ['string', 'null'], enum: ['OPEN', 'CLOSED', null] },
+          },
+        },
+      },
+      user: {
+        type: ['object', 'null'],
+        properties: {
+          __typename: { type: 'string' },
+          active: { type: 'boolean' },
+          age: { type: ['integer', 'null'] },
+        },
+      },
+    },
+  })
+})
+
+it.each([
+  'type Query { private_value: Missing }',
+  'type Query { private_value: String }',
+  'type Query { private_value: }',
+  'type Query { viewer: String }',
+])('validates without quoting the document or schema: %s', (sdl) => {
+  const build = () => buildSource('query PrivateQuery { viewer { id } }', sdl)
+  expect(build).toThrow(GraphQLSpecError)
+  expect(build).toThrow(/schema/)
+  expect(build).not.toThrow(/private/i)
+})
+
+it('limits fragment expansion in result schemas', () => {
+  let document = 'query A { ...F13 } fragment F0 on Query { id }'
+  for (let i = 1; i <= 13; i++) {
+    const previous = `...F${String(i - 1)}`
+    document += `fragment F${String(i)} on Query { a: child { ${previous} } b: child { ${previous} } }`
+  }
+  expect(() => buildSource(document, 'type Query { id: String child: Query }')).toThrow(/too large/)
+})
+
+it('charges repeated enum values against the result schema budget', () => {
+  const values = Array.from({ length: 100 }, (_, i) => 'V' + String(i)).join(' ')
+  const fields = Array.from({ length: 100 }, (_, i) => 'f' + String(i) + ': states').join(' ')
+  const sdl = 'type Query { states: [State!]! } enum State { ' + values + ' }'
+  expect(() => buildSource('query A { ' + fields + ' }', sdl)).toThrow(/too large/)
+})
