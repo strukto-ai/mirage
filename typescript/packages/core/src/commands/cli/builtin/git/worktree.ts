@@ -13,9 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { type PathSpec, FileType, type FileStat } from '../../../../types.ts'
-import { dispatchedReadTree } from '../../../builtin/generic_bind/files.ts'
+import {
+  dispatchedReadTree,
+  type ReadTree,
+  treeWalk,
+  type WalkCall,
+} from '../../../../workspace/planner/walk.ts'
 import { linkLocation, linkView, mountView } from '../../../builtin/utils/links.ts'
-import { type ReadTree, treeWalk, type WalkCall } from '../../../builtin/utils/tree.ts'
 import { isEisdir, isEnotdir, isMissingPath } from '../../../../errors/fs.ts'
 import { GIT_DIR } from './constants.ts'
 import { WorkTreeLimitError } from './errors.ts'

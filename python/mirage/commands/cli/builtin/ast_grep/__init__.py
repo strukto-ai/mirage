@@ -28,10 +28,7 @@ from typing import NamedTuple, cast
 
 from mirage.accessor.base import NOOPAccessor
 from mirage.commands.builtin.errors import GlobError
-from mirage.commands.builtin.generic_bind.files import (
-    command_files,
-    dispatched_read_tree,
-)
+from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.generic_bind.search import ruled_out
 from mirage.commands.builtin.grep_pushdown import search_terms
 from mirage.commands.builtin.rg_glob import (
@@ -53,12 +50,7 @@ from mirage.commands.builtin.utils.links import (
     link_view,
     mount_view,
 )
-from mirage.commands.builtin.utils.tree import (
-    WalkBudget,
-    WalkCall,
-    before_full_walk,
-    tree_walk,
-)
+from mirage.commands.builtin.utils.tree import before_full_walk
 from mirage.commands.cli.builtin.ast_grep.config import AstGrepConfig
 from mirage.commands.cli.builtin.ast_grep.engine import (
     EngineError,
@@ -94,6 +86,12 @@ from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileType, JsonValue, PathSpec
 from mirage.view.types import MountView
 from mirage.workspace.files import Files
+from mirage.workspace.planner.walk import (
+    WalkBudget,
+    WalkCall,
+    dispatched_read_tree,
+    tree_walk,
+)
 
 logger = logging.getLogger(__name__)
 

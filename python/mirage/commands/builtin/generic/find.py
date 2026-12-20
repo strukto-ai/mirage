@@ -23,13 +23,6 @@ from mirage.commands.builtin.utils.paths import (
     stat_or_enoent,
     vfs_stat_path,
 )
-from mirage.commands.builtin.utils.tree import (
-    ReadTree,
-    SiblingReads,
-    WalkBudget,
-    WalkTree,
-    tree_walk,
-)
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND
@@ -56,6 +49,13 @@ from mirage.types import (
 )
 from mirage.utils.path import resolve_path, respell_one, respell_raw
 from mirage.utils.quote import quote_arg
+from mirage.workspace.planner.walk import (
+    ReadTree,
+    SiblingReads,
+    WalkBudget,
+    WalkTree,
+    tree_walk,
+)
 
 logger = logging.getLogger(__name__)
 

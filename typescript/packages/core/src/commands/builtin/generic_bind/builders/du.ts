@@ -19,7 +19,7 @@ import { IOResult } from '../../../../io/types.ts'
 import { respellOne } from '../../../../utils/path.ts'
 import { timeOf } from '../../utils/formatting.ts'
 import { stdinStream } from '../../utils/stream.ts'
-import { WalkBudget, treeWalk, type WalkCall } from '../../utils/tree.ts'
+import { WalkBudget, treeWalk, type WalkCall } from '../../../../workspace/planner/walk.ts'
 import {
   type ComputeEntries,
   type ComputeSize,

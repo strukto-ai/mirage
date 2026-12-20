@@ -17,13 +17,11 @@ from collections.abc import Awaitable
 from functools import partial
 from typing import cast
 
-from mirage.commands.builtin.generic_bind.files import dispatched_read_tree
 from mirage.commands.builtin.utils.links import (
     link_location,
     link_view,
     mount_view,
 )
-from mirage.commands.builtin.utils.tree import tree_walk
 from mirage.commands.cli.builtin.git.constants import GIT_DIR
 from mirage.commands.cli.builtin.git.embedded import embedded_location
 from mirage.commands.cli.builtin.git.errors import WorkTreeLimitError
@@ -43,6 +41,7 @@ from mirage.errors.constants import MISS_ERRORS
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.remnants import entry_name
 from mirage.workspace.files import Files
+from mirage.workspace.planner.walk import dispatched_read_tree, tree_walk
 
 # git's three untracked modes. "normal" names an untracked directory
 # once instead of everything inside it, "all" names every file, and "no"

@@ -14,7 +14,7 @@
 
 import { facts, parseFlags, treeGeneric } from '../../generic/tree.ts'
 import { IOResult } from '../../../../io/types.ts'
-import { treeWalk } from '../../utils/tree.ts'
+import { treeWalk } from '../../../../workspace/planner/walk.ts'
 import type { FileStat, PathSpec } from '../../../../types.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'

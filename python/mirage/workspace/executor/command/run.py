@@ -23,7 +23,6 @@ from mirage.commands.builtin.generic.crossmount.constants import (
 from mirage.commands.builtin.generic.rg import messages_silenced
 from mirage.commands.builtin.generic_bind.dispatch import run_dispatch
 from mirage.commands.builtin.utils.stream import is_stdin
-from mirage.commands.builtin.utils.tree import WalkFileCharge
 from mirage.commands.config import Context, WalkScopeCharge
 from mirage.commands.errors import IncompatibleSearchGrammar, UsageError
 from mirage.commands.spec import SPECS, FlagView
@@ -79,6 +78,7 @@ from mirage.workspace.mount import (
 )
 from mirage.workspace.mount.errors import MountCommandAmbiguous
 from mirage.workspace.mount.namespace import Namespace
+from mirage.workspace.planner.walk import WalkFileCharge
 from mirage.workspace.session import (
     SessionState,
     env_snapshot,

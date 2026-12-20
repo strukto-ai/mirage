@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readdirOp } from '../../../../commands/builtin/generic/crossmount/utils.ts'
-import { dispatchedReadTree } from '../../../../commands/builtin/generic_bind/files.ts'
+import { dispatchedReadTree, treeWalk } from '../../../planner/walk.ts'
 import {
   groupId,
   groupIdNamed,
@@ -24,7 +24,7 @@ import {
   type Identity,
 } from '../../../../commands/builtin/utils/identity.ts'
 import { dispatchStat, dotRefusal } from '../../../../commands/builtin/utils/paths.ts'
-import { beforeFullWalk, treeWalk } from '../../../../commands/builtin/utils/tree.ts'
+import { beforeFullWalk } from '../../../../commands/builtin/utils/tree.ts'
 import { UsageError } from '../../../../commands/errors.ts'
 import type { FlagView } from '../../../../commands/spec/flag_view.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'

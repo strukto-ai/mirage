@@ -24,7 +24,7 @@ import { mountStarts, ownedScopes, reached } from './scopes.ts'
 import type { OwnedScope } from './types.ts'
 import { readers, onLog } from '../../../../test-utils.ts'
 import { mountView } from '../../utils/links.ts'
-import { WalkBudget } from '../../utils/tree.ts'
+import { WalkBudget } from '../../../../workspace/planner/walk.ts'
 
 const DIRS: Record<string, string[]> = {
   '/a': ['/a/d', '/a/f', '/a/m'],

@@ -21,7 +21,6 @@ from mirage.commands.builtin.generic.crossmount.utils import (
 )
 from mirage.commands.builtin.generic.zip_cmd import parse_flags, zip_generic
 from mirage.commands.builtin.generic_bind.archive_io import relay_walk_of
-from mirage.commands.builtin.generic_bind.files import dispatched_read_tree
 from mirage.commands.builtin.utils.links import (
     link_location,
     link_view,
@@ -35,6 +34,7 @@ from mirage.types import PathSpec
 from mirage.utils.ids import IdSource
 from mirage.utils.timezone import zone_from_env
 from mirage.workspace.files import Files
+from mirage.workspace.planner.walk import dispatched_read_tree
 
 
 async def run_zip(

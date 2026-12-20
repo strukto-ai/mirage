@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pytest
 
-from mirage.commands.builtin.constants import WALK_ROWS
 from mirage.commands.cli.builtin.git import GIT
 from mirage.commands.cli.builtin.git.worktree import (
     UNTRACKED_ALL,
@@ -30,6 +29,7 @@ from mirage.types import LINK_TARGET_KEY, FileType, Limit, MountMode
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from mirage.workspace.planner.constants import WALK_ROWS
 
 from .conftest import LOCATION, MOUNT
 

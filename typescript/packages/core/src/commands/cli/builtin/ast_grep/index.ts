@@ -31,12 +31,18 @@ import {
   walkCandidate,
 } from '../../../builtin/rg_glob.ts'
 import { GlobError } from '../../../builtin/errors.ts'
-import { commandFiles, dispatchedReadTree } from '../../../builtin/generic_bind/files.ts'
+import { commandFiles } from '../../../builtin/generic_bind/files.ts'
+import {
+  dispatchedReadTree,
+  WalkBudget,
+  treeWalk,
+  type WalkCall,
+} from '../../../../workspace/planner/walk.ts'
 import { ruledOut } from '../../../builtin/generic_bind/search.ts'
 import { searchTerms } from '../../../builtin/grep_pushdown.ts'
 import { type IgnoreReader, dirRules, osErrorText, rootStack } from '../../../builtin/rg_scan.ts'
 import { dispatchOf, linkLocation, linkView, mountView } from '../../../builtin/utils/links.ts'
-import { WalkBudget, beforeFullWalk, treeWalk, type WalkCall } from '../../../builtin/utils/tree.ts'
+import { beforeFullWalk } from '../../../builtin/utils/tree.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { UsageError } from '../../../errors.ts'
 import { argumentDest, compileSpec } from '../../../spec/compile.ts'

@@ -32,7 +32,6 @@ from dataclasses import dataclass, field
 from itertools import takewhile
 from typing import Any, cast
 
-from mirage.commands.builtin.constants import WALK_ROWS
 from mirage.commands.builtin.generic_bind.dispatch import caller_stream
 from mirage.commands.builtin.grep_select import excluded_by
 from mirage.commands.builtin.utils.links import (
@@ -46,11 +45,6 @@ from mirage.commands.builtin.utils.links import (
     owed_names,
 )
 from mirage.commands.builtin.utils.stream import is_stdin, regular_size
-from mirage.commands.builtin.utils.tree import (
-    ReadTree,
-    WalkTree,
-    defer_subtrees,
-)
 from mirage.commands.config import Context
 from mirage.context import session_visibility
 from mirage.context.session_context import awaits_as, current_caller
@@ -60,7 +54,6 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import eacces, eisdir, enoent, is_confirmed_missing
 from mirage.errors.types import (
     DotWalkError,
-    OperationNotSupportedError,
     WalkDeclinedError,
 )
 from mirage.io.cooperative import chunks
@@ -80,19 +73,22 @@ from mirage.types import (
 )
 from mirage.utils.glob_walk import ResolveGlobFn, make_resolve_glob
 from mirage.utils.hidden import move_reveals
-from mirage.utils.path import CycleError
-from mirage.view.constants import WALK_REMAINING_DEPTH
-from mirage.view.types import (
-    MountView,
-    SessionAccess,
-    _DirectoryReadDepth,
-)
+from mirage.view.types import SessionAccess
 from mirage.workspace.dispatcher.read_batch import (
     READ_AHEAD_BYTES,
     READ_AHEAD_HELD,
     ReadBatch,
 )
 from mirage.workspace.dispatcher.search_batch import BatchCollector, FileBatch
+from mirage.workspace.planner.constants import WALK_ROWS
+from mirage.workspace.planner.walk import (
+    ReadTree,
+    WalkTree,
+    defer_subtrees,
+    dispatched_read_tree,
+    dispatched_walk_tree,
+    listing_options,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -900,148 +896,6 @@ async def dispatched_call(
     return result
 
 
-def _listing_options(
-    path: PathSpec, limit: int | None, remaining_depth: int
-) -> dict[str, Any]:
-    options: dict[str, Any] = {} if limit is None else {"limit": limit}
-    if remaining_depth > 1:
-        options[WALK_REMAINING_DEPTH] = _DirectoryReadDepth(
-            path, remaining_depth
-        )
-    return options
-
-
-def dispatched_read_tree(
-    dispatch: DispatchFn,
-    mounts: MountView | None,
-    landing: Callable[[str], str] | None,
-    crossing: bool,
-) -> ReadTree:
-    """The ``read_tree`` a walk through the dispatcher takes, asked only
-    where the mount a subtree lands on answers one; elsewhere None, and
-    the walk lists instead.
-
-    The serving mount's answer is no guide: a walk through the
-    dispatcher also reaches the mounts below it and those a link above
-    the subtree leads to, so a subtree on one that answers no read_tree
-    (a disk mount under the root RAM) is walked rather than refused with
-    ENOTSUP. A walk across mounts asks only where no mount sits below
-    the subtree either: the serving backend's answer holds keys a mount
-    there shadows, and lacks the mount's own. A subtree read stops at a
-    link at the final name (ENOTDIR), so a walk that follows links
-    lists them directory by directory instead. One level (``level=True``)
-    is the listing a ``readdir`` answers with each child's stat, which
-    every mount that keeps listings answers, asked only where no mount
-    sits below, whose root the listing would name.
-
-    Args:
-        dispatch (DispatchFn): the walk's dispatcher.
-        mounts (MountView | None): the mount boundaries, as a walk that
-            does not cross them sees them (``mount_view(files)``); None
-            takes no shortcut.
-        landing (Callable[[str], str] | None): where a path lands, every
-            link above its final name followed (``link_location``,
-            ``NamespaceLinks.follow_parent``); None for a walk whose
-            paths name their own place.
-        crossing (bool): the walk crosses mounts (``crosses_mounts``).
-    """
-
-    async def read_tree(
-        path: PathSpec,
-        limit: int | None = None,
-        level: bool = False,
-        *,
-        remaining_depth: int = 1,
-    ) -> dict[str, FileStat] | None:
-        try:
-            at = path.virtual if landing is None else landing(path.virtual)
-        except CycleError as exc:
-            logger.debug(
-                "following the links above %s failed: %s", path.virtual, exc
-            )
-            return None
-        if (
-            mounts is None
-            or (
-                not level
-                and mounts.answers is not None
-                and not mounts.answers(at, "read_tree")
-            )
-            or ((crossing or level) and bool(mounts.descendants(at)))
-        ):
-            return None
-        return cast(
-            dict[str, FileStat] | None,
-            await dispatched_call(
-                dispatch,
-                "read_tree",
-                path,
-                nofollow=True,
-                **_listing_options(
-                    path, limit, remaining_depth if level else 1
-                ),
-                **({"level": True} if level else {}),
-            ),
-        )
-
-    return read_tree
-
-
-def dispatched_walk_tree(
-    dispatch: DispatchFn,
-    mounts: MountView | None,
-    landing: Callable[[str], str] | None,
-) -> WalkTree:
-    """The ``walk_tree`` a walk through the dispatcher takes, asked only
-    where the mount a subtree lands on answers one and no mount sits
-    below it, whose root the listing would not name; elsewhere, and
-    where the dispatcher declines it (a path rule or a hide below, a
-    unit holding files there), None, and the walk lists instead.
-
-    Args:
-        dispatch (DispatchFn): the walk's dispatcher.
-        mounts (MountView | None): the mount boundaries; None takes no
-            shortcut.
-        landing (Callable[[str], str] | None): where a path lands,
-            every link above its final name followed; None for a walk
-            whose paths name their own place.
-    """
-
-    async def walk_tree(
-        path: PathSpec,
-    ) -> AsyncIterator[list[tuple[str, FileStat]]] | None:
-        try:
-            at = path.virtual if landing is None else landing(path.virtual)
-        except CycleError as exc:
-            logger.debug(
-                "following the links above %s failed: %s", path.virtual, exc
-            )
-            return None
-        if (
-            mounts is None
-            or mounts.answers is None
-            or not mounts.answers(at, "walk_tree")
-            or bool(mounts.descendants(at))
-        ):
-            return None
-        try:
-            return cast(
-                AsyncIterator[list[tuple[str, FileStat]]] | None,
-                await dispatched_call(
-                    dispatch, "walk_tree", path, nofollow=True
-                ),
-            )
-        except (
-            WalkDeclinedError,
-            OperationNotSupportedError,
-            NotADirectoryError,
-        ) as exc:
-            logger.debug("no streamed walk of %s: %s", path.virtual, exc)
-            return None
-
-    return walk_tree
-
-
 async def _dispatched_stream(
     dispatch: DispatchFn,
     path: PathSpec,
@@ -1417,7 +1271,7 @@ def command_files(
             entries, _ = await dispatch(
                 "readdir",
                 path,
-                **_listing_options(path, limit, remaining_depth),
+                **listing_options(path, limit, remaining_depth),
             )
             return cast(list[str], entries)
 
@@ -1443,7 +1297,7 @@ def command_files(
             *,
             remaining_depth: int = 1,
         ) -> list[str]:
-            asked = _listing_options(path, limit, remaining_depth)
+            asked = listing_options(path, limit, remaining_depth)
             if nofollow:
                 asked["nofollow"] = True
             return cast(list[str], await call("readdir", path, **asked))

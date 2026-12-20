@@ -64,13 +64,6 @@ EXEC_PLACEHOLDER = "{}"
 # or the stats and listings ls and stat report.
 OPERAND_CONCURRENCY = 4
 
-# The most entries of a subtree one walk reads whole: a subtree read past it
-# is declined, the walk reads that folder a level at a time, and it lets go
-# of each subtree it has walked, so what a walk that reads as it goes holds
-# grows with the folders on its path, not with the tree. A folder's own
-# level is read whole, as its listing is one list.
-WALK_ROWS = 4096
-
 # Where mktemp creates a name when neither -p nor TMPDIR says.
 FALLBACK_TMPDIR = "/tmp"
 

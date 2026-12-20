@@ -16,11 +16,7 @@ import base64
 import functools
 import re
 
-from mirage.commands.builtin.generic_bind.files import (
-    dispatched_call,
-    dispatched_read_tree,
-)
-from mirage.commands.builtin.utils.tree import WalkBudget, WalkCall, tree_walk
+from mirage.commands.builtin.generic_bind.files import dispatched_call
 from mirage.commands.spec import SPECS, parse_command
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.parser import parse_to_kwargs
@@ -39,6 +35,12 @@ from mirage.workspace.executor.builtins.metadata.xattr import (
 from mirage.workspace.executor.builtins.shared import result
 from mirage.workspace.executor.builtins.types import Result
 from mirage.workspace.mount.namespace import Namespace
+from mirage.workspace.planner.walk import (
+    WalkBudget,
+    WalkCall,
+    dispatched_read_tree,
+    tree_walk,
+)
 from mirage.workspace.session import SessionState
 
 _ENCODINGS = ("text", "hex", "base64")

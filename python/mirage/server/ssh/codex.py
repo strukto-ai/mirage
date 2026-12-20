@@ -30,7 +30,6 @@ from fastapi import WebSocket, WebSocketDisconnect
 from starlette.status import WS_1011_INTERNAL_ERROR
 
 from mirage.commands.builtin.utils.links import link_view, mount_view
-from mirage.commands.builtin.utils.tree import WalkBudget
 from mirage.errors import FsCondition, classify
 from mirage.errors.fs import eexist, enoent, strerror_of
 from mirage.errors.posix import posix_errno, posix_phrase
@@ -62,6 +61,7 @@ from mirage.shell.constants import INTERRUPTED_STATUS
 from mirage.shell.join import shell_join
 from mirage.types import JsonValue, PathSpec
 from mirage.utils.abort import MirageAbortError
+from mirage.workspace.planner.walk import WalkBudget
 
 logger = logging.getLogger(__name__)
 

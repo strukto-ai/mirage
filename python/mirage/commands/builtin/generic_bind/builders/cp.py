@@ -29,7 +29,6 @@ from mirage.commands.builtin.utils.links import (
     serves,
     typed_link,
 )
-from mirage.commands.builtin.utils.tree import tree_walk
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
@@ -39,6 +38,7 @@ from mirage.errors.fs import enotsup
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import NativeCopy, PathSpec, PrimitiveCopy
 from mirage.view.namespace_view import paths_scoped
+from mirage.workspace.planner.walk import tree_walk
 
 
 async def cp(

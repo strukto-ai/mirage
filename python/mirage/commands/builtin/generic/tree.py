@@ -24,7 +24,6 @@ from mirage.commands.builtin.utils.paths import (
     vfs_readdir_path,
     vfs_stat_path,
 )
-from mirage.commands.builtin.utils.tree import WalkBudget
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
@@ -59,6 +58,7 @@ from mirage.view.types import (
     ReaddirPath,
     StatPath,
 )
+from mirage.workspace.planner.walk import WalkBudget
 
 logger = logging.getLogger(__name__)
 
