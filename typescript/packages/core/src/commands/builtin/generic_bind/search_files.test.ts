@@ -71,6 +71,7 @@ interface Options {
   wide?: boolean
   ignore?: boolean
   decline?: boolean
+  refuse?: boolean
   fail?: boolean
   inlineCap?: number
   metadata?: 'known' | 'unknown' | 'omitted' | 'partial' | 'opaque' | 'opaque_revision'
@@ -172,6 +173,9 @@ class IndexedSQLiteVFS extends SQLiteVFS {
     { inlineBytes }: Parameters<BaseVFS['searchFiles']>[2],
   ): Promise<AsyncIterable<FileEntry> | null> {
     this.searches.push([scope.virtual, texts, ignoreCase, wholeWord])
+    if (this.options.refuse === true && texts.length === 0) {
+      return Promise.reject(new Error('search a word of 3 or more letters'))
+    }
     if (
       this.options.decline === true ||
       texts.length === 0 ||
@@ -549,6 +553,28 @@ describe('grouped search through Workspace.shell', () => {
     expect(db.legacy).toEqual(['it'])
     expect(db.listings).toEqual([])
     expect(db.reads).toEqual(['other'])
+  })
+
+  it('runs no other search of a refused folder', async () => {
+    const db = new IndexedSQLiteVFS({ refuse: true })
+    expect(await shell(db, 'grep -rlF no /db')).toEqual([
+      '',
+      'grep: /db: search a word of 3 or more letters\n',
+      2,
+    ])
+    expect([db.legacy, db.reads]).toEqual([[], []])
+  })
+
+  it.each(['grep -rl', 'rg -l'])('%s keeps a refusal message without walk budget', async (cmd) => {
+    const db = new IndexedSQLiteVFS({ refuse: true })
+    db.walkLimit = 0
+    db.searchLimit = 4
+    expect(await shell(db, `${cmd} ne /db`)).toEqual([
+      '',
+      `${cmd.split(' ')[0] ?? ''}: /db: search a word of 3 or more letters\n`,
+      2,
+    ])
+    expect([db.listings, db.reads]).toEqual([[], []])
   })
 
   it.each([

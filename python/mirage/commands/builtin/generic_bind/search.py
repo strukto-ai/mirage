@@ -420,12 +420,32 @@ async def _directories(
     return found
 
 
-def _search_scope(scope: PathSpec, links: LinkView | None) -> bool:
+def _refusable(scope: PathSpec, links: LinkView | None) -> bool:
+    """Whether the mount under a folder can judge a search of it, and so
+    refuse one: the dispatcher checks a dotted spelling (``/db/.``)
+    before the mount sees the call, but a mount knows no link.
+
+    Args:
+        scope (PathSpec): the folder searched.
+        links (LinkView | None): the namespace's symlink facts.
+    """
     return (
         scope.pattern is None
-        and (scope.dotted is None or scope.dotted == scope.virtual + "/")
         and scope.walk_error is None
         and not _linked(links, scope.virtual)
+    )
+
+
+def _search_scope(scope: PathSpec, links: LinkView | None) -> bool:
+    """Whether a mount's answer for a folder can stand in for its walk,
+    which also needs the plain spelling the answer names its files in.
+
+    Args:
+        scope (PathSpec): the folder searched.
+        links (LinkView | None): the namespace's symlink facts.
+    """
+    return _refusable(scope, links) and (
+        scope.dotted is None or scope.dotted == scope.virtual + "/"
     )
 
 
@@ -737,8 +757,23 @@ async def _search_batches(
 ) -> dict[str, FileBatch]:
     """Ask once per distinct scope, sharing one allowance across operands,
     with what the walk may search below each (``_query_for``); a scope
-    whose mount refuses goes to ``refusals`` (``_asked``)."""
+    whose mount refuses goes to ``refusals`` (``_asked``). A dotted
+    scope's answer cannot stand in for its walk, so its mount is asked
+    only whether it refuses."""
     scopes = {d.virtual: d for d in dirs if _search_scope(d, links)}
+    for scope in {
+        d.virtual: d
+        for d in dirs
+        if d.virtual not in scopes and _refusable(d, links)
+    }.values():
+        await _asked(
+            files,
+            scope,
+            query_for(scope),
+            refusals,
+            inline_bytes=0,
+            prune=False,
+        )
     if not scopes:
         return {}
     room = memory_room()
@@ -779,9 +814,7 @@ async def _blind_refusals(
         query_for (Callable[[PathSpec], FileSearchQuery]): the query of
             each scope, with neither texts nor patterns.
     """
-    for scope in {
-        d.virtual: d for d in dirs if _search_scope(d, links)
-    }.values():
+    for scope in {d.virtual: d for d in dirs if _refusable(d, links)}.values():
         await _asked(
             files,
             scope,
@@ -1160,8 +1193,12 @@ async def search_inputs(
 
     legacy_tree = None
     tree_batch = None if root is None else batches.get(root.virtual)
+    # A refused folder is reported and left unread, so no other search
+    # of it runs, and no walk limit stands in for the mount's message.
+    refused = root is not None and root.virtual in refusals
     if (
         root is not None
+        and not refused
         and tree_batch is None
         and root.virtual in prune_scopes
         and legacy
@@ -1174,6 +1211,7 @@ async def search_inputs(
 
     if (
         root is not None
+        and not refused
         and root.virtual in index_only
         and tree_batch is None
         and legacy_tree is None

@@ -155,6 +155,7 @@ class IndexedSQLiteVFS(SQLiteVFS):
         wide: bool = False,
         ignore: bool = False,
         decline: bool = False,
+        refuse: bool = False,
         fail: bool = False,
         inline_cap: int | None = None,
         metadata: Literal[
@@ -169,6 +170,7 @@ class IndexedSQLiteVFS(SQLiteVFS):
         super().__init__(wide=wide, ignore=ignore)
         self.search_covers_tree = not ignore
         self.decline = decline
+        self.refuse = refuse
         self.fail = fail
         self.inline_cap = inline_cap
         self.metadata = metadata
@@ -188,6 +190,8 @@ class IndexedSQLiteVFS(SQLiteVFS):
         self.searches.append(
             (scope.virtual, texts, query.ignore_case, query.whole_word)
         )
+        if self.refuse and not texts:
+            raise ValueError("search a word of 3 or more letters")
         if self.decline or not texts or any(len(text) < 3 for text in texts):
             return None
         remaining = (
@@ -582,6 +586,31 @@ async def test_both_indexes_decline_without_walk_budget() -> None:
     )
     assert db.legacy == ["it"]
     assert not db.listings and db.reads == ["other"]
+
+
+async def test_a_refused_folder_gets_no_other_search() -> None:
+    db = IndexedSQLiteVFS(refuse=True)
+    assert await _shell(db, "grep -rlF no /db") == (
+        "",
+        "grep: /db: search a word of 3 or more letters\n",
+        2,
+    )
+    assert db.legacy == [] and db.reads == []
+
+
+@pytest.mark.parametrize("name", ["grep -rl", "rg -l"])
+async def test_a_refusal_keeps_its_message_without_walk_budget(
+    name: str,
+) -> None:
+    db = IndexedSQLiteVFS(refuse=True)
+    db.walk_limit = 0
+    db.search_limit = 4
+    assert await _shell(db, f"{name} ne /db") == (
+        "",
+        f"{name.split()[0]}: /db: search a word of 3 or more letters\n",
+        2,
+    )
+    assert not db.listings and db.reads == []
 
 
 @pytest.mark.parametrize(

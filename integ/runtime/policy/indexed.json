@@ -2182,6 +2182,68 @@
             "stderr": "",
             "backend_counts": {"search_files": 1}
           }
+        },
+        {
+          "command": "rg -lv needle /db/.",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: /db/.: search a word of 3 or more letters\n",
+            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 0, "read_many": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rl ne /db/.",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: /db/.: search a word of 3 or more letters\n",
+            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 0, "read_many": 0, "read": 0}
+          }
+        },
+        {
+          "command": "rg -qv needle /db /db/c.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "rg: /db: search a word of 3 or more letters\n",
+            "backend_counts": {"search_files": 1, "read_tree": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_refusal_keeps_its_message_without_walk_budget",
+      "world": {
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "refuse_search": "search a word of 3 or more letters",
+            "walk_limit": 0,
+            "search_limit": 4,
+            "files": {"a.txt": "Alpha\nneedle\nend\n", "b.log": "needles\n", "c.txt": "absent\n"}
+          }
+        },
+        "track_reads": true
+      },
+      "steps": [
+        {
+          "command": "rg -l ne /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: /db: search a word of 3 or more letters\n",
+            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 0, "read_many": 0, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rl ne /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: /db: search a word of 3 or more letters\n",
+            "backend_counts": {"search_files": 1, "search_hits": 0, "read_tree": 0, "read_many": 0, "read": 0}
+          }
         }
       ]
     }

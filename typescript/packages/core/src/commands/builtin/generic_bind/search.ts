@@ -343,13 +343,21 @@ export function cappedReads(
   ]
 }
 
+/**
+ * Whether the mount under a folder can judge a search of it, and so refuse
+ * one: the dispatcher checks a dotted spelling (`/db/.`) before the mount
+ * sees the call, but a mount knows no link. Mirrors Python's `_refusable`.
+ */
+function refusable(scope: PathSpec, links: LinkView | undefined): boolean {
+  return scope.pattern === null && scope.walkError === null && !linked(links, scope.virtual)
+}
+
+/**
+ * Whether a mount's answer for a folder can stand in for its walk, which also
+ * needs the plain spelling the answer names its files in.
+ */
 function searchScope(scope: PathSpec, links: LinkView | undefined): boolean {
-  return (
-    scope.pattern === null &&
-    (scope.dotted === null || scope.dotted === `${scope.virtual}/`) &&
-    scope.walkError === null &&
-    !linked(links, scope.virtual)
-  )
+  return refusable(scope, links) && (scope.dotted === null || scope.dotted === `${scope.virtual}/`)
 }
 
 /** Find operands with walking disabled and a configured search limit. */
@@ -597,7 +605,8 @@ async function asked(
 /**
  * Ask once per distinct scope, sharing one allowance across operands, with
  * what the walk may search below each (`queryFor`); a scope whose mount
- * refuses goes to `refusals` (`asked`).
+ * refuses goes to `refusals` (`asked`). A dotted scope's answer cannot stand
+ * in for its walk, so its mount is asked only whether it refuses.
  */
 async function searchBatches(
   files: CommandFiles,
@@ -612,6 +621,12 @@ async function searchBatches(
   },
 ): Promise<Map<string, FileBatch>> {
   const scopes = new Map(dirs.filter((d) => searchScope(d, links)).map((d) => [d.virtual, d]))
+  const spelled = new Map(
+    dirs.filter((d) => !scopes.has(d.virtual) && refusable(d, links)).map((d) => [d.virtual, d]),
+  )
+  for (const scope of spelled.values()) {
+    await asked(files, scope, options.queryFor(scope), refusals, { inline_bytes: 0, prune: false })
+  }
   const batches = new Map<string, FileBatch>()
   if (scopes.size === 0) return batches
   const budget = Math.min(READ_AHEAD_BYTES, memoryRoom() ?? READ_AHEAD_BYTES)
@@ -639,7 +654,7 @@ async function blindRefusals(
   refusals: Map<string, string>,
   queryFor: (scope: PathSpec) => FileSearchQuery,
 ): Promise<void> {
-  const scopes = new Map(dirs.filter((d) => searchScope(d, links)).map((d) => [d.virtual, d]))
+  const scopes = new Map(dirs.filter((d) => refusable(d, links)).map((d) => [d.virtual, d]))
   for (const scope of scopes.values()) {
     await asked(files, scope, queryFor(scope), refusals, { inline_bytes: 0, prune: false })
   }
@@ -910,8 +925,12 @@ async function searchInputs(
     : new Map<string, FileBatch>()
 
   const treeBatch = root === undefined ? undefined : batches.get(root.virtual)
+  // A refused folder is reported and left unread, so no other search of it
+  // runs, and no walk limit stands in for the mount's message.
+  const refused = root !== undefined && refusals.has(root.virtual)
   const legacyListing =
     root !== undefined &&
+    !refused &&
     treeBatch === undefined &&
     pruneScopes.has(root.virtual) &&
     legacy &&
@@ -922,6 +941,7 @@ async function searchInputs(
 
   if (
     root !== undefined &&
+    !refused &&
     indexOnly.has(root.virtual) &&
     treeBatch === undefined &&
     legacyListing === null

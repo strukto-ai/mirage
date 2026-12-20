@@ -196,7 +196,7 @@ metadata by naming the keyword parameters.
   `search_files` (throw a plain `Error` in `searchFiles`) with a message
   for the agent. `grep` and `rg` print it for the operand, as they print a
   directory they cannot read, read nothing below it, search the other
-  operands and exit 2:
+  operands and exit 2 (0 under `-q` once a line matched):
 
   ```text
   $ rg -lv needle /notes

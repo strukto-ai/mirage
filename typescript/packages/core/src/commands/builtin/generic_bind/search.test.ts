@@ -762,16 +762,26 @@ class RefusingRAM extends RAMVFS {
 // Twin of test_a_mount_refuses_a_search_it_cannot_narrow: a search no text
 // narrows asks the mount first, without the patterns when no index could use
 // them (-v), and its refusal is the operand's error, as grep and rg report a
-// directory they cannot read.
+// directory they cannot read. A dotted spelling of the folder is asked too,
+// though no answer stands in for its walk.
 it.each<[string, [string[], string[] | null][]]>([
   ['rg -lv ada /d', [[[], null]]],
   ['rg -l ad /d', [[[], ['ad']]]],
   ['grep -rlv ada /d', [[[], null]]],
   ['grep -rl ad /d', [[[], ['ad']]]],
+  ['rg -lv ada /d/.', [[[], null]]],
+  ['rg -l ad /d/.', [[[], ['ad']]]],
+  ['grep -rlv ada /d/.', [[[], null]]],
+  ['grep -rl ad /d/.', [[[], ['ad']]]],
 ])('lets a mount refuse %s, which no text narrows', async (line, queries) => {
   const vfs = new RefusingRAM()
-  const name = line.split(' ')[0] ?? ''
-  expect(await run(vfs, line)).toEqual(['', `${name}: /d: search a word of 3 or more letters\n`, 2])
+  const words = line.split(' ')
+  const [name, operand] = [words[0] ?? '', words.at(-1) ?? '']
+  expect(await run(vfs, line)).toEqual([
+    '',
+    `${name}: ${operand}: search a word of 3 or more letters\n`,
+    2,
+  ])
   expect(vfs.queries).toEqual(queries)
   expect(vfs.reads).toEqual([])
 })
@@ -788,3 +798,12 @@ it.each(['rg -lv', 'grep -rlv'])(
     expect(vfs.reads).toEqual(['d/c.txt'])
   },
 )
+
+it.each(['rg -qv', 'grep -rqv'])('%s exits 0 on a match beside a refused folder', async (cmd) => {
+  const vfs = new RefusingRAM()
+  expect(await run(vfs, `${cmd} ada /d /d/c.txt`)).toEqual([
+    '',
+    `${cmd.split(' ')[0] ?? ''}: /d: search a word of 3 or more letters\n`,
+    0,
+  ])
+})

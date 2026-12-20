@@ -917,17 +917,23 @@ class RefusingRAM(RAMVFS):
         ("rg -l ad /d", [((), ("ad",))]),
         ("grep -rlv ada /d", [((), None)]),
         ("grep -rl ad /d", [((), ("ad",))]),
+        ("rg -lv ada /d/.", [((), None)]),
+        ("rg -l ad /d/.", [((), ("ad",))]),
+        ("grep -rlv ada /d/.", [((), None)]),
+        ("grep -rl ad /d/.", [((), ("ad",))]),
     ],
 )
 def test_a_mount_refuses_a_search_it_cannot_narrow(line, queries):
     # A search no text narrows asks the mount first, without the patterns
     # when no index could use them (-v), and its refusal is the operand's
-    # error, as grep and rg report a directory they cannot read.
+    # error, as grep and rg report a directory they cannot read. A dotted
+    # spelling of the folder is asked too, though no answer stands in for
+    # its walk.
     vfs = RefusingRAM()
-    name = line.split()[0]
+    name, operand = line.split()[0], line.split()[-1]
     assert _run(vfs, line) == (
         b"",
-        f"{name}: /d: search a word of 3 or more letters\n".encode(),
+        f"{name}: {operand}: search a word of 3 or more letters\n".encode(),
         2,
     )
     assert vfs.queries == queries
@@ -943,3 +949,13 @@ def test_a_refused_folder_leaves_the_other_operands_searched(name):
         2,
     )
     assert vfs.reads == ["d/c.txt"]
+
+
+@pytest.mark.parametrize("name", ["rg -qv", "grep -rqv"])
+def test_a_quiet_match_beside_a_refused_folder_exits_0(name):
+    vfs = RefusingRAM()
+    assert _run(vfs, f"{name} ada /d /d/c.txt") == (
+        b"",
+        f"{name.split()[0]}: /d: search a word of 3 or more letters\n".encode(),
+        0,
+    )
