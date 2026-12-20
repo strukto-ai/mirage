@@ -19,8 +19,7 @@ import { IOResult } from '../../../../io/types.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import type { EmailAccessor } from '../../../../accessor/email.ts'
 import { fetchHeaders, listMessageUids } from '../../../../core/email/client.ts'
-import { envelopeDocuments } from '../../../../core/email/render.ts'
-import { envelopesTable, type EnvelopeDocument } from './envelopes.ts'
+import { envelopeDocuments, envelopesTable } from './envelopes.ts'
 import { rendered } from './printer.ts'
 import { newestArrivals, pageSlice, pageWindow, uidBudget } from './query.ts'
 
@@ -44,7 +43,7 @@ export async function listEnvelopes(
   const headers = uids.length > 0 ? await fetchHeaders(accessor, mailbox, uids) : []
   const pageOf = pageSlice(newestArrivals(headers), page, pageSize)
   const withAttachment = fl.asBool('has_attachment')
-  const documents = envelopeDocuments(pageOf, withAttachment) as unknown as EnvelopeDocument[]
+  const documents = envelopeDocuments(pageOf, withAttachment)
   const out: ByteSource = rendered(
     fl,
     { queued: 0, envelopes: documents },

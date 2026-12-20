@@ -13,11 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { OutlookAccessor, OutlookConfig } from '../../accessor/outlook.ts'
-import { read as outlookRead } from '../../core/outlook/read.ts'
-import { readdir as outlookReaddir } from '../../core/outlook/readdir.ts'
+import { read as outlookRead } from '../../core/outlook/fs/read.ts'
+import { readdir as outlookReaddir } from '../../core/outlook/fs/readdir.ts'
 import { SEARCHABLE } from '../../core/outlook/scope.ts'
 import { filesContaining as outlookFilesContaining } from '../../core/outlook/search.ts'
-import { stat as outlookStat } from '../../core/outlook/stat.ts'
+import { stat as outlookStat } from '../../core/outlook/fs/stat.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'
 import { BaseVFS } from '../base.ts'

@@ -16,10 +16,10 @@ from typing import Any
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.core.linear.config import LinearConfig
-from mirage.core.linear.read import read as _read
-from mirage.core.linear.readdir import readdir as _readdir
+from mirage.core.linear.fs.read import read as _read
+from mirage.core.linear.fs.readdir import readdir as _readdir
+from mirage.core.linear.fs.stat import stat as _stat
 from mirage.core.linear.search import files_containing as _files_containing
-from mirage.core.linear.stat import stat as _stat
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.types import ReadDirOptions

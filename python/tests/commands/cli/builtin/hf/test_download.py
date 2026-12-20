@@ -28,7 +28,7 @@ from mirage.commands.cli.builtin.hf.download import (
 from mirage.commands.errors import UsageError
 from mirage.core.hf_hub.client import HfHubError
 from mirage.core.hf_hub.repo import Absence
-from mirage.core.hf_hub.tree import parse_entry
+from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
@@ -59,7 +59,7 @@ def test_named_files_win_over_the_include_filter():
 
 
 @pytest.mark.asyncio
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 @pytest.mark.parametrize(
     "refusal",
     [
@@ -91,7 +91,7 @@ async def test_download_still_names_the_absence_when_the_tree_refuses(
 
 
 @pytest.mark.asyncio
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 async def test_download_lets_a_server_failure_through(mock_tree, view):
     record, _, _, _ = view
     mock_tree.side_effect = HfHubError("boom", 500)
@@ -112,7 +112,7 @@ async def test_download_lets_a_server_failure_through(mock_tree, view):
 
 @pytest.mark.asyncio
 @patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 async def test_download_writes_through_the_workspace_dispatcher(
     mock_tree, mock_bytes, view
 ):
@@ -134,7 +134,7 @@ async def test_download_writes_through_the_workspace_dispatcher(
 
 @pytest.mark.asyncio
 @patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 async def test_download_creates_every_nested_level(
     mock_tree, mock_bytes, view
 ):
@@ -162,7 +162,7 @@ SHA = "c" * 40
 @pytest.mark.asyncio
 @patch("mirage.commands.cli.builtin.hf.download.head_commit")
 @patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 async def test_a_cache_download_lays_out_blobs_a_ref_and_snapshot_links(
     mock_tree, mock_bytes, mock_head
 ):
@@ -240,7 +240,7 @@ async def test_download_needs_a_workspace():
 
 
 @pytest.mark.asyncio
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 async def test_download_refuses_when_nothing_matched(mock_tree, view):
     """A glob that matched nothing in a repository that is plainly
     there: the Hub is asked why anyway, says nothing is missing, and the
@@ -265,7 +265,7 @@ async def test_download_refuses_when_nothing_matched(mock_tree, view):
 
 
 @pytest.mark.asyncio
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 async def test_download_tells_the_three_absences_apart(mock_tree, view):
     """download folds a refused tree walk (401/403/404) into an empty
     listing itself. Three different failures would then all read as "no
@@ -296,7 +296,7 @@ async def test_download_tells_the_three_absences_apart(mock_tree, view):
 
 @pytest.mark.asyncio
 @patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 async def test_quiet_prints_only_the_directory(mock_tree, mock_bytes, view):
     record, _, _, _ = view
     mock_tree.return_value = TREE
@@ -332,7 +332,7 @@ def test_refuse_variadic_names_the_spelling_that_works():
 
 @pytest.mark.asyncio
 @patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 async def test_download_refuses_the_upstream_variadic_line(
     mock_tree, mock_bytes, view
 ):
@@ -354,7 +354,7 @@ async def test_download_refuses_the_upstream_variadic_line(
 
 @pytest.mark.asyncio
 @patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 async def test_download_fetches_with_a_bounded_pool(
     mock_tree, mock_bytes, view
 ):
@@ -411,7 +411,7 @@ async def test_ensure_dir_tolerates_a_parent_another_worker_just_made():
 
 @pytest.mark.asyncio
 @patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 async def test_a_named_file_is_fetched_whatever_exclude_says(
     mock_tree, mock_bytes, view
 ):
@@ -435,7 +435,7 @@ async def test_a_named_file_is_fetched_whatever_exclude_says(
 
 @pytest.mark.asyncio
 @patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 async def test_one_named_file_needs_no_pool_but_more_refuse_one_under_one(
     mock_tree, mock_bytes, view
 ):
@@ -485,7 +485,7 @@ async def test_one_named_file_needs_no_pool_but_more_refuse_one_under_one(
 )
 @patch("mirage.commands.cli.builtin.hf.download.head_commit")
 @patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
-@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_repo_tree")
 async def test_a_cache_download_finds_its_cache_and_names_its_snapshot(
     mock_tree, mock_bytes, mock_head, head, flags, env, snapshot
 ):

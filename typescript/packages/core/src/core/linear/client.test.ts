@@ -12,11 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { LinearAccount } from '../../../tests/core/linear/account.ts'
+import { GRAPHQL, LinearAccount } from '../../../tests/core/linear/account.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
-import { HttpLinearTransport, getIssue, listTeamIssues, type LinearTransport } from './client.ts'
+import { getIssue, listTeamIssues } from './client.ts'
+import type { LinearTransport } from './graphql.ts'
 
 let origin = ''
 let linear: LinearAccount
@@ -112,6 +113,39 @@ it('pages a team listing no further than a walk limit', async () => {
   expect(await linear.count('TeamIssues')).toBe(3)
 })
 
+it.each([
+  { endCursor: null, calls: 1 },
+  { endCursor: '', calls: 1 },
+  { endCursor: 'same', calls: 2 },
+])('stops a team listing on a stalled cursor ($endCursor)', async ({ endCursor, calls }) => {
+  const issues = { nodes: [{ id: '1' }], pageInfo: { hasNextPage: true, endCursor } }
+  const body = { data: { team: { issues } } }
+  await linear.run.answerNext('POST', GRAPHQL, 200, body, calls)
+  await expect(listTeamIssues(linear.transport(), 'TEAM1')).rejects.toThrow(
+    'pagination did not advance',
+  )
+  expect(await linear.count('TeamIssues')).toBe(calls)
+})
+
+it.each([null, {}, { issues: { nodes: {} } }])(
+  'rejects a malformed connection for team %j',
+  async (team) => {
+    await linear.run.answerNext('POST', GRAPHQL, 200, { data: { team } })
+    await expect(listTeamIssues(linear.transport(), 'TEAM1')).rejects.toThrow(
+      'unexpected GraphQL shape at team.issues',
+    )
+  },
+)
+
+it('ignores an unused cursor when the first page meets the walk limit', async () => {
+  const nodes = [{ id: '1' }, { id: '2' }]
+  const issues = { nodes, pageInfo: { hasNextPage: true } }
+  const body = { data: { team: { issues } } }
+  await linear.run.answerNext('POST', GRAPHQL, 200, body)
+  expect(await listTeamIssues(linear.transport(), 'TEAM1', 1)).toEqual(nodes)
+  expect(await linear.count('TeamIssues')).toBe(1)
+})
+
 // Twin of test_a_project_scoped_listing_asks_only_for_those_projects.
 it('asks a project-scoped listing only for those projects', async () => {
   const transport = linear.transport()
@@ -126,15 +160,3 @@ it('asks a project-scoped listing only for those projects', async () => {
 
 // A faithful Linear never answers without a data object, so these hand the
 // transport each malformed body directly.
-it.each([null, {}, { data: [] }, { data: null }])(
-  'rejects an invalid GraphQL response body %j',
-  async (body) => {
-    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(body))
-    try {
-      const transport = new HttpLinearTransport({ apiKey: 'token' })
-      await expect(transport.graphql('query { viewer { id } }')).rejects.toThrow('no data object')
-    } finally {
-      fetch.mockRestore()
-    }
-  },
-)

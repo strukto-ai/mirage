@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -52,16 +53,20 @@ async def test_read_hands_back_the_values_as_the_api_answered(monkeypatch):
     [
         ({"values": "a,b,c"}, [["a", "b", "c"]]),
         ({"json_values": '[["x"],["y"]]'}, [["x"], ["y"]]),
+        (
+            {"values": "ignored", "json_values": "[[1,true,null]]"},
+            [[1, True, None]],
+        ),
     ],
-    ids=["csv", "json"],
+    ids=["csv", "json", "json-first"],
 )
 async def test_write_and_append_take_csv_or_json_values(
     monkeypatch, flags, values
 ):
     calls = []
 
-    async def fake(tm, spreadsheet, cell_range, values_json):
-        calls.append((spreadsheet, cell_range, json.loads(values_json)))
+    async def fake(tm, spreadsheet, cell_range, rows):
+        calls.append((spreadsheet, cell_range, rows))
         return {"updated": 1}
 
     monkeypatch.setitem(write.__globals__, "update_values", fake)
@@ -78,6 +83,24 @@ async def test_write_and_append_take_csv_or_json_values(
     )
     assert json.loads(await materialize(out)) == {"updated": 1}
     assert calls == [("s1", "B2", values), ("s1", "A1", values)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "operation", "bad_json"),
+    [(append, "append_values", "not json"), (write, "update_values", "{oops")],
+)
+async def test_invalid_json_fails_before_the_request(
+    monkeypatch, command, operation, bad_json
+):
+    send = AsyncMock()
+    monkeypatch.setitem(command.__globals__, operation, send)
+    flags = {"spreadsheet": "s1", "values": "ignored", "json_values": bad_json}
+    with pytest.raises(ValueError, match="^Invalid JSON: "):
+        await command(
+            google_api_accessor(CONFIG), [], [], Context(flags=flags)
+        )
+    send.assert_not_called()
 
 
 @pytest.mark.asyncio

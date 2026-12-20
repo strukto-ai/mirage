@@ -36,7 +36,6 @@ from mirage.commands.builtin.utils.links import (
     mounts_of,
 )
 from mirage.commands.builtin.utils.stream import stdin_stream
-from mirage.commands.builtin.utils.tree import WalkBudget, WalkCall, tree_walk
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
@@ -48,6 +47,7 @@ from mirage.utils.key_prefix import under_path
 from mirage.utils.path import CycleError, respell_one
 from mirage.utils.stat_view import BLOCK_UNIT, block_count
 from mirage.view.types import LinkView, MountView
+from mirage.workspace.planner.walk import WalkBudget, WalkCall, tree_walk
 
 
 @dataclass(slots=True)

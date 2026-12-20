@@ -18,7 +18,7 @@ import { type FileStat, Limit, MountMode, type PathSpec } from '../../../../type
 import type { Handed } from '../../../../vfs/types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
-import { WALK_ROWS } from '../../../builtin/constants.ts'
+import { WALK_ROWS } from '../../../../workspace/planner/constants.ts'
 import { GIT } from './index.ts'
 
 const DEC = new TextDecoder()

@@ -18,8 +18,8 @@ import pytest
 
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.core.github.config import GitHubConfig
+from mirage.core.github.fs.stat import stat
 from mirage.core.github.repo import ensure_default_branch
-from mirage.core.github.stat import stat
 from mirage.core.github.tree import ensure_tree
 from mirage.core.github.tree_entry import TreeEntry
 from mirage.types import (

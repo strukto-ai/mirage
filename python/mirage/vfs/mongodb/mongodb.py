@@ -16,15 +16,15 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from mirage.accessor.mongodb import MongoDBAccessor
-from mirage.core.mongodb.read import stream_any as _read_stream
-from mirage.core.mongodb.readdir import readdir as _readdir
+from mirage.core.mongodb.fs.read import stream_any as _read_stream
+from mirage.core.mongodb.fs.readdir import readdir as _readdir
+from mirage.core.mongodb.fs.stat import stat as _stat
+from mirage.core.mongodb.fs.stream import follow as _follow
+from mirage.core.mongodb.fs.stream import last_lines as _last_lines
+from mirage.core.mongodb.fs.stream import line_count as _line_count
 from mirage.core.mongodb.search import (
     lines_containing as _lines_containing,
 )
-from mirage.core.mongodb.stat import stat as _stat
-from mirage.core.mongodb.stream import follow as _follow
-from mirage.core.mongodb.stream import last_lines as _last_lines
-from mirage.core.mongodb.stream import line_count as _line_count
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS

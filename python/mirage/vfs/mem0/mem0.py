@@ -15,10 +15,10 @@
 from typing import Any
 
 from mirage.accessor.mem0 import Mem0Accessor
-from mirage.core.mem0.read import read_stream as _read_stream
-from mirage.core.mem0.readdir import readdir as _readdir
+from mirage.core.mem0.fs.read import read_stream as _read_stream
+from mirage.core.mem0.fs.readdir import readdir as _readdir
+from mirage.core.mem0.fs.stat import stat as _stat
 from mirage.core.mem0.search import search_many
-from mirage.core.mem0.stat import stat as _stat
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, SearchQuery, VFSName
 from mirage.vfs.base import BaseVFS

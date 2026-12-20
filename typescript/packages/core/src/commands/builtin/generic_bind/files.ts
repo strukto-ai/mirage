@@ -21,7 +21,6 @@ import {
   isConfirmedMissing,
   isDotWalkError,
   isEnoent,
-  isEnotdir,
   isFsError,
 } from '../../../errors/fs.ts'
 import { ensureStream } from '../../../io/stream.ts'
@@ -38,11 +37,9 @@ import {
 import { hasAborted, makeAbortError } from '../../../utils/abort.ts'
 import { makeResolveGlob, type ResolveGlobFn } from '../../../utils/glob_walk.ts'
 import { moveReveals } from '../../../utils/hidden.ts'
-import { CycleError } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import { WALK_REMAINING_DEPTH } from '../../../view/constants.ts'
-import type { MountView, SessionAccess } from '../../../view/types.ts'
+import type { SessionAccess } from '../../../view/types.ts'
 import {
   READ_AHEAD_BYTES,
   READ_AHEAD_HELD,
@@ -61,10 +58,18 @@ import {
   mountsOf,
   owedNames,
 } from '../utils/links.ts'
-import { WALK_ROWS } from '../constants.ts'
+import { WALK_ROWS } from '../../../workspace/planner/constants.ts'
 import { excludedBy } from '../grep_select.ts'
 import { isStdin, regularSize } from '../utils/stream.ts'
-import { type ReadTree, type WalkCall, type WalkTree, deferSubtrees } from '../utils/tree.ts'
+import {
+  type ReadTree,
+  dispatchedReadTree,
+  dispatchedWalkTree,
+  listingOptions,
+  type WalkCall,
+  type WalkTree,
+  deferSubtrees,
+} from '../../../workspace/planner/walk.ts'
 import { treeHas } from '../../../core/generic/find_eval.ts'
 import { callerStream } from './dispatch.ts'
 import { getLogger } from '../../../utils/log.ts'
@@ -832,111 +837,6 @@ export async function dispatchedCall(
 ): Promise<unknown> {
   const [result] = await dispatch(name, path, args, kwargs)
   return result
-}
-
-function listingOptions(path: PathSpec, limit?: number, remainingDepth = 1) {
-  return {
-    ...(limit === undefined ? {} : { limit }),
-    ...(remainingDepth > 1 ? { [WALK_REMAINING_DEPTH]: { path, depth: remainingDepth } } : {}),
-  }
-}
-
-/**
- * The `readTree` a walk through the dispatcher takes, asked only where the
- * mount a subtree lands on answers one; elsewhere null, and the walk lists
- * instead.
- *
- * The serving mount's answer is no guide: a walk through the dispatcher also
- * reaches the mounts below it and those a link above the subtree leads to, so
- * a subtree on one that answers no read_tree (a disk mount under the root RAM)
- * is walked rather than refused with ENOTSUP. A walk across mounts
- * (`crossing`) asks only where no mount sits below the subtree either: the
- * serving backend's answer holds keys a mount there shadows, and lacks the
- * mount's own. A subtree read stops at a link at the final name (ENOTDIR), so
- * a walk that follows links lists them directory by directory instead. One
- * level (`level`) is the listing a `readdir` answers with each child's stat,
- * which every mount that keeps listings answers, asked only where no mount
- * sits below, whose root the listing would name.
- * `mounts` is the boundary view a walk that does not cross them sees
- * (`mountView(files)`), undefined to take no shortcut; `landing` where a path lands, every link above its
- * final name followed (`linkLocation`, `NamespaceLinks.followParent`), null
- * for a walk whose paths name their own place. Mirrors Python's
- * `dispatched_read_tree`.
- */
-export function dispatchedReadTree(
-  dispatch: DispatchFn,
-  mounts: MountView | undefined,
-  landing: ((virtual: string) => string) | null,
-  crossing: boolean,
-): ReadTree {
-  return async (path, limit, level = false, remainingDepth) => {
-    let at: string
-    try {
-      at = landing === null ? path.virtual : landing(path.virtual)
-    } catch (err) {
-      if (!(err instanceof CycleError)) throw err
-      logger.debug?.(`following the links above ${path.virtual} failed: ${String(err)}`)
-      return null
-    }
-    if (
-      mounts === undefined ||
-      (!level && !mounts.answers(at, 'read_tree')) ||
-      ((crossing || level) && mounts.descendants(at).length > 0)
-    )
-      return null
-    return (await dispatchedCall(dispatch, 'read_tree', path, [], {
-      nofollow: true,
-      ...listingOptions(path, limit, level ? remainingDepth : undefined),
-      ...(level ? { level: true } : {}),
-    })) as Map<string, FileStat> | null
-  }
-}
-
-/**
- * The `walkTree` a walk through the dispatcher takes, asked only where the
- * mount a subtree lands on answers one and no mount sits below it, whose root
- * the listing would not name; elsewhere, and where the dispatcher declines it
- * (a path rule or a hide below, a unit holding files there), null, and the
- * walk lists instead. `mounts` is the boundary view (`mountView(files)`),
- * undefined to take no shortcut; `landing` where a path lands, every link
- * above its final name followed, null for a walk whose paths name their own
- * place. Mirrors Python's `dispatched_walk_tree`.
- */
-export function dispatchedWalkTree(
-  dispatch: DispatchFn,
-  mounts: MountView | undefined,
-  landing: ((virtual: string) => string) | null,
-): WalkTree {
-  return async (path) => {
-    let at: string
-    try {
-      at = landing === null ? path.virtual : landing(path.virtual)
-    } catch (err) {
-      if (!(err instanceof CycleError)) throw err
-      logger.debug?.(`following the links above ${path.virtual} failed: ${String(err)}`)
-      return null
-    }
-    if (
-      mounts === undefined ||
-      !mounts.answers(at, 'walk_tree') ||
-      mounts.descendants(at).length > 0
-    )
-      return null
-    try {
-      return (await dispatchedCall(dispatch, 'walk_tree', path, [], {
-        nofollow: true,
-      })) as AsyncIterable<[string, FileStat][]> | null
-    } catch (err) {
-      if (
-        (err as Partial<WalkDeclinedError>).declined !== true &&
-        (err as { code?: unknown }).code !== 'ENOTSUP' &&
-        !isEnotdir(err)
-      )
-        throw err
-      logger.debug?.(`no streamed walk of ${path.virtual}: ${String(err)}`)
-      return null
-    }
-  }
 }
 
 /** A command's streamed read of the stored bytes, or a window of them, at the

@@ -20,8 +20,8 @@ import { GUEST_FUSE, idleCgroup, LocalMachine } from '../../../tests/fixtures/lo
 import { fileDriver, type TestDriver } from '../../../tests/fixtures/sql_file_driver.ts'
 import { SqlAccessor } from '../../accessor/sql.ts'
 import type { Context } from '../../commands/config.ts'
-import { read } from '../../core/sql/read.ts'
-import { tree } from '../../core/sql/readdir.ts'
+import { read } from '../../core/sql/fs/read.ts'
+import { readTree } from '../../core/sql/fs/readdir.ts'
 import {
   type HostPatch,
   type Publication,
@@ -29,7 +29,7 @@ import {
   SqlSync,
   type SyncReceipt,
 } from '../../core/sql/sync.ts'
-import { write } from '../../core/sql/write.ts'
+import { write } from '../../core/sql/fs/write.ts'
 import type { RunResult } from '../../runtime/types.ts'
 import { PathSpec } from '../../types.ts'
 import { concat } from '../../utils/bytes.ts'
@@ -166,7 +166,9 @@ class Host {
   }
 
   async listing(): Promise<string[]> {
-    return [...((await tree(this.sync.accessor, PathSpec.fromStrPath('/')))?.keys() ?? [])].sort()
+    return [
+      ...((await readTree(this.sync.accessor, PathSpec.fromStrPath('/')))?.keys() ?? []),
+    ].sort()
   }
 }
 

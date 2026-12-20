@@ -26,7 +26,7 @@ from mirage.core.databricks_volume.errors import (
     DatabricksVolumeApiError,
     is_not_found,
 )
-from mirage.core.databricks_volume.read import read
+from mirage.core.databricks_volume.fs.read import read
 from mirage.io.types import materialize
 from mirage.types import MountMode, PathSpec
 from mirage.utils.ranges import ByteWindow

@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { read } from '../../core/document/read.ts'
-import { readdir } from '../../core/document/readdir.ts'
-import { stat } from '../../core/document/stat.ts'
+import { read } from '../../core/document/fs/read.ts'
+import { readdir } from '../../core/document/fs/readdir.ts'
+import { stat } from '../../core/document/fs/stat.ts'
 import { FileType, PathSpec } from '../../types.ts'
 import { DocumentVFS } from './document.ts'
 

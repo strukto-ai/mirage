@@ -16,11 +16,12 @@ import json
 
 import pytest
 
+from mirage.core.airtable.errors import AirtableAPIError
 from mirage.core.airtable.search import lines_containing
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.utils.key_prefix import mount_key
-from tests.fixtures.airtable_account import FEATURES
+from tests.fixtures.airtable_account import FEATURES, TABLES
 from tests.fixtures.airtable_account import RECORDS as ROUTE
 
 ROOT = "/at"
@@ -188,10 +189,13 @@ async def test_more_matches_than_the_cap_read_the_file(airtable_account):
 # Every attempt fails, each retry waiting on a manual clock.
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["timeout", "reset"])
-async def test_a_failed_listing_reads_the_file(airtable_account, failure):
+@pytest.mark.parametrize("route", [ROUTE, TABLES])
+async def test_a_failed_listing_reads_the_file(
+    airtable_account, failure, route
+):
     await airtable_account.run.answer_next(
         "GET",
-        ROUTE,
+        route,
         200 if failure == "timeout" else None,
         times=50,
         delay_ms=1000 if failure == "timeout" else 0,
@@ -200,3 +204,16 @@ async def test_a_failed_listing_reads_the_file(airtable_account, failure):
     accessor.bind_clock(ManualClock(), object())
     out = await lines_containing(accessor, _spec(RECORDS), "one", ROW)
     assert out is None
+    if route == TABLES:
+        assert await airtable_account.record_queries() == []
+
+
+@pytest.mark.asyncio
+async def test_a_refused_schema_propagates(airtable_account):
+    await airtable_account.run.answer_next("GET", TABLES, 403)
+    with pytest.raises(AirtableAPIError) as exc:
+        await lines_containing(
+            airtable_account.accessor(), _spec(RECORDS), "one", ROW
+        )
+    assert exc.value.status == 403
+    assert await airtable_account.record_queries() == []

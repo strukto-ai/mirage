@@ -65,7 +65,7 @@ import {
   mountView,
   ownOutput,
 } from '../utils/links.ts'
-import { deferSubtrees, treeWalk } from '../utils/tree.ts'
+import { deferSubtrees, treeWalk } from '../../../workspace/planner/walk.ts'
 import { dispatchedCall, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { hasAborted } from '../../../utils/abort.ts'

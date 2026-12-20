@@ -33,7 +33,7 @@ import { Files } from '../../../workspace/files.ts'
 import type { MountRow } from '../../../workspace/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { Context } from '../../config.ts'
-import { WALK_ROWS } from '../constants.ts'
+import { WALK_ROWS } from '../../../workspace/planner/constants.ts'
 import {
   type CommandFiles,
   commandFiles,

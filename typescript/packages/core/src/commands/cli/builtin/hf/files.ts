@@ -20,7 +20,8 @@ import { repoUrl } from '../../../../core/hf_hub/client.ts'
 import { commit } from '../../../../core/hf_hub/commit.ts'
 import { EMPTY_COMMIT_WARNING } from '../../../../core/hf_hub/constants.ts'
 import { headCommit } from '../../../../core/hf_hub/repo.ts'
-import { deletionsFor, fetchTree, repoFiles } from '../../../../core/hf_hub/tree.ts'
+import { fetchRepoTree } from '../../../../core/hf_hub/tree.ts'
+import { deletionsFor, repoFiles } from './selection.ts'
 import { repoTypeOf, requireOperands, requireToken, textOut } from './accessor.ts'
 
 /**
@@ -44,7 +45,7 @@ export async function deleteCmd(
   const [repoId, ...patterns] = texts
   const target = repoId ?? ''
   const hub = hubFor(accessor, target, repoTypeOf(fl), fl.asStr('revision'))
-  const deletions = deletionsFor(repoFiles(await fetchTree(hub)), patterns)
+  const deletions = deletionsFor(repoFiles(await fetchRepoTree(hub)), patterns)
   const message = fl.asStr('commit_message')
   let url: string
   let stderr = ''

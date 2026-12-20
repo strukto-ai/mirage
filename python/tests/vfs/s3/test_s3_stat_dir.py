@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from mirage.accessor.s3 import S3Accessor
-from mirage.core.s3.stat import stat
+from mirage.core.s3.fs.stat import stat
 from mirage.types import ContentType, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.s3 import S3Config

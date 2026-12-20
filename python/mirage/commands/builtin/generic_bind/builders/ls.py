@@ -24,10 +24,10 @@ from mirage.commands.builtin.generic.ls import (
 )
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.builtin.utils.tree import tree_walk
 from mirage.commands.config import CommandFn, Context
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
+from mirage.workspace.planner.walk import tree_walk
 
 
 def _listing(program: str) -> CommandFn:

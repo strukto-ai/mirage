@@ -37,7 +37,6 @@ from mirage.commands.builtin.utils.output import (
     format_records,
 )
 from mirage.commands.builtin.utils.paths import vfs_stat_path
-from mirage.commands.builtin.utils.tree import WalkBudget
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
@@ -78,6 +77,7 @@ from mirage.utils.timezone import zone_from_env
 from mirage.utils.width import text_width
 from mirage.view.namespace_view import followed_stat
 from mirage.view.types import ChildMounts, LinkView, MountView, StatPath
+from mirage.workspace.planner.walk import WalkBudget
 
 logger = logging.getLogger(__name__)
 

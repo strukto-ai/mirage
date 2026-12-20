@@ -17,10 +17,10 @@ from contextlib import ExitStack
 
 import pytest
 
-from mirage.core.ram.mkdir import mkdir as mem_mkdir
-from mirage.core.ram.write import write as mem_write
-from mirage.core.redis.mkdir import mkdir as redis_mkdir
-from mirage.core.redis.write import write as redis_write
+from mirage.core.ram.fs.mkdir import mkdir as mem_mkdir
+from mirage.core.ram.fs.write import write as mem_write
+from mirage.core.redis.fs.mkdir import mkdir as redis_mkdir
+from mirage.core.redis.fs.write import write as redis_write
 from mirage.types import MountMode, PathSpec
 from mirage.workspace import Workspace
 from tests.e2e.mounts import REDIS_URL, MountState, build_mount, close_mount

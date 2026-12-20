@@ -13,8 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readdirOp } from '../../../../commands/builtin/generic/crossmount/utils.ts'
-import { dispatchedReadTree } from '../../../../commands/builtin/generic_bind/files.ts'
-import { treeWalk, WalkBudget, type WalkCall } from '../../../../commands/builtin/utils/tree.ts'
+import { dispatchedReadTree, treeWalk, WalkBudget, type WalkCall } from '../../../planner/walk.ts'
 import { specOf } from '../../../../commands/spec/builtins.ts'
 import { FlagView } from '../../../../commands/spec/flag_view.ts'
 import { parseCommand, parseToKwargs } from '../../../../commands/spec/parser.ts'

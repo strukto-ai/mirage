@@ -18,7 +18,7 @@ import pytest
 
 from mirage.commands.cli.builtin.hf.files import delete_cmd
 from mirage.commands.errors import UsageError
-from mirage.core.hf_hub.tree import parse_entry
+from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.io.types import materialize
 from tests.commands.cli.builtin.hf.conftest import ANON, leaf_args
 from tests.core.hf_hub.conftest import dir_row, file_row
@@ -33,7 +33,7 @@ FILES = "mirage.commands.cli.builtin.hf.files"
 
 @pytest.mark.asyncio
 @patch(f"{FILES}.commit")
-@patch(f"{FILES}.fetch_tree")
+@patch(f"{FILES}.fetch_repo_tree")
 async def test_delete_commits_the_matches_and_names_the_commit(
     mock_tree, mock_commit
 ):
@@ -50,7 +50,7 @@ async def test_delete_commits_the_matches_and_names_the_commit(
 @pytest.mark.asyncio
 @patch(f"{FILES}.head_commit")
 @patch(f"{FILES}.commit")
-@patch(f"{FILES}.fetch_tree")
+@patch(f"{FILES}.fetch_repo_tree")
 async def test_a_delete_matching_nothing_makes_no_commit(
     mock_tree, mock_commit, mock_head
 ):
@@ -79,7 +79,7 @@ async def test_delete_needs_a_token_and_its_operands():
 
 @pytest.mark.asyncio
 @patch(f"{FILES}.commit")
-@patch(f"{FILES}.fetch_tree")
+@patch(f"{FILES}.fetch_repo_tree")
 async def test_the_default_message_names_the_files_and_a_given_one_passes(
     mock_tree, mock_commit
 ):

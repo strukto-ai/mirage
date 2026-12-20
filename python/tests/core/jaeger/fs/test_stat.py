@@ -1,0 +1,147 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from mirage.accessor.jaeger import JaegerAccessor
+from mirage.core.jaeger.fs.stat import stat
+from mirage.core.render.json import json_bytes
+from mirage.types import ContentType, FileStat, FileType, PathSpec
+from mirage.vfs.jaeger import JaegerVFS
+from mirage.vfs.jaeger.config import JaegerConfig
+from mirage.workspace import Workspace
+
+TRACE_A = "a" * 32
+TRACE_B = "b" * 32
+
+
+@pytest.fixture
+def accessor():
+    return JaegerAccessor(config=JaegerConfig())
+
+
+def spec(path: str) -> PathSpec:
+    virtual = f"/{path}" if path else "/"
+    return PathSpec(vfs_path=path, virtual=virtual, directory=virtual)
+
+
+def known_service():
+    return patch(
+        "mirage.core.jaeger.fs.readdir.fetch_services",
+        new_callable=AsyncMock,
+        return_value=["checkout"],
+    )
+
+
+def listed_operations(names):
+    return patch(
+        "mirage.core.jaeger.fs.readdir.fetch_operations",
+        new_callable=AsyncMock,
+        return_value=names,
+    )
+
+
+def listed_traces(ids):
+    return patch(
+        "mirage.core.jaeger.fs.readdir.fetch_traces",
+        new_callable=AsyncMock,
+        return_value=[{"traceID": tid} for tid in ids],
+    )
+
+
+@pytest.mark.asyncio
+async def test_stat_root(accessor):
+    result = await stat(accessor, spec(""))
+    assert result.type == FileType.DIRECTORY
+
+
+@pytest.mark.asyncio
+async def test_stat_services_dir(accessor):
+    result = await stat(accessor, spec("services"))
+    assert result.type == FileType.DIRECTORY
+    assert result.name == "services"
+
+
+@pytest.mark.asyncio
+async def test_stat_service_dir(accessor):
+    with known_service():
+        result = await stat(accessor, spec("services/checkout"))
+    assert result.type == FileType.DIRECTORY
+    assert result.extra["service"] == "checkout"
+
+
+@pytest.mark.asyncio
+async def test_stat_unknown_service_raises(accessor):
+    with known_service():
+        with pytest.raises(FileNotFoundError):
+            await stat(accessor, spec("services/nope"))
+
+
+def mounted() -> Workspace:
+    return Workspace({"/j/": JaegerVFS(JaegerConfig())})
+
+
+async def mounted_stat(path: str) -> FileStat:
+    row, _ = await mounted().dispatch("stat", PathSpec.from_str_path(path))
+    return row
+
+
+@pytest.mark.asyncio
+async def test_stat_operations_file():
+    operations = ["GET /cart"]
+    with known_service():
+        with listed_operations(operations):
+            result = await mounted_stat("/j/services/checkout/operations.json")
+    assert result.content == ContentType.JSON
+    # The service listing sized it, so stat agrees with what read returns.
+    assert result.size == len(json_bytes(operations))
+
+
+@pytest.mark.asyncio
+async def test_stat_listed_trace():
+    with known_service():
+        with listed_traces([TRACE_A]):
+            result = await mounted_stat(
+                f"/j/services/checkout/traces/{TRACE_A}.json"
+            )
+    assert result.content == ContentType.JSON
+    assert result.extra["trace_id"] == TRACE_A
+    # The listing that proved existence also carried the rendered size.
+    assert result.size == len(json_bytes({"traceID": TRACE_A}))
+
+
+@pytest.mark.asyncio
+async def test_stat_unlisted_trace_raises():
+    # A well-formed id is not evidence the trace exists.
+    with known_service():
+        with listed_traces([TRACE_A]):
+            with pytest.raises(FileNotFoundError):
+                await mounted_stat(
+                    f"/j/services/checkout/traces/{TRACE_B}.json"
+                )
+
+
+@pytest.mark.asyncio
+async def test_stat_malformed_trace_id_raises(accessor):
+    with known_service():
+        with pytest.raises(FileNotFoundError):
+            await stat(accessor, spec("services/checkout/traces/zzz.json"))
+
+
+@pytest.mark.asyncio
+async def test_stat_dotfile_raises(accessor):
+    with pytest.raises(FileNotFoundError):
+        await stat(accessor, spec("services/.hidden"))

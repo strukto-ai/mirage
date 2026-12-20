@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.google_api import GoogleApiAccessor
-from mirage.commands.cli.builtin.gws.sheets.write import values_json_from_flags
+from mirage.commands.cli.builtin.gws.sheets.write import values_from_flags
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.gsheets.write import append_values
@@ -33,6 +33,6 @@ async def append(
         accessor.token_manager,
         fl.as_str("spreadsheet", ""),
         fl.as_str("range", "A1"),
-        values_json_from_flags(fl),
+        values_from_flags(fl),
     )
     return compact_json_bytes(result), IOResult()

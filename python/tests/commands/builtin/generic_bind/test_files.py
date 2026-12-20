@@ -21,7 +21,6 @@ from typing import Any
 import pytest
 
 from mirage.cache.file.config import CacheConfig
-from mirage.commands.builtin.constants import WALK_ROWS
 from mirage.commands.builtin.generic_bind.files import (
     CommandFiles,
     ReadAhead,
@@ -49,6 +48,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher.read_batch import HeldFile, ReadBatch
 from mirage.workspace.files import Files
+from mirage.workspace.planner.constants import WALK_ROWS
 from mirage.workspace.types import MountRow
 from tests.fixtures.readers import readers
 from tests.fixtures.vfs_io import BatchedRAM, HeldRAM

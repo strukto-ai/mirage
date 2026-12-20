@@ -19,7 +19,7 @@ import struct
 from mirage import MountMode, Workspace
 from mirage.commands.config import Command
 from mirage.commands.spec import SPECS
-from mirage.core.ram.read import read
+from mirage.core.ram.fs.read import read
 from mirage.io.types import IOResult
 from mirage.vfs.ram import RAMVFS
 

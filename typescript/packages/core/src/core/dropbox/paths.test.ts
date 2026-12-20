@@ -12,16 +12,16 @@ vi.mock('./client.ts', async (importOriginal) => ({
 import { DropboxAccessor } from '../../accessor/dropbox.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import * as client from './client.ts'
-import { copy } from './copy.ts'
-import { mkdir } from './mkdir.ts'
-import { read, readStream } from './read.ts'
-import { readdir } from './readdir.ts'
-import { rename } from './rename.ts'
-import { rmR } from './rm.ts'
-import { rmdir } from './rmdir.ts'
-import { stat, tree } from './stat.ts'
-import { unlink } from './unlink.ts'
-import { replace, write } from './write.ts'
+import { copy } from './fs/copy.ts'
+import { mkdir } from './fs/mkdir.ts'
+import { read, readStream } from './fs/read.ts'
+import { readdir, readTree } from './fs/readdir.ts'
+import { rename } from './fs/rename.ts'
+import { rmR } from './fs/rm.ts'
+import { rmdir } from './fs/rmdir.ts'
+import { stat } from './fs/stat.ts'
+import { unlink } from './fs/unlink.ts'
+import { replace, write } from './fs/write.ts'
 import { ABSENT_WRITE } from '../../cache/types.ts'
 import { checkPath } from './paths.ts'
 import { commandScope } from '../../cache/index/scope.ts'
@@ -36,7 +36,7 @@ const OPERATIONS = [
   'unlink',
   'rmdir',
   'rmR',
-  'tree',
+  'readTree',
   'copy_source',
   'copy_destination',
   'rename_source',
@@ -89,7 +89,7 @@ describe('case-aliased ancestors', () => {
           operation.endsWith('_destination') ? path : publicPath,
         )
       } else {
-        const ops = { stat, readdir, mkdir, unlink, rmdir, rmR, tree }
+        const ops = { stat, readdir, mkdir, unlink, rmdir, rmR, readTree }
         await ops[operation as keyof typeof ops](accessor, path)
       }
     }

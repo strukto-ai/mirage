@@ -21,7 +21,7 @@ import { vi } from 'vitest'
 import { accountOf, HfHubAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
 import type { HfRepoConfig } from '@struktoai/mirage-core/vfs/hf_buckets/config'
 import * as client from '@struktoai/mirage-core/core/hf_hub/client'
-import { readdir } from '@struktoai/mirage-core/core/hf_hub/readdir'
+import { readdir } from '@struktoai/mirage-core/core/hf_hub/fs/readdir'
 
 /** Expire every listing immediately except the optional live key. */
 export class ExpiredOnArrival extends RAMIndexCacheStore {

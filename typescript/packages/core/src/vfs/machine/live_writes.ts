@@ -15,7 +15,7 @@
 import type { MachineAccessor } from '../../accessor/machine.ts'
 import { holders } from '../../core/machine/place.ts'
 import type { Landing } from '../../core/machine/types.ts'
-import { unlink as machineUnlink } from '../../core/machine/unlink.ts'
+import { unlink as machineUnlink } from '../../core/machine/fs/unlink.ts'
 import { isMissingPath } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import { getLogger } from '../../utils/log.ts'

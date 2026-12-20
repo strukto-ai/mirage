@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 from pydantic import SecretStr
 
-import mirage.core.discord.read as discord_read
+import mirage.core.discord.fs.read as discord_read
 from mirage import Mount, MountMode
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.core.discord.history import snowflake_at
@@ -164,7 +164,7 @@ def test_sim_github():
 
     ops = [e.op for e in trace.served()]
     assert "fetch_default_branch" in ops
-    assert "fetch_tree" in ops
+    assert "fetch_repo_tree" in ops
     assert "fetch_blob" in ops
 
 

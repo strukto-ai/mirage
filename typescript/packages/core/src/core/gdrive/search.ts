@@ -17,9 +17,12 @@ import { isFsError } from '../../errors/fs.ts'
 import { type FileStat, FileType, type PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { stripSlash } from '../../utils/slash.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 import { GoogleApiError } from '../google/client.ts'
+import { type DriveFile, FOLDER_MIME } from '../google/drive.ts'
 import { rootContext } from './resolve.ts'
-import { PARENTS_PER_QUERY, iterTree } from './tree.ts'
+import { listedNames, vfsName } from './fs/readdir.ts'
+import { PARENTS_PER_QUERY, listLevel } from './fs/tree.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.core.gdrive.search')
@@ -27,6 +30,41 @@ const logger = getLogger('mirage.core.gdrive.search')
 // Drive keeps an amount as one word, so 45 does not find 45.00, nor 250 1,250,
 // where grep -w does.
 const NUMBER = /(?<!\S)\$?[\d.,]*\d[\d.,]*(?!\S)/
+
+/**
+ * Batch folders one level at a time with `listLevel`. Visit children in
+ * listing order so each search result uses the same path as `readdir`,
+ * including the alias of any duplicate name. Mirrors Python's `iter_tree`.
+ */
+export async function* iterTree(
+  accessor: GDriveAccessor,
+  path: PathSpec,
+  folderId: string,
+  driveId: string | null,
+): AsyncIterable<[string, DriveFile, boolean]> {
+  let level: [string, string, string | null][] = [[path.vfsPath, folderId, driveId]]
+  while (level.length > 0) {
+    const children = await listLevel(
+      accessor,
+      level.map(([, fid, did]) => [fid, did] as const),
+    )
+    const below: [string, string, string | null][] = []
+    for (const [rel, fid, did] of level) {
+      const items = children.get(fid) ?? []
+      const names = listedNames(items)
+      const named = items
+        .map((item, at) => [names[at] ?? vfsName(item), item] as const)
+        .sort((a, b) => compareCodePoints(a[0], b[0]))
+      for (const [name, item] of named) {
+        const childRel = rel !== '' ? `${rel}/${name}` : name
+        const isDir = item.mimeType === FOLDER_MIME
+        yield [childRel, item, isDir]
+        if (isDir) below.push([childRel, item.id, item.driveId ?? did])
+      }
+    }
+    level = below
+  }
+}
 
 /**
  * The files under `under` Drive full-text search names. The folder is walked

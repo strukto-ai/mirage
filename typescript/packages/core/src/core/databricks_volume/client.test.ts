@@ -16,8 +16,8 @@ import {
   listDirectoryContents,
   upload,
 } from './client.ts'
-import { read } from './read.ts'
-import { stat } from './stat.ts'
+import { read } from './fs/read.ts'
+import { stat } from './fs/stat.ts'
 
 const BASE = {
   catalog: 'main',

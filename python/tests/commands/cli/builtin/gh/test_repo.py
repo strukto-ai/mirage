@@ -21,6 +21,7 @@ from mirage.accessor.github import GitHubAccount
 from mirage.commands.cli.builtin.gh.repo import (
     clone_cmd,
     gist_clone_cmd,
+    parse_repo,
     token_header,
 )
 from mirage.commands.config import Context
@@ -29,6 +30,42 @@ from mirage.io.types import IOResult
 from mirage.types import PathSpec
 
 REPO = "mirage.commands.cli.builtin.gh.repo"
+
+
+# gh's format is [HOST/]OWNER/REPO, so the owner and repository are always the
+# last two segments. Taking the first two read `github.com/acme/tools` as
+# owner `github.com`, repo `acme` -- a different repository, reported as
+# success rather than as an error.
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "acme/tools",
+        "github.com/acme/tools",
+        "http://github.com/acme/tools/",
+        "git://github.com/acme/tools",
+        "git@github.com:acme/tools.git",
+    ],
+)
+def test_parse_repo_takes_owner_and_repo(spec):
+    ref = parse_repo(spec)
+    assert (ref.owner, ref.repo) == ("acme", "tools")
+
+
+@pytest.mark.parametrize(
+    ("spec", "message"),
+    [
+        ("justaname", "OWNER/REPO"),
+        ("a/b/c/d", "OWNER/REPO"),
+        ("acme/", "OWNER/REPO"),
+        ("/tools", "OWNER/REPO"),
+        ("/acme/tools", "OWNER/REPO"),
+        ("https://github.com/a/b/c", "invalid path: /a/b/c"),
+        ("https:///acme/tools", "no hostname detected"),
+    ],
+)
+def test_parse_repo_refuses_a_spec_that_is_not_the_format(spec, message):
+    with pytest.raises(ValueError, match=message):
+        parse_repo(spec)
 
 
 def basic(token: str) -> dict[str, str]:

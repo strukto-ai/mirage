@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 from typing import cast
 
 from mirage.accessor.slack import SlackAccessor
-from mirage.core.hierarchy.readdir import held_pages
+from mirage.core.hierarchy.fs.readdir import held_pages
 from mirage.core.render.json import compact_json_bytes
 from mirage.core.slack.client import slack_get
 from mirage.core.slack.paginate import cursor_pages
@@ -149,20 +149,3 @@ async def list_channel_members(
     for outside in sorted(ids - {str(m.get("id")) for m in found}):
         found.append(await get_user_profile(accessor, outside))
     return [m for m in found if _is_real_user(m)]
-
-
-def matching_users(users: list[SlackUser], query: str) -> list[SlackUser]:
-    """The users whose name, real name or email holds the text.
-
-    Args:
-        users (list[dict]): user dicts.
-        query (str): the text, in any case.
-    """
-    q = query.lower()
-    return [
-        u
-        for u in users
-        if q in u.get("name", "").lower()
-        or q in u.get("real_name", "").lower()
-        or q in u.get("profile", {}).get("email", "").lower()
-    ]

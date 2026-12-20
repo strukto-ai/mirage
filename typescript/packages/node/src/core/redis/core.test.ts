@@ -19,21 +19,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
 import { RedisStore } from '../../vfs/redis/store.ts'
 import { STAGE_BYTES, STAGE_TTL } from '@struktoai/mirage-core/vfs/redis/constants'
-import { copy } from '@struktoai/mirage-core/core/redis/copy'
-import { create } from '@struktoai/mirage-core/core/redis/create'
-import { exists } from '@struktoai/mirage-core/core/redis/exists'
-import { mkdir } from '@struktoai/mirage-core/core/redis/mkdir'
-import { read, batchRead } from '@struktoai/mirage-core/core/redis/read'
+import { copy } from '@struktoai/mirage-core/core/redis/fs/copy'
+import { create } from '@struktoai/mirage-core/core/redis/fs/create'
+import { exists } from '@struktoai/mirage-core/core/redis/fs/exists'
+import { mkdir } from '@struktoai/mirage-core/core/redis/fs/mkdir'
+import { read, batchRead } from '@struktoai/mirage-core/core/redis/fs/read'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
-import { readdir, tree } from '@struktoai/mirage-core/core/redis/readdir'
-import { rename } from '@struktoai/mirage-core/core/redis/rename'
-import { rmR } from '@struktoai/mirage-core/core/redis/rm'
-import { rmdir } from '@struktoai/mirage-core/core/redis/rmdir'
-import { stat } from '@struktoai/mirage-core/core/redis/stat'
-import { readStream } from '@struktoai/mirage-core/core/redis/stream'
-import { truncate } from '@struktoai/mirage-core/core/redis/truncate'
-import { unlink } from '@struktoai/mirage-core/core/redis/unlink'
-import { write } from '@struktoai/mirage-core/core/redis/write'
+import { readdir, readTree } from '@struktoai/mirage-core/core/redis/fs/readdir'
+import { rename } from '@struktoai/mirage-core/core/redis/fs/rename'
+import { rmR } from '@struktoai/mirage-core/core/redis/fs/rm'
+import { rmdir } from '@struktoai/mirage-core/core/redis/fs/rmdir'
+import { stat } from '@struktoai/mirage-core/core/redis/fs/stat'
+import { readStream } from '@struktoai/mirage-core/core/redis/fs/stream'
+import { truncate } from '@struktoai/mirage-core/core/redis/fs/truncate'
+import { unlink } from '@struktoai/mirage-core/core/redis/fs/unlink'
+import { write } from '@struktoai/mirage-core/core/redis/fs/write'
 
 async function listed(accessor: RedisAccessor, path: PathSpec): Promise<string[]> {
   const rows = await readdir(accessor, path)
@@ -520,12 +520,12 @@ describe.skipIf(skip)('core/redis ops', () => {
     expect(await exists(acc, spec('/t'))).toBe(false)
   })
 
-  it('tree reads every key under a directory with its stat', async () => {
+  it('readTree reads every key under a directory with its stat', async () => {
     await mkdir(acc, spec('/d'))
     await mkdir(acc, spec('/d/s'))
     await write(acc, spec('/d/a'), ENC.encode('abc'))
     await write(acc, spec('/d/s/b'), ENC.encode('defg'))
-    const found = await tree(acc, spec('/d'))
+    const found = await readTree(acc, spec('/d'))
     expect(
       [...(found ?? new Map<string, FileStat>()).entries()].map(([k, st]) => [k, st.type, st.size]),
     ).toEqual([
@@ -534,9 +534,9 @@ describe.skipIf(skip)('core/redis ops', () => {
       ['s', 'directory', null],
     ])
     for (const [rel, st] of found ?? []) expect(st).toEqual(await stat(acc, spec(`/d/${rel}`)))
-    expect(await tree(acc, spec('/d/a'))).toBeNull()
+    expect(await readTree(acc, spec('/d/a'))).toBeNull()
     await store.setFile('/d/missing/b', ENC.encode('b'))
-    expect(await tree(acc, spec('/d'))).toBeNull()
+    expect(await readTree(acc, spec('/d'))).toBeNull()
   })
 
   it('readdir returns mount-prefixed entries', async () => {

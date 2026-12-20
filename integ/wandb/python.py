@@ -6,7 +6,7 @@ from pathlib import Path
 from requests import request_checks
 
 from mirage import MountMode, Workspace
-from mirage.core.wandb.read import read, read_stream
+from mirage.core.wandb.fs.read import read, read_stream
 from mirage.types import PathSpec
 from mirage.vfs.registry import build_vfs
 from mirage.vfs.wandb import WandbConfig, WandbVFS

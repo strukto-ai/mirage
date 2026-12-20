@@ -22,8 +22,8 @@ from aiohttp.test_utils import TestServer
 
 from mirage.cache.file.config import CacheConfig
 from mirage.context import session_context as caller
-from mirage.core.onedrive.read import read
-from mirage.core.onedrive.stream import read_stream
+from mirage.core.onedrive.fs.read import read
+from mirage.core.onedrive.fs.stream import read_stream
 from mirage.observe.context import RecordingScope
 from mirage.types import MountMode, PathSpec, ReadPolicy, ReadSpec
 from mirage.vfs.ram import RAMVFS

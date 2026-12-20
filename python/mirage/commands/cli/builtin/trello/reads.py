@@ -38,7 +38,7 @@ from mirage.core.trello.normalize import (
     normalize_list,
     normalize_member,
 )
-from mirage.core.trello.readdir import filtered_boards, filtered_workspaces
+from mirage.core.trello.scope import filtered_boards, filtered_workspaces
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec
 

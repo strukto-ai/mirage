@@ -15,8 +15,8 @@
 import pytest
 
 from mirage.cache.file.config import CacheConfig
-from mirage.core.hf_hub.read import read
-from mirage.core.hf_hub.readdir import readdir
+from mirage.core.hf_hub.fs.read import read
+from mirage.core.hf_hub.fs.readdir import readdir
 from mirage.observe.context import RecordingScope
 from mirage.types import MountMode, PathSpec, ReadPolicy, ReadSpec
 from mirage.vfs.ram import RAMVFS

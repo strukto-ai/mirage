@@ -31,7 +31,7 @@ import { Digest } from '../../utils/hash.ts'
 import { getLogger } from '../../utils/log.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { SqlRow, SqlStatement, SqlValue, SyncSqlDriver } from '../../vfs/sql/types.ts'
-import { invalidateUsage } from './capacity.ts'
+import { invalidateUsage } from './fs/capacity.ts'
 import {
   DIR,
   FILE,
@@ -45,7 +45,7 @@ import {
 import { readBytes } from './data.ts'
 import { dropInodes, type Inode } from './inode.ts'
 import { pathsBelow } from './path.ts'
-import { readInodeStream } from './stream.ts'
+import { readInodeStream } from './fs/stream.ts'
 
 const logger = getLogger('mirage.core.sql.sync')
 

@@ -281,6 +281,19 @@ describe('slack verbs', () => {
     expect(inRandom.map((u) => u.name)).toEqual(['ana'])
   })
 
+  it.each<[string, string[]]>([
+    ['ANA', ['ana']],
+    ['ito', ['ben']],
+    ['ben@example.com', ['ben']],
+    ['bot', []],
+    ['', ['ana', 'ben']],
+  ])('list-members matches people by %j', async (query, names) => {
+    const members = (await json(
+      await listMembers(workspace.accessor(), [], [], leafContext('list-members', { query })),
+    )) as { name: string }[]
+    expect(members.map((user) => user.name)).toEqual(names)
+  })
+
   it('member-info without a user is your own', async () => {
     const ben = workspace.accessor({ token: SEARCHER })
     const own = (await json(await memberInfo(ben, [], [], leafContext('member-info')))) as {

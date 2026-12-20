@@ -20,8 +20,8 @@ from functools import partial
 
 from mirage.accessor.machine import MachineAccessor
 from mirage.core.machine import place
+from mirage.core.machine.fs.unlink import unlink as _unlink
 from mirage.core.machine.types import Landing
-from mirage.core.machine.unlink import unlink as _unlink
 from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)

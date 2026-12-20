@@ -15,7 +15,7 @@
 import type { OpenAPIAccessor } from '../../../accessor/openapi.ts'
 import { OpenAPIHTTPError } from '../../../core/openapi/errors.ts'
 import { bodyKind } from '../../../core/openapi/media.ts'
-import { argumentsAt, nextPage, recordsOf } from '../../../core/openapi/page.ts'
+import { argumentsAt, nextPage, recordsOf } from '../../../core/openapi/paginate.ts'
 import { requestOf } from '../../../core/openapi/request.ts'
 import { MAX_REPLY } from '../../../core/openapi/constants.ts'
 import type {

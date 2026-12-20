@@ -12,6 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { asObject, pickString, stringOf } from '../../utils/records.ts'
+import * as kp from '../../utils/key_prefix.ts'
+import { rstripSlash } from '../../utils/slash.ts'
+
 /**
  * One row of a Hub repository tree.
  *
@@ -40,4 +44,39 @@ export interface TreeEntry {
   lfsOid: string
   /** The Xet content hash, '' when the file is not Xet-backed. */
   xetHash: string
+}
+
+/** Turn one tree row into a TreeEntry. */
+export function parseEntry(item: Record<string, unknown>): TreeEntry {
+  const lfs = asObject(item.lfs)
+  const commit = asObject(item.lastCommit)
+  const size = item.size
+  return {
+    path: stringOf(item, 'path'),
+    type: pickString(item, 'type') ?? 'file',
+    oid: stringOf(item, 'oid'),
+    size: typeof size === 'number' ? size : undefined,
+    lastModified: stringOf(commit, 'date'),
+    lastCommit: stringOf(commit, 'id'),
+    lfsOid: stringOf(lfs, 'oid'),
+    xetHash: stringOf(item, 'xetHash'),
+  }
+}
+
+/** Fold one page of tree rows into the mount's listing. */
+export function collect(rows: unknown, prefix: string, into: Map<string, TreeEntry>): void {
+  const stem = rstripSlash(prefix)
+  for (const item of Array.isArray(rows) ? rows : []) {
+    if (typeof item !== 'object' || item === null) continue
+    const entry = parseEntry(item as Record<string, unknown>)
+    if (entry.path === '') continue
+    // A prefix mount lists its own subtree, and the row naming that directory
+    // is not a child of anything. `kp.strip` cannot drop it on its own: the
+    // prefix is normalized with a trailing slash, so the bare directory path
+    // does not start with it and comes back unchanged, which would key the
+    // prefix itself under the mount root.
+    if (stem !== '' && entry.path === stem) continue
+    const rel = prefix === '' ? entry.path : kp.strip(prefix, entry.path)
+    if (rel !== '') into.set(rel, entry)
+  }
 }

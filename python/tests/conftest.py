@@ -451,7 +451,7 @@ def exact_cloud_paths(monkeypatch):
     """Isolate protocol unit tests from the separately tested spelling resolver."""
     drive = importlib.import_module("mirage.core.msgraph.drive")
     modules = [
-        importlib.import_module("mirage.core.dropbox." + name)
+        importlib.import_module("mirage.core.dropbox.fs." + name)
         for name in (
             "copy",
             "mkdir",
@@ -460,17 +460,17 @@ def exact_cloud_paths(monkeypatch):
             "rename",
             "rm",
             "rmdir",
-            "search",
             "unlink",
             "write",
         )
     ]
 
+    modules.append(importlib.import_module("mirage.core.dropbox.search"))
     monkeypatch.setattr(drive, "check_item", AsyncMock(return_value=None))
     for provider in ("onedrive", "sharepoint"):
         for name in ("mkdir", "unlink", "rm"):
             module = importlib.import_module(
-                "mirage.core." + provider + "." + name
+                f"mirage.core.{provider}.fs.{name}"
             )
             monkeypatch.setattr(
                 module, "check_item", AsyncMock(return_value=None)

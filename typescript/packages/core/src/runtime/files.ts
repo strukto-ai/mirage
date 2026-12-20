@@ -37,9 +37,8 @@ import { MountCore } from '../mount/core.ts'
 import { PrefixResolver, type MountResolver } from './resolver.ts'
 import type { BridgeDispatchFn } from './types.ts'
 import { CallerResolver, workspaceBridge, type WorkspaceBinding } from './binding.ts'
-import { dispatchedReadTree } from '../commands/builtin/generic_bind/files.ts'
+import { dispatchedReadTree, type ReadTree } from '../workspace/planner/walk.ts'
 import { linkLocation, linkView, mountView } from '../commands/builtin/utils/links.ts'
-import type { ReadTree } from '../commands/builtin/utils/tree.ts'
 import type { Context } from '../commands/config.ts'
 import {
   awaitsAs,

@@ -17,22 +17,22 @@ from typing import Any
 from mirage.accessor.gridfs import GridFSAccessor
 from mirage.cache.types import ReplaceRequest
 from mirage.core.generic.rewrite import append_by_streamed_rewrite
-from mirage.core.gridfs.copy import copy as _copy
-from mirage.core.gridfs.create import create as _create
-from mirage.core.gridfs.exists import exists as _exists
-from mirage.core.gridfs.mkdir import mkdir as _mkdir
-from mirage.core.gridfs.read import read as _read
-from mirage.core.gridfs.readdir import readdir as _readdir
-from mirage.core.gridfs.readdir import tree as _tree
-from mirage.core.gridfs.rename import rename as _rename
-from mirage.core.gridfs.rm import rm_r as _rm_r
-from mirage.core.gridfs.rmdir import rmdir as _rmdir
-from mirage.core.gridfs.stat import stat as _stat
-from mirage.core.gridfs.stream import read_stream as _read_stream
-from mirage.core.gridfs.truncate import truncate as _truncate
-from mirage.core.gridfs.unlink import unlink as _unlink
-from mirage.core.gridfs.write import replace as _replace
-from mirage.core.gridfs.write import write as _write
+from mirage.core.gridfs.fs.copy import copy as _copy
+from mirage.core.gridfs.fs.create import create as _create
+from mirage.core.gridfs.fs.exists import exists as _exists
+from mirage.core.gridfs.fs.mkdir import mkdir as _mkdir
+from mirage.core.gridfs.fs.read import read as _read
+from mirage.core.gridfs.fs.readdir import read_tree as _read_tree
+from mirage.core.gridfs.fs.readdir import readdir as _readdir
+from mirage.core.gridfs.fs.rename import rename as _rename
+from mirage.core.gridfs.fs.rm import rm_r as _rm_r
+from mirage.core.gridfs.fs.rmdir import rmdir as _rmdir
+from mirage.core.gridfs.fs.stat import stat as _stat
+from mirage.core.gridfs.fs.stream import read_stream as _read_stream
+from mirage.core.gridfs.fs.truncate import truncate as _truncate
+from mirage.core.gridfs.fs.unlink import unlink as _unlink
+from mirage.core.gridfs.fs.write import replace as _replace
+from mirage.core.gridfs.fs.write import write as _write
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
@@ -79,7 +79,7 @@ class GridFSVFS(BaseVFS):
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path, limit)
+        return await _read_tree(self.accessor, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False

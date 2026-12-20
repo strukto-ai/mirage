@@ -19,10 +19,7 @@ from datetime import datetime, timezone
 from functools import partial
 from typing import cast
 
-from mirage.commands.builtin.generic_bind.files import (
-    dispatched_call,
-    dispatched_read_tree,
-)
+from mirage.commands.builtin.generic_bind.files import dispatched_call
 from mirage.commands.builtin.utils.identity import (
     Identity,
     group_id,
@@ -33,7 +30,7 @@ from mirage.commands.builtin.utils.identity import (
     user_named,
 )
 from mirage.commands.builtin.utils.paths import dispatch_stat, dot_refusal
-from mirage.commands.builtin.utils.tree import before_full_walk, tree_walk
+from mirage.commands.builtin.utils.tree import before_full_walk
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.fs import fs_strerror, walk_refusal
@@ -52,6 +49,7 @@ from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.shared import expand_operands, result
 from mirage.workspace.executor.builtins.types import Result
 from mirage.workspace.mount.namespace import Namespace
+from mirage.workspace.planner.walk import dispatched_read_tree, tree_walk
 from mirage.workspace.session import SessionState
 
 logger = logging.getLogger(__name__)

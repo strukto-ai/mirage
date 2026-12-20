@@ -26,26 +26,26 @@ import { vfsCall } from '@struktoai/mirage-core/vfs/call'
 import type { RedactedSchema } from '@struktoai/mirage-core/vfs/secrets'
 import { Effect, type ConfigState, type Handed } from '@struktoai/mirage-core/vfs/types'
 import { SSHAccessor } from '../../accessor/ssh.ts'
-import { append as sshAppend } from '../../core/ssh/append.ts'
-import { capacity as sshCapacity } from '../../core/ssh/capacity.ts'
-import { checksum as sshChecksum } from '../../core/ssh/checksum.ts'
-import { copy as sshCopy, dirCopy as sshDirCopy } from '../../core/ssh/copy.ts'
-import { create as sshCreate } from '../../core/ssh/create.ts'
-import { exists as sshExists } from '../../core/ssh/exists.ts'
-import { mkdir as sshMkdir } from '../../core/ssh/mkdir.ts'
-import { pwrite as sshPwrite } from '../../core/ssh/pwrite.ts'
-import { lineCount as sshLineCount, read as sshRead } from '../../core/ssh/read.ts'
-import { readdir as sshReaddir } from '../../core/ssh/readdir.ts'
-import { rename as sshRename } from '../../core/ssh/rename.ts'
-import { rmR as sshRmR } from '../../core/ssh/rm.ts'
-import { rmdir as sshRmdir } from '../../core/ssh/rmdir.ts'
+import { append as sshAppend } from '../../core/ssh/fs/append.ts'
+import { capacity as sshCapacity } from '../../core/ssh/fs/capacity.ts'
+import { checksum as sshChecksum } from '../../core/ssh/fs/checksum.ts'
+import { copy as sshCopy, dirCopy as sshDirCopy } from '../../core/ssh/fs/copy.ts'
+import { create as sshCreate } from '../../core/ssh/fs/create.ts'
+import { exists as sshExists } from '../../core/ssh/fs/exists.ts'
+import { mkdir as sshMkdir } from '../../core/ssh/fs/mkdir.ts'
+import { pwrite as sshPwrite } from '../../core/ssh/fs/pwrite.ts'
+import { lineCount as sshLineCount, read as sshRead } from '../../core/ssh/fs/read.ts'
+import { readdir as sshReaddir, readTree as sshReadTree } from '../../core/ssh/fs/readdir.ts'
+import { rename as sshRename } from '../../core/ssh/fs/rename.ts'
+import { rmR as sshRmR } from '../../core/ssh/fs/rm.ts'
+import { rmdir as sshRmdir } from '../../core/ssh/fs/rmdir.ts'
 import { filesContaining as sshFilesContaining } from '../../core/ssh/search.ts'
-import { setAttrs as sshSetAttrs } from '../../core/ssh/set_attrs.ts'
-import { realpath as sshRealpath, stat as sshStat, tree as sshTree } from '../../core/ssh/stat.ts'
-import { follow as sshFollow, readStream as sshStream } from '../../core/ssh/stream.ts'
-import { truncate as sshTruncate } from '../../core/ssh/truncate.ts'
-import { unlink as sshUnlink } from '../../core/ssh/unlink.ts'
-import { write as sshWrite } from '../../core/ssh/write.ts'
+import { setAttrs as sshSetAttrs } from '../../core/ssh/fs/set_attrs.ts'
+import { realpath as sshRealpath, stat as sshStat } from '../../core/ssh/fs/stat.ts'
+import { follow as sshFollow, readStream as sshStream } from '../../core/ssh/fs/stream.ts'
+import { truncate as sshTruncate } from '../../core/ssh/fs/truncate.ts'
+import { unlink as sshUnlink } from '../../core/ssh/fs/unlink.ts'
+import { write as sshWrite } from '../../core/ssh/fs/write.ts'
 import { SSHConfig } from './config.ts'
 
 export class SSHVFS extends BaseVFS {
@@ -107,7 +107,7 @@ export class SSHVFS extends BaseVFS {
   }
 
   override readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
-    return sshTree(this.accessor, path)
+    return sshReadTree(this.accessor, path)
   }
 
   override lineCount(path: PathSpec): Promise<number | null> {

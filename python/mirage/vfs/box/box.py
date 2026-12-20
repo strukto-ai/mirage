@@ -17,27 +17,27 @@ from typing import Any
 from mirage.accessor.box import BoxAccessor
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.cache.types import ConditionSupport, ReplaceRequest
-from mirage.core.box.capacity import capacity as _capacity
-from mirage.core.box.checksum import checksum as _checksum
 from mirage.core.box.client import BoxTokenManager
 from mirage.core.box.constants import CONDITION_SUPPORT
-from mirage.core.box.copy import copy as _copy
-from mirage.core.box.create import create as _create
 from mirage.core.box.events import build_delta_hook
-from mirage.core.box.exists import exists as _exists
-from mirage.core.box.mkdir import mkdir as _mkdir
-from mirage.core.box.read import read as _read
-from mirage.core.box.read import read_stream as _stream
-from mirage.core.box.readdir import readdir as _readdir
-from mirage.core.box.rename import rename as _rename
-from mirage.core.box.rmdir import rm_r as _rm_r
-from mirage.core.box.rmdir import rmdir as _rmdir
+from mirage.core.box.fs.capacity import capacity as _capacity
+from mirage.core.box.fs.checksum import checksum as _checksum
+from mirage.core.box.fs.copy import copy as _copy
+from mirage.core.box.fs.create import create as _create
+from mirage.core.box.fs.exists import exists as _exists
+from mirage.core.box.fs.mkdir import mkdir as _mkdir
+from mirage.core.box.fs.read import read as _read
+from mirage.core.box.fs.read import read_stream as _stream
+from mirage.core.box.fs.readdir import readdir as _readdir
+from mirage.core.box.fs.rename import rename as _rename
+from mirage.core.box.fs.rmdir import rm_r as _rm_r
+from mirage.core.box.fs.rmdir import rmdir as _rmdir
+from mirage.core.box.fs.stat import stat as _stat
+from mirage.core.box.fs.truncate import truncate as _truncate
+from mirage.core.box.fs.unlink import unlink as _unlink
+from mirage.core.box.fs.write import replace as _replace
+from mirage.core.box.fs.write import write as _write
 from mirage.core.box.search import files_containing as _files_containing
-from mirage.core.box.stat import stat as _stat
-from mirage.core.box.truncate import truncate as _truncate
-from mirage.core.box.unlink import unlink as _unlink
-from mirage.core.box.write import replace as _replace
-from mirage.core.box.write import write as _write
 from mirage.events.base import DeltaHook
 from mirage.io.types import ByteSource
 from mirage.types import (

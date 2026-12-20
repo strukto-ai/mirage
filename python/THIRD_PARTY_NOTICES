@@ -10,8 +10,8 @@ native module is compiled from.
 
 Issue-reference preparation and relation direction, pagination, and deletion
 behavior in python/mirage/commands/cli/builtin/linear/issue/relation.py,
-python/mirage/core/linear/client.py, and their TypeScript twins are adapted
-from schpet/linear-cli v3.1.0, commit
+python/mirage/core/linear/client.py, python/mirage/core/linear/paginate.py,
+and their TypeScript twins are adapted from schpet/linear-cli v3.1.0, commit
 02571d34be662e5487204841fb80bf23ed79b4f0, specifically refs/issue.rs,
 refs/url.rs and commands/issue/relation/.
 Source: https://github.com/schpet/linear-cli/tree/02571d34be662e5487204841fb80bf23ed79b4f0
@@ -173,16 +173,16 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
 
-python/mirage/core/hf_hub/tree.py and
-typescript/packages/node/src/core/hf_hub/tree.ts follow huggingface_hub
+python/mirage/commands/cli/builtin/hf/selection.py and
+typescript/packages/core/src/commands/cli/builtin/hf/selection.ts follow huggingface_hub
 1.16.4's filter_repo_objects and _prepare_folder_deletions;
 python/mirage/core/hf_hub/constants.py and
-typescript/packages/node/src/core/hf_hub/constants.ts carry its
+typescript/packages/core/src/core/hf_hub/constants.ts carry its
 DEFAULT_IGNORE_PATTERNS and the warning its create_commit logs for a commit
 that changes nothing; python/mirage/commands/cli/builtin/hf/upload.py and
-typescript/packages/node/src/commands/cli/builtin/hf/upload.ts warn as its
+typescript/packages/core/src/commands/cli/builtin/hf/upload.ts warn as its
 `hf upload` does; and python/mirage/commands/cli/builtin/hf/auth.py and
-typescript/packages/node/src/commands/cli/builtin/hf/auth.ts print the
+typescript/packages/core/src/commands/cli/builtin/hf/auth.ts print the
 organizations line of huggingface_hub 0.35.3's commands/user.py
 (https://github.com/huggingface/huggingface_hub). Upstream, hf_api.py is
 Copyright 2019-present, the HuggingFace Inc. team; utils/_paths.py Copyright
@@ -8494,11 +8494,12 @@ package does, gojq_raised in constants.rs holds the errors its jq package
 reports, and accessor.rs prints each --jq result and stops at a halt or an
 error as its jq package's Evaluate does and reads a github.com subdomain as
 github.com as its auth package's NormalizeHostname has it. And
-rust/mirage-rs/src/core/github/repo.rs, python/mirage/core/github/repo.py and
-typescript/packages/core/src/core/github/repo.ts read a repository argument,
-[HOST/]OWNER/REPO or a git remote URL, as its repository package's Parse and
-its internal/git IsURL, ParseURL and RepoInfoFromURL read one. go-gh carries
-this notice:
+rust/mirage-rs/src/core/github/repo.rs,
+python/mirage/commands/cli/builtin/gh/repo.py and
+typescript/packages/core/src/commands/cli/builtin/gh/repo.ts read a repository
+argument, [HOST/]OWNER/REPO or a git remote URL, as its repository package's
+Parse and its internal/git IsURL, ParseURL and RepoInfoFromURL read one.
+go-gh carries this notice:
 
 MIT License
 

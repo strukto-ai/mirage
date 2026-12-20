@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from typing import cast
 
 from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.commands.config import Context
@@ -20,10 +21,10 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.core.gsheets.write import update_values
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import PathSpec
+from mirage.types import JsonValue, PathSpec
 
 
-def values_json_from_flags(fl: FlagView) -> str:
+def values_from_flags(fl: FlagView) -> JsonValue:
     """Read the 2D values payload: --json-values wins over --values.
 
     Args:
@@ -31,10 +32,13 @@ def values_json_from_flags(fl: FlagView) -> str:
     """
     json_values = fl.as_str("json_values")
     if json_values:
-        return json_values
+        try:
+            return cast(JsonValue, json.loads(json_values))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON: {exc}") from exc
     values_csv = fl.as_str("values")
     if values_csv:
-        return json.dumps([values_csv.split(",")])
+        return cast(JsonValue, [values_csv.split(",")])
     raise ValueError("--values or --json-values is required")
 
 
@@ -49,6 +53,6 @@ async def write(
         accessor.token_manager,
         fl.as_str("spreadsheet", ""),
         fl.as_str("range", ""),
-        values_json_from_flags(fl),
+        values_from_flags(fl),
     )
     return compact_json_bytes(result), IOResult()

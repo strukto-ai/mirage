@@ -22,8 +22,8 @@ import pytest
 
 from mirage.accessor.disk import DiskAccessor
 from mirage.core.disk import search as disk_search
+from mirage.core.disk.fs.stat import stat
 from mirage.core.disk.search import CHUNK, MAX_CANDIDATES, search_files
-from mirage.core.disk.stat import stat
 from mirage.types import FileEntry, FileSearchQuery, PathSpec
 
 

@@ -46,7 +46,7 @@ import {
 import { inRepoBase, uploadCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/upload'
 import { envCmd, versionCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/env'
 import { deleteCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/files'
-import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree'
+import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
 
 const createRepoMock = vi.hoisted(() => vi.fn())
 const createTagMock = vi.hoisted(() => vi.fn())
@@ -66,7 +66,7 @@ vi.mock('@struktoai/mirage-core/core/hf_hub/repo', async (orig) => ({
 
 vi.mock('@struktoai/mirage-core/core/hf_hub/tree', async (orig) => ({
   ...(await orig<typeof TreeModule>()),
-  fetchTree: fetchTreeMock,
+  fetchRepoTree: fetchTreeMock,
 }))
 
 vi.mock('@struktoai/mirage-core/core/hf_hub/commit', async (orig) => ({

@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
 from typing import Any
 
 from mirage.core.google.client import (
@@ -20,20 +19,14 @@ from mirage.core.google.client import (
     google_request,
     sheets_base,
 )
-
-
-def _parse_values(values_json: str) -> Any:
-    try:
-        return json.loads(values_json)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"Invalid JSON: {exc}") from exc
+from mirage.types import JsonValue
 
 
 async def append_values(
     token_manager: TokenManager,
     spreadsheet_id: str,
     range_: str,
-    values_json: str,
+    values: JsonValue,
 ) -> dict[str, Any]:
     """Append cell values via Values API (POST :append).
 
@@ -41,12 +34,11 @@ async def append_values(
         token_manager (TokenManager): manages OAuth2 tokens.
         spreadsheet_id (str): Google Sheets spreadsheet ID.
         range_ (str): A1 notation range.
-        values_json (str): JSON string of 2D values array.
+        values (JsonValue): cell rows for the Sheets Values API.
 
     Returns:
         dict: API response.
     """
-    values = _parse_values(values_json)
     base = f"{sheets_base(token_manager)}/spreadsheets/{spreadsheet_id}"
     url = f"{base}/values/{range_}:append?valueInputOption=USER_ENTERED"
     data: dict[str, Any] = await google_request(
@@ -62,7 +54,7 @@ async def update_values(
     token_manager: TokenManager,
     spreadsheet_id: str,
     range_: str,
-    values_json: str,
+    values: JsonValue,
 ) -> dict[str, Any]:
     """Overwrite cell values via Values API (PUT).
 
@@ -70,12 +62,11 @@ async def update_values(
         token_manager (TokenManager): manages OAuth2 tokens.
         spreadsheet_id (str): Google Sheets spreadsheet ID.
         range_ (str): A1 notation range.
-        values_json (str): JSON string of 2D values array.
+        values (JsonValue): cell rows for the Sheets Values API.
 
     Returns:
         dict: API response.
     """
-    values = _parse_values(values_json)
     base = f"{sheets_base(token_manager)}/spreadsheets/{spreadsheet_id}"
     url = f"{base}/values/{range_}?valueInputOption=USER_ENTERED"
     data: dict[str, Any] = await google_request(

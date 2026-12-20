@@ -349,8 +349,10 @@ requests each served; `DELETE` disarms them and returns that list. Each waits
 for the run's pending requests, so a plan armed after a reset or a load is armed
 on the run it leaves. A reset of the tenant disarms them too. A case's
 `faults` field arms its plans for the length of its command and fails the case
-when one is left unspent; only gws targets wire it today
-(`vfs/google/retry.json`).
+when one is left unspent. Airtable, Google Workspace, HubSpot and Linear use
+the target's own fake or run. Box, Dropbox, OneDrive and SharePoint scope
+plans to the first mount's account. See `vfs/google/retry.json` and
+`cli/linear.json` for examples.
 
 `POST /_world/clock {"now": "<ISO time>"}` sets a tenant's clock running from that
 time at real speed, for a fake that stands in a simulated world with a time of
@@ -781,7 +783,7 @@ The Cloudflare filter includes the Wasm build scripts in both the core and Cloud
 | `integ/runners/`, `integ/targets.json`                                                                                                                                      | database, observability                             |
 | the FUSE and mount core modules and the FUSE and NFS wiring in either language; `integ/fuse/`, `integ/check_json.py`                                                        | fuse                                                |
 | generated document accessor/core/command/VFS modules and `workspace/documentation/` in either language                                                                      | fuse                                                |
-| `vfs/capacity`, the `core/ram` writers (`dest`, `write`, `pwrite`, `truncate`, `copy`) and `vfs/ram/ram`, `vfs/ram/store` in either language                                | fuse                                                |
+| `vfs/capacity`, the `core/ram/fs` writers (`dest`, `write`, `pwrite`, `truncate`, `copy`) and `vfs/ram/ram`, `vfs/ram/store` in either language                             | fuse                                                |
 | Discord accessor/core/VFS modules, including message types; dispatcher, policy and runtime handle modules in either language                                                | fuse                                                |
 | `rust/`, the shared command streams including colrm and envsubst, date formatter, JSON validation, Lance SQL and jq both hosts run (`rust/python/` skips ts and cloudflare) | ts, battery, hosting, cloudflare, database, runtime |
 | `test_integ.yml`                                                                                                                                                            | every filter                                        |
@@ -833,6 +835,10 @@ LanceDB corpus.
 S3's shared `core/s3/types` modules and the consolidated `vfs/types` find
 options also select the whole-host jobs. Pyodide's `runtime/python/pyodide/config.ts`
 stays in the broad TypeScript and runtime filters.
+
+Backend file operations in `core/*/fs/`, pagination in `core/*/paginate`,
+CLI helpers in `commands/cli/builtin/` and shared directory traversal in
+`workspace/planner/` use the whole-host `battery` and `ts` filters.
 
 The `cut` and `tr` Rust engines and their shared stream adapters use the
 whole-host `battery` and `ts` filters. The paired cut corpus also pins

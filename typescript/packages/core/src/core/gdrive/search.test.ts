@@ -19,9 +19,9 @@ import { ManualClock } from '../../utils/clock.ts'
 import { entryAt } from '../../../tests/workspace/fixtures/handed.ts'
 import { serve, type JsonValue } from '../../../tests/fixtures/simworld_server.ts'
 import { FILES, GoogleAccount, UNTIL_CLEARED } from '../../../tests/core/google/account.ts'
-import { readdir } from './readdir.ts'
+import { readdir } from './fs/readdir.ts'
 import { filesContaining } from './search.ts'
-import { PARENTS_PER_QUERY } from './tree.ts'
+import { PARENTS_PER_QUERY } from './fs/tree.ts'
 
 const TIMEOUT = 0.2
 

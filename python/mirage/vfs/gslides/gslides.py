@@ -17,11 +17,11 @@ from types import MappingProxyType
 
 from mirage.accessor.gslides import GSlidesAccessor
 from mirage.core.gslides.constants import MIME
-from mirage.core.gslides.read import read as _read
-from mirage.core.gslides.readdir import readdir
-from mirage.core.gslides.rename import rename
-from mirage.core.gslides.stat import stat
-from mirage.core.gslides.unlink import unlink
+from mirage.core.gslides.fs.read import read as _read
+from mirage.core.gslides.fs.readdir import readdir
+from mirage.core.gslides.fs.rename import rename
+from mirage.core.gslides.fs.stat import stat
+from mirage.core.gslides.fs.unlink import unlink
 from mirage.types import PathSpec, VFSName
 from mirage.utils.generated.google_vocabulary import SLIDES_WORDS
 from mirage.utils.ranges import slice_window

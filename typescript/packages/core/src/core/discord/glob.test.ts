@@ -21,7 +21,7 @@ import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { DiscordGuild } from '../../../tests/core/discord/guild.ts'
 import { mountDiscord } from '../../../tests/workspace/fixtures/chat_fixture.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
-import { readdir as discordReaddir } from './readdir.ts'
+import { readdir as discordReaddir } from './fs/readdir.ts'
 
 let origin = ''
 let guild: DiscordGuild

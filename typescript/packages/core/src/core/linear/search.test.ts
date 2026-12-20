@@ -19,7 +19,7 @@ import { PathSpec } from '../../types.ts'
 import { unsearchedText } from '../../utils/record_search.ts'
 import { LinearAccount } from '../../../tests/core/linear/account.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
-import type { LinearTransport } from './client.ts'
+import type { LinearTransport } from './graphql.ts'
 import { normalizeIssue, SEARCHED_FIELDS } from './normalize.ts'
 import { SEARCH_LIMIT, filesContaining } from './search.ts'
 

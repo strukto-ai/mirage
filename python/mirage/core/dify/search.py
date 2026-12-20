@@ -3,7 +3,7 @@ from typing import Any
 
 from mirage.accessor.dify import DifyAccessor
 from mirage.core.dify.client import dify_post
-from mirage.core.dify.read import segment_text
+from mirage.core.dify.fs.read import segment_text
 from mirage.core.dify.tree import DIFY_TREE, SLUG_NOUN
 from mirage.core.slug_tree.rows import normalize_slug
 from mirage.core.slug_tree.search import (

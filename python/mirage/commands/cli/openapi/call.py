@@ -31,7 +31,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.core.openapi.constants import MAX_REPLY
 from mirage.core.openapi.errors import OpenAPIHTTPError
 from mirage.core.openapi.media import body_kind
-from mirage.core.openapi.page import arguments_at, next_page, records_of
+from mirage.core.openapi.paginate import arguments_at, next_page, records_of
 from mirage.core.openapi.request import request_of
 from mirage.core.openapi.types import (
     OpenAPIAnswer,

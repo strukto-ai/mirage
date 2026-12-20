@@ -38,25 +38,25 @@ import { chmod, stat as fsStat, statfs as fsStatfs, mkdir, writeFile } from 'nod
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { DiskAccessor } from '../../accessor/disk.ts'
-import { count, isCounted, sizeOf } from '../../core/disk/capacity.ts'
-import { copy as diskCopy } from '../../core/disk/copy.ts'
-import { create as diskCreate } from '../../core/disk/create.ts'
-import { exists as diskExists } from '../../core/disk/exists.ts'
-import { mkdir as diskMkdir } from '../../core/disk/mkdir.ts'
-import { pwrite as diskPwrite } from '../../core/disk/pwrite.ts'
-import { read as diskRead, batchRead as diskBatchRead } from '../../core/disk/read.ts'
-import { readdir as diskReaddir } from '../../core/disk/readdir.ts'
-import { rename as diskRename } from '../../core/disk/rename.ts'
-import { rmR as diskRmR } from '../../core/disk/rm.ts'
-import { rmdir as diskRmdir } from '../../core/disk/rmdir.ts'
+import { count, isCounted, sizeOf } from '../../core/disk/fs/capacity.ts'
+import { copy as diskCopy } from '../../core/disk/fs/copy.ts'
+import { create as diskCreate } from '../../core/disk/fs/create.ts'
+import { exists as diskExists } from '../../core/disk/fs/exists.ts'
+import { mkdir as diskMkdir } from '../../core/disk/fs/mkdir.ts'
+import { pwrite as diskPwrite } from '../../core/disk/fs/pwrite.ts'
+import { read as diskRead, batchRead as diskBatchRead } from '../../core/disk/fs/read.ts'
+import { readdir as diskReaddir } from '../../core/disk/fs/readdir.ts'
+import { rename as diskRename } from '../../core/disk/fs/rename.ts'
+import { rmR as diskRmR } from '../../core/disk/fs/rm.ts'
+import { rmdir as diskRmdir } from '../../core/disk/fs/rmdir.ts'
 import { searchFiles as diskSearchFiles } from '../../core/disk/search.ts'
-import { setAttrs as diskSetAttrs } from '../../core/disk/set_attrs.ts'
-import { stat as diskStat } from '../../core/disk/stat.ts'
-import { readStream as diskStream } from '../../core/disk/stream.ts'
-import { truncate as diskTruncate } from '../../core/disk/truncate.ts'
-import { unlink as diskUnlink } from '../../core/disk/unlink.ts'
+import { setAttrs as diskSetAttrs } from '../../core/disk/fs/set_attrs.ts'
+import { stat as diskStat } from '../../core/disk/fs/stat.ts'
+import { readStream as diskStream } from '../../core/disk/fs/stream.ts'
+import { truncate as diskTruncate } from '../../core/disk/fs/truncate.ts'
+import { unlink as diskUnlink } from '../../core/disk/fs/unlink.ts'
 import { openRegular, readEntries, resolveInside } from '../../core/disk/utils.ts'
-import { write as diskWrite } from '../../core/disk/write.ts'
+import { write as diskWrite } from '../../core/disk/fs/write.ts'
 
 export interface DiskVFSOptions {
   root: string
@@ -100,7 +100,7 @@ export class DiskVFS extends BaseVFS {
   override readonly sizesAlwaysKnown: boolean = true
   override readonly indexTtl: number = 60
   // Each folder's listing is stored at the folder's own version (inode and
-  // change times, core/disk/listing_version.ts), so a fresh mount re-lists
+  // change times, core/disk/fs/listing_version.ts), so a fresh mount re-lists
   // only the folders that changed. An instance built with folderVersions
   // false declares NONE for itself; the initializer keeps FOLDER for the spec.
   override readonly listingVersion: ListingVersion = ListingVersion.FOLDER

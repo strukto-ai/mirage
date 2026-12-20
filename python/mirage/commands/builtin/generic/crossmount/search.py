@@ -81,7 +81,6 @@ from mirage.commands.builtin.utils.links import (
 )
 from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.stream import is_stdin
-from mirage.commands.builtin.utils.tree import WalkBudget
 from mirage.commands.errors import IncompatibleSearchGrammar
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.builtins import SearchName
@@ -100,6 +99,7 @@ from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.workspace.files import Files
+from mirage.workspace.planner.walk import WalkBudget
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -34,7 +34,7 @@ import {
   madeRepo,
 } from '../../../../core/tests/fixtures/hub_repo.ts'
 import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
-import { stat } from '@struktoai/mirage-core/core/hf_hub/stat'
+import { stat } from '@struktoai/mirage-core/core/hf_hub/fs/stat'
 import { Workspace } from '../../workspace.ts'
 import { buildVfs } from '../registry.ts'
 import { onLog } from '@struktoai/mirage-core/test-utils'
@@ -287,7 +287,7 @@ describe('hf_hub versions a listing by its head commit', () => {
       await repo.refuse('revision', status, code)
       await repo.run.recordRequests()
       const debug = vi.fn()
-      const stopLog = onLog('mirage.core.hf_hub.stat', 'debug', debug)
+      const stopLog = onLog('mirage.core.hf_hub.fs.stat', 'debug', debug)
       const found = await stat(accessorOf(vfs), ROOT, null, new ListingCheckStore())
       expect(found.fingerprint).toBeNull()
       expect([await repo.count('revision'), await repo.count('tree')]).toEqual([1, 0])

@@ -17,27 +17,27 @@ import {
   capacity as redisCapacity,
   count as redisCount,
   sizeOf as redisSizeOf,
-} from '../../core/redis/capacity.ts'
-import { copy as redisCopy } from '../../core/redis/copy.ts'
-import { create as redisCreate } from '../../core/redis/create.ts'
-import { exists as redisExists } from '../../core/redis/exists.ts'
+} from '../../core/redis/fs/capacity.ts'
+import { copy as redisCopy } from '../../core/redis/fs/copy.ts'
+import { create as redisCreate } from '../../core/redis/fs/create.ts'
+import { exists as redisExists } from '../../core/redis/fs/exists.ts'
 import { serverLocation } from '../../core/redis/location.ts'
-import { mkdir as redisMkdir } from '../../core/redis/mkdir.ts'
+import { mkdir as redisMkdir } from '../../core/redis/fs/mkdir.ts'
 import {
   read as redisRead,
   batchRead as redisBatchRead,
   readMany as redisReadMany,
-} from '../../core/redis/read.ts'
-import { readdir as redisReaddir, tree as redisTree } from '../../core/redis/readdir.ts'
-import { rename as redisRename } from '../../core/redis/rename.ts'
-import { rmR as redisRmR } from '../../core/redis/rm.ts'
-import { rmdir as redisRmdir } from '../../core/redis/rmdir.ts'
-import { setAttrs as redisSetAttrs } from '../../core/redis/set_attrs.ts'
-import { stat as redisStat } from '../../core/redis/stat.ts'
-import { readStream as redisStream } from '../../core/redis/stream.ts'
-import { truncate as redisTruncate } from '../../core/redis/truncate.ts'
-import { unlink as redisUnlink } from '../../core/redis/unlink.ts'
-import { batchWrite as redisBatchWrite, write as redisWrite } from '../../core/redis/write.ts'
+} from '../../core/redis/fs/read.ts'
+import { readdir as redisReaddir, readTree as redisReadTree } from '../../core/redis/fs/readdir.ts'
+import { rename as redisRename } from '../../core/redis/fs/rename.ts'
+import { rmR as redisRmR } from '../../core/redis/fs/rm.ts'
+import { rmdir as redisRmdir } from '../../core/redis/fs/rmdir.ts'
+import { setAttrs as redisSetAttrs } from '../../core/redis/fs/set_attrs.ts'
+import { stat as redisStat } from '../../core/redis/fs/stat.ts'
+import { readStream as redisStream } from '../../core/redis/fs/stream.ts'
+import { truncate as redisTruncate } from '../../core/redis/fs/truncate.ts'
+import { unlink as redisUnlink } from '../../core/redis/fs/unlink.ts'
+import { batchWrite as redisBatchWrite, write as redisWrite } from '../../core/redis/fs/write.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { CapacityResult, FileRead, FileStat, PathSpec, SetAttrFields } from '../../types.ts'
 import { VFSName } from '../../types.ts'
@@ -128,7 +128,7 @@ export class RedisVFS extends BaseVFS {
   override readonly local: boolean = true
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return redisTree(this.accessor, path, handed?.limit)
+    return redisReadTree(this.accessor, path, handed?.limit)
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]> {

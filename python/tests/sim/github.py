@@ -187,7 +187,7 @@ class FakeGitHubApi:
     ) -> str:
         return self.default_branch
 
-    async def fetch_tree(
+    async def fetch_repo_tree(
         self, account: Any, owner: str, repo: str, ref: str
     ) -> tuple[dict[str, Any], bool, Any]:
         return dict(self.tree), False, self.head()

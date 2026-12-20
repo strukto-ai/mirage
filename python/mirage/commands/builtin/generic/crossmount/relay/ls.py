@@ -19,17 +19,13 @@ from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import flat_scopes
 from mirage.commands.builtin.generic.ls import ls as generic_ls
 from mirage.commands.builtin.generic.ls import ls_options
-from mirage.commands.builtin.generic_bind.files import (
-    dispatched_call,
-    dispatched_read_tree,
-)
+from mirage.commands.builtin.generic_bind.files import dispatched_call
 from mirage.commands.builtin.utils.identity import identity_from
 from mirage.commands.builtin.utils.links import (
     link_location,
     link_view,
     mount_view,
 )
-from mirage.commands.builtin.utils.tree import WalkCall, tree_walk
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
@@ -39,6 +35,11 @@ from mirage.types import FileStat, PathSpec
 from mirage.utils.path import gnu_basename
 from mirage.view.types import SessionView
 from mirage.workspace.files import Files
+from mirage.workspace.planner.walk import (
+    WalkCall,
+    dispatched_read_tree,
+    tree_walk,
+)
 
 
 async def relayed_readdir(

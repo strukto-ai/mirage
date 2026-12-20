@@ -13,6 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from dataclasses import dataclass
+from typing import Any
+
+from mirage.utils import key_prefix as kp
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,3 +55,59 @@ class TreeEntry:
     @property
     def is_dir(self) -> bool:
         return self.type == "directory"
+
+
+def parse_entry(item: dict[str, Any]) -> TreeEntry:
+    """Turn one tree row into a TreeEntry.
+
+    Args:
+        item (dict[str, Any]): a decoded tree row.
+
+    Returns:
+        TreeEntry: the row, with the LFS and Xet facts kept.
+    """
+    lfs = item.get("lfs")
+    lfs = lfs if isinstance(lfs, dict) else {}
+    commit = item.get("lastCommit")
+    commit = commit if isinstance(commit, dict) else {}
+    size = item.get("size")
+    return TreeEntry(
+        path=str(item.get("path", "")),
+        type=str(item.get("type", "file")),
+        oid=str(item.get("oid", "")),
+        size=size if isinstance(size, int) else None,
+        last_modified=str(commit.get("date", "")),
+        last_commit=str(commit.get("id", "")),
+        lfs_oid=str(lfs.get("oid", "")),
+        xet_hash=str(item.get("xetHash", "")),
+    )
+
+
+def collect(rows: Any, prefix: str, into: dict[str, TreeEntry]) -> None:
+    """Fold one page of tree rows into the mount's listing.
+
+    Args:
+        rows (Any): the decoded page, which is a list when the Hub
+            answered a listing.
+        prefix (str): the mount's key prefix, stripped from every path.
+        into (dict[str, TreeEntry]): the listing being built.
+    """
+    stem = prefix.rstrip("/")
+    for item in rows if isinstance(rows, list) else []:
+        if not isinstance(item, dict):
+            continue
+        entry = parse_entry(item)
+        if not entry.path:
+            continue
+        # A prefix mount lists its own subtree, and the row naming that
+        # directory is not a child of anything. `kp.strip` cannot drop it
+        # on its own: the prefix is normalized with a trailing slash, so
+        # the bare directory path does not start with it and comes back
+        # unchanged, which would key the prefix itself under the mount
+        # root. The Hub does not send such a row today; this is what
+        # keeps it harmless if it starts to.
+        if stem and entry.path == stem:
+            continue
+        rel = kp.strip(prefix, entry.path) if prefix else entry.path
+        if rel:
+            into[rel] = entry

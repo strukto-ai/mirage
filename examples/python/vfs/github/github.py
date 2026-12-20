@@ -214,8 +214,8 @@ async def main() -> None:
 
     print("=== diff ===")
     r = await ws.shell(
-        "diff /github/python/mirage/core/s3/stat.py"
-        " /github/python/mirage/core/s3/read.py"
+        "diff /github/python/mirage/core/s3/fs/stat.py"
+        " /github/python/mirage/core/s3/fs/read.py"
     )
     print(await r.stdout_str())
 
@@ -286,11 +286,11 @@ async def main() -> None:
     print(await r.stdout_str())
 
     print("=== basename ===")
-    r = await ws.shell("basename /github/python/mirage/core/s3/read.py")
+    r = await ws.shell("basename /github/python/mirage/core/s3/fs/read.py")
     print(await r.stdout_str())
 
     print("=== dirname ===")
-    r = await ws.shell("dirname /github/python/mirage/core/s3/read.py")
+    r = await ws.shell("dirname /github/python/mirage/core/s3/fs/read.py")
     print(await r.stdout_str())
 
     print("=== realpath ===")
@@ -303,13 +303,13 @@ async def main() -> None:
 
     print("=== sed s/// (file) ===")
     r = await ws.shell(
-        "sed 's/import/IMPORT/' /github/python/mirage/core/s3/read.py"
+        "sed 's/import/IMPORT/' /github/python/mirage/core/s3/fs/read.py"
     )
     print(await r.stdout_str())
 
     print("=== awk (file) ===")
     r = await ws.shell(
-        "awk '{print $1}' /github/python/mirage/core/s3/read.py"
+        "awk '{print $1}' /github/python/mirage/core/s3/fs/read.py"
     )
     print(await r.stdout_str())
 
@@ -330,8 +330,8 @@ async def main() -> None:
 
     print("=== diff -u ===")
     r = await ws.shell(
-        "diff -u /github/python/mirage/core/s3/stat.py"
-        " /github/python/mirage/core/s3/read.py"
+        "diff -u /github/python/mirage/core/s3/fs/stat.py"
+        " /github/python/mirage/core/s3/fs/read.py"
     )
     print(await r.stdout_str())
 

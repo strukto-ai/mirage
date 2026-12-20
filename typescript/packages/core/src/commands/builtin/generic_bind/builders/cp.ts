@@ -14,7 +14,7 @@
 
 import { transferLinksOf } from '../../generic/crossmount/utils.ts'
 import type { FileStat, NativeCopy, PathSpec, PrimitiveCopy } from '../../../../types.ts'
-import { treeWalk } from '../../utils/tree.ts'
+import { treeWalk } from '../../../../workspace/planner/walk.ts'
 import { walkFind } from '../../../../core/generic/find.ts'
 import { stripSlash } from '../../../../utils/slash.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'

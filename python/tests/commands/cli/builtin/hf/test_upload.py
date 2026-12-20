@@ -24,7 +24,7 @@ from mirage.commands.cli.builtin.hf.upload import (
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.core.hf_hub.commit import Addition
-from mirage.core.hf_hub.tree import parse_entry
+from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.types import PathSpec
 from tests.commands.cli.builtin.hf.conftest import ANON, leaf_args
 from tests.core.hf_hub.conftest import file_row
@@ -144,7 +144,7 @@ def test_in_repo_base_refuses_climbing_out(value):
 
 
 @pytest.mark.asyncio
-@patch("mirage.commands.cli.builtin.hf.upload.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.upload.fetch_repo_tree")
 @patch("mirage.commands.cli.builtin.hf.upload.create_repo")
 @patch("mirage.commands.cli.builtin.hf.upload.commit")
 async def test_a_folder_deletes_the_matching_repo_files_it_does_not_readd(

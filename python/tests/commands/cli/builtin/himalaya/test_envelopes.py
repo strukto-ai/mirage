@@ -12,11 +12,20 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.commands.cli.builtin.himalaya.envelopes import envelopes_table
+from mirage.commands.cli.builtin.himalaya.envelopes import (
+    Envelope,
+    envelope_documents,
+    envelopes_table,
+)
 
-ENVELOPE = {
+ENVELOPE: Envelope = {
     "id": "7",
-    "flags": [{"iana": "answered"}, {"iana": "flagged"}],
+    "message-id": None,
+    "in-reply-to": [],
+    "flags": [
+        {"raw": "\\Answered", "iana": "answered"},
+        {"raw": "\\Flagged", "iana": "flagged"},
+    ],
     "has-attachment": True,
     "subject": "Hi",
     "from": [{"name": None, "email": "a@b.c"}],
@@ -46,7 +55,7 @@ def test_senders_by_default():
 def test_flag_glyphs_keep_their_columns():
     table = envelopes_table([ENVELOPE], False, False, None)
     assert "*R!" in table
-    seen = {**ENVELOPE, "flags": [{"iana": "seen"}]}
+    seen: Envelope = {**ENVELOPE, "flags": [{"raw": "\\Seen", "iana": "seen"}]}
     assert _rows(envelopes_table([seen], False, False, None))[1][1] == ""
 
 
@@ -59,16 +68,90 @@ def test_recipient_and_attachment_columns():
 
 
 def test_an_attachment_it_could_not_tell_is_a_question_mark():
-    unsure = {**ENVELOPE, "has-attachment": None}
-    none = {**ENVELOPE, "has-attachment": False}
+    unsure: Envelope = {**ENVELOPE, "has-attachment": None}
+    none: Envelope = {**ENVELOPE, "has-attachment": False}
     assert _rows(envelopes_table([unsure], True, False, None))[1][2] == "?"
     assert _rows(envelopes_table([none], True, False, None))[1][2] == ""
 
 
 def test_a_message_without_a_date_leaves_the_cell_empty():
-    undated = {**ENVELOPE, "date": None}
+    undated: Envelope = {**ENVELOPE, "date": None}
     assert _rows(envelopes_table([undated], False, False, None))[1][4] == ""
-    utc = {**ENVELOPE, "date": "2026-01-05T09:30:00Z"}
+    utc: Envelope = {**ENVELOPE, "date": "2026-01-05T09:30:00Z"}
     assert _rows(envelopes_table([utc], False, False, None))[1][4] == (
         "2026-01-05 09:30+00:00"
     )
+
+
+FULL = {
+    "from": {"name": "Alice", "email": "alice@example.com"},
+    "subject": "Hello",
+    "date": "",
+    "body_text": "hi there",
+    "body_html": "<p>hi there</p>",
+    "snippet": "hi there",
+    "uid": "101",
+    "flags": [],
+    "internal_date": "07-Aug-2026 20:54:05 +0000",
+    "has_attachments": True,
+    "attachments": [
+        {"filename": "a.txt", "content_type": "text/plain", "size": 3}
+    ],
+}
+
+
+def test_an_envelope_carries_no_body():
+    # Listing a mailbox fetches every full source, because attachment
+    # metadata lives in the MIME structure, but the listing itself is the
+    # envelope: 25 HTML bodies do not belong in it (#1067).
+    [row] = envelope_documents([FULL])
+    assert "body_text" not in row
+    assert "body_html" not in row
+    assert "snippet" not in row
+    assert "internal_date" not in row
+
+
+def test_an_envelope_keeps_identifiers_headers_and_flags():
+    [row] = envelope_documents([FULL])
+    assert row["id"] == "101"
+    assert row["subject"] == "Hello"
+    assert row["from"] == [{"name": "Alice", "email": "alice@example.com"}]
+    assert row["flags"] == []
+    assert row["has-attachment"] is None
+
+
+def test_an_envelope_reports_attachments_only_when_asked():
+    [row] = envelope_documents([FULL], with_attachment=True)
+    assert row["has-attachment"] is True
+
+
+def test_an_envelope_uses_upstreams_field_forms():
+    message = dict(
+        FULL,
+        date="Tue, 06 Jan 2026 08:45:00 +0200",
+        message_id="<a@b>",
+        in_reply_to="<x@y> <z@w>",
+        flags=["\\Flagged", "\\Recent", "custom", "\\Seen"],
+        raw_size=42,
+    )
+    [row] = envelope_documents([message])
+    assert row["message-id"] == "a@b"
+    assert row["in-reply-to"] == ["x@y", "z@w"]
+    assert row["date"] == "2026-01-06T08:45:00+02:00"
+    assert row["size"] == 42
+    assert row["flags"] == [
+        {"raw": "\\Seen", "iana": "seen"},
+        {"raw": "\\Flagged", "iana": "flagged"},
+        {"raw": "custom", "iana": None},
+    ]
+
+
+def test_utc_dates_use_z():
+    message = dict(FULL, date="Tue, 06 Jan 2026 08:45:00 GMT")
+    [row] = envelope_documents([message])
+    assert row["date"] == "2026-01-06T08:45:00Z"
+
+
+def test_an_unreadable_date_renders_as_null():
+    [row] = envelope_documents([dict(FULL, date="soon")])
+    assert row["date"] is None

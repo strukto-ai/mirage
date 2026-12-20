@@ -58,7 +58,7 @@ def _mock_session(data: bytes, chunk_size: int = 8192):
 
 
 def test_read_stream_returns_async_iterator():
-    from mirage.core.s3.stream import read_stream
+    from mirage.core.s3.fs.stream import read_stream
 
     config = _config()
     session = _mock_session(b"hello world")
@@ -77,7 +77,7 @@ def test_read_stream_returns_async_iterator():
 
 
 def test_read_stream_yields_chunks():
-    from mirage.core.s3.stream import read_stream
+    from mirage.core.s3.fs.stream import read_stream
 
     config = _config()
     session = _mock_session(b"a" * 100, chunk_size=30)
@@ -97,7 +97,7 @@ def test_read_stream_yields_chunks():
 
 
 def test_read_bytes_returns_bytes():
-    from mirage.core.s3.read import read
+    from mirage.core.s3.fs.read import read
 
     config = _config()
     session = _mock_session(b"file content here")

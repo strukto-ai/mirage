@@ -196,7 +196,7 @@ async function main(): Promise<void> {
   await header(
     ws,
     "diff",
-    "diff /github/python/mirage/core/s3/stat.py /github/python/mirage/core/s3/read.py",
+    "diff /github/python/mirage/core/s3/fs/stat.py /github/python/mirage/core/s3/fs/read.py",
   );
   await header(
     ws,
@@ -244,9 +244,9 @@ async function main(): Promise<void> {
   await header(
     ws,
     "basename",
-    "basename /github/python/mirage/core/s3/read.py",
+    "basename /github/python/mirage/core/s3/fs/read.py",
   );
-  await header(ws, "dirname", "dirname /github/python/mirage/core/s3/read.py");
+  await header(ws, "dirname", "dirname /github/python/mirage/core/s3/fs/read.py");
   await header(
     ws,
     "realpath",
@@ -260,12 +260,12 @@ async function main(): Promise<void> {
   await header(
     ws,
     "sed s/// (file)",
-    "sed 's/import/IMPORT/' /github/python/mirage/core/s3/read.py",
+    "sed 's/import/IMPORT/' /github/python/mirage/core/s3/fs/read.py",
   );
   await header(
     ws,
     "awk (file)",
-    "awk '{print $1}' /github/python/mirage/core/s3/read.py",
+    "awk '{print $1}' /github/python/mirage/core/s3/fs/read.py",
   );
   await header(
     ws,
@@ -287,7 +287,7 @@ async function main(): Promise<void> {
   await header(
     ws,
     "diff -u",
-    "diff -u /github/python/mirage/core/s3/stat.py /github/python/mirage/core/s3/read.py",
+    "diff -u /github/python/mirage/core/s3/fs/stat.py /github/python/mirage/core/s3/fs/read.py",
   );
   await header(ws, "tree -L", "tree -L 2 /github/python/mirage/");
   await header(ws, "rg", "rg 'BaseVFS' /github/python/mirage/vfs/");

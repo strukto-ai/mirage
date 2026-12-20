@@ -27,8 +27,8 @@ from mirage.core.render.json import compact_json_bytes
 from mirage.core.slack.channels import list_channels
 from mirage.core.slack.client import SlackApiError, slack_get
 from mirage.core.slack.events.payload import day_of
+from mirage.core.slack.fs.readdir import readdir
 from mirage.core.slack.paginate import cursor_pages
-from mirage.core.slack.readdir import readdir
 from mirage.core.slack.scope import detect_scope
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mounted_path

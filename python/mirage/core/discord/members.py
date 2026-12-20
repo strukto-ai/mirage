@@ -18,7 +18,7 @@ from typing import NotRequired, TypedDict
 from mirage.accessor.discord import DiscordAccessor
 from mirage.core.discord.client import discord_request
 from mirage.core.discord.paginate import after_id_pages
-from mirage.core.hierarchy.readdir import held_pages
+from mirage.core.hierarchy.fs.readdir import held_pages
 
 
 class DiscordMember(TypedDict):

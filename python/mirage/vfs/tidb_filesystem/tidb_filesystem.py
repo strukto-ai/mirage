@@ -15,20 +15,20 @@
 from typing import Any
 
 from mirage.accessor.tidb_filesystem import TiDBFilesystemAccessor
-from mirage.core.tidb_filesystem.append import append as _append
-from mirage.core.tidb_filesystem.create import create as _create
-from mirage.core.tidb_filesystem.exists import exists as _exists
-from mirage.core.tidb_filesystem.mkdir import mkdir as _mkdir
-from mirage.core.tidb_filesystem.read import read as _read
-from mirage.core.tidb_filesystem.readdir import readdir as _readdir
-from mirage.core.tidb_filesystem.rename import rename as _rename
-from mirage.core.tidb_filesystem.rm import rm_recursive as _rm_r
-from mirage.core.tidb_filesystem.rmdir import rmdir as _rmdir
-from mirage.core.tidb_filesystem.stat import stat as _stat
-from mirage.core.tidb_filesystem.stream import read_stream as _read_stream
-from mirage.core.tidb_filesystem.truncate import truncate as _truncate
-from mirage.core.tidb_filesystem.unlink import unlink as _unlink
-from mirage.core.tidb_filesystem.write import write as _write
+from mirage.core.tidb_filesystem.fs.append import append as _append
+from mirage.core.tidb_filesystem.fs.create import create as _create
+from mirage.core.tidb_filesystem.fs.exists import exists as _exists
+from mirage.core.tidb_filesystem.fs.mkdir import mkdir as _mkdir
+from mirage.core.tidb_filesystem.fs.read import read as _read
+from mirage.core.tidb_filesystem.fs.readdir import readdir as _readdir
+from mirage.core.tidb_filesystem.fs.rename import rename as _rename
+from mirage.core.tidb_filesystem.fs.rm import rm_recursive as _rm_r
+from mirage.core.tidb_filesystem.fs.rmdir import rmdir as _rmdir
+from mirage.core.tidb_filesystem.fs.stat import stat as _stat
+from mirage.core.tidb_filesystem.fs.stream import read_stream as _read_stream
+from mirage.core.tidb_filesystem.fs.truncate import truncate as _truncate
+from mirage.core.tidb_filesystem.fs.unlink import unlink as _unlink
+from mirage.core.tidb_filesystem.fs.write import write as _write
 from mirage.io.types import ByteSource
 from mirage.types import FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS

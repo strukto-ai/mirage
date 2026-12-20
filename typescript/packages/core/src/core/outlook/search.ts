@@ -20,9 +20,9 @@ import { rstripSlash } from '../../utils/slash.ts'
 import { rowAt, rowsOf } from '../hierarchy/probe.ts'
 import { ROOT } from '../hierarchy/scope.ts'
 import { GraphError } from '../msgraph/client.ts'
-import { readdir } from './readdir.ts'
+import { readdir } from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
-import { stat } from './stat.ts'
+import { stat } from './fs/stat.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.core.outlook.search')

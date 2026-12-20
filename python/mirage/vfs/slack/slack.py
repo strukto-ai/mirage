@@ -17,13 +17,13 @@ from typing import Any
 
 from mirage.accessor.slack import SlackAccessor
 from mirage.core.slack.client import slack_search_available
-from mirage.core.slack.read import batch_read as _batch_read
-from mirage.core.slack.read import follow as _follow
-from mirage.core.slack.read import read_range as _read_range
-from mirage.core.slack.read import read_stream as _read_stream
-from mirage.core.slack.readdir import readdir as _readdir
+from mirage.core.slack.fs.read import batch_read as _batch_read
+from mirage.core.slack.fs.read import follow as _follow
+from mirage.core.slack.fs.read import read_range as _read_range
+from mirage.core.slack.fs.read import read_stream as _read_stream
+from mirage.core.slack.fs.readdir import readdir as _readdir
+from mirage.core.slack.fs.stat import stat as _stat
 from mirage.core.slack.search import files_containing as _files_containing
-from mirage.core.slack.stat import stat as _stat
 from mirage.core.time_range import TimeRange
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName

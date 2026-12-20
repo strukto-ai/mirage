@@ -16,7 +16,7 @@ import pytest
 
 from mirage.accessor.ram import RAMAccessor
 from mirage.cache.index import RAMIndexCacheStore
-from mirage.core.ram.mkdir import mkdir
+from mirage.core.ram.fs.mkdir import mkdir
 from mirage.types import ContentType, FileType, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.ram.store import RAMStore

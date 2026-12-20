@@ -81,7 +81,7 @@ describe('S3 cache consistency (mocked)', () => {
     mock.restore()
   })
 
-  // Twin of tests/core/s3/test_read.py's
+  // Twin of tests/core/s3/fs/test_read.py's
   // test_a_cached_copy_answers_a_window_only_of_its_version: a cached copy
   // answers a window held to a version only when it is that version. Once the
   // object is replaced, a window held to the cached copy's ETag still reads

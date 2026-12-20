@@ -27,7 +27,7 @@ from mirage.core.gcal.day import (
     days_covered,
     event_span,
 )
-from mirage.core.gcal.readdir import (
+from mirage.core.gcal.fs.readdir import (
     FREE_BUSY_ROLE,
     bucket_zone,
     calendar_index,

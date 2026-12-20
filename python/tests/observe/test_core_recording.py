@@ -14,7 +14,7 @@
 
 import asyncio
 
-from mirage.core.ram.read import read
+from mirage.core.ram.fs.read import read
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
 from mirage.vfs.ram import RAMVFS

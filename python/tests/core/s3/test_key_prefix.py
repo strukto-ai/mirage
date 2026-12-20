@@ -3,14 +3,14 @@ from functools import partial
 
 from mirage.accessor.s3 import S3Accessor
 from mirage.cache.index.ram import RAMIndexCacheStore
-from mirage.core.s3.copy import copy
-from mirage.core.s3.exists import exists
-from mirage.core.s3.read import read
-from mirage.core.s3.readdir import readdir
-from mirage.core.s3.rename import rename
-from mirage.core.s3.stat import stat
-from mirage.core.s3.unlink import unlink
-from mirage.core.s3.write import write
+from mirage.core.s3.fs.copy import copy
+from mirage.core.s3.fs.exists import exists
+from mirage.core.s3.fs.read import read
+from mirage.core.s3.fs.readdir import readdir
+from mirage.core.s3.fs.rename import rename
+from mirage.core.s3.fs.stat import stat
+from mirage.core.s3.fs.unlink import unlink
+from mirage.core.s3.fs.write import write
 from mirage.types import PathSpec
 from mirage.utils.glob_walk import make_resolve_glob
 from mirage.vfs.s3 import S3Config

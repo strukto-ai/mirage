@@ -21,12 +21,12 @@ from mirage.cache.index import NULL_INDEX, IndexCacheStore
 # readonly field the subclass redeclares, which its covariant property rule
 # allows; python attributes are invariant, so the same narrowing has to be a
 # type parameter or mypy reads every subclass as an illegal override.
-from mirage.core.hf_hub.checksum import checksum as _checksum
-from mirage.core.hf_hub.exists import exists as _exists
-from mirage.core.hf_hub.read import read as _read
-from mirage.core.hf_hub.readdir import readdir as _readdir
-from mirage.core.hf_hub.stat import stat as _stat
-from mirage.core.hf_hub.stream import read_stream as _read_stream
+from mirage.core.hf_hub.fs.checksum import checksum as _checksum
+from mirage.core.hf_hub.fs.exists import exists as _exists
+from mirage.core.hf_hub.fs.read import read as _read
+from mirage.core.hf_hub.fs.readdir import readdir as _readdir
+from mirage.core.hf_hub.fs.stat import stat as _stat
+from mirage.core.hf_hub.fs.stream import read_stream as _read_stream
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, ListingVersion, PathSpec
 from mirage.vfs.base import BaseVFS

@@ -19,10 +19,10 @@ import {
   lastLines as postgresLastLines,
   lineCount as postgresLineCount,
   readStream as postgresReadStream,
-} from '../../core/postgres/read.ts'
-import { readdir as postgresReaddir } from '../../core/postgres/readdir.ts'
+} from '../../core/postgres/fs/read.ts'
+import { readdir as postgresReaddir } from '../../core/postgres/fs/readdir.ts'
 import { linesContaining as postgresLinesContaining } from '../../core/postgres/search.ts'
-import { stat as postgresStat } from '../../core/postgres/stat.ts'
+import { stat as postgresStat } from '../../core/postgres/fs/stat.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { BaseVFS } from '../base.ts'

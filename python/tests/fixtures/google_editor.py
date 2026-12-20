@@ -21,12 +21,12 @@ from mirage.accessor.gdocs import GDocsAccessor
 from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.accessor.gsheets import GSheetsAccessor
 from mirage.accessor.gslides import GSlidesAccessor
-from mirage.core.gdocs.read import read as gdocs_read
-from mirage.core.gdocs.stat import stat as stat_doc
-from mirage.core.gsheets.read import read as gsheets_read
-from mirage.core.gsheets.stat import stat as stat_sheet
-from mirage.core.gslides.read import read as gslides_read
-from mirage.core.gslides.stat import stat as stat_deck
+from mirage.core.gdocs.fs.read import read as gdocs_read
+from mirage.core.gdocs.fs.stat import stat as stat_doc
+from mirage.core.gsheets.fs.read import read as gsheets_read
+from mirage.core.gsheets.fs.stat import stat as stat_sheet
+from mirage.core.gslides.fs.read import read as gslides_read
+from mirage.core.gslides.fs.stat import stat as stat_deck
 from mirage.core.hierarchy.scope import DetectFn, ScopeMatch
 from mirage.types import FileStat, PathSpec
 from mirage.utils.clock import Clock

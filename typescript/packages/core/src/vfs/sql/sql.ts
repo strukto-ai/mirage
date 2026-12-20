@@ -13,29 +13,29 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { SqlAccessor } from '../../accessor/sql.ts'
-import { count as sqlCount, sharedUsage, sizeOf as sqlSizeOf } from '../../core/sql/capacity.ts'
-import { copy as sqlCopy } from '../../core/sql/copy.ts'
-import { create as sqlCreate } from '../../core/sql/create.ts'
-import { exists as sqlExists } from '../../core/sql/exists.ts'
-import { mkdir as sqlMkdir } from '../../core/sql/mkdir.ts'
+import { count as sqlCount, sharedUsage, sizeOf as sqlSizeOf } from '../../core/sql/fs/capacity.ts'
+import { copy as sqlCopy } from '../../core/sql/fs/copy.ts'
+import { create as sqlCreate } from '../../core/sql/fs/create.ts'
+import { exists as sqlExists } from '../../core/sql/fs/exists.ts'
+import { mkdir as sqlMkdir } from '../../core/sql/fs/mkdir.ts'
 import { walk, type Walk } from '../../core/sql/path.ts'
-import { pwrite as sqlPwrite } from '../../core/sql/pwrite.ts'
-import { read as sqlRead, batchRead as sqlBatchRead } from '../../core/sql/read.ts'
-import { readdir as sqlReaddir, tree as sqlTree } from '../../core/sql/readdir.ts'
-import { rename as sqlRename } from '../../core/sql/rename.ts'
-import { rmR as sqlRmR } from '../../core/sql/rm.ts'
-import { rmdir as sqlRmdir } from '../../core/sql/rmdir.ts'
+import { pwrite as sqlPwrite } from '../../core/sql/fs/pwrite.ts'
+import { read as sqlRead, batchRead as sqlBatchRead } from '../../core/sql/fs/read.ts'
+import { readdir as sqlReaddir, readTree as sqlReadTree } from '../../core/sql/fs/readdir.ts'
+import { rename as sqlRename } from '../../core/sql/fs/rename.ts'
+import { rmR as sqlRmR } from '../../core/sql/fs/rm.ts'
+import { rmdir as sqlRmdir } from '../../core/sql/fs/rmdir.ts'
 import {
   filesContaining as sqlFilesContaining,
   searchFiles as sqlSearchFiles,
 } from '../../core/sql/search.ts'
-import { setAttrs as sqlSetAttrs } from '../../core/sql/set_attrs.ts'
+import { setAttrs as sqlSetAttrs } from '../../core/sql/fs/set_attrs.ts'
 import { restore, snapshot, type SqlSnapshot } from '../../core/sql/snapshot.ts'
-import { stat as sqlStat } from '../../core/sql/stat.ts'
-import { readStream as sqlStream } from '../../core/sql/stream.ts'
-import { truncate as sqlTruncate } from '../../core/sql/truncate.ts'
-import { unlink as sqlUnlink } from '../../core/sql/unlink.ts'
-import { batchWrite as sqlBatchWrite, write as sqlWrite } from '../../core/sql/write.ts'
+import { stat as sqlStat } from '../../core/sql/fs/stat.ts'
+import { readStream as sqlStream } from '../../core/sql/fs/stream.ts'
+import { truncate as sqlTruncate } from '../../core/sql/fs/truncate.ts'
+import { unlink as sqlUnlink } from '../../core/sql/fs/unlink.ts'
+import { batchWrite as sqlBatchWrite, write as sqlWrite } from '../../core/sql/fs/write.ts'
 import type { ByteSource } from '../../io/types.ts'
 import {
   CapacityState,
@@ -161,7 +161,7 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return sqlTree(this.accessor, path, handed?.limit)
+    return sqlReadTree(this.accessor, path, handed?.limit)
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]> {

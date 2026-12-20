@@ -13,15 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { MachineAccessor } from '../../accessor/machine.ts'
-import { capacity as machineCapacity } from '../../core/machine/capacity.ts'
-import { checksum as machineChecksum } from '../../core/machine/checksum.ts'
+import { capacity as machineCapacity } from '../../core/machine/fs/capacity.ts'
+import { checksum as machineChecksum } from '../../core/machine/fs/checksum.ts'
 import {
   copy as machineCopy,
   copyFrom as machineCopyFrom,
   dirCopy as machineDirCopy,
-} from '../../core/machine/copy.ts'
-import { create as machineCreate } from '../../core/machine/create.ts'
-import { mkdir as machineMkdir } from '../../core/machine/mkdir.ts'
+} from '../../core/machine/fs/copy.ts'
+import { create as machineCreate } from '../../core/machine/fs/create.ts'
+import { mkdir as machineMkdir } from '../../core/machine/fs/mkdir.ts'
 import {
   askedMachines,
   commandMachine,
@@ -36,26 +36,29 @@ import {
   refuseCrossing,
   writeMachine,
 } from '../../core/machine/place.ts'
-import { pwrite as machinePwrite } from '../../core/machine/pwrite.ts'
+import { pwrite as machinePwrite } from '../../core/machine/fs/pwrite.ts'
 import {
   firstLines as machineFirstLines,
   lastLines as machineLastLines,
   lineCount as machineLineCount,
   read as machineRead,
   readStream as machineReadStream,
-} from '../../core/machine/read.ts'
-import { readdir as machineReaddir, tree as machineTree } from '../../core/machine/readdir.ts'
-import { rename as machineRename } from '../../core/machine/rename.ts'
-import { rmR as machineRmR } from '../../core/machine/rm.ts'
-import { rmdir as machineRmdir } from '../../core/machine/rmdir.ts'
+} from '../../core/machine/fs/read.ts'
+import {
+  readdir as machineReaddir,
+  readTree as machineReadTree,
+} from '../../core/machine/fs/readdir.ts'
+import { rename as machineRename } from '../../core/machine/fs/rename.ts'
+import { rmR as machineRmR } from '../../core/machine/fs/rm.ts'
+import { rmdir as machineRmdir } from '../../core/machine/fs/rmdir.ts'
 import { filesContaining as machineFilesContaining } from '../../core/machine/search.ts'
-import { setAttrs as machineSetAttrs } from '../../core/machine/set_attrs.ts'
-import { hasHides, holderStat, stat as machineStat } from '../../core/machine/stat.ts'
-import { truncate as machineTruncate } from '../../core/machine/truncate.ts'
+import { setAttrs as machineSetAttrs } from '../../core/machine/fs/set_attrs.ts'
+import { hasHides, holderStat, stat as machineStat } from '../../core/machine/fs/stat.ts'
+import { truncate as machineTruncate } from '../../core/machine/fs/truncate.ts'
 import { Landing } from '../../core/machine/types.ts'
-import { unlink as machineUnlink } from '../../core/machine/unlink.ts'
+import { unlink as machineUnlink } from '../../core/machine/fs/unlink.ts'
 import { leaf } from '../../core/machine/utils.ts'
-import { write as machineWrite } from '../../core/machine/write.ts'
+import { write as machineWrite } from '../../core/machine/fs/write.ts'
 import {
   eisdir,
   enoent,
@@ -220,7 +223,7 @@ export class MachineVFS extends BaseVFS {
   override async readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
     if (hasHides(path)) return null
     const copies = await existingCopies(this.accessor, path)
-    const shown = await machineTree(this.accessor, copies.machines, path)
+    const shown = await machineReadTree(this.accessor, copies.machines, path)
     if (shown === null) return null
     const stats = new Map<string, FileStat>()
     for (const [rel, one] of shown) stats.set(rel, holderStat(rel.split('/').pop() ?? rel, one))

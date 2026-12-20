@@ -257,11 +257,11 @@ async function sendBrowserCommand(
       // non-simple and trip a CORS preflight presigned deployments generally
       // do not allow. Serving it anyway would return the whole object as if it
       // were the requested window, so refuse instead of answering wrongly —
-      // core/s3/stream.ts streams the window on this path.
+      // core/s3/fs/stream.ts streams the window on this path.
       if (input.Range !== undefined) {
         throw new Error(
           `S3 GET ${key}: the presigned-fetch client cannot serve a ranged ` +
-            'read; use core/s3/stream.ts readRange, which streams the window',
+            'read; use core/s3/fs/stream.ts readRange, which streams the window',
         )
       }
       const url = await provider(`/${key}`, 'GET')

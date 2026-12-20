@@ -14,7 +14,7 @@
 
 import type { MachineAccessor } from '../../../accessor/machine.ts'
 import { kernelViewMachine } from '../../../core/machine/place.ts'
-import { isHiddenOn, statEntry } from '../../../core/machine/stat.ts'
+import { isHiddenOn, statEntry } from '../../../core/machine/fs/stat.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { SyncModeNotImplementedError } from '../../../machine/sync/errors.ts'
 import type { Runtime } from '../../../runtime/base.ts'

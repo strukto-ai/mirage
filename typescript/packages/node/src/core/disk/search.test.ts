@@ -23,7 +23,7 @@ import type { FileEntry, FileSearchQuery } from '@struktoai/mirage-core/types'
 import { DiskAccessor } from '../../accessor/disk.ts'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
 import { CHUNK, MAX_CANDIDATES, searchFiles } from './search.ts'
-import { stat } from './stat.ts'
+import { stat } from './fs/stat.ts'
 
 function query(options: Partial<FileSearchQuery> = {}): FileSearchQuery {
   return {

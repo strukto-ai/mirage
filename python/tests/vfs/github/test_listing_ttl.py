@@ -19,7 +19,7 @@ import pytest
 
 from mirage.cache.index.constants import LISTING_TRUST_WINDOW
 from mirage.cache.index.view import IndexView
-from mirage.core.github.tree import fetch_tree
+from mirage.core.github.tree import fetch_repo_tree
 from mirage.types import MountMode, PathSpec, ReadPolicy, ReadSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.github import GitHubVFS
@@ -279,7 +279,7 @@ async def test_a_truncated_tree_is_not_refetched_by_every_find(repo):
     await repo.create({"top.txt": b"t", "docs/a.txt": OLD})
     await repo.truncate()
     async with repo.accessor().account as account:
-        tree, truncated, _ = await fetch_tree(
+        tree, truncated, _ = await fetch_repo_tree(
             account, repo.owner, repo.name, "main"
         )
     vfs = GitHubVFS(

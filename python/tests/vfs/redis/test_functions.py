@@ -19,7 +19,7 @@ import pytest_asyncio
 
 from mirage.accessor.redis import RedisAccessor
 from mirage.cache.index import RAMIndexCacheStore
-from mirage.core.redis.mkdir import mkdir
+from mirage.core.redis.fs.mkdir import mkdir
 from mirage.types import ContentType, FileType, PathSpec
 from mirage.vfs.redis import RedisVFS
 from mirage.vfs.redis.store import RedisStore

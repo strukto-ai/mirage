@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { DocumentAccessor } from '../../accessor/document.ts'
-import { read } from '../../core/document/read.ts'
-import { readdir } from '../../core/document/readdir.ts'
-import { stat } from '../../core/document/stat.ts'
+import { read } from '../../core/document/fs/read.ts'
+import { readdir } from '../../core/document/fs/readdir.ts'
+import { stat } from '../../core/document/fs/stat.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { BaseVFS } from '../base.ts'
 

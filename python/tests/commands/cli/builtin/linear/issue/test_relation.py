@@ -11,6 +11,7 @@ from mirage.commands.cli.builtin.linear.issue import relation
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.linear import client
+from mirage.core.linear.errors import LinearAPIError
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.types import materialize
 from mirage.policy import Deny, Policy
@@ -253,7 +254,7 @@ async def test_relation_pagination_refuses_nonadvancing_cursors(
 ):
     request = AsyncMock(return_value=page([], True, cursor))
     monkeypatch.setattr(client, "graphql_request", request)
-    with pytest.raises(client.LinearAPIError, match="pagination"):
+    with pytest.raises(LinearAPIError, match="pagination"):
         await client.list_issue_relations(None, "iss_a")
     assert request.await_count == (2 if cursor == "same" else 1)
 
@@ -274,7 +275,7 @@ async def test_failed_mutations_are_not_retried(
         }
     )
     monkeypatch.setattr(client, "graphql_request", request)
-    with pytest.raises(client.LinearAPIError):
+    with pytest.raises(LinearAPIError):
         if operation == "create":
             await client.issue_relation_create(None, {})
         else:
@@ -284,7 +285,7 @@ async def test_failed_mutations_are_not_retried(
 
 @pytest.mark.asyncio
 async def test_an_unknown_issue_never_mutates(linear_account, accessor):
-    with pytest.raises((FileNotFoundError, client.LinearAPIError)):
+    with pytest.raises((FileNotFoundError, LinearAPIError)):
         await relation.add(
             accessor, [], ["ENG-404", "blocks", "ENG-2"], Context()
         )
@@ -298,7 +299,7 @@ async def test_an_unknown_issue_never_mutates(linear_account, accessor):
 async def test_bad_issue_resolution_never_mutates(monkeypatch, issue):
     request = AsyncMock(return_value={"issue": issue})
     monkeypatch.setattr(client, "graphql_request", request)
-    with pytest.raises((FileNotFoundError, client.LinearAPIError)):
+    with pytest.raises((FileNotFoundError, LinearAPIError)):
         await relation.add(None, [], ["ENG-1", "blocks", "ENG-2"], Context())
     assert request.await_count == 1
 
@@ -322,7 +323,7 @@ async def test_unconfirmed_created_relation_reports_unknown_outcome_once(
         }
     )
     monkeypatch.setattr(client, "graphql_request", request)
-    with pytest.raises(client.LinearAPIError, match="outcome is unknown"):
+    with pytest.raises(LinearAPIError, match="outcome is unknown"):
         await client.issue_relation_create(
             None,
             {"issueId": A["id"], "relatedIssueId": B["id"], "type": "blocks"},
@@ -359,7 +360,7 @@ async def test_actual_shell_policy_refuses_relation_write_before_requests(
         aiohttp.ClientConnectionError("reply lost"),
         TimeoutError("reply timed out"),
         json.JSONDecodeError("truncated reply", "", 0),
-        client.LinearAPIError("upstream unavailable", status=503),
+        LinearAPIError("upstream unavailable", status=503),
     ],
 )
 async def test_uncertain_request_failure_preserves_cause_without_retry(
@@ -367,9 +368,7 @@ async def test_uncertain_request_failure_preserves_cause_without_retry(
 ):
     request = AsyncMock(side_effect=failure)
     monkeypatch.setattr(client, "graphql_request", request)
-    with pytest.raises(
-        client.LinearAPIError, match="outcome is unknown"
-    ) as caught:
+    with pytest.raises(LinearAPIError, match="outcome is unknown") as caught:
         if operation == "create":
             await client.issue_relation_create(None, {})
         else:
@@ -383,8 +382,8 @@ async def test_uncertain_request_failure_preserves_cause_without_retry(
 @pytest.mark.parametrize(
     "failure",
     [
-        client.LinearAPIError("access denied", status=403),
-        client.LinearAPIError(
+        LinearAPIError("access denied", status=403),
+        LinearAPIError(
             "invalid relation", errors=[{"message": "invalid relation"}]
         ),
     ],
@@ -394,7 +393,7 @@ async def test_confirmed_service_refusal_is_preserved(
 ):
     request = AsyncMock(side_effect=failure)
     monkeypatch.setattr(client, "graphql_request", request)
-    with pytest.raises(client.LinearAPIError) as caught:
+    with pytest.raises(LinearAPIError) as caught:
         if operation == "create":
             await client.issue_relation_create(None, {})
         else:

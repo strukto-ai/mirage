@@ -21,13 +21,11 @@ from functools import partial
 from typing import Any, TypeVar, cast
 
 from mirage.bridge.sync import collecting, run_async_from_sync, soon
-from mirage.commands.builtin.generic_bind.files import dispatched_read_tree
 from mirage.commands.builtin.utils.links import (
     link_location,
     link_view,
     mount_view,
 )
-from mirage.commands.builtin.utils.tree import ReadTree
 from mirage.commands.config import Context
 from mirage.concurrency.limiter import ConcurrencyLimiter
 from mirage.context.session_context import (
@@ -74,6 +72,7 @@ from mirage.utils.stat_view import (
 )
 from mirage.view.types import LinkResolve
 from mirage.workspace.files import Files
+from mirage.workspace.planner.walk import ReadTree, dispatched_read_tree
 
 logger = logging.getLogger(__name__)
 

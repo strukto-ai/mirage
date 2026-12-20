@@ -99,20 +99,20 @@ KEPT_ON_PROCESS_RANDOMNESS = {
         "a replaced destination waits under a staged name in the service, "
         "so a seeded name would collide with an earlier run's leftover"
     ),
-    ("core/machine/write.py", "uuid.uuid4"): (
+    ("core/machine/fs/write.py", "uuid.uuid4"): (
         "the staged upload's temp name lives on the machine, so a seeded "
         "name would collide with an earlier run's leftover"
     ),
-    ("core/sql/write.py", "mirage.utils.ids.uuid7"): (
+    ("core/sql/fs/write.py", "mirage.utils.ids.uuid7"): (
         "a stage's row is keyed in a database other processes write too, "
         "so a seeded name would collide with theirs or an earlier run's "
         "leftover"
     ),
-    ("core/ssh/write.py", "uuid.uuid4"): (
+    ("core/ssh/fs/write.py", "uuid.uuid4"): (
         "the atomic upload's temp name lives on the remote host, so a "
         "seeded name would collide with an earlier run's leftover"
     ),
-    ("core/disk/write.py", "tempfile.mkstemp"): (
+    ("core/disk/fs/write.py", "tempfile.mkstemp"): (
         "the atomic write stages beside its target on the host disk, so a "
         "seeded name would collide with an earlier run's leftover"
     ),

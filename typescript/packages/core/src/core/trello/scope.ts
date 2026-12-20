@@ -12,9 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { TrelloAccessor } from '../../accessor/trello.ts'
 import { ContentType } from '../../types.ts'
+import { stringOf as pickString } from '../../utils/records.ts'
 import { JSON_NAME, RAW } from '../hierarchy/codec.ts'
 import { Scope, Slot, makeDetectScope } from '../hierarchy/scope.ts'
+import { getBoard, listWorkspaceBoards, listWorkspaces } from './client.ts'
 
 const WS: readonly (string | Slot)[] = ['workspaces', new Slot('workspace', RAW, 'workspace_id')]
 const BOARD: readonly (string | Slot)[] = [...WS, 'boards', new Slot('board', RAW, 'board_id')]
@@ -82,3 +85,51 @@ export const SCOPES: readonly Scope[] = [
 ]
 
 export const detectScope = makeDetectScope(SCOPES)
+
+/** List the member's workspaces allowed by `workspaceId`. */
+export async function filteredWorkspaces(
+  accessor: TrelloAccessor,
+): Promise<Record<string, unknown>[]> {
+  let workspaces = await listWorkspaces(accessor.transport)
+  if (accessor.workspaceId !== null && accessor.workspaceId !== '') {
+    workspaces = workspaces.filter((w) => pickString(w, 'id') === accessor.workspaceId)
+  }
+  return workspaces
+}
+
+/** List the workspace's open boards allowed by `boardIds`. */
+export async function filteredBoards(
+  accessor: TrelloAccessor,
+  workspaceId: string,
+): Promise<Record<string, unknown>[]> {
+  let boards = await listWorkspaceBoards(accessor.transport, workspaceId)
+  if (accessor.boardIds !== null && accessor.boardIds.length > 0) {
+    const allowed = new Set(accessor.boardIds)
+    boards = boards.filter((b) => allowed.has(pickString(b, 'id')))
+  }
+  return boards
+}
+
+/** Whether `workspaceId` or `boardIds` narrows the account scope. */
+export function scopeIsNarrowed(accessor: TrelloAccessor): boolean {
+  const byWorkspace = accessor.workspaceId !== null && accessor.workspaceId !== ''
+  const byBoard = accessor.boardIds !== null && accessor.boardIds.length > 0
+  return byWorkspace || byBoard
+}
+
+/**
+ * Apply the same visibility rules to direct board lookups and listings.
+ *
+ * Checking `boardIds` is local. Checking `workspaceId` requires one board
+ * fetch to verify membership.
+ */
+export async function boardInScope(accessor: TrelloAccessor, boardId: string): Promise<boolean> {
+  if (!scopeIsNarrowed(accessor)) return true
+  if (boardId === '') return false
+  if (accessor.boardIds !== null && accessor.boardIds.length > 0) {
+    if (!accessor.boardIds.includes(boardId)) return false
+  }
+  if (accessor.workspaceId === null || accessor.workspaceId === '') return true
+  const board = await getBoard(accessor.transport, boardId)
+  return pickString(board, 'idOrganization') === accessor.workspaceId
+}

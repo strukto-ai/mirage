@@ -17,10 +17,10 @@ import logging
 import aiohttp
 
 from mirage.accessor.airtable import AirtableAccessor
-from mirage.core.airtable.client import list_records
+from mirage.core.airtable.client import collect_records
 from mirage.core.airtable.errors import AirtableAPIError
+from mirage.core.airtable.fs.readdir import schema_table
 from mirage.core.airtable.normalize import records_jsonl
-from mirage.core.airtable.readdir import schema_table
 from mirage.core.airtable.scope import detect_scope
 from mirage.types import FileStat, PathSpec
 from mirage.utils.record_search import record_queries
@@ -112,6 +112,12 @@ async def lines_containing(
         table = await schema_table(accessor, match)
     except FileNotFoundError:
         return None
+    except (aiohttp.ClientError, TimeoutError, ConnectionError) as exc:
+        logger.debug(
+            "airtable schema lookup failed (%s), reading the file",
+            type(exc).__name__,
+        )
+        return None
     fields = [
         field for field in table.get("fields", []) if isinstance(field, dict)
     ]
@@ -142,7 +148,7 @@ async def lines_containing(
     )
     cap = accessor.config.max_read_records
     try:
-        records = await list_records(
+        records = await collect_records(
             accessor,
             match.slots["base_id"],
             match.slots["table_id"],
@@ -151,7 +157,9 @@ async def lines_containing(
             max_records=cap + 1,
         )
     except (AirtableAPIError, aiohttp.ClientError, OSError) as exc:
-        logger.debug("airtable search failed (%s); reading the file", exc)
+        logger.debug(
+            "airtable search failed (%s), reading the file", type(exc).__name__
+        )
         return None
     if len(records) > cap:
         return None

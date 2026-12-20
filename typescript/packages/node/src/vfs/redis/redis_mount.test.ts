@@ -14,7 +14,7 @@
 
 import { commandScope } from '@struktoai/mirage-core/cache/index/scope'
 import { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
-import { sizeOf } from '@struktoai/mirage-core/core/redis/capacity'
+import { sizeOf } from '@struktoai/mirage-core/core/redis/fs/capacity'
 import { MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

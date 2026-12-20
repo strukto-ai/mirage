@@ -17,7 +17,7 @@ import asyncio
 from mirage.accessor.machine import MachineAccessor
 from mirage.context.session_context import current_caller, note_decision
 from mirage.core.machine.constants import KERNEL_VIEWS
-from mirage.core.machine.stat import hidden_machines, stat_entry
+from mirage.core.machine.fs.stat import hidden_machines, stat_entry
 from mirage.core.machine.types import Copies, Holder, Landing
 from mirage.core.machine.utils import folder_of, machine_path
 from mirage.errors.fs import eacces, enoent, enotdir

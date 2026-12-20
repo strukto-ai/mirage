@@ -18,8 +18,8 @@ import logging
 from collections.abc import Sequence
 
 from mirage.accessor.machine import MachineAccessor
+from mirage.core.machine.fs.stat import is_hidden_on, stat_entry
 from mirage.core.machine.place import kernel_view_machine
-from mirage.core.machine.stat import is_hidden_on, stat_entry
 from mirage.errors.types import CommandTimeoutError
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.constants import EXTERNAL_COMMANDS, WHOLE_LINE

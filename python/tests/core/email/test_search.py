@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.core.email.readdir import _msg_filename
+from mirage.core.email.fs.readdir import _msg_filename
 from mirage.core.email.search import (
     _build_vfs_path,
     build_search_criteria,

@@ -29,7 +29,7 @@ import { GoogleApiError } from '../google/client.ts'
 import { FOLDER_MIME, MIME_TO_EXT, type DriveFile } from '../google/drive.ts'
 import type { DriveApi } from './api.ts'
 import { feedCheckpoint, feedState } from '../google/events.ts'
-import { itemsNaming, listedNames, uniqueSharedDriveName, vfsName } from './readdir.ts'
+import { itemsNaming, listedNames, uniqueSharedDriveName, vfsName } from './fs/readdir.ts'
 import { rootContext } from './resolve.ts'
 import { getLogger } from '../../utils/log.ts'
 

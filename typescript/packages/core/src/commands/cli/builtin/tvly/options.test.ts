@@ -13,7 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { InvalidOption, checkChoice, jsNumber, parseNumber, splitCsv } from './options.ts'
+import {
+  InvalidOption,
+  checkChoice,
+  jsNumber,
+  parseNumber,
+  splitCsv,
+  timedBody,
+} from './options.ts'
 
 function refusal(run: () => unknown): string {
   try {
@@ -76,5 +83,13 @@ describe('tvly option values', () => {
     expect(splitCsv(' /a , /b,')).toEqual(['/a', '/b', ''])
     expect(splitCsv('')).toBeUndefined()
     expect(splitCsv(undefined)).toBeUndefined()
+  })
+
+  it("gives a body without a timeout the verb's default", () => {
+    expect(timedBody({ urls: ['u'] }, 30)).toEqual([{ urls: ['u'], timeout: 30 }, 30])
+  })
+
+  it('keeps a timeout the line gave where it is', () => {
+    expect(timedBody({ timeout: 5, urls: ['u'] }, 30)).toEqual([{ timeout: 5, urls: ['u'] }, 5])
   })
 })

@@ -24,9 +24,9 @@ from types import SimpleNamespace
 from typing import Any, Protocol, TypeVar, cast
 from unittest.mock import patch
 
+import mirage.core.discord.fs.read as discord_read
+import mirage.core.discord.fs.readdir as discord_readdir
 import mirage.core.discord.history as discord_history
-import mirage.core.discord.read as discord_read
-import mirage.core.discord.readdir as discord_readdir
 from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.io.types import materialize
 from mirage.utils.dates import to_iso_z
@@ -101,7 +101,7 @@ SLACK_OPS = frozenset(
 GITHUB_OPS = frozenset(
     {
         "fetch_default_branch",
-        "fetch_tree",
+        "fetch_repo_tree",
         "fetch_head",
         "fetch_dir_page",
         "fetch_blob",
@@ -749,7 +749,7 @@ def route_slack(network: Network, fake: FakeSlack) -> Iterator[None]:
         for module in (
             "client",
             "paginate",
-            "readdir",
+            "fs.readdir",
             "users",
             "history",
             "react",
@@ -766,13 +766,13 @@ def route_slack(network: Network, fake: FakeSlack) -> Iterator[None]:
             )
         stack.enter_context(
             patch(
-                "mirage.core.slack.read.download_file",
+                "mirage.core.slack.fs.read.download_file",
                 new=conn.download,
             )
         )
         stack.enter_context(
             patch(
-                "mirage.core.slack.read.download_file_stream",
+                "mirage.core.slack.fs.read.download_file_stream",
                 new=conn.download_stream,
             )
         )
@@ -808,14 +808,14 @@ class _GitHubConnection:
             perform,
         )
 
-    async def fetch_tree(
+    async def fetch_repo_tree(
         self, account: Any, owner: str, repo: str, ref: str
     ) -> tuple[dict[str, Any], bool, Any]:
         async def perform() -> tuple[dict[str, Any], bool, Any]:
-            return await self._fake.fetch_tree(account, owner, repo, ref)
+            return await self._fake.fetch_repo_tree(account, owner, repo, ref)
 
         return await self._network.request(
-            "fetch_tree",
+            "fetch_repo_tree",
             {"owner": owner, "repo": repo, "ref": ref},
             perform,
         )
@@ -939,8 +939,8 @@ def route_github(
         )
         stack.enter_context(
             patch(
-                "mirage.core.github.tree.fetch_tree",
-                new=conn.fetch_tree,
+                "mirage.core.github.tree.fetch_repo_tree",
+                new=conn.fetch_repo_tree,
             )
         )
         stack.enter_context(
@@ -951,13 +951,13 @@ def route_github(
         )
         stack.enter_context(
             patch(
-                "mirage.core.github.stat.fetch_head",
+                "mirage.core.github.fs.stat.fetch_head",
                 new=conn.fetch_head,
             )
         )
         stack.enter_context(
             patch(
-                "mirage.core.github.readdir.fetch_head",
+                "mirage.core.github.fs.readdir.fetch_head",
                 new=conn.fetch_head,
             )
         )
@@ -969,13 +969,13 @@ def route_github(
         )
         stack.enter_context(
             patch(
-                "mirage.core.github.read.fetch_blob",
+                "mirage.core.github.fs.read.fetch_blob",
                 new=conn.fetch_blob,
             )
         )
         stack.enter_context(
             patch(
-                "mirage.core.github.read.stream_blob",
+                "mirage.core.github.fs.read.stream_blob",
                 new=conn.stream_blob,
             )
         )
@@ -987,7 +987,7 @@ def route_github(
         )
         stack.enter_context(
             patch(
-                "mirage.core.github.read.graphql_data",
+                "mirage.core.github.fs.read.graphql_data",
                 new=conn.graphql_data,
             )
         )
@@ -1108,11 +1108,11 @@ def route_dropbox(
     conn = _DropboxConnection(network, fake)
 
     with ExitStack() as stack:
-        for mod in ("client", "api", "capacity"):
+        for mod in ("client", "api", "fs.capacity"):
             stack.enter_context(
                 patch(f"mirage.core.dropbox.{mod}.dropbox_rpc", new=conn.rpc)
             )
-        for mod in ("client", "read"):
+        for mod in ("client", "fs.read"):
             stack.enter_context(
                 patch(
                     f"mirage.core.dropbox.{mod}.dropbox_download",
@@ -1125,7 +1125,7 @@ def route_dropbox(
                     new=conn.download_stream,
                 )
             )
-        for mod in ("client", "write"):
+        for mod in ("client", "fs.write"):
             stack.enter_context(
                 patch(
                     f"mirage.core.dropbox.{mod}.dropbox_upload",
@@ -1269,7 +1269,7 @@ def route_discord(network: Network, fake: FakeDiscordApi) -> Iterator[None]:
             (discord_read, "download_file_stream", conn.download_file_stream),
         ):
             stack.enter_context(patch.object(module, name, new=new))
-        for mod in ("read", "files"):
+        for mod in ("fs.read", "files"):
             stack.enter_context(
                 patch(
                     f"mirage.core.discord.{mod}.download_file",
@@ -1302,7 +1302,7 @@ def route_ram(clock: SimClock) -> Iterator[None]:
     with ExitStack() as stack:
         for mod in RAM_CLOCKED:
             stack.enter_context(
-                patch(f"mirage.core.ram.{mod}.now_iso", new=now_iso)
+                patch(f"mirage.core.ram.fs.{mod}.now_iso", new=now_iso)
             )
         stack.enter_context(
             patch("mirage.accessor.ram.stamp_after", new=stamp_after)

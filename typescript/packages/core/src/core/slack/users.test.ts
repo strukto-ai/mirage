@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { JsonValue } from '../../types.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { SlackWorkspace, USER, USERS } from '../../../tests/core/slack/workspace.ts'
-import { getUserProfile, listChannelMembers, listUsers, matchingUsers } from './users.ts'
+import { getUserProfile, listChannelMembers, listUsers } from './users.ts'
 
 let origin = ''
 let workspace: SlackWorkspace
@@ -101,27 +101,6 @@ describe('getUserProfile', () => {
   it('returns empty object when user missing in response', async () => {
     await workspace.run.answerNext('GET', USER, 200, { ok: true })
     expect(await getUserProfile(workspace.accessor(), 'U1')).toEqual({})
-  })
-})
-
-describe('matchingUsers', () => {
-  it('matches case-insensitive on name', async () => {
-    expect(ids(matchingUsers(await listUsers(workspace.accessor()), 'ANA'))).toEqual(['U1'])
-  })
-
-  it('matches on real_name', async () => {
-    expect(ids(matchingUsers(await listUsers(workspace.accessor()), 'ito'))).toEqual(['U2'])
-  })
-
-  it('matches on profile.email', async () => {
-    expect(ids(matchingUsers(await listUsers(workspace.accessor()), 'ben@example.com'))).toEqual([
-      'U2',
-    ])
-  })
-
-  it('respects deleted/bot/USLACKBOT filter (transitively via listUsers)', async () => {
-    // bot-helper is the bot's name.
-    expect(matchingUsers(await listUsers(workspace.accessor()), 'bot')).toEqual([])
   })
 })
 

@@ -21,85 +21,19 @@ from mirage.cache.index import Evicted
 from mirage.cache.index.ram import RAMIndexCacheStore
 from mirage.cache.index.view import IndexView
 from mirage.core.hf_hub.client import HfHubError
-from mirage.core.hf_hub.readdir import readdir
+from mirage.core.hf_hub.fs.readdir import readdir, tree_rows
+from mirage.core.hf_hub.fs.stat import row_of
 from mirage.core.hf_hub.tree import (
-    collect,
-    deletions_for,
     fetch_path,
-    fetch_tree,
-    filter_repo_paths,
-    next_cursor,
-    parse_entry,
+    fetch_repo_tree,
     paths_info_url,
-    row_of,
-    tree_rows,
     tree_url,
 )
+from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.types import FileType, PathSpec
 from mirage.vfs.hf_buckets.config import HfRepoConfig
 from mirage.workspace.mount.listing import keep_listing
 from tests.core.hf_hub.conftest import FakeAccessor, dir_row, file_row, page
-
-
-def test_parse_entry_keeps_the_lfs_content_size_not_the_pointer():
-    """The pointer size is the trap this backend must never report.
-
-    An LFS row carries both: `size` is the real content length and
-    `lfs.pointerSize` is the 135-byte stub git actually stores. Reporting
-    the stub makes wc -c and ls -l lie and risks a truncated copy.
-    """
-    entry = parse_entry(
-        {
-            "type": "file",
-            "oid": "abc",
-            "size": 4798702184,
-            "path": "model.safetensors",
-            "lfs": {
-                "oid": "sha256hex",
-                "size": 4798702184,
-                "pointerSize": 135,
-            },
-            "xetHash": "xethash",
-        }
-    )
-    assert entry.size == 4798702184
-    assert entry.lfs_oid == "sha256hex"
-    assert entry.xet_hash == "xethash"
-
-
-def test_parse_entry_reads_the_last_commit_when_expanded():
-    entry = parse_entry(
-        {
-            "type": "file",
-            "oid": "abc",
-            "size": 1,
-            "path": "f",
-            "lastCommit": {
-                "id": "c1",
-                "title": "t",
-                "date": "2025-01-01T00:00:00.000Z",
-            },
-        }
-    )
-    assert entry.last_modified == "2025-01-01T00:00:00.000Z"
-    assert entry.last_commit == "c1"
-
-
-def test_parse_entry_leaves_mtime_empty_without_expansion():
-    entry = parse_entry(file_row("f"))
-    assert entry.last_modified == ""
-
-
-def test_next_cursor_reads_the_link_header():
-    assert (
-        next_cursor({"link": '<https://h/next>; rel="next"'})
-        == "https://h/next"
-    )
-
-
-def test_next_cursor_is_empty_on_the_last_page():
-    assert next_cursor({}) == ""
-    assert next_cursor({"link": '<https://h/prev>; rel="prev"'}) == ""
 
 
 def test_tree_url_appends_the_key_prefix(accessor, prefixed):
@@ -110,22 +44,9 @@ def test_tree_url_appends_the_key_prefix(accessor, prefixed):
     assert tree_url(prefixed).endswith("/tree/main/sub/dir")
 
 
-def test_collect_strips_the_key_prefix():
-    into = {}
-    collect([file_row("sub/dir/a.txt")], "sub/dir/", into)
-    assert list(into) == ["a.txt"]
-
-
-def test_collect_drops_the_row_naming_the_prefix_itself():
-    """A prefix mount's own directory is not a child of anything."""
-    into = {}
-    collect([dir_row("sub/dir"), file_row("sub/dir/a.txt")], "sub/dir/", into)
-    assert list(into) == ["a.txt"]
-
-
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.tree.hub_get_response")
-async def test_fetch_tree_keeps_one_expanded_page(mock_get, accessor):
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
+async def test_fetch_repo_tree_keeps_one_expanded_page(mock_get, accessor):
     """A repo that fits one expanded page gets mtimes for the same cost."""
     mock_get.return_value = page(
         [
@@ -135,15 +56,15 @@ async def test_fetch_tree_keeps_one_expanded_page(mock_get, accessor):
             },
         ]
     )
-    tree = await fetch_tree(accessor)
+    tree = await fetch_repo_tree(accessor)
     assert mock_get.await_count == 1
     assert mock_get.await_args.args[2]["expand"] == "true"
     assert tree["a.txt"].last_modified == "2025-01-01T00:00:00.000Z"
 
 
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.tree.hub_get_response")
-async def test_fetch_tree_falls_back_to_a_bare_walk_when_it_does_not_fit(
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
+async def test_fetch_repo_tree_falls_back_to_a_bare_walk_when_it_does_not_fit(
     mock_get, accessor
 ):
     """Expansion drops the page from 1000 rows to 50, so a repo too big
@@ -153,15 +74,17 @@ async def test_fetch_tree_falls_back_to_a_bare_walk_when_it_does_not_fit(
         page([file_row("a.txt")], next_url="https://h/p2"),
         page([file_row("a.txt"), file_row("b.txt")]),
     ]
-    tree = await fetch_tree(accessor)
+    tree = await fetch_repo_tree(accessor)
     assert mock_get.await_count == 2
     assert mock_get.await_args_list[1].args[2]["expand"] == "false"
     assert sorted(tree) == ["a.txt", "b.txt"]
 
 
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.tree.hub_get_response")
-async def test_fetch_tree_forced_expansion_pages_through(mock_get, accessor):
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
+async def test_fetch_repo_tree_forced_expansion_pages_through(
+    mock_get, accessor
+):
     accessor.config = accessor.config.model_copy(
         update={"expand_commits": True}
     )
@@ -169,7 +92,7 @@ async def test_fetch_tree_forced_expansion_pages_through(mock_get, accessor):
         page([file_row("a.txt")], next_url="https://h/p2"),
         page([file_row("b.txt")]),
     ]
-    tree = await fetch_tree(accessor)
+    tree = await fetch_repo_tree(accessor)
     assert mock_get.await_count == 2
     # The second call follows the cursor and sends no params of its own.
     assert mock_get.await_args_list[1].args[1] == "https://h/p2"
@@ -178,29 +101,31 @@ async def test_fetch_tree_forced_expansion_pages_through(mock_get, accessor):
 
 
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.tree.hub_get_response")
-async def test_fetch_tree_forced_bare_never_expands(mock_get, accessor):
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
+async def test_fetch_repo_tree_forced_bare_never_expands(mock_get, accessor):
     accessor.config = accessor.config.model_copy(
         update={"expand_commits": False}
     )
     mock_get.return_value = page([file_row("a.txt")])
-    await fetch_tree(accessor)
+    await fetch_repo_tree(accessor)
     assert mock_get.await_count == 1
     assert mock_get.await_args.args[2]["expand"] == "false"
 
 
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.tree.hub_get_response")
-async def test_fetch_tree_reads_a_missing_subtree_as_empty(mock_get, accessor):
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
+async def test_fetch_repo_tree_reads_a_missing_subtree_as_empty(
+    mock_get, accessor
+):
     # A key_prefix that names no folder: the Hub answers 404 EntryNotFound,
     # and there really is nothing under it (measured against huggingface.co,
     # 2026-09-24).
     mock_get.side_effect = HfHubError("nope", 404, "EntryNotFound")
-    assert await fetch_tree(accessor) == {}
+    assert await fetch_repo_tree(accessor) == {}
 
 
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.tree.hub_get_response")
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
 @pytest.mark.parametrize(
     "status,code",
     [
@@ -210,19 +135,19 @@ async def test_fetch_tree_reads_a_missing_subtree_as_empty(mock_get, accessor):
         (404, "RepoNotFound"),
     ],
 )
-async def test_fetch_tree_raises_for_a_repo_it_cannot_see(
+async def test_fetch_repo_tree_raises_for_a_repo_it_cannot_see(
     mock_get, accessor, status, code
 ):
     # The tree is seeded as the whole index, so an empty one for a repo the
     # token cannot see would read every file as deleted; an error does not.
     mock_get.side_effect = HfHubError("nope", status, code)
     with pytest.raises(HfHubError):
-        await fetch_tree(accessor)
+        await fetch_repo_tree(accessor)
 
 
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.tree.hub_get_response")
-async def test_fetch_tree_raises_for_a_missing_subtree_on_a_later_page(
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
+async def test_fetch_repo_tree_raises_for_a_missing_subtree_on_a_later_page(
     mock_get, accessor
 ):
     accessor.config = accessor.config.model_copy(
@@ -234,12 +159,12 @@ async def test_fetch_tree_raises_for_a_missing_subtree_on_a_later_page(
     ]
     # Folding here would keep page one as if it were the whole listing.
     with pytest.raises(HfHubError):
-        await fetch_tree(accessor)
+        await fetch_repo_tree(accessor)
 
 
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.tree.hub_get_response")
-async def test_fetch_tree_raises_for_a_missing_subtree_on_the_continuation(
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
+async def test_fetch_repo_tree_raises_for_a_missing_subtree_on_the_continuation(
     mock_get, accessor
 ):
     # The expanded walk continues in a second walk_pages call, whose first
@@ -253,12 +178,12 @@ async def test_fetch_tree_raises_for_a_missing_subtree_on_the_continuation(
         HfHubError("gone", 404, "EntryNotFound"),
     ]
     with pytest.raises(HfHubError):
-        await fetch_tree(accessor)
+        await fetch_repo_tree(accessor)
 
 
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.tree.hub_get_response")
-async def test_fetch_tree_folds_a_missing_subtree_on_the_bare_restart(
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
+async def test_fetch_repo_tree_folds_a_missing_subtree_on_the_bare_restart(
     mock_get, accessor
 ):
     mock_get.side_effect = [
@@ -267,15 +192,15 @@ async def test_fetch_tree_folds_a_missing_subtree_on_the_bare_restart(
     ]
     # The bare walk restarts from the first page with fresh params and an
     # empty result, so a subtree gone by then is truthfully empty.
-    assert await fetch_tree(accessor) == {}
+    assert await fetch_repo_tree(accessor) == {}
 
 
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.tree.hub_get_response")
-async def test_fetch_tree_reraises_a_real_failure(mock_get, accessor):
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
+async def test_fetch_repo_tree_reraises_a_real_failure(mock_get, accessor):
     mock_get.side_effect = HfHubError("boom", 500)
     with pytest.raises(HfHubError):
-        await fetch_tree(accessor)
+        await fetch_repo_tree(accessor)
 
 
 def test_tree_rows_give_the_root_a_listing_for_an_empty_repo():
@@ -350,8 +275,8 @@ def test_tree_url_encodes_a_revision_holding_a_slash():
 
 
 @pytest.mark.asyncio
-@patch("mirage.core.hf_hub.tree.hub_get_response")
-async def test_fetch_tree_refuses_a_listing_it_could_not_finish(
+@patch("mirage.core.hf_hub.paginate.hub_get_response")
+async def test_fetch_repo_tree_refuses_a_listing_it_could_not_finish(
     mock_get, accessor
 ):
     """The listing is seeded as the mount's whole index, so a partial one
@@ -361,7 +286,7 @@ async def test_fetch_tree_refuses_a_listing_it_could_not_finish(
         [file_row("a.txt")], next_url="https://h/next"
     )
     with pytest.raises(HfHubError, match="listing exceeds"):
-        await fetch_tree(accessor)
+        await fetch_repo_tree(accessor)
 
 
 class _DatasetAccessor(FakeAccessor):
@@ -500,46 +425,3 @@ def test_tree_url_takes_the_revision_it_is_given(accessor, prefixed):
     assert tree_url(accessor, HEAD).endswith(f"/tree/{HEAD}")
     assert tree_url(accessor).endswith("/tree/main")
     assert tree_url(prefixed, HEAD).endswith(f"/tree/{HEAD}/sub/dir")
-
-
-TREE_FILES = [
-    ".gitattributes",
-    "a.txt",
-    "data/b.json",
-    "data/sub/c.json",
-    "sub/d.bin",
-]
-
-
-@pytest.mark.parametrize(
-    "include,exclude,kept",
-    [
-        (["*.txt"], [], ["a.txt"]),
-        (["data/*.json"], [], ["data/b.json", "data/sub/c.json"]),
-        (["data/"], [], ["data/b.json", "data/sub/c.json"]),
-        (["**"], ["*.json"], [".gitattributes", "a.txt", "sub/d.bin"]),
-        (
-            [],
-            ["sub/"],
-            [".gitattributes", "a.txt", "data/b.json", "data/sub/c.json"],
-        ),
-    ],
-)
-def test_filter_repo_paths_is_upstreams_glob_rule(include, exclude, kept):
-    assert filter_repo_paths(TREE_FILES, include, exclude) == kept
-
-
-@pytest.mark.parametrize(
-    "patterns,base,doomed",
-    [
-        (["**"], "", ["a.txt", "data/b.json", "data/sub/c.json", "sub/d.bin"]),
-        (["*.json"], "", ["data/b.json", "data/sub/c.json"]),
-        (["sub/"], "", ["sub/d.bin"]),
-        (["*.json"], "data", ["data/b.json", "data/sub/c.json"]),
-        (["sub/*"], "data", ["data/sub/c.json"]),
-        (["nothing*"], "", []),
-        ([], "", []),
-    ],
-)
-def test_deletions_for_matches_the_listing(patterns, base, doomed):
-    assert deletions_for(TREE_FILES, patterns, base) == doomed

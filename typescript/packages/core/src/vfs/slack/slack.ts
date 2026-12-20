@@ -18,10 +18,10 @@ import {
   batchRead as slackBatchRead,
   readRange as slackReadRange,
   readStream as slackReadStream,
-} from '../../core/slack/read.ts'
-import { readdir as slackReaddir } from '../../core/slack/readdir.ts'
+} from '../../core/slack/fs/read.ts'
+import { readdir as slackReaddir } from '../../core/slack/fs/readdir.ts'
 import { filesContaining as slackFilesContaining } from '../../core/slack/search.ts'
-import { stat as slackStat } from '../../core/slack/stat.ts'
+import { stat as slackStat } from '../../core/slack/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { BaseVFS } from '../base.ts'

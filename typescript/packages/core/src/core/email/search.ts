@@ -20,7 +20,7 @@ import type { EmailAccessor } from '../../accessor/email.ts'
 import type { fetchMessage } from './client.ts'
 import { fetchHeaders, listMessageUids, quoteString } from './client.ts'
 import { listFolders } from './folders.ts'
-import { dateBucket, msgFilename } from './readdir.ts'
+import { dateBucket, msgFilename } from './fs/readdir.ts'
 import { detectScope, NATIVE_KINDS } from './scope.ts'
 import { getLogger } from '../../utils/log.ts'
 

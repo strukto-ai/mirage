@@ -23,7 +23,7 @@ from mirage.core.email.client import (
     quote_string,
 )
 from mirage.core.email.folders import list_folders
-from mirage.core.email.readdir import _date_bucket, _msg_filename
+from mirage.core.email.fs.readdir import _date_bucket, _msg_filename
 from mirage.core.email.scope import NATIVE_KINDS, detect_scope
 from mirage.core.hierarchy.scope import ROOT
 from mirage.types import PathSpec

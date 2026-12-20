@@ -18,7 +18,7 @@ from functools import partial
 from mirage.accessor.mem0 import Mem0Accessor
 from mirage.core.hierarchy.probe import rows_of
 from mirage.core.mem0.client import search_memories
-from mirage.core.mem0.readdir import readdir
+from mirage.core.mem0.fs.readdir import readdir
 from mirage.core.mem0.scope import detect_scope
 from mirage.errors.fs import enoent
 from mirage.types import PathSpec, SearchQuery

@@ -29,7 +29,7 @@ import {
   calendarPayload,
   FREE_BUSY_ROLE,
   scopedBucket,
-} from './readdir.ts'
+} from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
 import { parseTime } from '../time_range.ts'
 import { getLogger } from '../../utils/log.ts'

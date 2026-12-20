@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.core.gdrive.readdir import readdir
+from mirage.core.gdrive.fs.readdir import readdir
 from mirage.core.gdrive.resolve import (
     drive_target_name,
     eacces_on_denied,

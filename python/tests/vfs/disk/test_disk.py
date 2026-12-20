@@ -55,7 +55,7 @@ async def test_a_capped_root_counts_past_an_unreadable_folder(
     (locked / "hidden").write_bytes(b"x" * 100)
     data = DiskVFS(str(tmp_path), capacity=4)
     ws = Workspace({"/d": (data, MountMode.WRITE)})
-    caplog.set_level("DEBUG", logger="mirage.core.disk.capacity")
+    caplog.set_level("DEBUG", logger="mirage.core.disk.fs.capacity")
     try:
         locked.chmod(mode)
         written = await ws.shell("printf hi > /d/a")

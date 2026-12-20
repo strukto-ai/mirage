@@ -35,7 +35,7 @@ async def _s3_accessor(
     """Load the optional S3 driver off the event loop on first use."""
     try:
         op = await run_blocking(
-            load_attr, f"mirage.core.s3.{operation}:{operation}"
+            load_attr, f"mirage.core.s3.fs.{operation}:{operation}"
         )
     except ImportError as exc:
         raise ImportError(

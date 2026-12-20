@@ -14,7 +14,10 @@
 
 import pytest
 
-from mirage.commands.cli.builtin.himalaya.envelopes import envelopes_table
+from mirage.commands.cli.builtin.himalaya.envelopes import (
+    Envelope,
+    envelopes_table,
+)
 from mirage.commands.cli.builtin.himalaya.table import (
     Cell,
     Row,
@@ -22,7 +25,6 @@ from mirage.commands.cli.builtin.himalaya.table import (
     render_table,
     split_line,
 )
-from mirage.core.email.render import Envelope
 
 
 def envelope(

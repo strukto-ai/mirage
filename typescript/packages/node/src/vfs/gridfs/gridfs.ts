@@ -21,20 +21,23 @@ import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import type { RedactedSchema } from '@struktoai/mirage-core/vfs/secrets'
 import type { ConfigState, Handed } from '@struktoai/mirage-core/vfs/types'
 import { GridFSAccessor } from '../../accessor/gridfs.ts'
-import { copy as gridfsCopy } from '../../core/gridfs/copy.ts'
-import { create as gridfsCreate } from '../../core/gridfs/create.ts'
-import { exists as gridfsExists } from '../../core/gridfs/exists.ts'
-import { mkdir as gridfsMkdir } from '../../core/gridfs/mkdir.ts'
-import { read as gridfsRead } from '../../core/gridfs/read.ts'
-import { readdir as gridfsReaddir, tree as gridfsTree } from '../../core/gridfs/readdir.ts'
-import { rename as gridfsRename } from '../../core/gridfs/rename.ts'
-import { rmR as gridfsRmR } from '../../core/gridfs/rm.ts'
-import { rmdir as gridfsRmdir } from '../../core/gridfs/rmdir.ts'
-import { stat as gridfsStat } from '../../core/gridfs/stat.ts'
-import { readStream as gridfsStream } from '../../core/gridfs/stream.ts'
-import { truncate as gridfsTruncate } from '../../core/gridfs/truncate.ts'
-import { unlink as gridfsUnlink } from '../../core/gridfs/unlink.ts'
-import { replace as gridfsReplace, write as gridfsWrite } from '../../core/gridfs/write.ts'
+import { copy as gridfsCopy } from '../../core/gridfs/fs/copy.ts'
+import { create as gridfsCreate } from '../../core/gridfs/fs/create.ts'
+import { exists as gridfsExists } from '../../core/gridfs/fs/exists.ts'
+import { mkdir as gridfsMkdir } from '../../core/gridfs/fs/mkdir.ts'
+import { read as gridfsRead } from '../../core/gridfs/fs/read.ts'
+import {
+  readdir as gridfsReaddir,
+  readTree as gridfsReadTree,
+} from '../../core/gridfs/fs/readdir.ts'
+import { rename as gridfsRename } from '../../core/gridfs/fs/rename.ts'
+import { rmR as gridfsRmR } from '../../core/gridfs/fs/rm.ts'
+import { rmdir as gridfsRmdir } from '../../core/gridfs/fs/rmdir.ts'
+import { stat as gridfsStat } from '../../core/gridfs/fs/stat.ts'
+import { readStream as gridfsStream } from '../../core/gridfs/fs/stream.ts'
+import { truncate as gridfsTruncate } from '../../core/gridfs/fs/truncate.ts'
+import { unlink as gridfsUnlink } from '../../core/gridfs/fs/unlink.ts'
+import { replace as gridfsReplace, write as gridfsWrite } from '../../core/gridfs/fs/write.ts'
 import { GridFSConfig, normalizeGridFSConfig } from './config.ts'
 
 export class GridFSVFS extends BaseVFS {
@@ -63,7 +66,7 @@ export class GridFSVFS extends BaseVFS {
   override readonly readsRanges: boolean = true
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return gridfsTree(this.accessor, path, handed?.limit)
+    return gridfsReadTree(this.accessor, path, handed?.limit)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {

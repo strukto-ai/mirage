@@ -13,7 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.email import EmailAccessor
-from mirage.commands.cli.builtin.himalaya.envelopes import envelopes_table
+from mirage.commands.cli.builtin.himalaya.envelopes import (
+    envelope_documents,
+    envelopes_table,
+)
 from mirage.commands.cli.builtin.himalaya.list import DEFAULT_PAGE_SIZE
 from mirage.commands.cli.builtin.himalaya.printer import rendered
 from mirage.commands.cli.builtin.himalaya.query import (
@@ -26,7 +29,6 @@ from mirage.commands.cli.builtin.himalaya.query import (
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.email.client import fetch_headers, list_message_uids
-from mirage.core.email.render import envelope_documents
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 

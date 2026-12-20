@@ -15,10 +15,16 @@
 import { GitHubAccessor, GitHubAccount } from '../../accessor/github.ts'
 import { GitHubConfig } from '../../core/github/config.ts'
 import { COMMIT_SHA, WALK_LIMIT } from '../../core/github/constants.ts'
-import { batchRead as githubBatchRead, readStream as githubStream } from '../../core/github/read.ts'
-import { readdir as githubReaddir } from '../../core/github/readdir.ts'
+import {
+  batchRead as githubBatchRead,
+  readStream as githubStream,
+} from '../../core/github/fs/read.ts'
+import {
+  readdir as githubReaddir,
+  readTree as githubReadTree,
+} from '../../core/github/fs/readdir.ts'
 import { filesContaining as githubFilesContaining } from '../../core/github/search.ts'
-import { stat as githubStat, tree as githubTree } from '../../core/github/stat.ts'
+import { stat as githubStat } from '../../core/github/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { ListingVersion, VFSName } from '../../types.ts'
@@ -127,7 +133,7 @@ export class GitHubVFS extends BaseVFS {
   }
 
   override readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
-    return githubTree(this.accessor, path)
+    return githubReadTree(this.accessor, path)
   }
 
   override filesContaining(

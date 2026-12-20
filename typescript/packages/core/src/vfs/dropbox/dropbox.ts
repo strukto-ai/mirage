@@ -14,27 +14,30 @@
 
 import { DropboxAccessor } from '../../accessor/dropbox.ts'
 import type { ConditionSupport, ReplaceRequest } from '../../cache/types.ts'
-import { capacity as dropboxCapacity } from '../../core/dropbox/capacity.ts'
+import { capacity as dropboxCapacity } from '../../core/dropbox/fs/capacity.ts'
 import { DropboxTokenManager } from '../../core/dropbox/client.ts'
 import { CONDITION_SUPPORT } from '../../core/dropbox/constants.ts'
-import { copy as dropboxCopy, dirCopy as dropboxDirCopy } from '../../core/dropbox/copy.ts'
-import { create as dropboxCreate } from '../../core/dropbox/create.ts'
+import { copy as dropboxCopy, dirCopy as dropboxDirCopy } from '../../core/dropbox/fs/copy.ts'
+import { create as dropboxCreate } from '../../core/dropbox/fs/create.ts'
 import { buildDeltaHook } from '../../core/dropbox/events.ts'
-import { exists as dropboxExists } from '../../core/dropbox/exists.ts'
-import { mkdir as dropboxMkdir } from '../../core/dropbox/mkdir.ts'
+import { exists as dropboxExists } from '../../core/dropbox/fs/exists.ts'
+import { mkdir as dropboxMkdir } from '../../core/dropbox/fs/mkdir.ts'
 import {
   read as dropboxRead,
   readByPath as dropboxReadByPath,
   readStream as dropboxStream,
-} from '../../core/dropbox/read.ts'
-import { readdir as dropboxReaddir } from '../../core/dropbox/readdir.ts'
-import { rename as dropboxRename } from '../../core/dropbox/rename.ts'
-import { rmR as dropboxRmR } from '../../core/dropbox/rm.ts'
-import { rmdir as dropboxRmdir } from '../../core/dropbox/rmdir.ts'
+} from '../../core/dropbox/fs/read.ts'
+import {
+  readdir as dropboxReaddir,
+  readTree as dropboxReadTree,
+} from '../../core/dropbox/fs/readdir.ts'
+import { rename as dropboxRename } from '../../core/dropbox/fs/rename.ts'
+import { rmR as dropboxRmR } from '../../core/dropbox/fs/rm.ts'
+import { rmdir as dropboxRmdir } from '../../core/dropbox/fs/rmdir.ts'
 import { filesContaining as dropboxFilesContaining } from '../../core/dropbox/search.ts'
-import { stat as dropboxStat, tree as dropboxTree } from '../../core/dropbox/stat.ts'
-import { unlink as dropboxUnlink } from '../../core/dropbox/unlink.ts'
-import { replace as dropboxReplace, write as dropboxWrite } from '../../core/dropbox/write.ts'
+import { stat as dropboxStat } from '../../core/dropbox/fs/stat.ts'
+import { unlink as dropboxUnlink } from '../../core/dropbox/fs/unlink.ts'
+import { replace as dropboxReplace, write as dropboxWrite } from '../../core/dropbox/fs/write.ts'
 import { truncateByRewrite } from '../../core/generic/rewrite.ts'
 import { type DeltaHook } from '../../events/index.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -82,7 +85,7 @@ export class DropboxVFS extends BaseVFS {
   override readonly readsRanges: boolean = true
 
   override readTree(path: PathSpec): Promise<Map<string, FileStat> | null> {
-    return dropboxTree(this.accessor, path)
+    return dropboxReadTree(this.accessor, path)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {

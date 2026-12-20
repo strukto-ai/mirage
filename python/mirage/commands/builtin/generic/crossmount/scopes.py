@@ -24,7 +24,6 @@ from mirage.commands.builtin.utils.links import (
     mount_view,
 )
 from mirage.commands.builtin.utils.stream import is_stdin
-from mirage.commands.builtin.utils.tree import WalkBudget
 from mirage.errors.constants import FS_ERRORS
 from mirage.runtime.types import DispatchFn
 from mirage.types import FileStat, FileType, PathSpec
@@ -32,6 +31,7 @@ from mirage.utils.key_prefix import sorted_prefix
 from mirage.utils.path import CycleError, respell_one
 from mirage.view.types import LinkView
 from mirage.workspace.files import Files
+from mirage.workspace.planner.walk import WalkBudget
 
 logger = logging.getLogger(__name__)
 

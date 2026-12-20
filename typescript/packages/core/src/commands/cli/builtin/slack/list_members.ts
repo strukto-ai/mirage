@@ -13,12 +13,25 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { FlagView } from '../../../spec/flag_view.ts'
-import { listChannelMembers, listUsers, matchingUsers } from '../../../../core/slack/users.ts'
+import type { SlackUser } from '../../../../core/slack/types.ts'
+import { listChannelMembers, listUsers } from '../../../../core/slack/users.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { SlackAccessor } from '../../../../accessor/slack.ts'
 import { compactJsonBytes } from '../../../../core/render/json.ts'
+
+/** The users whose name, real name or email holds the text, in any case. */
+function matchingUsers(users: SlackUser[], query: string): SlackUser[] {
+  const q = query.toLowerCase()
+  return users.filter((u) => {
+    if ((u.name ?? '').toLowerCase().includes(q)) return true
+    if ((u.real_name ?? '').toLowerCase().includes(q)) return true
+    const email = u.profile?.email ?? ''
+    if (email.toLowerCase().includes(q)) return true
+    return false
+  })
+}
 
 export async function listMembers(
   accessor: SlackAccessor,

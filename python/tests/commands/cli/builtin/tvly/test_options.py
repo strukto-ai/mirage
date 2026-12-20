@@ -22,6 +22,7 @@ from mirage.commands.cli.builtin.tvly.options import (
     js_number,
     parse_number,
     split_csv,
+    timed_body,
 )
 
 
@@ -85,3 +86,15 @@ def test_a_radix_past_the_double_range_reads_as_infinity():
     assert js_number(hex(2**1024 - 2**970 - 1)) == 2**1024 - 2**971
     with pytest.raises(InvalidOption, match="Not an integer."):
         parse_number("0x" + "f" * 256, "--max-results <n>", integer=True)
+
+
+def test_a_body_without_a_timeout_takes_the_verbs_default():
+    body, seconds = timed_body({"urls": ["u"]}, 30.0)
+    assert body == {"urls": ["u"], "timeout": 30}
+    assert seconds == 30.0
+
+
+def test_a_timeout_the_line_gave_is_kept_where_it_is():
+    body, seconds = timed_body({"timeout": 5, "urls": ["u"]}, 30.0)
+    assert body == {"timeout": 5, "urls": ["u"]}
+    assert seconds == 5.0

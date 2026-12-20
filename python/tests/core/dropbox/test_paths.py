@@ -22,9 +22,9 @@ from mirage.accessor.dropbox import DropboxAccessor
 from mirage.cache.index.scope import command_scope
 from mirage.cache.types import ABSENT_WRITE, ReplaceRequest
 from mirage.core.dropbox import api
-from mirage.core.dropbox import read as read_ops
-from mirage.core.dropbox import write as write_ops
 from mirage.core.dropbox.client import DropboxApiError, DropboxTokenManager
+from mirage.core.dropbox.fs import read as read_ops
+from mirage.core.dropbox.fs import write as write_ops
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -76,7 +76,7 @@ def test_mount_prefix_is_stripped():
         "unlink",
         "rmdir",
         "rm_r",
-        "tree",
+        "read_tree",
         "copy_source",
         "copy_destination",
         "rename_source",
@@ -135,7 +135,7 @@ async def test_case_aliased_ancestor_is_refused_before_io(
             "rename_destination",
         ):
             name, side = operation.split("_")
-            fn = getattr(import_module("mirage.core.dropbox." + name), name)
+            fn = getattr(import_module(f"mirage.core.dropbox.fs.{name}"), name)
             await fn(
                 dropbox_accessor,
                 path if side == "source" else public,
@@ -143,14 +143,14 @@ async def test_case_aliased_ancestor_is_refused_before_io(
             )
         else:
             module = (
-                "stat"
-                if operation == "tree"
+                "readdir"
+                if operation == "read_tree"
                 else "rm"
                 if operation == "rm_r"
                 else operation
             )
             await getattr(
-                import_module("mirage.core.dropbox." + module), operation
+                import_module(f"mirage.core.dropbox.fs.{module}"), operation
             )(dropbox_accessor, path)
     assert touched == []
     download.assert_not_awaited()
@@ -171,7 +171,7 @@ async def test_alias_never_uploads(dropbox_accessor, monkeypatch, key):
 
     monkeypatch.setattr(api, "dropbox_rpc", metadata)
     with patch(
-        "mirage.core.dropbox.write.dropbox_upload", new_callable=AsyncMock
+        "mirage.core.dropbox.fs.write.dropbox_upload", new_callable=AsyncMock
     ) as upload:
         with pytest.raises(FileNotFoundError):
             await write_ops.write(

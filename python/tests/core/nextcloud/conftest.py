@@ -274,7 +274,7 @@ def answering(
         body (bytes): the response body.
     """
     return patch(
-        f"mirage.core.nextcloud.{module}.dav_request",
+        f"mirage.core.nextcloud.fs.{module}.dav_request",
         new_callable=AsyncMock,
         return_value=httpx.Response(
             status, content=body, request=httpx.Request("GET", ROOT)
@@ -406,12 +406,12 @@ def removing(folder: FakeFolder) -> AbstractContextManager[FakeFolder]:
     Args:
         folder (FakeFolder): the folder answering them.
     """
-    return patch("mirage.core.nextcloud.rm.dav_request", new=folder)
+    return patch("mirage.core.nextcloud.fs.rm.dav_request", new=folder)
 
 
 @pytest.fixture
 def waits():
     with patch(
-        "mirage.core.nextcloud.rm.sleep", new_callable=AsyncMock
+        "mirage.core.nextcloud.fs.rm.sleep", new_callable=AsyncMock
     ) as wait:
         yield wait

@@ -222,6 +222,165 @@
       }
     },
     {
+      "id": "ln_cmd_team_list_pages",
+      "seq": 567017,
+      "targets": [
+        "cli-linear"
+      ],
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "teams": {
+                "nodes": [
+                  {
+                    "id": "team_one",
+                    "key": "ONE"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "next"
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "teams": {
+                "nodes": [
+                  {
+                    "id": "team_two",
+                    "key": "TWO"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": false,
+                  "endCursor": null
+                }
+              }
+            }
+          }
+        }
+      ],
+      "command": "linear team list | jq -r '.[].team_key'",
+      "expect": {
+        "exit": 0,
+        "stdout": "ONE\nTWO\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cmd_team_list_repeated_cursor",
+      "seq": 567018,
+      "targets": [
+        "cli-linear"
+      ],
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "times": 2,
+          "status": 200,
+          "body": {
+            "data": {
+              "teams": {
+                "nodes": [
+                  {
+                    "id": "team_one",
+                    "key": "ONE"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true,
+                  "endCursor": "next"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "command": "linear team list",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "linear team list: connection pagination did not advance\n"
+      }
+    },
+    {
+      "id": "ln_cmd_team_list_missing_cursor",
+      "seq": 567019,
+      "targets": [
+        "cli-linear"
+      ],
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "teams": {
+                "nodes": [
+                  {
+                    "id": "team_one",
+                    "key": "ONE"
+                  }
+                ],
+                "pageInfo": {
+                  "hasNextPage": true
+                }
+              }
+            }
+          }
+        }
+      ],
+      "command": "linear team list",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "linear team list: connection pagination did not advance\n"
+      }
+    },
+    {
+      "id": "ln_cmd_team_list_invalid_connection",
+      "seq": 567020,
+      "targets": [
+        "cli-linear"
+      ],
+      "faults": [
+        {
+          "method": "POST",
+          "route": "/graphql",
+          "status": 200,
+          "body": {
+            "data": {
+              "teams": {
+                "nodes": null,
+                "pageInfo": {
+                  "hasNextPage": false
+                }
+              }
+            }
+          }
+        }
+      ],
+      "command": "linear team list",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "linear team list: unexpected GraphQL shape at teams\n"
+      }
+    },
+    {
       "id": "ln_cli_help_head",
       "seq": 567100,
       "targets": [

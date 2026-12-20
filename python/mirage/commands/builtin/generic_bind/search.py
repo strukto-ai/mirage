@@ -54,7 +54,6 @@ from mirage.commands.builtin.utils.links import (
     mounts_of,
     own_output,
 )
-from mirage.commands.builtin.utils.tree import defer_subtrees, tree_walk
 from mirage.commands.config import Context, WalkCharge
 from mirage.commands.errors import UsageError
 from mirage.context.session_context import current_caller
@@ -87,6 +86,7 @@ from mirage.view.types import LinkView, MountView
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
 from mirage.workspace.dispatcher.search_batch import FileBatch
 from mirage.workspace.files import reader_of
+from mirage.workspace.planner.walk import defer_subtrees, tree_walk
 
 logger = logging.getLogger(__name__)
 

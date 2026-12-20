@@ -16,7 +16,7 @@
 // and src/ui/render/crawl.ts (MIT; see licenses/third_party/tavily-cli.txt).
 
 import type { TavilyAccessor } from '../../../../accessor/tavily.ts'
-import { tavilyRequest, timedBody } from '../../../../core/tavily/client.ts'
+import { tavilyRequest } from '../../../../core/tavily/client.ts'
 import { SITE_TIMEOUT } from '../../../../core/tavily/constants.ts'
 import type { JsonValue, PathSpec } from '../../../../types.ts'
 import type { CommandOutput } from '../../../../io/types.ts'
@@ -25,7 +25,14 @@ import { FlagView } from '../../../spec/flag_view.ts'
 import { ensureDir } from '../../operand.ts'
 import { pageOptions } from './extract.ts'
 import { requireKey, usage } from './failure.ts'
-import { InvalidOption, clientNameOf, defined, splitCsv, typedNumber } from './options.ts'
+import {
+  InvalidOption,
+  clientNameOf,
+  defined,
+  splitCsv,
+  timedBody,
+  typedNumber,
+} from './options.ts'
 import { Streams, emit, jsonRequested, resolveOutput } from './output.ts'
 import { field, items, jsText, jsonText, pagesText, plain, truthy } from './render.ts'
 import { hostOf, pageSlug } from './urls.ts'

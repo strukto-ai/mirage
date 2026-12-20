@@ -14,7 +14,7 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { GitHubApiError, type GitHubTransport } from './client.ts'
-import { fetchDirTree, fetchTree, refreshTree } from './tree.ts'
+import { fetchDirTree, fetchRepoTree, refreshTree } from './tree.ts'
 import { GitHubAccessor, GitHubAccount } from '../../accessor/github.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import type { Evicted } from '../../cache/index/config.ts'
@@ -23,8 +23,9 @@ import { IndexView } from '../../cache/index/view.ts'
 import { PathSpec } from '../../types.ts'
 import { keepListing } from '../../workspace/mount/listing.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
-import { readdir } from './readdir.ts'
-import { pointRow, treeRows } from './tree.ts'
+import { readdir } from './fs/readdir.ts'
+import { pointRow } from './tree.ts'
+import { treeRows } from './fs/readdir.ts'
 import { GitHubRepo, TREES, blobSha } from '../../../tests/core/github/repo.ts'
 
 // A commit no tree holds, for a submodule to pin.
@@ -59,7 +60,7 @@ describe('github tree fetch', () => {
     async (value) => {
       await repo.create({ 'a.txt': 'a' })
       await repo.answer('recursive', value)
-      await expect(fetchTree(transport(), repo.owner, repo.name, 'main')).rejects.toThrow(
+      await expect(fetchRepoTree(transport(), repo.owner, repo.name, 'main')).rejects.toThrow(
         'carries no tree',
       )
     },
@@ -67,7 +68,7 @@ describe('github tree fetch', () => {
 
   it('preserves a blob named __proto__ when indexing its directory', async () => {
     await repo.create(Object.fromEntries([['__proto__', 'ab']]))
-    const { tree } = await fetchTree(transport(), repo.owner, repo.name, 'main')
+    const { tree } = await fetchRepoTree(transport(), repo.owner, repo.name, 'main')
     expect(Object.keys(tree)).toEqual(['__proto__'])
     expect(treeRows(tree).get('')).toHaveLength(1)
   })
@@ -76,7 +77,7 @@ describe('github tree fetch', () => {
     await repo.create({ 'main.py': 'x = 1\n', 'src/a.py': 'a' })
     await repo.link('extern', PINNED)
     expect((await repo.tree('main', true)).tree.map((row) => row.path)).toContain('extern')
-    const { tree, truncated } = await fetchTree(transport(), repo.owner, repo.name, 'main')
+    const { tree, truncated } = await fetchRepoTree(transport(), repo.owner, repo.name, 'main')
     expect(truncated).toBe(false)
     expect(Object.keys(tree)).toEqual(['main.py', 'src', 'src/a.py'])
   })

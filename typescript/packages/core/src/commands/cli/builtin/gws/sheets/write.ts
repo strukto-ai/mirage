@@ -17,16 +17,23 @@ import type { GoogleApiAccessor } from '../../../../../accessor/google_api.ts'
 import { updateValues } from '../../../../../core/gsheets/write.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
-import type { PathSpec } from '../../../../../types.ts'
+import type { JsonValue, PathSpec } from '../../../../../types.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
 
 // Read the 2D values payload: --json-values wins over --values.
-export function valuesJsonFromFlags(fl: FlagView): string {
+export function valuesFromFlags(fl: FlagView): JsonValue {
   const jsonValues = fl.asStr('json_values')
-  if (jsonValues !== undefined && jsonValues !== '') return jsonValues
+  if (jsonValues !== undefined && jsonValues !== '') {
+    try {
+      return JSON.parse(jsonValues) as JsonValue
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      throw new Error(`Invalid JSON: ${msg}`)
+    }
+  }
   const valuesCsv = fl.asStr('values')
   if (valuesCsv !== undefined && valuesCsv !== '') {
-    return JSON.stringify([valuesCsv.split(',')])
+    return [valuesCsv.split(',')]
   }
   throw new Error('--values or --json-values is required')
 }
@@ -42,7 +49,7 @@ export async function write(
     accessor.tokenManager,
     fl.asStr('spreadsheet', ''),
     fl.asStr('range', ''),
-    valuesJsonFromFlags(fl),
+    valuesFromFlags(fl),
   )
   return [compactJsonBytes(result), new IOResult()]
 }

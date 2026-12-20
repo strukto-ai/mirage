@@ -1,0 +1,20 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+// The most entries of a subtree one walk reads whole: a subtree read past it
+// is declined, the walk reads that folder a level at a time, and it lets go
+// of each subtree it has walked, so what a walk that reads as it goes holds
+// grows with the folders on its path, not with the tree. A folder's own
+// level is read whole, as its listing is one list.
+export const WALK_ROWS = 4096

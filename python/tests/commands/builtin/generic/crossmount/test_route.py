@@ -12,8 +12,8 @@ from mirage.commands.builtin.utils.stream import (
     stdin_target,
 )
 from mirage.commands.errors import UsageError
-from mirage.core.ram.mkdir import mkdir
-from mirage.core.ram.write import write as mem_write
+from mirage.core.ram.fs.mkdir import mkdir
+from mirage.core.ram.fs.write import write as mem_write
 from mirage.io import IOResult
 from mirage.io.types import ByteSource, DeviceInput, SizedInput, materialize
 from mirage.types import FileStat, FileType, MountMode, PathSpec

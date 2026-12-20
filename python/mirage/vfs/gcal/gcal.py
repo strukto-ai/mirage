@@ -18,12 +18,12 @@ from typing import Any
 from mirage.accessor.gcal import GCalAccessor
 from mirage.core.gcal.day import bucket_name, bucket_start
 from mirage.core.gcal.events import build_delta_hook
-from mirage.core.gcal.read import batch_read as _batch_read
-from mirage.core.gcal.read import read as _read
-from mirage.core.gcal.readdir import readdir as _readdir
+from mirage.core.gcal.fs.read import batch_read as _batch_read
+from mirage.core.gcal.fs.read import read as _read
+from mirage.core.gcal.fs.readdir import readdir as _readdir
+from mirage.core.gcal.fs.stat import stat as _stat
+from mirage.core.gcal.fs.unlink import unlink as _unlink
 from mirage.core.gcal.search import files_containing as _files_containing
-from mirage.core.gcal.stat import stat as _stat
-from mirage.core.gcal.unlink import unlink as _unlink
 from mirage.core.google.client import TokenManager
 from mirage.events.base import DeltaHook
 from mirage.types import DirListing, FileStat, PathSpec, VFSName

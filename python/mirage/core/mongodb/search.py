@@ -17,9 +17,9 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from mirage.accessor.mongodb import MongoDBAccessor
-from mirage.core.mongodb.readdir import entity_guard
+from mirage.core.mongodb.fs.readdir import entity_guard
+from mirage.core.mongodb.fs.stream import document_lines
 from mirage.core.mongodb.scope import detect_scope
-from mirage.core.mongodb.stream import document_lines
 from mirage.types import PathSpec
 from mirage.utils.record_search import record_queries
 

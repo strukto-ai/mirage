@@ -17,15 +17,13 @@
 # Copyright (c) Peter Schilling and contributors.
 # See licenses/third_party/schpet-linear-cli.txt for the permission notice.
 
-import json
 from enum import Enum
 from typing import Any, Literal, NotRequired, Required, TypedDict
 
-import aiohttp
-
 from mirage.accessor.linear import LinearAccessor
-from mirage.core.api.client import api_request
-from mirage.core.api.errors import ApiError
+from mirage.core.linear.errors import LinearAPIError
+from mirage.core.linear.graphql import graphql_request
+from mirage.core.linear.paginate import next_cursor, paginate_connection
 from mirage.core.linear.queries import (
     COMMENT_CREATE_MUTATION,
     COMMENT_UPDATE_MUTATION,
@@ -51,106 +49,6 @@ from mirage.core.linear.queries import (
     VIEWER_QUERY,
 )
 from mirage.errors.fs import enoent, is_aborting
-from mirage.vfs.secrets import reveal_secret
-
-
-class LinearAPIError(ApiError):
-    """A Linear call that failed; ``errors`` is the GraphQL error list."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        errors: list[dict[str, Any]] | None = None,
-        status: int | None = None,
-    ) -> None:
-        super().__init__(message, status)
-        self.errors = errors if errors is not None else []
-
-
-def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
-    try:
-        data = json.loads(text)
-    except ValueError:
-        data = None
-    errors = data.get("errors") if isinstance(data, dict) else None
-    message = _error_message(errors) or f"Linear API error: HTTP {resp.status}"
-    return LinearAPIError(message, errors=errors, status=resp.status)
-
-
-class GraphQLResponse(TypedDict, total=False):
-    data: dict[str, Any] | None
-    errors: list[dict[str, Any]]
-
-
-async def graphql_request(
-    accessor: LinearAccessor,
-    query: str,
-    variables: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "query": query,
-        "variables": variables or {},
-    }
-    data: GraphQLResponse = await api_request(
-        "POST",
-        accessor.config.base_url,
-        error_of=_error_of,
-        headers={
-            "Authorization": reveal_secret(accessor.config.api_key),
-            "Content-Type": "application/json",
-        },
-        json_body=payload,
-        session=accessor.pool,
-    )
-    # GraphQL reports failures in-band: a 200 whose body carries an
-    # errors array is still a failed call.
-    if not isinstance(data, dict):
-        raise LinearAPIError("Linear API response has no data object")
-    if data.get("errors"):
-        message = _error_message(data["errors"]) or "Linear API error"
-        raise LinearAPIError(message, errors=data["errors"])
-    result = data.get("data")
-    if not isinstance(result, dict):
-        raise LinearAPIError("Linear API response has no data object")
-    return result
-
-
-def _error_message(errors: list[dict[str, Any]] | None) -> str | None:
-    if not errors:
-        return None
-    first = errors[0]
-    if isinstance(first, dict):
-        msg = first.get("message")
-        if isinstance(msg, str):
-            return msg
-    return None
-
-
-async def paginate_connection(
-    accessor: LinearAccessor,
-    query: str,
-    variables: dict[str, Any] | None,
-    path: tuple[str, ...],
-    limit: int | None = None,
-) -> list[dict[str, Any]]:
-    merged_vars = dict(variables or {})
-    merged_vars.setdefault("first", 50)
-    merged_vars["after"] = None
-    nodes: list[dict[str, Any]] = []
-    while True:
-        data = await graphql_request(accessor, query, merged_vars)
-        cursor = data
-        for key in path:
-            cursor = cursor[key]
-        nodes.extend(cursor["nodes"])
-        page_info = cursor["pageInfo"]
-        if not page_info.get("hasNextPage"):
-            break
-        if limit is not None and len(nodes) >= limit:
-            break
-        merged_vars["after"] = page_info.get("endCursor")
-    return nodes
 
 
 async def list_teams(
@@ -561,19 +459,9 @@ async def list_issue_relations(
         ):
             raise LinearAPIError("unexpected relation page")
         nodes.extend(_relation(row) for row in page["nodes"])
-        info = page.get("pageInfo")
-        if (
-            not isinstance(info, dict)
-            or type(info.get("hasNextPage")) is not bool
-        ):
-            raise LinearAPIError("unexpected relation page info")
-        if not info["hasNextPage"]:
+        after = next_cursor(page.get("pageInfo"), seen, "relation")
+        if after is None:
             return nodes
-        cursor = info.get("endCursor")
-        if not isinstance(cursor, str) or not cursor or cursor in seen:
-            raise LinearAPIError("relation pagination did not advance")
-        seen.add(cursor)
-        after = cursor
 
 
 async def _relation_mutation(

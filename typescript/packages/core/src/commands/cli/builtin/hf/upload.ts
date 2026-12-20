@@ -32,12 +32,8 @@ import {
   DEFAULT_IGNORE_PATTERNS,
   EMPTY_COMMIT_WARNING,
 } from '../../../../core/hf_hub/constants.ts'
-import {
-  deletionsFor,
-  fetchTree,
-  filterRepoPaths,
-  repoFiles,
-} from '../../../../core/hf_hub/tree.ts'
+import { fetchRepoTree } from '../../../../core/hf_hub/tree.ts'
+import { deletionsFor, filterRepoPaths, repoFiles } from './selection.ts'
 import { repoTypeOf, requireOperands, requireToken, textOut } from './accessor.ts'
 import { refuseVariadic } from './download.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
@@ -216,7 +212,7 @@ export async function uploadCmd(
   const added = new Set(additions.map((add) => add.path))
   const doomed =
     collected.fromDir && deletions.length > 0
-      ? deletionsFor(repoFiles(await fetchTree(hub)), deletions, base).filter(
+      ? deletionsFor(repoFiles(await fetchRepoTree(hub)), deletions, base).filter(
           (path) => !added.has(path),
         )
       : []

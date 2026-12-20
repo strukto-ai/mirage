@@ -16,10 +16,10 @@ import type { AirtableAccessor } from '../../accessor/airtable.ts'
 import { isEnoent } from '../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { recordQueries } from '../../utils/record_search.ts'
-import { listRecords } from './client.ts'
+import { collectRecords } from './client.ts'
 import { AirtableApiError } from './errors.ts'
 import { recordsJsonl } from './normalize.ts'
-import { schemaTable } from './readdir.ts'
+import { schemaTable } from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -103,7 +103,10 @@ export async function linesContaining(
     table = await schemaTable(accessor, match)
   } catch (err) {
     if (isEnoent(err)) return null
-    throw err
+    if (!(err instanceof TypeError || (err instanceof Error && err.name === 'TimeoutError')))
+      throw err
+    logger.debug?.(`airtable schema lookup failed (${err.name}), reading the file`)
+    return null
   }
   const fields = (Array.isArray(table.fields) ? table.fields : []).filter(
     (field): field is Record<string, unknown> => typeof field === 'object' && field !== null,
@@ -130,15 +133,26 @@ export async function linesContaining(
   const cap = accessor.maxReadRecords
   let records
   try {
-    records = await listRecords(accessor, match.slots.base_id ?? '', match.slots.table_id ?? '', {
-      ...(match.slots.view_id !== undefined ? { view: match.slots.view_id } : {}),
-      formula,
-      maxRecords: cap + 1,
-    })
+    records = await collectRecords(
+      accessor,
+      match.slots.base_id ?? '',
+      match.slots.table_id ?? '',
+      {
+        ...(match.slots.view_id !== undefined ? { view: match.slots.view_id } : {}),
+        formula,
+        maxRecords: cap + 1,
+      },
+    )
   } catch (err) {
-    // fetch rejects with a TypeError when the connection fails
-    if (!(err instanceof AirtableApiError || err instanceof TypeError)) throw err
-    logger.debug?.(`airtable search failed (${String(err)}); reading the file`)
+    if (
+      !(
+        err instanceof AirtableApiError ||
+        err instanceof TypeError ||
+        (err instanceof Error && err.name === 'TimeoutError')
+      )
+    )
+      throw err
+    logger.debug?.(`airtable search failed (${err.name}), reading the file`)
     return null
   }
   if (records.length > cap) return null

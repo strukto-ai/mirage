@@ -714,6 +714,113 @@
         "stdout": "INVALID_LONG\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "hs_owners_follow_cursor",
+      "seq": 110000465,
+      "targets": ["cli-hubspot"],
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/crm/v3/owners",
+          "query": "limit=100",
+          "status": 200,
+          "body": {
+            "results": [{"id": "71"}],
+            "paging": {"next": {"after": "72"}}
+          }
+        },
+        {
+          "method": "GET",
+          "route": "/crm/v3/owners",
+          "query": "limit=100&after=72",
+          "status": 200,
+          "body": {"results": [{"id": "72"}]}
+        }
+      ],
+      "command": "hubspot owners list",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"id\":\"71\"}\n{\"id\":\"72\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hs_owners_stalled_cursor",
+      "seq": 110000466,
+      "targets": ["cli-hubspot"],
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/crm/v3/owners",
+          "times": 2,
+          "status": 200,
+          "body": {
+            "results": [{"id": "71"}],
+            "paging": {"next": {"after": "72"}}
+          }
+        }
+      ],
+      "command": "hubspot owners list",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hubspot owners list: pagination did not advance: cursor '72' came back twice\n"
+      }
+    },
+    {
+      "id": "hs_activities_stalled_cursor",
+      "seq": 110000467,
+      "targets": ["cli-hubspot"],
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/crm/v4/objects/:kind/:id/associations/:to",
+          "path": "/crm/v4/objects/contacts/101/associations/calls",
+          "times": 2,
+          "status": 200,
+          "body": {
+            "results": [{"toObjectId": 601}],
+            "paging": {"next": {"after": "602"}}
+          }
+        }
+      ],
+      "command": "hubspot activities list --contact 101 --activity-type CALL",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hubspot activities list: pagination did not advance: cursor '602' came back twice\n"
+      }
+    },
+    {
+      "id": "hs_owners_reject_a_malformed_second_page",
+      "seq": 110000468,
+      "targets": ["cli-hubspot"],
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/crm/v3/owners",
+          "query": "limit=100",
+          "status": 200,
+          "body": {
+            "results": [{"id": "71"}],
+            "paging": {"next": {"after": "72"}}
+          }
+        },
+        {
+          "method": "GET",
+          "route": "/crm/v3/owners",
+          "query": "limit=100&after=72",
+          "status": 200,
+          "body": {}
+        }
+      ],
+      "command": "hubspot owners list",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "hubspot owners list: HubSpot page has no results array\n"
+      }
     }
   ]
 }

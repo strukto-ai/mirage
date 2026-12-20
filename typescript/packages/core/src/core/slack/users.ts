@@ -13,13 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SlackAccessor } from '../../accessor/slack.ts'
-import { heldPages } from '../hierarchy/readdir.ts'
+import { heldPages } from '../hierarchy/fs/readdir.ts'
 import { cursorPages } from './paginate.ts'
 import { compactJsonBytes } from '../render/json.ts'
 import type { SlackUser } from './types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-
-export type { SlackUser } from './types.ts'
 
 function isRealUser(m: SlackUser): boolean {
   return m.deleted !== true && m.is_bot !== true && m.id !== 'USLACKBOT'
@@ -103,16 +101,4 @@ export async function listChannelMembers(
     found.push((await getUserProfile(accessor, outside)) as SlackUser)
   }
   return found.filter(isRealUser)
-}
-
-/** The users whose name, real name or email holds the text, in any case. */
-export function matchingUsers(users: SlackUser[], query: string): SlackUser[] {
-  const q = query.toLowerCase()
-  return users.filter((u) => {
-    if ((u.name ?? '').toLowerCase().includes(q)) return true
-    if ((u.real_name ?? '').toLowerCase().includes(q)) return true
-    const email = u.profile?.email ?? ''
-    if (email.toLowerCase().includes(q)) return true
-    return false
-  })
 }

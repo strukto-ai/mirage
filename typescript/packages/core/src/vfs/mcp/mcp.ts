@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { MCPAccessor } from '../../accessor/mcp.ts'
-import { read as mcpRead } from '../../core/mcp/read.ts'
-import { readdir as mcpReaddir } from '../../core/mcp/readdir.ts'
-import { stat as mcpStat } from '../../core/mcp/stat.ts'
+import { read as mcpRead } from '../../core/mcp/fs/read.ts'
+import { readdir as mcpReaddir } from '../../core/mcp/fs/readdir.ts'
+import { stat as mcpStat } from '../../core/mcp/fs/stat.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { BaseVFS } from '../base.ts'
 import type { Handed } from '../types.ts'

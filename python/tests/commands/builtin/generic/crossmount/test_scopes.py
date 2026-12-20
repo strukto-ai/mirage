@@ -24,12 +24,12 @@ from mirage.commands.builtin.generic.crossmount.scopes import (
     reached,
 )
 from mirage.commands.builtin.utils.links import mount_view
-from mirage.commands.builtin.utils.tree import WalkBudget
 from mirage.errors.fs import eacces
 from mirage.errors.types import WalkLimitError
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.files import Files
+from mirage.workspace.planner.walk import WalkBudget
 from mirage.workspace.types import MountRow
 from tests.fixtures.readers import readers
 

@@ -15,7 +15,7 @@
 import type { S3Accessor } from '../../accessor/s3.ts'
 import type { ConditionSupport, ReplaceRequest } from '../../cache/types.ts'
 import { appendByStreamedRewrite } from '../../core/generic/rewrite.ts'
-import { checksum as s3Checksum } from '../../core/s3/checksum.ts'
+import { checksum as s3Checksum } from '../../core/s3/fs/checksum.ts'
 import {
   AWS_DOMAINS,
   CONCURRENT_READS,
@@ -23,20 +23,24 @@ import {
   CUSTOM_CONDITION_SUPPORT,
   MD5_ETAG_STORES,
 } from '../../core/s3/constants.ts'
-import { copy as s3Copy, copyFrom as s3CopyFrom } from '../../core/s3/copy.ts'
-import { create as s3Create } from '../../core/s3/create.ts'
-import { exists as s3Exists } from '../../core/s3/exists.ts'
-import { mkdir as s3Mkdir } from '../../core/s3/mkdir.ts'
-import { readMany as s3ReadMany } from '../../core/s3/read.ts'
-import { readdir as s3Readdir, tree as s3Tree, walk as s3Walk } from '../../core/s3/readdir.ts'
-import { rename as s3Rename } from '../../core/s3/rename.ts'
-import { rmR as s3RmR } from '../../core/s3/rm.ts'
-import { rmdir as s3Rmdir } from '../../core/s3/rmdir.ts'
-import { stat as s3Stat } from '../../core/s3/stat.ts'
-import { readRange as s3ReadRange, readStream as s3Stream } from '../../core/s3/stream.ts'
-import { truncate as s3Truncate } from '../../core/s3/truncate.ts'
-import { unlink as s3Unlink } from '../../core/s3/unlink.ts'
-import { replace as s3Replace, write as s3Write } from '../../core/s3/write.ts'
+import { copy as s3Copy, copyFrom as s3CopyFrom } from '../../core/s3/fs/copy.ts'
+import { create as s3Create } from '../../core/s3/fs/create.ts'
+import { exists as s3Exists } from '../../core/s3/fs/exists.ts'
+import { mkdir as s3Mkdir } from '../../core/s3/fs/mkdir.ts'
+import { readMany as s3ReadMany } from '../../core/s3/fs/read.ts'
+import {
+  readdir as s3Readdir,
+  readTree as s3ReadTree,
+  walkTree as s3WalkTree,
+} from '../../core/s3/fs/readdir.ts'
+import { rename as s3Rename } from '../../core/s3/fs/rename.ts'
+import { rmR as s3RmR } from '../../core/s3/fs/rm.ts'
+import { rmdir as s3Rmdir } from '../../core/s3/fs/rmdir.ts'
+import { stat as s3Stat } from '../../core/s3/fs/stat.ts'
+import { readRange as s3ReadRange, readStream as s3Stream } from '../../core/s3/fs/stream.ts'
+import { truncate as s3Truncate } from '../../core/s3/fs/truncate.ts'
+import { unlink as s3Unlink } from '../../core/s3/fs/unlink.ts'
+import { replace as s3Replace, write as s3Write } from '../../core/s3/fs/write.ts'
 import { eisdir, exdev } from '../../errors/fs.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileRead, FileStat, PathSpec } from '../../types.ts'
@@ -108,11 +112,11 @@ export class S3VFS extends BaseVFS<S3Accessor> {
   }
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return s3Tree(this.accessor, path, handed?.limit)
+    return s3ReadTree(this.accessor, path, handed?.limit)
   }
 
   override walkTree(path: PathSpec): AsyncIterable<[string, FileStat][]> {
-    return s3Walk(this.accessor, path)
+    return s3WalkTree(this.accessor, path)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {

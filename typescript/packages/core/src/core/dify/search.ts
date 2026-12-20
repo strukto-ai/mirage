@@ -22,7 +22,7 @@ import { floatOption, intOption, textOption, validateOptions } from '../../vfs/s
 import { normalizeSlug, scalarString } from '../slug_tree/rows.ts'
 import { searchScope, targetEntries, validateQuery } from '../slug_tree/search.ts'
 import { difyPost } from './client.ts'
-import { segmentText } from './read.ts'
+import { segmentText } from './fs/read.ts'
 import { DIFY_TREE, SLUG_NOUN } from './tree.ts'
 import { getLogger } from '../../utils/log.ts'
 

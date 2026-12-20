@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-import mirage.core.slack.read as read_mod
+import mirage.core.slack.fs.read as read_mod
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.types import FileStat, Limit, MountMode, PathSpec
 from mirage.vfs.slack.slack import SlackVFS

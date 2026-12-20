@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mirage.core.github.stat import tree
+from mirage.core.github.fs.readdir import read_tree as github_read_tree
 from mirage.core.github.tree_entry import TreeEntry
 from mirage.types import FileStat, FileType, PathSpec
 from tests.fixtures.answers import Answers, run_generic
@@ -66,14 +66,14 @@ async def test_du_sums_the_tree_it_reads_once(
     monkeypatch, operand, flags, expected
 ):
     monkeypatch.setitem(
-        tree.__globals__,
+        github_read_tree.__globals__,
         "refresh_tree",
         AsyncMock(return_value=(TREE, "head")),
     )
     accessor = SimpleNamespace(truncated=False, tree_loaded=False, tree=TREE)
 
     async def read_tree(path):
-        return await tree(accessor, path)
+        return await github_read_tree(accessor, path)
 
     out, io = await run_generic(
         "du",

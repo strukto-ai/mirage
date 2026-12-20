@@ -23,8 +23,9 @@ import pytest_asyncio
 
 from mirage.accessor.sql import SqlAccessor
 from mirage.commands.config import Context
-from mirage.core.sql.read import read
-from mirage.core.sql.readdir import tree
+from mirage.core.sql.fs.read import read
+from mirage.core.sql.fs.readdir import read_tree
+from mirage.core.sql.fs.write import write
 from mirage.core.sql.sync import (
     HostPatch,
     Publication,
@@ -33,7 +34,6 @@ from mirage.core.sql.sync import (
     SqlSync,
     SyncReceipt,
 )
-from mirage.core.sql.write import write
 from mirage.machine.sync.guest_helper import GuestHelper
 from mirage.machine.sync.transport import (
     MachineGuestTransport,
@@ -209,7 +209,8 @@ class Host:
 
     async def listing(self) -> list[str]:
         return sorted(
-            (await tree(self.sync.accessor, PathSpec.from_str_path("/"))) or {}
+            (await read_tree(self.sync.accessor, PathSpec.from_str_path("/")))
+            or {}
         )
 
 

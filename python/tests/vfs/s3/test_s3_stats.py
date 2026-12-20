@@ -34,7 +34,7 @@ def s3_accessor(s3_config):
 
 @pytest.mark.asyncio
 async def test_get_bytes(s3_accessor):
-    from mirage.core.s3.read import read
+    from mirage.core.s3.fs.read import read
 
     with patch(S3_SESSION) as mock_session:
         mock_client = AsyncMock()
@@ -57,7 +57,7 @@ async def test_get_bytes(s3_accessor):
 
 @pytest.mark.asyncio
 async def test_range_get(s3_accessor):
-    from mirage.core.s3.read import read
+    from mirage.core.s3.fs.read import read
 
     with patch(S3_SESSION) as mock_session:
         mock_client = AsyncMock()
@@ -86,7 +86,7 @@ async def test_range_get(s3_accessor):
 
 @pytest.mark.asyncio
 async def test_put_bytes(s3_accessor):
-    from mirage.core.s3.write import write
+    from mirage.core.s3.fs.write import write
 
     with patch(S3_SESSION) as mock_session:
         mock_client = AsyncMock()

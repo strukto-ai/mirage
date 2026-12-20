@@ -17,9 +17,9 @@ from typing import Any
 from mirage.accessor.mcp import MCPAccessor
 from mirage.core.mcp.config import MCPMountConfig
 from mirage.core.mcp.constants import SKILLS_DIR
-from mirage.core.mcp.read import read as _read
-from mirage.core.mcp.readdir import readdir as _readdir
-from mirage.core.mcp.stat import stat as _stat
+from mirage.core.mcp.fs.read import read as _read
+from mirage.core.mcp.fs.readdir import readdir as _readdir
+from mirage.core.mcp.fs.stat import stat as _stat
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 

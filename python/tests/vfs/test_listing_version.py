@@ -36,7 +36,7 @@ from tests.core.github.conftest import TOKEN, GitHubRepo
 from tests.fixtures.hub_repo import HubRepo, made_repo
 from tests.fixtures.simworld_server import LoopThread
 
-disk_readdir = importlib.import_module("mirage.core.disk.readdir")
+disk_readdir = importlib.import_module("mirage.core.disk.fs.readdir")
 
 
 @dataclass

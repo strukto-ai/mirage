@@ -22,13 +22,13 @@ import pytest
 from mirage.core.airtable.client import (
     RETRY,
     WRITE_RETRY,
+    collect_records,
     create_comment,
     create_records,
     delete_records,
     get_record,
     list_bases,
     list_comments,
-    list_records,
     list_tables,
     record_pages,
     update_records,
@@ -95,8 +95,8 @@ async def test_list_tables_returns_the_schema(airtable_account):
 
 
 @pytest.mark.asyncio
-async def test_list_records_pages_through_every_offset(airtable_account):
-    records = await list_records(
+async def test_collect_records_pages_through_every_offset(airtable_account):
+    records = await collect_records(
         airtable_account.accessor(), ROADMAP, FEATURES
     )
     assert len(records) == 7
@@ -132,7 +132,7 @@ async def test_record_pages_apply_options_and_stop_on_close(airtable_account):
 
 @pytest.mark.asyncio
 async def test_max_records_rides_the_wire_and_the_collector(airtable_account):
-    records = await list_records(
+    records = await collect_records(
         airtable_account.accessor(), ROADMAP, FEATURES, max_records=2
     )
     assert [r["id"] for r in records] == [
@@ -144,7 +144,7 @@ async def test_max_records_rides_the_wire_and_the_collector(airtable_account):
 
 @pytest.mark.asyncio
 async def test_a_view_filters_through_the_api(airtable_account):
-    records = await list_records(
+    records = await collect_records(
         airtable_account.accessor(),
         ROADMAP,
         FEATURES,
@@ -155,7 +155,7 @@ async def test_a_view_filters_through_the_api(airtable_account):
 
 @pytest.mark.asyncio
 async def test_a_formula_rides_the_wire(airtable_account):
-    records = await list_records(
+    records = await collect_records(
         airtable_account.accessor(), ROADMAP, FEATURES, formula=DONE_FORMULA
     )
     assert [r["fields"]["Priority"] for r in records] == [1, 3, 5, 7]
@@ -165,7 +165,7 @@ async def test_a_formula_rides_the_wire(airtable_account):
 
 @pytest.mark.asyncio
 async def test_a_table_name_is_as_good_as_its_id(airtable_account):
-    records = await list_records(
+    records = await collect_records(
         airtable_account.accessor(), ROADMAP, "Features"
     )
     assert len(records) == 7
@@ -382,7 +382,7 @@ async def test_every_request_paces_under_its_base(
 
 @pytest.mark.asyncio
 async def test_fields_and_sort_ride_the_wire(airtable_account):
-    records = await list_records(
+    records = await collect_records(
         airtable_account.accessor(),
         ROADMAP,
         FEATURES,
@@ -393,6 +393,6 @@ async def test_fields_and_sort_ride_the_wire(airtable_account):
     assert all(list(r["fields"]) == ["Priority"] for r in records)
     for sort, field in (("Name:asc:desc", "Name:asc"), ("desc", "desc")):
         with pytest.raises(AirtableAPIError, match=f'field name: "{field}"'):
-            await list_records(
+            await collect_records(
                 airtable_account.accessor(), ROADMAP, FEATURES, sort=[sort]
             )

@@ -22,7 +22,7 @@ import {
   getRecord,
   listBases,
   listComments,
-  listRecords,
+  collectRecords,
   listTables,
   recordPages,
   updateRecords,
@@ -103,7 +103,7 @@ describe('airtable client', () => {
   })
 
   it('pages through every offset', async () => {
-    expect(await listRecords(account.accessor(), ROADMAP, FEATURES)).toHaveLength(7)
+    expect(await collectRecords(account.accessor(), ROADMAP, FEATURES)).toHaveLength(7)
     const calls = await account.recordQueries()
     expect(calls).toHaveLength(3)
     expect(calls[0]?.offset).toBeUndefined()
@@ -113,7 +113,7 @@ describe('airtable client', () => {
   })
 
   it('sends maxRecords on the wire and stops the collector there', async () => {
-    const found = await listRecords(account.accessor(), ROADMAP, FEATURES, { maxRecords: 2 })
+    const found = await collectRecords(account.accessor(), ROADMAP, FEATURES, { maxRecords: 2 })
     expect(found.map((r) => r.id)).toEqual(['rec00000000000001', 'rec00000000000002'])
     expect((await account.recordQueries())[0]?.maxRecords).toBe('2')
   })
@@ -136,7 +136,7 @@ describe('airtable client', () => {
   })
 
   it('filters a view through the api', async () => {
-    const found = await listRecords(account.accessor(), ROADMAP, FEATURES, {
+    const found = await collectRecords(account.accessor(), ROADMAP, FEATURES, {
       view: 'viwDone0000000001',
     })
     expect(found.map((r) => (r.fields as Record<string, unknown>).Priority)).toEqual([1, 3, 5, 7])
@@ -149,7 +149,7 @@ describe('airtable client writes and comments', () => {
   })
 
   it('sends a formula on the wire', async () => {
-    const found = await listRecords(account.accessor(), ROADMAP, FEATURES, {
+    const found = await collectRecords(account.accessor(), ROADMAP, FEATURES, {
       formula: DONE_FORMULA,
     })
     expect(found.map((r) => (r.fields as Record<string, unknown>).Priority)).toEqual([1, 3, 5, 7])
@@ -157,7 +157,7 @@ describe('airtable client writes and comments', () => {
   })
 
   it('sends fields and sort on the wire', async () => {
-    const found = await listRecords(account.accessor(), ROADMAP, FEATURES, {
+    const found = await collectRecords(account.accessor(), ROADMAP, FEATURES, {
       fields: ['Priority'],
       sort: ['Priority:desc', 'Name'],
     })
@@ -169,13 +169,13 @@ describe('airtable client writes and comments', () => {
       ['desc', 'desc'],
     ] as const) {
       await expect(
-        listRecords(account.accessor(), ROADMAP, FEATURES, { sort: [sort] }),
+        collectRecords(account.accessor(), ROADMAP, FEATURES, { sort: [sort] }),
       ).rejects.toThrow(`field name: "${field}"`)
     }
   })
 
   it('takes a table name as well as its id', async () => {
-    expect(await listRecords(account.accessor(), ROADMAP, 'Features')).toHaveLength(7)
+    expect(await collectRecords(account.accessor(), ROADMAP, 'Features')).toHaveLength(7)
   })
 
   it('reads one record by id', async () => {

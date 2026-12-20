@@ -174,6 +174,24 @@ async def test_member_info_and_list_members(slack_workspace):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("query", "names"),
+    [
+        ("ANA", ["ana"]),
+        ("ito", ["ben"]),
+        ("ben@example.com", ["ben"]),
+        ("bot", []),
+        ("", ["ana", "ben"]),
+    ],
+)
+async def test_list_members_matches_people(slack_workspace, query, names):
+    out, _io = await list_members(
+        slack_workspace.accessor(), [], [], _ctx("list-members", query=query)
+    )
+    assert [user["name"] for user in await _json(out)] == names
+
+
+@pytest.mark.asyncio
 async def test_member_info_without_a_user_is_your_own(slack_workspace):
     out, _io = await member_info(
         slack_workspace.accessor(token=SEARCHER), [], [], _ctx("member-info")

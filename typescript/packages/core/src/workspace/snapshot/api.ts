@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { S3Accessor } from '../../accessor/s3.ts'
-import { read as readObject } from '../../core/s3/read.ts'
-import { write as writeObject } from '../../core/s3/write.ts'
+import { read as readObject } from '../../core/s3/fs/read.ts'
+import { write as writeObject } from '../../core/s3/fs/write.ts'
 import { PathSpec } from '../../types.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import { readFileBytes } from './fs.ts'

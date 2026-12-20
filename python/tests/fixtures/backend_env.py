@@ -24,8 +24,8 @@ from unittest.mock import patch
 
 import pytest
 
-from mirage.core.ram.mkdir import mkdir
-from mirage.core.ram.write import write as mem_write
+from mirage.core.ram.fs.mkdir import mkdir
+from mirage.core.ram.fs.write import write as mem_write
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.disk import DiskVFS

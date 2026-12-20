@@ -16,7 +16,7 @@ import asyncio
 
 import pytest
 
-import mirage.core.hf_hub.readdir as readdir_module
+import mirage.core.hf_hub.fs.readdir as readdir_module
 from mirage.types import MountMode, ReadSpec
 from mirage.vfs.registry import build_vfs
 from mirage.workspace import Workspace
@@ -64,7 +64,7 @@ async def test_a_reader_arriving_mid_listing_waits_for_it(hub, monkeypatch):
         await ws._registry.mount_for("/m/d").index.invalidate()
         walks = await hub.count("tree")
         walking = asyncio.Event()
-        original = readdir_module.fetch_tree
+        original = readdir_module.fetch_repo_tree
 
         async def gated(*args, **kwargs):
             if not walking.is_set():
@@ -72,7 +72,7 @@ async def test_a_reader_arriving_mid_listing_waits_for_it(hub, monkeypatch):
                 await release.wait()
             return await original(*args, **kwargs)
 
-        monkeypatch.setattr(readdir_module, "fetch_tree", gated)
+        monkeypatch.setattr(readdir_module, "fetch_repo_tree", gated)
         first = asyncio.ensure_future(_out(ws, "ls /m/d", "s0"))
         await asyncio.wait_for(walking.wait(), 5)
         second = asyncio.ensure_future(_out(ws, "ls /m/d", "s1"))

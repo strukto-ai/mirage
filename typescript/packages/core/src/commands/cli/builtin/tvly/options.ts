@@ -124,3 +124,17 @@ export function defined(
 ): void {
   if (value !== undefined && value !== null) body[key] = value
 }
+
+/**
+ * The body with its `timeout` filled, and how long the call may take. A number
+ * the line gave is both the API's budget and the call's; without one the
+ * verb's default is both, so the body always says it.
+ */
+export function timedBody(
+  body: Record<string, JsonValue>,
+  fallback: number,
+): [Record<string, JsonValue>, number] {
+  const given = body.timeout
+  if (typeof given === 'number') return [body, given]
+  return [{ ...body, timeout: fallback }, fallback]
+}

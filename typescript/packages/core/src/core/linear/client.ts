@@ -20,9 +20,9 @@
 import * as z from 'zod'
 
 import { enoent, isAborting } from '../../errors/fs.ts'
-import { apiRequest } from '../api/client.ts'
-import { ApiError } from '../api/errors.ts'
-import type { LinearConfig } from './config.ts'
+import { LinearApiError } from './errors.ts'
+import type { LinearTransport } from './graphql.ts'
+import { nextCursor, paginateConnection } from './paginate.ts'
 import {
   INCOMING_RELATIONS_QUERY,
   OUTGOING_RELATIONS_QUERY,
@@ -47,108 +47,6 @@ import {
   USER_LOOKUP_QUERY,
   VIEWER_QUERY,
 } from './queries.ts'
-
-export class LinearApiError extends ApiError {
-  constructor(
-    message: string,
-    public readonly errors: readonly unknown[] = [],
-    status: number | null = null,
-  ) {
-    super(message, status)
-    this.name = 'LinearApiError'
-  }
-}
-
-export interface LinearTransport {
-  graphql(query: string, variables?: Record<string, unknown>): Promise<Record<string, unknown>>
-}
-
-interface GraphQLResponse {
-  data?: Record<string, unknown>
-  errors?: { message?: string }[]
-}
-
-function errorMessage(errors: { message?: string }[] | undefined): string | null {
-  if (errors === undefined || errors.length === 0) return null
-  const first = errors[0]
-  return first?.message ?? null
-}
-
-function errorOf(response: Response, text: string): LinearApiError {
-  let errors: { message?: string }[] = []
-  try {
-    errors = (JSON.parse(text) as GraphQLResponse).errors ?? []
-  } catch {
-    // a non-JSON error body: fall through to the bare status code
-  }
-  const msg = errorMessage(errors) ?? `Linear API error: HTTP ${String(response.status)}`
-  return new LinearApiError(msg, errors, response.status)
-}
-
-export class HttpLinearTransport implements LinearTransport {
-  // Read on each call, so a client built before the host wraps fetch still
-  // sends through the wrapper that judges its network rule and policies.
-  protected readonly fetch: typeof fetch = (input, init) => globalThis.fetch(input, init)
-  private readonly apiKey: string
-  private readonly baseUrl: string
-  private readonly timeout: number | undefined
-
-  constructor(opts: Pick<LinearConfig, 'apiKey' | 'baseUrl' | 'timeout'>) {
-    this.apiKey = opts.apiKey
-    this.baseUrl = opts.baseUrl ?? 'https://api.linear.app/graphql'
-    this.timeout = opts.timeout
-  }
-
-  async graphql(
-    query: string,
-    variables: Record<string, unknown> = {},
-  ): Promise<Record<string, unknown>> {
-    const data = ((await apiRequest('POST', this.baseUrl, {
-      fetchFn: this.fetch,
-      timeout: this.timeout,
-      headers: { Authorization: this.apiKey, 'Content-Type': 'application/json' },
-      json: { query, variables },
-      errorOf: errorOf,
-    })) ?? {}) as GraphQLResponse
-    if (data.errors !== undefined && data.errors.length > 0) {
-      const msg = errorMessage(data.errors) ?? 'Linear API error'
-      throw new LinearApiError(msg, data.errors)
-    }
-    if (data.data == null || typeof data.data !== 'object' || Array.isArray(data.data)) {
-      throw new LinearApiError('Linear API response has no data object')
-    }
-    return data.data
-  }
-}
-
-async function paginateConnection(
-  transport: LinearTransport,
-  query: string,
-  variables: Record<string, unknown>,
-  path: readonly string[],
-  limit?: number,
-): Promise<Record<string, unknown>[]> {
-  const merged: Record<string, unknown> = { first: 50, after: null, ...variables }
-  const nodes: Record<string, unknown>[] = []
-  for (;;) {
-    let cursor: unknown = await transport.graphql(query, merged)
-    for (const key of path) {
-      if (cursor === null || typeof cursor !== 'object') break
-      cursor = (cursor as Record<string, unknown>)[key]
-    }
-    if (cursor === null || typeof cursor !== 'object') {
-      throw new LinearApiError(`unexpected GraphQL shape at ${path.join('.')}`)
-    }
-    const conn = cursor as {
-      nodes: Record<string, unknown>[]
-      pageInfo: { hasNextPage: boolean; endCursor: string | null }
-    }
-    for (const item of conn.nodes) nodes.push(item)
-    if (!conn.pageInfo.hasNextPage) return nodes
-    if (limit !== undefined && nodes.length >= limit) return nodes
-    merged.after = conn.pageInfo.endCursor
-  }
-}
 
 export async function listTeams(transport: LinearTransport): Promise<Record<string, unknown>[]> {
   return paginateConnection(transport, TEAM_LIST_QUERY, {}, ['teams'])
@@ -511,12 +409,8 @@ export async function listIssueRelations(
     const page = envelope.data[field]
     if (page === undefined) throw new LinearApiError('unexpected relation page')
     nodes.push(...page.nodes)
-    if (!page.pageInfo.hasNextPage) return nodes
-    const cursor = page.pageInfo.endCursor
-    if (cursor === null || cursor === '' || seen.has(cursor))
-      throw new LinearApiError('relation pagination did not advance')
-    seen.add(cursor)
-    after = cursor
+    after = nextCursor(page.pageInfo, seen, 'relation')
+    if (after === null) return nodes
   }
 }
 

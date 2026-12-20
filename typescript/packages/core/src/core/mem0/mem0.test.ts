@@ -6,7 +6,7 @@ import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
 import { Limit, MountMode, PathSpec, type FileStat } from '../../types.ts'
 import { Mem0VFS } from '../../vfs/mem0/mem0.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-import { readdir } from './readdir.ts'
+import { readdir } from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
 import { searchMany, searchMemoriesRendered } from './search.ts'
 

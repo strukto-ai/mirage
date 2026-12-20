@@ -19,13 +19,13 @@ import pytest
 from simworld import serve
 
 from mirage.accessor.hf_buckets import HfBucketsAccessor
+from mirage.core.hf_buckets.fs.read import read
 from mirage.core.hf_buckets.hub import (
     fetch_row,
     paths_info_url,
     read_token,
     resolve_url,
 )
-from mirage.core.hf_buckets.read import read
 from mirage.core.hf_hub.client import HfHubError
 from mirage.types import PathSpec
 from mirage.vfs.hf_buckets.config import HfBucketsConfig

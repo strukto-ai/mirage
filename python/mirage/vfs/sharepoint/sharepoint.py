@@ -1,25 +1,25 @@
 from typing import Any
 
 from mirage.accessor.sharepoint import SharePointAccessor, SharePointConfig
-from mirage.core.sharepoint.copy import copy as _copy
-from mirage.core.sharepoint.create import create as _create
 from mirage.core.sharepoint.events import build_delta_hook
-from mirage.core.sharepoint.exists import exists as _exists
-from mirage.core.sharepoint.mkdir import mkdir as _mkdir
-from mirage.core.sharepoint.read import read as _read
-from mirage.core.sharepoint.readdir import readdir as _readdir
-from mirage.core.sharepoint.readdir import tree as _tree
-from mirage.core.sharepoint.rename import rename as _rename
-from mirage.core.sharepoint.rm import rm_r as _rm_r
-from mirage.core.sharepoint.rmdir import rmdir as _rmdir
+from mirage.core.sharepoint.fs.copy import copy as _copy
+from mirage.core.sharepoint.fs.create import create as _create
+from mirage.core.sharepoint.fs.exists import exists as _exists
+from mirage.core.sharepoint.fs.mkdir import mkdir as _mkdir
+from mirage.core.sharepoint.fs.read import read as _read
+from mirage.core.sharepoint.fs.readdir import read_tree as _read_tree
+from mirage.core.sharepoint.fs.readdir import readdir as _readdir
+from mirage.core.sharepoint.fs.rename import rename as _rename
+from mirage.core.sharepoint.fs.rm import rm_r as _rm_r
+from mirage.core.sharepoint.fs.rmdir import rmdir as _rmdir
+from mirage.core.sharepoint.fs.stat import stat as _stat
+from mirage.core.sharepoint.fs.stream import read_stream as _read_stream
+from mirage.core.sharepoint.fs.truncate import truncate as _truncate
+from mirage.core.sharepoint.fs.unlink import unlink as _unlink
+from mirage.core.sharepoint.fs.write import write as _write
 from mirage.core.sharepoint.search import (
     files_containing as _files_containing,
 )
-from mirage.core.sharepoint.stat import stat as _stat
-from mirage.core.sharepoint.stream import read_stream as _read_stream
-from mirage.core.sharepoint.truncate import truncate as _truncate
-from mirage.core.sharepoint.unlink import unlink as _unlink
-from mirage.core.sharepoint.write import write as _write
 from mirage.events.base import DeltaHook
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
@@ -89,7 +89,7 @@ class SharePointVFS(BaseVFS):
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path, limit)
+        return await _read_tree(self.accessor, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False

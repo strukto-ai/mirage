@@ -99,6 +99,9 @@ jobs:
             # LanceDB corpus through these same whole-host filters.
             # The io/writer, spool, archive/codec and streamed upload modules
             # use these whole-host filters, including Node/browser providers.
+            # Backend core/*/fs operations, core/*/paginate, CLI helpers in
+            # commands/cli/builtin and workspace/planner walks use these
+            # whole-host filters in both languages.
             # Shared S3 types and VFS find options use these filters too;
             # the extracted Pyodide config also remains in runtime's TS glob.
             # Shared utils/abort primitives stay in both whole-host filters
@@ -353,10 +356,10 @@ jobs:
               # TypeScript FUSE probe checks that a kernel write is refused
               # and counted with the shell's on one store.
               - 'python/mirage/vfs/capacity.py'
-              - 'python/mirage/core/ram/{dest,write,pwrite,truncate,copy}.py'
+              - 'python/mirage/core/ram/fs/{dest,write,pwrite,truncate,copy}.py'
               - 'python/mirage/vfs/ram/{ram,store}.py'
               - 'typescript/packages/core/src/vfs/capacity.ts'
-              - 'typescript/packages/core/src/core/ram/{dest,write,pwrite,truncate,copy}.ts'
+              - 'typescript/packages/core/src/core/ram/fs/{dest,write,pwrite,truncate,copy}.ts'
               - 'typescript/packages/core/src/vfs/ram/{ram,store}.ts'
               - 'integ/fuse/**'
               - 'integ/check_json.py'

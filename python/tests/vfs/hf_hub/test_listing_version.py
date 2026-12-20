@@ -27,7 +27,7 @@ from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
 from mirage.cache.index.redis import RedisIndexCacheStore
 from mirage.cache.index.scope import command_scope
 from mirage.core.api.client import RetryPolicy
-from mirage.core.hf_hub.stat import stat
+from mirage.core.hf_hub.fs.stat import stat
 from mirage.rs.ram_index import RAMIndex, Stored, StoredRow
 from mirage.types import (
     FileType,
@@ -235,7 +235,7 @@ async def test_a_root_stat_through_the_mount_index_names_no_version(
 async def test_a_refused_head_names_no_version_and_walks_nothing(
     repo, refusal, caplog
 ):
-    caplog.set_level(logging.DEBUG, logger="mirage.core.hf_hub.stat")
+    caplog.set_level(logging.DEBUG, logger="mirage.core.hf_hub.fs.stat")
     async with _open(_vfs(repo)) as ws:
         await _out(ws, "ls /m")
         await repo.refuse("revision", *refusal)

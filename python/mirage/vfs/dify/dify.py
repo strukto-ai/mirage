@@ -1,10 +1,10 @@
 from typing import Any
 
 from mirage.accessor.dify import DifyAccessor
-from mirage.core.dify.read import read as _read
-from mirage.core.dify.read import read_stream as _read_stream
+from mirage.core.dify.fs.read import read as _read
+from mirage.core.dify.fs.read import read_stream as _read_stream
+from mirage.core.dify.fs.stat import stat as _stat
 from mirage.core.dify.search import search_many
-from mirage.core.dify.stat import stat as _stat
 from mirage.core.dify.tree import DIFY_TREE
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, SearchQuery, VFSName

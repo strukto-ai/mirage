@@ -19,7 +19,7 @@ import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/client'
 import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { HfBucket, PATHS_INFO, RESOLVE } from '../../../tests/fixtures/hf_bucket.ts'
 import { fetchRow, pathsInfoUrl, readToken, resolveUrl } from './hub.ts'
-import { read } from './read.ts'
+import { read } from './fs/read.ts'
 
 // Nothing listens here: the URL tests build no request.
 const DEAD = 'http://127.0.0.1:9'

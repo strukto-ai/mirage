@@ -17,28 +17,28 @@ from typing import Any
 
 from mirage.accessor.dropbox import DropboxAccessor
 from mirage.cache.types import ConditionSupport, ReplaceRequest
-from mirage.core.dropbox.capacity import capacity as _capacity
 from mirage.core.dropbox.client import DropboxTokenManager
 from mirage.core.dropbox.constants import CONDITION_SUPPORT
-from mirage.core.dropbox.copy import copy as _copy
-from mirage.core.dropbox.copy import dir_copy as _dir_copy
-from mirage.core.dropbox.create import create as _create
 from mirage.core.dropbox.events import build_delta_hook
-from mirage.core.dropbox.exists import exists as _exists
-from mirage.core.dropbox.mkdir import mkdir as _mkdir
-from mirage.core.dropbox.read import read as _read
-from mirage.core.dropbox.read import read_by_path as _read_by_path
-from mirage.core.dropbox.read import read_stream as _stream
-from mirage.core.dropbox.readdir import readdir as _readdir
-from mirage.core.dropbox.rename import rename as _rename
-from mirage.core.dropbox.rm import rm_r as _rm_r
-from mirage.core.dropbox.rmdir import rmdir as _rmdir
+from mirage.core.dropbox.fs.capacity import capacity as _capacity
+from mirage.core.dropbox.fs.copy import copy as _copy
+from mirage.core.dropbox.fs.copy import dir_copy as _dir_copy
+from mirage.core.dropbox.fs.create import create as _create
+from mirage.core.dropbox.fs.exists import exists as _exists
+from mirage.core.dropbox.fs.mkdir import mkdir as _mkdir
+from mirage.core.dropbox.fs.read import read as _read
+from mirage.core.dropbox.fs.read import read_by_path as _read_by_path
+from mirage.core.dropbox.fs.read import read_stream as _stream
+from mirage.core.dropbox.fs.readdir import read_tree as _read_tree
+from mirage.core.dropbox.fs.readdir import readdir as _readdir
+from mirage.core.dropbox.fs.rename import rename as _rename
+from mirage.core.dropbox.fs.rm import rm_r as _rm_r
+from mirage.core.dropbox.fs.rmdir import rmdir as _rmdir
+from mirage.core.dropbox.fs.stat import stat as _stat
+from mirage.core.dropbox.fs.unlink import unlink as _unlink
+from mirage.core.dropbox.fs.write import replace as _replace
+from mirage.core.dropbox.fs.write import write as _write
 from mirage.core.dropbox.search import files_containing as _files_containing
-from mirage.core.dropbox.stat import stat as _stat
-from mirage.core.dropbox.stat import tree as _tree
-from mirage.core.dropbox.unlink import unlink as _unlink
-from mirage.core.dropbox.write import replace as _replace
-from mirage.core.dropbox.write import write as _write
 from mirage.core.generic.rewrite import truncate_by_rewrite
 from mirage.events.base import DeltaHook
 from mirage.io.types import ByteSource
@@ -105,7 +105,7 @@ class DropboxVFS(BaseVFS):
         return await _stat(self.accessor, path)
 
     async def read_tree(self, path: PathSpec) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path)
+        return await _read_tree(self.accessor, path)
 
     async def exists(self, path: PathSpec) -> bool:
         return await _exists(self.accessor, path)

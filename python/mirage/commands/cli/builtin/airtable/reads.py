@@ -26,10 +26,10 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.airtable.client import (
+    collect_records,
     get_record,
     list_bases,
     list_comments,
-    list_records,
     list_tables,
 )
 from mirage.core.airtable.normalize import (
@@ -96,7 +96,7 @@ async def _record_list_body(
         raise UsageError("--max-records must be at least 1")
     base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     cap = accessor.config.max_read_records
-    records = await list_records(
+    records = await collect_records(
         accessor,
         base_id,
         fl.as_str("table", ""),

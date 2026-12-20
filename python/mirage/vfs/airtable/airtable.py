@@ -17,13 +17,13 @@ from typing import Any
 from mirage.accessor.airtable import AirtableAccessor
 from mirage.core.airtable.config import AirtableConfig
 from mirage.core.airtable.events import build_delta_hook
-from mirage.core.airtable.read import first_lines as _first_lines
-from mirage.core.airtable.read import read_stream as _read_stream
-from mirage.core.airtable.readdir import readdir as _readdir
+from mirage.core.airtable.fs.read import first_lines as _first_lines
+from mirage.core.airtable.fs.read import read_stream as _read_stream
+from mirage.core.airtable.fs.readdir import readdir as _readdir
+from mirage.core.airtable.fs.stat import stat as _stat
 from mirage.core.airtable.search import (
     lines_containing as _lines_containing,
 )
-from mirage.core.airtable.stat import stat as _stat
 from mirage.events.base import DeltaHook
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName

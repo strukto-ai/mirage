@@ -13,16 +13,16 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type * as ReaddirModule from './readdir.ts'
-import type * as StatModule from './stat.ts'
+import type * as ReaddirModule from './fs/readdir.ts'
+import type * as StatModule from './fs/stat.ts'
 
-vi.mock('./readdir.ts', async () => {
-  const actual = await vi.importActual<typeof ReaddirModule>('./readdir.ts')
+vi.mock('./fs/readdir.ts', async () => {
+  const actual = await vi.importActual<typeof ReaddirModule>('./fs/readdir.ts')
   return { ...actual, readdir: vi.fn() }
 })
 
-vi.mock('./stat.ts', async () => {
-  const actual = await vi.importActual<typeof StatModule>('./stat.ts')
+vi.mock('./fs/stat.ts', async () => {
+  const actual = await vi.importActual<typeof StatModule>('./fs/stat.ts')
   return { ...actual, stat: vi.fn() }
 })
 
@@ -32,8 +32,8 @@ import type { TokenManager } from '../google/client.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
 import type { FindArgs } from '../generic/types.ts'
 import { walkFind } from '../generic/find.ts'
-import * as readdirMod from './readdir.ts'
-import * as statMod from './stat.ts'
+import * as readdirMod from './fs/readdir.ts'
+import * as statMod from './fs/stat.ts'
 import { collected } from '../../test-utils.ts'
 
 async function find(

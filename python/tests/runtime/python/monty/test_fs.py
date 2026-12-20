@@ -18,11 +18,11 @@ import logging
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from functools import wraps
 
 import pytest
 
 import mirage.runtime.python.monty.fs as monty_fs
-import mirage.vfs.ram.ram as ram_vfs
 from mirage import RAMVFS, DiskVFS, MountMode, Workspace
 from mirage.commands.config import Context
 from mirage.errors.types import OperationNotSupportedError
@@ -758,16 +758,18 @@ def test_monty_walk_lists_each_directory_once():
 
 async def _walk_counting(monkeypatch) -> tuple[str, Counter[str]]:
     calls: Counter[str] = Counter()
-    for name in ("_readdir", "_tree", "_stat"):
-        found = getattr(ram_vfs, name)
+    ram = RAMVFS()
+    for name in ("readdir", "read_tree"):
+        found = getattr(ram, name)
 
-        def counted(*args, _found=found, _name=name, **kwargs):
+        @wraps(found)
+        async def counted(*args, _found=found, _name=name, **kwargs):
             calls[_name] += 1
-            return _found(*args, **kwargs)
+            return await _found(*args, **kwargs)
 
-        monkeypatch.setattr(ram_vfs, name, counted)
+        monkeypatch.setattr(ram, name, counted)
     ws = Workspace(
-        {"/data": RAMVFS()}, mode=MountMode.EXEC, machines=[MontyRuntime()]
+        {"/data": ram}, mode=MountMode.EXEC, machines=[MontyRuntime()]
     )
     try:
         await ws.shell(
@@ -799,8 +801,8 @@ def test_monty_walk_reads_a_subtree_once_where_the_mount_answers_one(
         " ('/data/sub/deep', [], ['c.txt'])]\n"
         "['/data/a.txt', '/data/sub/b.txt', '/data/sub/deep/c.txt']\n"
     )
-    assert calls["_tree"] == 2
-    assert calls["_readdir"] == 0
+    assert calls["read_tree"] == 2
+    assert calls["readdir"] == 0
 
 
 def test_monty_glob_to_a_depth_lists_instead_of_reading_the_subtree():

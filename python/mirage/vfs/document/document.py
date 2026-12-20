@@ -15,9 +15,9 @@
 from collections.abc import Callable
 
 from mirage.accessor.document import DocumentAccessor
-from mirage.core.document.read import read as document_read
-from mirage.core.document.readdir import readdir as document_readdir
-from mirage.core.document.stat import stat as document_stat
+from mirage.core.document.fs.read import read as document_read
+from mirage.core.document.fs.readdir import readdir as document_readdir
+from mirage.core.document.fs.stat import stat as document_stat
 from mirage.types import FileStat, PathSpec
 from mirage.vfs.base import BaseVFS
 

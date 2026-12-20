@@ -15,9 +15,9 @@
 from typing import Any
 
 from mirage.accessor.jaeger import JaegerAccessor
-from mirage.core.jaeger.read import read as _read
-from mirage.core.jaeger.readdir import readdir as _readdir
-from mirage.core.jaeger.stat import stat as _stat
+from mirage.core.jaeger.fs.read import read as _read
+from mirage.core.jaeger.fs.readdir import readdir as _readdir
+from mirage.core.jaeger.fs.stat import stat as _stat
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.jaeger.config import JaegerConfig

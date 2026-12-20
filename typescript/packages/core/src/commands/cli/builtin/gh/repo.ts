@@ -12,9 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+// Repository arguments are read as go-gh v2.13.0 reads them (MIT; see
+// licenses/third_party/go-gh.txt).
+
 import { NOOPAccessor } from '../../../../accessor/base.ts'
 import type { GitHubAccount } from '../../../../accessor/github.ts'
-import { login, parseRepo, repoHost, type RepoRef } from '../../../../core/github/repo.ts'
+import { login } from '../../../../core/github/repo.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -27,7 +30,94 @@ import { GIT } from '../git/index.ts'
 import { splitMarked } from '../git/util.ts'
 import { GIST_ORIGIN, GITHUB_HOST } from './constants.ts'
 import { checkHost, webOrigin } from './host.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../../../utils/slash.ts'
+
+interface RepoRef {
+  owner: string
+  repo: string
+}
+
+// go-gh's IsURL: a word that starts `git@` or with a scheme a git remote uses
+// names a repository by URL rather than as `[HOST/]OWNER/REPO`.
+const URL_PREFIXES = ['git@', 'ssh:', 'git+ssh:', 'git:', 'http:', 'git+https:', 'https:']
+// The schemes go-gh leaves alone before it reads an scp-style `host:path`.
+const PROTOCOLS = [...URL_PREFIXES.slice(1), 'ftp:', 'ftps:', 'file:']
+
+/**
+ * A repository URL as go-gh's ParseURL reads it: `git@HOST:OWNER/REPO.git` is
+ * scp syntax for `ssh://`, and a URL with no host is refused.
+ */
+function urlOf(spec: string): URL {
+  let raw = spec
+  if (
+    !PROTOCOLS.some((prefix) => raw.startsWith(prefix)) &&
+    raw.includes(':') &&
+    !raw.includes('\\')
+  )
+    raw = `ssh://${raw.replace(':', '/')}`
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error('no hostname detected')
+  }
+  if (url.hostname === '') throw new Error('no hostname detected')
+  return url
+}
+
+/** The host a repository argument names, null for `OWNER/REPO`. */
+function repoHost(spec: string): string | null {
+  if (URL_PREFIXES.some((prefix) => spec.startsWith(prefix))) return urlOf(spec).hostname
+  const parts = spec.split('/')
+  return parts.length === 3 ? (parts[0] ?? '').toLowerCase() : null
+}
+
+/**
+ * A repository named by URL, read as go-gh's ParseURL and RepoInfoFromURL
+ * read it: the path must be exactly two segments once its slashes are
+ * trimmed, and `.git` comes off the name.
+ */
+function repoFromUrl(spec: string): RepoRef {
+  const url = urlOf(spec)
+  let path = url.pathname
+  if (url.protocol === 'ssh:' && path.startsWith('//')) path = path.slice(1)
+  const parts = stripSlash(path).split('/')
+  const [owner, name] = parts
+  if (parts.length !== 2 || owner === undefined || name === undefined) {
+    throw new Error(`invalid path: ${path}`)
+  }
+  return { owner, repo: name.replace(/\.git$/, '') }
+}
+
+/**
+ * The repository a word names, as gh reads it: a URL (`https://HOST/OWNER/REPO`,
+ * `git@HOST:OWNER/REPO.git`) or `[HOST/]OWNER/REPO`. The host is optional and
+ * leading, so the owner and the repository are always the last two segments.
+ * Taking the first two instead read `github.com/acme/tools` as owner
+ * `github.com`, repo `acme` -- a different repository, reported as success.
+ *
+ * Args:
+ *   spec (string): the repository as the line spelled it.
+ *
+ * Returns:
+ *   RepoRef: the owner and repository names.
+ */
+function parseRepo(spec: string): RepoRef {
+  if (URL_PREFIXES.some((prefix) => spec.startsWith(prefix))) return repoFromUrl(spec)
+  const parts = spec.split('/')
+  const owner = parts[parts.length - 2]
+  const repo = parts[parts.length - 1]
+  // One more segment is a host; two is not a repository any spelling reaches.
+  if (
+    (parts.length !== 2 && parts.length !== 3) ||
+    parts.some((part) => part === '') ||
+    owner === undefined ||
+    repo === undefined
+  ) {
+    throw new Error(`expected the "[HOST/]OWNER/REPO" format, got "${spec}"`)
+  }
+  return { owner, repo }
+}
 
 /**
  * The Authorization git sends GitHub for the install's token: Basic with the

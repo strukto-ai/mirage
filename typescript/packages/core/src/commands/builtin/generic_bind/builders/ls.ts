@@ -15,7 +15,7 @@
 import { facts, lsGeneric, parseProgramFlags, statNeeded } from '../../generic/ls.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { treeWalk } from '../../utils/tree.ts'
+import { treeWalk } from '../../../../workspace/planner/walk.ts'
 import type { FileStat } from '../../../../types.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'

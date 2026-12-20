@@ -388,14 +388,14 @@ def selftest() -> None:
         def write(
             path: Path, entry: dict[str, list[int] | list[list[int]]]
         ) -> None:
-            files = {"mirage/core/s3/read.py": entry}
+            files = {"mirage/core/s3/fs/read.py": entry}
             path.write_text(json.dumps({"meta": meta, "files": files}))
 
         write(paths[0], shard_one)
         write(paths[1], shard_two)
         counts = dict(python_counts(paths))
         expect(
-            counts["core/s3/read.py"] == Count(4, 4), "python shards add up"
+            counts["core/s3/fs/read.py"] == Count(4, 4), "python shards add up"
         )
         for entry, what in (
             (unlike_lines, "lines"),
@@ -418,7 +418,7 @@ def selftest() -> None:
         else:
             raise AssertionError("selftest: a lines-only report refused")
 
-    read = "/w/typescript/packages/core/src/core/s3/read.ts"
+    read = "/w/typescript/packages/core/src/core/s3/fs/read.ts"
     first = {
         read: {"s": {"0": 1, "1": 0}, "b": {"0": [1, 0]}},
         "/w/typescript/packages/cli/src/run.ts": {"s": {"0": 0}, "b": {}},
@@ -429,7 +429,7 @@ def selftest() -> None:
         for path, report in zip(paths, (first, second)):
             path.write_text(json.dumps(report))
         counts = dict(typescript_counts(paths))
-        expect(counts["core/s3/read.ts"] == Count(3, 4), "shards add up")
+        expect(counts["core/s3/fs/read.ts"] == Count(3, 4), "shards add up")
         expect(counts["cli/run.ts"] == Count(0, 1), "cli maps to python's cli")
         paths[1].write_text(json.dumps({read: {"s": {"0": 1}, "b": {}}}))
         try:
@@ -440,7 +440,7 @@ def selftest() -> None:
             raise AssertionError("selftest: unlike statement maps refused")
 
     for name, package in {
-        "core/s3/read.py": "core/s3",
+        "core/s3/fs/read.py": "core/s3",
         "commands/builtin/generic/cat/run.py": "commands/builtin/generic",
         "commands/spec/parse.py": "commands/spec",
         "accessor/s3.py": "accessor",
@@ -450,7 +450,7 @@ def selftest() -> None:
         expect(package_of(name) == package, f"{name} counts toward {package}")
 
     found, stale = measure(
-        [("fuse/fs.py", Count(0, 9)), ("core/s3/read.py", Count(1, 2))],
+        [("fuse/fs.py", Count(0, 9)), ("core/s3/fs/read.py", Count(1, 2))],
         {"fuse": "kernel", "gone": "removed"},
     )
     expect(

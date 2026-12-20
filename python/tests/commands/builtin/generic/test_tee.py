@@ -23,8 +23,8 @@ def _spec(path: str) -> PathSpec:
 class _SdkError(Exception):
     """What a remote backend actually raises on a failed write.
 
-    ``core/s3/write.py`` forwards botocore's ``ClientError`` and
-    ``core/gridfs/write.py`` pymongo's ``PyMongoError`` straight out of
+    ``core/s3/fs/write.py`` forwards botocore's ``ClientError`` and
+    ``core/gridfs/fs/write.py`` pymongo's ``PyMongoError`` straight out of
     ``put_object`` / ``upload_from_stream``; neither is an ``OSError``.
     The TypeScript sink rejects with a plain ``Error`` for the same
     reason, so both suites drive the loop with a non-filesystem failure.

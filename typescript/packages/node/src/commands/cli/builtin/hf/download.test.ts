@@ -19,7 +19,7 @@ import { Files } from '@struktoai/mirage-core/workspace/files'
 import { materialize } from '@struktoai/mirage-core/io/types'
 import { HfAccountAccessor } from '@struktoai/mirage-core/accessor/hf_hub'
 import type * as ClientModule from '@struktoai/mirage-core/core/hf_hub/client'
-import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree'
+import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
 import type * as TreeModule from '@struktoai/mirage-core/core/hf_hub/tree'
 import type * as RepoModule from '@struktoai/mirage-core/core/hf_hub/repo'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
@@ -43,7 +43,7 @@ vi.mock('@struktoai/mirage-core/core/hf_hub/repo', async (orig) => ({
 
 vi.mock('@struktoai/mirage-core/core/hf_hub/tree', async (orig) => ({
   ...(await orig<typeof TreeModule>()),
-  fetchTree: fetchTreeMock,
+  fetchRepoTree: fetchTreeMock,
 }))
 
 function exists(code: string, path: string): Error {

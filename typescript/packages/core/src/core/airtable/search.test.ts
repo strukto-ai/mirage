@@ -20,6 +20,7 @@ import {
   AirtableAccount,
   FEATURES,
   RECORDS as RECORDS_ROUTE,
+  TABLES,
 } from '../../../tests/fixtures/airtable_account.ts'
 import { linesContaining } from './search.ts'
 
@@ -146,12 +147,31 @@ describe('airtable linesContaining', () => {
     expect(out).toEqual(new Uint8Array())
   })
 
-  // A listing that fails to connect leaves the file to a read: every
-  // attempt finds its connection closed.
-  it('reads the file when the listing fails to connect', async () => {
-    await account.run.answerNext('GET', RECORDS_ROUTE, null, undefined, 50)
+  it.each([RECORDS_ROUTE, TABLES])('falls back on a lost connection to %s', async (route) => {
+    await account.run.answerNext('GET', route, null, undefined, 50)
     const out = await linesContaining(account.accessor(), spec(RECORDS), 'one', ROW)
     expect(out).toBeNull()
+    if (route === TABLES) expect(await account.recordQueries()).toEqual([])
+  })
+
+  it.each([RECORDS_ROUTE, TABLES])('falls back on a timeout at %s', async (route) => {
+    await account.run.answerNext('GET', route, 200, undefined, 50, undefined, undefined, 1000)
+    const out = await linesContaining(
+      account.accessor({ timeout: 0.05 }),
+      spec(RECORDS),
+      'one',
+      ROW,
+    )
+    expect(out).toBeNull()
+    if (route === TABLES) expect(await account.recordQueries()).toEqual([])
+  })
+
+  it('propagates a refused schema', async () => {
+    await account.run.answerNext('GET', TABLES, 403)
+    await expect(
+      linesContaining(account.accessor(), spec(RECORDS), 'one', ROW),
+    ).rejects.toMatchObject({ status: 403 })
+    expect(await account.recordQueries()).toEqual([])
   })
 
   it('reads the file when more records match than the cap', async () => {

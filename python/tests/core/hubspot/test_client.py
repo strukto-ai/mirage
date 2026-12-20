@@ -19,8 +19,6 @@ from mirage.accessor.hubspot import HubSpotAccessor
 from mirage.core.hubspot.client import (
     batch_objects,
     hubspot_call,
-    list_owners,
-    next_cursor,
 )
 from mirage.core.hubspot.config import HubSpotConfig
 from mirage.core.hubspot.errors import HubSpotApiError
@@ -34,24 +32,6 @@ async def test_a_batch_is_sent_in_parts(account, monkeypatch):
     ids = [{"id": "101"}, {"id": "102"}]
     found = await batch_objects(account, "contacts", "read", ids, ["email"])
     assert [row["id"] for row in found["results"]] == ["101", "102"]
-
-
-@pytest.mark.asyncio
-async def test_owners_follow_their_pages():
-    async with HubSpotAccessor(HubSpotConfig(token="pat")) as accessor:
-        with aioresponses() as m:
-            page = {
-                "results": [{"id": "1"}],
-                "paging": {"next": {"after": "9"}},
-            }
-            m.get(f"{OWNERS}?limit=100", payload=page)
-            m.get(
-                f"{OWNERS}?after=9&limit=100",
-                payload={"results": [{"id": "2"}]},
-            )
-            found = await list_owners(accessor)
-    assert [row["id"] for row in found] == ["1", "2"]
-    assert next_cursor(page) == "9"
 
 
 @pytest.mark.asyncio

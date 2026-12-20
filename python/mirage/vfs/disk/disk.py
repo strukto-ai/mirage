@@ -22,32 +22,32 @@ from pathlib import Path
 from typing import Any
 
 from mirage.accessor.disk import DiskAccessor
-from mirage.core.disk.capacity import count as _count
-from mirage.core.disk.capacity import is_counted
-from mirage.core.disk.capacity import size_of as _size_of
-from mirage.core.disk.copy import copy as _copy
-from mirage.core.disk.create import create as _create
-from mirage.core.disk.exists import exists as _exists
-from mirage.core.disk.mkdir import mkdir as _mkdir
-from mirage.core.disk.pwrite import pwrite as _pwrite
-from mirage.core.disk.read import batch_read as _batch_read
-from mirage.core.disk.read import read as _read
-from mirage.core.disk.readdir import readdir as _readdir
-from mirage.core.disk.rename import rename as _rename
-from mirage.core.disk.rm import rm_r as _rm_r
-from mirage.core.disk.rmdir import rmdir as _rmdir
+from mirage.core.disk.fs.capacity import count as _count
+from mirage.core.disk.fs.capacity import is_counted
+from mirage.core.disk.fs.capacity import size_of as _size_of
+from mirage.core.disk.fs.copy import copy as _copy
+from mirage.core.disk.fs.create import create as _create
+from mirage.core.disk.fs.exists import exists as _exists
+from mirage.core.disk.fs.mkdir import mkdir as _mkdir
+from mirage.core.disk.fs.pwrite import pwrite as _pwrite
+from mirage.core.disk.fs.read import batch_read as _batch_read
+from mirage.core.disk.fs.read import read as _read
+from mirage.core.disk.fs.readdir import readdir as _readdir
+from mirage.core.disk.fs.rename import rename as _rename
+from mirage.core.disk.fs.rm import rm_r as _rm_r
+from mirage.core.disk.fs.rmdir import rmdir as _rmdir
+from mirage.core.disk.fs.set_attrs import set_attrs as _set_attrs
+from mirage.core.disk.fs.stat import stat as _stat
+from mirage.core.disk.fs.stream import read_stream as _read_stream
+from mirage.core.disk.fs.truncate import truncate as _truncate
+from mirage.core.disk.fs.unlink import unlink as _unlink
+from mirage.core.disk.fs.write import write as _write
 from mirage.core.disk.search import search_files as _search_files
-from mirage.core.disk.set_attrs import set_attrs as _set_attrs
-from mirage.core.disk.stat import stat as _stat
-from mirage.core.disk.stream import read_stream as _read_stream
-from mirage.core.disk.truncate import truncate as _truncate
-from mirage.core.disk.unlink import unlink as _unlink
 from mirage.core.disk.utils import (
     open_regular,
     resolve_inside_sync,
     walk_entries,
 )
-from mirage.core.disk.write import write as _write
 from mirage.errors.types import QuotaExceededError
 from mirage.io.types import ByteSource
 from mirage.types import (
@@ -75,7 +75,7 @@ class DiskVFS(BaseVFS):
     accessor: DiskAccessor
     index_ttl: float = 60
     # Each folder's listing is stored at the folder's own version (inode
-    # and change times, mirage.core.disk.listing_version), so a fresh
+    # and change times, mirage.core.disk.fs.listing_version), so a fresh
     # mount re-lists only the folders that changed. An instance built with
     # folder_versions=False declares NONE for itself; the class keeps
     # FOLDER for the spec table.

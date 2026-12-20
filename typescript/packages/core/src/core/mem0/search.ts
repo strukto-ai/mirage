@@ -16,7 +16,7 @@ import { validateOptions, intOption, floatOption, textOption } from '../../vfs/s
 import { mountPrefixOf } from '../../utils/key_prefix.ts'
 import type { PathSpec, SearchQuery } from '../../types.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
-import { readdir } from './readdir.ts'
+import { readdir } from './fs/readdir.ts'
 import { makeResolveGlob } from '../../utils/glob_walk.ts'
 import { detectScope } from './scope.ts'
 import { enoent } from '../../errors/fs.ts'

@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { rowOf } from '@struktoai/mirage-core/core/hf_hub/fs/stat'
+import { treeRows } from '@struktoai/mirage-core/core/hf_hub/fs/readdir'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RAMFileCacheStore } from '@struktoai/mirage-core/cache/file/ram'
 import type { Evicted } from '@struktoai/mirage-core/cache/index/config'
@@ -19,24 +21,17 @@ import { RAMIndexCacheStore } from '@struktoai/mirage-core/cache/index/ram'
 import { IndexView } from '@struktoai/mirage-core/cache/index/view'
 import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/client'
 import {
-  collect,
-  deletionsFor,
-  filterRepoPaths,
   fetchPath,
-  fetchTree,
-  nextCursor,
-  parseEntry,
+  fetchRepoTree,
   pathsInfoUrl,
-  rowOf,
-  treeRows,
   treeUrl,
 } from '@struktoai/mirage-core/core/hf_hub/tree'
-import { readdir } from '@struktoai/mirage-core/core/hf_hub/readdir'
+import { readdir } from '@struktoai/mirage-core/core/hf_hub/fs/readdir'
 import { FileType, PathSpec } from '@struktoai/mirage-core/types'
 import { keepListing } from '@struktoai/mirage-core/workspace/mount/listing'
 import * as client from '@struktoai/mirage-core/core/hf_hub/client'
 import * as repo from '@struktoai/mirage-core/core/hf_hub/repo'
-import type { TreeEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
+import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
 import { handle } from '../../../tests/core/hf_hub/_test_util.ts'
 
 // Every accessor here points at the real Hub, so the head a refill asks for
@@ -62,52 +57,6 @@ function page(rows: unknown[], next = '') {
   }
 }
 
-describe('parseEntry', () => {
-  it('keeps the LFS content size, not the pointer size', () => {
-    // An LFS row carries both: `size` is the real content length and
-    // `lfs.pointerSize` is the 135-byte stub git actually stores. Reporting
-    // the stub makes wc -c and ls -l lie and risks a truncated copy.
-    const entry = parseEntry({
-      type: 'file',
-      oid: 'abc',
-      size: 4798702184,
-      path: 'model.safetensors',
-      lfs: { oid: 'sha256hex', size: 4798702184, pointerSize: 135 },
-      xetHash: 'xethash',
-    })
-    expect(entry.size).toBe(4798702184)
-    expect(entry.lfsOid).toBe('sha256hex')
-    expect(entry.xetHash).toBe('xethash')
-  })
-
-  it('reads the last commit when expanded', () => {
-    const entry = parseEntry({
-      type: 'file',
-      oid: 'abc',
-      size: 1,
-      path: 'f',
-      lastCommit: { id: 'c1', date: '2025-01-01T00:00:00.000Z' },
-    })
-    expect(entry.lastModified).toBe('2025-01-01T00:00:00.000Z')
-    expect(entry.lastCommit).toBe('c1')
-  })
-
-  it('leaves mtime empty without expansion', () => {
-    expect(parseEntry(fileRow('f')).lastModified).toBe('')
-  })
-})
-
-describe('nextCursor', () => {
-  it('reads the link header', () => {
-    expect(nextCursor({ link: '<https://h/next>; rel="next"' })).toBe('https://h/next')
-  })
-
-  it('is empty on the last page', () => {
-    expect(nextCursor({})).toBe('')
-    expect(nextCursor({ link: '<https://h/prev>; rel="prev"' })).toBe('')
-  })
-})
-
 describe('treeUrl', () => {
   it('appends the key prefix without its trailing slash', () => {
     expect(treeUrl(handle())).toContain('/api/models/acme/widget/tree/main')
@@ -132,30 +81,14 @@ describe('treeUrl', () => {
   })
 })
 
-describe('collect', () => {
-  it('strips the key prefix', () => {
-    const into = new Map<string, TreeEntry>()
-    collect([fileRow('sub/dir/a.txt')], 'sub/dir/', into)
-    expect([...into.keys()]).toEqual(['a.txt'])
-  })
-
-  it('drops the row naming the prefix itself', () => {
-    // `kp.strip` cannot drop it: the prefix carries a trailing slash, so the
-    // bare directory path does not start with it and comes back unchanged.
-    const into = new Map<string, TreeEntry>()
-    collect([dirRow('sub/dir'), fileRow('sub/dir/a.txt')], 'sub/dir/', into)
-    expect([...into.keys()]).toEqual(['a.txt'])
-  })
-})
-
-describe('fetchTree', () => {
+describe('fetchRepoTree', () => {
   it('keeps one expanded page when the repo fits in it', async () => {
     const spy = vi
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValue(
         page([{ ...fileRow('a.txt'), lastCommit: { id: 'c', date: '2025-01-01T00:00:00.000Z' } }]),
       )
-    const tree = await fetchTree(handle())
+    const tree = await fetchRepoTree(handle())
     expect(spy).toHaveBeenCalledTimes(1)
     expect(spy.mock.calls[0]?.[2]?.expand).toBe('true')
     expect(tree.get('a.txt')?.lastModified).toBe('2025-01-01T00:00:00.000Z')
@@ -169,7 +102,7 @@ describe('fetchTree', () => {
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValueOnce(page([fileRow('a.txt')], 'https://h/p2'))
       .mockResolvedValueOnce(page([fileRow('a.txt'), fileRow('b.txt')]))
-    const tree = await fetchTree(handle())
+    const tree = await fetchRepoTree(handle())
     expect(spy).toHaveBeenCalledTimes(2)
     expect(spy.mock.calls[1]?.[2]?.expand).toBe('false')
     expect([...tree.keys()].sort()).toEqual(['a.txt', 'b.txt'])
@@ -181,7 +114,7 @@ describe('fetchTree', () => {
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValueOnce(page([fileRow('a.txt')], 'https://h/p2'))
       .mockResolvedValueOnce(page([fileRow('b.txt')]))
-    const tree = await fetchTree(handle({ expandCommits: true }))
+    const tree = await fetchRepoTree(handle({ expandCommits: true }))
     expect(spy.mock.calls[1]?.[1]).toBe('https://h/p2')
     // The cursor URL carries the whole query already.
     expect(spy.mock.calls[1]?.[2]).toBeUndefined()
@@ -191,7 +124,7 @@ describe('fetchTree', () => {
 
   it('forced bare never expands', async () => {
     const spy = vi.spyOn(client, 'hubGetResponse').mockResolvedValue(page([fileRow('a.txt')]))
-    await fetchTree(handle({ expandCommits: false }))
+    await fetchRepoTree(handle({ expandCommits: false }))
     expect(spy).toHaveBeenCalledTimes(1)
     expect(spy.mock.calls[0]?.[2]?.expand).toBe('false')
     spy.mockRestore()
@@ -204,7 +137,7 @@ describe('fetchTree', () => {
     const spy = vi
       .spyOn(client, 'hubGetResponse')
       .mockRejectedValue(new HfHubError('nope', 404, 'EntryNotFound'))
-    expect((await fetchTree(handle())).size).toBe(0)
+    expect((await fetchRepoTree(handle())).size).toBe(0)
     spy.mockRestore()
   })
 
@@ -219,7 +152,7 @@ describe('fetchTree', () => {
     const spy = vi
       .spyOn(client, 'hubGetResponse')
       .mockRejectedValue(new HfHubError('nope', status, code))
-    await expect(fetchTree(handle())).rejects.toBeInstanceOf(HfHubError)
+    await expect(fetchRepoTree(handle())).rejects.toBeInstanceOf(HfHubError)
     spy.mockRestore()
   })
 
@@ -229,7 +162,7 @@ describe('fetchTree', () => {
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValueOnce(page([fileRow('a.txt')], 'https://h/p2'))
       .mockRejectedValueOnce(new HfHubError('gone', 404, 'EntryNotFound'))
-    await expect(fetchTree(handle({ expandCommits: false }))).rejects.toBeInstanceOf(HfHubError)
+    await expect(fetchRepoTree(handle({ expandCommits: false }))).rejects.toBeInstanceOf(HfHubError)
     spy.mockRestore()
   })
 
@@ -241,7 +174,7 @@ describe('fetchTree', () => {
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValueOnce(page([fileRow('a.txt')], 'https://h/p2'))
       .mockRejectedValueOnce(new HfHubError('gone', 404, 'EntryNotFound'))
-    await expect(fetchTree(handle({ expandCommits: true }))).rejects.toBeInstanceOf(HfHubError)
+    await expect(fetchRepoTree(handle({ expandCommits: true }))).rejects.toBeInstanceOf(HfHubError)
     spy.mockRestore()
   })
 
@@ -252,13 +185,13 @@ describe('fetchTree', () => {
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValueOnce(page([fileRow('a.txt')], 'https://h/p2'))
       .mockRejectedValueOnce(new HfHubError('gone', 404, 'EntryNotFound'))
-    expect((await fetchTree(handle())).size).toBe(0)
+    expect((await fetchRepoTree(handle())).size).toBe(0)
     spy.mockRestore()
   })
 
   it('rethrows a real failure', async () => {
     const spy = vi.spyOn(client, 'hubGetResponse').mockRejectedValue(new HfHubError('boom', 500))
-    await expect(fetchTree(handle())).rejects.toThrow('boom')
+    await expect(fetchRepoTree(handle())).rejects.toThrow('boom')
     spy.mockRestore()
   })
 })
@@ -316,7 +249,7 @@ describe('rowOf', () => {
   })
 })
 
-describe('fetchTree page ceiling', () => {
+describe('fetchRepoTree page ceiling', () => {
   it('refuses a listing it could not finish', async () => {
     // The listing is seeded as the mount's whole index, so a partial one
     // reads as complete and every file past the ceiling becomes a
@@ -324,7 +257,7 @@ describe('fetchTree page ceiling', () => {
     const spy = vi
       .spyOn(client, 'hubGetResponse')
       .mockResolvedValue(page([fileRow('a.txt')], 'https://h/next'))
-    await expect(fetchTree(handle())).rejects.toThrow(/listing exceeds/)
+    await expect(fetchRepoTree(handle())).rejects.toThrow(/listing exceeds/)
     spy.mockRestore()
   })
 })
@@ -432,33 +365,5 @@ describe('a relisting reports what left the repository', () => {
     } finally {
       vi.restoreAllMocks()
     }
-  })
-})
-
-describe('upstream glob patterns', () => {
-  // huggingface_hub's filter_repo_objects: fnmatch over the whole path, so
-  // `*` crosses `/`, and a trailing `/` names a folder.
-  const files = ['.gitattributes', 'a.txt', 'data/b.json', 'data/sub/c.json', 'sub/d.bin']
-
-  it.each([
-    [['*.txt'], [], ['a.txt']],
-    [['data/*.json'], [], ['data/b.json', 'data/sub/c.json']],
-    [['data/'], [], ['data/b.json', 'data/sub/c.json']],
-    [['**'], ['*.json'], ['.gitattributes', 'a.txt', 'sub/d.bin']],
-    [[], ['sub/'], ['.gitattributes', 'a.txt', 'data/b.json', 'data/sub/c.json']],
-  ])('include %j exclude %j keeps %j', (include, exclude, kept) => {
-    expect(filterRepoPaths(files, include, exclude)).toEqual(kept)
-  })
-
-  it.each([
-    [['**'], '', ['a.txt', 'data/b.json', 'data/sub/c.json', 'sub/d.bin']],
-    [['*.json'], '', ['data/b.json', 'data/sub/c.json']],
-    [['sub/'], '', ['sub/d.bin']],
-    [['*.json'], 'data', ['data/b.json', 'data/sub/c.json']],
-    [['sub/*'], 'data', ['data/sub/c.json']],
-    [['nothing*'], '', []],
-    [[], '', []],
-  ])('deletes %j under %j as %j', (patterns, base, doomed) => {
-    expect(deletionsFor(files, patterns, base)).toEqual(doomed)
   })
 })

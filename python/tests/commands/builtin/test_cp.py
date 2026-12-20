@@ -14,8 +14,8 @@
 
 import asyncio
 
-from mirage.core.ram.read import read
-from mirage.core.ram.write import write
+from mirage.core.ram.fs.read import read
+from mirage.core.ram.fs.write import write
 from mirage.types import MountMode, PathSpec
 from mirage.workspace import Workspace
 from tests.fixtures.mount_commands import run_on_mount

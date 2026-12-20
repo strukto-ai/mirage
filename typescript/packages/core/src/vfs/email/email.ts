@@ -19,10 +19,10 @@ import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 import { EmailAccessor } from '../../accessor/email.ts'
 import { buildEmailConfig, EmailConfig, type EmailConfigInput } from '../../core/email/config.ts'
-import { read as emailRead, batchRead as emailBatchRead } from '../../core/email/read.ts'
-import { readdir as emailReaddir } from '../../core/email/readdir.ts'
+import { read as emailRead, batchRead as emailBatchRead } from '../../core/email/fs/read.ts'
+import { readdir as emailReaddir } from '../../core/email/fs/readdir.ts'
 import { filesContaining as emailFilesContaining } from '../../core/email/search.ts'
-import { stat as emailStat } from '../../core/email/stat.ts'
+import { stat as emailStat } from '../../core/email/fs/stat.ts'
 
 export const VFS_MD = `\`\`\`text
 {prefix}

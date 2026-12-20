@@ -15,7 +15,7 @@
 import { Buffer } from 'node:buffer'
 import { posix } from 'node:path'
 import { linkView, mountView } from '@struktoai/mirage-core/commands/builtin/utils/links'
-import { WalkBudget } from '@struktoai/mirage-core/commands/builtin/utils/tree'
+import { WalkBudget } from '@struktoai/mirage-core/workspace/planner/walk'
 import { classify } from '@struktoai/mirage-core/errors/classify'
 import { shellJoin } from '@struktoai/mirage-core/shell/join'
 import { JobOutput } from '@struktoai/mirage-core/shell/console/terminal'

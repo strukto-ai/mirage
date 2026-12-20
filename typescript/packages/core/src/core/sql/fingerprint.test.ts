@@ -21,10 +21,10 @@ import { PathSpec, type FileStat } from '../../types.ts'
 import { ManualClock, runWithSystemClock } from '../../utils/clock.ts'
 import { SqlVFS } from '../../vfs/sql/sql.ts'
 import { SqlDialect, type SqlDriver, type SqlRow } from '../../vfs/sql/types.ts'
-import { create } from './create.ts'
+import { create } from './fs/create.ts'
 import { tokenOf } from './fingerprint.ts'
 import { walk } from './path.ts'
-import { write } from './write.ts'
+import { write } from './fs/write.ts'
 
 const ENC = new TextEncoder()
 

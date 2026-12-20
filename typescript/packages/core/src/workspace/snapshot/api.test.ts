@@ -21,14 +21,14 @@ import { Workspace } from '../workspace/workspace.ts'
 
 const objects = new Map<string, Uint8Array>()
 
-vi.mock('../../core/s3/write.ts', () => ({
+vi.mock('../../core/s3/fs/write.ts', () => ({
   write: (accessor: { config: S3Config }, path: PathSpec, data: Uint8Array) => {
     objects.set(`${accessor.config.bucket}${path.virtual}`, data)
     return Promise.resolve()
   },
 }))
 
-vi.mock('../../core/s3/read.ts', () => ({
+vi.mock('../../core/s3/fs/read.ts', () => ({
   read: (accessor: { config: S3Config }, path: PathSpec, options: { size?: number } = {}) => {
     const data = objects.get(`${accessor.config.bucket}${path.virtual}`)
     if (data === undefined)

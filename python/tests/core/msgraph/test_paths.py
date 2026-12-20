@@ -165,7 +165,7 @@ async def test_provider_mutation_rejects_aliased_parent(
     module = import_module(
         "mirage.core."
         + provider
-        + "."
+        + ".fs."
         + ("rm" if operation == "rm_r" else operation)
     )
     mutation = AsyncMock()

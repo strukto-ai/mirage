@@ -21,7 +21,7 @@ from mirage.core.api.errors import ApiError
 from mirage.core.hierarchy.probe import row_at, rows_of
 from mirage.core.hierarchy.scope import ROOT
 from mirage.core.trello.client import search_cards
-from mirage.core.trello.readdir import readdir
+from mirage.core.trello.fs.readdir import readdir
 from mirage.core.trello.scope import detect_scope
 from mirage.types import FileStat, PathSpec
 from mirage.utils.key_prefix import mounted_path

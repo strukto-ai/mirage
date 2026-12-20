@@ -92,16 +92,6 @@ def segment(value: str) -> str:
     return quote(value, safe="")
 
 
-def next_cursor(answer: Row) -> str | None:
-    """Where the next page of an answer starts, None on the last one.
-
-    Args:
-        answer (Row): the page as HubSpot answers it.
-    """
-    after: str | None = answer.get("paging", {}).get("next", {}).get("after")
-    return after
-
-
 async def list_objects(
     accessor: HubSpotAccessor,
     kind: str,
@@ -221,22 +211,3 @@ async def associate(
     return await hubspot_call(
         accessor, "PUT", path, body={}, retry=WRITE_RETRY
     )
-
-
-async def list_owners(accessor: HubSpotAccessor) -> list[Row]:
-    """Every user who can own a record.
-
-    Args:
-        accessor (HubSpotAccessor): the account.
-    """
-    found: list[Row] = []
-    params = {"limit": str(PAGE_SIZE)}
-    while True:
-        answer = await hubspot_call(
-            accessor, "GET", "/crm/v3/owners", params=params
-        )
-        found += answer["results"]
-        after = next_cursor(answer)
-        if after is None:
-            return found
-        params["after"] = after

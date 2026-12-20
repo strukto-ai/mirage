@@ -16,10 +16,10 @@ from typing import Any
 
 from mirage.accessor.notion import NotionAccessor
 from mirage.core.notion.config import NotionConfig
-from mirage.core.notion.read import first_lines as _first_lines
-from mirage.core.notion.read import read_stream as _read_stream
-from mirage.core.notion.readdir import readdir as _readdir
-from mirage.core.notion.stat import stat as _stat
+from mirage.core.notion.fs.read import first_lines as _first_lines
+from mirage.core.notion.fs.read import read_stream as _read_stream
+from mirage.core.notion.fs.readdir import readdir as _readdir
+from mirage.core.notion.fs.stat import stat as _stat
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS

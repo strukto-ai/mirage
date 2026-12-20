@@ -203,3 +203,22 @@ def defined(body: dict[str, JsonValue], key: str, value: JsonValue) -> None:
     """
     if value is not None:
         body[key] = value
+
+
+def timed_body(
+    body: dict[str, JsonValue], default: float
+) -> tuple[dict[str, JsonValue], float]:
+    """The body with its ``timeout`` filled, and how long the call may take.
+
+    A number the line gave is both the API's budget and the call's;
+    without one the verb's default is both, so the body always says it.
+
+    Args:
+        body (dict[str, JsonValue]): the request body.
+        default (float): the verb's default, in seconds.
+    """
+    given = body.get("timeout")
+    if isinstance(given, (int, float)) and not isinstance(given, bool):
+        return body, float(given)
+    filled = int(default) if default == int(default) else default
+    return {**body, "timeout": filled}, default

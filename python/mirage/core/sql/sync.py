@@ -30,7 +30,6 @@ from typing import Any, Literal
 
 from mirage.accessor.sql import SqlAccessor
 from mirage.concurrency.limiter import run_blocking
-from mirage.core.sql.capacity import invalidate_usage
 from mirage.core.sql.constants import (
     DIR,
     FILE,
@@ -42,9 +41,10 @@ from mirage.core.sql.constants import (
     ROOT_INO,
 )
 from mirage.core.sql.data import read_bytes
+from mirage.core.sql.fs.capacity import invalidate_usage
+from mirage.core.sql.fs.stream import read_inode_stream
 from mirage.core.sql.inode import Inode, drop_inodes
 from mirage.core.sql.path import paths_below
-from mirage.core.sql.stream import read_inode_stream
 from mirage.io.errors import SyncArchiveError
 from mirage.io.stream import close_quietly
 from mirage.io.sync_archive import (

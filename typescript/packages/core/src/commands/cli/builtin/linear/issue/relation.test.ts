@@ -2,12 +2,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { LinearAccessor } from '../../../../../accessor/linear.ts'
 import {
-  LinearApiError,
   issueRelationCreate,
   issueRelationDelete,
   listIssueRelations,
-  type LinearTransport,
 } from '../../../../../core/linear/client.ts'
+import type { LinearTransport } from '../../../../../core/linear/graphql.ts'
+import { LinearApiError } from '../../../../../core/linear/errors.ts'
 import { CommandTimeoutError } from '../../../../../errors/types.ts'
 import { materialize } from '../../../../../io/types.ts'
 import { LinearAccount } from '../../../../../../tests/core/linear/account.ts'

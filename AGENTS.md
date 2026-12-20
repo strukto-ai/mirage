@@ -309,8 +309,17 @@ the op dispatcher. It executes a line, registers CLIs and snapshots state.
 
 One backend per prefix (`vfs/`, `BaseVFS`): object stores, SaaS,
 databases, disk, RAM. Each backend is three layers with one name:
-`accessor/x.py` (client), `core/x/` (pure functions), `vfs/x/` (the
+`accessor/x.py` (client), `core/x/` (backend functions), `vfs/x/` (the
 `BaseVFS` subclass, whose methods are its ops, and its config model).
+File operations live in `core/x/fs/`. Group `read_tree` and `walk_tree` with
+`readdir`. They list metadata for descendants. `stat` describes one path and
+`read` returns file bytes. When one fetch proves a tree of directory listings,
+`core/hierarchy/fs/readdir.tree_listing` can reuse the rows below the requested
+folder. Shared service helpers, search and events stay in `core/x/`.
+Use `core/api/paginate` for standard cursor walks and `core/x/paginate` for
+dedicated service pagination. Keep a single endpoint's request options with
+that request. CLI argument parsing, path selection and output formatting
+belong in `commands/cli/builtin/<command>/`.
 `vfs/registry.py` (`known_vfs_names`, `build_vfs`) and the entry-point group
 `mirage.vfs` are the registry. A VFS never creates a symlink (`ln -s`
 lands in the namespace; disk reports a host link that stays in its root as
@@ -325,6 +334,12 @@ mount's `BaseVFS` declares with `vfs_call` (`vfs/call.py`): `read`, `write`,
 `truncate` and more (`vfs/base.py` lists them all); the dispatcher
 (`workspace/dispatcher/`) resolves a virtual path to a mount and calls them
 by name.
+
+`workspace/planner/walk` shares traversal across commands and runtimes.
+It chooses between streaming a subtree, reading it whole and listing
+one level at a time through the dispatcher. Commands supply their walk
+limits and keep their own flags, full-walk guards and error handling.
+
 Commands (`commands/builtin/`) are the coreutils: a generic implements a
 family once (`generic/`), `generic_bind/` binds it to a backend,
 `generic/crossmount/` and `executor/fanout.py` handle a line that spans
@@ -470,8 +485,8 @@ A line passes through:
 Events feed the namespace; sessions, history, stores and record clients
 feed the executor.
 
-One backend, bottom to top: `accessor/x.py` (client) → `core/x/` (pure
-functions) → `vfs/x/` (`BaseVFS` ops and config) → mounted at a prefix;
+One backend, bottom to top: `accessor/x.py` (client) → `core/x/fs/` (file
+operations) → `vfs/x/` (`BaseVFS` ops and config) → mounted at a prefix;
 `commands/builtin/generic_bind/` binds generic commands to it.
 
 Repository:

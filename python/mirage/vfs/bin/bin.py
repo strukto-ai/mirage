@@ -17,10 +17,10 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from mirage.accessor.bin import BinAccessor
-from mirage.core.bin.read import read as _read
-from mirage.core.bin.readdir import readdir as _readdir
+from mirage.core.bin.fs.read import read as _read
+from mirage.core.bin.fs.readdir import readdir as _readdir
+from mirage.core.bin.fs.stat import stat as _stat
 from mirage.core.bin.refuse import refuse
-from mirage.core.bin.stat import stat as _stat
 from mirage.errors.constants import MISS_ERRORS
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec

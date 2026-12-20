@@ -17,11 +17,11 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum
 from typing import Callable, NamedTuple
 
-from mirage.commands.builtin.utils.tree import WalkFileCharge
 from mirage.commands.config import AggregateFn, WalkScopeCharge
 from mirage.io import IOResult
 from mirage.io.types import ByteSource
 from mirage.types import FileStat, PathSpec
+from mirage.workspace.planner.walk import WalkFileCharge
 
 OperandOrigin = Callable[[PathSpec], PathSpec | None]
 

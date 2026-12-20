@@ -19,29 +19,29 @@ from typing import Any, cast
 from urllib.parse import quote
 
 from mirage.accessor.redis import RedisAccessor
-from mirage.core.redis.capacity import capacity as _capacity
-from mirage.core.redis.capacity import count as _count
-from mirage.core.redis.capacity import size_of as _size_of
-from mirage.core.redis.copy import copy as _copy
-from mirage.core.redis.create import create as _create
-from mirage.core.redis.exists import exists as _exists
+from mirage.core.redis.fs.capacity import capacity as _capacity
+from mirage.core.redis.fs.capacity import count as _count
+from mirage.core.redis.fs.capacity import size_of as _size_of
+from mirage.core.redis.fs.copy import copy as _copy
+from mirage.core.redis.fs.create import create as _create
+from mirage.core.redis.fs.exists import exists as _exists
+from mirage.core.redis.fs.mkdir import mkdir as _mkdir
+from mirage.core.redis.fs.read import batch_read as _batch_read
+from mirage.core.redis.fs.read import read as _read
+from mirage.core.redis.fs.read import read_many as _read_many
+from mirage.core.redis.fs.readdir import read_tree as _read_tree
+from mirage.core.redis.fs.readdir import readdir as _readdir
+from mirage.core.redis.fs.rename import rename as _rename
+from mirage.core.redis.fs.rm import rm_r as _rm_r
+from mirage.core.redis.fs.rmdir import rmdir as _rmdir
+from mirage.core.redis.fs.set_attrs import set_attrs as _set_attrs
+from mirage.core.redis.fs.stat import stat as _stat
+from mirage.core.redis.fs.stream import read_stream as _read_stream
+from mirage.core.redis.fs.truncate import truncate as _truncate
+from mirage.core.redis.fs.unlink import unlink as _unlink
+from mirage.core.redis.fs.write import batch_write as _batch_write
+from mirage.core.redis.fs.write import write as _write
 from mirage.core.redis.location import server_location
-from mirage.core.redis.mkdir import mkdir as _mkdir
-from mirage.core.redis.read import batch_read as _batch_read
-from mirage.core.redis.read import read as _read
-from mirage.core.redis.read import read_many as _read_many
-from mirage.core.redis.readdir import readdir as _readdir
-from mirage.core.redis.readdir import tree as _tree
-from mirage.core.redis.rename import rename as _rename
-from mirage.core.redis.rm import rm_r as _rm_r
-from mirage.core.redis.rmdir import rmdir as _rmdir
-from mirage.core.redis.set_attrs import set_attrs as _set_attrs
-from mirage.core.redis.stat import stat as _stat
-from mirage.core.redis.stream import read_stream as _read_stream
-from mirage.core.redis.truncate import truncate as _truncate
-from mirage.core.redis.unlink import unlink as _unlink
-from mirage.core.redis.write import batch_write as _batch_write
-from mirage.core.redis.write import write as _write
 from mirage.errors.types import QuotaExceededError
 from mirage.io.types import ByteSource
 from mirage.types import (
@@ -149,7 +149,7 @@ class RedisVFS(BaseVFS):
     async def read_tree(
         self, path: PathSpec, limit: int | None = None
     ) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path, limit)
+        return await _read_tree(self.accessor, path, limit)
 
     async def write(
         self, path: PathSpec, data: ByteSource, *, atomic: bool = False

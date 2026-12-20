@@ -8,16 +8,12 @@ from mirage.commands.builtin.generic_bind.files import (
     CommandFiles,
     dispatched_call,
 )
-from mirage.commands.builtin.utils.tree import (
-    ReadTree,
-    WalkCall,
-    before_full_walk,
-    tree_walk,
-)
+from mirage.commands.builtin.utils.tree import before_full_walk
 from mirage.core.generic.find import walk_find
 from mirage.runtime.types import DispatchFn
 from mirage.types import FileType, PathSpec, ReaddirFn, StatFn
 from mirage.view.types import ChildMounts
+from mirage.workspace.planner.walk import ReadTree, WalkCall, tree_walk
 
 logger = logging.getLogger(__name__)
 

@@ -16,31 +16,31 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from mirage.accessor.ssh import SSHAccessor
-from mirage.core.ssh.append import append as _append
-from mirage.core.ssh.capacity import capacity as _capacity
-from mirage.core.ssh.checksum import checksum as _checksum
-from mirage.core.ssh.copy import copy as _copy
-from mirage.core.ssh.copy import dir_copy as _dir_copy
-from mirage.core.ssh.create import create as _create
-from mirage.core.ssh.exists import exists as _exists
-from mirage.core.ssh.mkdir import mkdir as _mkdir
-from mirage.core.ssh.pwrite import pwrite as _pwrite
-from mirage.core.ssh.read import line_count as _line_count
-from mirage.core.ssh.read import read as _read
-from mirage.core.ssh.readdir import readdir as _readdir
-from mirage.core.ssh.rename import rename as _rename
-from mirage.core.ssh.rm import rm_r as _rm_r
-from mirage.core.ssh.rmdir import rmdir as _rmdir
+from mirage.core.ssh.fs.append import append as _append
+from mirage.core.ssh.fs.capacity import capacity as _capacity
+from mirage.core.ssh.fs.checksum import checksum as _checksum
+from mirage.core.ssh.fs.copy import copy as _copy
+from mirage.core.ssh.fs.copy import dir_copy as _dir_copy
+from mirage.core.ssh.fs.create import create as _create
+from mirage.core.ssh.fs.exists import exists as _exists
+from mirage.core.ssh.fs.mkdir import mkdir as _mkdir
+from mirage.core.ssh.fs.pwrite import pwrite as _pwrite
+from mirage.core.ssh.fs.read import line_count as _line_count
+from mirage.core.ssh.fs.read import read as _read
+from mirage.core.ssh.fs.readdir import read_tree as _read_tree
+from mirage.core.ssh.fs.readdir import readdir as _readdir
+from mirage.core.ssh.fs.rename import rename as _rename
+from mirage.core.ssh.fs.rm import rm_r as _rm_r
+from mirage.core.ssh.fs.rmdir import rmdir as _rmdir
+from mirage.core.ssh.fs.set_attrs import set_attrs as _set_attrs
+from mirage.core.ssh.fs.stat import realpath as _realpath
+from mirage.core.ssh.fs.stat import stat as _stat
+from mirage.core.ssh.fs.stream import follow as _follow
+from mirage.core.ssh.fs.stream import read_stream as _read_stream
+from mirage.core.ssh.fs.truncate import truncate as _truncate
+from mirage.core.ssh.fs.unlink import unlink as _unlink
+from mirage.core.ssh.fs.write import write as _write
 from mirage.core.ssh.search import files_containing as _files_containing
-from mirage.core.ssh.set_attrs import set_attrs as _set_attrs
-from mirage.core.ssh.stat import realpath as _realpath
-from mirage.core.ssh.stat import stat as _stat
-from mirage.core.ssh.stat import tree as _tree
-from mirage.core.ssh.stream import follow as _follow
-from mirage.core.ssh.stream import read_stream as _read_stream
-from mirage.core.ssh.truncate import truncate as _truncate
-from mirage.core.ssh.unlink import unlink as _unlink
-from mirage.core.ssh.write import write as _write
 from mirage.io.types import ByteSource
 from mirage.types import CapacityResult, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
@@ -90,7 +90,7 @@ class SSHVFS(BaseVFS):
         return await _realpath(self.accessor, path)
 
     async def read_tree(self, path: PathSpec) -> dict[str, FileStat] | None:
-        return await _tree(self.accessor, path)
+        return await _read_tree(self.accessor, path)
 
     async def line_count(self, path: PathSpec) -> int | None:
         return await _line_count(self.accessor, path)

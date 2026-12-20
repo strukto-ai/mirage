@@ -19,16 +19,16 @@ import { rstripSlash, stripSlash } from '@struktoai/mirage-core/utils/slash'
 import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import type { ConfigState, Handed } from '@struktoai/mirage-core/vfs/types'
 import { HfBucketsAccessor } from '../../accessor/hf_buckets.ts'
-import { create as hfCreate } from '../../core/hf_buckets/create.ts'
-import { exists as hfExists } from '../../core/hf_buckets/exists.ts'
-import { mkdir as hfMkdir } from '../../core/hf_buckets/mkdir.ts'
-import { read as hfRead } from '../../core/hf_buckets/read.ts'
-import { readdir as hfReaddir, tree as hfTree } from '../../core/hf_buckets/readdir.ts'
-import { rmR as hfRmR } from '../../core/hf_buckets/rm.ts'
-import { stat as hfStat } from '../../core/hf_buckets/stat.ts'
-import { readStream as hfStream } from '../../core/hf_buckets/stream.ts'
-import { unlink as hfUnlink } from '../../core/hf_buckets/unlink.ts'
-import { write as hfWrite } from '../../core/hf_buckets/write.ts'
+import { create as hfCreate } from '../../core/hf_buckets/fs/create.ts'
+import { exists as hfExists } from '../../core/hf_buckets/fs/exists.ts'
+import { mkdir as hfMkdir } from '../../core/hf_buckets/fs/mkdir.ts'
+import { read as hfRead } from '../../core/hf_buckets/fs/read.ts'
+import { readdir as hfReaddir, readTree as hfReadTree } from '../../core/hf_buckets/fs/readdir.ts'
+import { rmR as hfRmR } from '../../core/hf_buckets/fs/rm.ts'
+import { stat as hfStat } from '../../core/hf_buckets/fs/stat.ts'
+import { readStream as hfStream } from '../../core/hf_buckets/fs/stream.ts'
+import { unlink as hfUnlink } from '../../core/hf_buckets/fs/unlink.ts'
+import { write as hfWrite } from '../../core/hf_buckets/fs/write.ts'
 import type { HfBucketsConfig } from '@struktoai/mirage-core/vfs/hf_buckets/config'
 import {
   normalizeHfBucketsConfig,
@@ -59,7 +59,7 @@ export class HfBucketsVFS extends BaseVFS {
   override readonly readsRanges: boolean = true
 
   override readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
-    return hfTree(this.accessor, path, handed?.limit)
+    return hfReadTree(this.accessor, path, handed?.limit)
   }
 
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
