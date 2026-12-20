@@ -233,7 +233,7 @@ async def _unstatted(path: PathSpec) -> FileStat:
 
 
 @pytest.mark.asyncio
-async def test_streamed_levels_resume_after_a_parent_listing():
+async def test_streamed_levels_resume_after_a_parent_listing() -> None:
     cursor = TreeCursor(
         "/r/",
         _streamed(
@@ -260,7 +260,7 @@ async def test_streamed_levels_resume_after_a_parent_listing():
 
 
 @pytest.mark.asyncio
-async def test_failed_stream_discards_partial_levels():
+async def test_failed_stream_discards_partial_levels() -> None:
     async def batches() -> AsyncIterator[list[tuple[str, FileStat]]]:
         yield [("a", _dir("a")), ("a/stale", _file("stale"))]
         raise PermissionError("/r")

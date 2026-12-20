@@ -1,6 +1,6 @@
 import logging
 import posixpath
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import timezone, tzinfo
 from functools import partial
@@ -791,22 +791,29 @@ async def tar(
                 ),
             )
         reads = [archive]
-        members: list[JsonValue] = []
-        for member in plan.members:
-            item: dict[str, JsonValue] = {
-                "name": byte_view(member.name),
-                "kind": member.kind,
-                "target": byte_view(member.target),
-                "spelled": byte_view(member.spelled),
-                "size": member.size,
-                "mtime": member.mtime,
-                "mode": member.mode,
-            }
-            if member.path is not None:
-                reads.append(member.path)
-                item["path"] = byte_view(member.path.raw_path)
-                item["operand"] = len(reads)
-            members.append(item)
+        planned = plan.members
+
+        def members() -> Iterator[JsonValue]:
+            # A member is described as the stream asks for its batch, and
+            # the file it reads joins the host's operands then; each pass
+            # over the plan starts them over.
+            del reads[1:]
+            for member in planned:
+                item: dict[str, JsonValue] = {
+                    "name": byte_view(member.name),
+                    "kind": member.kind,
+                    "target": byte_view(member.target),
+                    "spelled": byte_view(member.spelled),
+                    "size": member.size,
+                    "mtime": member.mtime,
+                    "mode": member.mode,
+                }
+                if member.path is not None:
+                    reads.append(member.path)
+                    item["path"] = byte_view(member.path.raw_path)
+                    item["operand"] = len(reads)
+                yield item
+
         if archive.walk_error is not None:
             refused = fs_strerror(walk_refusal(archive))
             config["unopened"] = byte_view(refused or "")
@@ -831,7 +838,6 @@ async def tar(
         config |= {
             "mode": mode,
             "output": byte_view(archive.virtual),
-            "members": members,
             "notices": notices,
             "placed": placed,
             "status": status,
@@ -840,6 +846,7 @@ async def tar(
             "unavailable": unavailable,
         }
         host = StreamHost(reads, stream, None, dispatch, cwd, dash=False)
+        host.plan(members)
     elif flags.catenate:
         named = [_listed_operand(name, base) for name, base in listed.names]
         archives, _ = _typed_order(listed, named, paths, flags)

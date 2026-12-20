@@ -48,6 +48,7 @@ from mirage.cache.index.factory import row_limit
 from mirage.cache.staged.types import StagedLanding
 from mirage.commands.cli import CLI
 from mirage.commands.cli import mcp as mcp_tools
+from mirage.commands.cli.types import StructuredSource
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
@@ -311,16 +312,22 @@ from mirage.workspace.tools.errors import ToolNotFoundError
 from mirage.workspace.tools.file_version import FileVersionTracker
 from mirage.workspace.tools.functions import (
     ToolFunction,
-    direct_mcp,
+    direct_structured,
     installed_functions,
     visible_functions,
 )
-from mirage.workspace.tools.registry import check_interfaces, check_source_name
+from mirage.workspace.tools.registry import (
+    check_interfaces,
+    check_source_name,
+    source_of,
+)
 from mirage.workspace.tools.tool_operations import MirageToolOperations
 from mirage.workspace.tools.types import (
     CLIInstall,
     CLIInvocation,
-    MCPInstall,
+    ResolvedToolInterfaces,
+    StructuredInstall,
+    ToolInstall,
     ToolRegistration,
 )
 from mirage.workspace.workspace.build import resolve_control_stores
@@ -368,26 +375,49 @@ def _tree_grammar(cli: CLI) -> Grammar:
     Args:
         cli (CLI): the command tree.
     """
-    return Grammar(cli.spec, tree=True, passthrough=owns_argv(cli))
+    spec = cli.spec
+    source = cli.source
+    if (
+        source is not None
+        and not isinstance(source, mcp_tools.MCPSource)
+        and len(spec.subcommands) < len(source.operations)
+    ):
+        # A hidden tree handles uploads and stdin. Policies also name the
+        # operations that take JSON directly.
+        commands = {child.name: child for child in spec.subcommands}
+        spec = replace(
+            spec,
+            subcommands=tuple(
+                commands.get(op.name) or CommandSpec(name=op.name)
+                for op in source.operations
+            ),
+        )
+    return Grammar(spec, tree=True, passthrough=owns_argv(cli))
 
 
-def _add_mcp_grammar(
-    grammars: dict[str, Grammar], name: str, source: mcp_tools.MCPSource
+def _add_tool_grammar(
+    grammars: dict[str, Grammar], name: str, source: StructuredSource
 ) -> None:
     """Let profiles name the original tools without installing a command.
 
     Args:
         grammars (dict[str, Grammar]): the workspace's command grammars.
         name (str): the server registration that heads the policy path.
-        source (MCPSource): its native tools, as discovered.
+        source (StructuredSource): its declared operations.
     """
     if name in grammars:
-        raise ValueError(f"MCP server name {name!r} is already in use")
+        kind = (
+            "MCP server" if isinstance(source, mcp_tools.MCPSource) else "tool"
+        )
+        raise ValueError(f"{kind} name {name!r} is already in use")
+    operations = (
+        source.tools
+        if isinstance(source, mcp_tools.MCPSource)
+        else source.operations
+    )
     spec = CommandSpec(
         name=name,
-        subcommands=tuple(
-            CommandSpec(name=tool.name) for tool in source.tools
-        ),
+        subcommands=tuple(CommandSpec(name=tool.name) for tool in operations),
     )
     grammars[name] = Grammar(spec, tree=True)
 
@@ -1872,7 +1902,7 @@ class Workspace:
         cli: str | None = None,
         code_mode: bool = True,
         mcp: bool = True,
-    ) -> MCPInstall | CLIInstall:
+    ) -> ToolInstall:
         """Connect an MCP server, optionally installing a virtual command.
 
         Args:
@@ -1899,24 +1929,26 @@ class Workspace:
                 ),
             )
         )
-        if cli is not None:
-            return self.register_cli(
-                cli,
-                mcp_tools.build_cli(replace(source, server=name)),
-                config,
-                code_mode=code_mode,
-                mcp=mcp,
-            )
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
-        grammars = self._grammars()
-        _add_mcp_grammar(grammars, name, source)
-        self._check_trees(grammars)
-        install = self._registry.tools.install_mcp(
-            name, source, config, code_mode=code_mode, mcp=mcp
+        await self._registry.tools.extend(
+            {
+                name: {
+                    "spec": source,
+                    "config": dict(config),
+                    "interfaces": ResolvedToolInterfaces(
+                        shell=cli is not None,
+                        alias=cli if cli is not None else name,
+                        code_mode=code_mode,
+                        mcp=mcp,
+                    ),
+                }
+            },
+            self._trees_changed,
         )
-        self._restate_trees(grammars)
         self._tools_changed()
+        install = self._registry.tools.by_source(name)
+        assert install is not None
         return install
 
     async def unregister_mcp(self, name: str) -> None:
@@ -1926,8 +1958,8 @@ class Workspace:
             name (str): the original MCP server name.
         """
         install = self._registry.tools.by_source(name)
-        if install is None or (
-            isinstance(install, CLIInstall) and install.cli.mcp is None
+        if install is None or not isinstance(
+            source_of(install), mcp_tools.MCPSource
         ):
             raise KeyError(f"MCP server {name!r} is not registered")
         await self.unregister_cli(install.name)
@@ -3379,8 +3411,8 @@ class Workspace:
         """
         grammars = {**BUILTIN_GRAMMARS, **self._cli_grammars(handed)}
         for name, install in self._registry.tools.registrations().items():
-            if isinstance(install, MCPInstall):
-                _add_mcp_grammar(grammars, name, install.source)
+            if isinstance(install, StructuredInstall):
+                _add_tool_grammar(grammars, name, install.source)
         return grammars
 
     def _cli_grammars(self, handed: Sequence[CLI] = ()) -> dict[str, Grammar]:
@@ -5023,7 +5055,7 @@ class Session:
     ) -> IOResult:
         return await self._ws.shell(line, self.session_id, cli_call=call)
 
-    async def _call_mcp(
+    async def _call_structured(
         self, function: ToolFunction, arguments: Mapping[str, JsonValue]
     ) -> dict[str, JsonValue]:
         if self._ws._shutting_down:
@@ -5033,7 +5065,7 @@ class Session:
             session = self.state
             token = set_current_session(session, self._ws._session_mgr)
             try:
-                return await direct_mcp(
+                return await direct_structured(
                     self._ws.registry, session, function, arguments
                 )
             finally:
@@ -5046,7 +5078,7 @@ class Session:
             self._ws.registry, self.state, self.code_runtimes()
         )
 
-    def cli_functions(
+    def tool_functions(
         self, target: Literal["code", "mcp", "codex"]
     ) -> dict[str, ToolFunction]:
         """The installed operations this session can discover.

@@ -14,9 +14,13 @@
 
 import { LangfuseAccessor } from '../../accessor/langfuse.ts'
 import { HttpLangfuseTransport } from '../../core/langfuse/client.ts'
-import { read as langfuseRead } from '../../core/langfuse/fs/read.ts'
+import {
+  firstLines as langfuseFirstLines,
+  readStream as langfuseRead,
+} from '../../core/langfuse/fs/read.ts'
 import { readdir as langfuseReaddir } from '../../core/langfuse/fs/readdir.ts'
 import { stat as langfuseStat } from '../../core/langfuse/fs/stat.ts'
+import type { ByteSource } from '../../io/types.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { VFSName, type DirListing } from '../../types.ts'
 import { BaseVFS } from '../base.ts'
@@ -58,12 +62,16 @@ export class LangfuseVFS extends BaseVFS {
     this.accessor = new LangfuseAccessor(new HttpLangfuseTransport(config), config)
   }
 
-  override readdir(path: PathSpec): Promise<FileStat[] | DirListing> {
-    return langfuseReaddir(this.accessor, path)
+  override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
+    return langfuseReaddir(this.accessor, path, null, null, handed?.limit)
   }
 
-  override async read(path: PathSpec): Promise<Uint8Array> {
-    return langfuseRead(this.accessor, path)
+  override read(path: PathSpec): Promise<ByteSource> {
+    return Promise.resolve(langfuseRead(this.accessor, path))
+  }
+
+  override firstLines(path: PathSpec, n: number): Promise<Uint8Array | null> {
+    return langfuseFirstLines(this.accessor, path, n)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {

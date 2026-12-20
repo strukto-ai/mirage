@@ -201,6 +201,53 @@ async def test_a_canceled_request_cancels_the_shell():
 
 
 @pytest.mark.asyncio
+async def test_http_search_describes_only_installed_graphql_queries():
+    app = build_app()
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        config = {"base_url": "https://example.invalid/graphql"}
+        query = "query ListTeams($first: Int!) { groups: teams(first: $first) { id } }"
+        tracker = {
+            "source": {"graphql": query},
+            "config": config,
+            "interfaces": {"cli": "work", "mcp": True},
+        }
+        created = await client.post(
+            "/v1/workspaces",
+            json={"config": {"mounts": {}, "tools": {"tracker": tracker}}},
+        )
+        assert created.status_code == 201, created.text
+        wid = created.json()["id"]
+        invalid = {
+            "source": {
+                "graphql": query + " mutation RemoveTeam { removeTeam }"
+            },
+            "config": config,
+        }
+        rejected = await client.post(
+            f"/v1/workspaces/{wid}/tools", json={"tools": {"invalid": invalid}}
+        )
+        assert rejected.status_code == 400, rejected.text
+        found = await _tool(client, wid, "search", {"query": "ListTeams"})
+        [match] = found["items"]
+        assert match["source"] == "tracker"
+        assert match["cli"] == "work list-teams"
+        assert match["mcp"] == "mcp__tracker__list_teams"
+        assert match["readOnlyHint"] is True
+        assert match["inputSchema"] == {
+            "type": "object",
+            "properties": {"first": {"type": "integer"}},
+            "required": ["first"],
+        }
+        assert match["outputSchema"] == {
+            "type": "object",
+            "properties": {"groups": {}},
+        }
+    await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
 async def test_discovery_and_calls_follow_live_registrations_and_profiles():
     app = build_app()
     async with AsyncClient(

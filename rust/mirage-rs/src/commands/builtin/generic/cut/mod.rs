@@ -26,11 +26,15 @@ const RETIRE: usize = 2;
 #[serde(deny_unknown_fields)]
 struct Config {
     options: Vec<options::Typed>,
+    /// The locale's characters are UTF-8; otherwise a character is a byte.
+    #[serde(default = "crate::utils::utf8::assumed")]
+    utf8: bool,
 }
 
 struct Options {
     mode: Mode,
-    delimiter: Option<char>,
+    delimiter: Vec<u8>,
+    utf8: bool,
     complement: bool,
     only_delimited: bool,
     whitespace: Option<Whitespace>,
@@ -44,25 +48,25 @@ impl Options {
     fn ends_field(&self, byte: u8) -> bool {
         match self.whitespace {
             Some(_) => matches!(byte, b' ' | b'\t'),
-            None => self.delimiter == Some(char::from(byte)),
+            None => self.delimiter == [byte],
         }
     }
 
     /// Write one whole record's selection, or false, writing nothing, where
-    /// the record needs the decoding path. Fields stop at the last one
-    /// selected, as that path stops reading there; only the bytes read
-    /// must be UTF-8.
+    /// the record needs the decoding path: a delimiter that may sit inside
+    /// a UTF-8 character, whitespace fields, or characters that are not
+    /// all ASCII. Fields stop at the last one selected, as that path stops
+    /// reading there.
     fn fast_record(&self, bytes: &[u8], ranges: &[Interval], out: &mut Vec<u8>) -> bool {
         let mut selection = Selection::default();
         let mut emitted = false;
         if self.mode == Mode::Fields {
-            let Some(delimiter) = self.delimiter.filter(char::is_ascii) else {
+            let &[delimiter] = self.delimiter.as_slice() else {
                 return false;
             };
-            if self.whitespace.is_some() {
+            if self.whitespace.is_some() || self.utf8 && !delimiter.is_ascii() {
                 return false;
             }
-            let delimiter = delimiter as u8;
             if !bytes.contains(&delimiter) {
                 if !self.only_delimited {
                     out.extend_from_slice(bytes);
@@ -70,14 +74,12 @@ impl Options {
                 }
                 return true;
             }
-            let written = out.len();
             let last = if self.complement {
                 u64::MAX
             } else {
                 ranges.last().map_or(0, |range| range.last)
             };
             let mut start = 0;
-            let mut read = bytes.len();
             for (field, end) in memchr::memchr_iter(delimiter, bytes)
                 .chain(std::iter::once(bytes.len()))
                 .enumerate()
@@ -91,14 +93,9 @@ impl Options {
                     emitted = true;
                 }
                 if position >= last {
-                    read = end;
                     break;
                 }
                 start = end + 1;
-            }
-            if std::str::from_utf8(&bytes[..read]).is_err() {
-                out.truncate(written);
-                return false;
             }
         } else {
             if !(self.mode == Mode::Bytes && !self.no_partial || bytes.is_ascii()) {
@@ -245,13 +242,30 @@ pub(crate) fn intervals(
     let mut merged: Vec<Interval> = Vec::new();
     for range in ranges {
         match merged.last_mut() {
-            Some(previous) if range.first <= previous.last.saturating_add(1) => {
+            // Ranges that overlap merge; ranges that only touch stay apart,
+            // so an output delimiter still goes between them.
+            Some(previous) if range.first <= previous.last => {
                 previous.last = previous.last.max(range.last);
             }
             _ => merged.push(range),
         }
     }
     Ok(merged)
+}
+
+/// `ranges` with the ones that touch made one, for output that writes
+/// nothing between them, so a run of them copies at once.
+fn join_touching(ranges: Vec<Interval>) -> Vec<Interval> {
+    let mut joined: Vec<Interval> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match joined.last_mut() {
+            Some(previous) if range.first == previous.last.saturating_add(1) => {
+                previous.last = range.last;
+            }
+            _ => joined.push(range),
+        }
+    }
+    joined
 }
 
 #[derive(Default)]
@@ -286,35 +300,38 @@ impl Selection {
     }
 }
 
-/// The character at the start of `bytes` as cut decodes a record, a byte
-/// no UTF-8 starts being U+FFFD on its own; None while the rest of it is
-/// still to come.
-fn unit(bytes: &[u8], complete: bool) -> Option<(char, usize)> {
+/// How many bytes the character at the start of `bytes` takes: one in the
+/// C locale; under UTF-8 a whole character's, and one for each byte that
+/// is no part of one, which counts and is written as itself. None while
+/// the rest of a character is still to come.
+fn unit(bytes: &[u8], complete: bool, utf8: bool) -> Option<usize> {
     let first = *bytes.first()?;
     let width = match first {
-        0..=0x7f => return Some((char::from(first), 1)),
+        _ if !utf8 => return Some(1),
+        0..=0x7f => return Some(1),
         0xc2..=0xdf => 2,
         0xe0..=0xef => 3,
         0xf0..=0xf4 => 4,
-        _ => return Some(('\u{fffd}', 1)),
+        _ => return Some(1),
     };
     if bytes.len() < width && !complete {
         return None;
     }
-    Some(crate::utils::utf8::scalar(&bytes[..width.min(bytes.len())]))
+    Some(crate::utils::utf8::unit_len(
+        &bytes[..width.min(bytes.len())],
+    ))
 }
 
 /// Where the first delimiter of `bytes` is, and how far a search that
 /// found none got: up to a character still to come.
 fn find_delimiter(bytes: &[u8], options: &Options, complete: bool) -> (Option<usize>, usize) {
-    let found = match (options.whitespace, options.delimiter) {
+    let found = match (options.whitespace, options.delimiter.as_slice()) {
         (Some(_), _) => memchr::memchr2(b' ', b'\t', bytes),
-        (None, Some(ch)) if ch.is_ascii() => memchr(ch as u8, bytes),
-        (None, None) => None,
-        (None, Some(delimiter)) => {
+        (None, &[byte]) if byte.is_ascii() || !options.utf8 => memchr(byte, bytes),
+        (None, delimiter) => {
             let mut at = 0;
-            while let Some((ch, len)) = unit(&bytes[at..], complete) {
-                if ch == delimiter {
+            while let Some(len) = unit(&bytes[at..], complete, options.utf8) {
+                if bytes[at..at + len] == *delimiter {
                     return (Some(at), at);
                 }
                 at += len;
@@ -345,9 +362,36 @@ impl Pending {
             end: raw.len(),
         }
     }
+}
 
-    fn character(ch: char) -> Self {
-        Self::encoded(ch.encode_utf8(&mut [0; 4]).as_bytes())
+/// Where the last selected piece of a record ended, and the range it fell
+/// in.
+#[derive(Clone, Copy)]
+struct Written {
+    end: usize,
+    interval: usize,
+}
+
+impl Written {
+    fn new(end: usize, selection: &Selection) -> Self {
+        Self {
+            end,
+            interval: selection.interval,
+        }
+    }
+
+    /// Whether a selected piece at `start` is apart from the last one, so
+    /// an output delimiter goes before it: after a gap, or in another of
+    /// the ranges as typed. A complement's pieces part only at gaps.
+    fn starts_new_piece(
+        previous: &Option<Self>,
+        start: usize,
+        selection: &Selection,
+        options: &Options,
+    ) -> bool {
+        previous.is_some_and(|written| {
+            written.end != start || !options.complement && written.interval != selection.interval
+        })
     }
 }
 
@@ -417,11 +461,12 @@ struct Fields {
 enum Stage {
     /// -b or -c: `offset` counts the bytes or characters before the next
     /// one, `consumed` the record bytes read; a -b -n offset counts each
-    /// character as it is written, so it can run ahead of them.
+    /// character as it is written, so it can run ahead of them. `previous`
+    /// is where the last selected piece ended and the range it fell in.
     Positions {
         offset: usize,
         consumed: usize,
-        previous_end: Option<usize>,
+        previous: Option<Written>,
         selection: Selection,
     },
     Fields(Fields),
@@ -525,7 +570,7 @@ impl Line {
             Stage::Positions {
                 offset: 0,
                 consumed: 0,
-                previous_end: None,
+                previous: None,
                 selection: Selection::default(),
             }
         };
@@ -575,7 +620,7 @@ impl Line {
                 Stage::Positions {
                     offset,
                     consumed,
-                    previous_end,
+                    previous,
                     selection,
                 } => {
                     if !rest.is_empty() && selection.exhausted(ranges, options.complement) {
@@ -603,12 +648,14 @@ impl Line {
                     };
                     let position = *offset as u64 + 1;
                     let selected = selection.contains(position, ranges, options.complement);
-                    if run > 0 && (!selected || previous_end.is_none_or(|end| end == *offset)) {
+                    let separated = selected
+                        && Written::starts_new_piece(previous, *offset, selection, options);
+                    if run > 0 && !separated {
                         let same = selection.run_end(position, ranges) - position + 1;
                         let len = run.min(usize::try_from(same).unwrap_or(usize::MAX));
                         if selected {
                             out.extend_from_slice(&rest[..len]);
-                            *previous_end = Some(*offset + len);
+                            *previous = Some(Written::new(*offset + len, selection));
                         }
                         self.held.at += len;
                         *offset += len;
@@ -622,15 +669,15 @@ impl Line {
                         *offset += 1;
                         Pending::encoded(&rest[..1])
                     } else {
-                        let Some((ch, len)) = unit(rest, complete) else {
+                        let Some(len) = unit(rest, complete, options.utf8) else {
                             return Progress::Hungry;
                         };
                         if options.mode == Mode::Characters {
                             self.held.at += len;
                             *offset += 1;
-                            Pending::character(ch)
+                            Pending::encoded(&rest[..len])
                         } else {
-                            let end = *offset + ch.len_utf8();
+                            let end = *offset + len;
                             if rest.len() < end - *consumed && !complete {
                                 return Progress::Hungry;
                             }
@@ -647,8 +694,9 @@ impl Line {
                         }
                     };
                     if selection.contains(*offset as u64, ranges, options.complement) {
-                        let separated = previous_end.is_some_and(|previous| previous != start);
-                        *previous_end = Some(*offset);
+                        let separated =
+                            Written::starts_new_piece(previous, start, selection, options);
+                        *previous = Some(Written::new(*offset, selection));
                         self.output.emit(piece, separated, options);
                     }
                 }
@@ -751,24 +799,16 @@ impl Line {
                         *work -= run - 1;
                         continue;
                     }
-                    let Some((ch, len)) = unit(rest, complete) else {
+                    let Some(len) = unit(rest, complete, options.utf8) else {
                         return Progress::Hungry;
                     };
+                    let piece = &rest[..len];
                     let delimiter = if options.whitespace.is_some() {
-                        matches!(ch, ' ' | '\t')
+                        matches!(piece, b" " | b"\t")
                     } else {
-                        Some(ch) == options.delimiter
+                        piece == options.delimiter
                     };
                     if !fields.delimited {
-                        // A first field streams while raw and decoded agree;
-                        // a byte no UTF-8 is holds it until the line shows
-                        // which it is written as.
-                        let raw = ch == '\u{fffd}' && !rest.starts_with("\u{fffd}".as_bytes());
-                        if raw && fields.selected && !delimiter && !options.only_delimited {
-                            fields.hold = true;
-                            fields.scan = 0;
-                            continue;
-                        }
                         fields.delimited = delimiter;
                     }
                     self.held.at += len;
@@ -780,7 +820,7 @@ impl Line {
                             fields.started = false;
                         }
                     } else if fields.selected {
-                        self.output.pending = Pending::character(ch);
+                        self.output.pending = Pending::encoded(piece);
                     }
                 }
                 Stage::Pass => {
@@ -931,29 +971,36 @@ impl Stream for Cut {
 }
 
 pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
-    let Config { options } = parse_config(config)?;
-    let selection = options::read(&options)?;
-    let ranges = intervals(&selection.list, selection.mode, "cut")?;
+    let Config { options, utf8 } = parse_config(config)?;
+    let selection = options::read(&options, utf8)?;
+    let mut ranges = intervals(&selection.list, selection.mode, "cut")?;
+    // In the C locale a character is a byte, so -c is -b and -n keeps
+    // nothing whole.
+    let mode = match selection.mode {
+        Mode::Characters if !utf8 => Mode::Bytes,
+        mode => mode,
+    };
     let output_delimiter = selection.output_delimiter.unwrap_or_else(|| {
         if selection.mode != Mode::Fields {
             Vec::new()
         } else if selection.whitespace.is_some() {
             b"\t".to_vec()
         } else {
-            selection
-                .delimiter
-                .map_or_else(String::new, |ch| ch.to_string())
-                .into_bytes()
+            selection.delimiter.clone()
         }
     });
+    if output_delimiter.is_empty() {
+        ranges = join_touching(ranges);
+    }
     Ok(Box::new(Cut {
         options: Options {
-            mode: selection.mode,
+            mode,
             delimiter: selection.delimiter,
+            utf8,
             complement: selection.complement,
             only_delimited: selection.only_delimited,
             whitespace: selection.whitespace,
-            no_partial: selection.no_partial,
+            no_partial: selection.no_partial && utf8,
             output_delimiter,
             separator: if selection.zero_terminated { 0 } else { b'\n' },
         },

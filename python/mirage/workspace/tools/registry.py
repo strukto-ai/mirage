@@ -15,17 +15,25 @@
 import asyncio
 import copy
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 
 from pydantic import BaseModel, ValidationError
 
 from mirage.accessor.base import Accessor
+from mirage.accessor.graphql import GraphQLAccessor
+from mirage.accessor.openapi import OpenAPIAccessor
+from mirage.commands.cli import graphql, openapi
 from mirage.commands.cli import mcp as mcp_tools
 from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.specs import cli_spec_for
-from mirage.commands.cli.types import CLI
+from mirage.commands.cli.types import CLI, StructuredSource
 from mirage.commands.spec import SPECS
 from mirage.concurrency.limiter import settle
+from mirage.core.graphql.config import GraphQLConfig
+from mirage.core.graphql.types import GraphQLSource
 from mirage.core.mcp.config import MCPConfig
+from mirage.core.openapi.config import OpenAPIConfig
+from mirage.core.openapi.request import requires_cli
 from mirage.machine.handle import MachineHandle
 from mirage.secrets.summary import error_summary
 from mirage.types import JsonValue
@@ -39,15 +47,38 @@ from mirage.workspace.lookup.constants import (
 )
 from mirage.workspace.tools.types import (
     CLIInstall,
-    MCPInstall,
+    StructuredInstall,
+    ToolInstall,
     ToolRegistration,
 )
 
 
-def tool_name(install: CLIInstall | MCPInstall) -> str:
-    if isinstance(install, CLIInstall) and install.source_name is not None:
-        return install.source_name
-    return install.name
+def tool_name(install: ToolInstall) -> str:
+    return install.source_name or install.name
+
+
+def source_of(install: ToolInstall) -> StructuredSource | None:
+    return (
+        install.cli.source
+        if isinstance(install, CLIInstall)
+        else install.source
+    )
+
+
+def command_for(
+    source: StructuredSource, name: str, shell: bool
+) -> CLI | None:
+    if isinstance(source, MCPSource):
+        return (
+            mcp_tools.build_cli(replace(source, server=name))
+            if shell
+            else None
+        )
+    if isinstance(source, GraphQLSource):
+        return graphql.build_cli(source) if shell else None
+    if shell or any(requires_cli(op) for op in source.operations):
+        return openapi.build_cli(source, shell=shell)
+    return None
 
 
 def check_source_name(name: str) -> None:
@@ -73,7 +104,7 @@ def check_interfaces(
 
 
 class ToolRegistry:
-    """Installed CLIs and MCP servers sharing one namespace and lifecycle.
+    """Installed tools sharing one namespace and lifecycle.
 
     Fully separate from the mount registry: a CLI exists because it was
     installed (YAML ``tools:`` section or ``register_cli``), never
@@ -108,7 +139,7 @@ class ToolRegistry:
         peers: Callable[[], Iterable[Accessor]] = tuple,
         clock: Clock | None = None,
     ) -> None:
-        self._installs: dict[str, CLIInstall | MCPInstall] = {}
+        self._installs: dict[str, ToolInstall] = {}
         self._invoked: CLIInstall | None = None
         self.machines: Mapping[str, MachineHandle] = {}
         self._peers = peers
@@ -153,22 +184,37 @@ class ToolRegistry:
             spec = entry["spec"]
             config = entry.get("config")
             interfaces = entry.get("interfaces")
-            if isinstance(spec, MCPSource):
-                self.install_mcp(
-                    name,
-                    spec,
-                    config or {},
-                    code_mode=interfaces.code_mode if interfaces else True,
-                    mcp=interfaces.mcp if interfaces else True,
-                )
-                continue
+            alias = interfaces.alias if interfaces else name
+            shell = (
+                interfaces.shell
+                if interfaces
+                else not isinstance(spec, MCPSource)
+            )
+            mcp = interfaces.mcp if interfaces else isinstance(spec, MCPSource)
+            if isinstance(spec, str):
+                cli = cli_spec_for(spec)
+            elif isinstance(spec, CLI):
+                cli = spec
+            else:
+                command = command_for(spec, name, shell)
+                if command is None:
+                    self.install_source(
+                        alias,
+                        spec,
+                        config or {},
+                        source_name=name,
+                        code_mode=interfaces.code_mode if interfaces else True,
+                        mcp=mcp,
+                    )
+                    continue
+                cli = command
             self.install(
-                interfaces.alias if interfaces else name,
-                cli_spec_for(spec) if isinstance(spec, str) else spec,
+                alias,
+                cli,
                 config,
                 code_mode=interfaces.code_mode if interfaces else None,
-                mcp=interfaces.mcp if interfaces else False,
-                shell_enabled=interfaces.shell if interfaces else True,
+                mcp=mcp,
+                shell_enabled=shell,
                 source_name=name,
             )
 
@@ -225,10 +271,10 @@ class ToolRegistry:
         """
         if code_mode is None:
             code_mode = spec.program is None
-        if source_name is None and spec.mcp is not None:
-            source_name = spec.mcp.server
+        if source_name is None and isinstance(spec.source, MCPSource):
+            source_name = spec.source.server
         self._check_install(
-            name, code_mode, mcp, native=False, source_name=source_name
+            name, code_mode, mcp, kind="CLI", source_name=source_name
         )
         if not isinstance(shell_enabled, bool):
             raise ValueError(f"CLI {name!r}: shell must be a boolean")
@@ -247,40 +293,47 @@ class ToolRegistry:
         self._register(install)
         return install
 
-    def install_mcp(
+    def install_source(
         self,
         name: str,
-        source: MCPSource,
-        config: Mapping[str, JsonValue] | MCPConfig | None,
+        source: StructuredSource,
+        config: Mapping[str, JsonValue] | BaseModel | None,
         *,
         code_mode: bool = True,
-        mcp: bool = True,
-    ) -> MCPInstall:
-        """Register a server without adding a command to the shell.
-
-        Args:
-            name (str): the server's registration name.
-            source (MCPSource): its tool definitions.
-            config (Mapping[str, JsonValue] | MCPConfig | None): connection
-                settings, validated before creating the client.
-            code_mode (bool): expose tools as functions in code mode.
-            mcp (bool): expose tools individually over MCP.
-        """
-        self._check_install(name, code_mode, mcp, native=True)
+        mcp: bool | None = None,
+        source_name: str | None = None,
+    ) -> StructuredInstall:
+        if mcp is None:
+            mcp = isinstance(source, MCPSource)
+        kind = "MCP server" if isinstance(source, MCPSource) else "tool"
+        self._check_install(
+            name, code_mode, mcp, kind=kind, source_name=source_name
+        )
         check_interfaces(name, False, code_mode, mcp)
+        validated: MCPConfig | GraphQLConfig | OpenAPIConfig
+        accessor: Accessor
         try:
-            validated = MCPConfig.model_validate(config)
+            if isinstance(source, MCPSource):
+                validated = MCPConfig.model_validate(config)
+                accessor = mcp_tools.MCPAccessor(
+                    validated, self.machine_for(validated)
+                )
+            elif isinstance(source, GraphQLSource):
+                validated = GraphQLConfig.model_validate(config)
+                accessor = GraphQLAccessor(validated)
+            else:
+                validated = OpenAPIConfig.model_validate(config)
+                accessor = OpenAPIAccessor(validated)
         except ValidationError as exc:
             raise ValueError(
-                f"MCP server {name!r}: {error_summary(exc)}"
+                f"{kind} {name!r}: {error_summary(exc)}"
             ) from None
-        install = MCPInstall(
+        install = StructuredInstall(
             name=name,
+            source_name=source_name if source_name != name else None,
             source=source,
             config=validated,
-            accessor=mcp_tools.MCPAccessor(
-                validated, self.machine_for(validated)
-            ),
+            accessor=accessor,
             code_mode=code_mode,
             mcp=mcp,
         )
@@ -314,10 +367,9 @@ class ToolRegistry:
         code_mode: bool,
         mcp: bool,
         *,
-        native: bool,
+        kind: str,
         source_name: str | None = None,
     ) -> None:
-        kind = "MCP server" if native else "CLI"
         if name in self._installs:
             raise ValueError(f"{kind} name {name!r} is already installed")
         key = source_name if source_name is not None else name
@@ -330,7 +382,7 @@ class ToolRegistry:
         if not isinstance(mcp, bool):
             raise ValueError(f"{kind} {name!r}: mcp must be a boolean")
 
-    def _register(self, install: CLIInstall | MCPInstall) -> None:
+    def _register(self, install: ToolInstall) -> None:
         install.accessor.join(
             [*self._peers(), *(i.accessor for i in self._installs.values())]
         )
@@ -537,12 +589,12 @@ class ToolRegistry:
             return install
         return None
 
-    def by_source(self, name: str) -> CLIInstall | MCPInstall | None:
+    def by_source(self, name: str) -> ToolInstall | None:
         return next(
             (i for i in self._installs.values() if tool_name(i) == name), None
         )
 
-    def registration(self, name: str) -> CLIInstall | MCPInstall | None:
+    def registration(self, name: str) -> ToolInstall | None:
         """Look up a command or a native server without copying the catalog.
 
         Args:
@@ -550,8 +602,8 @@ class ToolRegistry:
         """
         return self._installs.get(name)
 
-    def registrations(self) -> dict[str, CLIInstall | MCPInstall]:
-        """Snapshot of all installed CLIs and MCP servers."""
+    def registrations(self) -> dict[str, ToolInstall]:
+        """Snapshot of every tool registration."""
         return dict(self._installs)
 
     def items(self) -> dict[str, CLIInstall]:
@@ -567,9 +619,7 @@ class ToolRegistry:
         return frozenset(self.items())
 
 
-async def _retire(
-    install: CLIInstall | MCPInstall, shutdown: asyncio.Event
-) -> None:
+async def _retire(install: ToolInstall, shutdown: asyncio.Event) -> None:
     idle = asyncio.create_task(install.activity.wait())
     stopping = asyncio.create_task(shutdown.wait())
     try:
@@ -589,7 +639,7 @@ async def _retire(
         install.accessor.release_clock(id(install))
 
 
-async def _close_after_grace(install: CLIInstall | MCPInstall) -> None:
+async def _close_after_grace(install: ToolInstall) -> None:
     idle = asyncio.ensure_future(install.activity.wait())
     try:
         await asyncio.wait({idle}, timeout=ABORT_JOIN_SECONDS)

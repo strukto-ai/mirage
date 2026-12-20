@@ -38,8 +38,7 @@ export const MAP_KEYS: ReadonlySet<string> = new Set([
   '$defs',
   'definitions',
 ])
-/** Bytes one reply may carry. */
-export const MAX_REPLY = 16 * 1024 * 1024
+export { MAX_REPLY } from '../api/constants.ts'
 /** The methods an OpenAPI path item may hold, in the order it lists them. */
 export const METHODS = [
   'get',

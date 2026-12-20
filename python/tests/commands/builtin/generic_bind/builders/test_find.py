@@ -462,7 +462,9 @@ async def test_find_lists_a_pruning_walk_folder_by_folder():
 
 
 @pytest.mark.asyncio
-async def test_streamed_walk_charges_later_siblings_before_descending():
+async def test_streamed_walk_charges_later_siblings_before_descending() -> (
+    None
+):
     vfs = WalkedRAM(WALK_ROWS + 100)
     vfs.walk_limit = WALK_ROWS + 1
     with Workspace({"/ram/": vfs}) as ws:

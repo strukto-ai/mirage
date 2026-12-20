@@ -77,7 +77,9 @@ if tools := machine_tools(config):
 `await ws.tools.list()` shows one row per installed source in the default
 session. Use `session.tools` to see what a particular agent can use.
 Search by name, command, description or parameter. Each match includes
-`inputSchema` and the names available to that session.
+`inputSchema`, `readOnlyHint` and the names available to that session.
+When the operation declares a result schema, `outputSchema` describes it
+before MCP wraps a non-object result in a `result` property.
 
 ```python
 matches = await session.tools.search("quote", mcp=True)

@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { on, once } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -29,6 +29,7 @@ import {
   type Case,
   type ExecWorkspace,
 } from '../runners/typescript/execution.ts'
+import { requestBudget } from '../runners/typescript/request_budget.ts'
 import { GWS_TOKEN, seedGwsWorld } from '../runners/typescript/adapters/gws.ts'
 import {
   loadCases,
@@ -456,12 +457,16 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
     const origin = env('LINEAR_URL')
     await reset(`${origin}/reset`)
     const auth = { api_key: 'integ-key', base_url: `${origin}/graphql` }
-    return {
-      mounts: mounts(target, () => auth),
-      ...(target.clis?.includes('linear') === true
-        ? { tools: { linear: { source: { cli: 'linear' }, config: auth } } }
-        : {}),
+    const tools: Config = {}
+    if (target.clis?.includes('linear') === true)
+      tools.linear = { source: { cli: 'linear' }, config: auth }
+    if (target.clis?.includes('tracker') === true) {
+      tools.tracker = {
+        source: { graphql: readFileSync(join(root, 'tools/graphql/team-issues.graphql'), 'utf8') },
+        config: { base_url: auth.base_url, headers: { Authorization: auth.api_key } },
+      }
     }
+    return { mounts: mounts(target, () => auth), tools }
   },
 }
 
@@ -971,6 +976,7 @@ async function main(): Promise<void> {
   const runLane = async (selected: ReturnType<typeof plan>, base: string): Promise<void> => {
     for (const { target, cases } of selected) {
       const config = await OPENERS[target.service ?? '']!(target)
+      const simulator = target.service === 'linear' ? env('LINEAR_URL') : undefined
       // A session's inline permissions document rides in as a profile of its
       // own, the one way the API names what a session runs under.
       const profiles: Config = { ...(target.profiles ?? {}) }
@@ -1046,7 +1052,14 @@ async function main(): Promise<void> {
           let ran = false
           try {
             if (profiles !== undefined) await applyProfiles(base, id, profiles)
-            const { exitCode, out, err, elapsed, notes } = await runCase(ws, bound)
+            const { exitCode, out, err, elapsed, notes } = await runCase(
+              ws,
+              bound,
+              [],
+              simulator,
+              undefined,
+              simulator === undefined ? undefined : requestBudget,
+            )
             ran = true
             diffs = compare(bound, exitCode, out, err, elapsed, null, notes)
           } catch (e) {

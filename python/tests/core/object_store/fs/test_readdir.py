@@ -27,7 +27,12 @@ from mirage.core.object_store.fs.readdir import (
 )
 from mirage.errors.types import OperationNotSupportedError
 from mirage.types import DirListing, FileStat, FileType
-from tests.core.object_store.conftest import FakeStore, make_driver, spec
+from tests.core.object_store.conftest import (
+    FakeAccessor,
+    FakeStore,
+    make_driver,
+    spec,
+)
 
 
 def test_readdir_lists_files_and_collapsed_dirs(accessor):
@@ -312,7 +317,9 @@ def test_walk_names_the_directories_above_an_empty_segment(
     assert [(rel, row.type) for rel, row in found] == rows
 
 
-def test_walk_bounds_unsettled_keys_without_proving_a_partial_tree(accessor):
+def test_walk_bounds_unsettled_keys_without_proving_a_partial_tree(
+    accessor: FakeAccessor,
+) -> None:
     store = FakeStore({f"many/item-{n:04d}": b"x" for n in range(5)})
     walk = make_walk_tree(make_driver(store))
 
@@ -332,8 +339,8 @@ def test_walk_bounds_unsettled_keys_without_proving_a_partial_tree(accessor):
 
 @pytest.mark.asyncio
 async def test_walk_cutoff_does_not_promote_a_possible_directory_to_file(
-    accessor,
-):
+    accessor: FakeAccessor,
+) -> None:
     store = FakeStore({"d/a": b"", "d/a.b": b"", "d/a/x": b""})
     walk = make_walk_tree(make_driver(store))
     with pytest.raises(OperationNotSupportedError):

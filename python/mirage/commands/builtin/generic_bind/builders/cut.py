@@ -37,7 +37,7 @@ async def cut(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    config = cut_config(FlagView(ctx.flags, spec=SPECS["cut"]))
+    config = cut_config(FlagView(ctx.flags, spec=SPECS["cut"]), ctx.env)
     if isinstance(config, IOResult):
         return None, config
     files = command_files(ctx, paths)

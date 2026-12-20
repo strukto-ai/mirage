@@ -13,23 +13,38 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonSchemaType } from '@modelcontextprotocol/client'
+import { GraphQLAccessor } from '../../accessor/graphql.ts'
+import { OpenAPIAccessor } from '../../accessor/openapi.ts'
+import { GraphQLRequestError } from '../../core/graphql/errors.ts'
+import { OpenAPIRequestError } from '../../core/openapi/errors.ts'
+import type { GraphQLOperation } from '../../core/graphql/types.ts'
+import type { OpenAPIOperation } from '../../core/openapi/types.ts'
+import { requiresCli } from '../../core/openapi/request.ts'
+import { READ_METHODS } from '../../commands/cli/openapi/constants.ts'
 import { MCPAccessor } from '../../accessor/mcp.ts'
 import { bindCaller, currentCaller } from '../../context/session_context.ts'
 import { guardOutput } from '../../commands/builtin/utils/limit.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { LINE_NAME, lineTimeout, resolveLimit } from '../../policy/builtin/output_cap.ts'
+import { MemoryExhausted } from '../../io/errors.ts'
 import { runWithEgress } from '../../io/gateway.ts'
 import { opQuestion } from '../../policy/decisions.ts'
 import { postCommandGate, postExecuteGate } from '../../policy/policies.ts'
-import type { CommandContext } from '../../policy/types.ts'
+import { type CommandContext, type CommandRead, CommandWord } from '../../policy/types.ts'
 import { resolved } from '../node/admission.ts'
 import { ExecutionNode } from '../types.ts'
+import { toolReadOnly } from '../../commands/cli/mcp/annotations.ts'
 import type { MCPTool } from '../../commands/cli/mcp/types.ts'
 import { flagLeaf, flattened, takesFlags } from '../../commands/cli/source.ts'
 import type { FlagInput, FlagKind } from '../../commands/cli/types.ts'
 import { ownsArgv } from '../../commands/cli/walk.ts'
 import { argumentDest } from '../../commands/spec/compile.ts'
-import { type Argument, CommandSpec, type CommandSpecInit } from '../../commands/spec/types.ts'
+import {
+  type Argument,
+  CommandSpec,
+  type CommandSpecInit,
+  WordKind,
+} from '../../commands/spec/types.ts'
 import { LITERAL_KEYS, MAP_KEYS } from '../../core/openapi/constants.ts'
 import { compactJsonText } from '../../core/render/json.ts'
 import { type IOResult, materialize } from '../../io/types.ts'
@@ -49,9 +64,9 @@ import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { MCP_TOOL_NAMES, TOOL_NAMES } from './constants.ts'
 import { catalog, definitions, listing, search } from './search.ts'
-import { toolName } from './registry.ts'
+import { sourceOf, toolName } from './registry.ts'
 import type { Activity } from '../../utils/activity.ts'
-import type { CLIInstall, CLIInvocation, CLIShell, MCPInstall } from './types.ts'
+import type { CLIInstall, CLIInvocation, CLIShell, ToolInstall } from './types.ts'
 
 const logger = getLogger('mirage.workspace.tools.functions')
 const DEC = new TextDecoder()
@@ -104,7 +119,7 @@ function nestedResult(schema: JsonValue, names = false): JsonValue {
 }
 
 /**
- * One subcommand of an installed CLI as a function a program calls.
+ * One installed operation shared across tool interfaces.
  * Mirrors Python's `ToolFunction`.
  */
 export class ToolFunction {
@@ -115,6 +130,10 @@ export class ToolFunction {
   readonly kind: string
   readonly outputSchema: Readonly<Record<string, JsonValue>> | null
   readonly readOnly: boolean
+
+  get mcpTool(): MCPTool | undefined {
+    return this.operation && 'annotations' in this.operation ? this.operation : undefined
+  }
 
   /**
    * @param name what a program calls it by, `mcp__gh__pr_list`.
@@ -136,7 +155,7 @@ export class ToolFunction {
     readonly inputSchema: Readonly<Record<string, JsonValue>>,
     readonly lower: (given: Readonly<Record<string, JsonValue>>) => string[],
     readonly opening: ((given: Readonly<Record<string, JsonValue>>) => string[]) | null = null,
-    readonly tool?: MCPTool,
+    readonly operation?: MCPTool | GraphQLOperation | OpenAPIOperation,
     options: Partial<
       Pick<
         ToolFunction,
@@ -165,7 +184,7 @@ export class ToolFunction {
       this.inputSchema,
       this.lower,
       this.opening,
-      this.tool,
+      this.operation,
       {
         owner: this.owner,
         sourceName: this.sourceName,
@@ -179,7 +198,7 @@ export class ToolFunction {
   }
 
   get definition(): Readonly<Record<string, JsonValue>> | undefined {
-    if (!this.tool) {
+    if (!this.mcpTool) {
       const schema = this.outputSchema
       if (!this.readOnly && schema === null) return undefined
       const entry: Record<string, JsonValue> = {
@@ -196,24 +215,32 @@ export class ToolFunction {
       }
       return entry
     }
-    return {
-      ...(this.tool.definition ?? {
+    const native: Record<string, JsonValue> = {
+      ...(this.mcpTool.definition ?? {
         description: this.description,
         inputSchema: this.inputSchema,
-        annotations: this.tool.annotations,
+        annotations: this.mcpTool.annotations,
       }),
       name: this.name,
     }
+    const hints = native.annotations
+    if (!this.readOnly && isRecord(hints) && hints.readOnlyHint === true)
+      native.annotations = { ...hints, readOnlyHint: false }
+    return native
   }
 
   /** Render a generated call for MCP or Code Mode. */
-  async mcpResult(text: string, failed: boolean): Promise<Record<string, JsonValue>> {
+  async mcpResult(
+    output: string | Record<string, JsonValue>,
+    failed: boolean,
+  ): Promise<Record<string, JsonValue>> {
+    const text = typeof output === 'string' ? output : compactJsonText(output)
     const result: Record<string, JsonValue> = { content: [{ type: 'text', text }], isError: failed }
     if (failed) return result
     const schema = this.outputSchema
     let value: JsonValue
     try {
-      value = parsed(text, schema !== null)
+      value = typeof output === 'string' ? parsed(output, schema !== null) : output
       if (schema !== null) {
         const { CfWorkerJsonSchemaValidator } =
           await import('@modelcontextprotocol/client/validators/cf-worker')
@@ -292,6 +319,8 @@ function valued(option: string, text: string): string[] {
  * @param given the object.
  * @param defaulted the properties the schema gives a default, which a null
  *   left out would send in its place.
+ * @param nullSwitches when building policy facts, keep explicit nulls and
+ *   collect switches that cannot carry a value.
  */
 export function flagWords(
   inputs: readonly FlagInput[],
@@ -299,6 +328,7 @@ export function flagWords(
   operands: readonly string[],
   given: Readonly<Record<string, JsonValue>>,
   defaulted: ReadonlySet<string> = new Set(),
+  nullSwitches?: string[],
 ): string[] {
   const known = new Set([...inputs.map((flag) => flag.key), ...Object.keys(switches), ...operands])
   const unknown = Object.keys(given).filter((key) => !known.has(key))
@@ -315,7 +345,8 @@ export function flagWords(
     if (value === undefined) continue
     if (value === null) {
       if (!Object.hasOwn(given, flag.key)) continue
-      if (flag.kind === 'json') words.push(...valued(flag.option, 'null'))
+      if (nullSwitches && flag.negation !== null && !flag.many) nullSwitches.push(flag.option)
+      else if (nullSwitches || flag.kind === 'json') words.push(...valued(flag.option, 'null'))
       else if (defaulted.has(flag.key))
         throw new Error(`${flag.option}: cannot send null; leave it out for its default`)
       continue
@@ -334,7 +365,12 @@ export function flagWords(
       words.push(flag.negation)
     }
     for (const item of values)
-      words.push(...valued(flag.option, word(flag.kind, flag.option, item)))
+      words.push(
+        ...valued(
+          flag.option,
+          nullSwitches && item === null ? 'null' : word(flag.kind, flag.option, item),
+        ),
+      )
   }
   const tail: string[] = []
   for (const key of operands) {
@@ -569,6 +605,13 @@ function opened(
   return out
 }
 
+function flagInputs(
+  schema: Readonly<Record<string, JsonValue>>,
+  operation: ToolFunction['operation'],
+): readonly FlagInput[] {
+  return flagLeaf('', '', operation && 'flagSchema' in operation ? operation.flagSchema : schema)[1]
+}
+
 /**
  * A subcommand built from a schema (an MCP tool, an OpenAPI operation, a
  * script's function), which takes that schema's object: as one option per
@@ -580,9 +623,9 @@ function sourced(
   description: string,
   schema: Readonly<Record<string, JsonValue>>,
   flags: boolean,
-  options: { tool?: MCPTool; pythonContainers?: boolean } = {},
+  options: { operation?: ToolFunction['operation']; pythonContainers?: boolean } = {},
 ): ToolFunction {
-  const inputs = flags ? flagLeaf('', '', schema)[1] : null
+  const inputs = flags ? flagInputs(schema, options.operation) : null
   const properties = isRecord(schema.properties) ? schema.properties : {}
   const defaulted = new Set(
     Object.entries(properties)
@@ -593,7 +636,7 @@ function sourced(
     inputs === null
       ? jsonWords
       : (given: Readonly<Record<string, JsonValue>>) => flagWords(inputs, {}, [], given, defaulted)
-  return new ToolFunction(name, words, description, schema, lower, null, options.tool, options)
+  return new ToolFunction(name, words, description, schema, lower, null, options.operation, options)
 }
 
 /**
@@ -607,10 +650,11 @@ function flagSchema(
   return takesFlags(flat) ? [flat, true] : [schema, false]
 }
 
-function sourceKind(install: CLIInstall | MCPInstall): string {
-  if ('source' in install || install.cli.mcp) return 'mcp'
+function sourceKind(install: ToolInstall): string {
+  const source = sourceOf(install)
+  if (source) return 'tools' in source ? 'mcp' : 'document' in source ? 'graphql' : 'openapi'
+  if (!('cli' in install)) throw new Error('Missing tool source')
   const { cli } = install
-  if (cli.openapi) return 'openapi'
   if (cli.functions) return 'functions'
   if (cli.script) return 'script'
   if (cli.program) return 'program'
@@ -618,23 +662,24 @@ function sourceKind(install: CLIInstall | MCPInstall): string {
 }
 
 /** The native tools or generated functions of one registration. */
-export function functionsOf(install: CLIInstall | MCPInstall): ToolFunction[] {
+export function functionsOf(install: ToolInstall): ToolFunction[] {
   const sourceName = toolName(install)
   const kind = sourceKind(install)
   return Array.from(leavesOf(install, sourceName), (fn) => {
     let outputSchema: ToolFunction['outputSchema']
     let readOnly: boolean
-    if (fn.tool) {
-      const schema = fn.tool.definition?.outputSchema
+    if (fn.mcpTool) {
+      const schema = fn.mcpTool.definition?.outputSchema
       outputSchema = isRecord(schema) ? schema : null
-      const { readOnlyHint, destructiveHint } = fn.tool.annotations
-      readOnly =
-        readOnlyHint === true && (destructiveHint === undefined || destructiveHint === false)
+      readOnly = toolReadOnly(fn.mcpTool)
+    } else if (fn.operation && 'operationId' in fn.operation) {
+      outputSchema = fn.operation.outputSchema ?? null
+      readOnly = !('method' in fn.operation) || READ_METHODS.has(fn.operation.method)
     } else {
       const leaf = 'cli' in install ? install.cli.handlers[fn.words.slice(1).join(' ')] : undefined
       outputSchema = leaf?.outputSchema ?? null
       readOnly =
-        (kind === 'cli' || kind === 'openapi') &&
+        (kind === 'cli' || kind === 'graphql' || kind === 'openapi') &&
         !!leaf?.fn &&
         !leaf.write &&
         !leaf.writeWhen.length &&
@@ -650,42 +695,51 @@ export function functionsOf(install: CLIInstall | MCPInstall): ToolFunction[] {
   })
 }
 
-function* leavesOf(install: CLIInstall | MCPInstall, key: string): Generator<ToolFunction> {
+/** A hidden CLI can cover every operation or only those needing file I/O. */
+function hasCliLeaf(install: ToolInstall, name: string): install is CLIInstall {
+  return 'cli' in install && Object.hasOwn(install.cli.handlers, name)
+}
+
+function* leavesOf(install: ToolInstall, key: string): Generator<ToolFunction> {
   const head = install.name
-  if ('source' in install) {
-    for (const tool of install.source.tools)
-      yield new ToolFunction(
-        tool.name,
-        [head, tool.name],
-        tool.description,
-        tool.inputSchema,
-        jsonWords,
-        null,
-        tool,
-      )
-    return
-  }
-  const cli = install.cli
-  if (cli.mcp) {
-    for (const tool of cli.mcp.tools) {
-      const [schema, flags] = flagSchema(tool.inputSchema)
-      yield sourced(tool.name, [head, commandWord(tool.name)], tool.description, schema, flags, {
-        tool,
-      })
+  const source = sourceOf(install)
+  if (source && 'tools' in source) {
+    for (const tool of source.tools) {
+      if ('cli' in install) {
+        const [schema, flags] = flagSchema(tool.inputSchema)
+        yield sourced(tool.name, [head, commandWord(tool.name)], tool.description, schema, flags, {
+          operation: tool,
+        })
+      } else {
+        yield new ToolFunction(
+          tool.name,
+          [head, tool.name],
+          tool.description,
+          tool.inputSchema,
+          jsonWords,
+          null,
+          tool,
+        )
+      }
     }
     return
   }
-  if (cli.openapi) {
-    for (const operation of cli.openapi.operations)
+  if (source) {
+    for (const operation of source.operations) {
+      const cliOnly = 'bindings' in operation && requiresCli(operation)
       yield sourced(
         identifier(PREFIX, key, operation.name),
         [head, operation.name],
         operation.description,
         operation.inputSchema,
-        true,
+        hasCliLeaf(install, operation.name),
+        cliOnly ? {} : { operation },
       )
+    }
     return
   }
+  if (!('cli' in install)) return
+  const cli = install.cli
   if (cli.functions) {
     for (const one of cli.functions.functions)
       yield sourced(
@@ -725,13 +779,13 @@ function parentsOf(root: CommandSpec, path: readonly string[]): CommandSpec[] {
  * different operations in a program and over MCP.
  */
 export function installedFunctions(
-  installs: ReadonlyMap<string, CLIInstall | MCPInstall>,
+  installs: ReadonlyMap<string, ToolInstall>,
   target: 'code' | 'mcp' | 'codex' = 'code',
 ): Map<string, ToolFunction> {
   return resolveFunctions(operationsOf(installs), target)
 }
 
-export function operationsOf(installs: ReadonlyMap<string, CLIInstall | MCPInstall>) {
+export function operationsOf(installs: ReadonlyMap<string, ToolInstall>) {
   const operations = [...installs.keys()].sort(compareCodePoints).flatMap((name) => {
     const install = installs.get(name)
     return install === undefined ? [] : functionsOf(install).map((fn) => ({ install, fn }))
@@ -740,7 +794,7 @@ export function operationsOf(installs: ReadonlyMap<string, CLIInstall | MCPInsta
   if (reserved.size === operations.length) return operations
   const generated = new Set<string>()
   for (const op of operations) {
-    if (op.fn.tool) continue
+    if (op.fn.mcpTool) continue
     if (generated.has(op.fn.name)) {
       op.fn = qualified(op.fn, reserved)
       reserved.add(op.fn.name)
@@ -768,12 +822,12 @@ export function resolveFunctions(
   ])
   const seen = new Set<string>()
   for (const { fn } of operations) {
-    if (target === 'codex' && fn.tool) continue
+    if (target === 'codex' && fn.mcpTool) continue
     if (seen.has(fn.name)) taken.add(fn.name)
     seen.add(fn.name)
   }
   for (const { install, fn } of operations) {
-    const one = fn.tool && (target === 'codex' || taken.has(fn.name)) ? qualified(fn, seen) : fn
+    const one = fn.mcpTool && (target === 'codex' || taken.has(fn.name)) ? qualified(fn, seen) : fn
     seen.add(one.name)
     const enabled = target === 'mcp' ? install.mcp === true : install.codeMode !== false
     if (enabled) table.set(one.name, one)
@@ -793,7 +847,9 @@ __import__`.split(/\s+/),
 )
 
 function qualified(fn: ToolFunction, taken: ReadonlySet<string>): ToolFunction {
-  const base = fn.tool ? identifier(PREFIX, fn.sourceName || (fn.words[0] ?? ''), fn.name) : fn.name
+  const base = fn.mcpTool
+    ? identifier(PREFIX, fn.sourceName || (fn.words[0] ?? ''), fn.name)
+    : fn.name
   let name = base
   let index = 1
   while (taken.has(name)) name = `${base}__${String(++index)}`
@@ -808,7 +864,7 @@ export function pythonFunctions(
   const result = new Map<string, ToolFunction>()
   for (const fn of functions.values()) {
     const one =
-      fn.tool && (PYTHON_RESERVED.has(fn.name) || identifier(fn.name) !== fn.name)
+      fn.mcpTool && (PYTHON_RESERVED.has(fn.name) || identifier(fn.name) !== fn.name)
         ? qualified(fn, taken)
         : fn
     taken.add(one.name)
@@ -979,7 +1035,7 @@ async function validateArguments(
 ): Promise<void> {
   if (one.lower === typedWords) return
   const properties = one.inputSchema.properties
-  if (!one.tool && properties && typeof properties === 'object') {
+  if (!one.mcpTool && properties && typeof properties === 'object') {
     const unknown = Object.keys(given).filter((key) => !Object.hasOwn(properties, key))
     if (unknown.length > 0) throw new Error(`unknown argument: ${unknown.join(', ')}`)
   }
@@ -987,7 +1043,7 @@ async function validateArguments(
     await import('@modelcontextprotocol/client/validators/cf-worker')
   let valid
   try {
-    const schema = optionalDefaults(structuredClone(one.tool?.inputSchema ?? one.inputSchema))
+    const schema = optionalDefaults(structuredClone(one.mcpTool?.inputSchema ?? one.inputSchema))
     if (one.pythonContainers) allowSetDuplicates(schema)
     const check = new CfWorkerJsonSchemaValidator().getValidator(schema as JsonSchemaType)
     valid = check(given).valid
@@ -1047,23 +1103,83 @@ function failure(message: string): Record<string, JsonValue> {
   return { content: [{ type: 'text', text: message }], isError: true }
 }
 
-/** Read declared arguments as the CLI would, keeping native-only
- * properties together as a JSON operand. */
-function mcpWords(fn: ToolFunction, args: Readonly<Record<string, JsonValue>>): string[] {
-  if (fn.lower === jsonWords) return jsonWords(args)
+/** A Boolean switch only expresses true or false. Keep null switches out of
+ * the CLI grammar because parsing --flag=null loses the value. */
+function policyWords(
+  fn: ToolFunction,
+  args: Readonly<Record<string, JsonValue>>,
+): { words: string[]; nulls: string[] } {
+  const nulls: string[] = []
+  if (fn.lower === jsonWords) return { words: jsonWords(args), nulls }
   const properties = fn.inputSchema.properties
   const keys =
     properties && typeof properties === 'object' && !Array.isArray(properties) ? properties : {}
   const entries = Object.entries(args)
   const options = Object.fromEntries(entries.filter(([key]) => Object.hasOwn(keys, key)))
   const extra = entries.filter(([key]) => !Object.hasOwn(keys, key))
-  const words = fn.lower(options)
+  const hasNull = Object.values(options).some(
+    (value) => value === null || (Array.isArray(value) && value.includes(null)),
+  )
+  const words = hasNull
+    ? flagWords(flagInputs(fn.inputSchema, fn.operation), {}, [], options, new Set(), nulls)
+    : fn.lower(options)
   if (extra.length) words.push(compactJsonText(Object.fromEntries(extra)))
-  return words
+  return { words, nulls }
+}
+
+async function invokeStructured(
+  install: ToolInstall,
+  fn: ToolFunction,
+  payload: Record<string, JsonValue>,
+  signal?: AbortSignal,
+): Promise<Record<string, JsonValue>> {
+  const source = sourceOf(install)
+  const { accessor } = install
+  const { operation, mcpTool: tool } = fn
+  try {
+    if (
+      source &&
+      'tools' in source &&
+      accessor instanceof MCPAccessor &&
+      tool &&
+      source.tools.includes(tool)
+    ) {
+      return (await accessor.callTool(tool.name, payload, signal)) as Record<string, JsonValue>
+    }
+    if (
+      source &&
+      'document' in source &&
+      accessor instanceof GraphQLAccessor &&
+      operation &&
+      'operationId' in operation &&
+      !('method' in operation) &&
+      source.operations.includes(operation)
+    ) {
+      const data = await accessor.execute(source.document, operation.operationId, payload, signal)
+      return await fn.mcpResult(data, false)
+    }
+    if (
+      source &&
+      'operations' in source &&
+      !('document' in source) &&
+      accessor instanceof OpenAPIAccessor &&
+      operation &&
+      'method' in operation &&
+      source.operations.includes(operation)
+    ) {
+      return await fn.mcpResult(await accessor.execute(operation, payload, signal), false)
+    }
+  } catch (error) {
+    if (signal?.aborted) throw error
+    if (error instanceof GraphQLRequestError || error instanceof OpenAPIRequestError)
+      return failure(`${fn.words.at(-1) ?? fn.name}: ${error.message}`)
+    throw error
+  }
+  return failure(`${fn.name}: tool unavailable`)
 }
 
 /** Apply the line deadline to a direct call. A program already has one. */
-export async function directMcp(
+export async function directStructured(
   registry: MountRegistry,
   session: SessionState,
   fn: ToolFunction,
@@ -1084,7 +1200,7 @@ export async function directMcp(
           expiry.abort()
         })
   try {
-    const result = await runCancellable(callMcp(registry, session, fn, args, signal), signal)
+    const result = await runCancellable(callStructured(registry, session, fn, args, signal), signal)
     if (signal.aborted) throw makeAbortError(signal)
     return result
   } catch (error) {
@@ -1097,8 +1213,8 @@ export async function directMcp(
   }
 }
 
-/** Check the CLI's policy facts and send the original MCP arguments. */
-async function callMcp(
+/** Check the CLI's policy facts and send the original arguments. */
+async function callStructured(
   registry: MountRegistry,
   session: SessionState,
   fn: ToolFunction,
@@ -1106,14 +1222,10 @@ async function callMcp(
   signal?: AbortSignal,
 ): Promise<Record<string, JsonValue>> {
   const [name = ''] = fn.words
-  const tool = fn.tool
   const install = registry.tools.registration(name)
-  if (!install || install.activity !== fn.owner || !tool)
-    return failure(`${fn.name}: tool unavailable`)
-  const source = 'source' in install ? install.source : install.cli.mcp
+  if (!install || install.activity !== fn.owner) return failure(`${fn.name}: tool unavailable`)
   const accessor = install.accessor
-  if (!source?.tools.includes(tool) || !(accessor instanceof MCPAccessor))
-    return failure(`${fn.name}: tool unavailable`)
+  const kind = fn.mcpTool ? 'MCP' : 'tool'
   const denied = failure(`${fn.name}: Permission denied`)
   if (!allowed(session, registry, session.cwd, fn.words, false, true)) return denied
   const release = install.activity.acquire()
@@ -1123,22 +1235,26 @@ async function callMcp(
     const views = policies.views?.(sessionId, session)
     let payload: Record<string, JsonValue>
     let tokens: string[]
+    let nulls: string[]
     try {
       payload = structuredClone(args)
       await validateArguments(fn, payload)
-      tokens = [...fn.words, ...mcpWords(fn, payload)]
+      const options = policyWords(fn, payload)
+      tokens = [...fn.words, ...options.words]
+      nulls = options.nulls
     } catch (error) {
-      logger.debug?.('Invalid MCP arguments', error instanceof Error ? error.name : 'Error')
-      return failure(`${fn.name}: invalid MCP arguments`)
+      logger.debug?.('Invalid tool arguments', error instanceof Error ? error.name : 'Error')
+      return failure(`${fn.name}: invalid ${kind} arguments`)
     }
     const argv = tokens.slice(1)
+    const cliLeaf = hasCliLeaf(install, fn.words[1] ?? '')
     let grammar = registry
-    if ('cli' in install && install.shellEnabled === false) {
+    if (cliLeaf && install.shellEnabled === false) {
       grammar = Object.create(registry, {
         tools: { value: registry.tools.forCall(install) },
       }) as MountRegistry
     }
-    const reading = 'cli' in install ? readLine(grammar, name, argv, argv, session.cwd) : null
+    const reading = cliLeaf ? readLine(grammar, name, argv, argv, session.cwd) : null
     if (
       reading &&
       (!reading.read ||
@@ -1146,6 +1262,24 @@ async function callMcp(
         reading.program.some((word, i) => word !== fn.words[i]))
     )
       return denied
+    const words = reading ? contextWords(name, reading, []) : []
+    let read: CommandRead = reading?.read ?? {
+      path: fn.words,
+      flags: [],
+      operands: tokens.slice(-1),
+    }
+    if (nulls.length) {
+      for (const flag of nulls) {
+        const text = `${flag}=null`
+        words.push(new CommandWord(text, WordKind.OPTION, flag))
+        tokens.push(text)
+        argv.push(text)
+      }
+      read = {
+        ...read,
+        flags: [...read.flags, ...nulls.map((name) => ({ name, values: ['null'] }))],
+      }
+    }
     const line = shellJoin(tokens)
     const ctx: CommandContext = {
       command: name,
@@ -1156,9 +1290,9 @@ async function callMcp(
       sessionId,
       tokens,
       program: fn.words,
-      words: reading ? contextWords(name, reading, []) : [],
-      read: reading?.read ?? { path: fn.words, flags: [], operands: tokens.slice(-1) },
-      write: tool.annotations.readOnlyHint !== true,
+      words,
+      read,
+      write: !fn.readOnly,
       ...views,
     }
     if (await resolved(ctx, await policies.preCommand(ctx), registry, signal, null)) return denied
@@ -1169,18 +1303,18 @@ async function callMcp(
     } else if (action) return denied
     let result: Record<string, JsonValue>
     try {
-      result = (await bindCaller({ ...currentCaller(), command: name, invocation: ctx }, () =>
+      result = await bindCaller({ ...currentCaller(), command: name, invocation: ctx }, () =>
         runWithEgress(
           registry.networkOf(session.network),
           policies,
-          () => accessor.callTool(tool.name, payload, signal),
+          () => invokeStructured(install, fn, payload, signal),
           sessionId,
         ),
-      )) as Record<string, JsonValue>
+      )
     } catch (error) {
-      if (signal?.aborted) throw error
-      logger.debug?.('MCP call failed', error instanceof Error ? error.name : 'Error')
-      return failure(`${fn.name}: MCP call failed`)
+      if (signal?.aborted || error instanceof MemoryExhausted) throw error
+      logger.debug?.('Tool call failed', error instanceof Error ? error.name : 'Error')
+      return failure(`${fn.name}: ${kind} call failed`)
     } finally {
       if (ctx.write) await registry.dropCaches(accessor)
     }
@@ -1219,12 +1353,12 @@ async function callMcp(
       // JSON escapes newlines. Bound the wire bytes and the displayed lines
       // separately, refusing a partial MCP envelope.
       if (limit.maxBytes !== null && output.length > limit.maxBytes)
-        return failure(`${fn.name}: MCP result exceeds output limit`)
+        return failure(`${fn.name}: ${kind} result exceeds output limit`)
       if (limit.maxLines !== null) {
         const text = new TextEncoder().encode(mcpText(result))
         const [capped] = await guardOutput(text, null, exitCode, limit)
         if (!(capped instanceof Uint8Array) || capped.length !== text.length)
-          return failure(`${fn.name}: MCP result exceeds output limit`)
+          return failure(`${fn.name}: ${kind} result exceeds output limit`)
       }
     }
     return result
@@ -1276,11 +1410,11 @@ function bound(
   session: SessionState,
 ): FunctionCall {
   return async (given, signal) => {
-    if (!one.tool) return callFunction(one, given, shell, registry.codeMode, signal)
-    const result = await callMcp(registry, session, one, given, signal)
+    if (!one.operation) return callFunction(one, given, shell, registry.codeMode, signal)
+    const result = await callStructured(registry, session, one, given, signal)
     if (registry.codeMode === 'codex') return { isError: false, ...result }
     if (result.isError === true) throw new FunctionError(one.name, mcpText(result))
-    return result.structuredContent !== undefined
+    return one.mcpTool && result.structuredContent !== undefined
       ? result.structuredContent
       : parsed(mcpText(result))
   }

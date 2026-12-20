@@ -56,6 +56,7 @@ from mirage.io.stream import (
     OutputStream,
     SharedStdin,
     close_quietly,
+    drain,
     ensure_stream,
     materialize,
 )
@@ -64,6 +65,7 @@ from mirage.io.types import (
     ClosedPipe,
     IOResult,
     OutputState,
+    PathRecord,
     UnreadableInput,
 )
 from mirage.rs.find import FindExpr
@@ -1112,7 +1114,8 @@ async def _apply_find_actions(
         if warned:
             io.stderr = warned + await materialize(io.stderr)
         return stdout
-    await materialize(stdout)
+    # Only the rows act; the lines the selection rendered are not kept.
+    await drain(stdout)
     io.stderr = warned + await materialize(io.stderr) or None
     if sink is not None and expr.execs and io.stderr:
         # The walk ended before any -exec runs, so what it said goes out
@@ -1126,30 +1129,21 @@ async def _apply_find_actions(
     if records is None:
         _refuse(io, b"find: actions require structured matches\n")
         return None
+    # The rows are the actions' alone from here, each let go once it acted.
+    io.records = None
     # The rows arrive in operand order, each naming the start point it was
     # found under; with no operand that is the working directory, which
     # prints as `.`.
     cwd_start = PathSpec(virtual=cwd, directory=cwd, vfs_path="", raw_path=".")
-    matches = [
-        (
-            record.path,
-            starts[record.run]
-            if starts and record.run < len(starts)
-            else cwd_start,
-            record.actions,
-        )
-        for record in (
-            sorted(
-                records,
-                key=lambda r: (
-                    r.run,
-                    depth_first_order(r.path.raw_path or r.path.virtual),
-                ),
+    if reorders:
+        records.sort(
+            key=lambda r: (
+                r.run,
+                depth_first_order(r.path.raw_path or r.path.virtual),
             )
-            if reorders
-            else records
         )
-    ]
+    matches: list[PathRecord | None] = list(records)
+    records.clear()
     # An expression with no action of its own prints, which is the one
     # implicit action -depth reorders.
     actions = (
@@ -1291,7 +1285,16 @@ async def _apply_find_actions(
         nonlocal failed, walked
         walked = True
         stopped = False
-        for match, start, places in matches:
+        for row, record in enumerate(matches):
+            if record is None:
+                continue
+            matches[row] = None
+            match, places = record.path, record.actions
+            start = (
+                starts[record.run]
+                if starts and record.run < len(starts)
+                else cwd_start
+            )
             path = match.raw_path or match.virtual
             if in_dirs:
                 # The reference runs a directory's -execdir batch as its

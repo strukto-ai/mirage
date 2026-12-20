@@ -189,6 +189,46 @@
       "flags": [
         "c"
       ]
+    },
+    {
+      "id": "cut_output_delimiter_parts_touching_ranges",
+      "seq": 20070211,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( printf 'abcd\\n' | cut -c1-2,3-4 --output-delimiter=:; printf 'abcd\\n' | cut -c1,2 --output-delimiter=:; printf 'abcd\\n' | cut -c1-3,2-4 --output-delimiter=:; printf 'abcde\\n' | cut --complement -c2,3 --output-delimiter=: )",
+      "expect": {
+        "exit": 0,
+        "stdout": "ab:cd\na:b\nabcd\na:de\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
+        "complement",
+        "output-delimiter"
+      ]
     }
   ]
 }

@@ -12,11 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
 import logging
 from collections.abc import (
+    AsyncGenerator,
+    AsyncIterable,
     AsyncIterator,
     Awaitable,
     Callable,
+    Generator,
+    Iterable,
+    Iterator,
     Mapping,
     Sequence,
 )
@@ -86,6 +92,8 @@ logger = logging.getLogger(__name__)
 # The operands a program reads its standard input by: `-`, and the paths
 # that name descriptor 0.
 STDIN_NAMES = frozenset({"-", *STDIN_PATHS})
+# How many planned members one ``members`` reply hands over.
+MEMBER_BATCH = 1024
 
 # Combine a batch only when all its fragments fit in one ordinary chunk.
 READ_BATCH = 256
@@ -202,6 +210,27 @@ class StreamHost:
         # removed at close when it ends first.
         self.scratch: set[str] = set()
         self.errors = ByteSpool()
+        self.planner: (
+            Callable[[], Iterable[JsonValue] | AsyncIterable[JsonValue]] | None
+        ) = None
+        self.planned: Iterator[JsonValue] | AsyncIterator[JsonValue] | None = (
+            None
+        )
+
+    def plan(
+        self,
+        members: Callable[[], Iterable[JsonValue] | AsyncIterable[JsonValue]],
+    ) -> None:
+        """Hand what the command planned to the stream a batch at a time as
+        it asks, each pass from the first member, so neither its config nor
+        its memory holds the whole plan, and a member is made only when its
+        batch is asked for.
+
+        Args:
+            members (Callable[[], Iterable[JsonValue] | AsyncIterable[JsonValue]]):
+                makes the plan, in order, once for each pass the stream takes.
+        """
+        self.planner = members
 
     async def stdin_view(
         self, name: PathSpec | None = None
@@ -403,6 +432,32 @@ class StreamHost:
         if op == "memory":
             check_memory(int(str(request["size"])))
             return Served({})
+        if op == "members":
+            if request.get("start") is True and self.planner is not None:
+                await _finish_plan(self.planned)
+                members = self.planner()
+                self.planned = (
+                    iter(members)
+                    if isinstance(members, Iterable)
+                    else aiter(members)
+                )
+            planned = self.planned
+            if planned is None:
+                raise RuntimeError(
+                    "the stream asked for a plan the command never gave"
+                )
+            batch: list[JsonValue] = []
+            ended = False
+            while not ended and len(batch) < MEMBER_BATCH:
+                try:
+                    batch.append(
+                        next(planned)
+                        if isinstance(planned, Iterator)
+                        else await anext(planned)
+                    )
+                except (StopIteration, StopAsyncIteration):
+                    ended = True
+            return Served({"end": ended}, json.dumps(batch).encode())
         if op == "walls":
             times = request.get("times")
             return Served(
@@ -874,9 +929,9 @@ class StreamHost:
         return Served(reply, output=stdout)
 
     async def close(self) -> None:
-        """Let go of every input, spool and uncommitted write, and remove
-        every scratch file the stream left, as a run cancelled or failed
-        partway leaves them."""
+        """Let go of the plan and every input, spool and uncommitted write,
+        and remove every scratch file the stream left, as a run cancelled or
+        failed partway leaves them."""
         writers = list(self.outputs.values())
         self.outputs.clear()
         for writer in writers:
@@ -893,6 +948,8 @@ class StreamHost:
         self.spools.clear()
         for spool in spools:
             await spool.close()
+        planned, self.planned = self.planned, None
+        await _finish_plan(planned)
 
 
 async def hosted_stream(
@@ -947,6 +1004,15 @@ async def _close(source: AsyncIterator[bytes]) -> None:
     close = getattr(source, "aclose", None)
     if close is not None:
         await close()
+
+
+async def _finish_plan(
+    planned: Iterator[JsonValue] | AsyncIterator[JsonValue] | None,
+) -> None:
+    if isinstance(planned, AsyncGenerator):
+        await planned.aclose()
+    elif isinstance(planned, Generator):
+        planned.close()
 
 
 __all__ = ["StreamHost", "hosted_stream", "tell_errors"]

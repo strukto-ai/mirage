@@ -184,7 +184,7 @@ describe('functionsOf', () => {
     }
   })
 
-  it('keeps the static effect and identity alongside the registered result schema', () => {
+  it('keeps the static effect and identity alongside the registered result schema', async () => {
     const outputSchema = { type: 'object', properties: { id: { type: 'integer' } } }
     const pager = installOf(
       'pager',
@@ -236,9 +236,25 @@ describe('functionsOf', () => {
       })
     }
     expect(entries.get('ambiguous')?.annotations).toEqual({
-      readOnlyHint: true,
+      readOnlyHint: false,
       destructiveHint: true,
     })
+    expect(tools.at(-1)?.annotations.readOnlyHint).toBe(true)
+    const ws = new Workspace({})
+    try {
+      ws.registerCli('pager', pager.cli)
+      for (const verb of ['list', 'raw', 'ack']) {
+        const [match] = await ws.tools.search(`pager ${verb}`, { cli: true, limit: 1 })
+        expect(match?.outputSchema).toEqual(outputSchema)
+        expect(match?.readOnlyHint).toBe(verb === 'list')
+      }
+      const agent = await ws.session('agent', {
+        profile: SessionProfile({ commands: { pager: 'deny' } }),
+      })
+      expect(await agent.tools.search('pager')).toEqual([])
+    } finally {
+      await ws.close()
+    }
   })
 
   it('names a CLI function after its install and verbs and keeps the MCP tool name', () => {
@@ -731,6 +747,41 @@ except NameError:
     }
   })
 
+  it('treats conflicting MCP hints as writes on every interface', async () => {
+    const tool = {
+      name: 'replace_items',
+      inputSchema: { type: 'object' as const },
+      outputSchema: { type: 'object' as const, properties: { id: { type: 'integer' } } },
+      annotations: { readOnlyHint: true, destructiveHint: true },
+    }
+    const mcp = await servedMcp([tool])
+    const ws = new Workspace(
+      {},
+      {
+        policies: [
+          {
+            preCommand(ctx) {
+              return ctx.write ? { kind: 'deny', reason: 'writes disabled' } : null
+            },
+          },
+        ],
+      },
+    )
+    try {
+      await ws.registerMcp('fruit', bearerConfig(mcp), { cli: 'market' })
+      const [match] = await ws.tools.search(tool.name)
+      if (!match?.cli || !match.mcp) throw new Error('missing operation')
+      expect(match.outputSchema).toEqual(tool.outputSchema)
+      expect(match.readOnlyHint).toBe(false)
+      expect((await ws.tools.call(match.mcp, {})).isError).toBe(true)
+      expect((await ws.shell(match.cli)).exitCode).toBe(126)
+      expect(mcp.started).toEqual([])
+    } finally {
+      await ws.close()
+      await mcp.close()
+    }
+  })
+
   it('applies native policy gates to both requests and replies', async () => {
     const mcp = await servedMcp()
     const ws = new Workspace(
@@ -1036,6 +1087,37 @@ except NameError:
     }
   })
 
+  it('keeps argument rules for a hidden OpenAPI CLI', async () => {
+    const api = await servedOpenapi()
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      const config = { spec: api.specUrl, base_url: api.url }
+      ws.registerCli('items', await openapiCli(config), config, { shell: false, mcp: true })
+      const session = await ws.session('restricted', {
+        profile: SessionProfile({
+          commands: { items: { 'create-item': { '--name': { values: { admin: 'deny' } } } } },
+        }),
+      })
+      const create = session.tools.mcp.get('mcp__items__create_item')
+      if (!create) throw new Error('missing create_item')
+      const blocked = await create.execute({ name: 'admin' })
+      expect(blocked.isError).toBe(true)
+      expect(blocked.content[0]?.text).toContain('Permission denied')
+      const result = await session.tools.codeExecute(
+        'monty',
+        'print((await mcp__items__create_item(name="admin"))["isError"])',
+      )
+      expect(result.content[0]?.text).toBe('True\n')
+      expect(api.requests).toEqual([])
+      expect((await create.execute({ name: 'pear' })).isError).toBeFalsy()
+      expect(api.requests.map((r) => JSON.parse(r.body) as unknown)).toEqual([{ name: 'pear' }])
+      expect((await session.shell('items create-item --name=pear')).exitCode).toBe(127)
+    } finally {
+      await ws.close()
+      await api.close()
+    }
+  }, 30_000)
+
   it('keeps argument rules for a hidden MCP CLI', async () => {
     const mcp = await servedMcp()
     const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
@@ -1257,7 +1339,9 @@ print((await mcp__west__list_items())["content"][0]["text"])
 
   it("takes an MCP tool's own arguments, as options or as one JSON object", () => {
     const [add, any] = functionsOf(installOf('items', ITEMS))
-    expect(add?.inputSchema).toBe(ITEMS.mcp?.tools[0]?.inputSchema)
+    expect(add?.inputSchema).toBe(
+      ITEMS.source && 'tools' in ITEMS.source && ITEMS.source.tools[0]?.inputSchema,
+    )
     expect(
       add?.line({ name: 'pear', count: 2, urgent: false, tags: ['x', 'y'], meta: { a: 1 } }),
     ).toBe('items add-item --name=pear --count=2 --no-urgent --tags=x --tags=y \'--meta={"a":1}\'')
@@ -1425,6 +1509,21 @@ describe('callFunction', () => {
     const items = table.get('mcp__items__list_items')
     const pages = table.get('mcp__items__list_pages')
     if (!items || !pages) throw new Error('missing OpenAPI operation')
+    const ws = new Workspace({})
+    try {
+      const config = { spec: 'https://example.invalid/spec', base_url: 'https://example.invalid' }
+      ws.registerCli('items', cli, config, { mcp: true })
+      for (const [fn, schema] of [
+        [items, rows],
+        [pages, page],
+      ] as const) {
+        const [match] = await ws.tools.search(fn.name, { mcp: true, limit: 1 })
+        expect(match?.outputSchema).toEqual(schema)
+        expect(match?.readOnlyHint).toBe(true)
+      }
+    } finally {
+      await ws.close()
+    }
     const wrapped = { type: 'object', properties: { result: rows }, required: ['result'] }
     for (const [fn, outputSchema] of [
       [pages, page],

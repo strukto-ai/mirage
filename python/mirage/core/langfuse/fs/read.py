@@ -12,21 +12,26 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Any
 
 from mirage.accessor.langfuse import LangfuseAccessor
 from mirage.core.hierarchy.fs.read import make_read
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.langfuse.client import (
-    fetch_dataset_items,
+    LangfuseApiError,
+    dataset_item_pages,
     fetch_dataset_runs,
     fetch_or_enoent,
     fetch_prompt,
     fetch_trace,
 )
+from mirage.core.langfuse.constants import PAGE_SIZE
 from mirage.core.langfuse.scope import detect_scope
 from mirage.core.render.json import json_bytes, jsonl_bytes
 from mirage.errors.fs import enoent
+from mirage.io.types import materialize
 from mirage.types import FileStat, PathSpec
 
 
@@ -94,20 +99,6 @@ async def _read_prompt_version(
     return json_bytes(data)
 
 
-async def _read_dataset_items(
-    accessor: LangfuseAccessor,
-    match: ScopeMatch,
-    path: PathSpec,
-    entry: FileStat | None,
-    parent: FileStat | None,
-) -> bytes:
-    items = await fetch_or_enoent(
-        fetch_dataset_items(accessor.api, match.slots["dataset_name"]),
-        path.virtual,
-    )
-    return jsonl_bytes(items)
-
-
 async def _read_dataset_run(
     accessor: LangfuseAccessor,
     match: ScopeMatch,
@@ -131,13 +122,46 @@ async def _read_dataset_run(
     return jsonl_bytes(matched[:1])
 
 
-read = make_read(
+_read_file = make_read(
     detect_scope,
     {
         "trace": _read_trace,
         "session_trace": _read_trace,
         "prompt_version": _read_prompt_version,
-        "dataset_items": _read_dataset_items,
         "dataset_run": _read_dataset_run,
     },
 )
+
+
+async def read_stream(
+    accessor: LangfuseAccessor, path: PathSpec, limit: int | None = None
+) -> AsyncIterator[bytes]:
+    match = detect_scope(path)
+    if match.kind != "dataset_items":
+        yield await _read_file(accessor, path)
+        return
+    pages = dataset_item_pages(
+        accessor.api, match.slots["dataset_name"], limit
+    )
+    try:
+        async with aclosing(pages):
+            async for page in pages:
+                yield jsonl_bytes(page)
+    except LangfuseApiError as exc:
+        if exc.status == 404:
+            raise enoent(path.virtual) from exc
+        raise
+
+
+async def read(
+    accessor: LangfuseAccessor, path: PathSpec, limit: int | None = None
+) -> bytes:
+    return await materialize(read_stream(accessor, path, limit))
+
+
+async def first_lines(
+    accessor: LangfuseAccessor, path: PathSpec, n: int
+) -> bytes | None:
+    if n > PAGE_SIZE or detect_scope(path).kind != "dataset_items":
+        return None
+    return await read(accessor, path, n)

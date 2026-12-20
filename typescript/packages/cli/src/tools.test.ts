@@ -186,6 +186,8 @@ describe('mirage workspace tools', () => {
         code_mode: { monty: 'read_wiki_structure', quickjs: 'mcp__deepwiki__read_wiki_structure' },
         description: 'List pages',
         inputSchema: { required: ['repoName'] },
+        readOnlyHint: true,
+        outputSchema: { type: 'array' },
       },
     ]
     const { url, calls } = await toolRoute({ items })
@@ -217,7 +219,9 @@ describe('mirage workspace tools', () => {
       '  MCP  read_wiki_structure',
       '  Monty  read_wiki_structure',
       '  QuickJS  mcp__deepwiki__read_wiki_structure',
+      '  Read-only hint  yes',
       '  Input  {"required":["repoName"]}',
+      '  Output  {"type":"array"}',
     ])
   })
 

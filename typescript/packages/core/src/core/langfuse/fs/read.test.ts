@@ -17,7 +17,7 @@ import { LangfuseAccessor } from '../../../accessor/langfuse.ts'
 import { PathSpec } from '../../../types.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { LangfuseApiError, type LangfuseTransport } from '../client.ts'
-import { read } from './read.ts'
+import { read, readStream, firstLines } from './read.ts'
 
 const DEC = new TextDecoder()
 
@@ -165,10 +165,64 @@ describe('langfuse read error mapping', () => {
 })
 
 describe('langfuse read dataset items', () => {
+  const items = spec('/datasets/qa/items.jsonl')
+
+  it('closes before the next page and reopens from page one', async () => {
+    const pages: number[] = []
+    const over = accessor({
+      request(_path, { page } = {}) {
+        pages.push(Number(page))
+        const ids = page === 1 ? ['one', 'two'] : ['three']
+        return Promise.resolve({ meta: { page, totalPages: 2 }, data: ids.map((id) => ({ id })) })
+      },
+    })
+    const stream = readStream(over, items)
+    expect(DEC.decode((await stream.next()).value as Uint8Array)).toBe(
+      '{"id":"one"}\n{"id":"two"}\n',
+    )
+    await stream.return(undefined)
+    expect(pages).toEqual([1])
+    expect(DEC.decode(await read(over, items))).toBe('{"id":"one"}\n{"id":"two"}\n{"id":"three"}\n')
+    expect(pages).toEqual([1, 1, 2])
+  })
+
+  it('requests only the first item for head', async () => {
+    const transport = new RecordingTransport({
+      '/api/public/dataset-items': { meta: { page: 1, totalPages: 101 }, data: [{ id: 'one' }] },
+    })
+    expect(DEC.decode((await firstLines(accessor(transport), items, 1)) ?? undefined)).toBe(
+      '{"id":"one"}\n',
+    )
+    expect(await firstLines(accessor(transport), items, 101)).toBeNull()
+    expect(transport.queries).toEqual([{ datasetName: 'qa', limit: 1, page: 1 }])
+  })
+
+  it.each([
+    { meta: { page: 1, totalPages: 2 }, data: [{ id: 'one' }] },
+    { meta: { page: 2, totalPages: 2 }, data: [] },
+    new LangfuseApiError('unavailable', [], 503),
+  ])('propagates invalid and failed second pages', async (second) => {
+    const over = accessor({
+      request(_path, { page } = {}) {
+        if (page === 1)
+          return Promise.resolve({ meta: { page: 1, totalPages: 2 }, data: [{ id: 'one' }] })
+        return second instanceof Error ? Promise.reject(second) : Promise.resolve(second)
+      },
+    })
+    await expect(read(over, items)).rejects.toBeInstanceOf(LangfuseApiError)
+  })
+
+  it('reports a missing dataset', async () => {
+    await expect(read(accessor(new ThrowingTransport(404)), items)).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+  })
+
   it('renders items as line-delimited JSON', async () => {
     const transport = new RecordingTransport({
       '/api/public/dataset-items': {
         data: [{ id: 'item-one' }, { id: 'item-two' }],
+        meta: { page: 1, totalPages: 1 },
       },
     })
     const bytes = await read(accessor(transport), spec('/datasets/eval-basic/items.jsonl'))
@@ -178,7 +232,9 @@ describe('langfuse read dataset items', () => {
   })
 
   it('renders an empty dataset as an empty file', async () => {
-    const transport = new RecordingTransport({ '/api/public/dataset-items': { data: [] } })
+    const transport = new RecordingTransport({
+      '/api/public/dataset-items': { data: [], meta: { page: 1, totalPages: 0 } },
+    })
     const bytes = await read(accessor(transport), spec('/datasets/eval-empty/items.jsonl'))
     expect(DEC.decode(bytes)).toBe('')
   })

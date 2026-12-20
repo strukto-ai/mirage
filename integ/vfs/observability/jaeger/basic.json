@@ -71,7 +71,7 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.traceID' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
+      "command": "jq -r '.resourceSpans[0].scopeSpans[0].spans[0].traceId' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
         "stdout": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1\n",
@@ -84,7 +84,7 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.spans[].operationName' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json | sort",
+      "command": "jq -r '.resourceSpans[].scopeSpans[].spans[].name' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json | sort",
       "expect": {
         "exit": 0,
         "stdout": "POST /checkout\ncharge-card\n",
@@ -97,7 +97,7 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.spans | length' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
+      "command": "jq -r '[.resourceSpans[].scopeSpans[].spans[]] | length' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
         "stdout": "2\n",
@@ -105,25 +105,25 @@
       }
     },
     {
-      "id": "jg_trace_parent_ref",
+      "id": "jg_trace_parent_span_id",
       "seq": 610008,
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.spans[] | select(.operationName==\"charge-card\") | .references[0].refType' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
+      "command": "jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name==\"charge-card\") | .parentSpanId' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "CHILD_OF\n",
+        "stdout": "1111111111111111\n",
         "stderr": ""
       }
     },
     {
-      "id": "jg_trace_process_service",
+      "id": "jg_trace_resource_service",
       "seq": 610009,
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.processes.p1.serviceName' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
+      "command": "jq -r '.resourceSpans[].resource.attributes[] | select(.key==\"service.name\") | .value.stringValue' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
         "stdout": "checkout-api\n",
@@ -136,10 +136,10 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.spans[] | select(.operationName==\"POST /checkout\") | .startTime' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
+      "command": "jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name==\"POST /checkout\") | .startTimeUnixNano' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "1767225600000000\n",
+        "stdout": "1767225600000000000\n",
         "stderr": ""
       }
     },
@@ -149,7 +149,7 @@
       "targets": [
         "jaeger"
       ],
-      "command": "jq -r '.spans[] | select(.operationName==\"POST /checkout\") | .tags[] | select(.key==\"http.method\") | .value' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
+      "command": "jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name==\"POST /checkout\") | .attributes[] | select(.key==\"http.method\") | .value.stringValue' /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
         "stdout": "POST\n",

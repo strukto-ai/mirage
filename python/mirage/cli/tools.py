@@ -147,10 +147,18 @@ def _format_matches(items: list["tools.ToolMatch"]) -> str:
         ):
             if name:
                 lines.append(f"  {label}  {name}")
-        schema = json.dumps(
-            item["inputSchema"], ensure_ascii=False, separators=(",", ":")
+        lines.append(
+            f"  Read-only hint  {'yes' if item['readOnlyHint'] else 'no'}"
         )
-        lines.append(f"  Input  {schema}")
+        for label, schema in (
+            ("Input", item["inputSchema"]),
+            ("Output", item.get("outputSchema")),
+        ):
+            if schema is not None:
+                text = json.dumps(
+                    schema, ensure_ascii=False, separators=(",", ":")
+                )
+                lines.append(f"  {label}  {text}")
         matches.append("\n".join(lines))
     return "\n\n".join(matches) or "No matching tools."
 
@@ -217,7 +225,7 @@ def search_cmd(
         None, "--limit", min=1, max=100, help="Maximum matches (default 8)."
     ),
 ) -> None:
-    """Find operations and their input schemas. Combine filters to match any."""
+    """Find operations, schemas and read-only hints. Combine filters to match any."""
     if not query.strip() or len(query) > 256:
         raise typer.BadParameter("use 1 to 256 characters", param_hint="QUERY")
     body: dict[str, Any] = {"query": query}

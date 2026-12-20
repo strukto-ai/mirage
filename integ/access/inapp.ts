@@ -341,6 +341,8 @@ async function steps(
             source: m.source,
             mcp: m.mcp,
             input_type: m.inputSchema.type,
+            read_only: m.readOnlyHint,
+            output_type: m.outputSchema?.type ?? null,
           })),
         })
       } else if (kind === 'call_tool') {

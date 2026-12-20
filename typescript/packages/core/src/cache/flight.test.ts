@@ -83,7 +83,20 @@ async function drain(stream: AsyncIterableIterator<Uint8Array>): Promise<string>
   return text
 }
 
+async function closeDuringPull(): Promise<void> {
+  const source = new Source(['a'])
+  const { flight: shared, kept } = flight(source)
+  const reader = shared.reader()
+  const pending = reader.next()
+  await reader.return?.()
+  source.open(0)
+  expect((await pending).done).toBe(true)
+  expect(shared).toMatchObject({ prefix: new Uint8Array() })
+  expect(kept).toEqual([])
+}
+
 describe('StreamFlight', () => {
+  it('discards a late chunk after the last reader closes', closeDuringPull)
   it('replays what is buffered to a late reader and keeps the file', async () => {
     const block = 'a'.repeat(CHUNK_SIZE)
     const source = new Source(['', block, 'b'])

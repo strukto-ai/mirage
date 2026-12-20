@@ -31,3 +31,5 @@
   `2.json`) with the prompt content and metadata.
 - **`datasets/`:** one folder per dataset, with `items.jsonl` (its items) and
   `runs/`, one `.jsonl` file per experiment run.
+  Mirage reads `items.jsonl` one page at a time. A listing leaves its size
+  unknown until a complete read supplies the rendered byte count.

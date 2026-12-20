@@ -22,10 +22,11 @@ import * as z from 'zod'
 import { enoent, isAborting } from '../../errors/fs.ts'
 import { LinearApiError } from './errors.ts'
 import type { LinearTransport } from './graphql.ts'
-import { nextCursor, paginateConnection } from './paginate.ts'
+import { connectionPages, nextCursor, paginateConnection } from './paginate.ts'
 import {
   INCOMING_RELATIONS_QUERY,
   OUTGOING_RELATIONS_QUERY,
+  PROJECT_ISSUES_QUERY,
   RELATION_CREATE_MUTATION,
   RELATION_DELETE_MUTATION,
   RELATION_ISSUE_QUERY,
@@ -64,20 +65,30 @@ export async function listTeamIssues(
   transport: LinearTransport,
   teamId: string,
   limit?: number,
-  projects?: readonly string[],
 ): Promise<Record<string, unknown>[]> {
-  if (projects?.length === 0) return []
-  const variables: Record<string, unknown> =
-    projects === undefined ? { teamId } : { teamId, filter: { project: { id: { in: projects } } } }
-  return paginateConnection(transport, TEAM_ISSUES_QUERY, variables, ['team', 'issues'], limit)
+  return paginateConnection(transport, TEAM_ISSUES_QUERY, { teamId }, ['team', 'issues'], limit)
 }
 
-export async function listTeamProjects(
+export function projectIssuePages(
+  transport: LinearTransport,
+  teamId: string,
+  projects: readonly string[],
+): AsyncGenerator<Record<string, unknown>[]> {
+  return connectionPages(
+    transport,
+    PROJECT_ISSUES_QUERY,
+    { teamId, filter: { project: { id: { in: projects } } } },
+    ['team', 'issues'],
+    projects.length === 0 ? 0 : undefined,
+  )
+}
+
+export function teamProjectPages(
   transport: LinearTransport,
   teamId: string,
   limit?: number,
-): Promise<Record<string, unknown>[]> {
-  return paginateConnection(transport, TEAM_PROJECTS_QUERY, { teamId }, ['team', 'projects'], limit)
+): AsyncGenerator<Record<string, unknown>[]> {
+  return connectionPages(transport, TEAM_PROJECTS_QUERY, { teamId }, ['team', 'projects'], limit)
 }
 
 export async function listTeamCycles(

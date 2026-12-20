@@ -165,6 +165,39 @@ impl Config {
             b"\n"
         }
     }
+    /// The same prefix for a line, a replacement or an individual match.
+    #[inline(never)]
+    fn head(
+        &self,
+        label: &Option<Vec<u8>>,
+        selected: bool,
+        number: u64,
+        column: Option<u64>,
+        offset: u64,
+        out: &mut Vec<u8>,
+    ) {
+        let sep = if selected {
+            &self.field_match_separator
+        } else {
+            &self.field_context_separator
+        };
+        if let Some(label) = label {
+            out.extend_from_slice(label);
+            out.extend_from_slice(if self.null { b"\0" } else { sep });
+        }
+        if self.line_numbers {
+            decimal(number, false, 0, out);
+            out.extend_from_slice(sep);
+        }
+        if let Some(column) = column.filter(|_| self.column) {
+            decimal(column, false, 0, out);
+            out.extend_from_slice(sep);
+        }
+        if self.byte_offsets {
+            decimal(offset, false, 0, out);
+            out.extend_from_slice(sep);
+        }
+    }
     fn context(&self) -> bool {
         !self.summary() && !self.passthru && (self.context_before > 0 || self.context_after > 0)
     }
@@ -413,6 +446,7 @@ struct Region {
 }
 
 enum Piece {
+    Literal(&'static [u8]),
     Bytes {
         data: Arc<Vec<u8>>,
         range: Range<usize>,
@@ -427,6 +461,7 @@ enum Piece {
 }
 
 impl Piece {
+    #[inline(never)]
     fn bytes(data: Vec<u8>) -> Self {
         let end = data.len();
         Self::Bytes {
@@ -449,6 +484,13 @@ impl Piece {
     }
     fn poll(&mut self, out: &mut Vec<u8>, budget: &mut usize) -> bool {
         match self {
+            Self::Literal(text) => {
+                let len = text.len().min(*budget);
+                out.extend_from_slice(&text[..len]);
+                *text = &text[len..];
+                *budget -= len;
+                text.is_empty()
+            }
             Self::Bytes { data, range } => {
                 let end = range.end.min(range.start.saturating_add(*budget));
                 out.extend_from_slice(&data[range.start..end]);
@@ -1025,29 +1067,18 @@ impl Printed {
                 return false;
             }
         }
-        let sep = if self.selected {
-            &config.field_match_separator
-        } else {
-            &config.field_context_separator
-        };
         let mut head = Vec::new();
-        if let Some(label) = label {
-            head.extend_from_slice(label);
-            head.extend_from_slice(if config.null { b"\0" } else { sep });
+        config.head(
+            label,
+            self.selected,
+            self.number,
+            self.column,
+            self.offset,
+            &mut head,
+        );
+        if !head.is_empty() {
+            pieces.push_back(Piece::bytes(head));
         }
-        if config.line_numbers {
-            decimal(self.number, false, 0, &mut head);
-            head.extend_from_slice(sep);
-        }
-        if let Some(column) = self.column {
-            decimal(column, false, 0, &mut head);
-            head.extend_from_slice(sep);
-        }
-        if config.byte_offsets {
-            decimal(self.offset, false, 0, &mut head);
-            head.extend_from_slice(sep);
-        }
-        pieces.push_back(Piece::bytes(head));
         if exceeded {
             let granular = config.granular() && self.selected && !self.spans.is_empty();
             if config.max_columns_preview {
@@ -1065,34 +1096,34 @@ impl Printed {
                         .into_bytes(),
                     ));
                 } else {
-                    pieces.push_back(Piece::bytes(b" [... omitted end of long line]".to_vec()));
+                    pieces.push_back(Piece::Literal(b" [... omitted end of long line]"));
                 }
             } else {
-                let notice = if !granular || config.only_matching {
-                    if self.selected {
-                        b"[Omitted long matching line]".to_vec()
-                    } else {
-                        b"[Omitted long context line]".to_vec()
-                    }
+                let notice = if granular && !config.only_matching {
+                    Piece::bytes(
+                        format!("[Omitted long line with {} matches]", self.count).into_bytes(),
+                    )
+                } else if self.selected {
+                    Piece::Literal(b"[Omitted long matching line]")
                 } else {
-                    format!("[Omitted long line with {} matches]", self.count).into_bytes()
+                    Piece::Literal(b"[Omitted long context line]")
                 };
-                pieces.push_back(Piece::bytes(notice));
+                pieces.push_back(notice);
             }
             self.terminated = false;
         } else {
             pieces.push_back(Piece::slice(self.data.clone(), self.range.clone()));
         }
-        pieces.push_back(Piece::bytes(
+        pieces.push_back(Piece::Literal(
             if config.crlf
                 && !config.null_data
                 && self.terminated
                 && !self.cr
                 && !self.use_configured_ending
             {
-                b"\n".to_vec()
+                b"\n"
             } else {
-                config.end().to_vec()
+                config.end()
             },
         ));
         true
@@ -1111,13 +1142,13 @@ struct JsonRecord {
 impl JsonRecord {
     fn poll(&mut self, config: &Config, pieces: &mut VecDeque<Piece>) -> bool {
         if self.stage == 0 {
-            pieces.push_back(Piece::bytes(if self.selected {
-                b"{\"type\":\"match\",\"data\":{\"path\":".to_vec()
+            pieces.push_back(Piece::Literal(if self.selected {
+                b"{\"type\":\"match\",\"data\":{\"path\":"
             } else {
-                b"{\"type\":\"context\",\"data\":{\"path\":".to_vec()
+                b"{\"type\":\"context\",\"data\":{\"path\":"
             }));
             pieces.push_back(Piece::json(self.name.clone(), 0..self.name.len()));
-            pieces.push_back(Piece::bytes(b",\"lines\":".to_vec()));
+            pieces.push_back(Piece::Literal(b",\"lines\":"));
             pieces.push_back(Piece::json(
                 self.record.data.clone(),
                 self.record.content.start..self.record.full_end,
@@ -1138,10 +1169,10 @@ impl JsonRecord {
         }
         if (self.selected != config.invert) && self.index < self.record.found.end {
             let mat = &self.record.matches[self.index];
-            pieces.push_back(Piece::bytes(if self.index == self.record.found.start {
-                b"{\"match\":".to_vec()
+            pieces.push_back(Piece::Literal(if self.index == self.record.found.start {
+                b"{\"match\":"
             } else {
-                b",{\"match\":".to_vec()
+                b",{\"match\":"
             }));
             pieces.push_back(Piece::json(self.record.data.clone(), mat.start..mat.end));
             pieces.push_back(Piece::bytes(
@@ -1155,7 +1186,7 @@ impl JsonRecord {
             self.index += 1;
             return false;
         }
-        pieces.push_back(Piece::bytes(b"]}}\n".to_vec()));
+        pieces.push_back(Piece::Literal(b"]}}\n"));
         true
     }
 }
@@ -2143,8 +2174,8 @@ struct Input {
     offset: u64,
     count: u64,
     selected: u64,
+    /// Leading context waits here until a selected job is ready.
     before: VecDeque<Record>,
-    flush_before: VecDeque<Record>,
     ready: Option<Job>,
     trailing: Option<Job>,
     jobs: VecDeque<Job>,
@@ -2161,9 +2192,8 @@ struct Input {
     /// one before the next search of many lines: the one `next_line`
     /// stopped on, and those kept for before-context.
     line_by_line: usize,
-    /// Under --invert-match, the bytes at the front of `line_by_line`
-    /// whose lines `next_line` found hold no match: the lines it selects,
-    /// each taken as unmatched with no search of its own.
+    /// Bytes at the front of `line_by_line` already known to hold no match,
+    /// kept for leading context or selected under --invert-match.
     clear: usize,
     /// The last line of `line_by_line` holds a match `next_line` found,
     /// and the output needs no more than that it does, so the line is
@@ -2259,7 +2289,6 @@ impl Input {
             count: 0,
             selected: 0,
             before: VecDeque::new(),
-            flush_before: VecDeque::new(),
             ready: None,
             trailing: None,
             jobs: VecDeque::new(),
@@ -2367,7 +2396,7 @@ impl Input {
     /// line search passes them: `next_line` reads as many whole lines as
     /// half the budget reaches at once, every line before the one it stops
     /// on counts as searched and unselected, and that one, with the
-    /// `context_before` lines ahead of it, is left to be searched alone.
+    /// `context_before` lines ahead of it, is left to be processed alone.
     /// Under --invert-match those lines are selected, so each is left to
     /// be taken alone, as unmatched with no search, as grep-searcher sinks
     /// the lines before the next match as inverted matches.
@@ -2454,7 +2483,7 @@ impl Input {
             self.advance(skip, terminator);
         }
         self.line_by_line = alone - skip;
-        self.clear = if config.invert { clear } else { 0 };
+        self.clear = clear - skip;
         self.known_match = known;
         Passed::Lines
     }
@@ -2607,10 +2636,10 @@ impl Input {
         if !config.quiet && self.tally.selected == config.files_only {
             self.pieces
                 .push_back(Piece::slice(self.name.clone(), 0..self.name.len()));
-            self.pieces.push_back(Piece::bytes(if config.null {
-                b"\0".to_vec()
+            self.pieces.push_back(Piece::Literal(if config.null {
+                b"\0"
             } else {
-                config.end().to_vec()
+                config.end()
             }));
         }
     }
@@ -2685,7 +2714,14 @@ impl Input {
             let start = mat.start.min(record.content.end);
             let end = mat.end.min(record.content.end);
             let relative = (start - record.content.start) as u64;
-            self.head(config, record, Some(relative + 1), relative, out);
+            config.head(
+                &self.label,
+                true,
+                record.number,
+                Some(relative + 1),
+                record.offset + relative,
+                out,
+            );
             out.extend_from_slice(&record.data[start..end]);
             out.extend_from_slice(config.end());
         }
@@ -2715,7 +2751,14 @@ impl Input {
                 replaced += mat.start - position;
                 position = mat.end;
                 let relative = replaced as u64;
-                self.head(config, record, Some(relative + 1), relative, out);
+                config.head(
+                    &self.label,
+                    true,
+                    record.number,
+                    Some(relative + 1),
+                    record.offset + relative,
+                    out,
+                );
                 let start = out.len();
                 template.write(&record.data, &record.matches, index, out);
                 replaced += out.len() - start;
@@ -2723,7 +2766,14 @@ impl Input {
             }
         } else {
             let first = record.matches[record.found.start].start - content.start;
-            self.head(config, record, Some(first as u64 + 1), 0, out);
+            config.head(
+                &self.label,
+                true,
+                record.number,
+                Some(first as u64 + 1),
+                record.offset,
+                out,
+            );
             for index in record.found.clone() {
                 let mat = record.matches[index];
                 out.extend_from_slice(&record.data[position..mat.start]);
@@ -2779,41 +2829,6 @@ impl Input {
             .is_some_and(|total| total <= budget)
     }
 
-    /// What a printed piece of `record` starts with, as `Printed` writes it
-    /// for a selected one: its label, line number, column and byte offset,
-    /// as the configuration asks, the offset `relative` past the record's.
-    fn head(
-        &self,
-        config: &Config,
-        record: &OwnedRecord,
-        column: Option<u64>,
-        relative: u64,
-        out: &mut Vec<u8>,
-    ) {
-        let sep = &config.field_match_separator;
-        if let Some(label) = &self.label {
-            out.extend_from_slice(label);
-            out.extend_from_slice(if config.null { b"\0" } else { sep });
-        }
-        if config.line_numbers {
-            crate::commands::builtin::utils::integer::decimal(record.number, false, 0, out);
-            out.extend_from_slice(sep);
-        }
-        if let Some(column) = column.filter(|_| config.column) {
-            crate::commands::builtin::utils::integer::decimal(column, false, 0, out);
-            out.extend_from_slice(sep);
-        }
-        if config.byte_offsets {
-            crate::commands::builtin::utils::integer::decimal(
-                record.offset + relative,
-                false,
-                0,
-                out,
-            );
-            out.extend_from_slice(sep);
-        }
-    }
-
     fn hold(&mut self, record: OwnedRecord, config: &Config) -> Option<OwnedRecord> {
         if config.context() && config.context_before > 0 {
             if self.before.len() == config.context_before {
@@ -2825,14 +2840,11 @@ impl Input {
             Some(record)
         }
     }
-    fn schedule(&mut self, record: Record, selected: bool, config: &Config) {
+    fn schedule(&mut self, record: Record, selected: bool) {
         self.last_printed = Some(record.number);
         self.jobs
             .push_back(Job::Line(LineJob::new(record, selected)));
-        if self.jobs.len() > 1 {
-            debug_assert!(self.jobs.len() <= 2);
-        }
-        let _ = config;
+        debug_assert!(self.jobs.len() <= 2);
     }
     fn accept(
         &mut self,
@@ -2868,7 +2880,7 @@ impl Input {
                 && !config.count_matches
                 && (config.passthru || self.after > 0)
             {
-                self.schedule(record.share(), false, config);
+                self.schedule(record.share(), false);
                 None
             } else {
                 Some(record)
@@ -2929,18 +2941,8 @@ impl Input {
                     <= *budget
             {
                 let before = out.len();
-                let sep = &config.field_match_separator;
-                if let Some(label) = &self.label {
-                    out.extend_from_slice(label);
-                    out.extend_from_slice(if config.null { b"\0" } else { sep });
-                }
-                if config.line_numbers {
-                    crate::commands::builtin::utils::integer::decimal(record.number, false, 0, out);
-                    out.extend_from_slice(sep);
-                }
-                if config.byte_offsets {
-                    crate::commands::builtin::utils::integer::decimal(record.offset, false, 0, out);
-                    out.extend_from_slice(sep);
+                if self.label.is_some() || config.line_numbers || config.byte_offsets {
+                    config.head(&self.label, true, record.number, None, record.offset, out);
                 }
                 out.extend_from_slice(&record.data);
                 if !record.terminated {
@@ -2985,12 +2987,11 @@ impl Input {
                         self.pieces.push_back(Piece::bytes(out));
                     }
                 }
-                self.flush_before = std::mem::take(&mut self.before);
                 self.ready = Some(Job::Line(LineJob::new(record.share(), true)));
                 self.after = config.context_after;
                 None
             } else {
-                self.schedule(record.share(), true, config);
+                self.schedule(record.share(), true);
                 None
             }
         } else if config.passthru && !config.summary() {
@@ -2998,11 +2999,11 @@ impl Input {
                 self.done = true;
                 return Some(record);
             }
-            self.schedule(record.share(), false, config);
+            self.schedule(record.share(), false);
             None
         } else if self.after > 0 {
             self.after -= 1;
-            self.schedule(record.share(), hit, config);
+            self.schedule(record.share(), hit);
             None
         } else {
             self.hold(record, config)
@@ -3172,7 +3173,6 @@ impl Rg {
                 || !state.queued.is_empty()
                 || !state.pieces.is_empty()
                 || !state.jobs.is_empty()
-                || !state.flush_before.is_empty()
                 || state.ready.is_some()
                 || state.trailing.is_some()
                 || state.search.is_some()
@@ -3263,8 +3263,10 @@ impl Rg {
                 budget = budget.saturating_sub(1);
                 continue;
             }
-            if let Some(record) = input.flush_before.pop_front() {
-                input.schedule(record, false, config);
+            if input.ready.is_some()
+                && let Some(record) = input.before.pop_front()
+            {
+                input.schedule(record, false);
                 budget -= 1;
                 continue;
             }
@@ -3458,7 +3460,6 @@ impl Rg {
                                 input.pieces.push_back(Piece::bytes(bytes));
                             }
                         }
-                        input.flush_before = std::mem::take(&mut input.before);
                         input.after =
                             if config.max_count.is_some_and(|limit| input.selected > limit) {
                                 input.after.saturating_sub(1)
@@ -3941,6 +3942,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn leading_context_reuses_confirmed_misses_across_groups() {
+        let mut stream =
+            super::Rg::new(br#"{"pattern":"needle","context_before":2,"line_numbers":true}"#)
+                .unwrap();
+        stream.begin(br#"{"binary_mode":"text"}"#).unwrap();
+        let mut out = Vec::new();
+        for chunk in [b"x\na\nb\nneedle\n".as_slice(), b"y\nc\nd\nneedle\ntail\n"] {
+            stream.feed(chunk, &mut out).unwrap();
+            crate::drain_all(&mut stream, &mut out);
+        }
+        stream.finish(&mut out).unwrap();
+        crate::drain_all(&mut stream, &mut out);
+        assert_eq!(out, b"2-a\n3-b\n4:needle\n--\n6-c\n7-d\n8:needle\n");
+        assert!(stream.input.unwrap().scratch.is_none());
     }
 
     #[test]

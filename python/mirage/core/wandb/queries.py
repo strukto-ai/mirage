@@ -11,11 +11,14 @@ RUNS = """query Runs($entity: String!, $project: String!, $cursor: String,
  edges { node { name } cursor } pageInfo { endCursor hasNextPage }
  }}}"""
 
-RUN = """query Run($entity: String!, $project: String!, $run: String!) {
+RUN = """query Run($entity: String!, $project: String!, $run: String!,
+ $config: Boolean!, $summary: Boolean!) {
  project(name: $project, entityName: $entity) { run(name: $run) {
  id name displayName state tags sweepName group jobType commit readOnly
  createdAt heartbeatAt description notes user { id name username email }
  systemMetrics historyLineCount historyKeys fileCount
+ config @include(if: $config)
+ summaryMetrics @include(if: $summary)
  }}}"""
 
 RUN_EXISTS = """query RunExists($entity: String!, $project: String!,
@@ -32,6 +35,12 @@ RUN_SUMMARY = """query RunSummary($entity: String!, $project: String!,
  $run: String!) {
  project(name: $project, entityName: $entity) { run(name: $run) {
  name summaryMetrics
+ }}}"""
+
+RUN_CONFIG_SUMMARY = """query RunConfigSummary($entity: String!, $project: String!,
+ $run: String!) {
+ project(name: $project, entityName: $entity) { run(name: $run) {
+ name config summaryMetrics
  }}}"""
 
 HISTORY_KEYS = """query HistoryKeys($entity: String!, $project: String!,

@@ -12,15 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiskAccessor } from '../../../accessor/disk.ts'
 import { type DirListing, FileType, LINK_TARGET_KEY, PathSpec } from '@struktoai/mirage-core/types'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { readdir } from './readdir.ts'
 import { stat } from './stat.ts'
+
+vi.mock('node:fs/promises', { spy: true })
 
 let root: string
 let accessor: DiskAccessor
@@ -38,12 +40,23 @@ function paths(listing: DirListing, virtual: string): string[] {
   return listing.entries.map((row) => `${base}/${row.name}`)
 }
 
+async function stopOnStatFailure(): Promise<void> {
+  for (let i = 0; i < 65; i++) await writeFile(join(root, String(i)), '')
+  const failure = new Error('stat failed')
+  vi.mocked(lstat).mockClear().mockRejectedValueOnce(failure)
+  await expect(readdir(accessor, spec('/'))).rejects.toBe(failure)
+  expect(lstat).toHaveBeenCalledTimes(32)
+  expect((await readdir(accessor, spec('/'))).entries).toHaveLength(65)
+}
+
 describe('core/disk/fs/readdir', () => {
   it('lists the children sorted', async () => {
     await writeFile(join(root, 'b'), '')
     await writeFile(join(root, 'a'), '')
     expect(paths(await readdir(accessor, spec('/')), '/')).toEqual(['/a', '/b'])
   })
+
+  it('limits outstanding stats and stops scheduling entries on a failure', stopOnStatFailure)
 
   it('answers each row as stat does', async () => {
     await mkdir(join(root, 'sub'))

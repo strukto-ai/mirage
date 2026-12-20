@@ -17,7 +17,7 @@ import { fsErrorLine, ZERO_LENGTH_NAME } from '../../../errors/render.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { IOResult, SizedInput, type ByteSource, type PathRecord } from '../../../io/types.ts'
 import { openStreamSync, reduceStream } from '../../../rs/stream.ts'
-import { byteView, decodeText, encodeText } from '../../../shell/bytes.ts'
+import { byteView, decodeText, encodeText, utf8Locale } from '../../../shell/bytes.ts'
 import { FileType, PathSpec, type ReadStreamFn } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
@@ -129,8 +129,11 @@ export function parseFlags(bag: Record<string, FlagValue>): WcFlags | string {
 
 // GNU wc's counts, streamed through mirage-rs. Only -l and -c count without
 // decoding; any other count decodes UTF-8, and a byte that decodes to no
-// character is part of a word but no character and no column. Mirrors
-// Python's wc.
+// character is part of a word but no character and no column. In a locale
+// that is not UTF-8 every byte is a character; with none set it is UTF-8.
+// With POSIXLY_CORRECT set only spaces end words, not the non-breaking
+// spaces.
+// Mirrors Python's wc.
 async function wc(source: ByteSource, ctx: Context, flags: WcFlags): Promise<WcCounts> {
   const config = {
     lines: flags.lines,
@@ -142,7 +145,12 @@ async function wc(source: ByteSource, ctx: Context, flags: WcFlags): Promise<WcC
   if (!Object.values(config).some(Boolean)) {
     Object.assign(config, { lines: true, words: true, bytes: true })
   }
-  const report = decoder.decode(await reduceStream('wc', config, source, ctx.signal))
+  const counted = {
+    ...config,
+    utf8: utf8Locale(ctx.env, true),
+    posix: Object.hasOwn(ctx.env ?? {}, 'POSIXLY_CORRECT'),
+  }
+  const report = decoder.decode(await reduceStream('wc', counted, source, ctx.signal))
   const [lines = 0, words = 0, bytes = 0, chars = 0, maxLineLength = 0] = report
     .split(' ')
     .map((value) => Number(value))

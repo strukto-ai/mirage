@@ -65,7 +65,10 @@ const TRACES = {
   '/api/public/v2/observations': { data: [{ traceId: 'present', isRootObservation: true }] },
 }
 const PROMPTS = {
-  '/api/public/v2/prompts': { data: [{ name: 'greeting', versions: [1], type: 'text' }] },
+  '/api/public/v2/prompts': {
+    meta: { page: 1, totalPages: 1 },
+    data: [{ name: 'greeting', versions: [1], type: 'text' }],
+  },
 }
 
 describe('langfuse stat existence', () => {

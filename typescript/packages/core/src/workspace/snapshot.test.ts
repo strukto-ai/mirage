@@ -1468,13 +1468,11 @@ describe('an MCP CLI snapshot', () => {
         expect(help.stdoutText).toContain('echo-args')
         expect(fake.requests).toEqual([])
         const cli = restored.clis().get('fx')?.cli
-        expect(cli?.mcp?.server).toBe('fruit')
-        expect(cli?.mcp?.tools[0]?.definition).toEqual(definition)
-        const handlers = cli?.handlers
-        expect([handlers?.['list-items']?.write, handlers?.['add-item']?.write]).toEqual([
-          false,
-          true,
-        ])
+        if (!cli?.source || !('tools' in cli.source)) throw new Error('missing MCP source')
+        expect(cli.source.server).toBe('fruit')
+        expect(cli.source.tools[0]?.definition).toEqual(definition)
+        const handlers = cli.handlers
+        expect([handlers['list-items']?.write, handlers['add-item']?.write]).toEqual([false, true])
         const listed = await restored.shell('fx list-items')
         expect([listed.exitCode, listed.stdoutText]).toEqual([0, 'apple\nbanana\n'])
         expect(await restored.tools.list()).toMatchObject([{ name: 'fruit', cli: 'fx' }])

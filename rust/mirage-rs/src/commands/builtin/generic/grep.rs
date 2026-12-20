@@ -1,12 +1,10 @@
-use std::collections::VecDeque;
-
 use memchr::{memchr, memchr_iter, memmem, memrchr};
 use serde::Deserialize;
 use serde_json::Value as Json;
 
 use crate::commands::builtin::utils::{number, records};
 use crate::commands::spec::scan_grammar::{self, Typed, Values};
-use crate::constants::MAX_HELD;
+use crate::constants::{MAX_HELD, OUTPUT};
 use crate::utils::regex::hints::{SearchHints, SearchMetadata};
 use crate::utils::regex::{Lookup, Options, Regex, STEPS, Step, Syntax};
 use crate::{PIECE, Stream, StreamError, parse_config, quoted};
@@ -129,13 +127,44 @@ enum Stop {
     Return,
 }
 
-struct Held {
-    number: u64,
-    offset: u64,
-    text: Vec<u8>,
+/// The unprinted suffix preceding a hit, including its terminators.
+/// Line numbers and offsets follow from the hit and the remaining suffix.
+#[derive(Default)]
+struct Before {
+    data: Vec<u8>,
+    start: usize,
+    lines: usize,
 }
 
-/// A line `open` began: its number and byte offset, whether it was
+impl Before {
+    fn hold(&mut self, block: &[u8], count: usize, limit: usize, term: u8) {
+        let keep = count.min(limit);
+        let room = limit - keep;
+        if self.lines > room {
+            if room == 0 {
+                self.start = self.data.len();
+            } else {
+                let old = &self.data[self.start..];
+                self.start += memchr_iter(term, old).nth(self.lines - room - 1).unwrap() + 1;
+            }
+            if self.start >= self.data.len() / 2 {
+                self.data.drain(..self.start);
+                self.start = 0;
+            }
+            self.lines = room;
+        }
+        let skip = if count > keep {
+            memchr_iter(term, block).nth_back(keep).unwrap() + 1
+        } else {
+            0
+        };
+        self.data.extend_from_slice(&block[skip..]);
+        crate::release_capacity(&mut self.data);
+        self.lines += keep;
+    }
+}
+
+/// A line `open_line` began: its number and byte offset, whether it was
 /// selected, and how many output pieces it produced.
 #[derive(Clone, Copy)]
 struct Opened {
@@ -145,8 +174,7 @@ struct Opened {
     written: usize,
 }
 
-/// A selected line under -o whose matches are being printed: its bounds
-/// and where the next search starts.
+/// A selected line whose leading context or -o matches are being printed.
 struct Matches {
     start: usize,
     end: usize,
@@ -165,6 +193,8 @@ struct Scan {
     /// Where the gate's match starts in the line `test`, while its test
     /// is paused.
     gated: Option<usize>,
+    /// A known match past a gap still being printed, or the end of the scan.
+    next: Option<(usize, usize)>,
     matches: Option<Matches>,
 }
 
@@ -175,6 +205,7 @@ impl Scan {
             to,
             test: 0,
             gated: None,
+            next: None,
             matches: None,
         }
     }
@@ -202,7 +233,7 @@ struct Input {
     /// Where -m's last selected line ends: GNU leaves standard input read
     /// from a file there, whatever trailing context it went on to print.
     positioned: Option<u64>,
-    before: VecDeque<Held>,
+    before: Before,
     notified: bool,
     /// A -P search gave up at the backtracking limit: the input ends
     /// there and exits 2.
@@ -526,17 +557,8 @@ impl Grep {
         }
     }
 
-    /// Settle one line, `hay[start..end]`, which the pattern matches when
-    /// `matched`, printing no -o matches.
-    fn line(&mut self, hay: &[u8], start: usize, end: usize, matched: bool, out: &mut Vec<u8>) {
-        if let Some(opened) = self.open_line(hay, start, end, matched, out) {
-            self.close_line(hay, start, end, opened);
-        }
-    }
-
-    /// Begin settling a line: count it, end the input where -q, -l or -L
-    /// has its answer, and print its group separator, leading context and,
-    /// without -o, the line itself. None when nothing more of it settles.
+    /// Count one line, settle any summary and print a group's separator.
+    /// A selected line may take further steps to print.
     fn open_line(
         &mut self,
         hay: &[u8],
@@ -594,14 +616,9 @@ impl Grep {
                     written += 1;
                 }
             }
-            while let Some(held) = input.before.pop_front() {
-                let line = Some((held.number, false, held.offset));
-                Self::emit(config, input, stderr, out, &held.text, line);
-                written += 1;
-            }
             input.last_printed = number;
             input.after_until = number.saturating_add(config.after);
-            if !config.only_matching {
+            if !config.only_matching && input.before.lines == 0 {
                 let line = Some((number, true, offset));
                 Self::emit(config, input, stderr, out, text, line);
                 written += 1;
@@ -669,7 +686,11 @@ impl Grep {
             input.stop = Stop::Return;
             return;
         }
-        Self::hold(config, input, opened.offset, &hay[start..end]);
+        if config.context() != 0 && opened.number > input.last_printed {
+            input
+                .before
+                .hold(&hay[start..=end], 1, config.before, self.terminator);
+        }
         if config.max_count.is_some_and(|max| input.count >= max)
             && opened.number >= input.after_until
         {
@@ -677,81 +698,50 @@ impl Grep {
         }
     }
 
-    /// Hold a line for a later hit's leading context; a printed line is
-    /// never context again, so the held lines are always the unprinted
-    /// ones and a hit prints them all.
-    fn hold(config: &Config, input: &mut Input, offset: u64, text: &[u8]) {
-        let before = config.context();
-        if before == 0 || input.number <= input.last_printed {
-            return;
-        }
-        let mut held = if input.before.len() == before
-            && let Some(line) = input.before.pop_front()
-        {
-            line.text
-        } else {
-            Vec::new()
+    /// Hand back whole context lines until the input or output budget
+    /// runs out. The selected line goes last, with its original positions.
+    fn print_context(
+        &mut self,
+        hay: &[u8],
+        matches: &mut Matches,
+        out: &mut Vec<u8>,
+        limit: usize,
+    ) -> bool {
+        let Some(input) = &mut self.input else {
+            return true;
         };
-        held.clear();
-        held.extend_from_slice(text);
-        crate::release_capacity(&mut held);
-        input.before.push_back(Held {
-            number: input.number,
-            offset,
-            text: held,
-        });
-    }
-
-    /// Settle the unmatched lines `hay[from..until]`, `until` just past a
-    /// terminator, without matching them again.
-    fn unmatched(&mut self, hay: &[u8], mut from: usize, until: usize, out: &mut Vec<u8>) {
-        let term = self.terminator;
-        loop {
-            let Some(input) = self.input.as_ref() else {
-                return;
-            };
-            if from >= until || input.stop != Stop::Reading {
-                return;
+        let data = std::mem::take(&mut input.before.data);
+        let opened = &mut matches.opened;
+        while input.before.lines > 0 {
+            if out.len() >= limit || self.budget == 0 {
+                input.before.data = data;
+                return false;
             }
-            // A line that prints or decides something on its own goes
-            // through `line`.
-            let alone = self.config.invert
-                || input.number < input.after_until
-                || (input.nul
-                    && input.count > 0
-                    && self.config.binary == BinaryFiles::Binary
-                    && !self.config.count);
-            if !alone {
-                break;
-            }
-            let end = from + memchr(term, &hay[from..until]).unwrap_or(until - from - 1);
-            self.line(hay, from, end, false, out);
-            from = end + 1;
+            let rest = &data[input.before.start..];
+            let end = memchr(self.terminator, rest).unwrap();
+            let number = opened.number - wide(input.before.lines);
+            let offset = opened.offset - wide(rest.len());
+            Self::emit(
+                &self.config,
+                input,
+                &mut self.stderr,
+                out,
+                &rest[..end],
+                Some((number, false, offset)),
+            );
+            input.before.start += end + 1;
+            input.before.lines -= 1;
+            self.budget = self.budget.saturating_sub(wide(end + 1));
         }
-        let config = &self.config;
-        let Some(input) = self.input.as_mut() else {
-            return;
-        };
-        let gap = &hay[from..until];
-        // Find the leading context backwards, then keep it in input order.
-        let before = config.context();
-        let skip = if before == 0 {
-            gap.len()
-        } else if let Some(at) = memchr_iter(term, gap).nth_back(before) {
-            at + 1
-        } else {
-            0
-        };
-        input.number += wide(memchr_iter(term, &gap[..skip]).count());
-        let mut start = skip;
-        for at in memchr_iter(term, &gap[skip..]) {
-            input.number += 1;
-            let end = skip + at;
-            let offset = input.offset + wide(start);
-            Self::hold(config, input, offset, &gap[start..end]);
-            start = end + 1;
+        input.before.start = 0;
+        input.before.data = data;
+        input.before.data.clear();
+        crate::release_capacity(&mut input.before.data);
+        if out.len() >= limit || self.budget == 0 {
+            return false;
         }
-        input.offset += wide(gap.len());
+        self.print_match(hay, matches.start, opened, matches.start, matches.end, out);
+        true
     }
 
     /// End the input where a -P search gave up, in GNU grep's words.
@@ -775,22 +765,17 @@ impl Grep {
             .is_some_and(|input| input.stop == Stop::Reading)
     }
 
-    /// Whether a line about to be selected prints its matches, which must
-    /// be found first.
-    fn prints_matches(&self) -> bool {
-        let config = &self.config;
-        let capped = self
-            .input
-            .as_ref()
-            .is_some_and(|input| config.max_count.is_some_and(|max| input.count >= max));
-        config.only_matching && !config.invert && !config.summary() && !capped
-    }
-
     /// Print the -o matches of the line `matches` holds, from where they
     /// left off; false when the call's steps ran out first.
-    fn print_matches(&mut self, hay: &[u8], matches: &mut Matches, out: &mut Vec<u8>) -> bool {
+    fn print_matches(
+        &mut self,
+        hay: &[u8],
+        matches: &mut Matches,
+        out: &mut Vec<u8>,
+        limit: usize,
+    ) -> bool {
         while matches.at <= matches.end {
-            if self.budget == 0 {
+            if self.budget == 0 || out.len() >= limit {
                 return false;
             }
             let at = matches.at;
@@ -819,10 +804,106 @@ impl Grep {
         true
     }
 
+    /// Find the next matching record. A gap that stopped to print context
+    /// already knows where the search ended.
+    fn next_hit(
+        &mut self,
+        hay: &[u8],
+        scan: &mut Scan,
+        count_only: bool,
+    ) -> Step<Option<(usize, usize)>> {
+        if let Some(hit) = scan.next.take() {
+            return Step::Done((hit.0 <= scan.to).then_some(hit));
+        }
+        let term = self.terminator;
+        if self.regex.spans_records() {
+            let Step::Done(found) = self.regex.find(hay, scan.pos, scan.to, &mut self.budget)
+            else {
+                return Step::Paused;
+            };
+            let hit = found.map(|at| {
+                let start = if count_only {
+                    scan.pos
+                } else {
+                    memrchr(term, &hay[scan.pos..at]).map_or(scan.pos, |line| scan.pos + line + 1)
+                };
+                (start, at + memchr(term, &hay[at..=scan.to]).unwrap_or(0))
+            });
+            self.spend(hit.map_or(scan.to + 1, |(_, end)| end + 1) - scan.pos);
+            return Step::Done(hit);
+        }
+        while scan.test <= scan.to {
+            if self.budget == 0 {
+                return Step::Paused;
+            }
+            let at = if let Some(at) = scan.gated.take() {
+                at
+            } else {
+                // The gate reads no further than the steps left
+                // allow, a whole record at least, so a long run of
+                // records it passes over still hands control back
+                // between calls.
+                let limit = scan
+                    .test
+                    .saturating_add(usize::try_from(self.budget).unwrap_or(usize::MAX));
+                let edge = if limit >= scan.to {
+                    scan.to
+                } else {
+                    memrchr(term, &hay[scan.test..=limit]).map_or_else(
+                        || {
+                            scan.test
+                                + memchr(term, &hay[scan.test..=scan.to])
+                                    .unwrap_or(scan.to - scan.test)
+                        },
+                        |line| scan.test + line,
+                    )
+                };
+                // The records before the first the gate passes hold
+                // no match, so none of them is tested on its own.
+                let Some(at) = self.regex.passes(hay, scan.test, edge) else {
+                    self.spend(edge + 1 - scan.test);
+                    scan.test = edge + 1;
+                    continue;
+                };
+                let start = memrchr(term, &hay[scan.test..at])
+                    .map_or(scan.test, |line| scan.test + line + 1);
+                self.spend(start - scan.test);
+                scan.test = start;
+                at
+            };
+            let start = scan.test;
+            let end = start + memchr(term, &hay[start..=scan.to]).unwrap_or(scan.to - start);
+            match self
+                .regex
+                .matches_from(hay, start, at, end, &mut self.budget)
+            {
+                Step::Paused => {
+                    scan.gated = Some(at);
+                    return Step::Paused;
+                }
+                Step::Done(true) => {
+                    // The gate read the record up to its match.
+                    self.spend(at - start);
+                    return Step::Done(Some((start, end)));
+                }
+                Step::Done(false) if self.regex.exceeded() => {
+                    self.give_up();
+                    return Step::Done(None);
+                }
+                Step::Done(false) => {
+                    self.spend(end + 1 - start);
+                    scan.test = end + 1;
+                }
+            }
+        }
+        Step::Done(None)
+    }
+
     /// Settle the lines `scan` covers, false when the call's steps ran out
     /// before they were all settled.
     fn scan(&mut self, hay: &[u8], scan: &mut Scan, out: &mut Vec<u8>) -> bool {
         let term = self.terminator;
+        let limit = out.len().saturating_add(OUTPUT);
         // A plain count needs neither the text between hits nor the byte
         // position that a capped search reports to its caller.
         let config = &self.config;
@@ -832,11 +913,19 @@ impl Grep {
             && !config.files_with_matches
             && !config.files_without_match;
         loop {
-            if !self.reading() {
+            if !self.reading() || scan.pos > scan.to {
                 return true;
             }
+            if self.budget == 0 || out.len() >= limit {
+                return false;
+            }
             if let Some(mut matches) = scan.matches.take() {
-                if !self.print_matches(hay, &mut matches, out) {
+                let complete = if self.config.only_matching {
+                    self.print_matches(hay, &mut matches, out, limit)
+                } else {
+                    self.print_context(hay, &mut matches, out, limit)
+                };
+                if !complete {
                     scan.matches = Some(matches);
                     return false;
                 }
@@ -845,100 +934,16 @@ impl Grep {
                 scan.test = scan.pos;
                 continue;
             }
-            if scan.pos > scan.to {
+            let Step::Done(hit) = self.next_hit(hay, scan, count_only) else {
+                return false;
+            };
+            let Some(input) = &mut self.input else {
+                return true;
+            };
+            if input.stop != Stop::Reading {
                 return true;
             }
-            if self.budget == 0 {
-                return false;
-            }
-            let hit = if self.regex.spans_records() {
-                match self.regex.find(hay, scan.pos, scan.to, &mut self.budget) {
-                    Step::Paused => return false,
-                    Step::Done(found) => {
-                        let hit = found.map(|at| {
-                            let start = if count_only {
-                                scan.pos
-                            } else {
-                                memrchr(term, &hay[scan.pos..at])
-                                    .map_or(scan.pos, |line| scan.pos + line + 1)
-                            };
-                            (start, at + memchr(term, &hay[at..=scan.to]).unwrap_or(0))
-                        });
-                        self.spend(hit.map_or(scan.to + 1, |(_, end)| end + 1) - scan.pos);
-                        hit
-                    }
-                }
-            } else {
-                loop {
-                    if scan.test > scan.to {
-                        break None;
-                    }
-                    if self.budget == 0 {
-                        return false;
-                    }
-                    let at = if let Some(at) = scan.gated.take() {
-                        at
-                    } else {
-                        // The gate reads no further than the steps left
-                        // allow, a whole record at least, so a long run of
-                        // records it passes over still hands control back
-                        // between calls.
-                        let limit = scan
-                            .test
-                            .saturating_add(usize::try_from(self.budget).unwrap_or(usize::MAX));
-                        let edge = if limit >= scan.to {
-                            scan.to
-                        } else {
-                            memrchr(term, &hay[scan.test..=limit]).map_or_else(
-                                || {
-                                    scan.test
-                                        + memchr(term, &hay[scan.test..=scan.to])
-                                            .unwrap_or(scan.to - scan.test)
-                                },
-                                |line| scan.test + line,
-                            )
-                        };
-                        // The records before the first the gate passes hold
-                        // no match, so none of them is tested on its own.
-                        let Some(at) = self.regex.passes(hay, scan.test, edge) else {
-                            self.spend(edge + 1 - scan.test);
-                            scan.test = edge + 1;
-                            continue;
-                        };
-                        let start = memrchr(term, &hay[scan.test..at])
-                            .map_or(scan.test, |line| scan.test + line + 1);
-                        self.spend(start - scan.test);
-                        scan.test = start;
-                        at
-                    };
-                    let start = scan.test;
-                    let end =
-                        start + memchr(term, &hay[start..=scan.to]).unwrap_or(scan.to - start);
-                    match self
-                        .regex
-                        .matches_from(hay, start, at, end, &mut self.budget)
-                    {
-                        Step::Paused => {
-                            scan.gated = Some(at);
-                            return false;
-                        }
-                        Step::Done(true) => {
-                            // The gate read the record up to its match.
-                            self.spend(at - start);
-                            break Some((start, end));
-                        }
-                        Step::Done(false) if self.regex.exceeded() => {
-                            self.give_up();
-                            return true;
-                        }
-                        Step::Done(false) => {
-                            self.spend(end + 1 - start);
-                            scan.test = end + 1;
-                        }
-                    }
-                }
-            };
-            if count_only && let Some(input) = &mut self.input {
+            if count_only {
                 if self.config.invert {
                     // Count only the terminators before the matching line's
                     // own terminator, or the entire gap after the last hit.
@@ -954,17 +959,38 @@ impl Grep {
                 continue;
             }
             let gap_end = hit.map_or(scan.to + 1, |(start, _)| start);
-            self.unmatched(hay, scan.pos, gap_end, out);
-            let Some((start, end)) = hit else {
-                scan.pos = scan.to + 1;
-                return true;
-            };
-            scan.pos = start;
-            if !self.reading() {
-                return true;
+            // A gap can be counted as a block unless a line in it prints
+            // or decides something on its own.
+            if scan.pos < gap_end
+                && !self.config.invert
+                && input.number >= input.after_until
+                && !(input.nul
+                    && input.count > 0
+                    && self.config.binary == BinaryFiles::Binary
+                    && !self.config.count)
+            {
+                let gap = &hay[scan.pos..gap_end];
+                let lines = memchr_iter(term, gap).count();
+                if self.config.context() > 0 {
+                    input.before.hold(gap, lines, self.config.before, term);
+                }
+                input.number += wide(lines);
+                input.offset += wide(gap.len());
+                scan.pos = gap_end;
             }
-            if self.prints_matches() {
-                if let Some(opened) = self.open_line(hay, start, end, true, out) {
+            let start = scan.pos;
+            let matched = start == gap_end;
+            let end = if matched {
+                let Some((_, end)) = hit else { return true };
+                end
+            } else {
+                scan.next = Some(hit.unwrap_or((gap_end, gap_end)));
+                start + memchr(term, &hay[start..gap_end]).unwrap()
+            };
+            let deferred =
+                input.before.lines > 0 || self.config.only_matching && !self.config.invert;
+            if let Some(opened) = self.open_line(hay, start, end, matched, out) {
+                if opened.hit && deferred {
                     scan.matches = Some(Matches {
                         start,
                         end,
@@ -973,8 +999,7 @@ impl Grep {
                     });
                     continue;
                 }
-            } else {
-                self.line(hay, start, end, true, out);
+                self.close_line(hay, start, end, opened);
             }
             scan.pos = end + 1;
             scan.test = scan.pos;
@@ -1068,7 +1093,7 @@ impl Stream for Grep {
             last_printed: 0,
             after_until: 0,
             positioned: None,
-            before: VecDeque::new(),
+            before: Before::default(),
             notified: false,
             failed: false,
             stop,
@@ -1124,11 +1149,11 @@ impl Stream for Grep {
             if input.skipped + len > MAX_HELD {
                 return Err(StreamError::refusal(b"grep: memory exhausted", 2));
             }
-            // For a plain -Fc count keep one complete hit, or the suffix
+            // For a fixed-string summary keep one complete hit, or the suffix
             // that can still start one. Leave the line open for the next
             // block's binary probe, and keep -m's original byte position.
             if len >= PIECE
-                && config.count
+                && config.summary()
                 && config.syntax == Syntax::Fixed
                 && !config.ignore_case
                 && !config.line
@@ -1440,6 +1465,33 @@ mod tests {
         let (out, _, status) = grep(config, &[b"a\nb\nc\nd\na\n"]);
         assert_eq!(out, "1:a\n2-b\n--\n5:a\n");
         assert_eq!(status, 0);
+    }
+
+    #[test]
+    fn large_context_resumes_at_the_hit_and_preserves_the_next_gap() {
+        for (pattern, invert) in [("hit", false), ("^x", true)] {
+            let config = format!(
+                r#"{{"patterns":["{pattern}"],"syntax":"basic","before":4096,"separator":"--\n","invert":{invert}}}"#
+            );
+            let mut stream = open("grep", config.as_bytes()).unwrap();
+            stream.begin(br#"{"label":"in"}"#).unwrap();
+            let rows = b"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n".repeat(4096);
+            let mut out = Vec::new();
+            let mut piece = Vec::new();
+            for data in [&rows[..], b"hit\nx\nx\nhit\n"] {
+                stream.feed(data, &mut piece).unwrap();
+                loop {
+                    assert!(piece.len() <= super::OUTPUT + 32);
+                    out.append(&mut piece);
+                    if !stream.busy() {
+                        break;
+                    }
+                    stream.drain(&mut piece).unwrap();
+                }
+            }
+            stream.finish(&mut out).unwrap();
+            assert_eq!(out, [&rows[..], b"hit\nx\nx\nhit\n"].concat());
+        }
     }
 
     #[test]

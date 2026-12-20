@@ -120,30 +120,39 @@ def join_bytes(text: str) -> str:
     return decode_text(encode_text(text))
 
 
-def utf8_locale(env: Mapping[str, str] | None) -> bool:
+def utf8_locale(env: Mapping[str, str] | None, unset: bool = False) -> bool:
     """Whether the environment names a UTF-8 locale, as setlocale reads it.
 
     POSIX takes the character type from the first of ``LC_ALL``,
     ``LC_CTYPE`` and ``LANG`` that is set and not empty, so
     ``LC_ALL=C`` outranks ``LANG=C.UTF-8``. A name is
     ``language[_territory][.codeset][@modifier]``, and glibc compares
-    the codeset with case and punctuation dropped, so ``C.UTF-8``,
-    ``en_US.utf8`` and ``de_DE.UTF-8@euro`` all name UTF-8. Every UTF-8
+    the codeset with case and everything but ASCII letters and digits
+    dropped, so ``C.UTF-8``, ``en_US.utf8`` and ``de_DE.UTF-8@euro`` all
+    name UTF-8. Every UTF-8
     name counts as installed, where glibc falls back to the C locale
-    for one it lacks.
+    for one it lacks. Any other codeset reads as the C locale.
+
+    With none of the three set, glibc runs in the C locale; ``unset``
+    is what a command answers there instead. ``cut``, ``fold`` and
+    ``wc`` count UTF-8 characters with no locale set, as they always
+    have here; every other command counts bytes, as GNU does.
 
     Args:
         env (Mapping[str, str] | None): the command's environment.
+        unset (bool): the answer when no locale variable is set.
     """
     for name in LOCALE_VARS:
         value = (env or {}).get(name, "")
         if value:
             codeset = value.partition("@")[0].partition(".")[2]
             return (
-                "".join(ch for ch in codeset.lower() if ch.isalnum())
+                "".join(
+                    ch for ch in codeset if ch.isascii() and ch.isalnum()
+                ).lower()
                 == UTF8_CODESET
             )
-    return False
+    return unset
 
 
 def byte_view(value: str | bytes, utf8: bool = False) -> str:

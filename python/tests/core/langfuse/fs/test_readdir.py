@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -243,11 +244,10 @@ async def test_readdir_datasets(accessor):
 
 @pytest.mark.asyncio
 async def test_readdir_dataset_contents(accessor):
-    items = [{"id": "i-1", "input": "a"}, {"id": "i-2", "input": "b"}]
     with patch(
-        "mirage.core.langfuse.fs.readdir.fetch_dataset_items",
+        "mirage.core.langfuse.fs.readdir.fetch_dataset_id",
         new_callable=AsyncMock,
-        return_value=items,
+        return_value="ds-1",
     ):
         result = await readdir(
             accessor,
@@ -258,7 +258,8 @@ async def test_readdir_dataset_contents(accessor):
             ),
         )
     assert _names(result) == ["items.jsonl", "runs"]
-    assert result[0].size == len(jsonl_bytes(items))
+    assert result[0].size is None
+    accessor.api.dataset_items.list.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -424,12 +425,6 @@ async def test_a_trace_listing_short_of_the_limit_is_not_the_directory():
     "path, fetch, rows",
     [
         ("/sessions", "fetch_sessions", ["session-1"]),
-        (
-            "/prompts",
-            "fetch_prompts",
-            [{"name": "summarize", "versions": [1]}],
-        ),
-        ("/datasets", "fetch_datasets", [{"name": "qa-eval"}]),
         ("/datasets/qa-eval/runs", "fetch_dataset_runs", [{"name": "run-a"}]),
     ],
 )
@@ -448,3 +443,51 @@ async def test_a_single_page_listing_is_written_as_a_window(
             PathSpec(vfs_path=path.lstrip("/"), virtual=path, directory=path),
         )
     assert listed.window is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["datasets", "prompts"])
+async def test_numbered_listings_respect_walk_budget(accessor, kind):
+    pages = [
+        SimpleNamespace(
+            meta=SimpleNamespace(page=i, total_pages=2),
+            data=[SimpleNamespace(name=name)],
+        )
+        for i, name in enumerate(("one", "two"), 1)
+    ]
+    fetch = AsyncMock(side_effect=[pages[0], *pages])
+    getattr(accessor.api, kind).list = fetch
+    path = PathSpec(vfs_path=kind, virtual="/" + kind, directory="/" + kind)
+    limited = await readdir(accessor, path, limit=1)
+    assert limited.partial and _names(limited) == ["one"]
+    assert fetch.await_count == 1 and fetch.await_args.kwargs["limit"] == 1
+    complete = await readdir(accessor, path)
+    assert _names(complete) == ["one", "two"]
+    assert not complete.partial and not complete.window
+    assert [call.kwargs["page"] for call in fetch.await_args_list] == [1, 1, 2]
+
+
+@pytest.mark.asyncio
+async def test_dataset_prefix_does_not_cache_an_incomplete_file(accessor):
+    accessor.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
+    fetch = AsyncMock(
+        side_effect=[
+            SimpleNamespace(
+                meta=SimpleNamespace(page=page, total_pages=2),
+                data=[SimpleNamespace(id=page)],
+            )
+            for page in (1, 1, 2)
+        ]
+    )
+    accessor.api.dataset_items.list = fetch
+    ws = Workspace({"/lf/": vfs_over(LangfuseVFS, accessor)})
+    try:
+        file = "/lf/datasets/qa/items.jsonl"
+        prefix = await ws.shell(f"head -n 1 {file}")
+        assert await prefix.stdout_str() == '{"id":1}\n'
+        assert [c.kwargs["limit"] for c in fetch.await_args_list] == [1]
+        result = await ws.shell(f"cat {file}")
+        assert await result.stdout_str() == '{"id":1}\n{"id":2}\n'
+        assert [c.kwargs["page"] for c in fetch.await_args_list] == [1, 1, 2]
+    finally:
+        await ws.close()

@@ -1,7 +1,7 @@
 ---
 title: "Tools on Mirage's MCP Server"
 sidebarTitle: "MCP tools"
-description: "Offer each operation of an MCP server, OpenAPI spec, CLI or functions file as its own tool on Mirage's MCP server, and load tool definitions on demand."
+description: "Offer each operation of an MCP server, OpenAPI spec, GraphQL document, CLI or functions file as its own tool on Mirage's MCP server, and load tool definitions on demand."
 icon: /images/mcp-icon.svg
 ---
 
@@ -22,7 +22,7 @@ can take the source's name as a prefix.
 
 ## Operations of other sources
 
-For an OpenAPI spec, a CLI, a script or a
+For a [GraphQL document](/home/tools/graphql), an OpenAPI spec, a CLI, a script or a
 [functions file](/home/tools/custom#function-files), set `interfaces.mcp`:
 
 ```yaml
@@ -37,8 +37,13 @@ a Python runtime, `orders quote --weight 2` becomes the tool
 `mcp__orders__quote` with input `{"weight": 2}`. A CLI's long flags are
 the tool's keys, with underscores for dashes.
 
-- `interfaces.mcp: false` takes an MCP server's tools off the list; they stay
-  in [Code Mode](/home/tools/code-mode) and the shell.
+For a GraphQL query, use its variable names as keys. A variable declared
+as `$teamIds: [ID]` accepts `{"teamIds": ["a", null]}`. Omitting the key
+lets the server apply any default. Sending `{"teamIds": null}` gives it
+an explicit null value.
+
+- `interfaces.mcp: false` takes an MCP server's tools off the list. The
+  settings for [Code Mode](/home/tools/code-mode) and the shell still apply.
 - Direct calls need no Code Mode runtime.
 - `tools/list` holds only what the session's
   [profile](/home/policy/explain#which-tools-the-agent-gets) allows, and

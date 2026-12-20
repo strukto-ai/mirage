@@ -24,10 +24,10 @@
         "tidb-filesystem",
         "box"
       ],
-      "command": "rg -B1 info /data/r4/app.log; rg -B1 --no-context-separator -e info -e note /data/r4/app.log",
+      "command": "rg -B1 info /data/r4/app.log; rg -B1 --no-context-separator -e info -e note /data/r4/app.log; printf 'x\\na\\nb\\nneedle\\ny\\nc\\nd\\nneedle\\ntail\\n' | rg -n -B2 needle",
       "expect": {
         "exit": 0,
-        "stdout": "warning: low memory\ninfo: all good\nwarning: low memory\ninfo: all good\nerror: timeout\nnote: done\n",
+        "stdout": "warning: low memory\ninfo: all good\nwarning: low memory\ninfo: all good\nerror: timeout\nnote: done\n2-a\n3-b\n4:needle\n--\n6-c\n7-d\n8:needle\n",
         "stderr": ""
       },
       "flags": ["B", "e", "no_context_separator"]

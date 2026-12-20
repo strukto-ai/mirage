@@ -12,8 +12,8 @@ description: "Mount Jaeger services, operations and traces as read-only JSON fil
 </div>
 
 Each service a Jaeger query service knows becomes a folder with its operations
-and one JSON file per trace. Point `host` at an existing query service's base
-URL, such as `http://localhost:16686`; it needs no credentials.
+and one JSON file per trace. Point `host` at the base URL of a Jaeger
+query service that exposes the v3 HTTP API, such as `http://localhost:16686`.
 
 ## Connect
 
@@ -71,12 +71,12 @@ URL, such as `http://localhost:16686`; it needs no credentials.
         <trace-id>.json
 ```
 
-- `traces/` lists the newest 100 traces of the service; change it with
+- `traces/` lists up to 100 traces of the service. Change the limit with
   `default_trace_limit` in Python or YAML, or `defaultTraceLimit` in
-  TypeScript. An older trace is still readable by its id.
+  TypeScript. Jaeger chooses which matching traces to return.
 - `default_from_timestamp` and `default_to_timestamp` bound the listing.
-- A trace file is the trace document Jaeger returns, with `traceID`, `spans`,
-  `processes` and `warnings`.
+- A trace file holds one trace in OpenTelemetry JSON. Its `resourceSpans`
+  array includes every service that contributed spans to that trace.
 
 ## Sample runs
 
@@ -93,9 +93,9 @@ $ jq -c '.[]' /jaeger/services/checkout/operations.json
 ```
 
 ```bash
-$ jq -r '.spans[] | "\(.operationName) \(.duration)"' /jaeger/services/checkout/traces/58ca65951c47a64c90af3c8cfabc6e96.json
-POST /cart 42000
-SELECT carts 7000
+$ jq -r '.resourceSpans[].scopeSpans[].spans[].name' /jaeger/services/checkout/traces/58ca65951c47a64c90af3c8cfabc6e96.json
+POST /cart
+SELECT carts
 ```
 
 The mount is read-only.

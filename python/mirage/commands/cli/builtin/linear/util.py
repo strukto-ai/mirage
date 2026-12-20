@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import re
+from contextlib import aclosing
 from typing import Any, cast
 
 from mirage.accessor.linear import LinearAccessor
@@ -24,10 +25,10 @@ from mirage.core.linear.client import (
     get_viewer,
     list_team_labels,
     list_team_members,
-    list_team_projects,
     list_teams,
     resolve_issue_id,
     resolve_user_id,
+    team_project_pages,
 )
 from mirage.errors.fs import enoent
 from mirage.io.types import ByteSource, materialize
@@ -234,9 +235,11 @@ async def resolve_project_id(
         return project_id
     if not project_name:
         raise ValueError("--project or --project-name is required")
-    for project in await list_team_projects(accessor, team_id):
-        if project.get("name") == project_name:
-            return cast(str, project["id"])
+    async with aclosing(team_project_pages(accessor, team_id)) as pages:
+        async for projects in pages:
+            for project in projects:
+                if project.get("name") == project_name:
+                    return cast(str, project["id"])
     raise enoent(project_name)
 
 

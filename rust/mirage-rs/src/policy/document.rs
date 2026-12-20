@@ -889,7 +889,15 @@ fn workspace_fields(raw: &Doc, kind: &str, at: &str) -> Answer {
         )?,
         "tool_source" => config_fields(
             raw,
-            &["cli", "script", "functions", "openapi", "mcp", "program"],
+            &[
+                "cli",
+                "script",
+                "functions",
+                "graphql",
+                "openapi",
+                "mcp",
+                "program",
+            ],
             at,
         )?,
         "tool_interfaces" => config_fields(raw, &["cli", "mcp", "code_mode"], at)?,

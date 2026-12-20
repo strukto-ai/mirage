@@ -47,7 +47,7 @@ async def test_each_install_keeps_its_identity_under_command_policy() -> None:
         )
         assert [row["name"] for row in await agent.tools.list()] == ["work"]
         for target in ("code", "mcp"):
-            visible = agent.cli_functions(target)
+            visible = agent.tool_functions(target)
             assert "mcp__personal__version" not in visible
             version = visible["mcp__work__version"]
             assert version.source_name == "work"
@@ -91,6 +91,7 @@ async def test_search_returns_callable_names_and_schemas() -> None:
             "source": "repo",
             "description": tool.description,
             "inputSchema": tool.input_schema,
+            "readOnlyHint": True,
             "mcp": name,
         }
         assert await ws.tools.search(name, mcp=True, limit=1) == [expected]

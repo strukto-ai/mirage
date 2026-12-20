@@ -10,8 +10,11 @@ import wandb
 
 
 def main() -> None:
-    version = os.environ["MIRAGE_WANDB_SDK_VERSION"]
-    assert wandb.__version__ == version
+    pins = (
+        Path(__file__).with_name("requirements.txt").read_text().splitlines()
+    )
+    version = wandb.__version__
+    assert f"wandb=={version}" in pins
     api = wandb.Api(
         overrides={"base_url": os.environ["WANDB_BASE_URL"], "entity": "lab"},
         api_key=os.environ["WANDB_API_KEY"],
@@ -107,24 +110,16 @@ def main() -> None:
         pass
     else:
         raise AssertionError("Missing run must fail")
-    if version == "0.29.0":
-        try:
-            api.run("lab/experiments/run-b")
-        except wandb.errors.CommError as error:
-            assert "'NoneType' object is not iterable" in str(error)
-        else:
-            raise AssertionError(
-                "Recheck null-creator handling; SDK 0.29.0 behavior changed"
-            )
-        print(
-            "Known upstream SDK 0.29.0 limitation reproduced: "
-            "null run creator raises CommError"
-        )
+    try:
+        api.run("lab/experiments/run-b")
+    except wandb.errors.CommError as error:
+        assert "'NoneType' object is not iterable" in str(error)
     else:
-        assert (
-            list(api.run("lab/experiments/run-b").scan_history(page_size=2))
-            == []
-        )
+        raise AssertionError(f"Recheck null-creator handling in SDK {version}")
+    print(
+        f"Known upstream SDK {version} limitation reproduced: "
+        "null run creator raises CommError"
+    )
     print(json.dumps({"sdk": version, "status": "passed"}))
 
 

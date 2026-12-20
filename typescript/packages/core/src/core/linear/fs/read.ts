@@ -15,7 +15,6 @@
 import type { LinearAccessor } from '../../../accessor/linear.ts'
 import { enoent } from '../../../errors/fs.ts'
 import type { PathSpec } from '../../../types.ts'
-import { stringOf as pickString } from '../../../utils/records.ts'
 import { makeRead } from '../../hierarchy/fs/read.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { jsonBytes, jsonlBytesByCreatedAt } from '../../render/json.ts'
@@ -24,9 +23,7 @@ import {
   listIssueComments,
   listTeamCycles,
   listTeamDocuments,
-  listTeamIssues,
   listTeamMembers,
-  listTeamProjects,
   listTeams,
 } from '../client.ts'
 import {
@@ -34,11 +31,10 @@ import {
   normalizeCycle,
   normalizeDocument,
   normalizeIssue,
-  normalizeProject,
   normalizeTeam,
   normalizeUser,
-  projectIssueRows,
 } from '../normalize.ts'
+import { projectSummaries } from '../projects.ts'
 import { filteredTeams } from './readdir.ts'
 import { detectScope } from '../scope.ts'
 
@@ -89,20 +85,9 @@ async function readProject(
   const teamId = match.slots.team_id ?? ''
   const projectId = match.slots.project_id ?? ''
   const teams = await listTeams(accessor.transport)
-  const team = teams.find((t) => t.id === teamId) ?? {}
-  const projects = await listTeamProjects(accessor.transport, teamId)
-  const teamIssues = await listTeamIssues(accessor.transport, teamId, undefined, [projectId])
-  for (const project of projects) {
-    if (project.id !== projectId) continue
-    const projectIssues = projectIssueRows(teamIssues, projectId)
-    return jsonBytes(
-      normalizeProject(project, {
-        teamId,
-        teamKey: pickString(team, 'key') || null,
-        teamName: pickString(team, 'name') || null,
-        issues: projectIssues,
-      }),
-    )
+  const team = teams.find((t) => t.id === teamId) ?? { id: teamId }
+  for await (const [, document] of projectSummaries(accessor.transport, team, { projectId })) {
+    return jsonBytes(document)
   }
   throw enoent(path.virtual)
 }

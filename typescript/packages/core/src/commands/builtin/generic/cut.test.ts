@@ -19,7 +19,7 @@ async function cut(
   stream: (path: PathSpec) => AsyncIterable<Uint8Array>,
   statFn: (path: PathSpec) => Promise<FileStat>,
 ): Promise<CommandFnResult> {
-  const config = cutConfig(new FlagView(ctx.flags, specOf('cut')))
+  const config = cutConfig(new FlagView(ctx.flags, specOf('cut')), ctx.env)
   if (config instanceof IOResult) return [null, config]
   return cutGeneric(config, paths, ctx, stream, statFn)
 }
@@ -146,7 +146,7 @@ it.each([
     "cut: -d and -w are mutually exclusive\nTry 'cut --help' for more information.\n",
   ],
 ])('refuses %j in its config, before any operand', async (flags, stderr) => {
-  const refusal = cutConfig(new FlagView(flags, specOf('cut')))
+  const refusal = cutConfig(new FlagView(flags, specOf('cut')), undefined)
   if (!(refusal instanceof IOResult)) throw new Error('cut read a refused line')
   expect(refusal.exitCode).toBe(1)
   expect(DEC.decode(await materialize(refusal.stderr))).toBe(stderr)
@@ -194,12 +194,15 @@ it('preserves a BOM in selected fields', async () => {
 })
 
 it.each(['bytes', 'characters', 'fields'])(
-  'keeps raw delimiter sentinels distinct from replacement in %s mode',
+  'splits on a raw delimiter byte and never on replacement in %s mode',
   async (mode) => {
     // cut refuses an input delimiter outside field mode, so bytes and
     // characters read the raw byte with none.
     const delimiter = mode === 'fields' ? { delimiter: '\udcff' } : {}
-    for (const input of [Uint8Array.of(97, 255, 98, 10), ENC.encode('a\ufffdb\n')]) {
+    for (const [input, fields] of [
+      [Uint8Array.of(97, 255, 98, 10), ENC.encode('a\n')],
+      [ENC.encode('a\ufffdb\n'), ENC.encode('a\ufffdb\n')],
+    ] as const) {
       const result = await cut(
         [],
         {
@@ -214,7 +217,7 @@ it.each(['bytes', 'characters', 'fields'])(
       )
       if (result === null) throw new Error('cut returned no result')
       expect(result[1].exitCode).toBe(0)
-      expect(await materialize(result[0])).toEqual(mode === 'fields' ? input : ENC.encode('a\n'))
+      expect(await materialize(result[0])).toEqual(mode === 'fields' ? fields : ENC.encode('a\n'))
     }
   },
 )
@@ -248,7 +251,7 @@ describe('the stream a cut line runs as', () => {
       expect(filter?.requests).toBe(false)
       expect([filter?.kind, filter?.config]).toEqual([
         'cut',
-        cutConfig(new FlagView(parsed.flagKwargs, specOf('cut'))),
+        cutConfig(new FlagView(parsed.flagKwargs, specOf('cut')), undefined),
       ])
     },
   )

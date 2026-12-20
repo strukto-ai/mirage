@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.core.linear.client import list_team_issues
+from mirage.core.linear.client import list_team_issues, project_issue_pages
 from mirage.core.linear.errors import LinearAPIError
 from tests.fixtures.linear_account import GRAPHQL
 
@@ -33,19 +33,22 @@ async def _add_issues(linear_account, count: int) -> None:
     await linear_account.run.record_requests()
 
 
-# A walk's limit stops the paging at the page that brings that many: Linear
-# answers 50 issues a page, so a team of 62 is one page under a limit of
-# one and two without.
+# Each request asks for at most the number of entries the walk can still use.
 @pytest.mark.asyncio
 async def test_a_team_listing_pages_no_further_than_a_walks_limit(
     linear_account, accessor
 ):
     await _add_issues(linear_account, 60)
-    issues = await list_team_issues(accessor, "TEAM1", 1)
-    assert len(issues) == 50
-    assert await linear_account.count("TeamIssues") == 1
+    assert await list_team_issues(accessor, "TEAM1", 0) == []
+    assert len(await list_team_issues(accessor, "TEAM1", 1)) == 1
+    assert len(await list_team_issues(accessor, "TEAM1", 51)) == 51
     assert len(await list_team_issues(accessor, "TEAM1")) == 62
-    assert await linear_account.count("TeamIssues") == 3
+    sizes = [
+        v["first"]
+        for op, v in await linear_account.asked()
+        if op == "TeamIssues"
+    ]
+    assert sizes == [1, 50, 1, 50, 50]
 
 
 @pytest.mark.asyncio
@@ -88,7 +91,7 @@ async def test_a_team_listing_ignores_an_unused_cursor(
     issues = {"nodes": nodes, "pageInfo": {"hasNextPage": True}}
     body = {"data": {"team": {"issues": issues}}}
     await linear_account.run.answer_next("POST", GRAPHQL, 200, body)
-    assert await list_team_issues(accessor, "TEAM1", 1) == nodes
+    assert await list_team_issues(accessor, "TEAM1", 1) == nodes[:1]
     assert await linear_account.count("TeamIssues") == 1
 
 
@@ -98,11 +101,12 @@ async def test_a_team_listing_ignores_an_unused_cursor(
 async def test_a_project_scoped_listing_asks_only_for_those_projects(
     linear_account, accessor
 ):
-    scoped = await list_team_issues(
-        accessor, "TEAM1", projects=["PROJ1", "P2"]
-    )
-    assert [issue["id"] for issue in scoped] == ["ISSUE1"]
-    assert await list_team_issues(accessor, "TEAM1", projects=[]) == []
+    pages = project_issue_pages(accessor, "TEAM1", ["PROJ1", "P2"])
+    assert [issue["id"] async for page in pages for issue in page] == [
+        "ISSUE1"
+    ]
+    empty = project_issue_pages(accessor, "TEAM1", [])
+    assert [page async for page in empty] == []
     asked = [
         v for name, v in await linear_account.asked() if name == "TeamIssues"
     ]

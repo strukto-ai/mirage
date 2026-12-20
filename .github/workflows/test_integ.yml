@@ -2798,7 +2798,7 @@ jobs:
         run: |
           docker run -d --name mirage-jaeger \
             -p 16686:16686 -p 4317:4317 -p 4318:4318 \
-            mirror.gcr.io/jaegertracing/jaeger:2.20.0
+            mirror.gcr.io/jaegertracing/jaeger:2.23.0
           ./python/.venv/bin/python integ/server/jaeger_seed.py \
             --host http://localhost:16686 --otlp http://localhost:4318
 
@@ -2862,16 +2862,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Its own entry: W&B's conformance run installs both SDKs from their
-      # requirements files, which the lock does not hold, so the shared
-      # entry would lack them. This entry holds the full set and both.
+      # The W&B conformance SDK has its own requirements outside uv.lock.
+      # Cache it alongside the full set for this job.
       - name: Install uv
         uses: ./.github/actions/setup-uv
         with:
           cache-suffix: facets
           cache-dependency-glob: |
             python/uv.lock
-            integ/wandb/requirements-*.txt
+            integ/wandb/requirements.txt
 
       - name: Install Python dependencies
         working-directory: python
@@ -3346,8 +3345,7 @@ jobs:
           fi
           echo "no unrouted GitHub requests"
 
-      # W&B runs on the same install: its official-SDK conformance installs
-      # both SDK releases in an isolated uv environment of its own.
+      # Run the official W&B SDK in an isolated uv environment.
       - name: W&B API mock and Python/TypeScript parity
         if: ${{ !cancelled() }}
         working-directory: integ

@@ -104,11 +104,11 @@ class SessionLike(Protocol):
         self, line: str, call: CLIInvocation | None = None
     ) -> IOResult: ...
 
-    async def _call_mcp(
+    async def _call_structured(
         self, function: ToolFunction, arguments: Mapping[str, JsonValue]
     ) -> dict[str, JsonValue]: ...
 
-    def cli_functions(
+    def tool_functions(
         self, target: Literal["code", "mcp", "codex"]
     ) -> Mapping[str, ToolFunction]: ...
 
@@ -689,7 +689,7 @@ class MirageToolOperations:
         """
         return {
             name: self._mcp_tool(fn)
-            for name, fn in self._session.cli_functions("mcp").items()
+            for name, fn in self._session.tool_functions("mcp").items()
         }
 
     def _mcp_tool(self, fn: ToolFunction) -> MCPTool:
@@ -709,7 +709,7 @@ class MirageToolOperations:
         self, name: str, owner: Activity | None, arguments: Mapping[str, Any]
     ) -> ToolResult:
         await self._session._loaded()
-        fn = self._session.cli_functions("mcp").get(name)
+        fn = self._session.tool_functions("mcp").get(name)
         if fn is None or fn.owner is not owner:
             return ToolResult(f"{name}: tool unavailable", True)
         return await self._execute_mcp(fn, arguments)
@@ -719,8 +719,8 @@ class MirageToolOperations:
     ) -> ToolResult:
         if not isinstance(arguments, Mapping):
             return ToolResult(f"{fn.name}: expected an object", True)
-        if fn.tool is not None:
-            result = await self._session._call_mcp(fn, arguments)
+        if fn.operation is not None:
+            result = await self._session._call_structured(fn, arguments)
             return ToolResult(
                 mcp_text(result), result.get("isError") is True, result
             )
@@ -774,7 +774,7 @@ class MirageToolOperations:
 
         return CodeTool(
             code_execute_description(
-                self._session.cli_functions(
+                self._session.tool_functions(
                     "codex" if self._session.code_mode == "codex" else "code"
                 ),
                 runtimes,
@@ -793,8 +793,8 @@ class MirageToolOperations:
         The program runs as the line an agent would type, ``python3 -c``
         on Monty or ``node`` on QuickJS, so the session's profile, the
         policies, the limits and history treat it as that line. CLI
-        functions run as commands. Native MCP tools receive their
-        original arguments through the server's client. The line is
+        functions run as commands. Structured operations receive their
+        original arguments through the installed client. The line is
         placed on the sandbox's own machine, so a route policy cannot move
         it off the sandbox, while a policy that refuses or asks about it
         still does. JavaScript answers the way the workspace's code mode
@@ -974,7 +974,7 @@ class MirageToolOperations:
                 arguments.get("runtime"), arguments["code"]
             )
         await self._session._loaded()
-        fn = self._session.cli_functions("mcp").get(name)
+        fn = self._session.tool_functions("mcp").get(name)
         if fn is None:
             raise KeyError(name)
         return await self._execute_mcp(fn, arguments)
@@ -1084,7 +1084,7 @@ class DeferredTools:
         if not self._selected:
             return [self._search]
         await self._session._loaded()
-        visible = self._session.cli_functions("mcp")
+        visible = self._session.tool_functions("mcp")
         for name, (owner, _) in tuple(self._selected.items()):
             if name not in visible or visible[name].owner is not owner:
                 del self._selected[name]

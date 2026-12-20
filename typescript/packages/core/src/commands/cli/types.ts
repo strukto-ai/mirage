@@ -21,6 +21,7 @@ import type { JsonValue, Limit, PathSpec } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { CommandFn } from '../config.ts'
 import { argumentDest, compileSpec } from '../spec/compile.ts'
+import type { GraphQLSource } from '../../core/graphql/types.ts'
 import type { OpenAPISource } from '../../core/openapi/types.ts'
 import type { FunctionsSource } from './functions/types.ts'
 import type { MCPSource } from './mcp/types.ts'
@@ -179,6 +180,8 @@ export class CLIHandler {
   }
 }
 
+export type StructuredSource = MCPSource | GraphQLSource | OpenAPISource
+
 /** Bind the shared command grammar to handlers and account configuration. */
 export class CLI {
   readonly spec: CommandSpec
@@ -199,10 +202,8 @@ export class CLI {
   readonly machine: string
   /** The runtime that runs the script on that machine; null for the first that speaks its language. */
   readonly runtime: string | null
-  /** The MCP tool list the tree was built from, so a snapshot rebuilds it without the server. */
-  readonly mcp: MCPSource | null
-  /** The operations the tree was built from, so a snapshot rebuilds it without the spec. */
-  readonly openapi: OpenAPISource | null
+  /** The discovered tools or operations from which the CLI and other interfaces are built. */
+  readonly source: StructuredSource | null
   /** The script file the tree was built from, so a snapshot rebuilds it without the file. */
   readonly functions: FunctionsSource | null
 
@@ -217,8 +218,7 @@ export class CLI {
     program?: string | null
     machine?: string
     runtime?: string | null
-    mcp?: MCPSource | null
-    openapi?: OpenAPISource | null
+    source?: StructuredSource | null
     functions?: FunctionsSource | null
   }) {
     this.spec = init.spec
@@ -226,8 +226,7 @@ export class CLI {
     this.program = init.program ?? null
     this.machine = init.machine ?? IN_PROCESS
     this.runtime = init.runtime ?? null
-    this.mcp = init.mcp ?? null
-    this.openapi = init.openapi ?? null
+    this.source = init.source ?? null
     this.functions = init.functions ?? null
     this.vfsOnly = init.vfsOnly ?? false
     this.configModel = init.configModel ?? null
@@ -277,8 +276,7 @@ function validateCli(cli: CLI): void {
       throw new Error(`cli '${name}': program needs a named machine`)
     if (
       cli.script !== null ||
-      cli.mcp !== null ||
-      cli.openapi !== null ||
+      cli.source !== null ||
       cli.functions !== null ||
       cli.runtime !== null ||
       cli.configModel !== null ||
@@ -288,11 +286,8 @@ function validateCli(cli: CLI): void {
     )
       throw new Error(`cli '${name}': program serves the whole CLI`)
   }
-  if (cli.script !== null && cli.mcp !== null) {
-    throw new Error(`cli '${name}': an MCP tree takes no script`)
-  }
-  if (cli.script !== null && cli.openapi !== null) {
-    throw new Error(`cli '${name}': an OpenAPI tree takes no script`)
+  if (cli.source !== null && (cli.script !== null || cli.functions !== null)) {
+    throw new Error(`cli '${name}': a structured source takes no script or functions`)
   }
   if (cli.script !== null && cli.functions !== null) {
     throw new Error(`cli '${name}': a functions tree takes no script`)

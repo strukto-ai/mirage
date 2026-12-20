@@ -485,10 +485,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "( head -c 131070 /dev/zero | tr '\\0' x; printf 'ERROR'; head -c 131072 /dev/zero | tr '\\0' y; printf 'ERROR\\nok\\nERROR'; head -c 131072 /dev/zero | tr '\\0' z ) | grep -Fc ERROR; head -c 1048576 /dev/zero | tr '\\0' x | grep -Fc ERROR",
+      "command": "( head -c 131070 /dev/zero | tr '\\0' x; printf 'ERROR'; head -c 131072 /dev/zero | tr '\\0' y; printf 'ERROR\\nok\\nERROR'; head -c 131072 /dev/zero | tr '\\0' z ) | grep -Fc ERROR; head -c 1048576 /dev/zero | tr '\\0' x | grep -Fc ERROR; echo rc=$?; ( head -c 131070 /dev/zero | tr '\\0' x; printf 'ERROR'; head -c 131072 /dev/zero | tr '\\0' y ) | grep -Fl --label=long ERROR; head -c 131072 /dev/zero | tr '\\0' y | grep -FL --label=missing ERROR; echo rc=$?; ( printf 'ERROR'; head -c 131072 /dev/zero | tr '\\0' y ) | grep -Fq ERROR; echo rc=$?",
       "expect": {
-        "exit": 1,
-        "stdout": "2\n0\n",
+        "exit": 0,
+        "stdout": "2\n0\nrc=1\nlong\nmissing\nrc=1\nrc=0\n",
         "stderr": ""
       }
     },

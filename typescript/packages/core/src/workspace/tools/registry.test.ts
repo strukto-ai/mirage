@@ -31,6 +31,11 @@ import { NTN } from '../../commands/cli/builtin/ntn/index.ts'
 import { OFFICE } from '../../commands/cli/builtin/office/index.ts'
 import { SLACK } from '../../commands/cli/builtin/slack/index.ts'
 import { TRELLO } from '../../commands/cli/builtin/trello/index.ts'
+import { SPEC, servedOpenapi } from '../../../tests/fixtures/openapi_server.ts'
+import { SessionProfile } from '../../policy/profile.ts'
+import { MountMode } from '../../types.ts'
+import { RAMVFS } from '../../vfs/ram/ram.ts'
+import { Workspace } from '../workspace/workspace.ts'
 import { ToolRegistry } from './registry.ts'
 
 // Mirrors python/tests/workspace/tools/test_registry.py.
@@ -88,15 +93,74 @@ describe('ToolRegistry', () => {
     expect([...reg.items().keys()]).toEqual(['prog'])
   })
 
+  it.each([false, true])(
+    'keeps native inputs and policy without a CLI, upload=%s',
+    async (withUpload) => {
+      const operations = ['listItems', 'createItem']
+      if (withUpload) operations.push('upload')
+      const document = structuredClone(SPEC)
+      const body = document.paths['/items'].post.requestBody
+      const schema = body.content['application/json'].schema
+      Object.assign(schema.properties, { help: { type: 'string', nullable: true } })
+      const fake = await servedOpenapi(document)
+      const ws = new Workspace({ '/data': [new RAMVFS(), MountMode.WRITE] })
+      try {
+        await ws.addTools({
+          items: {
+            source: { openapi: fake.specUrl },
+            config: { base_url: fake.url, operations },
+            interfaces: { cli: false, mcp: true },
+          },
+        })
+        expect(ws.clis().has('items')).toBe(false)
+        const matches = await ws.tools.search('items', { mcp: true })
+        expect(Object.fromEntries(matches.map((row) => [row.mcp, row.readOnlyHint]))).toEqual({
+          mcp__items__list_items: true,
+          mcp__items__create_item: false,
+          ...(withUpload ? { mcp__items__upload: false } : {}),
+        })
+        const reader = await ws.session('reader', {
+          profile: SessionProfile({ commands: { items: { 'create-item': 'deny' } } }),
+        })
+        expect(reader.tools.mcp.has('mcp__items__list_items')).toBe(true)
+        expect(reader.tools.mcp.has('mcp__items__create_item')).toBe(false)
+        const create = ws.tools.mcp.get('mcp__items__create_item')
+        if (create === undefined) throw new Error('missing create_item')
+        for (const args of [{ name: 'pear' }, { name: 'pear', help: null }]) {
+          expect((await create.execute(args)).isError).not.toBe(true)
+        }
+        expect(fake.requests.map((r) => JSON.parse(r.body) as unknown)).toEqual([
+          { name: 'pear' },
+          { name: 'pear', help: null },
+        ])
+        if (withUpload) {
+          await ws.shell('cat > /data/note.bin', { stdin: new TextEncoder().encode('a\0b\n') })
+          const upload = ws.tools.mcp.get('mcp__items__upload')
+          if (upload === undefined) throw new Error('missing upload')
+          expect((await upload.execute({ file: '/data/note.bin' })).isError).not.toBe(true)
+          const sent = fake.requests.at(-1)
+          expect(sent?.path).toBe('/uploads')
+          expect(sent?.body).toContain('filename="note.bin"')
+          expect(sent?.body).toContain('\r\n\r\na\0b\n\r\n--')
+          expect((await ws.shell('items upload --file /data/note.bin')).exitCode).toBe(127)
+          expect(fake.requests).toHaveLength(3)
+        }
+      } finally {
+        await ws.close()
+        await fake.close()
+      }
+    },
+  )
+
   it('keeps credentials out of errors when rejecting an MCP config', () => {
     const reg = new ToolRegistry()
     const source = { title: 'Orders', tools: [] }
-    expect(() => reg.installMcp('orders', source, null)).toThrow("MCP server 'orders'")
+    expect(() => reg.installSource('orders', source, null)).toThrow("MCP server 'orders'")
     const config = {
       url: 'https://example.com/mcp',
       auth: { type: 'bearer', token: 'private-value\n' },
     }
-    expect(() => reg.installMcp('orders', source, config)).toThrow(
+    expect(() => reg.installSource('orders', source, config)).toThrow(
       /^MCP server 'orders': auth\.token: custom$/,
     )
     expect(reg.registrations().size).toBe(0)
@@ -108,7 +172,7 @@ describe('ToolRegistry', () => {
       reg.install('prog', tree(), null, { codeMode: false, mcp: false, shell: false }),
     ).toThrow('enable at least one')
     expect(() =>
-      reg.installMcp('orders', { title: 'Orders', tools: [] }, null, {
+      reg.installSource('orders', { title: 'Orders', tools: [] }, null, {
         codeMode: false,
         mcp: false,
       }),
@@ -149,7 +213,7 @@ describe('ToolRegistry', () => {
       expect(() => reg.install('wiki', tree(), null, { sourceName: key })).toThrow(
         'invalid tool source name',
       )
-      expect(() => reg.installMcp(key, { title: 'Wiki', tools: [] }, null)).toThrow(
+      expect(() => reg.installSource(key, { title: 'Wiki', tools: [] }, null)).toThrow(
         'invalid tool source name',
       )
       expect(reg.registrations().size).toBe(0)

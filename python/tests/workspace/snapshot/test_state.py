@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -99,7 +100,10 @@ from mirage.workspace.workspace.types import VFSMount
 
 
 @pytest.mark.asyncio
-async def test_snapshot_keeps_the_resolved_openapi_output_schema() -> None:
+@pytest.mark.parametrize("shell", [False, True])
+async def test_snapshot_keeps_the_resolved_openapi_output_schema(
+    shell: bool,
+) -> None:
     schema = {"type": "array", "items": {"$ref": "#/components/schemas/Item"}}
     doc = {
         "openapi": "3.0.3",
@@ -132,11 +136,16 @@ async def test_snapshot_keeps_the_resolved_openapi_output_schema() -> None:
             "catalog",
             openapi_cli_of(build_source(doc)),
             {"spec": "catalog.json", "base_url": "https://example.test"},
+            shell=shell,
         )
         state = await to_state_dict(ws)
     with await Workspace._from_state(state) as restored:
+        assert ("catalog" in restored.clis()) is shell
+        assert (await to_state_dict(restored))[StateKey.TOOLS] == state[
+            StateKey.TOOLS
+        ]
         session = await restored.session("agent")
-        (fn,) = session.cli_functions("code").values()
+        (fn,) = session.tool_functions("code").values()
         assert fn.kind == "openapi" and fn.read_only
         assert fn.output_schema == {
             "type": "array",
@@ -145,6 +154,44 @@ async def test_snapshot_keeps_the_resolved_openapi_output_schema() -> None:
                 "properties": {"id": {"type": ["integer", "null"]}},
             },
         }
+
+
+@pytest.mark.asyncio
+async def test_snapshot_restores_graphql_without_compiling_cli_flags() -> None:
+    document = "query Items($help: String) { items(help: $help) { id } }"
+    config = {
+        "base_url": "https://example.test/graphql",
+        "headers": {"Authorization": "snapshot-secret"},
+    }
+    with Workspace({}) as ws:
+        await ws.add_tools(
+            {
+                "tracker": {
+                    "source": {"graphql": document},
+                    "config": config,
+                    "interfaces": {
+                        "cli": False,
+                        "mcp": True,
+                        "code_mode": False,
+                    },
+                }
+            }
+        )
+        state = await to_state_dict(ws)
+        assert "snapshot-secret" not in json.dumps(state[StateKey.TOOLS])
+        with await ws.copy() as copied:
+            assert await copied.tools.list() == await ws.tools.list()
+    with await Workspace._from_state(
+        state, tools={"tracker": config}
+    ) as restored:
+        assert not restored.clis()
+        assert await restored.tools.search("Items", code_mode=True) == []
+        (hit,) = await restored.tools.search("Items")
+        assert "cli" not in hit and hit["mcp"] == "mcp__tracker__items"
+        assert hit["inputSchema"]["properties"]["help"]["type"] == [
+            "string",
+            "null",
+        ]
 
 
 @pytest.mark.asyncio
@@ -274,12 +321,24 @@ async def test_a_cli_override_reads_its_pointer():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("key", ["url", "spec", "base_url"])
-async def test_an_override_cannot_save_a_secret_as_a_tool_endpoint(key):
+@pytest.mark.parametrize(
+    "kind,key",
+    [
+        ("mcp", "url"),
+        ("openapi", "spec"),
+        ("openapi", "base_url"),
+        ("openapi", "baseUrl"),
+        ("graphql", "base_url"),
+        ("graphql", "baseUrl"),
+    ],
+)
+async def test_an_override_cannot_save_a_secret_as_a_tool_endpoint(kind, key):
     entry = {ToolKey.NAME: "api"}
-    if key == "url":
+    if kind == "mcp":
         entry[ToolKey.MCP] = {MCPKey.TITLE: "API", MCPKey.TOOLS: []}
         entry[ToolKey.MCP_ONLY] = True
+    elif kind == "graphql":
+        entry[ToolKey.GRAPHQL] = "query Viewer { viewer { id } }"
     else:
         entry[ToolKey.OPENAPI] = {
             OpenAPIKey.TITLE: "API",
@@ -323,8 +382,8 @@ async def test_a_program_override_requires_code_mode_opt_in():
     with await Workspace._from_state(state, tools=overrides) as restored:
         assert restored.clis()["reports"].cli is program
         session = await restored.session("agent")
-        assert set(session.cli_functions("code")) == {"mcp__yearly__yearly"}
-        assert set(session.cli_functions("mcp")) == {"mcp__shared__shared"}
+        assert set(session.tool_functions("code")) == {"mcp__yearly__yearly"}
+        assert set(session.tool_functions("mcp")) == {"mcp__shared__shared"}
 
 
 @pytest.mark.asyncio
@@ -393,15 +452,49 @@ FRUIT = MCPSource(
 
 
 @pytest.mark.asyncio
-async def test_hidden_cli_keeps_its_alias_and_command_policy():
+async def test_a_replacement_cli_cannot_receive_a_secret_endpoint():
+    state = {StateKey.TOOLS: [{ToolKey.NAME: "fruit", ToolKey.SPEC: "git"}]}
+    with pytest.raises(ValueError, match="public"):
+        await resolve_tool_overrides(
+            state, {"fruit": (build_cli(FRUIT), {"url": POINTER})}, None
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_native_mcp_snapshot_never_enables_a_command():
+    config = {"url": "https://example.test"}
+    with Workspace(
+        {}, tools={"fruit": {"spec": FRUIT, "config": config}}
+    ) as ws:
+        state = await to_state_dict(ws)
+    (saved,) = state[StateKey.TOOLS]
+    assert saved[ToolKey.MCP_ONLY] is True
+    assert ToolKey.SHELL_ENABLED not in saved
+    with await Workspace._from_state(state) as restored:
+        assert not restored.clis()
+        session = await restored.session("agent")
+        assert session.tool_functions("mcp")["list_items"].words == (
+            "fruit",
+            "list_items",
+        )
+
+
+@pytest.mark.asyncio
+async def test_v11_hidden_mcp_cli_keeps_its_alias_and_command_policy():
     cli = build_cli(FRUIT)
     ws = Workspace({})
     try:
         ws.register_cli(
             "fx", cli, {"url": "https://example.com"}, shell=False, mcp=True
         )
-        await ws.session("restricted", profile={"commands": {"fx": "deny"}})
+        await ws.session(
+            "restricted", profile={"commands": {"fx": {"list-items": "deny"}}}
+        )
         state = await to_state_dict(ws)
+        (saved,) = state[StateKey.TOOLS]
+        assert saved[ToolKey.SHELL_ENABLED] is False
+        assert ToolKey.MCP_ONLY not in saved
+        assert "command_tree" not in saved
     finally:
         await ws.close()
     restored = await Workspace._from_state(state)
@@ -410,6 +503,11 @@ async def test_hidden_cli_keeps_its_alias_and_command_policy():
         (source,) = await restored.tools.list()
         assert source["name"] == "fruit" and source["cli"] is None
         assert "list_items" in restored.tools.mcp
+        session = await restored.session("agent")
+        assert session.tool_functions("mcp")["list_items"].words == (
+            "fx",
+            "list-items",
+        )
         restricted = await restored.session("restricted")
         assert "list_items" not in restricted.tools.mcp
         await restored.unregister_cli("fx")

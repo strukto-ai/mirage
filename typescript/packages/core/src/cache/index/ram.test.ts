@@ -29,7 +29,25 @@ function rows(count: number): [string, FileStat][] {
   })
 }
 
+async function insertIntoListings(): Promise<void> {
+  const store = new RAMIndexCacheStore()
+  await store.setDir('/d', [
+    ['a', mkEntry('a', 'a')],
+    ['😀', mkEntry('x', '😀')],
+  ])
+  await store.addEntry('/d/\ue000', mkEntry('b', '\ue000'))
+  await store.addEntry('/d/b', mkEntry('c', 'b'))
+  expect((await store.listDir('/d')).entries).toEqual(['/d/a', '/d/b', '/d/\ue000', '/d/😀'])
+  await store.setDir('/d', [
+    ['z', mkEntry('z', 'z')],
+    ['a', mkEntry('a', 'a')],
+  ])
+  await store.addEntry('/d/m', mkEntry('m', 'm'))
+  expect((await store.listDir('/d')).entries).toEqual(['/d/m', '/d/z', '/d/a'])
+}
+
 describe('RAMIndexCacheStore', () => {
+  it('inserts by code point and preserves custom listing order on refill', insertIntoListings)
   it('sheds the folders used longest ago past its row limit', async () => {
     const store = new RAMIndexCacheStore({ ttl: 60, rows: 12 })
     for (const folder of ['/a', '/b', '/c']) await store.setDir(folder, rows(4))

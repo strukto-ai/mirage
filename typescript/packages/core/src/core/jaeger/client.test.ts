@@ -17,6 +17,9 @@ import {
   HttpJaegerTransport,
   JaegerApiError,
   fetchTraces,
+  fetchOperations,
+  fetchServices,
+  fetchTrace,
   isTraceId,
   type JaegerTransport,
 } from './client.ts'
@@ -33,6 +36,14 @@ class StalledTransport extends HttpJaegerTransport {
       })
     })
   }
+}
+
+class ResponseTransport extends HttpJaegerTransport {
+  constructor(private readonly response: Response) {
+    super()
+  }
+
+  protected override readonly fetch: typeof fetch = () => Promise.resolve(this.response)
 }
 
 class RecordingTransport implements JaegerTransport {
@@ -65,27 +76,25 @@ describe('jaeger isTraceId', () => {
 })
 
 describe('jaeger fetchTraces window', () => {
-  it('always sends an explicit microsecond window', async () => {
-    // Jaeger ignores `lookback`, so without start/end the search silently
-    // returns nothing.
-    const transport = new RecordingTransport({ data: [] })
+  it('always sends an explicit time window', async () => {
+    const transport = new RecordingTransport({ result: { resourceSpans: [] } })
     await fetchTraces(transport, 'checkout', { limit: 7 })
     const call = transport.calls[0]
-    expect(call?.path).toBe('/api/traces')
-    expect(call?.query?.service).toBe('checkout')
-    expect(call?.query?.limit).toBe(7)
-    expect(call?.query?.start).toBe(0)
-    expect(Number(call?.query?.end)).toBeGreaterThan(0)
+    expect(call?.path).toBe('/api/v3/traces')
+    expect(call?.query?.['query.service_name']).toBe('checkout')
+    expect(call?.query?.['query.search_depth']).toBe(7)
+    expect(call?.query?.['query.start_time_min']).toBe('1970-01-01T00:00:00Z')
+    expect(Date.parse(String(call?.query?.['query.start_time_max']))).toBeGreaterThan(0)
   })
 
-  it('converts an ISO window to microseconds', async () => {
-    const transport = new RecordingTransport({ data: [] })
+  it('forwards the ISO time window', async () => {
+    const transport = new RecordingTransport({ result: { resourceSpans: [] } })
     await fetchTraces(transport, 'checkout', {
       fromTimestamp: '2026-01-01T00:00:00Z',
       toTimestamp: '2026-01-02T00:00:00Z',
     })
-    expect(transport.calls[0]?.query?.start).toBe(1767225600000000)
-    expect(transport.calls[0]?.query?.end).toBe(1767312000000000)
+    expect(transport.calls[0]?.query?.['query.start_time_min']).toBe('2026-01-01T00:00:00Z')
+    expect(transport.calls[0]?.query?.['query.start_time_max']).toBe('2026-01-02T00:00:00Z')
   })
 
   it('propagates api errors', async () => {
@@ -97,7 +106,69 @@ describe('jaeger fetchTraces window', () => {
 describe('jaeger request deadline', () => {
   it('aborts a stalled request after the configured timeout', async () => {
     const transport = new StalledTransport({ timeout: 0.01 })
-    await expect(transport.request('/api/services')).rejects.toMatchObject({ name: 'TimeoutError' })
+    await expect(transport.request('/api/v3/services')).rejects.toMatchObject({
+      name: 'TimeoutError',
+    })
     expect(transport.init?.signal).toBeInstanceOf(AbortSignal)
+  })
+})
+
+describe('jaeger trace documents', () => {
+  it('groups by trace id and preserves resources and scopes', async () => {
+    const a = 'a'.repeat(32)
+    const b = 'b'.repeat(32)
+    const first = { traceId: a, name: 'GET /checkout' }
+    const second = { traceId: b, name: 'POST /checkout' }
+    const child = { traceId: a, name: 'charge-card' }
+    const scope = { scope: { name: 'server' }, spans: [first, second, {}, { traceId: 'invalid' }] }
+    const checkout = { resource: { attributes: [] }, scopeSpans: [scope] }
+    const billing = { scopeSpans: [{ spans: [child] }] }
+    const transport = new RecordingTransport({ result: { resourceSpans: [checkout, billing] } })
+    const docs = await fetchTraces(transport, 'checkout')
+    expect([...docs.keys()]).toEqual([a, b])
+    expect(docs.get(a)).toEqual({
+      resourceSpans: [{ ...checkout, scopeSpans: [{ ...scope, spans: [first] }] }, billing],
+    })
+    expect(docs.get(b)).toEqual({
+      resourceSpans: [{ ...checkout, scopeSpans: [{ ...scope, spans: [second] }] }],
+    })
+    expect(await fetchTrace(transport, a)).toEqual(docs.get(a))
+  })
+
+  it('distinguishes an empty search from an unavailable route', async () => {
+    const empty = new ResponseTransport(
+      Response.json({ error: { httpCode: 404, message: 'No traces found' } }, { status: 404 }),
+    )
+    expect(await fetchTraces(empty, 'checkout')).toEqual(new Map())
+    const missing = new ResponseTransport(new Response('page not found', { status: 404 }))
+    await expect(fetchTraces(missing, 'checkout')).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('distinguishes incomplete responses from empty folders', async () => {
+    await expect(fetchServices(new RecordingTransport({}))).rejects.toThrow('services')
+    await expect(
+      fetchOperations(new RecordingTransport({ operations: {} }), 'checkout'),
+    ).rejects.toThrow('operations')
+    await expect(fetchTraces(new RecordingTransport({ result: {} }), 'checkout')).rejects.toThrow(
+      'resourceSpans',
+    )
+  })
+
+  it('allows an empty operation list for a known service', async () => {
+    const transport = new RecordingTransport({ operations: [] })
+    expect(await fetchOperations(transport, 'checkout')).toEqual([])
+    expect(transport.calls).toEqual([
+      { path: '/api/v3/operations', query: { service: 'checkout' } },
+    ])
+  })
+
+  it('accepts padded trace ids and refuses unrelated spans', async () => {
+    const short = 'a'.repeat(16)
+    const doc = {
+      resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: short.padStart(32, '0') }] }] }],
+    }
+    const transport = new RecordingTransport({ result: doc })
+    expect(await fetchTrace(transport, short)).toEqual(doc)
+    await expect(fetchTrace(transport, 'b'.repeat(32))).rejects.toMatchObject({ status: 404 })
   })
 })

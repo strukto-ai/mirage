@@ -298,33 +298,55 @@ export function sliceStream(
   return new OutputStream(window(), () => closeQuietly(cursor ?? source))
 }
 
+async function* rechunkParts(
+  source: ByteSource,
+  size: number,
+  active: { cursor: AsyncIterator<Uint8Array> | null },
+): AsyncGenerator<Uint8Array> {
+  const cursor = ensureStream(source)[Symbol.asyncIterator]()
+  if (!Object.is(source, cursor)) active.cursor = cursor
+  let pending: Uint8Array[] = []
+  let held = 0
+  for (;;) {
+    const step = await cursor.next()
+    if (step.done === true) break
+    const part = step.value
+    for (let start = 0; start < part.byteLength;) {
+      if (held === 0 && part.byteLength - start >= size) {
+        yield part.subarray(start, start + size)
+        start += size
+        continue
+      }
+      const take = Math.min(size - held, part.byteLength - start)
+      const piece = take === part.byteLength ? part : part.subarray(start, start + take)
+      start += take
+      held += take
+      // A short view can pin a whole input buffer until another read completes.
+      pending.push(
+        held < size && piece.buffer.byteLength > 2 * take ? new Uint8Array(piece) : piece,
+      )
+      if (held === size) {
+        const block = concat(pending)
+        pending = []
+        held = 0
+        yield block
+      }
+    }
+  }
+  active.cursor = null
+  if (held > 0) yield concat(pending)
+}
+
 /**
  * Re-cut a stream into parts of up to `size` bytes, joining short ones, so a
  * consumer pays once per block rather than once per record. Mirrors Python's
  * rechunk.
  */
 export function rechunk(source: ByteSource, size: number): OutputStream {
-  async function* parts(): AsyncGenerator<Uint8Array> {
-    let pending: Uint8Array[] = []
-    let held = 0
-    for await (let part of ensureStream(source)) {
-      if (held > 0) {
-        const fill = part.subarray(0, size - held)
-        pending.push(fill)
-        held += fill.byteLength
-        part = part.subarray(fill.byteLength)
-        if (held < size) continue
-        yield concat(pending)
-        pending = []
-        held = 0
-      }
-      for (; part.byteLength >= size; part = part.subarray(size)) yield part.subarray(0, size)
-      if (part.byteLength > 0) {
-        pending = [part]
-        held = part.byteLength
-      }
-    }
-    if (held > 0) yield concat(pending)
-  }
-  return new OutputStream(parts(), () => closeQuietly(source))
+  if (!Number.isSafeInteger(size) || size <= 0) throw new RangeError('chunk size must be positive')
+  const active: { cursor: AsyncIterator<Uint8Array> | null } = { cursor: null }
+  return new OutputStream(rechunkParts(source, size, active), async () => {
+    if (active.cursor !== null) await closeQuietly(active.cursor)
+    await closeQuietly(source)
+  })
 }

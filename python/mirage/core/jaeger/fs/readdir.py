@@ -12,14 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from functools import partial
+
 from mirage.accessor.jaeger import JaegerAccessor
+from mirage.cache.index.scope import sole_command_started
 from mirage.core.hierarchy.fs.readdir import make_readdir
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.jaeger.client import (
     fetch_operations,
     fetch_services,
     fetch_traces,
-    is_trace_id,
 )
 from mirage.core.jaeger.scope import (
     OPERATIONS_FILE,
@@ -29,6 +31,26 @@ from mirage.core.jaeger.scope import (
 from mirage.core.render.json import json_bytes
 from mirage.errors.fs import enoent
 from mirage.types import DirListing, FileStat, FileType
+
+
+async def _service_names(accessor: JaegerAccessor) -> list[str]:
+    """Share a single service list between a command's listing and guards.
+
+    Keep only the latest command's list, for at most the listing trust
+    window. A direct call or a fresh mount always asks Jaeger.
+
+    Args:
+        accessor (JaegerAccessor): the mount's client.
+    """
+    started = sole_command_started()
+    if started is None:
+        return await fetch_services(accessor)
+    if accessor.services_started != started:
+        accessor.service_names.clear()
+        accessor.services_started = started
+    return await accessor.service_names.get(
+        started, partial(fetch_services, accessor)
+    )
 
 
 async def assert_service(
@@ -48,7 +70,7 @@ async def assert_service(
     Raises:
         FileNotFoundError: the service is unknown.
     """
-    services = await fetch_services(accessor)
+    services = await _service_names(accessor)
     if service not in services:
         raise enoent(virtual)
 
@@ -77,7 +99,7 @@ EXTRAS = {
 async def _list_services(
     accessor: JaegerAccessor, match: ScopeMatch
 ) -> list[FileStat]:
-    services = await fetch_services(accessor)
+    services = await _service_names(accessor)
     return [
         FileStat(name=service, type=FileType.DIRECTORY) for service in services
     ]
@@ -113,10 +135,7 @@ async def _list_traces(
         to_timestamp=accessor.config.default_to_timestamp,
     )
     rows: list[FileStat] = []
-    for trace in traces:
-        trace_id = str(trace.get("traceID", ""))
-        if not is_trace_id(trace_id):
-            continue
+    for trace_id, trace in traces.items():
         # The search endpoint returns complete trace documents, so the
         # rendered size is free here. Span order may differ from the
         # by-id fetch, but reordering the same spans leaves the byte
@@ -128,8 +147,7 @@ async def _list_traces(
                 size=len(json_bytes(trace)),
             )
         )
-    # The newest default_trace_limit traces: one that ages out of the page
-    # is still in Jaeger, so the listing evicts nothing.
+    # A limited search can omit a trace that is still readable by id.
     return DirListing(entries=rows, window=True)
 
 

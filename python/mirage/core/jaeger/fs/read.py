@@ -27,6 +27,7 @@ from mirage.core.jaeger.scope import detect_scope
 from mirage.core.render.json import json_bytes
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, PathSpec
+from mirage.utils.records import as_object, records
 
 
 def _has_service(trace: dict[str, Any], service: str) -> bool:
@@ -34,9 +35,8 @@ def _has_service(trace: dict[str, Any], service: str) -> bool:
 
     A trace is fetched by id from the global endpoint, so the id alone
     does not place it under the service directory it was addressed
-    through. Membership is read from the trace's own process table
-    rather than the service listing, which is windowed and limited and
-    would hide a trace that really belongs.
+    through. Use the service.name attributes of its OTLP resources.
+    A matching trace may already have aged out of the listing.
 
     Args:
         trace (dict[str, Any]): trace document from the API.
@@ -45,12 +45,11 @@ def _has_service(trace: dict[str, Any], service: str) -> bool:
     Returns:
         bool: True when the service emitted at least one span.
     """
-    processes = trace.get("processes")
-    if not isinstance(processes, dict):
-        return False
     return any(
-        isinstance(p, dict) and p.get("serviceName") == service
-        for p in processes.values()
+        attr.get("key") == "service.name"
+        and as_object(attr.get("value")).get("stringValue") == service
+        for group in records(trace.get("resourceSpans"))
+        for attr in records(as_object(group.get("resource")).get("attributes"))
     )
 
 

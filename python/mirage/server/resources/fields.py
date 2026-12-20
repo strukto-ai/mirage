@@ -23,11 +23,13 @@ from typing import Any, Literal, Union, get_args, get_origin
 from pydantic import BaseModel, SecretStr
 from pydantic_core import PydanticUndefined
 
+from mirage.commands.cli.graphql.constants import NAME as GRAPHQL_CLI
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
 from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
 from mirage.commands.cli.specs import cli_spec_for, known_cli_names
 from mirage.connections.constants import CONNECTION_PROVIDERS
 from mirage.core.github.config import GhConfig
+from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.openapi.config import OpenAPIConfig
 from mirage.machine.config import MachineConfig
@@ -259,17 +261,21 @@ def connection_types() -> TypeTable:
 
 
 def tool_types() -> TypeTable:
-    """Every registered CLI that takes a config, and ``mcp`` and
-    ``openapi``, with its fields. An ``mcp`` entry names its server by
-    URL or by command; the workspace's tool block names the machine a
-    command runs on."""
+    """Configuration fields for registered tool sources.
+
+    An MCP entry names its server by URL or command. The workspace tool
+    block names the machine that runs the command."""
     out: TypeTable = {
         MCP_CLI: [
             field
             for field in model_fields(MCPConfig)
             if field["name"] != "machine"
         ],
-        OPENAPI_CLI: model_fields(OpenAPIConfig),
+        GRAPHQL_CLI: model_fields(GraphQLConfig),
+        OPENAPI_CLI: sorted(
+            model_fields(OpenAPIConfig),
+            key=lambda field: field["name"] != "spec",
+        ),
     }
     for name in known_cli_names():
         try:

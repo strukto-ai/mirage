@@ -12,4 +12,4 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-export { buildCli, openapiCli } from './build.ts'
+export { buildCli, discoverSource, openapiCli } from './build.ts'

@@ -130,14 +130,24 @@ export function checkSchema(): void {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   checkSchema()
   if (process.argv.includes('--live')) {
-    const response = await fetch(capture.source, {
+    const endpoint = 'https://api.wandb.ai/graphql'
+    assert.equal(capture.source, endpoint)
+    const headers = new Headers({ 'Content-Type': 'application/json' })
+    const key = process.env.WANDB_API_KEY
+    if (key) headers.set('Authorization', 'Basic ' + Buffer.from('api:' + key).toString('base64'))
+    const response = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
+      headers,
       body: JSON.stringify({ query: getIntrospectionQuery({ descriptions: false }) }),
     })
     assert(response.ok, `Live introspection HTTP ${response.status}`)
     const result = (await response.json()) as { data: IntrospectionQuery; errors?: unknown[] }
-    assert(!result.errors?.length, JSON.stringify(result.errors))
+    assert(!result.errors?.length, 'Live W&B introspection returned GraphQL errors')
+    assert(
+      result.data?.__schema,
+      'W&B returned no schema. Check WANDB_API_KEY for live introspection.',
+    )
     assert.deepEqual(surface(buildClientSchema(result.data)), capture.fields, 'Live schema drift')
     console.log('W&B live schema matches the captured mock surface')
   }

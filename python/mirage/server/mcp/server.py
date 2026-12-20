@@ -190,8 +190,8 @@ DISCOVERY_TOOLS = [
     Tool(
         name="tools_search",
         description=(
-            "Find operations and input schemas by keyword. Omit filters for all "
-            "interfaces or combine them to match any."
+            "Find operations, schemas and read-only hints by keyword. "
+            "Omit filters for all interfaces or combine them to match any."
         ),
         annotations=READ_ONLY,
         input_schema={
@@ -252,8 +252,8 @@ MANAGEMENT_TOOLS = [
                             "source": {
                                 "type": "object",
                                 "description": (
-                                    "One of cli, mcp, openapi, functions, script "
-                                    "or program."
+                                    "One of cli, graphql, mcp, openapi, "
+                                    "functions, script or program."
                                 ),
                                 "minProperties": 1,
                                 "maxProperties": 1,

@@ -172,7 +172,7 @@ def test_write_follows_the_read_only_hint():
 
 def test_the_cli_carries_its_source_config_model_and_accessor():
     cli = build_cli(SOURCE)
-    assert cli.mcp == SOURCE
+    assert cli.source is SOURCE
     assert cli.config_model is MCPConfig
     assert cli.accessor is MCPAccessor
 

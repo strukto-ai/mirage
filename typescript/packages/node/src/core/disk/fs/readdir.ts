@@ -16,6 +16,7 @@ import type { Dirent } from 'node:fs'
 import { lstat } from 'node:fs/promises'
 import nodePath from 'node:path'
 import type { DiskAccessor } from '../../../accessor/disk.ts'
+import { boundedMap } from '@struktoai/mirage-core/concurrency/limiter'
 import { DirListing, type FileStat, type PathSpec } from '@struktoai/mirage-core/types'
 import { enoent, enotdir } from '@struktoai/mirage-core/errors/fs'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
@@ -33,17 +34,17 @@ const logger = getLogger('mirage.core.disk.fs.readdir')
  * link the mount hides.
  */
 async function rowOf(
-  root: string,
+  accessor: DiskAccessor,
   full: string,
-  entry: Dirent,
   nowNs: bigint,
-  versioned: boolean,
+  entry: Dirent,
 ): Promise<FileStat | null> {
   try {
     const host = nodePath.join(full, entry.name)
     const st = await lstat(host, { bigint: true })
-    if (!st.isSymbolicLink()) return await statOf(entry.name, st, nowNs, versioned, host)
-    const target = await shownTarget(root, host)
+    if (!st.isSymbolicLink())
+      return await statOf(entry.name, st, nowNs, accessor.folderVersions, host)
+    const target = await shownTarget(accessor.root, host)
     return target === null ? null : linkOf(entry.name, st, target)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
@@ -69,9 +70,7 @@ export async function readdir(accessor: DiskAccessor, path: PathSpec): Promise<D
     // A host link is listed unfollowed, or not at all when its target leaves
     // the root (shownTarget).
     const entries = await readEntries(full, true)
-    const rows = await Promise.all(
-      entries.map((entry) => rowOf(accessor.root, full, entry, nowNs, accessor.folderVersions)),
-    )
+    const rows = await boundedMap(entries, rowOf.bind(null, accessor, full, nowNs), 32)
     const listed = rows.filter((row): row is FileStat => row !== null)
     listed.sort((a, b) => compareCodePoints(a.name, b.name))
     return new DirListing({ entries: listed, version })

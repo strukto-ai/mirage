@@ -206,7 +206,7 @@ def check_cli_config(trees: dict[str, dict[str, Any]], key: str) -> list[str]:
 
     Args:
         trees (dict[str, dict[str, Any]]): the generated host manifests.
-        key (str): the manifest key, ``mcp_config`` or ``openapi_config``.
+        key (str): the manifest key for one generated CLI.
     """
     missing = [host for host, tree in trees.items() if key not in tree]
     if missing:
@@ -1004,6 +1004,7 @@ def main() -> int:
     failures.extend(check_cli_specs(trees))
     failures.extend(check_shell_specs(trees))
     failures.extend(check_cli_config(trees, "mcp_config"))
+    failures.extend(check_cli_config(trees, "graphql_config"))
     failures.extend(check_cli_config(trees, "openapi_config"))
     failures.extend(compare_variants(ts_variants))
     failures.extend(

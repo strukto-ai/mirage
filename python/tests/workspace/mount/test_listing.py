@@ -960,7 +960,7 @@ async def test_a_walk_read_to_its_end_is_kept_and_answers_the_next():
 
 
 @pytest.mark.asyncio
-async def test_streamed_cache_only_commits_complete_sibling_lists():
+async def test_streamed_cache_only_commits_complete_sibling_lists() -> None:
     index = RAMIndexCacheStore(ttl=600)
     own = ("", FileStat(name="m", type=FileType.DIRECTORY))
     newer = FileStat(name="a.txt", type=FileType.FILE, size=3)

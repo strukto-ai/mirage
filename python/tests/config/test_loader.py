@@ -25,6 +25,7 @@ from mirage import MountBackend, MountMode, Workspace
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index import IndexConfig, RedisIndexConfig
 from mirage.commands.cli.mcp import MCPToolsError
+from mirage.commands.cli.mcp.types import MCPSource
 from mirage.commands.cli.specs import (
     cli_spec_for,
     register_cli_spec,
@@ -44,7 +45,9 @@ from mirage.config import (
     machine_tools,
     resolve_secrets,
 )
+from mirage.core.graphql.types import GraphQLSource
 from mirage.core.openapi.errors import OpenAPISpecError
+from mirage.core.openapi.types import OpenAPISource
 from mirage.execution.ram import RAMExecutionStore
 from mirage.execution.redis import RedisExecutionStore
 from mirage.io.memory import MAX_MEMORY
@@ -1017,7 +1020,7 @@ async def test_code_mode_and_mcp_are_independent_per_cli_install():
     ws = Workspace(**cfg.to_workspace_kwargs())
     try:
         session = await ws.session("agent")
-        functions = session.cli_functions("code")
+        functions = session.tool_functions("code")
         tools = session.tools.mcp
         for name in ("git", "other", "private", "repo"):
             status = f"mcp__{name}__status"
@@ -1207,6 +1210,34 @@ async def test_tool_source_requires_a_public_connection_field(kind):
         {"mounts": {}, "tools": {"items": {"source": {kind: pointer}}}}
     )
     with pytest.raises(ValueError, match="public"):
+        await resolve_secrets(config)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["graphql", "openapi"])
+@pytest.mark.parametrize("field", ["base_url", "baseUrl"])
+async def test_endpoint_rejects_secret_pointers_before_resolution(
+    kind: str, field: str
+) -> None:
+    source = (
+        {"graphql": "query Me { viewer { id } }"}
+        if kind == "graphql"
+        else {"openapi": "https://example.test/spec"}
+    )
+    config = load_config(
+        {
+            "mounts": {},
+            "tools": {
+                "items": {
+                    "source": source,
+                    "config": {
+                        field: {"from": "env", "key": "SECRET_ENDPOINT"}
+                    },
+                }
+            },
+        }
+    )
+    with pytest.raises(ValueError, match="tool source must be public"):
         await resolve_secrets(config)
 
 
@@ -2479,6 +2510,7 @@ async def test_an_mcp_entry_builds_from_its_server_with_an_env_token(
             )
         )
         kwargs = cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
+        assert isinstance(kwargs["tools"]["fx"]["spec"], MCPSource)
         ws = Workspace(**kwargs)
         try:
             assert not ws.clis()["fx"].mcp
@@ -2510,7 +2542,7 @@ async def test_mcp_source_discovers_native_tools_without_a_shell_command(
             session = await ws.session("agent")
             assert "fruit" not in ws.clis()
             assert (await session.shell("fruit list-items")).exit_code == 127
-            assert "list_items" in session.cli_functions("code")
+            assert "list_items" in session.tool_functions("code")
             tool = session.tools.mcp["list_items"]
             assert (await tool.execute({})).text == "apple\nbanana"
         finally:
@@ -2542,15 +2574,15 @@ async def test_mcp_source_can_add_a_cli_and_limit_each_source():
         try:
             session = await ws.session("agent")
             assert set(ws.clis()) == {"fx"}
-            source = ws.clis()["fx"].cli.mcp
-            assert source is not None and source.server == "store"
+            source = ws.clis()["fx"].cli.source
+            assert isinstance(source, MCPSource) and source.server == "store"
             assert (
                 await session.shell("fx list-items")
             ).stdout == b"apple\nbanana\n"
             native = "mcp__fruit__list_items"
             alias = "mcp__store__list_items"
             tools = session.tools.mcp
-            functions = session.cli_functions("code")
+            functions = session.tool_functions("code")
             assert native in tools and alias not in tools
             assert alias in functions and native not in functions
         finally:
@@ -2712,6 +2744,28 @@ def test_a_profile_mounts_key_that_is_a_mount_or_under_none_loads():
     )
 
 
+@pytest.mark.asyncio
+async def test_graphql_source_parses_without_discovery() -> None:
+    document = "query ListTeams { teams { id } }"
+    cfg = load_config(
+        {
+            "mounts": {},
+            "tools": {
+                "tracker": {
+                    "source": {"graphql": document},
+                    "config": {"base_url": "https://example.test/graphql"},
+                }
+            },
+        }
+    )
+    assert await discover_tools(cfg) == {}
+    kwargs = cfg.to_workspace_kwargs()
+    source = kwargs["tools"]["tracker"]["spec"]
+    assert isinstance(source, GraphQLSource)
+    assert source.document == document
+    assert source.operations[0].operation_id == "ListTeams"
+
+
 def _openapi_block(config):
     config = dict(config)
     spec = config.pop("spec")
@@ -2721,7 +2775,7 @@ def _openapi_block(config):
     }
 
 
-def test_an_openapi_entry_needs_its_built_cli():
+def test_an_openapi_entry_needs_discovery() -> None:
     cfg = load_config(
         _openapi_block({"spec": "http://x/o.json", "base_url": "http://x"})
     )
@@ -2735,9 +2789,9 @@ async def test_an_openapi_entry_builds_from_its_url():
         cfg = load_config(
             _openapi_block({"spec": fake.spec_url, "base_url": fake.url})
         )
-        ws = Workspace(
-            **cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
-        )
+        kwargs = cfg.to_workspace_kwargs(discovered=await discover_tools(cfg))
+        assert isinstance(kwargs["tools"]["items"]["spec"], OpenAPISource)
+        ws = Workspace(**kwargs)
         try:
             result = await ws.shell("items list-items --limit 1")
         finally:

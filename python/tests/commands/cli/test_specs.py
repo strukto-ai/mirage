@@ -173,6 +173,21 @@ def test_entry_point_does_not_shadow_builtin(clean_entry_points, monkeypatch):
     assert spec.spec.name == "himalaya"
 
 
+@pytest.mark.parametrize("name", ["graphql", "mcp", "openapi"])
+def test_entry_points_cannot_advertise_reserved_sources(
+    clean_entry_points: None, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    ep = importlib.metadata.EntryPoint(
+        name=name,
+        value="tests.commands.cli.test_specs:EP_SPEC",
+        group="mirage.clis",
+    )
+    monkeypatch.setattr(
+        importlib.metadata, "entry_points", lambda *, group: [ep]
+    )
+    assert name not in specs.known_cli_names()
+
+
 def test_unknown_key_lists_entry_points(clean_entry_points, monkeypatch):
     ep = importlib.metadata.EntryPoint(
         name="epcli",

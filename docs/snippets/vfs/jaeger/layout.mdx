@@ -13,5 +13,6 @@
   own `jaeger` service when it traces itself.
 - **`operations.json`:** the service's operation records, as Jaeger returns
   them.
-- **`traces/<trace-id>.json`:** the trace document Jaeger returns, with
-  `traceID`, `spans`, `processes` and `warnings`.
+- **`traces/<trace-id>.json`:** one trace from the Jaeger v3 HTTP API in
+  OpenTelemetry JSON. Use `jq -r '.resourceSpans[].scopeSpans[].spans[].name'`
+  to list span names across services.

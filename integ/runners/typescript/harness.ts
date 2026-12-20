@@ -41,6 +41,7 @@ const CASE_DIRS = [
   'console',
   'secrets',
   'turbofan',
+  'tools/graphql',
   'tools/mcp',
   'tools/openapi',
 ]
@@ -455,6 +456,8 @@ export function validateCases(root: string, cases: Case[]): void {
     if (c.write !== undefined && c.read === undefined) {
       throw new Error(`case ${c.id}: write needs read, which routes a case to the scenario runner`)
     }
+    if (c.expect?.requests !== undefined && c.read !== undefined)
+      throw new Error(`case ${c.id}: requests need a plain case`)
     if (c.faults !== undefined && c.read !== undefined) {
       throw new Error(
         `case ${c.id}: faults ride plain cases only; the scenario runner never arms them`,

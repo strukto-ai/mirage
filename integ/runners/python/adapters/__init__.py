@@ -1915,19 +1915,11 @@ def integ_oauth(target: dict, name: str) -> dict[str, JsonValue]:
     return dict(INTEG_OAUTH)
 
 
-async def configured_cli_installs(
-    tools: dict,
-) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
+async def configured_tools(tools: dict) -> dict[str, ToolRegistration]:
     config = await resolve_secrets(load_config({"mounts": {}, "tools": tools}))
     kwargs = config.to_workspace_kwargs(await discover_tools(config))
     registrations: dict[str, ToolRegistration] = kwargs["tools"]
-    installs = {}
-    for name, entry in registrations.items():
-        spec = entry["spec"]
-        if not isinstance(spec, CLI):
-            raise TypeError(f"{name}: expected a generated CLI")
-        installs[name] = (spec, entry.get("config") or {})
-    return installs
+    return registrations
 
 
 class MCPService:
@@ -1939,14 +1931,11 @@ class MCPService:
     loader with header auth, any other in code with a bearer.
 
     Args:
-        installs (dict[str, tuple[CLI, dict[str, JsonValue]]]): each
-            CLI name's tree and install config.
+        tools (dict[str, ToolRegistration]): prepared workspace entries.
     """
 
-    def __init__(
-        self, installs: dict[str, tuple[CLI, dict[str, JsonValue]]]
-    ) -> None:
-        self.installs = installs
+    def __init__(self, tools: dict[str, ToolRegistration]) -> None:
+        self.tools = tools
 
     @classmethod
     async def create(cls, target: dict) -> "MCPService":
@@ -1972,16 +1961,18 @@ class MCPService:
                 }
                 for name in names
             }
-            return cls(await configured_cli_installs(tools))
+            return cls(await configured_tools(tools))
         install: dict[str, JsonValue] = {
             "url": url,
             "auth": {"type": "bearer", "token": "integ-token"},
         }
         cli = await mcp_cli(install)
-        return cls({name: (cli, install) for name in names})
-
-    def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
-        return self.installs
+        return cls(
+            {
+                name: ToolRegistration(spec=cli, config=install)
+                for name in names
+            }
+        )
 
     def vfs(self, mount: dict) -> MCPVFS:
         return MCPVFS(
@@ -2007,14 +1998,11 @@ class OpenAPIService:
     loader with header auth, any other in code with a bearer.
 
     Args:
-        installs (dict[str, tuple[CLI, dict[str, JsonValue]]]): each
-            CLI name's tree and install config.
+        tools (dict[str, ToolRegistration]): prepared workspace entries.
     """
 
-    def __init__(
-        self, installs: dict[str, tuple[CLI, dict[str, JsonValue]]]
-    ) -> None:
-        self.installs = installs
+    def __init__(self, tools: dict[str, ToolRegistration]) -> None:
+        self.tools = tools
 
     @classmethod
     async def create(cls, target: dict) -> "OpenAPIService":
@@ -2046,17 +2034,19 @@ class OpenAPIService:
                 }
                 for name in names
             }
-            return cls(await configured_cli_installs(tools))
+            return cls(await configured_tools(tools))
         install: dict[str, JsonValue] = {
             "spec": spec,
             "base_url": url,
             "auth": {"type": "bearer", "token": "integ-token"},
         }
         cli = await openapi_cli(install)
-        return cls({name: (cli, install) for name in names})
-
-    def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
-        return self.installs
+        return cls(
+            {
+                name: ToolRegistration(spec=cli, config=install)
+                for name in names
+            }
+        )
 
     async def teardown(self) -> None:
         return None
@@ -3571,9 +3561,7 @@ def cli_install(
             GwsService,
             HfHubService,
             LinearService,
-            MCPService,
             NotionService,
-            OpenAPIService,
             HubSpotService,
             OutlookService,
             SlackService,
@@ -3582,6 +3570,36 @@ def cli_install(
         ),
     )
     return service.cli_installs()[cli_name]
+
+
+async def install_target_tools(
+    target: dict, service: Service | None, *workspaces: Workspace
+) -> None:
+    if isinstance(service, (MCPService, OpenAPIService)):
+        return
+    for name in target.get("clis", []):
+        if isinstance(service, LinearService) and name == "tracker":
+            document = (
+                Path(__file__).resolve().parents[3]
+                / "tools/graphql/team-issues.graphql"
+            )
+            tools = {
+                name: {
+                    "source": {
+                        "graphql": document.read_text(encoding="utf-8")
+                    },
+                    "config": {
+                        "base_url": service.graphql,
+                        "headers": {"Authorization": "integ-key"},
+                    },
+                }
+            }
+            for ws in workspaces:
+                await ws.add_tools(tools)
+        else:
+            spec, config = cli_install(service, name)
+            for ws in workspaces:
+                ws.register_cli(name, spec, config)
 
 
 async def mutate_write(
@@ -3863,6 +3881,11 @@ async def open_target(
     # workspace cap, so max_memory is lifted; the cap has its own cases in
     # runtime/policy/limits. Its python3 cases run on Monty, named here
     # since no runtime is a default.
+    tools = (
+        service.tools
+        if isinstance(service, (MCPService, OpenAPIService))
+        else None
+    )
     if read is not None:
         ws = Workspace(
             mounts,
@@ -3877,6 +3900,7 @@ async def open_target(
             system_time=target.get("system_time"),
             max_memory=target.get("max_memory"),
             machines=dict(TARGET_MACHINES),
+            tools=tools,
         )
     else:
         ws = Workspace(
@@ -3891,12 +3915,11 @@ async def open_target(
             system_time=target.get("system_time"),
             max_memory=target.get("max_memory"),
             machines=dict(TARGET_MACHINES),
+            tools=tools,
         )
     if store is not None:
         cleanups.append(_drop_jobs(store, ws))
-    for cli_name in target.get("clis", []):
-        spec, config = cli_install(service, cli_name)
-        ws.register_cli(cli_name, spec, config)
+    await install_target_tools(target, service, ws)
     # A target's declared environment. A CLI whose spec reads a variable
     # (ntn's --notion-version off NOTION_API_VERSION) behaves differently
     # with and without it, so the conformance runner passes the same map
@@ -4029,6 +4052,11 @@ async def open_consistency(
     shadow_mounts, shadow_cleanups = await build_mounts(
         target, run_id, service
     )
+    tools = (
+        service.tools
+        if isinstance(service, (MCPService, OpenAPIService))
+        else None
+    )
     # A refused policy fails here, after the mounts and service exist.
     try:
         read_ws = Workspace(
@@ -4039,6 +4067,7 @@ async def open_consistency(
             cache=CacheConfig(),
             max_memory=None,
             machines=dict(TARGET_MACHINES),
+            tools=tools,
         )
     except Exception:
         await teardown_target([], [*read_cleanups, *shadow_cleanups], service)
@@ -4050,6 +4079,7 @@ async def open_consistency(
         cache=CacheConfig(),
         max_memory=None,
         machines=dict(TARGET_MACHINES),
+        tools=tools,
     )
     # Same rule as open_target: a target's declared environment reaches
     # every workspace a case can run against, or a consistency scenario
@@ -4058,10 +4088,7 @@ async def open_consistency(
     shadow_ws.env = {**shadow_ws.env, **target.get("env", {})}
     # And its CLIs, as open_target installs them, so a scenario can change
     # a file through the shadow's CLI the way another client would.
-    for cli_name in target.get("clis", []):
-        spec, config = cli_install(service, cli_name)
-        read_ws.register_cli(cli_name, spec, config)
-        shadow_ws.register_cli(cli_name, spec, config)
+    await install_target_tools(target, service, read_ws, shadow_ws)
     service_name = target.get("service") or ""
     mutate = MUTATORS.get(service_name, mutate_write)
     delete = DELETERS.get(service_name)

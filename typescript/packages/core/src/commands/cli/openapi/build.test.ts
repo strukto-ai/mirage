@@ -21,7 +21,7 @@ import {
 } from '../../../../tests/fixtures/openapi_server.ts'
 import { OpenAPISpecError } from '../../../core/openapi/errors.ts'
 import { buildSource } from '../../../core/openapi/spec.ts'
-import { buildCli, openapiCli } from './index.ts'
+import { buildCli, discoverSource, openapiCli } from './index.ts'
 
 const opened: FakeAPI[] = []
 
@@ -157,12 +157,39 @@ describe('buildCli', () => {
   })
 })
 
+describe('discoverSource', () => {
+  it('preserves non-flag inputs for structured calls', async () => {
+    const spec = structuredClone(SPEC)
+    const param = spec.paths['/items'].get.parameters[0]
+    if (param === undefined) throw new Error('missing parameter')
+    param.name = 'help'
+    const config = {
+      spec: './items.yaml',
+      base_url: 'https://example.org',
+      operations: ['listItems'],
+    }
+    const source = await discoverSource(config, spec, undefined, false)
+    expect(source.operations.map((op) => op.name)).toEqual(['list-items'])
+    expect(source.operations[0]?.bindings[0]?.key).toBe('help')
+    await expect(discoverSource(config, spec)).rejects.toThrow('no option name')
+  })
+
+  it('keeps the discovered source when building the CLI', async () => {
+    const source = await discoverSource(
+      { spec: './items.yaml', base_url: 'https://example.org' },
+      SPEC,
+    )
+    expect(buildCli(source).source).toBe(source)
+  })
+})
+
 describe('openapiCli', () => {
   it('reads the spec from its URL', async () => {
     const fake = await servedOpenapi()
     opened.push(fake)
     const cli = await openapiCli({ spec: fake.specUrl, base_url: fake.url, tags: null })
-    expect(cli.openapi?.operations.map((op) => op.name)).toEqual([
+    if (cli.source === null || !('operations' in cli.source)) throw new Error('missing source')
+    expect(cli.source.operations.map((op) => op.name)).toEqual([
       'list-items',
       'create-item',
       'replace-item',
@@ -238,7 +265,7 @@ describe('openapiCli', () => {
     const message = await refusal(() =>
       openapiCli({ spec: `${fake.url}/gone/missing`, base_url: fake.url }),
     )
-    expect(message.startsWith('cannot read the spec: HTTP 404')).toBe(true)
+    expect(message).toBe('cannot read the spec: HTTP 404')
   })
 
   it('refuses a spec past the cap', async () => {
@@ -247,7 +274,7 @@ describe('openapiCli', () => {
     const message = await refusal(() =>
       openapiCli({ spec: `${fake.url}/items/huge`, base_url: fake.url }),
     )
-    expect(message.startsWith('cannot read the spec: ')).toBe(true)
+    expect(message).toBe('cannot read the spec: response too large')
   })
 
   it('cuts a large schema in help', () => {

@@ -16,12 +16,20 @@ from typing import TYPE_CHECKING
 from mirage.utils.loader import lazy_exports
 
 if TYPE_CHECKING:
-    from mirage.commands.cli.openapi.build import build_cli, openapi_cli
+    from mirage.commands.cli.openapi.build import (
+        build_cli,
+        discover_source,
+        openapi_cli,
+    )
 
-__all__ = ["build_cli", "openapi_cli"]
+__all__ = ["build_cli", "discover_source", "openapi_cli"]
 
 _EXPORTS: dict[str, tuple[str, ...]] = {
-    "mirage.commands.cli.openapi.build": ("build_cli", "openapi_cli"),
+    "mirage.commands.cli.openapi.build": (
+        "build_cli",
+        "discover_source",
+        "openapi_cli",
+    ),
 }
 
 __getattr__ = lazy_exports(__name__, _EXPORTS)

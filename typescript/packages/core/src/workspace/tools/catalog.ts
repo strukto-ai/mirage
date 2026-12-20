@@ -111,8 +111,14 @@ export function searchTools(
   const documents = new Map<string, Operation>()
   const exact: ToolMatch[] = []
   for (const entry of entries) {
-    const { description, inputSchema } = entry.fn
-    const row: ToolMatch = { source: entry.source, description, inputSchema }
+    const { description, inputSchema, readOnly, outputSchema } = entry.fn
+    const row: ToolMatch = {
+      source: entry.source,
+      description,
+      inputSchema,
+      readOnlyHint: readOnly,
+    }
+    if (outputSchema !== null) row.outputSchema = outputSchema
     const names: string[] = []
     if ((cli || all) && entry.cli) {
       row.cli = entry.cli

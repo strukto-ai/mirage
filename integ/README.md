@@ -93,7 +93,7 @@ and runs conformance after.
   which only the case's own line writes, so the case passes only on an
   access that runs its line beside the held one rather than behind it.
 - `tools/`: every case for the tools a workspace installs, a folder per source
-  or surface: `mcp/` and `openapi/` for the battery (a command, Code Mode and
+  or surface: `graphql/`, `mcp/` and `openapi/` for the battery (a command, Code Mode and
   the MCP mount), `script/`, `functions/` and `code_mode/` for the runtime
   suite, and `sources/` for the access suite. `tools/README.md` charts what
   each file pins.
@@ -385,6 +385,19 @@ the `path` the client sent (no run prefix), its `query` string, the named
 (null otherwise); `DELETE` stops the list and returns it. Nothing is kept before a start, a faulted request is
 listed, a request to `/_world/` is not, and a reset of the tenant stops the
 list. A snapshot does not carry it.
+
+A case can set `expect.requests` to the exact list of HTTP requests made while
+its command runs and drains output. Use `clear_cache: true` for cold reads.
+Each entry names a `method` and `path`. A case can also pin the complete
+`query` map (string values), or the named GraphQL `operation` and its
+`variables`. Requests to different paths can race, so only calls to the same
+method and path must keep their order. An empty list forbids any call.
+The runners use the simulator's recorder for targets with fault support.
+The Cloudflare runner records Linear requests at the simulator too. It keeps
+warm caches between commands, so the cold project listing runs first,
+before any other case can cache the team lookup.
+For Jaeger and Langfuse they observe the HTTP clients talking to the seeded
+servers. See `cli/linear.json` and `vfs/observability/langfuse/datasets.json`.
 
 `/_world/holds` makes another client's write land between the lookup a client
 made and the request it acts on, under the same run prefix and tenant
@@ -779,7 +792,7 @@ The Cloudflare filter includes the Wasm build scripts in both the core and Cloud
 | Google Workspace fake and the shared server engine (`world/typescript/src/{engine,launcher,sims/gws}/`, `world/python/`), `integ/fixtures/gws/`                             | runtime                                             |
 | `integ/package.json`                                                                                                                                                        | runtime, fuse                                       |
 | the python mongodb, postgres, chroma and qdrant layers and the `search` CLI; their `integ/vfs/` cases                                                                       | database                                            |
-| the langfuse and jaeger layers in either language; `integ/vfs/observability/`; the langfuse and jaeger seeds                                                                | observability                                       |
+| the langfuse and jaeger layers in either language; `integ/vfs/observability/`; their seeds and the Langfuse Compose file                                                    | observability                                       |
 | `integ/runners/`, `integ/targets.json`                                                                                                                                      | database, observability                             |
 | the FUSE and mount core modules and the FUSE and NFS wiring in either language; `integ/fuse/`, `integ/check_json.py`                                                        | fuse                                                |
 | generated document accessor/core/command/VFS modules and `workspace/documentation/` in either language                                                                      | fuse                                                |

@@ -231,6 +231,12 @@ pub(crate) enum Request {
     Memory {
         size: u64,
     },
+    /// The next batch of what the host planned for the run, as a JSON list,
+    /// from its first member again when `start`; the reply says `end` with
+    /// the last.
+    Members {
+        start: bool,
+    },
     /// Run a jq program over one value; the reply's bytes are its outputs,
     /// a compact dump to a line, and the reply says what stopped it.
     #[cfg(feature = "gh")]
@@ -540,6 +546,10 @@ impl Request {
             Request::Memory { size } => {
                 header.serialize_entry("op", "memory")?;
                 header.serialize_entry("size", size)?;
+            }
+            Request::Members { start } => {
+                header.serialize_entry("op", "members")?;
+                header.serialize_entry("start", start)?;
             }
             #[cfg(feature = "gh")]
             Request::Jq { program, doc } => {

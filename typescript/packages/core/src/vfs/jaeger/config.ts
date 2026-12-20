@@ -23,7 +23,7 @@ export const JaegerConfig = z.object({
   }),
   defaultTraceLimit: z.number().optional().meta({
     description:
-      "The most traces one service's `traces/` listing shows, newest first. An older trace is still readable by its id.",
+      'The maximum number of traces Jaeger returns for one service listing. A trace outside the listing is still readable by its id.',
     default: 100,
   }),
   defaultFromTimestamp: z

@@ -16,6 +16,7 @@ and [`CommandSpec` and `Argument`](https://github.com/strukto-ai/mirage/blob/mai
 | Field | Meaning |
 | --- | --- |
 | `CLI.spec` | The root `CommandSpec`. |
+| `CLI.source` | The MCP, OpenAPI or GraphQL source of a generated CLI. Defaults to `null`. |
 | `CLI.handlers` | Each leaf's path mapped to its `CLIHandler`. |
 | `CLI.configModel` | The Zod schema, or a normalizer function, each install's config must pass. |
 | `CLI.accessor` | Builds the install's accessor from its config, once per install; Mirage closes it when the install goes. Default `NOOPAccessor`. |
@@ -23,6 +24,21 @@ and [`CommandSpec` and `Argument`](https://github.com/strukto-ai/mirage/blob/mai
 | `CLIHandler.fn` | The handler, called as `fn(accessor, paths, texts, ctx)`. |
 | `CLIHandler.write`, `CLIHandler.limit` | Whether the handler changes the service, and its execution limit. |
 | `CLIHandler.writeWhen` | Options that make an otherwise read-only leaf a write on the line that passes them, as `himalaya message read --seen` marks mail read. |
+
+### Migrating generated CLIs
+
+**Breaking change.** `CLI.source` replaces `CLI.mcp` and `CLI.openapi`.
+Pass `source` when constructing a CLI. An MCP source has `tools`. Both
+OpenAPI and GraphQL sources have `operations`, and only GraphQL has `document`.
+
+```typescript
+const source = ws.clis().get('items')?.cli.source
+if (source && 'tools' in source) {
+  console.log(source.tools.map(tool => tool.name))
+} else if (source && !('document' in source)) {
+  console.log(source.operations.map(op => op.name))
+}
+```
 
 ## `CommandSpec`
 

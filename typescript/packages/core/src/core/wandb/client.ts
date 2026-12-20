@@ -70,9 +70,14 @@ export class WandbClient {
   runs(entity: string, project: string, limit?: number): Promise<{ name: string }[]> {
     return this.pages(RUNS, { entity, project }, ['project', 'runs'], limit)
   }
-  async run(variables: RunVariables, query = RUN): Promise<Run> {
+  async run(
+    variables: RunVariables,
+    query = RUN,
+    { config = false, summary = false }: { config?: boolean; summary?: boolean } = {},
+  ): Promise<Run> {
     const data = await this.request<{ project: { run: Run | null } | null }>(query, {
       ...variables,
+      ...(query === RUN ? { config, summary } : {}),
     })
     if (!data.project?.run) throw enoent('W&B run not found')
     return data.project.run

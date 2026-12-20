@@ -109,8 +109,16 @@ class WandbClient:
             limit,
         )
 
-    async def run(self, variables: RunVariables, query: str = RUN) -> Run:
-        data = await self.request(query, variables)
+    async def run(
+        self,
+        variables: RunVariables,
+        query: str = RUN,
+        *,
+        config: bool = False,
+        summary: bool = False,
+    ) -> Run:
+        fields = {"config": config, "summary": summary} if query == RUN else {}
+        data = await self.request(query, {**variables, **fields})
         if data["project"] is None or data["project"]["run"] is None:
             raise FileNotFoundError("W&B run not found")
         run: Run = data["project"]["run"]

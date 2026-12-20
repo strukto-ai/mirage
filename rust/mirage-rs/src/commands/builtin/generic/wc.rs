@@ -7,7 +7,7 @@ use crate::utils::utf8::{Decoder, INVALID, ascii_run};
 use crate::utils::width::{advance_column, is_space};
 use crate::{Stream, StreamError, constants::OUTPUT, parse_config};
 
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Config {
     report: Option<Vec<Row>>,
@@ -17,6 +17,26 @@ struct Config {
     bytes: bool,
     chars: bool,
     max_line_length: bool,
+    /// The locale's characters are UTF-8; otherwise every byte is one.
+    utf8: bool,
+    /// `POSIXLY_CORRECT` is set, so only spaces end words.
+    posix: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            report: None,
+            width: None,
+            lines: false,
+            words: false,
+            bytes: false,
+            chars: false,
+            max_line_length: false,
+            utf8: true,
+            posix: false,
+        }
+    }
 }
 
 pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
@@ -48,8 +68,12 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         byte_counts_only,
         length: config.max_line_length
             || !(config.lines || config.words || config.bytes || config.chars),
+        utf8: config.utf8,
         decoder: Decoder::new(),
-        counts: Counts::default(),
+        counts: Counts {
+            nbspace_ends_word: !config.posix,
+            ..Counts::default()
+        },
     }))
 }
 
@@ -187,6 +211,9 @@ struct Counts {
     max_line_length: u64,
     column: u64,
     in_word: bool,
+    /// The non-breaking spaces end words, as GNU `wc` counts unless
+    /// `POSIXLY_CORRECT` is set.
+    nbspace_ends_word: bool,
 }
 
 impl Counts {
@@ -196,7 +223,7 @@ impl Counts {
             return;
         }
         self.chars += 1;
-        if is_space(cp) || is_nbspace(cp) {
+        if is_space(cp) || self.nbspace_ends_word && is_nbspace(cp) {
             if self.in_word {
                 self.words += 1;
                 self.in_word = false;
@@ -218,15 +245,36 @@ impl Counts {
         self.column = advance_column(self.column, cp);
         self.max_line_length = self.max_line_length.max(self.column);
     }
+
+    /// One byte of a locale that is not UTF-8, as GNU `wc` 9.7 counts it
+    /// in the C locale: ASCII as its character, and any other byte as a
+    /// character of no column that is part of a word, except 0xA0, which
+    /// ends one unless `POSIXLY_CORRECT` is set.
+    fn byte(&mut self, byte: u8, length: bool) {
+        if byte.is_ascii() {
+            return self.char(u32::from(byte), length);
+        }
+        self.chars += 1;
+        if byte == 0xA0 && self.nbspace_ends_word {
+            if self.in_word {
+                self.words += 1;
+                self.in_word = false;
+            }
+        } else {
+            self.in_word = true;
+        }
+    }
 }
 
 /// GNU `wc` 9.7's counts in C.UTF-8. With only `-l` and `-c` asked it never
 /// decodes. A byte that decodes to no character is part of a word but no
 /// character and no column. On finish it writes
-/// `lines words bytes chars max_line_length`.
+/// `lines words bytes chars max_line_length`. In a locale that is not
+/// UTF-8 it counts bytes as characters (`Counts::byte`).
 struct Wc {
     byte_counts_only: bool,
     length: bool,
+    utf8: bool,
     decoder: Decoder,
     counts: Counts,
 }
@@ -262,8 +310,12 @@ impl Stream for Wc {
                     continue;
                 }
             }
-            self.decoder
-                .decode(&input[at..at + 1], |cp| counts.char(cp, self.length));
+            if self.utf8 {
+                self.decoder
+                    .decode(&input[at..at + 1], |cp| counts.char(cp, self.length));
+            } else {
+                counts.byte(input[at], self.length);
+            }
             at += 1;
         }
         Ok(())
@@ -335,5 +387,29 @@ mod tests {
         let lines =
             r#"{"lines":true,"words":false,"bytes":false,"chars":false,"max_line_length":false}"#;
         assert_eq!(run("wc", lines, &[b"a\nb\n", b"\xff\n"]).0, b"3 0 6 0 0");
+    }
+
+    #[test]
+    fn the_c_locale_counts_bytes_as_characters_of_no_column() {
+        let c = |input: &[u8]| {
+            let config = r#"{"lines":false,"words":false,"bytes":false,"chars":false,"max_line_length":false,"utf8":false}"#;
+            String::from_utf8(run("wc", config, &[input]).0).unwrap()
+        };
+        assert_eq!(c("h\u{e9}llo\n".as_bytes()), "1 1 7 7 4");
+        assert_eq!(c(b"a\xc2\xa0b\n"), "1 2 5 5 2");
+        assert_eq!(c(b"a\xffb\tc\n"), "1 2 6 6 9");
+    }
+
+    #[test]
+    fn posixly_correct_ends_words_only_at_spaces() {
+        let words = |utf8: bool, posix: bool, input: &[u8]| {
+            let config = serde_json::json!({"words": true, "utf8": utf8, "posix": posix});
+            let out = String::from_utf8(run("wc", &config.to_string(), &[input]).0).unwrap();
+            out.split(' ').nth(1).unwrap().to_owned()
+        };
+        assert_eq!(words(false, false, b"a\xa0b\n"), "2");
+        assert_eq!(words(false, true, b"a\xa0b\n"), "1");
+        assert_eq!(words(true, false, b"a\xc2\xa0b\n"), "2");
+        assert_eq!(words(true, true, b"a\xc2\xa0b\n"), "1");
     }
 }

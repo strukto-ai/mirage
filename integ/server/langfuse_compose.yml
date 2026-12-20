@@ -68,7 +68,7 @@ services:
       echo minio-init-done"
 
   langfuse-worker:
-    image: mirror.gcr.io/langfuse/langfuse-worker:4.70.1
+    image: mirror.gcr.io/langfuse/langfuse-worker:4.101.0
     depends_on:
       langfuse-postgres:
         condition: service_healthy
@@ -100,7 +100,7 @@ services:
       LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
 
   langfuse-web:
-    image: mirror.gcr.io/langfuse/langfuse:4.70.1
+    image: mirror.gcr.io/langfuse/langfuse:4.101.0
     depends_on:
       langfuse-worker:
         condition: service_started

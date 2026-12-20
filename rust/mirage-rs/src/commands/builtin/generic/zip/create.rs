@@ -16,7 +16,7 @@ use super::format::{
 };
 use super::unzip;
 use crate::request::{Opening, Reply, Request, WriteMode, bytes, failed, failure_text};
-use crate::task::Host;
+use crate::task::{Host, Members};
 
 const INVALID: &str = "\nzip error: Zip file structure invalid ({})\n";
 const CREATE: &str = "zip I/O error: {}\nzip error: Could not create output file ({})\n";
@@ -40,6 +40,9 @@ const ADDED: u32 = 2;
 /// The packed bytes a new archive's spool holds before they are written
 /// out together.
 const BATCH: u64 = 16 * WINDOW as u64;
+/// The most members a new archive's batch holds before it is written, so a
+/// tree of small files keeps each member's headers no longer than its batch.
+const BATCH_MEMBERS: usize = 1024;
 /// The letters a temporary archive's name is made of, after its `zi`.
 const TEMP_LETTERS: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 /// Unix modes in the high half of the external attributes, where a link
@@ -113,8 +116,9 @@ enum LineEnds {
     ToLf,
 }
 
-/// The archive as typed and where it is written, what the walk found and
-/// warned of (unprefixed), and the flags.
+/// The archive as typed and where it is written, what the walk warned of
+/// (unprefixed), and the flags; what it found the host hands over as
+/// planned members.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Config {
@@ -122,7 +126,6 @@ pub(super) struct Config {
     archive: Vec<u8>,
     #[serde(deserialize_with = "crate::latin1")]
     output: Vec<u8>,
-    found: Vec<Found>,
     #[serde(deserialize_with = "crate::latin1_list")]
     warnings: Vec<Vec<u8>>,
     #[serde(deserialize_with = "crate::latin1_list")]
@@ -196,57 +199,147 @@ fn full_name(found: &Found) -> Vec<u8> {
     full
 }
 
-/// Name what the walk found: leading slashes and `./` go in silence, so
-/// `.` names nothing; `-j` keeps what follows the last slash, which for a
-/// directory is nothing; `-x` matches the stored name whole, wildcards
-/// crossing slashes. One path named twice is stored once, and the first
-/// name two paths share is worded as Info-ZIP's check_dup does.
-fn plan<'a>(config: &'a Config, stored: &'a [Found]) -> (Vec<(Vec<u8>, &'a Found)>, Vec<u8>) {
-    let mut members = Vec::new();
-    let mut formed: BTreeMap<Vec<u8>, Vec<Vec<u8>>> = BTreeMap::new();
-    for found in config.found.iter().chain(stored) {
+/// Info-ZIP's names for what the walk found, formed one at a time: leading
+/// slashes and `./` go in silence, so `.` names nothing; `-j` keeps what
+/// follows the last slash, which for a directory is nothing; `-x` matches
+/// the stored name whole, wildcards crossing slashes. One path named twice
+/// is stored once, and the first name two paths share is worded as
+/// Info-ZIP's check_dup does.
+struct Namer<'a> {
+    config: &'a Config,
+    /// Each name taken, with what its first path held before it (leading
+    /// slashes, `./`, the directories `-j` drops), most often nothing.
+    taken: HashMap<Vec<u8>, Vec<u8>>,
+    /// Every path behind a name two paths share.
+    shared: BTreeMap<Vec<u8>, Vec<Vec<u8>>>,
+}
+
+impl<'a> Namer<'a> {
+    fn new(config: &'a Config) -> Self {
+        Namer {
+            config,
+            taken: HashMap::new(),
+            shared: BTreeMap::new(),
+        }
+    }
+
+    /// The name `found` is stored under; None when it is left out or its
+    /// name is taken already.
+    fn name(&mut self, found: &Found) -> Option<Vec<u8>> {
+        let config = self.config;
         let full = full_name(found);
         let name = relative(&full);
         let start = name
             .iter()
             .rposition(|&b| b == b'/')
             .filter(|_| config.junk);
-        let name = name[start.map_or(0, |at| at + 1)..].to_vec();
+        let name = &name[start.map_or(0, |at| at + 1)..];
         let excluded = config
             .exclude
             .iter()
-            .any(|p| wildcard(relative(p), &name, true));
+            .any(|p| wildcard(relative(p), name, true));
         let included = config.include.is_empty()
             || config
                 .include
                 .iter()
-                .any(|p| wildcard(relative(p), &name, true));
+                .any(|p| wildcard(relative(p), name, true));
         if name.is_empty()
             || excluded
             || !included
             || (config.no_directories && found.kind == Kind::Dir)
         {
-            continue;
+            return None;
         }
-        let fulls = formed.entry(name.clone()).or_default();
-        if !fulls.contains(&full) {
-            fulls.push(full);
-            if fulls.len() == 1 {
-                members.push((name, found));
+        let lead = &full[..full.len() - name.len()];
+        let Some(first) = self.taken.get(name) else {
+            self.taken.insert(name.to_vec(), lead.to_vec());
+            return Some(name.to_vec());
+        };
+        if first.as_slice() != lead {
+            let first = [first.as_slice(), name].concat();
+            let fulls = self
+                .shared
+                .entry(name.to_vec())
+                .or_insert_with(|| vec![first]);
+            if !fulls.contains(&full) {
+                fulls.push(full);
             }
         }
+        None
     }
-    let mut repeated = Vec::new();
-    if let Some((name, fulls)) = formed.iter().find(|(_, fulls)| fulls.len() > 1) {
+
+    /// The first name two paths share, in name order, as Info-ZIP words it;
+    /// empty when none is.
+    fn repeated(&self) -> Vec<u8> {
+        let Some((name, fulls)) = self.shared.iter().next() else {
+            return Vec::new();
+        };
         let mut fulls = fulls.clone();
         fulls.sort();
-        repeated = say(REPEATED, &[&fulls[0], &fulls[1], name]);
-        if config.junk {
+        let mut repeated = say(REPEATED, &[&fulls[0], &fulls[1], name]);
+        if self.config.junk {
             repeated.extend_from_slice(b"\n                     this may be a result of using -j");
         }
         repeated.push(b'\n');
+        repeated
     }
-    (members, repeated)
+}
+
+/// Name every planned member, and what the archive held under `-u` or `-f`
+/// with no file named: each stored once under its name, and the first name
+/// two paths share.
+fn plan(
+    config: &Config,
+    found: Vec<Found>,
+    stored: Vec<Found>,
+) -> (Vec<(Vec<u8>, Found)>, Vec<u8>) {
+    let mut namer = Namer::new(config);
+    let members = found
+        .into_iter()
+        .chain(stored)
+        .filter_map(|found| namer.name(&found).map(|name| (name, found)))
+        .collect();
+    (members, namer.repeated())
+}
+
+/// Where the members a run adds come from. An archive that stands is
+/// written whole at the end, its old order kept, so its members are named
+/// from the whole plan first; a new one is written member by member as the
+/// host hands the plan over again, each named as it comes.
+enum Source<'a> {
+    Named(std::vec::IntoIter<(Vec<u8>, Found)>),
+    /// The plan still to come, its names so far, and whether a member is
+    /// added at all (`-f` without `-u` adds none to a new archive).
+    Planned(Members<Found>, Namer<'a>, bool),
+}
+
+impl Source<'_> {
+    /// The next member to add, with its name; what was wrong when the host
+    /// could not hand its plan over.
+    async fn next(&mut self, host: &Host) -> Result<Option<(Vec<u8>, Found)>, Vec<u8>> {
+        match self {
+            Source::Named(members) => Ok(members.next()),
+            Source::Planned(planned, namer, adds) => {
+                while let Some(found) = planned.next(host).await? {
+                    if let Some(name) = namer.name(&found).filter(|_| *adds) {
+                        return Ok(Some((name, found)));
+                    }
+                }
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// The first name two paths share in the host's whole plan, worded, or
+/// empty: a new archive's plan is named through once before any member is
+/// read or written, as one that stands is.
+async fn repeated_in_plan(host: &Host, config: &Config) -> Result<Vec<u8>, Vec<u8>> {
+    let (mut planned, mut namer) = (Members::<Found>::new(), Namer::new(config));
+    while let Some(found) = planned.next(host).await? {
+        namer.name(&found);
+    }
+    Ok(namer.repeated())
 }
 
 /// A member's stored bytes in a spool: a new member's after its header,
@@ -259,6 +352,40 @@ struct Record {
     skip: u64,
     size: u64,
     central: Vec<u8>,
+}
+
+/// The central directory as the archive's records are placed, each entry
+/// pointing at its local record: all a written member leaves behind.
+struct Directory {
+    entries: Vec<u8>,
+    /// Where the next local record starts.
+    offset: u64,
+    count: u64,
+}
+
+impl Directory {
+    fn new(offset: u64) -> Self {
+        Directory {
+            entries: Vec::new(),
+            offset,
+            count: 0,
+        }
+    }
+
+    /// `record` placed after the records before it.
+    fn place(&mut self, record: &Record) {
+        self.entries.extend(placed(&record.central, self.offset));
+        self.offset += record.head.len() as u64 + record.size;
+        self.count += 1;
+    }
+
+    /// The directory with the archive's end after it, handed over whole.
+    fn ended(&mut self, comment: &[u8]) -> Vec<u8> {
+        let mut entries = std::mem::take(&mut self.entries);
+        let size = entries.len() as u64;
+        entries.extend(ending(self.count, size, self.offset, comment));
+        entries
+    }
 }
 
 /// An existing archive's records, its leading bytes and its comment.
@@ -861,17 +988,25 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
     } else {
         Vec::new()
     };
-    let (mut members, repeated) = plan(&config, &stored);
-    if !repeated.is_empty() {
+    let refuse_repeated = |repeated: Vec<u8>| {
         let repeated = if config.quiet { Vec::new() } else { repeated };
         let error = "\nzip error: Invalid command arguments (cannot repeat names in zip file)\n";
-        return fail(
+        fail(
             &[repeated, error.as_bytes().to_vec()].concat(),
             true,
             REPEATED_EXIT,
-        );
-    }
+        )
+    };
+    let bad_plan = |text: &[u8]| fail(&[b"zip: ", text, b"\n"].concat(), false, 1);
     if config.delete {
+        let found = match Members::new().rest(&host).await {
+            Ok(found) => found,
+            Err(text) => return bad_plan(&text),
+        };
+        let (_, repeated) = plan(&config, found, stored);
+        if !repeated.is_empty() {
+            return refuse_repeated(repeated);
+        }
         return delete(&host, &config, archive, old, &warnings).await;
     }
     let held: HashMap<Vec<u8>, (u64, Option<i64>)> =
@@ -885,14 +1020,47 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
                 })
                 .collect()
         });
-    if config.update || config.freshen {
-        members.retain(|(name, found)| match held.get(name.as_slice()) {
-            Some(&(_, Some(utc))) if found.utc.is_some() => found.utc > Some(utc),
-            Some(&(stamp, _)) => dos_stamp(found.mtime) > stamp,
-            None => config.update,
-        });
-    }
-    if members.is_empty() && !config.comment_archive {
+    // A member replacing an old one keeps its place; new ones follow.
+    let old_records = old.as_ref().map_or(&[][..], |old| &old.records[..]);
+    let order: HashMap<Vec<u8>, usize> = old_records
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.name.clone(), i))
+        .collect();
+    let mut source = if old.is_some() {
+        let found = match Members::new().rest(&host).await {
+            Ok(found) => found,
+            Err(text) => return bad_plan(&text),
+        };
+        let (mut members, repeated) = plan(&config, found, stored);
+        if !repeated.is_empty() {
+            return refuse_repeated(repeated);
+        }
+        if config.update || config.freshen {
+            members.retain(|(name, found)| match held.get(name.as_slice()) {
+                Some(&(_, Some(utc))) if found.utc.is_some() => found.utc > Some(utc),
+                Some(&(stamp, _)) => dos_stamp(found.mtime) > stamp,
+                None => config.update,
+            });
+        }
+        members.sort_by_key(|(name, _)| order.get(name.as_slice()).copied().unwrap_or(order.len()));
+        Source::Named(members.into_iter())
+    } else {
+        let repeated = match repeated_in_plan(&host, &config).await {
+            Ok(repeated) => repeated,
+            Err(text) => return bad_plan(&text),
+        };
+        if !repeated.is_empty() {
+            return refuse_repeated(repeated);
+        }
+        let adds = config.update || !config.freshen;
+        Source::Planned(Members::new(), Namer::new(&config), adds)
+    };
+    let mut next = match source.next(&host).await {
+        Ok(next) => next,
+        Err(text) => return bad_plan(&text),
+    };
+    if next.is_none() && !config.comment_archive {
         if config.test && old.is_some() {
             if !config.quiet {
                 host.print(&say("test of {} OK\n", &[archive]));
@@ -915,25 +1083,17 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
             NOTHING_EXIT,
         );
     }
-    // A member replacing an old one keeps its place; new ones follow.
-    let old_records = old.as_ref().map_or(&[][..], |old| &old.records[..]);
-    let order: HashMap<Vec<u8>, usize> = old_records
-        .iter()
-        .enumerate()
-        .map(|(i, r)| (r.name.clone(), i))
-        .collect();
-    members.sort_by_key(|(name, _)| order.get(name.as_slice()).copied().unwrap_or(order.len()));
     let mut added = Vec::new();
     let mut said: Vec<Said> = Vec::new();
     if !warnings.is_empty() {
         said.push(Said::Err(warnings.clone()));
     }
-    let (mut unread, mut skipped, mut read, mut kept) = (false, Vec::new(), 0u64, Vec::new());
+    let (mut unread, mut skipped, mut read, mut moved) = (false, Vec::new(), 0u64, Vec::new());
     let mut skip = 0;
     // A new archive goes where Info-ZIP writes one, a `ziXXXXXX` file
     // beside it, a batch of members at a time, so none waits in a spool
-    // for the rest.
-    let mut written = 0;
+    // for the rest and each leaves only its directory entry.
+    let mut directory = Directory::new(old.as_ref().map_or(0, |old| old.prefix));
     let streamed = match &old {
         Some(_) => None,
         None => {
@@ -955,7 +1115,21 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
     let (mut replies, mut total_in, mut total_out) =
         (config.stdin_lines.clone().into_iter(), 0u64, 0u64);
     let mut prompts = Vec::new();
-    for (index, (name, found)) in members.iter().enumerate() {
+    let mut count = 0;
+    loop {
+        let member = match next.take() {
+            Some(member) => member,
+            None => match source.next(&host).await {
+                Ok(Some(member)) => member,
+                Ok(None) => break,
+                Err(text) => {
+                    discard(&host, streamed.as_deref()).await;
+                    return bad_plan(&text);
+                }
+            },
+        };
+        let (name, found, index) = (&member.0, &member.1, count);
+        count += 1;
         if name.len() > 0xFFFF {
             discard(&host, streamed.as_deref()).await;
             return fail(&say(INVALID, &[archive]), false, INVALID_EXIT);
@@ -1028,7 +1202,7 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
             said.push(Said::Out(
                 [verb, b": ", name, tail.as_bytes(), b"\n"].concat(),
             ));
-        } else {
+        } else if !config.quiet {
             let tail = format!(" ({how} {ratio}%)");
             said.push(Said::Out(
                 [verb, b": ", name, tail.as_bytes(), b"\n"].concat(),
@@ -1036,26 +1210,31 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         }
         read += u64::from(u32_at(&record.central, 24));
         added.push(record);
-        kept.push(index);
-        if let Some(temp) = streamed.as_deref().filter(|_| skip >= BATCH) {
-            if let Some(reply) = append_batch(&host, temp, &added[written..]).await {
+        if config.move_files {
+            moved.push(member);
+        }
+        let full = skip >= BATCH || added.len() >= BATCH_MEMBERS;
+        if let Some(temp) = streamed.as_deref().filter(|_| full) {
+            if let Some(reply) = append_batch(&host, temp, &added).await {
                 discard(&host, Some(temp)).await;
                 return create_error(&reply, true);
             }
-            (written, skip) = (added.len(), 0);
+            added.drain(..).for_each(|record| directory.place(&record));
+            skip = 0;
         }
     }
     if let Some(temp) = &streamed {
-        if let Some(reply) = append_batch(&host, temp, &added[written..]).await {
+        if let Some(reply) = append_batch(&host, temp, &added).await {
             discard(&host, Some(temp)).await;
             return create_error(&reply, true);
         }
+        added.drain(..).for_each(|record| directory.place(&record));
     }
     if !skipped.is_empty() {
         said.push(Said::Out(
             format!(
                 "\nzip warning: Not all files were readable\n  files/entries read:  {} ({} bytes)  skipped:  {} ({} bytes)\n",
-                added.len(),
+                directory.count + added.len() as u64,
                 shown_bytes(read),
                 skipped.len(),
                 shown_bytes(skipped.iter().sum()),
@@ -1082,52 +1261,41 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         None => (0, Vec::new(), Vec::new()),
     };
     let comment = new_comment.unwrap_or(comment);
-    // A new member takes the place of every old record of its name, as
-    // an archive appended to can repeat one.
-    let fresh: HashMap<&[u8], &Record> = added.iter().map(|r| (r.name.as_slice(), r)).collect();
-    let mut records: Vec<Record> = old_records
-        .into_iter()
-        .map(|old| fresh.get(old.name.as_slice()).map_or(old, |&r| r.clone()))
-        .collect();
-    records.extend(
-        added
-            .iter()
-            .filter(|r| !order.contains_key(r.name.as_slice()))
-            .cloned(),
-    );
-    let mut pieces = Vec::new();
-    keep(&mut pieces, ARCHIVE, 0, prefix);
-    let mut offset = prefix;
-    let mut directory = Vec::new();
-    for record in &records {
-        directory.extend(placed(&record.central, offset));
-        offset += record.head.len() as u64 + record.size;
-        if streamed.is_none() {
-            if !record.head.is_empty() {
-                pieces.push(Piece::Made(record.head.clone()));
-            }
-            keep(&mut pieces, record.spool, record.skip, record.size);
-        }
-    }
-    let size = directory.len() as u64;
-    directory.extend(ending(records.len() as u64, size, offset, &comment));
     let failure = match &streamed {
-        Some(temp) => settle(&host, temp, &config.output, directory).await,
+        Some(temp) => settle(&host, temp, &config.output, directory.ended(&comment)).await,
         None => {
-            pieces.push(Piece::Made(directory));
+            // A new member takes the place of every old record of its
+            // name, as an archive appended to can repeat one.
+            let fresh: HashMap<&[u8], &Record> =
+                added.iter().map(|r| (r.name.as_slice(), r)).collect();
+            let mut records: Vec<Record> = old_records
+                .into_iter()
+                .map(|old| fresh.get(old.name.as_slice()).map_or(old, |&r| r.clone()))
+                .collect();
+            records.extend(
+                added
+                    .iter()
+                    .filter(|r| !order.contains_key(r.name.as_slice()))
+                    .cloned(),
+            );
+            let mut pieces = Vec::new();
+            keep(&mut pieces, ARCHIVE, 0, prefix);
+            for record in &records {
+                directory.place(record);
+                if !record.head.is_empty() {
+                    pieces.push(Piece::Made(record.head.clone()));
+                }
+                keep(&mut pieces, record.spool, record.skip, record.size);
+            }
+            pieces.push(Piece::Made(directory.ended(&comment)));
             write_out(&host, &config.output, pieces, WriteMode::Create).await
         }
     };
     if let Some(reply) = failure {
         return create_error(&reply, true);
     }
-    let unremoved = if config.move_files {
-        let moved: Vec<(Vec<u8>, &Found)> = kept.iter().map(|&i| members[i].clone()).collect();
-        remove_sources(&host, &moved).await
-    } else {
-        Vec::new()
-    };
-    if unread && records.is_empty() {
+    let unremoved = remove_sources(&host, &moved).await;
+    if unread && directory.count == 0 {
         said.push(Said::Out(b"\tzip warning: zip file empty\n".to_vec()));
     }
     for piece in &said {
@@ -1355,7 +1523,7 @@ async fn stored_files(host: &Host, old: Option<&Original>, config: &Config) -> V
 
 /// Remove what went into the archive: each file, then each directory,
 /// deepest first; the warnings for what could not be removed.
-async fn remove_sources(host: &Host, members: &[(Vec<u8>, &Found)]) -> Vec<u8> {
+async fn remove_sources(host: &Host, members: &[(Vec<u8>, Found)]) -> Vec<u8> {
     let mut warnings = Vec::new();
     let mut note = |reply: &Reply, found: &Found| {
         if failed(reply) {
@@ -1370,7 +1538,7 @@ async fn remove_sources(host: &Host, members: &[(Vec<u8>, &Found)]) -> Vec<u8> {
             .or_else(|| found.path.clone())
             .unwrap_or_else(|| found.spelled.clone());
         if found.kind == Kind::Dir {
-            dirs.push((path, *found));
+            dirs.push((path, found));
         } else {
             note(&host.ask(Request::Unlink { path }).await.0, found);
         }

@@ -35,8 +35,10 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.shell import SHELL_SPECS
 from mirage.commands.spec.synopsis import SHELL_SYNOPSES, SYNOPSES
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.core.api.config import HTTPAuth
+from mirage.core.graphql.config import GraphQLConfig
 from mirage.core.mcp.config import MCPAuth, MCPConfig
-from mirage.core.openapi.config import OpenAPIAuth, OpenAPIConfig
+from mirage.core.openapi.config import OpenAPIConfig
 from mirage.server.app import build_app
 from mirage.types import LineFacts
 from mirage.vfs.base import BaseVFS
@@ -265,7 +267,7 @@ def _cli_specs() -> dict[str, Any]:
 
 
 def _cli_config(*models: type[BaseModel]) -> dict[str, Any]:
-    """The fields a ``cli: mcp`` or ``cli: openapi`` entry's config takes,
+    """The fields a generated CLI's config takes,
     per model: what such a CLI can be told, gated as a VFS config is.
 
     Args:
@@ -527,7 +529,8 @@ def _emit_vfs_names(registry: dict[str, list[Command]]) -> None:
         "configs": _configs(),
         "cli_specs": _cli_specs(),
         "mcp_config": _cli_config(MCPConfig, MCPAuth),
-        "openapi_config": _cli_config(OpenAPIConfig, OpenAPIAuth),
+        "graphql_config": _cli_config(GraphQLConfig, HTTPAuth),
+        "openapi_config": _cli_config(OpenAPIConfig, HTTPAuth),
         "shell_specs": {
             name: _spec_payload(spec)
             for name, spec in sorted(SHELL_SPECS.items())

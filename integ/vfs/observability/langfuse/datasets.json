@@ -62,6 +62,106 @@
       "targets": ["langfuse"],
       "command": "jq -c '.metadata' /lf/datasets/eval-basic/runs/run-alpha.jsonl",
       "expect": { "exit": 0, "stdout": "{}\n", "stderr": "" }
+    },
+    {
+      "id": "lf_dataset_prefix_then_complete",
+      "seq": 600069,
+      "clear_cache": true,
+      "targets": ["langfuse"],
+      "command": "head -n 1 /lf/datasets/eval-paged/items.jsonl | wc -l; cat /lf/datasets/eval-paged/items.jsonl | wc -l",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n101\n",
+        "stderr": "",
+        "requests": [
+          { "method": "GET", "path": "/api/public/v2/datasets/eval-paged" },
+          {
+            "method": "GET",
+            "path": "/api/public/dataset-items",
+            "query": {
+              "datasetName": "eval-paged",
+              "page": "1",
+              "limit": "1"
+            }
+          },
+          {
+            "method": "GET",
+            "path": "/api/public/dataset-items",
+            "query": {
+              "datasetName": "eval-paged",
+              "page": "1",
+              "limit": "100"
+            }
+          },
+          {
+            "method": "GET",
+            "path": "/api/public/dataset-items",
+            "query": {
+              "datasetName": "eval-paged",
+              "page": "2",
+              "limit": "100"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "lf_dataset_distinct_ids_across_pages",
+      "seq": 600070,
+      "clear_cache": true,
+      "targets": ["langfuse"],
+      "command": "jq -r '.id' /lf/datasets/eval-paged/items.jsonl | sort -u | wc -l",
+      "expect": {
+        "exit": 0,
+        "stdout": "101\n",
+        "stderr": "",
+        "requests": [
+          {
+            "method": "GET",
+            "path": "/api/public/dataset-items",
+            "query": {
+              "datasetName": "eval-paged",
+              "page": "1",
+              "limit": "100"
+            }
+          },
+          {
+            "method": "GET",
+            "path": "/api/public/dataset-items",
+            "query": {
+              "datasetName": "eval-paged",
+              "page": "2",
+              "limit": "100"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "lf_dataset_head_one",
+      "seq": 600071,
+      "clear_cache": true,
+      "targets": [
+        "langfuse"
+      ],
+      "command": "head -n 1 /lf/datasets/eval-paged/items.jsonl | wc -l",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": "",
+        "requests": [
+          { "method": "GET", "path": "/api/public/v2/datasets/eval-paged" },
+          {
+            "method": "GET",
+            "path": "/api/public/dataset-items",
+            "query": {
+              "datasetName": "eval-paged",
+              "page": "1",
+              "limit": "1"
+            }
+          }
+        ]
+      }
     }
   ]
 }

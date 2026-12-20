@@ -44,7 +44,7 @@ def test_weather_declaration() -> None:
         tool.description,
         schema,
         json_words,
-        tool=tool,
+        operation=tool,
     )
     assert declaration(weather) == (
         "Return a sample temperature for Tokyo or Paris.\n\n"
@@ -92,7 +92,7 @@ def test_atlas_declaration() -> None:
         tool.description,
         schema,
         json_words,
-        tool=tool,
+        operation=tool,
     )
     assert declaration(read) == (
         "Read the complete contents of a file as text. "

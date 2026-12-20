@@ -408,7 +408,7 @@ export function codeExecuteDescription(
     const python = codeExecuteDescription(functions, ['monty'], mode)
     return 'monty runs Python\n' + python + '\n\nquickjs runs JavaScript\n' + CODEX_JS
   }
-  const mcpOnly = functions.size > 0 && [...functions.values()].every((fn) => fn.tool)
+  const mcpOnly = functions.size > 0 && [...functions.values()].every((fn) => fn.mcpTool)
   const lines: string[] = [
     mcpOnly
       ? 'Run code with MCP tools. Use store(key, value) and load(key) to share JSON across calls.'
@@ -424,7 +424,7 @@ export function codeExecuteDescription(
   }
   if (functions.size === 0) return lines.join('\n')
   lines.push(ANSWERS[mode])
-  if ([...functions.values()].some((fn) => fn.tool)) {
+  if ([...functions.values()].some((fn) => fn.mcpTool)) {
     if (mode === 'codex')
       lines.push('MCP results can include structuredContent and multiple content blocks.')
     if (runtimes.includes('quickjs'))

@@ -19,7 +19,8 @@ import { makeReaddir } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { jsonlBytes } from '../../render/json.ts'
 import {
-  fetchDatasetItems,
+  fetchDatasetId,
+  LangfuseApiError,
   fetchDatasetRuns,
   fetchDatasets,
   fetchPrompts,
@@ -111,8 +112,7 @@ async function listTraces(accessor: LangfuseAccessor, _match: ScopeMatch): Promi
   // The listing carries root observations while a read renders the whole
   // trace with its observations and scores, so a size here would cost one
   // fetchTrace per entry. Traces and prompts stay size-unknown until a read
-  // hydrates them; the dataset .jsonl files are sized because their listing
-  // already carries every item.
+  // hydrates them.
   return new DirListing({ entries: traceRows(traces), partial: true })
 }
 
@@ -138,10 +138,13 @@ async function listSessionTraces(
   return new DirListing({ entries: traceRows(traces), partial: true })
 }
 
-async function listPrompts(accessor: LangfuseAccessor, _match: ScopeMatch): Promise<DirListing> {
-  const prompts = await fetchPrompts(accessor.transport)
+async function listPrompts(accessor: LangfuseAccessor, match: ScopeMatch): Promise<DirListing> {
+  const prompts = await fetchPrompts(accessor.transport, undefined, match.limit)
   const names = [...new Set(prompts.map((p) => pickString(p, 'name')))]
-  return new DirListing({ entries: dirs(names), window: true })
+  return new DirListing({
+    entries: dirs(names),
+    partial: match.limit !== undefined && prompts.length >= match.limit,
+  })
 }
 
 async function listPromptVersions(
@@ -149,7 +152,7 @@ async function listPromptVersions(
   match: ScopeMatch,
 ): Promise<FileStat[]> {
   const promptName = match.slots.prompt_name ?? ''
-  const prompts = await fetchPrompts(accessor.transport)
+  const prompts = await fetchPrompts(accessor.transport, promptName)
   const rows: FileStat[] = []
   for (const p of prompts) {
     if (pickString(p, 'name') !== promptName) continue
@@ -163,21 +166,26 @@ async function listPromptVersions(
   return rows
 }
 
-async function listDatasets(accessor: LangfuseAccessor, _match: ScopeMatch): Promise<DirListing> {
-  const datasets = await fetchDatasets(accessor.transport)
+async function listDatasets(accessor: LangfuseAccessor, match: ScopeMatch): Promise<DirListing> {
+  const datasets = await fetchDatasets(accessor.transport, match.limit)
   return new DirListing({
     entries: dirs(datasets.map((d) => pickString(d, 'name'))),
-    window: true,
+    partial: match.limit !== undefined && datasets.length >= match.limit,
   })
 }
 
-async function listDataset(accessor: LangfuseAccessor, match: ScopeMatch): Promise<FileStat[]> {
-  // One dataset_items call per dataset directory actually entered: the
-  // dataset listing carries no item payloads, so items.jsonl can only be
-  // sized here, and only for datasets the caller opens.
-  const items = await fetchDatasetItems(accessor.transport, match.slots.dataset_name ?? '')
+async function listDataset(
+  accessor: LangfuseAccessor,
+  match: ScopeMatch,
+): Promise<FileStat[] | null> {
+  try {
+    await fetchDatasetId(accessor.transport, match.slots.dataset_name ?? '')
+  } catch (err) {
+    if (err instanceof LangfuseApiError && err.status === 404) return null
+    throw err
+  }
   return [
-    new FileStat({ name: 'items.jsonl', type: FileType.FILE, size: jsonlBytes(items).byteLength }),
+    new FileStat({ name: 'items.jsonl', type: FileType.FILE }),
     new FileStat({ name: 'runs', type: FileType.DIRECTORY }),
   ]
 }

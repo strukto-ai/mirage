@@ -280,6 +280,7 @@
                 "pages": [
                   "home/tools/mcp",
                   "home/tools/openapi",
+                  "home/tools/graphql",
                   {
                     "group": "CLIs",
                     "icon": "wrench",

@@ -16,11 +16,15 @@ import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from aioresponses import aioresponses
 
 from mirage.accessor.jaeger import JaegerAccessor
+from mirage.cache.index.constants import LISTING_TRUST_WINDOW
+from mirage.cache.index.scope import command_scope
 from mirage.core.jaeger.client import JaegerApiError
 from mirage.core.jaeger.fs.read import read
-from mirage.types import PathSpec
+from mirage.core.jaeger.fs.readdir import readdir
+from mirage.types import PathSpec, ReadPolicy, ReadSpec
 from mirage.vfs.jaeger.config import JaegerConfig
 
 TRACE_A = "a" * 32
@@ -44,13 +48,29 @@ def known_service():
     )
 
 
+def trace_doc(trace_id, service):
+    return {
+        "resourceSpans": [
+            {
+                "resource": {
+                    "attributes": [
+                        {
+                            "key": "service.name",
+                            "value": {"stringValue": service},
+                        }
+                    ]
+                },
+                "scopeSpans": [
+                    {"spans": [{"traceId": trace_id, "name": "GET /cart"}]}
+                ],
+            }
+        ]
+    }
+
+
 @pytest.mark.asyncio
 async def test_read_trace(accessor):
-    doc = {
-        "traceID": TRACE_A,
-        "spans": [{"operationName": "POST /checkout", "processID": "p1"}],
-        "processes": {"p1": {"serviceName": "checkout"}},
-    }
+    doc = trace_doc(TRACE_A, "checkout")
     with known_service():
         with patch(
             "mirage.core.jaeger.fs.read.fetch_trace",
@@ -68,11 +88,7 @@ async def test_read_trace(accessor):
 async def test_read_trace_rejects_foreign_service(accessor):
     # stat and ls report this path absent, so cat must agree; reading by id
     # would otherwise serve any trace through any service directory.
-    doc = {
-        "traceID": TRACE_A,
-        "spans": [{"operationName": "POST /checkout", "processID": "p1"}],
-        "processes": {"p1": {"serviceName": "checkout"}},
-    }
+    doc = trace_doc(TRACE_A, "checkout")
     with patch(
         "mirage.core.jaeger.fs.readdir.fetch_services",
         new_callable=AsyncMock,
@@ -96,7 +112,7 @@ async def test_read_trace_rejects_unknown_service(accessor):
         with patch(
             "mirage.core.jaeger.fs.read.fetch_trace",
             new_callable=AsyncMock,
-            return_value={"traceID": TRACE_A},
+            return_value=trace_doc(TRACE_A, "nope"),
         ) as fetch:
             with pytest.raises(FileNotFoundError):
                 await read(
@@ -176,3 +192,88 @@ async def test_read_directory_is_eisdir(accessor):
     # A matched directory kind is a real node being read as a file.
     with pytest.raises(IsADirectoryError):
         await read(accessor, spec("services"))
+
+
+@pytest.mark.asyncio
+async def test_one_command_shares_service_names_but_checks_each_trace(
+    accessor,
+):
+    trace_b = "b" * 32
+    doc = trace_doc(TRACE_A, "checkout")
+    host = accessor.config.host
+    with aioresponses() as api:
+        api.get(
+            f"{host}/api/v3/services",
+            payload={"services": ["checkout", "search"]},
+        )
+        api.get(
+            f"{host}/api/v3/traces/{TRACE_A}",
+            payload={"result": doc},
+            repeat=True,
+        )
+        api.get(
+            f"{host}/api/v3/traces/{trace_b}",
+            payload={"result": trace_doc(trace_b, "search")},
+        )
+        async with accessor, command_scope():
+            await readdir(accessor, spec("services"))
+            raw = await read(
+                accessor, spec(f"services/checkout/traces/{TRACE_A}.json")
+            )
+            assert json.loads(raw) == doc
+            with pytest.raises(FileNotFoundError):
+                await read(
+                    accessor, spec(f"services/search/traces/{TRACE_A}.json")
+                )
+            with pytest.raises(FileNotFoundError):
+                await read(
+                    accessor, spec(f"services/nope/traces/{trace_b}.json")
+                )
+            raw = await read(
+                accessor, spec(f"services/search/traces/{trace_b}.json")
+            )
+            assert json.loads(raw) == trace_doc(trace_b, "search")
+        assert {
+            url.path: len(calls) for (_, url), calls in api.requests.items()
+        } == {
+            "/api/v3/services": 1,
+            f"/api/v3/traces/{TRACE_A}": 2,
+            f"/api/v3/traces/{trace_b}": 1,
+        }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "drop", ["forget", "fresh", "expired", "next", "direct"]
+)
+async def test_service_guards_refresh_after_a_listing(accessor, drop):
+    if drop == "fresh":
+        accessor.govern(ReadSpec(policy=ReadPolicy.FRESH))
+    path = spec("services/checkout/operations.json")
+    with (
+        patch("mirage.accessor.responses.time") as clock,
+        patch(
+            "mirage.core.jaeger.fs.readdir.fetch_services",
+            side_effect=[["checkout"], []],
+        ) as fetch,
+        patch("mirage.core.jaeger.fs.read.fetch_operations") as operations,
+    ):
+        clock.monotonic.return_value = 0.0
+        async with command_scope():
+            await readdir(accessor, spec("services"))
+            if drop == "forget":
+                accessor.forget()
+            if drop == "expired":
+                clock.monotonic.return_value = LISTING_TRUST_WINDOW
+            if drop not in ("next", "direct"):
+                with pytest.raises(FileNotFoundError):
+                    await read(accessor, path)
+        if drop == "next":
+            async with command_scope():
+                with pytest.raises(FileNotFoundError):
+                    await read(accessor, path)
+        if drop == "direct":
+            with pytest.raises(FileNotFoundError):
+                await read(accessor, path)
+        assert fetch.await_count == 2
+        operations.assert_not_awaited()

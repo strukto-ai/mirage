@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::commands::builtin::utils::records::{Records, Take};
+use crate::utils::utf8::unit_len;
 use crate::{
     Stream, StreamError,
     constants::{KEPT, OUTPUT},
@@ -32,8 +33,8 @@ struct Config {
     /// standing for the join field.
     columns: Vec<[u64; 2]>,
     auto_columns: bool,
-    /// The `-t` byte; none parts fields at runs of blanks, and a newline
-    /// keeps each record whole.
+    /// The `-t` character's bytes; none parts fields at runs of blanks,
+    /// and a newline keeps each record whole.
     #[serde(deserialize_with = "crate::latin1_opt")]
     delimiter: Option<Vec<u8>>,
     #[serde(deserialize_with = "crate::latin1")]
@@ -45,6 +46,10 @@ struct Config {
     /// Each operand as typed, for the order diagnostics.
     #[serde(deserialize_with = "crate::latin1_list")]
     names: Vec<Vec<u8>>,
+    /// The locale's characters are UTF-8, so a tab matches only where a
+    /// character starts.
+    #[serde(default)]
+    utf8: bool,
 }
 
 pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
@@ -55,8 +60,14 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     } else {
         parse_config(config)?
     };
-    if config.names.len() != 2 || config.delimiter.as_ref().is_some_and(|d| d.len() != 1) {
-        return Err(StreamError::new("join takes two names and a one-byte tab"));
+    let one_character = |tab: &Vec<u8>| tab.len() == 1 || config.utf8 && one_utf8_character(tab);
+    if config.names.len() != 2
+        || config
+            .delimiter
+            .as_ref()
+            .is_some_and(|tab| !one_character(tab))
+    {
+        return Err(StreamError::new("join takes two names and a tab"));
     }
     let layout = (!config.columns.is_empty()).then(|| config.columns.clone());
     Ok(Box::new(Join {
@@ -89,6 +100,21 @@ struct RawOptions {
     options: Vec<(String, serde_json::Value)>,
     operands: Vec<String>,
     argv: Vec<String>,
+    /// The locale's characters are UTF-8, so a `-t` may be one of several
+    /// bytes; otherwise it is one byte.
+    #[serde(default)]
+    utf8: bool,
+}
+
+/// Whether `byte` can be one of several bytes of a UTF-8 character: a lead
+/// or a continuation byte.
+fn in_some_character(byte: u8) -> bool {
+    matches!(byte, 0x80..=0xbf | 0xc2..=0xf4)
+}
+
+/// Whether `raw` is one whole UTF-8 character.
+fn one_utf8_character(raw: &[u8]) -> bool {
+    std::str::from_utf8(raw).is_ok_and(|text| text.chars().count() == 1)
 }
 
 fn option_bytes(text: &str) -> Vec<u8> {
@@ -141,14 +167,16 @@ struct Operand {
 }
 struct Reading {
     config: Config,
+    utf8: bool,
     keys: [Option<u64>; 2],
     names: Vec<Operand>,
     lone: Vec<(usize, bool)>,
     seen: usize,
 }
 impl Reading {
-    fn new() -> Self {
+    fn new(utf8: bool) -> Self {
         Self {
+            utf8,
             config: Config {
                 keys: [0, 0],
                 files: [0, 1],
@@ -164,6 +192,7 @@ impl Reading {
                 order: Order::Warn,
                 header: false,
                 names: Vec::new(),
+                utf8,
             },
             keys: [None; 2],
             names: Vec::new(),
@@ -274,10 +303,11 @@ impl Reading {
             "o" => self.items(&text)?,
             "t" => {
                 let raw = option_bytes(&text);
-                let byte = match raw.as_slice() {
-                    b"" => b'\n',
-                    b"\\0" => 0,
-                    [byte] => *byte,
+                let tab = match raw.as_slice() {
+                    b"" => b"\n".to_vec(),
+                    b"\\0" => vec![0],
+                    [_] => raw.clone(),
+                    _ if self.utf8 && one_utf8_character(&raw) => raw.clone(),
                     _ => {
                         return Err(refusal(format!(
                             "multi-character tab '{}'",
@@ -289,14 +319,14 @@ impl Reading {
                     .config
                     .delimiter
                     .as_ref()
-                    .is_some_and(|old| old != &[byte])
+                    .is_some_and(|old| *old != tab)
                 {
                     return Err(refusal("incompatible tabs"));
                 }
-                self.config.delimiter = Some(vec![byte]);
                 if !raw.is_empty() {
-                    self.config.separator = vec![byte];
+                    self.config.separator.clone_from(&tab);
                 }
+                self.config.delimiter = Some(tab);
             }
             "ignore_case" => self.config.fold_case = true,
             "zero_terminated" => self.config.zero_terminated = true,
@@ -310,7 +340,7 @@ impl Reading {
 }
 impl RawOptions {
     fn parse(self) -> Result<Config, StreamError> {
-        let mut reading = Reading::new();
+        let mut reading = Reading::new(self.utf8);
         let mut spelled: Option<String> = None;
         let mut fresh = None;
         let mut listing = false;
@@ -473,11 +503,30 @@ impl Join {
                 }
             }
             Some(b"\n") => fields.push((0, text.len())),
+            Some(&[byte]) if self.config.utf8 && in_some_character(byte) => {
+                // A tab of one byte that can be part of a character matches
+                // only where it stands alone, so the search steps a
+                // character at a time and a byte inside one never matches.
+                // A byte no character holds, or a whole multibyte tab, which
+                // starts with a lead byte no character holds inside it, is
+                // found by the byte search below.
+                let mut start = 0;
+                let mut at = 0;
+                while at < text.len() {
+                    let len = unit_len(&text[at..]);
+                    if text[at..at + len] == [byte] {
+                        fields.push((start, at));
+                        start = at + len;
+                    }
+                    at += len;
+                }
+                fields.push((start, text.len()));
+            }
             Some(delimiter) => {
                 let mut start = 0;
-                for at in memchr::memchr_iter(delimiter[0], &text) {
+                for at in memchr::memmem::find_iter(&text, delimiter) {
                     fields.push((start, at));
-                    start = at + 1;
+                    start = at + delimiter.len();
                 }
                 fields.push((start, text.len()));
             }
@@ -623,7 +672,11 @@ impl Join {
     }
 
     fn pump(&mut self, out: &mut Vec<u8>) {
+        let limit = out.len().saturating_add(OUTPUT);
         loop {
+            if out.len() >= limit && self.busy() {
+                return;
+            }
             match self.phase {
                 Phase::Open(side) | Phase::AfterHeader(side) => {
                     let header = matches!(self.phase, Phase::AfterHeader(_));
@@ -701,7 +754,7 @@ impl Join {
                     // are handed on as they fill.
                     let [left, right] = &self.groups;
                     while self.config.paired && i < left.len() {
-                        if out.len() >= OUTPUT {
+                        if out.len() >= limit {
                             self.phase = Phase::Pairs(i, j);
                             return;
                         }
@@ -795,7 +848,10 @@ impl Stream for Join {
     }
 
     fn busy(&self) -> bool {
-        matches!(self.phase, Phase::Pairs(..))
+        matches!(
+            self.phase,
+            Phase::Pairs(..) | Phase::Compare | Phase::Tail(_)
+        )
     }
 
     fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
@@ -874,6 +930,35 @@ mod tests {
     }
 
     #[test]
+    fn expanded_unpaired_rows_yield_between_writes() {
+        let config = br#"{"options":[["a","1"],["o","0,2.2"],["e","0123456789abcdef"]],"operands":["a","b"],"argv":["a","b"]}"#;
+        for right in [b"z\n".as_slice(), b""] {
+            let mut stream = open(config).unwrap();
+            let mut out = Vec::new();
+            stream
+                .feed_input(0, &b"x\n".repeat(8192), &mut out)
+                .unwrap();
+            if right.is_empty() {
+                stream.end_input(1, &mut out).unwrap();
+            } else {
+                stream.feed_input(1, right, &mut out).unwrap();
+            }
+            let mut total = 0;
+            loop {
+                assert!(out.len() < OUTPUT + 19);
+                total += out.len();
+                if !stream.busy() {
+                    break;
+                }
+                out.clear();
+                stream.drain(&mut out).unwrap();
+            }
+            assert_eq!(total, 8192 * 19);
+            assert_eq!(stream.wants(), Some(0));
+        }
+    }
+
+    #[test]
     fn disorder_is_named_once_a_line_goes_unpaired() {
         let unnamed = join("{}", b"a 1\nc 2\nb 3\n", b"a x\nz q\n");
         assert_eq!(unnamed, (b"a 1 x\n".to_vec(), vec![], 0));
@@ -883,5 +968,70 @@ mod tests {
         let failed = join(r#"{"order":"fail"}"#, b"b 1\na 2\n", b"b x\n");
         let line = b"join: a:2: is not sorted: a 2\n";
         assert_eq!(failed, (vec![], line.to_vec(), 1));
+    }
+
+    #[test]
+    fn a_utf8_locale_takes_one_whole_character_as_the_tab() {
+        let tab = |utf8: bool, text: &str| {
+            let raw = super::RawOptions {
+                options: vec![("t".to_owned(), serde_json::Value::from(text))],
+                operands: vec!["a".to_owned(), "b".to_owned()],
+                argv: Vec::new(),
+                utf8,
+            };
+            raw.parse()
+                .map(|config| config.delimiter)
+                .map_err(|r| r.message)
+        };
+        assert_eq!(
+            tab(true, "\u{c3}\u{a9}"),
+            Ok(Some("\u{e9}".as_bytes().to_vec()))
+        );
+        assert_eq!(tab(true, "\u{ff}"), Ok(Some(vec![0xff])));
+        let refused = "join: multi-character tab '\\303\\251'";
+        assert_eq!(tab(false, "\u{c3}\u{a9}"), Err(refused.to_owned()));
+        assert!(tab(true, "ab").is_err());
+        let options = r#"{"delimiter":"\u00c3\u00a9","separator":"\u00c3\u00a9","utf8":true}"#;
+        let joined = join(
+            options,
+            "1\u{e9}a\u{e9}\u{e9}\n".as_bytes(),
+            "1\u{e9}b\n".as_bytes(),
+        );
+        assert_eq!(joined.0, "1\u{e9}a\u{e9}\u{e9}\u{e9}b\n".as_bytes());
+    }
+
+    #[test]
+    fn a_utf8_tab_never_matches_inside_a_character() {
+        let options =
+            |tab: &str| format!(r#"{{"delimiter":"{tab}","separator":"{tab}","utf8":true}}"#);
+        let left = "\u{e9}X\n".as_bytes();
+        let right = "\u{e9}Y\n".as_bytes();
+        assert_eq!(join(&options("\\u00a9"), left, right).0, b"");
+        assert_eq!(join(&options("\\u00c3"), left, right).0, b"");
+        let joined = join(&options("\\u00a9"), b"1\xa9X\n", b"1\xa9Y\n");
+        assert_eq!(joined.0, b"1\xa9X\xa9Y\n");
+        let joined = join(&options("\\u00ff"), b"1\xffX\n", b"1\xffY\n");
+        assert_eq!(joined.0, b"1\xffX\xffY\n");
+        let ee = options("\\u00c3\\u00a9");
+        let joined = join(&ee, "1\u{e9}a\n".as_bytes(), "1\u{e9}b\n".as_bytes());
+        assert_eq!(joined.0, "1\u{e9}a\u{e9}b\n".as_bytes());
+    }
+
+    #[test]
+    fn a_resolved_multibyte_tab_needs_a_utf8_locale() {
+        let config = config(
+            r#"{"keys":[0,0],"unpaired":[false,false],"paired":true,"filler":null,"columns":[],"auto_columns":false,"delimiter":null,"separator":" ","fold_case":false,"zero_terminated":false,"order":"warn","header":false,"names":["a","b"]}"#,
+            r#"{"delimiter":"\u00c3\u00a9","separator":"\u00c3\u00a9"}"#,
+        );
+        assert!(open(config.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn a_resolved_tab_of_several_characters_is_refused() {
+        let config = config(
+            r#"{"keys":[0,0],"unpaired":[false,false],"paired":true,"filler":null,"columns":[],"auto_columns":false,"delimiter":null,"separator":" ","fold_case":false,"zero_terminated":false,"order":"warn","header":false,"names":["a","b"]}"#,
+            r#"{"delimiter":"::","separator":"::"}"#,
+        );
+        assert!(open(config.as_bytes()).is_err());
     }
 }

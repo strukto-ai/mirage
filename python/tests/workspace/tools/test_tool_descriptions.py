@@ -95,7 +95,7 @@ def test_code_execute_names_no_function_where_none_is_installed() -> None:
 def test_codex_js_defers_declarations_to_the_live_catalog() -> None:
     fn = _function("quote", "A long description. " * 100)
     tool = MCPTool(fn.name, fn.description, fn.input_schema, {})
-    quote = replace(fn, words=("orders", fn.name), tool=tool)
+    quote = replace(fn, words=("orders", fn.name), operation=tool)
     table = {quote.name: quote}
     js = shared.code_execute_description(table, ("quickjs",), "codex")
     for part in (

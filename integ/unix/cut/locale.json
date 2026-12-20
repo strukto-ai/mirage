@@ -1,0 +1,126 @@
+{
+  "cases": [
+    {
+      "id": "cut_c_locale_counts_characters_as_bytes",
+      "seq": 20070301,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( export LC_ALL=C; printf 'h\\303\\251llo\\n' | cut -c2 | od -An -tx1; printf 'h\\303\\251llo\\n' | cut -c1-2 | od -An -tx1; printf 'h\\303\\251llo\\n' | cut -b2 -n | od -An -tx1; printf 'h\\303\\251llo\\n' | cut -c2 --complement | od -An -tx1 )",
+      "expect": {
+        "exit": 0,
+        "stdout": " c3 0a\n 68 c3 0a\n c3 0a\n 68 a9 6c 6c 6f 0a\n",
+        "stderr": ""
+      },
+      "flags": [
+        "c",
+        "b",
+        "n",
+        "complement"
+      ]
+    },
+    {
+      "id": "cut_c_locale_splits_fields_on_a_delimiter_byte",
+      "seq": 20070302,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( export LC_ALL=C; printf 'h\\303\\251llo\\n' | cut -d $'\\303' -f2 | od -An -tx1; printf 'a\\377b\\377c\\n' | cut -d $'\\377' -f1,3 -s | od -An -tx1; printf 'x\\303\\251y\\n' | cut -d $'\\303' -f2 --output-delimiter=: | od -An -tx1; printf 'a\\303\\251b\\n' | cut -d $'\\303\\251' -f1; echo rc=$? )",
+      "expect": {
+        "exit": 0,
+        "stdout": " a9 6c 6c 6f 0a\n 61 ff 63 0a\n a9 79 0a\nrc=1\n",
+        "stderr": "cut: the delimiter must be a single character\nTry 'cut --help' for more information.\n"
+      },
+      "flags": [
+        "d",
+        "f",
+        "s",
+        "output-delimiter"
+      ]
+    },
+    {
+      "id": "cut_writes_bytes_that_start_no_character_as_read",
+      "seq": 20070303,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( for l in C.UTF-8 ''; do export LC_ALL=$l; printf 'a:\\377b\\n' | cut -d: -f2 | od -An -tx1; printf 'a\\377b\\n' | cut -c2- | od -An -tx1; printf 'a\\342\\202X\\n' | cut -c3 | od -An -tx1; printf 'abc\\303' | cut -c4 | od -An -tx1; printf 'a\\377b\\n' | cut -d $'\\377' -f2 | od -An -tx1; done )",
+      "expect": {
+        "exit": 0,
+        "stdout": " ff 62 0a\n ff 62 0a\n 82 0a\n c3 0a\n 62 0a\n ff 62 0a\n ff 62 0a\n 82 0a\n c3 0a\n 62 0a\n",
+        "stderr": ""
+      },
+      "flags": [
+        "d",
+        "f",
+        "c"
+      ]
+    }
+  ]
+}

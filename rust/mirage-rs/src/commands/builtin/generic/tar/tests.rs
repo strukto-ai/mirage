@@ -8,7 +8,8 @@ use super::escaped;
 use super::header::{self, BLOCK, Kind, RECORD};
 use crate::host::{Fault, Host};
 
-fn run(host: &mut Host, config: Json) -> (i32, String, String) {
+fn run(host: &mut Host, mut config: Json) -> (i32, String, String) {
+    host.plan(&mut config, "members");
     let mut stream = crate::open("tar", config.to_string().as_bytes()).expect("opens");
     let status = host.drive(stream.as_mut());
     let out = String::from_utf8_lossy(&std::mem::take(&mut host.out)).into_owned();
@@ -73,7 +74,8 @@ fn an_archive_round_trips_through_the_host() {
     assert_eq!(host.links["/out/l"], "a.txt");
     assert_eq!(host.files["/out/d/b.txt"], body.as_bytes());
     assert_eq!(host.files["/out/a.txt"], b"hello\n");
-    let plain = json!({"archive": "-", "members": [file("a.txt", 2, None)]});
+    let mut plain = json!({"archive": "-", "members": [file("a.txt", 2, None)]});
+    host.plan(&mut plain, "members");
     let mut stream = crate::open("tar", plain.to_string().as_bytes()).expect("opens");
     assert_eq!(host.drive(stream.as_mut()), 0);
     assert_eq!(host.out.len(), RECORD);
@@ -664,6 +666,18 @@ fn a_failed_read_leaves_the_archive_alone() {
     let (status, ..) = changed(&mut host, "delete", json!([]), json!(["a.txt"]));
     assert_eq!(status, 2);
     assert_eq!(host.files["a.tar"], before);
+}
+
+#[test]
+fn a_member_the_host_cannot_describe_fails_the_run() {
+    let mut host = two();
+    let mut bad = file("b.txt", 3, None);
+    bad["size"] = json!(-1);
+    let config = json!({"archive": "a.tar", "output": "a.tar",
+        "members": [file("a.txt", 2, None), file("a.txt", 2, None), bad]});
+    let (status, _, err) = run(&mut host, config);
+    assert_eq!(status, 2);
+    assert!(err.starts_with("tar: bad planned member: "), "{err}");
 }
 
 #[test]

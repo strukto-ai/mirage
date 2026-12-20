@@ -133,7 +133,14 @@ async def run_relay(
         )
     if cmd_name == Cmd.WC:
         return await run_wc(
-            scopes, flag_kwargs, dispatch, run_single, cwd, vfs, stdin
+            scopes,
+            flag_kwargs,
+            dispatch,
+            run_single,
+            cwd,
+            vfs,
+            stdin,
+            session_view.snapshot() if session_view is not None else None,
         )
     if cmd_name == Cmd.LS:
         return await run_ls(scopes, flag_kwargs, dispatch, vfs, session_view)
@@ -201,6 +208,7 @@ async def run_relay(
             argv,
             diff=diff,
             ids=ids,
+            env=session_view.snapshot() if session_view is not None else None,
             shell=shell,
         )
     raise ValueError(f"No cross-mount composition for {cmd_name}")

@@ -88,10 +88,10 @@ labels { nodes { id name } }
 TEAM_ISSUES_QUERY = (
     """
 query TeamIssues(
-  $teamId: String!, $first: Int!, $after: String, $filter: IssueFilter
+  $teamId: String!, $first: Int!, $after: String
 ) {
   team(id: $teamId) {
-    issues(first: $first, after: $after, filter: $filter) {
+    issues(first: $first, after: $after) {
       nodes {"""
     + ISSUE_FIELDS
     + """}
@@ -104,6 +104,19 @@ query TeamIssues(
 }
 """
 )
+
+PROJECT_ISSUES_QUERY = """
+query TeamIssues(
+  $teamId: String!, $first: Int!, $after: String, $filter: IssueFilter!
+) {
+  team(id: $teamId) {
+    issues(first: $first, after: $after, filter: $filter) {
+      nodes { id identifier title state { id name } url project { id } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
 
 TEAM_PROJECTS_QUERY = """
 query TeamProjects($teamId: String!, $first: Int!, $after: String) {

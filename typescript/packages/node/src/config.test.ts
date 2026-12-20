@@ -1252,7 +1252,7 @@ describe('tools section', () => {
     const ws = new Workspace(args.mounts, args.options)
     try {
       const session = await ws.session('agent')
-      const functions = session.cliFunctions('code')
+      const functions = session.toolFunctions('code')
       const tools = session.tools.mcp
       for (const name of ['git', 'other', 'private', 'repo']) {
         const status = `mcp__${name}__status`
@@ -1336,6 +1336,28 @@ describe('tools section', () => {
       tools: { items: { source: { [kind]: pointer } } },
     })
     await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/public/)
+  })
+
+  it.each([
+    ['graphql', 'base_url'],
+    ['graphql', 'baseUrl'],
+    ['openapi', 'base_url'],
+    ['openapi', 'baseUrl'],
+  ] as const)('rejects secret pointers in %s %s before resolution', async (kind, field) => {
+    const source =
+      kind === 'graphql'
+        ? { graphql: 'query Me { viewer { id } }' }
+        : { openapi: 'https://example.test/spec' }
+    const cfg = loadWorkspaceConfig({
+      mounts: {},
+      tools: {
+        items: {
+          source,
+          config: { [field]: { from: 'env', key: 'SECRET_ENDPOINT' } },
+        },
+      },
+    })
+    await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/tool source must be public/)
   })
 
   it('live tools use named machines and literal values', async () => {
@@ -2553,6 +2575,7 @@ describe('MCP sources', () => {
         { FX_TOKEN: TOKEN },
       )
       const args = await configToWorkspaceArgs(cfg)
+      expect(args.options.tools?.fx?.spec).toHaveProperty('tools')
       const ws = new Workspace(args.mounts, args.options)
       try {
         expect(ws.clis().get('fx')?.mcp).toBe(false)
@@ -2582,7 +2605,7 @@ describe('MCP sources', () => {
         const session = await ws.session('agent')
         expect(ws.clis().has('fruit')).toBe(false)
         expect((await session.shell('fruit list-items')).exitCode).toBe(127)
-        expect(session.cliFunctions('code').has('list_items')).toBe(true)
+        expect(session.toolFunctions('code').has('list_items')).toBe(true)
         const tool = session.tools.mcp.get('list_items')
         expect((await tool?.execute({}))?.content[0]?.text).toBe('apple\nbanana')
       } finally {
@@ -2614,12 +2637,12 @@ describe('MCP sources', () => {
       try {
         const session = await ws.session('agent')
         expect([...ws.clis().keys()]).toEqual(['fx'])
-        expect(ws.clis().get('fx')?.cli.mcp?.server).toBe('store')
+        expect(ws.clis().get('fx')?.cli.source).toMatchObject({ server: 'store' })
         expect((await session.shell('fx list-items')).stdoutText).toBe('apple\nbanana\n')
         const native = 'mcp__fruit__list_items'
         const alias = 'mcp__store__list_items'
         const tools = session.tools.mcp
-        const functions = session.cliFunctions('code')
+        const functions = session.toolFunctions('code')
         expect(tools.has(native)).toBe(true)
         expect(tools.has(alias)).toBe(false)
         expect(functions.has(alias)).toBe(true)
@@ -2723,6 +2746,24 @@ describe('MCP sources', () => {
 })
 
 // Mirrors test_loader.py's openapi entries.
+it('parses a GraphQL source without discovery', async () => {
+  const document = 'query ListTeams { teams { id } }'
+  const cfg = loadWorkspaceConfig({
+    mounts: {},
+    tools: {
+      tracker: {
+        source: { graphql: document },
+        config: { base_url: 'https://example.test/graphql' },
+      },
+    },
+  })
+  const args = await configToWorkspaceArgs(cfg)
+  expect(args.options.tools?.tracker?.spec).toMatchObject({
+    document,
+    operations: [{ operationId: 'ListTeams' }],
+  })
+})
+
 function block(config: Record<string, unknown>): Record<string, unknown> {
   const { spec, ...settings } = config
   return { mounts: {}, tools: { items: { source: { openapi: spec }, config: settings } } }
@@ -2748,6 +2789,7 @@ describe('an OpenAPI source', () => {
     try {
       const cfg = loadWorkspaceConfig(block({ spec: fake.specUrl, base_url: fake.url }))
       const args = await configToWorkspaceArgs(cfg)
+      expect(args.options.tools?.items?.spec).toHaveProperty('operations')
       const ws = new Workspace(args.mounts, args.options)
       try {
         const result = await ws.shell('items list-items --limit 1')

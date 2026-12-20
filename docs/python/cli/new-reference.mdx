@@ -16,6 +16,7 @@ and [`CommandSpec` and `Argument`](https://github.com/strukto-ai/mirage/blob/mai
 | Field | Meaning |
 | --- | --- |
 | `CLI.spec` | The root `CommandSpec`. |
+| `CLI.source` | The MCP, OpenAPI or GraphQL source of a generated CLI. Defaults to `None`. |
 | `CLI.handlers` | Each leaf's path mapped to its `CLIHandler`. |
 | `CLI.config_model` | The Pydantic model each install's config must match. |
 | `CLI.accessor` | Builds the install's accessor from its config, once per install; Mirage closes it when the install goes. Default `NOOPAccessor`. |
@@ -23,6 +24,23 @@ and [`CommandSpec` and `Argument`](https://github.com/strukto-ai/mirage/blob/mai
 | `CLIHandler.fn` | The handler, called as `fn(accessor, paths, texts, ctx)`. |
 | `CLIHandler.write`, `CLIHandler.limit` | Whether the handler changes the service, and its execution limit. |
 | `CLIHandler.write_when` | Options that make an otherwise read-only leaf a write on the line that passes them, as `himalaya message read --seen` marks mail read. |
+
+### Migrating generated CLIs
+
+**Breaking change.** `CLI.source` replaces `CLI.mcp` and `CLI.openapi`.
+Pass `source=` when constructing a CLI and check its type when inspecting
+an installed command such as `items`.
+
+```python
+from mirage.commands.cli.mcp.types import MCPSource
+from mirage.core.openapi.types import OpenAPISource
+
+source = ws.clis()["items"].cli.source
+if isinstance(source, MCPSource):
+    print([tool.name for tool in source.tools])
+elif isinstance(source, OpenAPISource):
+    print([op.name for op in source.operations])
+```
 
 ## `CommandSpec`
 

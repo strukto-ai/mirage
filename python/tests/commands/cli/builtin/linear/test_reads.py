@@ -110,6 +110,64 @@ async def test_project_list_and_get_carry_their_issues(accessor):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("count", [10, 51])
+async def test_project_list_batches_issues_by_project_page(
+    accessor, linear_account, count
+):
+    projects = [
+        {
+            "id": f"PROJ{n}",
+            "teamId": "TEAM1",
+            "name": f"Project {n}",
+            "updatedAt": "2026-04-05T00:00:00Z",
+            "seq": n,
+        }
+        for n in range(2, count + 1)
+    ]
+    issues = [
+        {
+            "id": f"MORE{n}",
+            "teamId": "TEAM1",
+            "projectId": f"PROJ{n}",
+            "identifier": f"ENG-{100 + n}",
+            "title": "More",
+            "createdAt": "2026-04-02T00:00:00Z",
+            "updatedAt": "2026-04-02T00:00:00Z",
+            "seq": n,
+        }
+        for n in range(2, count + 1)
+    ]
+    await linear_account.run.add_rows({"projects": projects, "issues": issues})
+    await linear_account.run.record_requests()
+    out, _io = await reads.project_list(accessor, [], [], team())
+    rows = await _json(out)
+    assert [p["project_id"] for p in rows] == ["PROJ1"] + [
+        p["id"] for p in projects
+    ]
+    assert [p["issues"][0]["issue_id"] for p in rows] == ["ISSUE1"] + [
+        i["id"] for i in issues
+    ]
+    assert all(p["issue_count"] == 1 for p in rows)
+    asked = [
+        len(v["filter"]["project"]["id"]["in"])
+        for name, v in await linear_account.asked()
+        if name == "TeamIssues"
+    ]
+    assert asked == ([10] if count == 10 else [50, 1])
+
+    await linear_account.run.record_requests()
+    out, _io = await reads.project_get(accessor, [], ["PROJ1"], team())
+    assert await _json(out) == rows[0]
+    assert await linear_account.count("TeamProjects") == 1
+    asked = [
+        v["filter"]["project"]["id"]["in"]
+        for op, v in await linear_account.asked()
+        if op == "TeamIssues"
+    ]
+    assert asked == [["PROJ1"]]
+
+
+@pytest.mark.asyncio
 async def test_cycles_list_get_and_name_the_current_one(accessor):
     out, _io = await reads.cycle_list(accessor, [], [], team())
     assert [cycle["cycle_id"] for cycle in await _json(out)] == ["CYC1"]

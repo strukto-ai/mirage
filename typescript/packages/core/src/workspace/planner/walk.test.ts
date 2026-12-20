@@ -14,7 +14,7 @@
 
 import { currentCaller } from '../../context/session_context.ts'
 import { describe, expect, it } from 'vitest'
-import { enotdir, enotsup, walkDeclined } from '../../errors/fs.ts'
+import { eacces, enotdir, enotsup, walkDeclined } from '../../errors/fs.ts'
 import { IOResult } from '../../io/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
@@ -118,6 +118,71 @@ describe('treeWalk', () => {
     )
     expect(await listing(at('/m'))).toEqual(['/m/a', '/m/b'])
     expect(limits).toEqual([1, undefined])
+  })
+
+  it('reports a prefetch failure only at its own sibling', async () => {
+    const calls: string[] = []
+    const mount = new Mount()
+    const read = (path: PathSpec, _limit?: number, level = false) => {
+      expect(level).toBe(true)
+      calls.push(path.virtual)
+      if (path.virtual === '/')
+        return Promise.resolve(
+          new Map(['a', 'b'].map((name) => [name, new FileStat({ name, type: DIR })])),
+        )
+      if (path.virtual === '/b') return Promise.reject(eacces(path))
+      return Promise.resolve(fileRows(['leaf']))
+    }
+    const [listing] = treeWalk(
+      read,
+      mount.readdir,
+      mount.stat,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      () => 4,
+    )
+    expect(await listing(at('/'))).toEqual(['/a', '/b'])
+    expect(await listing(at('/a'))).toEqual(['/a/leaf'])
+    await expect(listing(at('/b'))).rejects.toMatchObject({ code: 'EACCES' })
+    expect(calls.sort()).toEqual(['/', '/a', '/b'])
+    expect(mount.calls).toEqual([])
+  })
+
+  it('distinguishes empty directories from unavailable deferred root batches', async () => {
+    const dirs = new Map(['a', 'b'].map((name) => [name, new FileStat({ name, type: DIR })]))
+    const leaf = new FileStat({ name: 'file', type: FILE })
+    const mount = new Mount(new Map([['b/file', leaf]]), undefined, dirs)
+    const read = deferSubtrees(mount.readTree)
+    expect(await read(at('/'))).toBeNull()
+    expect(await read(at('/'), undefined, true)).toEqual(dirs)
+    expect(await read(at('/a'))).toEqual(new Map())
+    expect(await read(at('/b'))).toEqual(new Map([['file', leaf]]))
+    expect(mount.levels).toEqual(['/'])
+    expect(mount.asked).toEqual(['/'])
+
+    const unavailable = deferSubtrees(new Mount(null, undefined, dirs).readTree)
+    expect(await unavailable(at('/'))).toBeNull()
+    expect(await unavailable(at('/a'))).toBeNull()
+  })
+
+  it('falls back from a deferred probe only for an unavailable level', async () => {
+    const rows = found()
+    const calls: [boolean, number | undefined][] = []
+    const read = (path: PathSpec, limit?: number, level = false) => {
+      calls.push([level, limit])
+      if (level) return Promise.reject(enotsup('ram', 'read_tree', path))
+      return Promise.resolve(rows)
+    }
+    expect(await deferSubtrees(read)(at('/m'), 4)).toBe(rows)
+    expect(calls).toEqual([
+      [true, 4],
+      [false, 4],
+    ])
+    const mount = new Mount(null, (_vfs, _op, path) => eacces(path))
+    await expect(deferSubtrees(mount.readTree)(at('/m'))).rejects.toMatchObject({ code: 'EACCES' })
+    expect(mount.asked).toEqual([])
   })
 
   it('reads a prefetched sibling again under a wider limit', async () => {
@@ -380,6 +445,9 @@ describe('treeWalk', () => {
     const dotted = PathSpec.fromStrPath('/m/x/../a', undefined, '/')
     await stat(dotted)
     await readdir(dotted)
+    expect((await stat(at('/m/a/b.txt'))).size).toBe(2)
+    expect((await stat(at('/m/b.txt'))).size).toBe(2)
+    await stat(at('/outside'))
     const refused = new PathSpec({
       virtual: '/m/e',
       directory: '/m/',
@@ -389,7 +457,7 @@ describe('treeWalk', () => {
     await stat(refused)
     await readdir(refused)
     expect(mount.asked).toEqual(['/m', '/m/a', '/m/e'])
-    expect(mount.calls).toEqual(['stat /m/a', 'stat /m/e'])
+    expect(mount.calls).toEqual(['stat /m/a', 'stat /outside', 'stat /m/e'])
   })
 
   it('lists in code point order', async () => {
@@ -449,8 +517,8 @@ describe('treeWalk', () => {
     expect(mount.calls).toEqual(['stat /m/l', 'stat /m/l/x'])
   })
 
-  it('asks a level that gives way once', async () => {
-    const mount = new Mount()
+  it.each([undefined, enotsup])('asks a level that gives way once (%#)', async (refuse) => {
+    const mount = new Mount(null, refuse)
     const [readdir] = treeWalk<string[], FileStat>(mount.readTree, mount.readdir, mount.stat, false)
     for (let i = 0; i < 2; i++) await readdir(at('/m'))
     expect(mount.levels).toEqual(['/m'])
@@ -523,6 +591,30 @@ it('checks the landing for shortcuts and dispatches the original path', async ()
   ])
 })
 
+it('declines streaming shortcuts but preserves access errors', async () => {
+  const rows = found()
+  const mounts = { ...limits({ '/': -1 }), answers: () => true }
+  async function* stream() {
+    yield Promise.resolve([...rows])
+  }
+  const dispatch: DispatchFn = (name, path, _args, options) => {
+    expect(options).toEqual({ nofollow: true })
+    if (path.virtual === '/unsupported') return Promise.reject(enotsup('ram', name, path))
+    if (path.virtual === '/link') return Promise.reject(enotdir(path))
+    if (path.virtual === '/denied') return Promise.reject(eacces(path))
+    return Promise.resolve([name === 'walk_tree' ? stream() : rows, new IOResult()])
+  }
+  const read = dispatchedReadTree(dispatch, mounts, null, false)
+  expect(await read(at('/'))).toBe(rows)
+  const walk = dispatchedWalkTree(dispatch, mounts, null)
+  const pages = await walk(at('/'))
+  const batches = []
+  for await (const page of pages ?? []) batches.push(page)
+  expect(batches).toEqual([[...rows]])
+  for (const path of ['/unsupported', '/link']) expect(await walk(at(path))).toBeNull()
+  await expect(walk(at('/denied'))).rejects.toMatchObject({ code: 'EACCES' })
+})
+
 const stop = (n: number): string => `stopped after ${String(n)} files (walk_limit); narrow the path`
 
 const fortyNames = (path: PathSpec): Promise<string[]> =>
@@ -530,6 +622,38 @@ const fortyNames = (path: PathSpec): Promise<string[]> =>
 
 // Twins of the scan budget tests in test_walk.py.
 describe('WalkBudget', () => {
+  it('preserves depth for an uncapped listing without spending', async () => {
+    const root = at('/m')
+    const budget = new WalkBudget(root, null)
+    const readdir = (path: PathSpec, nofollow?: boolean, limit?: number, depth?: number) => {
+      expect(path).toBe(root)
+      expect([nofollow, limit, depth]).toEqual([undefined, undefined, 3])
+      return Promise.resolve(['/m/a', '/m/b'])
+    }
+    expect(await budget.listing(readdir, root, 3)).toEqual(['/m/a', '/m/b'])
+    expect(budget.spent.size).toBe(0)
+  })
+
+  it('reuses one file position across fallbacks without stopping the owner', () => {
+    const budget = new WalkBudget(at('/m'), limits({ '/m/': 2 }))
+    const first = budget.fileCharge('/m/a')
+    expect(first.checkOwner(2)).toBe(true)
+    expect(first.chargeHandler(1)).toBe(true)
+    expect(first.chargeHandler(2)).toBe(true)
+    expect(budget.spent).toEqual(new Map([['/m', 1]]))
+    const second = budget.fileCharge('/m/b')
+    expect(() => second.chargeHandler(1)).toThrow(stop(1))
+    expect(second.chargeHandler(1)).toBe(false)
+    expect(budget.stoppedAt('/m')).toBe(false)
+    expect(second.chargeHandler(2)).toBe(true)
+    const third = budget.fileCharge('/m/c')
+    expect(() => third.checkOwner(2)).toThrow(stop(2))
+    expect(third.checkOwner(2)).toBe(false)
+    expect(budget.stoppedAt('/m')).toBe(true)
+    expect(budget.spent).toEqual(new Map([['/m', 2]]))
+    expect(budget.stopped).toEqual([`/m: ${stop(1)}`, `/m: ${stop(2)}`])
+  })
+
   it('stops once spent and opens nothing more', () => {
     const budget = new WalkBudget(at('/m/d'), limits({ '/m/': 2 }))
     expect([0, 1, 2].map(() => budget.spend('/m/d'))).toEqual([true, true, false])

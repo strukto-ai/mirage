@@ -657,7 +657,7 @@ describe('session tools', () => {
         SessionProfile({ commands: { fruit: { add_item: 'deny' } } }),
       )
       expect(agent.tools.mcp.has('add_item')).toBe(false)
-      expect(agent.cliFunctions('code').has('add_item')).toBe(false)
+      expect(agent.toolFunctions('code').has('add_item')).toBe(false)
       expect((await saved?.execute({ name: 'pear' }))?.isError).toBe(true)
       const list = agent.tools.mcp.get('list_items')
       expect((await list?.execute({}))?.content[0]?.text).toBe('apple\nbanana')

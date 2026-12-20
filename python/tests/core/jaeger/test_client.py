@@ -19,10 +19,17 @@ from aioresponses import aioresponses
 
 from mirage.accessor.jaeger import JaegerAccessor
 from mirage.core.api.client import stall_timeout
-from mirage.core.jaeger.client import JaegerApiError, fetch_traces, is_trace_id
+from mirage.core.jaeger.client import (
+    JaegerApiError,
+    fetch_operations,
+    fetch_services,
+    fetch_trace,
+    fetch_traces,
+    is_trace_id,
+)
 from mirage.vfs.jaeger.config import JaegerConfig
 
-TRACES_URL = re.compile(r"^http://localhost:16686/api/traces\?.*$")
+TRACES_URL = re.compile(r"^http://localhost:16686/api/v3/traces\?.*$")
 
 
 def sent_params(m: aioresponses) -> dict:
@@ -63,28 +70,26 @@ async def test_accessor_reuses_session_and_closes_it():
 
 
 @pytest.mark.asyncio
-async def test_fetch_traces_sends_explicit_microsecond_window():
-    # Jaeger ignores `lookback`, so an explicit start/end must always be sent
-    # or the search silently returns nothing.
+async def test_fetch_traces_sends_explicit_time_window():
     accessor = JaegerAccessor(JaegerConfig())
     with aioresponses() as m:
-        m.get(TRACES_URL, payload={"data": []})
+        m.get(TRACES_URL, payload={"result": {"resourceSpans": []}})
         try:
             await fetch_traces(accessor, "checkout", limit=7)
         finally:
             await accessor.close()
         params = sent_params(m)
-    assert params["service"] == "checkout"
-    assert params["limit"] == 7
-    assert params["start"] == 0
-    assert params["end"] > 0
+    assert params["query.service_name"] == "checkout"
+    assert params["query.search_depth"] == 7
+    assert params["query.start_time_min"] == "1970-01-01T00:00:00Z"
+    assert params["query.start_time_max"] > params["query.start_time_min"]
 
 
 @pytest.mark.asyncio
-async def test_fetch_traces_converts_iso_window_to_micros():
+async def test_fetch_traces_forwards_iso_window():
     accessor = JaegerAccessor(JaegerConfig())
     with aioresponses() as m:
-        m.get(TRACES_URL, payload={"data": []})
+        m.get(TRACES_URL, payload={"result": {"resourceSpans": []}})
         try:
             await fetch_traces(
                 accessor,
@@ -95,8 +100,8 @@ async def test_fetch_traces_converts_iso_window_to_micros():
         finally:
             await accessor.close()
         params = sent_params(m)
-    assert params["start"] == 1767225600000000
-    assert params["end"] == 1767312000000000
+    assert params["query.start_time_min"] == "2026-01-01T00:00:00Z"
+    assert params["query.start_time_max"] == "2026-01-02T00:00:00Z"
 
 
 @pytest.mark.asyncio
@@ -107,9 +112,7 @@ async def test_fetch_traces_surfaces_api_error_message():
             TRACES_URL,
             status=400,
             payload={
-                "errors": [
-                    {"code": 400, "msg": "parameter 'service' is required"}
-                ]
+                "error": {"httpCode": 400, "message": "service is required"}
             },
         )
         try:
@@ -146,3 +149,101 @@ async def test_fetch_traces_rejects_non_object_payload():
         finally:
             await accessor.close()
     assert "JSON object" in str(excinfo.value)
+
+
+@pytest.mark.asyncio
+async def test_traces_group_by_id_and_preserve_resources_and_scopes():
+    a, b = "a" * 32, "b" * 32
+    first = {"traceId": a, "name": "GET /checkout"}
+    second = {"traceId": b, "name": "POST /checkout"}
+    child = {"traceId": a, "name": "charge-card"}
+    scope = {
+        "scope": {"name": "server"},
+        "spans": [first, second, {}, {"traceId": "invalid"}],
+    }
+    checkout = {"resource": {"attributes": []}, "scopeSpans": [scope]}
+    billing = {"scopeSpans": [{"spans": [child]}]}
+    response = {"result": {"resourceSpans": [checkout, billing]}}
+    with aioresponses() as api:
+        api.get(TRACES_URL, payload=response)
+        api.get(f"http://localhost:16686/api/v3/traces/{a}", payload=response)
+        async with JaegerAccessor(JaegerConfig()) as accessor:
+            docs = await fetch_traces(accessor, "checkout")
+            assert list(docs) == [a, b]
+            assert docs[a] == {
+                "resourceSpans": [
+                    {**checkout, "scopeSpans": [{**scope, "spans": [first]}]},
+                    billing,
+                ]
+            }
+            assert docs[b] == {
+                "resourceSpans": [
+                    {**checkout, "scopeSpans": [{**scope, "spans": [second]}]}
+                ]
+            }
+            assert await fetch_trace(accessor, a) == docs[a]
+
+
+@pytest.mark.asyncio
+async def test_empty_search_is_distinct_from_unavailable_route():
+    with aioresponses() as api:
+        api.get(
+            TRACES_URL,
+            status=404,
+            payload={"error": {"httpCode": 404, "message": "No traces found"}},
+        )
+        api.get(TRACES_URL, status=404, body="page not found")
+        async with JaegerAccessor(JaegerConfig()) as accessor:
+            assert await fetch_traces(accessor, "checkout") == {}
+            with pytest.raises(JaegerApiError, match="HTTP 404"):
+                await fetch_traces(accessor, "checkout")
+
+
+@pytest.mark.asyncio
+async def test_incomplete_responses_do_not_look_like_empty_folders():
+    async with JaegerAccessor(JaegerConfig()) as accessor:
+        base = f"{accessor.config.host}/api/v3"
+        with aioresponses() as api:
+            api.get(f"{base}/services", payload={})
+            api.get(
+                f"{base}/operations?service=checkout",
+                payload={"operations": {}},
+            )
+            api.get(TRACES_URL, payload={"result": {}})
+            with pytest.raises(JaegerApiError, match="services"):
+                await fetch_services(accessor)
+            with pytest.raises(JaegerApiError, match="operations"):
+                await fetch_operations(accessor, "checkout")
+            with pytest.raises(JaegerApiError, match="resourceSpans"):
+                await fetch_traces(accessor, "checkout")
+
+
+@pytest.mark.asyncio
+async def test_operations_for_a_known_service_can_be_empty():
+    async with JaegerAccessor(JaegerConfig()) as accessor:
+        with aioresponses() as api:
+            api.get(
+                f"{accessor.config.host}/api/v3/operations?service=checkout",
+                payload={"operations": []},
+            )
+            assert await fetch_operations(accessor, "checkout") == []
+
+
+@pytest.mark.asyncio
+async def test_lookup_accepts_a_padded_id_and_refuses_unrelated_spans():
+    short = "a" * 16
+    other = "b" * 32
+    doc = {
+        "resourceSpans": [
+            {"scopeSpans": [{"spans": [{"traceId": short.zfill(32)}]}]}
+        ]
+    }
+    async with JaegerAccessor(JaegerConfig()) as accessor:
+        base = f"{accessor.config.host}/api/v3/traces"
+        with aioresponses() as api:
+            api.get(f"{base}/{short}", payload={"result": doc})
+            api.get(f"{base}/{other}", payload={"result": doc})
+            assert await fetch_trace(accessor, short) == doc
+            with pytest.raises(JaegerApiError) as excinfo:
+                await fetch_trace(accessor, other)
+            assert excinfo.value.status == 404

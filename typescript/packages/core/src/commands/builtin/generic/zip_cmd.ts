@@ -38,6 +38,7 @@ import {
   scanOperand,
   type WalkFn,
 } from './archive/walk.ts'
+import type { Entry } from './archive/types.ts'
 
 // What Info-ZIP calls a path it could not reach. It does not distinguish
 // absent from unreadable, and a dangling symlink under the default follow
@@ -145,7 +146,14 @@ export async function zipGeneric(
   const reads: PathSpec[] = [archive]
   // A member's DOS stamp records the session's local time.
   const zone = zoneFromEnv(ctx.env)
-  const found: util.JSONType[] = []
+  // Each operand's members, stamped as its walk found them (the local time,
+  // then what recordedStamp gives), with the base and spelling they are
+  // named by.
+  const scans: [
+    [Entry, [number | null, ...Awaited<ReturnType<typeof recordedStamp>>]][],
+    string,
+    string,
+  ][] = []
   const warnings: string[] = []
   const operands = paths.slice(1)
   let lines: string[] = []
@@ -204,9 +212,7 @@ export async function zipGeneric(
     for (const crossing of scan.crossings) {
       warnings.push(byteView(`${respellOne(crossing, base, raw)}: ${OTHER_FILESYSTEM}`))
     }
-    // Info-ZIP walks a bare `.` with an empty prefix, so what it finds there
-    // is named bare.
-    const spelling = raw === '.' ? '' : raw
+    const stamped: [Entry, [number | null, ...Awaited<ReturnType<typeof recordedStamp>>]][] = []
     for (const entry of scan.entries) {
       const read = entry.read ?? null
       // Info-ZIP never stores the archive it is writing.
@@ -215,29 +221,45 @@ export async function zipGeneric(
         entry.kind === 'link'
           ? [linkTime(links, entry.namePath), null, null]
           : await recordedStamp(deps.stat, read ?? entry.stamped ?? null)
-      const item: Record<string, util.JSONType> = {
-        spelled: byteView(respellOne(entry.namePath, base, spelling)),
-        kind: entry.kind,
-        target: byteView(entry.target ?? ''),
-        mtime: mtime === null ? null : localSeconds(mtime, zone),
-        utc: mtime,
-        mode,
-        size,
-        source: byteView(entry.namePath),
+      const local = mtime === null ? null : localSeconds(mtime, zone)
+      stamped.push([entry, [local, mtime, mode, size]])
+    }
+    // Info-ZIP walks a bare `.` with an empty prefix, so what it finds there
+    // is named bare.
+    scans.push([stamped, base, raw === '.' ? '' : raw])
+  }
+  const planned = reads.length
+  // A member is described as the stream asks for its batch, and the file it
+  // reads joins the host's operands then; each pass over the plan starts
+  // them over.
+  function* found(): Generator<util.JSONType> {
+    reads.length = planned
+    for (const [stamped, base, spelling] of scans) {
+      for (const [entry, [local, mtime, mode, size]] of stamped) {
+        const read = entry.read ?? null
+        const item: Record<string, util.JSONType> = {
+          spelled: byteView(respellOne(entry.namePath, base, spelling)),
+          kind: entry.kind,
+          target: byteView(entry.target ?? ''),
+          mtime: local,
+          utc: mtime,
+          mode,
+          size,
+          source: byteView(entry.namePath),
+        }
+        if (read !== null) {
+          reads.push(read)
+          item.path = byteView(read.rawPath)
+          item.operand = reads.length
+        }
+        yield item
       }
-      if (read !== null) {
-        reads.push(read)
-        item.path = byteView(read.rawPath)
-        item.operand = reads.length
-      }
-      found.push(item)
     }
   }
   const ids = ctx.ids ?? new SystemIdSource()
   const config: Record<string, util.JSONType> = {
     archive: byteView(archive.rawPath),
     output: byteView(archive.virtual),
-    found,
     warnings,
     exclude: flags.exclude.map((pattern) => byteView(pattern)),
     include: flags.include.map((pattern) => byteView(pattern)),
@@ -263,6 +285,7 @@ export async function zipGeneric(
     seed: [ids.randomU32(), ids.randomU32()],
   }
   const host = new StreamHost(reads, deps.stream, ctx, false)
+  host.plan(found)
   const io = new IOResult()
   return [hostedStream('zip', config, host, io, ctx.signal), io]
 }
