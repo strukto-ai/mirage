@@ -20,6 +20,7 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import eisdir, fs_strerror
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput
+from mirage.io.cooperative import read_prefix
 from mirage.io.memory import check_memory
 from mirage.io.stream import async_chain, materialize
 from mirage.rs.shell import parse_shell
@@ -72,8 +73,13 @@ def script_error(
     )
 
 
+# The head of a file bash samples before it runs it, which tells a binary
+# from a script (``is_binary``).
+SAMPLE_BYTES = 80
+
+
 async def read_script_bytes(
-    dispatch: DispatchFn, path: str, cwd: str
+    dispatch: DispatchFn, path: str, cwd: str, sample: bool = False
 ) -> bytes:
     """Read a script file through the op dispatcher.
 
@@ -97,11 +103,16 @@ async def read_script_bytes(
         dispatch (DispatchFn): op dispatcher, used to read the file.
         path (str): the script operand, as typed.
         cwd (str): working directory a relative operand resolves against.
+        sample (bool): read only the head bash samples (``SAMPLE_BYTES``)
+            and stop the read there.
     """
     scope = _to_scope(resolve_path(path, cwd))
     stat = await resolve_path_stat(dispatch, scope)
     if stat is not None and stat.type == FileType.DIRECTORY:
         raise eisdir(path)
+    if sample:
+        stream, _ = await dispatch("read", scope, stream=True)
+        return await read_prefix(stream or b"", SAMPLE_BYTES)
     data, _ = await dispatch("read", scope)
     if data is None:
         return b""
@@ -133,7 +144,10 @@ async def read_script_text(dispatch: DispatchFn, path: str, cwd: str) -> str:
 def is_binary(data: bytes) -> bool:
     # Bash checks ELF magic and NUL before the first newline in its
     # initial 80-byte sample, not whether the entire file is UTF-8.
-    return data.startswith(b"\x7fELF") or b"\0" in data[:80].split(b"\n", 1)[0]
+    return (
+        data.startswith(b"\x7fELF")
+        or b"\0" in data[:SAMPLE_BYTES].split(b"\n", 1)[0]
+    )
 
 
 async def read_script_file(

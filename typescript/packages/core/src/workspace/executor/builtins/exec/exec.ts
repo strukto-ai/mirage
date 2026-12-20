@@ -212,7 +212,7 @@ export async function handleExecCommand(
   if (loaded !== null && dispatch !== null) {
     let data: Uint8Array = new Uint8Array()
     try {
-      data = await readScriptBytes(dispatch, loaded, session.cwd)
+      data = await readScriptBytes(dispatch, loaded, session.cwd, true)
     } catch (err) {
       if (fsStrerror(err) === null) throw err
       // The run reads it again and answers for a file it cannot.

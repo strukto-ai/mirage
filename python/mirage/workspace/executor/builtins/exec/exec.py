@@ -241,7 +241,9 @@ async def handle_exec_command(
     loaded = resolve_path(head, session.cwd) if "/" in head else answer.file
     if loaded is not None and dispatch is not None:
         try:
-            data = await read_script_bytes(dispatch, loaded, session.cwd)
+            data = await read_script_bytes(
+                dispatch, loaded, session.cwd, sample=True
+            )
         except FS_ERRORS as exc:
             # The run reads it again and answers for a file it cannot.
             logger.debug("exec: %s reads as %r", loaded, exc)
