@@ -28,7 +28,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf '1\\303\\251a\\n' > /data/xm_join_locale; printf '1\\303\\251b\\n' > /data2/xm_join_locale; export LC_ALL=C.UTF-8; join -t $'\\303\\251' /data/xm_join_locale /data2/xm_join_locale | od -An -tx1",
+      "command": "( printf '1\\303\\251a\\n' > /data/xm_join_locale; printf '1\\303\\251b\\n' > /data2/xm_join_locale; export LC_ALL=C.UTF-8; join -t $'\\303\\251' /data/xm_join_locale /data2/xm_join_locale | od -An -tx1 )",
       "expect": {
         "exit": 0,
         "stdout": " 31 c3 a9 61 c3 a9 62 0a\n",

@@ -55,7 +55,13 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     } else {
         parse_config(config)?
     };
-    if config.names.len() != 2 || config.delimiter.as_ref().is_some_and(Vec::is_empty) {
+    let one_character = |tab: &Vec<u8>| tab.len() == 1 || one_utf8_character(tab);
+    if config.names.len() != 2
+        || config
+            .delimiter
+            .as_ref()
+            .is_some_and(|tab| !one_character(tab))
+    {
         return Err(StreamError::new("join takes two names and a tab"));
     }
     let layout = (!config.columns.is_empty()).then(|| config.columns.clone());
@@ -925,5 +931,14 @@ mod tests {
             "1\u{e9}b\n".as_bytes(),
         );
         assert_eq!(joined.0, "1\u{e9}a\u{e9}\u{e9}\u{e9}b\n".as_bytes());
+    }
+
+    #[test]
+    fn a_resolved_tab_of_several_characters_is_refused() {
+        let config = config(
+            r#"{"keys":[0,0],"unpaired":[false,false],"paired":true,"filler":null,"columns":[],"auto_columns":false,"delimiter":null,"separator":" ","fold_case":false,"zero_terminated":false,"order":"warn","header":false,"names":["a","b"]}"#,
+            r#"{"delimiter":"::","separator":"::"}"#,
+        );
+        assert!(open(config.as_bytes()).is_err());
     }
 }

@@ -25,7 +25,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/join_locale && cd /data/join_locale && printf '1\\303\\251a\\303\\251\\303\\251\\n' > a && printf '1\\303\\251b\\n' > b && export LC_ALL=C.UTF-8; join -t $'\\303\\251' a b | od -An -tx1; export LC_ALL=C; join -t $'\\303\\251' a b; echo rc=$?; unset LC_ALL; join -t $'\\303\\251' a b; echo rc=$?",
+      "command": "( mkdir -p /data/join_locale && cd /data/join_locale && printf '1\\303\\251a\\303\\251\\303\\251\\n' > a && printf '1\\303\\251b\\n' > b && export LC_ALL=C.UTF-8; join -t $'\\303\\251' a b | od -An -tx1; export LC_ALL=C; join -t $'\\303\\251' a b; echo rc=$?; unset LC_ALL; join -t $'\\303\\251' a b; echo rc=$? )",
       "expect": {
         "exit": 0,
         "stdout": " 31 c3 a9 61 c3 a9 c3 a9 c3 a9 62 0a\nrc=1\nrc=1\n",

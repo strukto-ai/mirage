@@ -127,8 +127,9 @@ def utf8_locale(env: Mapping[str, str] | None, unset: bool = False) -> bool:
     ``LC_CTYPE`` and ``LANG`` that is set and not empty, so
     ``LC_ALL=C`` outranks ``LANG=C.UTF-8``. A name is
     ``language[_territory][.codeset][@modifier]``, and glibc compares
-    the codeset with case and punctuation dropped, so ``C.UTF-8``,
-    ``en_US.utf8`` and ``de_DE.UTF-8@euro`` all name UTF-8. Every UTF-8
+    the codeset with case and everything but ASCII letters and digits
+    dropped, so ``C.UTF-8``, ``en_US.utf8`` and ``de_DE.UTF-8@euro`` all
+    name UTF-8. Every UTF-8
     name counts as installed, where glibc falls back to the C locale
     for one it lacks. Any other codeset reads as the C locale.
 
@@ -146,7 +147,11 @@ def utf8_locale(env: Mapping[str, str] | None, unset: bool = False) -> bool:
         if value:
             codeset = value.partition("@")[0].partition(".")[2]
             return (
-                "".join(ch for ch in codeset.lower() if ch.isalnum())
+                "".join(
+                    ch
+                    for ch in codeset.lower()
+                    if ch.isascii() and ch.isalnum()
+                )
                 == UTF8_CODESET
             )
     return unset

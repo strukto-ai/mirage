@@ -130,6 +130,7 @@ async def test_default_wc_requests_only_lines_words_and_bytes():
             "chars": False,
             "max_line_length": False,
             "utf8": True,
+            "posix": False,
         },
         ANY,
     )

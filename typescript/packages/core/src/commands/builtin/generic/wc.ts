@@ -131,6 +131,8 @@ export function parseFlags(bag: Record<string, FlagValue>): WcFlags | string {
 // decoding; any other count decodes UTF-8, and a byte that decodes to no
 // character is part of a word but no character and no column. In a locale
 // that is not UTF-8 every byte is a character; with none set it is UTF-8.
+// With POSIXLY_CORRECT set only spaces end words, not the non-breaking
+// spaces.
 // Mirrors Python's wc.
 async function wc(source: ByteSource, ctx: Context, flags: WcFlags): Promise<WcCounts> {
   const config = {
@@ -143,7 +145,11 @@ async function wc(source: ByteSource, ctx: Context, flags: WcFlags): Promise<WcC
   if (!Object.values(config).some(Boolean)) {
     Object.assign(config, { lines: true, words: true, bytes: true })
   }
-  const counted = { ...config, utf8: utf8Locale(ctx.env, true) }
+  const counted = {
+    ...config,
+    utf8: utf8Locale(ctx.env, true),
+    posix: Object.hasOwn(ctx.env ?? {}, 'POSIXLY_CORRECT'),
+  }
   const report = decoder.decode(await reduceStream('wc', counted, source, ctx.signal))
   const [lines = 0, words = 0, bytes = 0, chars = 0, maxLineLength = 0] = report
     .split(' ')

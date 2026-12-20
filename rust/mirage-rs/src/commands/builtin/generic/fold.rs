@@ -28,6 +28,7 @@ struct Config {
     spaces: bool,
     count: Count,
     /// The locale's characters are UTF-8; otherwise every byte is one.
+    #[serde(default = "crate::utils::utf8::assumed")]
     utf8: bool,
 }
 
@@ -114,7 +115,7 @@ impl Fold {
             (Count::Bytes, _) => return (column + len as u64, last),
             (_, Some(0x09)) => return (column + TAB_WIDTH - column % TAB_WIDTH, last),
             (_, Some(0x08)) if !self.utf8 => return (column.saturating_sub(1), last),
-            (_, Some(0x08)) if column > 0 => return (column.wrapping_sub(last), last),
+            (_, Some(0x08)) if column > 0 => return (column.saturating_sub(last), last),
             (_, Some(0x08)) => return (0, last),
             (_, Some(0x0D)) => return (0, last),
             (Count::Columns, Some(cp)) => columns(cp),
@@ -426,5 +427,20 @@ mod tests {
             c(b"a\xc2\xa0bcd\n", 3, true, "columns"),
             b"a\xc2\xa0\nbcd\n"
         );
+    }
+
+    #[test]
+    fn a_backspace_past_a_wide_character_stops_at_column_zero() {
+        let config = r#"{"width":6,"spaces":true,"count":"columns","utf8":true}"#;
+        let input = "ab a\u{4e2d}\x08\x08X1234\n".as_bytes();
+        let out = run("fold", config, &[input]).0;
+        assert_eq!(out, "ab \na\u{4e2d}\x08\x08X1234\n".as_bytes());
+    }
+
+    #[test]
+    fn a_config_without_a_locale_counts_utf8_characters() {
+        let config = r#"{"width":1,"spaces":false,"count":"bytes"}"#;
+        let out = run("fold", config, &["\u{e9}\n".as_bytes()]).0;
+        assert_eq!(out, "\u{e9}\n".as_bytes());
     }
 }

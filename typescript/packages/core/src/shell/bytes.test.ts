@@ -165,6 +165,11 @@ describe('utf8Locale', () => {
     expect(utf8Locale({ LANG: 'POSIX' }, true)).toBe(false)
     expect(utf8Locale({ LANG: 'C.UTF-8' }, true)).toBe(true)
   })
+
+  it('reads only ASCII letters and digits of the codeset', () => {
+    expect(utf8Locale({ LC_ALL: 'en_US.utf8' })).toBe(true)
+    expect(utf8Locale({ LC_ALL: 'C.UTF\u00e98' })).toBe(true)
+  })
 })
 
 describe('a UTF-8 view', () => {

@@ -28,7 +28,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "export LC_ALL=C; printf '\\303\\251\\303\\251\\303\\251\\n' | fold -b -w 3 | od -An -tx1; printf '\\303\\251\\303\\251\\303\\251\\n' | fold -w 3 | od -An -tx1; printf '\\t\\bX\\n' | fold -w 8 | od -An -tx1; printf 'a \\377bcde\\n' | fold -s -w 4 | od -An -tx1; printf 'a\\302\\240bcd\\n' | fold -s -w 3 | od -An -tx1",
+      "command": "( export LC_ALL=C; printf '\\303\\251\\303\\251\\303\\251\\n' | fold -b -w 3 | od -An -tx1; printf '\\303\\251\\303\\251\\303\\251\\n' | fold -w 3 | od -An -tx1; printf '\\t\\bX\\n' | fold -w 8 | od -An -tx1; printf 'a \\377bcde\\n' | fold -s -w 4 | od -An -tx1; printf 'a\\302\\240bcd\\n' | fold -s -w 3 | od -An -tx1 )",
       "expect": {
         "exit": 0,
         "stdout": " c3 a9 c3 0a a9 c3 a9 0a\n c3 a9 c3 0a a9 c3 a9 0a\n 09 08 58 0a\n 61 20 0a ff 62 63 64 0a 65 0a\n 61 c2 a0 0a 62 63 64 0a\n",

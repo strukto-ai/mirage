@@ -19,6 +19,8 @@ struct Config {
     max_line_length: bool,
     /// The locale's characters are UTF-8; otherwise every byte is one.
     utf8: bool,
+    /// `POSIXLY_CORRECT` is set, so only spaces end words.
+    posix: bool,
 }
 
 impl Default for Config {
@@ -32,6 +34,7 @@ impl Default for Config {
             chars: false,
             max_line_length: false,
             utf8: true,
+            posix: false,
         }
     }
 }
@@ -67,7 +70,10 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             || !(config.lines || config.words || config.bytes || config.chars),
         utf8: config.utf8,
         decoder: Decoder::new(),
-        counts: Counts::default(),
+        counts: Counts {
+            nbspace_ends_word: !config.posix,
+            ..Counts::default()
+        },
     }))
 }
 
@@ -205,6 +211,9 @@ struct Counts {
     max_line_length: u64,
     column: u64,
     in_word: bool,
+    /// The non-breaking spaces end words, as GNU `wc` counts unless
+    /// `POSIXLY_CORRECT` is set.
+    nbspace_ends_word: bool,
 }
 
 impl Counts {
@@ -214,7 +223,7 @@ impl Counts {
             return;
         }
         self.chars += 1;
-        if is_space(cp) || is_nbspace(cp) {
+        if is_space(cp) || self.nbspace_ends_word && is_nbspace(cp) {
             if self.in_word {
                 self.words += 1;
                 self.in_word = false;
@@ -240,13 +249,13 @@ impl Counts {
     /// One byte of a locale that is not UTF-8, as GNU `wc` 9.7 counts it
     /// in the C locale: ASCII as its character, and any other byte as a
     /// character of no column that is part of a word, except 0xA0, which
-    /// ends one.
+    /// ends one unless `POSIXLY_CORRECT` is set.
     fn byte(&mut self, byte: u8, length: bool) {
         if byte.is_ascii() {
             return self.char(u32::from(byte), length);
         }
         self.chars += 1;
-        if byte == 0xA0 {
+        if byte == 0xA0 && self.nbspace_ends_word {
             if self.in_word {
                 self.words += 1;
                 self.in_word = false;
@@ -389,5 +398,18 @@ mod tests {
         assert_eq!(c("h\u{e9}llo\n".as_bytes()), "1 1 7 7 4");
         assert_eq!(c(b"a\xc2\xa0b\n"), "1 2 5 5 2");
         assert_eq!(c(b"a\xffb\tc\n"), "1 2 6 6 9");
+    }
+
+    #[test]
+    fn posixly_correct_ends_words_only_at_spaces() {
+        let words = |utf8: bool, posix: bool, input: &[u8]| {
+            let config = serde_json::json!({"words": true, "utf8": utf8, "posix": posix});
+            let out = String::from_utf8(run("wc", &config.to_string(), &[input]).0).unwrap();
+            out.split(' ').nth(1).unwrap().to_owned()
+        };
+        assert_eq!(words(false, false, b"a\xa0b\n"), "2");
+        assert_eq!(words(false, true, b"a\xa0b\n"), "1");
+        assert_eq!(words(true, false, b"a\xc2\xa0b\n"), "2");
+        assert_eq!(words(true, true, b"a\xc2\xa0b\n"), "1");
     }
 }

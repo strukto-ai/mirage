@@ -2,6 +2,12 @@
 /// decodes, so a caller can tell it from a U+FFFD the input spelled.
 pub(crate) const INVALID: u32 = u32::MAX;
 
+/// The locale a stream config that leaves `utf8` out reads in: UTF-8, as
+/// Mirage counts when no locale is set.
+pub(crate) fn assumed() -> bool {
+    true
+}
+
 /// An incremental UTF-8 decoder in the reading GNU `wc` 9.7 shows in
 /// C.UTF-8: overlong forms and surrogates are invalid, one `INVALID` per
 /// maximal subpart as WHATWG counts them, but ISO 10646's 31-bit range still

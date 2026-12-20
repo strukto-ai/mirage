@@ -28,7 +28,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'h\\303\\251\\n' > /data/xm_cut_locale; printf 'h\\303\\251\\n' > /data2/xm_cut_locale; export LC_ALL=C; cut -c2 /data/xm_cut_locale /data2/xm_cut_locale | od -An -tx1",
+      "command": "( printf 'h\\303\\251\\n' > /data/xm_cut_locale; printf 'h\\303\\251\\n' > /data2/xm_cut_locale; export LC_ALL=C; cut -c2 /data/xm_cut_locale /data2/xm_cut_locale | od -An -tx1 )",
       "expect": {
         "exit": 0,
         "stdout": " c3 0a c3 0a\n",

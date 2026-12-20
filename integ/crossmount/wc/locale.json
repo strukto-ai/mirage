@@ -28,7 +28,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf '\\303\\251\\n' > /data/xm_wc_locale; printf 'ab\\n' > /data2/xm_wc_locale; export LC_ALL=C; wc -mL /data/xm_wc_locale /data2/xm_wc_locale",
+      "command": "( printf '\\303\\251\\n' > /data/xm_wc_locale; printf 'ab\\n' > /data2/xm_wc_locale; export LC_ALL=C; wc -mL /data/xm_wc_locale /data2/xm_wc_locale )",
       "expect": {
         "exit": 0,
         "stdout": "3 0 /data/xm_wc_locale\n3 2 /data2/xm_wc_locale\n6 2 total\n",

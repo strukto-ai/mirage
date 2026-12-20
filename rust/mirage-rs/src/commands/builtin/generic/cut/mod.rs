@@ -27,6 +27,7 @@ const RETIRE: usize = 2;
 struct Config {
     options: Vec<options::Typed>,
     /// The locale's characters are UTF-8; otherwise a character is a byte.
+    #[serde(default = "crate::utils::utf8::assumed")]
     utf8: bool,
 }
 

@@ -87,6 +87,7 @@ it('requests only lines, words and bytes by default', async () => {
         chars: false,
         max_line_length: false,
         utf8: true,
+        posix: false,
       },
       expect.anything(),
       ctx.signal,
