@@ -16,6 +16,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 
+import '@struktoai/mirage-node/core/openapi/yaml'
 import { discoverSource } from '@struktoai/mirage-core/commands/cli/openapi/build'
 import { loadDocument } from '@struktoai/mirage-core/core/openapi/spec'
 

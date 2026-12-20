@@ -83,13 +83,14 @@ async def test_calls_share_the_fixed_document_and_typed_inputs(
 
 class ActivePolicy(Policy):
     def __init__(self) -> None:
-        self.facts: list[tuple[FlagFact, ...]] = []
+        self.calls: list[CommandContext] = []
 
     async def pre_command(self, ctx: CommandContext) -> Deny | None:
-        assert ctx.read is not None
-        self.facts.append(ctx.read.flags)
-        assert tuple(word.text for word in ctx.words) == ctx.tokens
-        if FlagFact("--active", ("null",)) in ctx.read.flags:
+        self.calls.append(ctx)
+        if (
+            ctx.read is not None
+            and FlagFact("--active", ("null",)) in ctx.read.flags
+        ):
             return Deny("null is disabled")
         return None
 
@@ -109,7 +110,13 @@ async def test_policy_distinguishes_null_from_boolean_switches(
         assert (
             await ws.tools.call(name, {"first": 2, "active": None})
         ).is_error
-        assert policy.facts == [
+        facts = []
+        for call in policy.calls:
+            assert call.read is not None
+            assert tuple(word.text for word in call.words) == call.tokens
+            facts.append(call.read.flags)
+        assert policy.calls[-1].tokens[-1] == "--active=null"
+        assert facts == [
             (),
             (FlagFact("--active"),),
             (FlagFact("--no-active"),),
