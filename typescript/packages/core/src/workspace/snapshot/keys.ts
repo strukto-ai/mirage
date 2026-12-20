@@ -146,6 +146,7 @@ export const ToolKey = Object.freeze({
   RUNTIME: 'runtime',
   MCP: 'mcp',
   GRAPHQL: 'graphql',
+  SCHEMA_SDL: 'schema_sdl',
   OPENAPI: 'openapi',
   FUNCTIONS: 'functions',
 } as const)

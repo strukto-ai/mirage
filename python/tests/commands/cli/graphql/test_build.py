@@ -28,10 +28,11 @@ CONFIG = {"base_url": "https://example.invalid/graphql"}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("typed", [False, True])
+@pytest.mark.parametrize("mode", ["untyped", "typed", "embedded"])
 async def test_queries_keep_their_alias_and_policy_across_restore(
-    typed: bool,
+    mode: str,
 ) -> None:
+    typed = mode != "untyped"
     config = dict(CONFIG)
     if typed:
         config["schema_sdl"] = (
@@ -49,6 +50,17 @@ async def test_queries_keep_their_alias_and_policy_across_restore(
         )
         await ws.session("limited", profile={"commands": {"work": "deny"}})
         state = await to_state_dict(ws)
+    (entry,) = state["tools"]
+    if mode == "embedded":
+        entry.pop("schema_sdl", None)
+        entry["config"] = {
+            "baseUrl": CONFIG["base_url"],
+            "schemaSdl": config["schema_sdl"],
+        }
+    else:
+        assert entry["config"]["base_url"] == CONFIG["base_url"]
+        assert "schema_sdl" not in entry["config"]
+        assert entry.get("schema_sdl") == config.get("schema_sdl")
     with await Workspace._from_state(state) as restored:
         (source,) = await restored.tools.list()
         assert source["name"] == "tracker"
@@ -118,6 +130,19 @@ async def test_direct_source_schema_survives_unless_config_replaced(
     ) as restored:
         (hit,) = await restored.tools.search("Scores")
         assert hit["outputSchema"]["properties"]["score"] == expected
+
+
+@pytest.mark.asyncio
+async def test_snapshot_refuses_ambiguous_graphql_schema() -> None:
+    schema = "type Query { score: Int! }"
+    with Workspace({}) as ws:
+        source = build_source("query Scores { score }", schema)
+        ws.register_cli("tracker", build_cli(source), CONFIG)
+        state = await to_state_dict(ws)
+    (entry,) = state["tools"]
+    entry["config"]["schemaSdl"] = "type Query { score: String! }"
+    with pytest.raises(ValueError, match="duplicate GraphQL schema_sdl"):
+        await Workspace._from_state(state)
 
 
 @pytest.mark.asyncio

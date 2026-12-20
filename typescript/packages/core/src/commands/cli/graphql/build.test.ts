@@ -25,13 +25,10 @@ import { buildCli } from './index.ts'
 const DOCUMENT = 'query GetTeam($teamId: ID!) { team(id: $teamId) { name } }'
 const CONFIG = { base_url: 'https://example.invalid/graphql' }
 
-it.each([false, true])('restores alias and command policy, typed=%s', async (typed) => {
-  const config = typed
-    ? {
-        ...CONFIG,
-        schema_sdl: 'type Query { team(id: ID!): Team! } type Team { name: String! }',
-      }
-    : CONFIG
+it.each(['untyped', 'typed', 'embedded'])('restores alias and policy (%s)', async (mode) => {
+  const typed = mode !== 'untyped'
+  const schema = 'type Query { team(id: ID!): Team! } type Team { name: String! }'
+  const config = typed ? { ...CONFIG, schema_sdl: schema } : CONFIG
   const ws = new Workspace({})
   let state
   try {
@@ -46,6 +43,17 @@ it.each([false, true])('restores alias and command policy, typed=%s', async (typ
     state = await toStateDict(ws)
   } finally {
     await ws.close()
+  }
+  const entry = state.tools?.[0]
+  if (!entry?.config) throw new Error('missing GraphQL tool')
+  if (mode === 'embedded') {
+    delete entry.schema_sdl
+    entry.config = { baseUrl: CONFIG.base_url, schemaSdl: schema }
+  } else {
+    expect(entry.config.base_url).toBe(CONFIG.base_url)
+    expect(entry.config).not.toHaveProperty('schemaSdl')
+    expect(entry.config).not.toHaveProperty('schema_sdl')
+    expect(entry.schema_sdl).toBe(typed ? schema : undefined)
   }
   const restored = await Workspace.fromState(state)
   try {
@@ -113,6 +121,22 @@ it.each([
     }
   },
 )
+
+it('refuses an ambiguous GraphQL schema in a snapshot', async () => {
+  const ws = new Workspace({})
+  let state
+  try {
+    const source = buildSource('query Scores { score }', 'type Query { score: Int! }')
+    ws.registerCli('tracker', buildCli(source), CONFIG)
+    state = await toStateDict(ws)
+  } finally {
+    await ws.close()
+  }
+  const entry = state.tools?.[0]
+  if (!entry?.config) throw new Error('missing GraphQL tool')
+  entry.config.schemaSdl = 'type Query { score: String! }'
+  await expect(Workspace.fromState(state)).rejects.toThrow('duplicate GraphQL schema_sdl')
+})
 
 it('requires a document and usable options', async () => {
   expect(() => {

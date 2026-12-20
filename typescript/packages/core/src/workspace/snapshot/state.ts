@@ -308,6 +308,15 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
   }
 }
 
+function savedToolConfig(entry: CLISnapshot): CLISnapshot['config'] {
+  const config = entry.config
+  if (entry.graphql === undefined || config === null || entry.schema_sdl === undefined)
+    return config
+  if ('schema_sdl' in config || 'schemaSdl' in config)
+    throw new Error('duplicate GraphQL schema_sdl in snapshot')
+  return { ...config, schema_sdl: entry.schema_sdl }
+}
+
 /**
  * Restore a registry key, a CLI or a server's tool definitions.
  *
@@ -316,7 +325,10 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
  * carried to the selector, which would report the workspace's machines
  * for a language that never existed.
  */
-function cliSpecFromEntry(entry: CLISnapshot, config = entry.config): ToolRegistration['spec'] {
+function cliSpecFromEntry(
+  entry: CLISnapshot,
+  config = savedToolConfig(entry),
+): ToolRegistration['spec'] {
   const source = entry.mcp
   if (source !== undefined) {
     const server: MCPSource = {
@@ -449,8 +461,12 @@ function cliSnapshot(install: ToolInstall): CLISnapshot {
     }
   } else if (source && 'document' in source) {
     entry[ToolKey.GRAPHQL] = source.document
-    if (source.schemaSdl !== undefined && entry.config !== null)
-      entry.config.schemaSdl = source.schemaSdl
+    if (entry.config !== null) {
+      entry.config.base_url = entry.config.baseUrl
+      delete entry.config.baseUrl
+      delete entry.config.schemaSdl
+    }
+    if (source.schemaSdl !== undefined) entry[ToolKey.SCHEMA_SDL] = source.schemaSdl
   } else if (source) {
     entry[ToolKey.OPENAPI] = {
       [OpenAPIKey.TITLE]: source.title,
@@ -768,9 +784,8 @@ export function buildMountArgs(
     // copy() shares the live spec alongside the revealed config, so a
     // directly installed (never registry-named) spec survives the
     // round trip like a shared live VFS.
-    const [spec, config] = Array.isArray(override)
-      ? override
-      : [cliSpecFromEntry(e, override ?? e.config), override ?? e.config]
+    const config = Array.isArray(override) ? override[1] : (override ?? savedToolConfig(e))
+    const spec = Array.isArray(override) ? override[0] : cliSpecFromEntry(e, config)
     if (
       (typeof spec === 'string' || spec instanceof CLI) &&
       e.code_mode === undefined &&

@@ -340,8 +340,10 @@ def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
         }
     elif isinstance(source, GraphQLSource):
         entry[ToolKey.GRAPHQL] = source.document
-        if source.schema_sdl is not None and entry[ToolKey.CONFIG] is not None:
-            entry[ToolKey.CONFIG]["schema_sdl"] = source.schema_sdl
+        if entry[ToolKey.CONFIG] is not None:
+            entry[ToolKey.CONFIG].pop("schema_sdl", None)
+        if source.schema_sdl is not None:
+            entry[ToolKey.SCHEMA_SDL] = source.schema_sdl
     elif isinstance(source, OpenAPISource):
         entry[ToolKey.OPENAPI] = {
             OpenAPIKey.TITLE: source.title,
@@ -393,6 +395,23 @@ def cli_snapshot(install: ToolInstall) -> dict[str, Any]:
     return entry
 
 
+def _saved_tool_config(entry: dict[str, Any]) -> dict[str, Any] | None:
+    config: dict[str, Any] | None = entry.get(ToolKey.CONFIG)
+    if ToolKey.GRAPHQL not in entry or config is None:
+        return config
+    config = dict(config)
+    for local, key in (("baseUrl", "base_url"), ("schemaSdl", "schema_sdl")):
+        if local in config:
+            if key in config:
+                raise ValueError(f"duplicate GraphQL {key} in snapshot")
+            config[key] = config.pop(local)
+    if ToolKey.SCHEMA_SDL in entry:
+        if "schema_sdl" in config:
+            raise ValueError("duplicate GraphQL schema_sdl in snapshot")
+        config["schema_sdl"] = entry[ToolKey.SCHEMA_SDL]
+    return config
+
+
 def cli_spec_from_entry(
     entry: dict[str, Any],
     config: dict[str, Any] | None = None,
@@ -434,7 +453,7 @@ def cli_spec_from_entry(
         return server
     if ToolKey.GRAPHQL in entry:
         if config is None:
-            config = entry.get(ToolKey.CONFIG)
+            config = _saved_tool_config(entry)
         return build_source(
             entry[ToolKey.GRAPHQL], (config or {}).get("schema_sdl")
         )
@@ -970,7 +989,9 @@ def build_mount_args(
             # survives the round trip like a shared live VFS.
             spec, config = override
         else:
-            config = override if override is not None else e[ToolKey.CONFIG]
+            config = (
+                override if override is not None else _saved_tool_config(e)
+            )
             spec = cli_spec_from_entry(e, config)
         if (
             isinstance(spec, (str, CLI))
