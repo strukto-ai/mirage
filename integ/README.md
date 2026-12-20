@@ -686,7 +686,7 @@ flowchart LR
     IN["integ/** and world/**<br/>minus each job's own directory"] --> ts & battery & hosting & cloudflare
     RS["rust/** minus rust/python<br/>mirage-rs and the wasm module"] --> ts & battery & hosting & cloudflare & database & runtime
     RSP["rust/python<br/>Python's mirage._rs"] --> battery & hosting & database & runtime
-    DB["mongodb · postgres · chroma · qdrant<br/>python layers, the search CLI,<br/>integ/vfs/&lt;name&gt;, integ/runners, targets.json"] --> database
+    DB["mongodb · postgres · chroma · qdrant<br/>Python layers including row rendering, the search CLI,<br/>integ/vfs/&lt;name&gt;, integ/runners, targets.json"] --> database
     OB["langfuse · jaeger layers<br/>integ/vfs/observability, seeds,<br/>integ/runners, targets.json"] --> observability
     FS["fuse and mount core modules,<br/>workspace fuse and nfs wiring<br/>integ/fuse, check_json.py"] --> fuse
     FP["shared Rust policy and glob,<br/>native and Wasm bindings,<br/>rs/policy, rs/approvals, hidden, path and session context adapters"] --> fuse

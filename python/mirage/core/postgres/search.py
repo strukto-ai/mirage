@@ -13,12 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
-from typing import Literal, TypedDict
+from collections.abc import Iterator
+from typing import Any, Literal, TypedDict
 
 from mirage.accessor.postgres import TEXT_TYPES, PostgresAccessor
 from mirage.core.postgres import client
 from mirage.core.postgres.client import qualified, quote_ident
-from mirage.core.postgres.read import row_line
+from mirage.core.postgres.normalize import bounded_jsonl
 from mirage.core.postgres.scope import detect_scope
 from mirage.types import PathSpec
 from mirage.utils.json_canonical import canonicalize_row
@@ -271,10 +272,17 @@ async def lines_containing(
         )
     if rows is None or len(rows) > cfg.max_read_rows:
         return None
-    body = bytearray()
+    return bounded_jsonl(_candidate_rows(rows, marker), cfg.max_read_bytes)
+
+
+def _candidate_rows(
+    rows: list[dict[str, Any]], marker: str
+) -> Iterator[dict[str, Any]]:
+    """Hide the ordering column before rendering each search candidate.
+
+    Args:
+        rows (list[dict[str, Any]]): the bounded query's rows.
+        marker (str): the generated ordering column.
+    """
     for row in rows:
-        row.pop(marker, None)
-        body.extend((row_line(canonicalize_row(row)) + "\n").encode())
-        if len(body) > cfg.max_read_bytes:
-            return None
-    return bytes(body)
+        yield canonicalize_row({k: v for k, v in row.items() if k != marker})

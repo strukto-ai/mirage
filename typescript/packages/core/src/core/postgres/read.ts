@@ -16,7 +16,7 @@ import type { PostgresAccessor } from '../../accessor/postgres.ts'
 import { efbig } from '../../errors/fs.ts'
 import { type FileStat, PathSpec } from '../../types.ts'
 import { abortable, sleep } from '../../utils/abort.ts'
-import { encodeBase64 } from '../../utils/base64.ts'
+import { concat } from '../../utils/bytes.ts'
 import {
   makeRead,
   perKind,
@@ -28,15 +28,16 @@ import type { ScopeMatch } from '../hierarchy/scope.ts'
 import { jsonBytes } from '../render/json.ts'
 import { buildDatabaseJson, buildEntitySchemaJson } from './_schema_json.ts'
 import {
+  columnNames,
   countRows,
   estimateSize,
   fetchBoundedRows,
-  fetchColumns,
   fetchLastRows,
   fetchRowKey,
   fetchRows,
   fetchRowsAfter,
 } from './client.ts'
+import { boundedJsonl, rowLine } from './normalize.ts'
 import { entityGuard } from './readdir.ts'
 import { detectScope } from './scope.ts'
 import { buildEntitySemanticJson } from './semantic.ts'
@@ -71,14 +72,13 @@ export async function* readStream(
   if (match.kind === 'entity_rows' && options.limit == null && options.offset == null) {
     await entityGuard(accessor, match, spec.virtual)
     pk = await fetchRowKey(accessor, schema, entity)
-    columns = await columnNames(accessor, schema, entity)
+    if (pk.length > 0) columns = await columnNames(accessor, schema, entity)
   }
   if (pk.length === 0) {
     yield await read(accessor, spec, entry, parent, options)
     return
   }
   const cfg = accessor.config
-  const encoder = new TextEncoder()
   let rowsOut = 0
   let bytesOut = 0
   let size = cfg.defaultRowLimit
@@ -101,32 +101,20 @@ export async function* readStream(
       continue
     }
     after = last
-    const page: string[] = []
+    const page: Uint8Array[] = []
     for (const row of rows) {
-      const line = rowLine(row) + '\n'
+      const line = rowLine(row)
       rowsOut += 1
-      bytesOut += encoder.encode(line).byteLength
+      bytesOut += line.byteLength
       if (rowsOut > cfg.maxReadRows || bytesOut > cfg.maxReadBytes) {
-        if (page.length > 0) yield encoder.encode(page.join(''))
+        if (page.length > 0) yield concat(page)
         throw efbig(spec)
       }
       page.push(line)
     }
-    if (page.length > 0) yield encoder.encode(page.join(''))
+    if (page.length > 0) yield concat(page)
     if (rows.length < limit) return
   }
-}
-
-/**
- * A relation's column names, which a byte-bounded page keeps its size marker
- * clear of. Mirrors Python's `_column_names`.
- */
-async function columnNames(
-  accessor: PostgresAccessor,
-  schema: string,
-  entity: string,
-): Promise<ReadonlySet<string>> {
-  return new Set((await fetchColumns(accessor, schema, entity)).map((column) => column.name))
 }
 
 function entityKind(match: ScopeMatch): 'table' | 'view' {
@@ -223,22 +211,9 @@ export async function readRows(
         offset: effectiveOffset,
       })
   if (data === null || (whole && data.length > cfg.maxReadRows)) throw efbig(path)
-  if (data.length === 0) return new Uint8Array()
-  const encoder = new TextEncoder()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for (const row of data) {
-    const line = encoder.encode(rowLine(row) + '\n')
-    size += line.byteLength
-    if (whole && size > cfg.maxReadBytes) throw efbig(path)
-    chunks.push(line)
-  }
-  const body = new Uint8Array(size)
-  let position = 0
-  for (const chunk of chunks) {
-    body.set(chunk, position)
-    position += chunk.byteLength
-  }
+  if (!whole) return lines(data)
+  const body = boundedJsonl(data, cfg.maxReadBytes)
+  if (body === null) throw efbig(path)
   return body
 }
 
@@ -266,10 +241,10 @@ async function firstRows(
 }
 
 /**
- * The last `n` rows of a relation's rows.jsonl, by a `COUNT(*)` and an
- * `OFFSET`. A suffix longer than `maxReadRows` throws EFBIG, as a whole read
- * of a relation that long does. Mirrors `_last_rows` in
- * `mirage/core/postgres/read.py`.
+ * Read the last `n` rows in reverse primary key order and restore file order.
+ * Without a key, use `COUNT(*)` and `OFFSET`. A suffix longer than `maxReadRows`
+ * throws EFBIG, as a whole read of a relation that long does. Mirrors Python's
+ * `_last_rows`.
  */
 async function lastRows(
   accessor: PostgresAccessor,
@@ -310,7 +285,7 @@ function rowCount(accessor: PostgresAccessor, match: ScopeMatch, _path: PathSpec
 
 /** Rows as their rows.jsonl lines. Mirrors Python's `_lines`. */
 function lines(rows: readonly Record<string, unknown>[]): Uint8Array {
-  return new TextEncoder().encode(rows.map((row) => rowLine(row) + '\n').join(''))
+  return concat(rows.map(rowLine))
 }
 
 /**
@@ -418,13 +393,3 @@ export const firstLines = perKind(detectScope, { entity_rows: firstRows }, { gua
 export const lastLines = perKind(detectScope, { entity_rows: lastRows }, { guard: entityGuard })
 export const lineCount = perKind(detectScope, { entity_rows: rowCount }, { guard: entityGuard })
 export const follow = perKind(detectScope, { entity_rows: followRows }, { guard: entityGuard })
-
-/** One row as rows.jsonl spells it. Mirrors `row_line` in `core/postgres/read.py`. */
-export function rowLine(row: Record<string, unknown>): string {
-  return JSON.stringify(row, (_key: string, value: unknown): unknown => {
-    if (value instanceof Date) return value.toISOString()
-    if (typeof value === 'bigint') return value.toString()
-    if (value instanceof Uint8Array) return encodeBase64(value)
-    return value
-  })
-}

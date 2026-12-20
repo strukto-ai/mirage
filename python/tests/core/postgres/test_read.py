@@ -26,7 +26,6 @@ from mirage.core.postgres.read import (
     line_count,
     read,
     read_stream,
-    row_line,
 )
 from mirage.errors.types import FileTooLargeError
 from mirage.types import FileStat, FileType, PathSpec
@@ -402,7 +401,7 @@ async def test_whole_read_refuses_bytes_before_serializing():
     accessor = _accessor(max_read_bytes=100)
     with (
         patch("mirage.core.postgres.read.client") as mc,
-        patch("mirage.core.postgres.read.row_line") as render,
+        patch("mirage.core.postgres.normalize.row_line") as render,
     ):
         mc.estimate_size = AsyncMock(return_value=(1, 10))
         mc.fetch_bounded_rows = AsyncMock(return_value=None)
@@ -431,16 +430,6 @@ async def test_whole_read_checks_rendered_utf8_bytes(budget, refuses):
             assert await read(accessor, path, parent=ENTITY) == (
                 '{"x":"é"}\n'.encode()
             )
-
-
-# A row line spells each number as TypeScript's JSON.stringify does: whole
-# below 1e21, an exponent with its sign past it, no exponent down to 1e-6.
-def test_a_row_line_spells_numbers_as_typescript_does():
-    row = {"a": 1e19, "b": 0.00001, "c": 3.4e38, "d": {"n": [1.5e-7, 2.0]}}
-    assert row_line(row) == (
-        '{"a":10000000000000000000,"b":0.00001,"c":3.4e+38,'
-        '"d":{"n":[1.5e-7,2]}}'
-    )
 
 
 ROWS = PathSpec.from_str_path("/public/tables/users/rows.jsonl")
@@ -524,6 +513,18 @@ async def test_last_lines_of_a_keyed_table_come_off_its_key():
 
 
 @pytest.mark.asyncio
+async def test_keyless_stream_skips_page_metadata():
+    with patch("mirage.core.postgres.read.client") as mc:
+        mc.fetch_row_key = AsyncMock(return_value=[])
+        mc.estimate_size = AsyncMock(return_value=(1, 10))
+        mc.fetch_bounded_rows = AsyncMock(return_value=[{"id": 1}])
+        stream = read_stream(_accessor(), ROWS, parent=ENTITY)
+        assert [chunk async for chunk in stream] == [b'{"id":1}\n']
+        mc.column_names.assert_not_called()
+        mc.fetch_rows_after.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_a_keyed_table_streams_in_pages_up_to_its_ceiling():
     pages = [
         ([{"id": 1}, {"id": 2}], (2,)),
@@ -531,7 +532,7 @@ async def test_a_keyed_table_streams_in_pages_up_to_its_ceiling():
     ]
     with patch("mirage.core.postgres.read.client") as mc:
         mc.fetch_row_key = AsyncMock(return_value=["id"])
-        mc.fetch_columns = AsyncMock(return_value=[{"name": "id"}])
+        mc.column_names = AsyncMock(return_value={"id"})
         mc.fetch_rows_after = AsyncMock(side_effect=pages)
         got: list[bytes] = []
         with pytest.raises(FileTooLargeError, match="rows.jsonl"):
@@ -556,7 +557,7 @@ async def test_a_page_past_the_byte_cap_is_asked_again_smaller():
     pages = [(None, None), ([{"id": 1}], (1,)), (None, (1,))]
     with patch("mirage.core.postgres.read.client") as mc:
         mc.fetch_row_key = AsyncMock(return_value=["id"])
-        mc.fetch_columns = AsyncMock(return_value=[{"name": "id"}])
+        mc.column_names = AsyncMock(return_value={"id"})
         mc.fetch_rows_after = AsyncMock(side_effect=pages)
         got: list[bytes] = []
         with pytest.raises(FileTooLargeError, match="rows.jsonl"):
@@ -580,7 +581,7 @@ async def test_a_followed_table_prints_rows_past_the_last_key():
         mc.fetch_last_rows = AsyncMock(
             return_value=([{"id": 8}, {"id": 9}], (9,))
         )
-        mc.fetch_columns = AsyncMock(return_value=[{"name": "id"}])
+        mc.column_names = AsyncMock(return_value={"id"})
         mc.fetch_rows_after = AsyncMock(
             side_effect=[([], (9,)), ([{"id": 10}], (10,))]
         )

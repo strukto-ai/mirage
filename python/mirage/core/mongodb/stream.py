@@ -183,14 +183,36 @@ async def read_stream(
     # a stat first (a redirect, a runtime's open), so it proves the
     # collection itself rather than trusting the names in the path.
     await entity_guard(accessor, scope, path.virtual)
-    elide = _elision_paths(
-        accessor.config, scope.slots["database"], scope.slots["name"]
-    )
+    async with aclosing(
+        document_lines(accessor, scope, batch_size=batch_size)
+    ) as lines:
+        async for line in lines:
+            yield line
+
+
+async def document_lines(
+    accessor: MongoDBAccessor,
+    scope: ScopeMatch,
+    *,
+    filter: dict[str, Any] | None = None,
+    batch_size: int = 100,
+) -> AsyncGenerator[bytes, None]:
+    """Stream a guarded collection or view in documents.jsonl order.
+
+    Args:
+        accessor (MongoDBAccessor): backend handle.
+        scope (ScopeMatch): the documents file checked by entity_guard.
+        filter (dict[str, Any] | None): optional MongoDB predicate.
+        batch_size (int): number of documents per cursor batch.
+    """
+    database, name = scope.slots["database"], scope.slots["name"]
+    elide = _elision_paths(accessor.config, database, name)
     async with aclosing(
         iter_documents(
             accessor.client,
-            scope.slots["database"],
-            scope.slots["name"],
+            database,
+            name,
+            filter=filter,
             sort=[(PRIMARY_KEY, 1)],
             batch_size=batch_size,
         )

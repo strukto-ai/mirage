@@ -14,19 +14,12 @@
 
 
 from collections.abc import AsyncIterator
-from contextlib import aclosing
 from typing import Any
 
 from mirage.accessor.mongodb import MongoDBAccessor
-from mirage.core.mongodb.client import iter_documents
 from mirage.core.mongodb.readdir import entity_guard
 from mirage.core.mongodb.scope import detect_scope
-from mirage.core.mongodb.stream import (
-    _apply_elision,
-    _elision_paths,
-    render_doc,
-)
-from mirage.core.mongodb.types import PRIMARY_KEY
+from mirage.core.mongodb.stream import document_lines
 from mirage.types import PathSpec
 from mirage.utils.record_search import record_queries
 
@@ -255,28 +248,4 @@ async def lines_containing(
     if queries is None:
         return None
     await entity_guard(accessor, match, path.virtual)
-    return _matching(
-        accessor, match.slots["database"], match.slots["name"], queries
-    )
-
-
-async def _matching(
-    accessor: MongoDBAccessor,
-    database: str,
-    name: str,
-    queries: list[str],
-) -> AsyncIterator[bytes]:
-    elide = _elision_paths(accessor.config, database, name)
-    async with aclosing(
-        iter_documents(
-            accessor.client,
-            database,
-            name,
-            filter=holds_filter(queries),
-            sort=[(PRIMARY_KEY, 1)],
-        )
-    ) as documents:
-        async for doc in documents:
-            if elide:
-                doc = _apply_elision(doc, elide)
-            yield (render_doc(doc) + "\n").encode()
+    return document_lines(accessor, match, filter=holds_filter(queries))

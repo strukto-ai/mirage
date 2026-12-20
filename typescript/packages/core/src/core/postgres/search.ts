@@ -14,9 +14,8 @@
 
 import { TEXT_TYPES, type PostgresAccessor } from '../../accessor/postgres.ts'
 import type { PathSpec } from '../../types.ts'
-import { concat } from '../../utils/bytes.ts'
 import { fetchBoundedQuery, fetchRowKey, keyOrder, qualified, quoteIdent } from './client.ts'
-import { rowLine } from './read.ts'
+import { boundedJsonl } from './normalize.ts'
 import { detectScope } from './scope.ts'
 
 // Types whose `::text` is the value exactly as a rows.jsonl line spells it,
@@ -250,16 +249,14 @@ export async function linesContaining(
     maxReadBytes,
   )
   if (rows === null || rows.length > maxReadRows) return null
-  const encoder = new TextEncoder()
-  const chunks: Uint8Array[] = []
-  let size = 0
+  return boundedJsonl(candidateRows(rows, marker), maxReadBytes)
+}
+
+function* candidateRows(
+  rows: readonly Record<string, unknown>[],
+  marker: string,
+): Iterable<Record<string, unknown>> {
   for (const row of rows) {
-    const line = encoder.encode(
-      rowLine(Object.fromEntries(Object.entries(row).filter(([key]) => key !== marker))) + '\n',
-    )
-    size += line.length
-    if (size > maxReadBytes) return null
-    chunks.push(line)
+    yield Object.fromEntries(Object.entries(row).filter(([key]) => key !== marker))
   }
-  return concat(chunks)
 }

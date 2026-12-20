@@ -276,6 +276,7 @@ jobs:
               - 'python/mirage/core/mongodb/**'
               - 'python/mirage/vfs/mongodb/**'
               - 'python/mirage/accessor/postgres.py'
+              # Includes normalize.py, shared by PostgreSQL reads and search.
               - 'python/mirage/core/postgres/**'
               - 'python/mirage/vfs/postgres/**'
               - 'python/mirage/accessor/chroma.py'

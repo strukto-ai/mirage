@@ -287,7 +287,7 @@ export async function fetchBoundedRows(
   name: string,
   options: { limit: number; maxBytes: number },
 ): Promise<Record<string, unknown>[] | null> {
-  const columns = new Set((await fetchColumns(accessor, schema, name)).map((column) => column.name))
+  const columns = await columnNames(accessor, schema, name)
   const pk = await fetchRowKey(accessor, schema, name)
   return fetchBoundedQuery(
     accessor,
@@ -329,6 +329,18 @@ export async function fetchBoundedQuery(
   return result.rows.map((row) =>
     Object.fromEntries(Object.entries(row).filter(([key]) => key !== marker)),
   )
+}
+
+/**
+ * A relation's column names, which a byte-bounded page keeps its size marker
+ * clear of. Mirrors Python's `column_names`.
+ */
+export async function columnNames(
+  accessor: PostgresAccessor,
+  schema: string,
+  entity: string,
+): Promise<ReadonlySet<string>> {
+  return new Set((await fetchColumns(accessor, schema, entity)).map((column) => column.name))
 }
 
 export async function fetchColumns(
