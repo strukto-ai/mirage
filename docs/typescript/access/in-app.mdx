@@ -507,7 +507,9 @@ session.tools.names(): readonly string[]
 
 Built-in file actions use the session's VFS and its permissions. On a read-only path, `read` stops pulling a stream once it has the requested lines. A renderer or a policy that inspects the whole result can still require the full file. Media-aware adapters also fetch complete images, PDFs and files without an extension that require content detection.
 
-On a writable path, `read` and `edit` use the stored bytes so an edit preserves any content a custom renderer leaves out. `write` requires a full read of the current version before replacing an existing file. A preview of a changed file cannot authorize an overwrite. Use `edit` for a targeted replacement in a UTF-8 file. If any file contains invalid UTF-8, the whole edit batch fails before writing. It checks for changes since the latest read, including a preview. Callers in the same session share these checks.
+On a writable path, `read` and `edit` use stored bytes so an edit preserves content a custom renderer leaves out. A whole-file `write` requires a full read of the current version. A targeted `edit` checks for changes since the latest writable read, including a preview. If any file contains invalid UTF-8, the whole edit batch fails before writing. Callers in the same session share these checks.
+
+A read-only preview can stop before the end of the file, so it leaves the session's recorded version unchanged. If the file changes while the session has read-only access, Mirage may reject an edit as stale even after a preview shows the change. Once write access returns, reread the file before retrying the edit.
 
 | Tool | Answers |
 | --- | --- |

@@ -1,5 +1,6 @@
 import { describeFile } from '../../commands/builtin/file_sniff.ts'
 import type { Files } from '../files.ts'
+import { decode } from './io_text.ts'
 import { ContentType, FileStat, FileType } from '../../types.ts'
 import {
   MIME_FOR_EXTENSION,
@@ -127,7 +128,7 @@ export async function readWorkspaceFile(
     return {
       ...base,
       kind: 'text',
-      content: new TextDecoder('utf-8', { fatal: false }).decode(data),
+      content: decode(data),
     }
   }
   if (MODEL_IMAGE_MIMES.has(mimeType)) {

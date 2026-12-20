@@ -111,6 +111,25 @@ async def test_agent_reads_the_bytes_it_can_edit():
 
 
 @pytest.mark.asyncio
+async def test_read_only_preview_keeps_the_last_writable_version(workspace):
+    path = "/notes.txt"
+    agent = await workspace.session("agent")
+    await workspace.vfs.write(path, b"old\n")
+    assert (await agent.tools.read(path)).text == "     1\told\n"
+    await workspace.vfs.write(path, b"new\ntail\n")
+    await workspace.set_session_profile("agent", {"mounts": {"/": "read"}})
+    preview = await agent.tools.read(path, limit=1)
+    assert preview.text == "     1\tnew\n"
+
+    await workspace.set_session_profile("agent", {})
+    stale = await agent.tools.edit(path, "new", "edited")
+    assert stale.is_error and "changed since it was read" in stale.text
+    await agent.tools.read(path)
+    assert not (await agent.tools.edit(path, "new", "edited")).is_error
+    assert await workspace.vfs.read(path) == b"edited\ntail\n"
+
+
+@pytest.mark.asyncio
 async def test_text_edits_preserve_bytes_or_refuse_the_entire_batch(
     ops, workspace
 ):

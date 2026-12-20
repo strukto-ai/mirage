@@ -100,6 +100,24 @@ it('reads the bytes the agent can edit', async () => {
   }
 })
 
+it('keeps the last writable version through a read-only preview', async () => {
+  const path = '/notes.txt'
+  const agent = await ws.session('agent')
+  await ws.vfs.write(path, 'old\n')
+  expect(textOf(await agent.tools.read(path))).toBe('     1\told\n')
+  await ws.vfs.write(path, 'new\ntail\n')
+  await ws.setSessionProfile('agent', SessionProfile({ mounts: { '/': 'read' } }))
+  expect(textOf(await agent.tools.read(path, 0, 1))).toBe('     1\tnew\n')
+
+  await ws.setSessionProfile('agent', {})
+  const stale = await agent.tools.edit(path, 'new', 'edited')
+  expect(stale.isError).toBe(true)
+  expect(textOf(stale)).toContain('changed since it was read')
+  await agent.tools.read(path)
+  expect((await agent.tools.edit(path, 'new', 'edited')).isError).toBeUndefined()
+  expect(DEC.decode(await ws.vfs.read(path))).toBe('edited\ntail\n')
+})
+
 it('preserves bytes in text edits or refuses the entire batch', async () => {
   const original = new Uint8Array([...ENC.encode('prefix:payload'), 255, 10])
   await ws.vfs.write('/text', '\ufeffprefix')

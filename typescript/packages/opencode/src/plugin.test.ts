@@ -118,6 +118,19 @@ describe('opencode mirageTools.write', () => {
     expect(DEC.decode(await ws.vfs.read(filePath))).toBe('three')
   })
 
+  it('preserves a UTF-8 byte order mark across a reread and overwrite', async () => {
+    const ws = mkWs()
+    const tools = mirageTools(ws)
+    const filePath = '/out.txt'
+    await callTool(tools.write, { filePath, content: 'old' })
+    const data = new TextEncoder().encode('\ufeffabc')
+    await ws.vfs.write(filePath, data)
+    const content = await callTool(tools.read, { filePath })
+    expect(content).toBe('\ufeffabc')
+    expect(await callTool(tools.write, { filePath, content })).toContain('Wrote')
+    expect(await ws.vfs.read(filePath, { raw: true })).toEqual(data)
+  })
+
   it('keeps the overwrite guard if text decoding lost bytes', async () => {
     const ws = mkWs()
     const tools = mirageTools(ws)
