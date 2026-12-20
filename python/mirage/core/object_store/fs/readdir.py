@@ -105,6 +105,7 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
         saw_key = False
         cut = False
         past: str | None = None
+        scan_to: str | None = None
         last = ""
         async with driver.connect(accessor) as conn:
             async for child in driver.list_children(conn, pfx):
@@ -118,7 +119,8 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
                         late = _late_dirs(last, reached)
                         cut = True
                         if len(late) > 1:
-                            past = late[0] + "/"
+                            scan_to = late[0]
+                            past = scan_to + "/"
                         else:
                             if late and (
                                 reached == late[0] + "/"
@@ -136,6 +138,8 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
                 names.add(key)
                 if child.kind == "d":
                     dir_keys.add(key)
+                    if key == scan_to:
+                        break
                 else:
                     sizes[key] = child.size
                     times[key] = child.modified

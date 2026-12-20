@@ -241,6 +241,24 @@ describe('object_store makeWalkTree', () => {
     expect(probePrefix).not.toHaveBeenCalled()
   })
 
+  it('stops a prefix scan at the first confirming row', async () => {
+    const files = ['a--0', 'a--1', 'a--2', 'a--3']
+    const keys = [...files, ...Array.from({ length: 100 }, (_, i) => 'a/x' + String(i))]
+    const driver = makeDriver(new FakeStore(Object.fromEntries(keys.map((k) => [k, '']))))
+    const pulled: string[] = []
+    async function* counted(conn: FakeStore, pfx: string) {
+      for await (const child of driver.listChildren(conn, pfx)) {
+        pulled.push(child.key)
+        yield child
+      }
+    }
+    const read = makeReaddir({ ...driver, listChildren: counted })
+    const listed = (await read(accessor, spec('/'), 3)) as DirListing
+    expect(listed.partial).toBe(true)
+    expect(listed.entries.map((row) => row.name)).toEqual(['a', 'a--0', 'a--1'])
+    expect(pulled).toEqual([...files, 'a'])
+  })
+
   it('checks for an unseen directory at the cutoff', async () => {
     const keys = ['a!0', 'a!1', 'a.0', 'a/z']
     const walk = makeWalkTree(

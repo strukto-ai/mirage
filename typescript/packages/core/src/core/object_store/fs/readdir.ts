@@ -87,6 +87,7 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
     let sawKey = false
     let cut = false
     let past: string | null = null
+    let scanTo: string | undefined
     let last = ''
     const { conn, close } = await driver.connect(accessor)
     try {
@@ -99,8 +100,10 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
           if (compareCodePoints(reached, past) > 0) {
             const [folder, another] = lateDirs([last], reached)
             cut = true
-            if (folder !== undefined && another !== undefined) past = folder + '/'
-            else {
+            if (folder !== undefined && another !== undefined) {
+              scanTo = folder
+              past = folder + '/'
+            } else {
               if (
                 folder !== undefined &&
                 (folder + '/' === reached || (await probeDir(driver, conn, kpfx, path, folder)))
@@ -119,6 +122,7 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
         names.add(key)
         if (child.kind === 'd') {
           dirKeys.add(key)
+          if (key === scanTo) break
         } else {
           sizes.set(key, child.size ?? null)
           times.set(key, child.modified ?? '')

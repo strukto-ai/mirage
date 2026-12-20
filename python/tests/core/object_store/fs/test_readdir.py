@@ -356,6 +356,25 @@ async def test_many_late_prefixes_share_one_listing(
 
 
 @pytest.mark.asyncio
+async def test_prefix_scan_stops_at_the_first_confirming_row(accessor):
+    files = [f"a--{i}" for i in range(4)]
+    keys = files + [f"a/x{i}" for i in range(100)]
+    driver = make_driver(FakeStore({k: b"" for k in keys}))
+    pulled = []
+
+    async def counted(conn, pfx):
+        async for child in driver.list_children(conn, pfx):
+            pulled.append(child.key)
+            yield child
+
+    read = make_readdir(replace(driver, list_children=counted))
+    listed = await read(accessor, spec("/"), 3)
+    assert isinstance(listed, DirListing) and listed.partial
+    assert [row.name for row in listed.entries] == ["a", "a--0", "a--1"]
+    assert pulled == [*files, "a"]
+
+
+@pytest.mark.asyncio
 async def test_cutoff_checks_an_unseen_directory(
     accessor: FakeAccessor,
 ) -> None:
