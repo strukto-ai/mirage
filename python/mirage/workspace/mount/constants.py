@@ -17,10 +17,8 @@
 # path's parent, and the same two at a rename's or a copy's destination.
 HANDED = frozenset({"entry", "parent", "dst_entry", "dst_parent"})
 
-# The ops a VFS's stored listings answer without asking it: a listing, a
-# stat its parent's listing holds, and a subtree read every listing under
-# it holds.
-STORED_OPS = frozenset({"readdir", "stat", "read_tree"})
+# Single listing lookups. Subtree reads share a separate walk budget check.
+STORED_OPS = frozenset({"readdir", "stat"})
 
 # The copies a staged mount's store would make without the bytes passing
 # through mirage, which the mount therefore answers none of: the bytes a

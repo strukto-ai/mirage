@@ -39,6 +39,7 @@ class Stored(IntEnum):
     ROW = 1
     ABSENT = 2
     ASK = 3
+    OVER = 4
 
 
 __all__ = [

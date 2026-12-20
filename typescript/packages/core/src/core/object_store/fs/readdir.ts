@@ -27,6 +27,21 @@ import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.core.object_store.fs.readdir')
 
+/** An unseen directory preceding a kept name must also prefix the last
+ * sibling in that run. Stop at two distinct candidates. */
+function lateDirs(keys: Iterable<string>, reached: string): string[] {
+  let last = ''
+  for (const key of keys) if (compareCodePoints(key, last) > 0) last = key
+  const late: string[] = []
+  for (let at = last.lastIndexOf('/') + 2; at < last.length; at++) {
+    if (last.charAt(at) < '/' && compareCodePoints(reached, last.slice(0, at) + '/') <= 0) {
+      late.push(last.slice(0, at))
+      if (late.length === 2) break
+    }
+  }
+  return late
+}
+
 async function probeFile<A extends Accessor, C>(
   driver: ObjectStoreDriver<A, C>,
   conn: C,
@@ -72,6 +87,8 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
     let sawKey = false
     let cut = false
     let past: string | null = null
+    let scanTo: string | undefined
+    let last = ''
     const { conn, close } = await driver.connect(accessor)
     try {
       for await (const child of driver.listChildren(conn, pfx)) {
@@ -79,18 +96,38 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
         if (child.kind === 'marker') continue
         const key = '/' + kp.strip(kpfx, child.key)
         if (past !== null) {
-          if (compareCodePoints(child.kind === 'd' ? key + '/' : key, past) > 0) {
+          const reached = child.kind === 'd' ? key + '/' : key
+          if (compareCodePoints(reached, past) > 0) {
+            const [folder, another] = lateDirs([last], reached)
             cut = true
-            break
+            if (folder === undefined) break
+            if (another === undefined) {
+              try {
+                if (
+                  folder + '/' === reached ||
+                  (await probeDir(driver, conn, kpfx, path, folder))
+                ) {
+                  names.add(folder)
+                  dirKeys.add(folder)
+                }
+                break
+              } catch (err) {
+                if (!isEacces(err)) throw err
+                logger.debug?.('probe refused, continuing listing', err)
+              }
+            }
+            scanTo = folder
+            past = folder + '/'
           }
           if (!names.has(key)) {
             cut = true
-            continue
+            if (child.kind !== 'd' || compareCodePoints(key, last) > 0) continue
           }
         }
         names.add(key)
         if (child.kind === 'd') {
           dirKeys.add(key)
+          if (key === scanTo) break
         } else {
           sizes.set(key, child.size ?? null)
           times.set(key, child.modified ?? '')
@@ -99,6 +136,7 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
         if (past === null && limit !== undefined && names.size >= limit) {
           past = ''
           for (const k of names) {
+            if (compareCodePoints(k, last) > 0) last = k
             if (!dirKeys.has(k) && compareCodePoints(k + '/', past) > 0) past = k + '/'
           }
         }
@@ -121,6 +159,7 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
       await close()
     }
     const unique = [...names].sort(compareCodePoints)
+    if (limit !== undefined && unique.length > limit) unique.length = limit
     if (unique.length > driver.scopeError) {
       logger.warn?.(
         `${driver.vfs} readdir: ${path.virtual} returned ` +
@@ -271,6 +310,32 @@ function settlesAt(rel: string, isDir: boolean): string {
 }
 
 /**
+ * End a batch every `size` buffered descendants of any open level.
+ * Each level consumes its own children immediately. Subtract them and
+ * the starting position from the rows sent, modulo the batch size.
+ */
+export function walkBoundary(size: number): (rel: string) => boolean {
+  const ancestors: number[] = []
+  let current = 0
+  let sent = 0
+  return (rel) => {
+    let depth = 0
+    for (let at = rel.indexOf('/'); at !== -1; at = rel.indexOf('/', at + 1)) depth++
+    while (depth > ancestors.length) {
+      ancestors.push(current)
+      current = sent
+    }
+    if (depth < ancestors.length) {
+      current = ancestors[depth] ?? 0
+      ancestors.length = depth
+    }
+    current = (current + 1) % size
+    sent = (sent + 1) % size
+    return ancestors.includes(sent)
+  }
+}
+
+/**
  * Build `walkTree` over one driver: the recursive listing `readTree` takes,
  * handed on as its pages arrive, in a walk's order (`walkKey`), a batch at a
  * time, so a walk that stops early lists no further. Rows are `readTree`'s: a
@@ -335,10 +400,10 @@ export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A,
       const name = rel.slice(rel.lastIndexOf('/') + 1)
       place(rel, new FileStat({ name, type: FileType.DIRECTORY }), true)
     }
-    // Capped walks consume a level at a time. Keep immediate delivery for early exit.
-    const batchSize = limit === undefined ? 1 : 128
+    const batchSize = 128
     let batch: [string, FileStat][] = []
-    const settle = (reached: string | null): void => {
+    const boundary = limit === undefined ? undefined : walkBoundary(batchSize)
+    const settle = (reached: string | null): boolean => {
       for (
         let top = held[0];
         top !== undefined && (reached === null || compareCodePoints(top[1], reached) <= 0);
@@ -349,25 +414,41 @@ export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A,
         if (row.type === FileType.FILE && files.get(rel) !== row) continue
         files.delete(rel)
         batch.push([rel, row])
+        if (boundary?.(rel) === true || batch.length === batchSize) return true
       }
+      return limit === undefined && batch.length > 0
+    }
+    let absent: string | undefined
+    const siblings = async (conn: C, key: string): Promise<boolean> => {
+      if (files.size === 0 || held.length !== files.size) return false
+      const folder = key.slice(0, key.lastIndexOf('/') + 1)
+      for (const rel of files.keys()) {
+        if (
+          rel.slice(0, rel.lastIndexOf('/') + 1) !== folder ||
+          compareCodePoints(key, rel + '/') <= 0
+        )
+          return false
+      }
+      const late = lateDirs(files.keys(), key)
+      const [candidate] = late
+      return (
+        candidate === undefined ||
+        (late.length === 1 &&
+          (candidate === absent ||
+            !(await provesDirectory(driver, conn, prefix + candidate + '/', path))))
+      )
     }
     const { conn, close } = await driver.connect(accessor)
     try {
       for await (const entry of driver.listSubtree(conn, prefix)) {
         const key = entry.key.slice(prefix.length)
         if (limit !== undefined && limit-- <= 0) {
-          // As in readdir, a capped run of siblings is usable once no later
-          // key can turn a file into a directory. Never cache this prefix.
-          const folder = key.slice(0, key.lastIndexOf('/') + 1)
-          if (
-            held.length === files.size &&
-            held.every(
-              ([, , , rel]) =>
-                rel.slice(0, rel.lastIndexOf('/') + 1) === folder &&
-                compareCodePoints(key, rel + '/') > 0,
-            )
-          )
-            settle(null)
+          if (await siblings(conn, key)) {
+            while (settle(null)) {
+              yield batch
+              batch = []
+            }
+          }
           if (batch.length > 0) yield batch
           throw enotsup(driver.vfs, 'walk_tree', path)
         }
@@ -394,16 +475,34 @@ export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A,
           files.set(rel, row)
           place(rel, row, false)
         }
-        settle(key)
-        if (batch.length >= batchSize) {
+        while (settle(key)) {
           yield batch
           batch = []
+        }
+        // Check a stalled run before spending the whole budget on pages
+        // a level listing would have to reread.
+        if (
+          limit !== undefined &&
+          held.length >= batchSize &&
+          limit <= held.length &&
+          held.length <= limit + 1 &&
+          absent === undefined
+        ) {
+          absent = lateDirs([rel], key)[0]
+          if (
+            absent !== undefined &&
+            (await provesDirectory(driver, conn, prefix + absent + '/', path))
+          )
+            throw enotsup(driver.vfs, 'walk_tree', path)
         }
       }
     } finally {
       await close()
     }
-    settle(null)
+    while (settle(null)) {
+      yield batch
+      batch = []
+    }
     if (batch.length > 0) yield batch
     if (listed && whole) yield [['', rootRow(path)]]
   }

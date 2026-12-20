@@ -227,9 +227,18 @@ export class RAMIndexCacheStore extends IndexCacheStore {
     }
   }
 
-  override storedTree(key: string): Promise<Map<string, FileStat> | null> {
-    const answer = this.rs.storedTree(key, RAW, [], this.clock.now())
-    return Promise.resolve(answer[0] === Stored.ROW ? answer[1] : null)
+  override storedTree(
+    key: string,
+    limit?: number,
+    level = false,
+  ): Promise<Map<string, FileStat> | null> {
+    try {
+      const answer = this.rs.storedTree(key, RAW, [], this.clock.now(), limit, level)
+      this.checkTreeLimit(answer[0] === Stored.OVER)
+      return Promise.resolve(answer[0] === Stored.ROW ? answer[1] : null)
+    } catch (err) {
+      return Promise.reject(err as Error)
+    }
   }
 }
 

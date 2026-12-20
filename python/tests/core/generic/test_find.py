@@ -240,7 +240,8 @@ async def test_streamed_levels_resume_after_a_parent_listing() -> None:
             [],
             [("a", _dir("a")), ("a/x", _file("x"))],
             [("a/y", _file("y")), ("a.txt", _file("a.txt"))],
-            [("b", _dir("b")), ("b/z", _file("z")), ("", _dir("r"))],
+            [("b", _dir("b")), ("b/z", _file("z"))],
+            [("", _dir("r"))],
         ),
     )
     fallback = AsyncMock(return_value=["/r/a/", "/r/a.txt", "/r/b/"])
@@ -256,6 +257,53 @@ async def test_streamed_levels_resume_after_a_parent_listing() -> None:
     assert await cursor.stat(_unstatted)(
         PathSpec.from_str_path("/r/a/y")
     ) == _file("y")
+    await cursor.close()
+
+
+@pytest.mark.asyncio
+async def test_consumed_batch_uses_no_lookahead() -> None:
+    cursor = TreeCursor(
+        "/r",
+        _streamed(
+            [],
+            [
+                ("a", _dir("a")),
+                ("a/x", _file("x")),
+                ("b", _file("b")),
+                ("c", _file("c")),
+            ],
+            [("d", _file("d"))],
+        ),
+    )
+    read = cursor.levels(AsyncMock(side_effect=AssertionError), 4)
+    assert await read(PathSpec.from_str_path("/r")) == [
+        "/r/a/",
+        "/r/b",
+        "/r/c",
+        "/r/d",
+    ]
+    assert await read(PathSpec.from_str_path("/r/a")) == ["/r/a/x"]
+    await cursor.close()
+
+
+@pytest.mark.asyncio
+async def test_oversized_batch_releases_the_stream() -> None:
+    closed = False
+
+    async def batches() -> AsyncIterator[list[tuple[str, FileStat]]]:
+        nonlocal closed
+        try:
+            yield [("a", _dir("a")), ("a/x", _file("x"))]
+            yield [(f"a/{n}", _file(str(n))) for n in range(10)]
+        finally:
+            closed = True
+
+    cursor = TreeCursor("/r", batches())
+    fallback = AsyncMock(side_effect=[["/r/a/"], ["/r/a/current"]])
+    read = cursor.levels(fallback, 4)
+    assert await read(PathSpec.from_str_path("/r")) == ["/r/a/"]
+    assert await read(PathSpec.from_str_path("/r/a")) == ["/r/a/current"]
+    assert closed
     await cursor.close()
 
 

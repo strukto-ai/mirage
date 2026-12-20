@@ -14,11 +14,12 @@
 
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { entryOrWarm } from '../../cache/index/warm.ts'
-import { walkKey } from '../../core/object_store/fs/readdir.ts'
+import { walkBoundary, walkKey } from '../../core/object_store/fs/readdir.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../types.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { WALK_ROWS } from '../planner/constants.ts'
 
 /**
  * The key a mount keeps `path` under in its index: the virtual path, the
@@ -181,6 +182,57 @@ async function keepListings(
 }
 
 /**
+ * Stream a depth-first prefix, charging pending siblings against the same
+ * limit. Never pass the cut to later siblings or imply a complete listing.
+ * Mirrors Python's `stored_prefix`.
+ */
+export async function* storedPrefix(
+  index: IndexCacheStore,
+  key: string,
+  limit: number,
+): AsyncGenerator<[string, FileStat][]> {
+  const pending: [string, Iterator<[string, FileStat]>][] = []
+  const boundary = walkBoundary(WALK_ROWS)
+  let batch: [string, FileStat][] = []
+  let folder = ''
+  while (limit > 0) {
+    const children = await index.storedTree(
+      folder ? `${rstripSlash(key)}/${folder}` : key,
+      limit,
+      true,
+    )
+    if (children === null) break
+    limit -= children.size
+    if (limit === 0) pending.length = 0
+    pending.push([folder ? `${folder}/` : '', children.entries()])
+    while (pending.length) {
+      const frame = pending.at(-1)
+      if (frame === undefined) break
+      const [base, entries] = frame
+      const next = entries.next()
+      if (next.done) {
+        pending.pop()
+        continue
+      }
+      const [name, row] = next.value
+      const rel = base + name
+      batch.push([rel, row])
+      if (boundary(rel) || batch.length === WALK_ROWS) {
+        yield batch
+        batch = []
+      }
+      if (row.type === FileType.DIRECTORY) {
+        folder = rel
+        break
+      }
+    }
+    if (!pending.length) break
+  }
+  if (batch.length) yield batch
+  throw Object.assign(new Error('cached walk prefix exhausted'), { code: 'ENOTSUP' })
+}
+
+/**
  * A subtree read the index keeps, handed on as `walkTree` hands on a listing:
  * in a walk's order, the directory's own row left out. Mirrors Python's
  * `stored_walk`.
@@ -188,14 +240,28 @@ async function keepListings(
 export function storedWalk(
   tree: ReadonlyMap<string, FileStat>,
 ): AsyncIterable<[string, FileStat][]> {
-  const rows = [...tree]
-    .filter(([rel]) => rel !== '')
-    .sort(([a], [b]) => compareCodePoints(walkKey(a), walkKey(b)))
-  const batches = rows.length > 0 ? [rows] : []
+  const names = [...tree.keys()]
+    .filter((rel) => rel !== '')
+    .sort((a, b) => compareCodePoints(walkKey(a), walkKey(b)))
   return {
     [Symbol.asyncIterator]: () => {
-      const left = batches[Symbol.iterator]()
-      return { next: () => Promise.resolve(left.next()) }
+      let at = 0
+      const boundary = names.length > WALK_ROWS ? walkBoundary(WALK_ROWS) : undefined
+      return {
+        next: () => {
+          if (at >= names.length) return Promise.resolve({ done: true, value: undefined })
+          const value: [string, FileStat][] = []
+          while (at < names.length) {
+            const rel = names[at++]
+            if (rel === undefined) break
+            const row = tree.get(rel)
+            if (row === undefined) continue
+            value.push([rel, row])
+            if (boundary?.(rel) === true || value.length === WALK_ROWS) break
+          }
+          return Promise.resolve({ done: false, value })
+        },
+      }
     },
   }
 }

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { DirListing, type FileStat, FileType } from '../../../types.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import {
@@ -207,6 +207,116 @@ async function walked(
 }
 
 describe('object_store makeWalkTree', () => {
+  it.each(['a', 'a!0'])('orders a late prefix %s before a capped run', async (folder) => {
+    const keys = ['a!0-0', 'a!0-1', 'a!0-2', folder + '/x']
+    const driver = makeDriver(new FakeStore(Object.fromEntries(keys.map((k) => ['d/' + k, '']))))
+    const walk = makeWalkTree(driver)
+    expect(await codeOf(walk(accessor, spec('/d'), 2)[Symbol.asyncIterator]().next())).toBe(
+      'ENOTSUP',
+    )
+    const listed = (await makeReaddir(driver)(accessor, spec('/d'), 2)) as DirListing
+    expect(listed.partial).toBe(true)
+    expect(listed.entries.map((row) => [row.name, row.type])).toEqual([
+      [folder, FileType.DIRECTORY],
+      ['a!0-0', FileType.FILE],
+    ])
+  })
+
+  it('uses one listing for many late prefixes', async () => {
+    const stem = 'a' + '-'.repeat(1000)
+    const keys = [...[0, 1, 2, 3].map((n) => stem + String(n)), stem.slice(0, 900) + '/x', 'a/x']
+    const driver = makeDriver(new FakeStore(Object.fromEntries(keys.map((k) => [k, '']))))
+    const probePrefix = vi.fn(driver.probePrefix)
+    const listed = (await makeReaddir({ ...driver, probePrefix })(
+      accessor,
+      spec('/'),
+      3,
+    )) as DirListing
+    expect(listed.partial).toBe(true)
+    expect(listed.entries.map((row) => [row.name, row.type])).toEqual([
+      ['a', FileType.DIRECTORY],
+      [stem.slice(0, 900), FileType.DIRECTORY],
+      [stem + '0', FileType.FILE],
+    ])
+    expect(probePrefix).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])(
+    'keeps the parent listing after a refused child probe (present %s)',
+    async (present) => {
+      const keys = ['a-0', 'a-1', 'a-2', 'b']
+      if (present) keys.push('a/x')
+      const store = new FakeStore(Object.fromEntries(keys.map((k) => [k, ''])))
+      store.refused.add('a/')
+      const listed = (await makeReaddir(makeDriver(store))(accessor, spec('/'), 2)) as DirListing
+      expect(listed.partial).toBe(true)
+      expect(listed.entries.map((row) => row.name)).toEqual(present ? ['a', 'a-0'] : ['a-0', 'a-1'])
+    },
+  )
+
+  it('stops a prefix scan at the first confirming row', async () => {
+    const files = ['a--0', 'a--1', 'a--2', 'a--3']
+    const keys = [...files, ...Array.from({ length: 100 }, (_, i) => 'a/x' + String(i))]
+    const driver = makeDriver(new FakeStore(Object.fromEntries(keys.map((k) => [k, '']))))
+    const pulled: string[] = []
+    async function* counted(conn: FakeStore, pfx: string) {
+      for await (const child of driver.listChildren(conn, pfx)) {
+        pulled.push(child.key)
+        yield child
+      }
+    }
+    const read = makeReaddir({ ...driver, listChildren: counted })
+    const listed = (await read(accessor, spec('/'), 3)) as DirListing
+    expect(listed.partial).toBe(true)
+    expect(listed.entries.map((row) => row.name)).toEqual(['a', 'a--0', 'a--1'])
+    expect(pulled).toEqual([...files, 'a'])
+  })
+
+  it('checks for an unseen directory at the cutoff', async () => {
+    const keys = ['a!0', 'a!1', 'a.0', 'a/z']
+    const walk = makeWalkTree(
+      makeDriver(new FakeStore(Object.fromEntries(keys.map((k) => [k, ''])))),
+    )
+    expect(await codeOf(walk(accessor, spec('/'), 2)[Symbol.asyncIterator]().next())).toBe(
+      'ENOTSUP',
+    )
+  })
+
+  it('pauses capped batches at the lookahead of each open level', async () => {
+    const keys = [
+      'first',
+      'a/a',
+      'a/b',
+      'a/c',
+      ...Array.from({ length: 4200 }, (_, n) => 'b/c/d/' + String(n).padStart(4, '0')),
+    ]
+    const walk = makeWalkTree(
+      makeDriver(new FakeStore(Object.fromEntries(keys.map((k) => [k, ''])))),
+    )
+    for (const prefix of ['', 'b/', 'b/c/']) {
+      let held = 0
+      for await (const batch of walk(accessor, spec('/'), 5000)) {
+        held += batch.filter(
+          ([rel]) => rel.startsWith(prefix) && rel.slice(prefix.length).includes('/'),
+        ).length
+        if (held >= 4096) break
+      }
+      expect(held).toBe(4096)
+    }
+  })
+
+  it('bounds capped batches on final settlement', async () => {
+    const keys = Array.from<unknown, [string, string]>({ length: 9999 }, (_, i) => [
+      'a/!' + String(i).padStart(4, '0'),
+      '',
+    ])
+    const walk = makeWalkTree(makeDriver(new FakeStore(Object.fromEntries(keys))))
+    const sizes = []
+    for await (const batch of walk(accessor, spec('/'), 10000)) sizes.push(batch.length)
+    expect(Math.max(...sizes)).toBe(128)
+    expect(sizes.reduce((total, n) => total + n, 0)).toBe(10001)
+  })
+
   it('bounds unsettled keys without proving a partial tree', async () => {
     const keys = ['item-0000', 'item-0001', 'item-0002', 'item-0003', 'item-0004']
     const store = new FakeStore(Object.fromEntries(keys.map((key) => [`many/${key}`, 'x'])))

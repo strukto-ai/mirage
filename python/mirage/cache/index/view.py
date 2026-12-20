@@ -291,17 +291,21 @@ class IndexView(IndexCacheStore):
         tag, row = await self._read(read)
         return stat_row(tag, row, key, proves)
 
-    async def stored_tree(self, key: str) -> dict[str, FileStat] | None:
+    async def stored_tree(
+        self, key: str, limit: int | None = None, *, level: bool = False
+    ) -> dict[str, FileStat] | None:
         # A gated tree asks the gate of each folder as the walk reaches it,
         # which the host's walk does once a folder.
         store = self._ram()
         if store is None or self._may_serve_listing is not None:
-            return await super().stored_tree(key)
+            return await super().stored_tree(key, limit, level=level)
 
         def read(terms: Terms, served: Served, now: float) -> StoredRow:
-            return store.rs.stored_tree(key, *terms, served, now)
+            return store.rs.stored_tree(key, *terms, served, now, limit, level)
 
-        return cast("dict[str, FileStat] | None", (await self._read(read))[1])
+        tag, rows = await self._read(read)
+        self._check_tree_limit(tag == Stored.OVER)
+        return cast("dict[str, FileStat] | None", rows)
 
     async def put(self, vfs_path: str, entry: FileStat) -> None:
         async with self._fence():

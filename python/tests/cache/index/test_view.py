@@ -35,6 +35,7 @@ from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
 from mirage.cache.index.redis import RedisIndexCacheStore
 from mirage.cache.index.store import IndexCacheStore
 from mirage.cache.index.view import IndexView
+from mirage.errors.types import OperationNotSupportedError
 from mirage.types import DirListing, FileStat, FileType
 from mirage.utils.clock import ManualClock
 from mirage.vfs.ram import RAMVFS
@@ -274,6 +275,32 @@ async def test_an_unlocked_view_waits_for_the_mutation_lock(method):
         if lock.locked():
             lock.release()
         await asyncio.gather(call, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_cached_tree_limit_uses_levels_without_losing_the_listing():
+    store = RAMIndexCacheStore()
+    await store.set_dir(
+        "/data", [("d", FileStat(name="d", type=FileType.DIRECTORY))]
+    )
+    await store.set_dir("/data/d", [("a", _row()), ("b", _row("b"))])
+    for index in (
+        store,
+        IndexView(store, RAMFileCacheStore(), "/data", _owns_all),
+        IndexView(
+            store, RAMFileCacheStore(), "/data", _owns_all, owns_by_prefix=True
+        ),
+    ):
+        assert await index.stored_tree("/absent", 1) is None
+        with pytest.raises(OperationNotSupportedError):
+            await index.stored_tree("/data", 2)
+        tree = await index.stored_tree("/data", 3)
+        assert tree is not None and set(tree) == {"d", "d/a", "d/b"}
+        assert tree == await index.stored_tree("/data")
+    assert await store.stored_tree("/data/d", 1, level=True) == {"a": _row()}
+    assert await store.stored_tree("/data/d", 0, level=True) == {}
+    await store.set_dir("/data/d", [("b", _row("b")), ("a", _row())])
+    assert await store.stored_tree("/data/d", 1, level=True) is None
 
 
 # Ownership a callback decides key by key is asked of it for each key; only

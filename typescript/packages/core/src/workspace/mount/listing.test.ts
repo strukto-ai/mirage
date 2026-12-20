@@ -32,6 +32,7 @@ import {
   keepListing,
   keepTree,
   keptWalk,
+  storedPrefix,
   storedWalk,
 } from './listing.ts'
 
@@ -993,6 +994,51 @@ describe('a streamed subtree read', () => {
     ['e.txt', new FileStat({ name: 'e.txt', type: FileType.FILE, size: 2 })],
   ]
 
+  it('stops a cached prefix before unproven siblings', async () => {
+    const index = new RAMIndexCacheStore({ ttl: 600 })
+    const dir = new FileStat({ name: 'd', type: FileType.DIRECTORY })
+    const a = new FileStat({ name: 'a.txt', type: FileType.FILE })
+    const e = new FileStat({ name: 'e.txt', type: FileType.FILE })
+    await index.setDir('/m', [
+      ['d', dir],
+      ['e.txt', e],
+    ])
+    await index.setDir('/m/d', [
+      ['a.txt', a],
+      ['e.txt', e],
+    ])
+    for (const [limit, count] of [
+      [2, 1],
+      [3, 2],
+      [5, 4],
+    ] as const) {
+      const walk = storedPrefix(index, '/m', limit)
+      const batch = await walk.next()
+      if (batch.done) throw new Error('expected a cached prefix')
+      expect(batch.value.map(([rel]) => rel)).toEqual(
+        ['d', 'd/a.txt', 'd/e.txt', 'e.txt'].slice(0, count),
+      )
+      await expect(walk.next()).rejects.toMatchObject({ code: 'ENOTSUP' })
+    }
+  })
+
+  it('pauses a cached walk at the descendant limit', async () => {
+    const tree = new Map([['d', new FileStat({ name: 'd', type: FileType.DIRECTORY })]])
+    for (let i = 0; i < 4200; i++) {
+      const name = String(i)
+      tree.set('d/' + name, new FileStat({ name, type: FileType.FILE }))
+    }
+    let rows = 0
+    const ends = []
+    for await (const batch of storedWalk(tree)) {
+      expect(batch.length).toBeLessThanOrEqual(4096)
+      rows += batch.length
+      ends.push(rows)
+    }
+    expect(rows).toBe(4201)
+    expect(ends).toContain(4097)
+  })
+
   it('is kept once its backend vouched for it and answers the next', async () => {
     const index = new RAMIndexCacheStore({ ttl: 600 })
     const own: [string, FileStat] = ['', new FileStat({ name: 'm', type: FileType.DIRECTORY })]
@@ -1078,6 +1124,14 @@ describe('a streamed subtree read through a mount', () => {
       ])
       store.calls.length = 0
       expect(await ws.dispatch('readdir', '/f/d/sub')).toEqual(['/f/d/sub/g.txt'])
+      for (const op of ['walk_tree', 'read_tree']) {
+        expect(await ws.dispatch(op, '/f/d', [], { limit: 2 })).toBeNull()
+      }
+      const level = (await ws.dispatch('read_tree', '/f/d', [], { level: true, limit: 1 })) as Map<
+        string,
+        FileStat
+      >
+      expect([...level.keys()]).toEqual(['f.txt'])
       expect(await rels(await ws.dispatch('walk_tree', '/f/d'))).toEqual(rows.slice(0, -1))
       expect(store.calls).toEqual([])
     } finally {

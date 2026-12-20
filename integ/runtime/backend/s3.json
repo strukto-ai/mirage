@@ -77,6 +77,40 @@
       ]
     },
     {
+      "id": "s3_find_capped_directory_before_punctuation",
+      "world": {
+        "command_limits": {
+          "find": {
+            "walk_limit": 2
+          }
+        },
+        "mounts": {
+          "/s3": {
+            "vfs": "s3",
+            "scoped": true
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "mkdir /s3/a && touch /s3/a-0 /s3/a-1 /s3/a.0 /s3/a/z",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "find /s3 -type d",
+          "expect": {
+            "exit": 1,
+            "stdout": "/s3\n/s3/a\n",
+            "stderr": "find: /s3: stopped after 2 files (walk_limit); narrow the path\n"
+          }
+        }
+      ]
+    },
+    {
       "id": "s3_cache_invalidate",
       "world": {
         "machines": {

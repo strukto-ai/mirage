@@ -12,13 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 
 from mirage.cache.index.store import IndexCacheStore
 from mirage.cache.index.warm import entry_or_warm
-from mirage.core.object_store.fs.readdir import walk_key
+from mirage.core.object_store.fs.readdir import walk_boundary, walk_key
+from mirage.errors.types import WalkDeclinedError
 from mirage.io.stream import close_quietly
 from mirage.types import DirListing, FileStat, FileType, PathSpec
+from mirage.workspace.planner.constants import WALK_ROWS
 
 
 def index_key(prefix: str, path: PathSpec) -> str:
@@ -239,6 +241,60 @@ async def _keep_listings(
                 await index.refill_dir(folder, rows, refill)
 
 
+async def stored_prefix(
+    index: IndexCacheStore, key: str, limit: int
+) -> AsyncIterator[list[tuple[str, FileStat]]]:
+    """Stream a bounded prefix of a cached tree in depth-first order.
+
+    Count pending siblings against the same limit as emitted rows. A cut
+    level cannot prove any later sibling. Decline at the end so a caller
+    needing more falls back to listing its current directory.
+
+    Args:
+        index (IndexCacheStore): the mount's index.
+        key (str): the directory to open.
+        limit (int): the walk's remaining listing budget.
+    """
+    pending: list[tuple[str, Iterator[tuple[str, FileStat]]]] = []
+    boundary = walk_boundary(WALK_ROWS)
+    batch = []
+    folder = ""
+    while limit > 0:
+        children = await index.stored_tree(
+            key.rstrip("/") + "/" + folder if folder else key,
+            limit,
+            level=True,
+        )
+        if children is None:
+            break
+        limit -= len(children)
+        if not limit:
+            pending.clear()
+        pending.append(
+            (folder + "/" if folder else "", iter(children.items()))
+        )
+        while pending:
+            base, entries = pending[-1]
+            pair = next(entries, None)
+            if pair is None:
+                pending.pop()
+                continue
+            name, row = pair
+            rel = base + name
+            batch.append((rel, row))
+            if boundary(rel) or len(batch) == WALK_ROWS:
+                yield batch
+                batch = []
+            if row.type == FileType.DIRECTORY:
+                folder = rel
+                break
+        else:
+            break
+    if batch:
+        yield batch
+    raise WalkDeclinedError("cached walk prefix exhausted")
+
+
 async def stored_walk(
     tree: dict[str, FileStat],
 ) -> AsyncIterator[list[tuple[str, FileStat]]]:
@@ -249,12 +305,20 @@ async def stored_walk(
         tree (dict[str, FileStat]): the kept read, keyed below its
             directory.
     """
-    rows = sorted(
-        ((rel, row) for rel, row in tree.items() if rel),
-        key=lambda item: walk_key(item[0]),
-    )
-    if rows:
-        yield rows
+    names = sorted((rel for rel in tree if rel), key=walk_key)
+    if len(names) <= WALK_ROWS:
+        if names:
+            yield [(rel, tree[rel]) for rel in names]
+        return
+    boundary = walk_boundary(WALK_ROWS)
+    batch = []
+    for rel in names:
+        batch.append((rel, tree[rel]))
+        if boundary(rel) or len(batch) == WALK_ROWS:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
 
 
 async def kept_walk(

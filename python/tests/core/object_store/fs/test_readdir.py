@@ -15,6 +15,7 @@
 import asyncio
 import errno
 from dataclasses import replace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -315,6 +316,118 @@ def test_walk_names_the_directories_above_an_empty_segment(
         _walked(make_walk_tree(make_driver(store)), accessor, "/dir")
     )
     assert [(rel, row.type) for rel, row in found] == rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("folder", ["a", "a!0"])
+async def test_later_prefix_precedes_a_capped_run(
+    accessor: FakeAccessor, folder: str
+) -> None:
+    keys = ["a!0-0", "a!0-1", "a!0-2", f"{folder}/x"]
+    driver = make_driver(FakeStore({f"d/{k}": b"" for k in keys}))
+    walk = make_walk_tree(driver)
+    with pytest.raises(OperationNotSupportedError):
+        await anext(walk(accessor, spec("/d"), 2))
+    listed = await make_readdir(driver)(accessor, spec("/d"), 2)
+    assert isinstance(listed, DirListing) and listed.partial
+    assert [(row.name, row.type) for row in listed.entries] == [
+        (folder, FileType.DIRECTORY),
+        ("a!0-0", FileType.FILE),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_many_late_prefixes_share_one_listing(
+    accessor: FakeAccessor,
+) -> None:
+    stem = "a" + "-" * 1000
+    keys = [stem + str(n) for n in range(4)] + [stem[:900] + "/x", "a/x"]
+    store = FakeStore({k: b"" for k in keys})
+    probe = AsyncMock(side_effect=AssertionError)
+    driver = replace(make_driver(store), probe_prefix=probe)
+    listed = await make_readdir(driver)(accessor, spec("/"), 3)
+    assert isinstance(listed, DirListing) and listed.partial
+    assert [(row.name, row.type) for row in listed.entries] == [
+        ("a", FileType.DIRECTORY),
+        (stem[:900], FileType.DIRECTORY),
+        (stem + "0", FileType.FILE),
+    ]
+    probe.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("present", [False, True])
+async def test_denied_child_probe_keeps_the_parent_listing(accessor, present):
+    keys = ["a-0", "a-1", "a-2", "b"]
+    if present:
+        keys.append("a/x")
+    store = FakeStore({k: b"" for k in keys})
+    store.refused.add("a/")
+    listed = await make_readdir(make_driver(store))(accessor, spec("/"), 2)
+    assert isinstance(listed, DirListing) and listed.partial
+    assert [row.name for row in listed.entries] == (
+        ["a", "a-0"] if present else ["a-0", "a-1"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_prefix_scan_stops_at_the_first_confirming_row(accessor):
+    files = [f"a--{i}" for i in range(4)]
+    keys = files + [f"a/x{i}" for i in range(100)]
+    driver = make_driver(FakeStore({k: b"" for k in keys}))
+    pulled = []
+
+    async def counted(conn, pfx):
+        async for child in driver.list_children(conn, pfx):
+            pulled.append(child.key)
+            yield child
+
+    read = make_readdir(replace(driver, list_children=counted))
+    listed = await read(accessor, spec("/"), 3)
+    assert isinstance(listed, DirListing) and listed.partial
+    assert [row.name for row in listed.entries] == ["a", "a--0", "a--1"]
+    assert pulled == [*files, "a"]
+
+
+@pytest.mark.asyncio
+async def test_cutoff_checks_an_unseen_directory(
+    accessor: FakeAccessor,
+) -> None:
+    keys = ["a!0", "a!1", "a.0", "a/z"]
+    walk = make_walk_tree(make_driver(FakeStore({k: b"" for k in keys})))
+    with pytest.raises(OperationNotSupportedError):
+        await anext(walk(accessor, spec("/"), 2))
+
+
+@pytest.mark.asyncio
+async def test_capped_batches_pause_at_each_levels_lookahead(
+    accessor: FakeAccessor,
+) -> None:
+    keys = ["first", "a/a", "a/b", "a/c"] + [
+        f"b/c/d/{n:04}" for n in range(4200)
+    ]
+    walk = make_walk_tree(make_driver(FakeStore({k: b"" for k in keys})))
+    for prefix in ("", "b/", "b/c/"):
+        held = 0
+        async for batch in walk(accessor, spec("/"), 5000):
+            held += sum(
+                rel.startswith(prefix) and "/" in rel[len(prefix) :]
+                for rel, _ in batch
+            )
+            if held >= 4096:
+                break
+        assert held == 4096
+
+
+@pytest.mark.asyncio
+async def test_capped_batches_stay_bounded_on_final_settlement(
+    accessor: FakeAccessor,
+) -> None:
+    store = FakeStore({f"a/!{n:04}": b"" for n in range(9999)})
+    walk = make_walk_tree(make_driver(store))
+    sizes = [len(batch) async for batch in walk(accessor, spec("/"), 10000)]
+    assert max(sizes) == 128
+    assert sum(sizes) == 10001
 
 
 def test_walk_bounds_unsettled_keys_without_proving_a_partial_tree(

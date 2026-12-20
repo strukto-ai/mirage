@@ -479,7 +479,7 @@ async def test_streamed_walk_charges_later_siblings_before_descending() -> (
         ]
         assert io.exit_code == 1
         assert f"stopped after {WALK_ROWS + 1} files" in await io.stderr_str()
-        assert len(vfs.pulled) == WALK_ROWS + 2
+        assert len(vfs.pulled) == WALK_ROWS + 1
 
 
 @pytest.mark.asyncio

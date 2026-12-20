@@ -21,6 +21,7 @@ import pytest
 from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
 from mirage.cache.index.scope import command_scope
 from mirage.core.object_store.fs.readdir import walk_key
+from mirage.errors.types import WalkDeclinedError
 from mirage.types import DirListing, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.base import BaseVFS
@@ -33,6 +34,7 @@ from mirage.workspace.mount.listing import (
     keep_listing,
     keep_tree,
     kept_walk,
+    stored_prefix,
     stored_walk,
 )
 
@@ -940,6 +942,40 @@ _WALKED = [
 
 
 @pytest.mark.asyncio
+async def test_cached_prefix_stops_before_unproven_siblings():
+    index = RAMIndexCacheStore()
+    await index.set_dir("/m", [_WALKED[0], _WALKED[2]])
+    await index.set_dir("/m/d", [("a.txt", _WALKED[1][1]), _WALKED[2]])
+    for limit, count in ((2, 1), (3, 2), (5, 4)):
+        walk = stored_prefix(index, "/m", limit)
+        rows = await anext(walk)
+        assert [rel for rel, _ in rows] == [
+            "d",
+            "d/a.txt",
+            "d/e.txt",
+            "e.txt",
+        ][:count]
+        with pytest.raises(WalkDeclinedError):
+            await anext(walk)
+
+
+@pytest.mark.asyncio
+async def test_cached_walk_pauses_at_the_descendant_limit():
+    tree = {"d": FileStat(name="d", type=FileType.DIRECTORY)}
+    for i in range(4200):
+        name = str(i)
+        tree[f"d/{name}"] = FileStat(name=name, type=FileType.FILE)
+    rows = 0
+    ends = []
+    async for batch in stored_walk(tree):
+        assert len(batch) <= 4096
+        rows += len(batch)
+        ends.append(rows)
+    assert rows == 4201
+    assert 4097 in ends
+
+
+@pytest.mark.asyncio
 async def test_a_walk_read_to_its_end_is_kept_and_answers_the_next():
     index = RAMIndexCacheStore(ttl=600)
     own = ("", FileStat(name="m", type=FileType.DIRECTORY))
@@ -1005,6 +1041,11 @@ async def test_a_streamed_subtree_read_is_kept_and_answers_the_next():
     store.calls.clear()
     listed, _ = await ws.dispatch("readdir", _at("/f/d/sub"))
     assert listed == ["/f/d/sub/g.txt"]
+    for op in ("walk_tree", "read_tree"):
+        limited, _ = await ws.dispatch(op, _at("/f/d"), limit=2)
+        assert limited is None
+    level, _ = await ws.dispatch("read_tree", _at("/f/d"), level=True, limit=1)
+    assert list(level) == ["f.txt"]
     again, _ = await ws.dispatch("walk_tree", _at("/f/d"))
     assert [rel async for batch in again for rel, _ in batch] == rows[:-1]
     assert store.calls == []

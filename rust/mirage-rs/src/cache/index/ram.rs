@@ -941,6 +941,41 @@ impl<R> RAMIndex<R> {
         true
     }
 
+    /// Check the walk budget before copying a wide directory's child paths.
+    pub(super) fn listing_over(&self, path: &[u8], now: f64, room: usize) -> bool {
+        self.listings.get(path).is_some_and(|listing| {
+            now < listing.expiry
+                && !listing.partial
+                && !listing.window
+                && listing.children.len().saturating_sub(listing.dropped.len()) > room
+        })
+    }
+
+    /// A live name-ordered level can be sliced before constructing host
+    /// paths. Leave windows and backends with a different order to readdir.
+    pub(super) fn ordered_level(&mut self, path: &[u8], now: f64, cap: usize) -> Option<Vec<Text>> {
+        let listing = self.listings.get(path)?;
+        if now >= listing.expiry
+            || listing.partial
+            || listing.window
+            || listing.children.index.is_some()
+        {
+            return None;
+        }
+        self.use_folder(path);
+        let prefix = prefix_of(path);
+        let listing = &self.listings[path];
+        Some(
+            listing
+                .children
+                .names()
+                .filter(|name| !listing.dropped.contains(*name))
+                .take(cap)
+                .map(|name| [prefix.as_slice(), name].concat())
+                .collect(),
+        )
+    }
+
     /// A folder's listing; given `child`, narrowed to that one key where
     /// the listing names it.
     pub fn list_dir(&mut self, path: &[u8], child: Option<&[u8]>, now: f64) -> Listed {

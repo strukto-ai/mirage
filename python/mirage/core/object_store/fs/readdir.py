@@ -15,7 +15,7 @@
 import heapq
 import itertools
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from functools import partial
 
 from mirage.core.object_store.driver import (
@@ -60,6 +60,24 @@ async def _probe_dir(
     return await proves_directory(driver, conn, kp.apply_dir(kpfx, key), named)
 
 
+def _late_dirs(last: str, reached: str) -> list[str]:
+    """Prefixes of the last sibling whose slash can still follow the
+    listing cursor. Stop at two: a single prefix can be probed, but for
+    multiple prefixes we scan through the shortest one's slash instead.
+
+    Args:
+        last (str): greatest sibling kept.
+        reached (str): first key beyond the cutoff.
+    """
+    late = []
+    for at in range(last.rfind("/") + 2, len(last)):
+        if last[at] < "/" and reached <= last[:at] + "/":
+            late.append(last[:at])
+            if len(late) == 2:
+                break
+    return late
+
+
 def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
     """Build a prefix listing over one driver.
 
@@ -87,6 +105,8 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
         saw_key = False
         cut = False
         past: str | None = None
+        scan_to: str | None = None
+        last = ""
         async with driver.connect(accessor) as conn:
             async for child in driver.list_children(conn, pfx):
                 saw_key = True
@@ -94,20 +114,43 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
                     continue
                 key = "/" + kp.strip(kpfx, child.key)
                 if past is not None:
-                    if (key + "/" if child.kind == "d" else key) > past:
+                    reached = key + "/" if child.kind == "d" else key
+                    if reached > past:
+                        late = _late_dirs(last, reached)
                         cut = True
-                        break
+                        if not late:
+                            break
+                        folder = late[0]
+                        if len(late) == 1:
+                            try:
+                                if reached == folder + "/" or await _probe_dir(
+                                    driver, conn, kpfx, path_spec, folder
+                                ):
+                                    names.add(folder)
+                                    dir_keys.add(folder)
+                                break
+                            except PermissionError as exc:
+                                logger.debug(
+                                    "probe refused, continuing listing: %s",
+                                    exc,
+                                )
+                        scan_to = folder
+                        past = folder + "/"
                     if key not in names:
                         cut = True
-                        continue
+                        if child.kind != "d" or key > last:
+                            continue
                 names.add(key)
                 if child.kind == "d":
                     dir_keys.add(key)
+                    if key == scan_to:
+                        break
                 else:
                     sizes[key] = child.size
                     times[key] = child.modified
                     prints[key] = child.fingerprint
                 if past is None and limit is not None and len(names) >= limit:
+                    last = max(names)
                     past = max(
                         (k + "/" for k in names if k not in dir_keys),
                         default="",
@@ -127,6 +170,8 @@ def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
                     partial(_probe_dir, driver, conn, kpfx, path_spec),
                 )
         listed = sorted(names)
+        if limit is not None:
+            del listed[limit:]
         if len(names) > driver.scope_error:
             logger.warning(
                 "%s readdir: %s returned %d entries (limit %d)",
@@ -306,6 +351,35 @@ def _settles_at(rel: str, is_dir: bool) -> str:
     return rel if is_dir else rel + "0"
 
 
+def walk_boundary(size: int) -> Callable[[str], bool]:
+    """End a batch every `size` buffered descendants of any open level.
+
+    The cursor consumes a level's own children immediately. Its buffered
+    count is the number of rows sent since it opened minus those children.
+    Keep the offset for each level modulo the batch size.
+
+    Args:
+        size (int): rows in a full batch, a divisor of the walk lookahead.
+    """
+    ancestors: list[int] = []
+    sent = current = 0
+
+    def boundary(rel: str) -> bool:
+        nonlocal sent, current
+        depth = rel.count("/")
+        while depth > len(ancestors):
+            ancestors.append(current)
+            current = sent
+        if depth < len(ancestors):
+            current = ancestors[depth]
+            del ancestors[depth:]
+        current = (current + 1) % size
+        sent = (sent + 1) % size
+        return sent in ancestors
+
+    return boundary
+
+
 def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
     """Build ``walk_tree`` over one driver: the recursive listing
     ``read_tree`` takes, handed on as its pages arrive, in a walk's order.
@@ -369,35 +443,49 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
             name = rel.rsplit("/", 1)[-1]
             place(rel, FileStat(name=name, type=FileType.DIRECTORY), True)
 
-        # A capped walk consumes a level at a time. Batch its settled
-        # rows, keeping immediate delivery for a reader that can quit.
-        batch_size = 1 if limit is None else 128
+        batch_size = 128
         batch: list[tuple[str, FileStat]] = []
+        boundary = walk_boundary(batch_size) if limit is not None else None
 
-        def settle(reached: str | None) -> None:
+        def settle(reached: str | None) -> bool:
             while held and (reached is None or held[0][1] <= reached):
                 _, _, _, rel, row = heapq.heappop(held)
                 if row.type is FileType.FILE and files.get(rel) is not row:
                     continue
                 files.pop(rel, None)
                 batch.append((rel, row))
+                split = boundary is not None and boundary(rel)
+                if split or len(batch) == batch_size:
+                    return True
+            return limit is None and bool(batch)
+
+        absent: str | None = None
+
+        async def siblings(conn: C, key: str) -> bool:
+            if not files or len(held) != len(files):
+                return False
+            folder = key[: key.rfind("/") + 1]
+            if not all(
+                rel[: rel.rfind("/") + 1] == folder and key > rel + "/"
+                for rel in files
+            ):
+                return False
+            late = _late_dirs(max(files), key)
+            if len(late) != 1:
+                return not late
+            return late[0] == absent or not await proves_directory(
+                driver, conn, prefix + late[0] + "/", path
+            )
 
         async with driver.connect(accessor) as conn:
             async for entry in driver.list_subtree(conn, prefix):
                 key = entry.key[len(prefix) :]
                 if limit is not None:
                     if limit <= 0:
-                        # As in readdir, a capped run of sibling files is
-                        # usable once no later key can turn one into a
-                        # directory. A reader needing even one more row
-                        # must still list the level, never cache this prefix.
-                        folder = key[: key.rfind("/") + 1]
-                        if len(held) == len(files) and all(
-                            rel[: rel.rfind("/") + 1] == folder
-                            and key > rel + "/"
-                            for rel in files
-                        ):
-                            settle(None)
+                        if await siblings(conn, key):
+                            while settle(None):
+                                yield batch
+                                batch = []
                         if batch:
                             yield batch
                         raise enotsup(driver.vfs, "walk_tree", path)
@@ -426,11 +514,27 @@ def make_walk_tree(driver: ObjectStoreDriver[A, C]) -> WalkFn[A]:
                     )
                     files[rel] = row
                     place(rel, row, False)
-                settle(key)
-                if len(batch) >= batch_size:
+                while settle(key):
                     yield batch
                     batch = []
-        settle(None)
+                # Check a stalled run once, before spending the whole
+                # budget on pages a level listing would have to reread.
+                if (
+                    limit is not None
+                    and len(held) >= batch_size
+                    and limit <= len(held) <= limit + 1
+                    and absent is None
+                ):
+                    late = _late_dirs(rel, key)
+                    if late:
+                        absent = late[0]
+                        if await proves_directory(
+                            driver, conn, prefix + absent + "/", path
+                        ):
+                            raise enotsup(driver.vfs, "walk_tree", path)
+        while settle(None):
+            yield batch
+            batch = []
         if batch:
             yield batch
         if listed and whole:

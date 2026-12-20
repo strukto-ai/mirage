@@ -567,4 +567,6 @@ class RAMIndex:
         gated: bool,
         served: Iterable[tuple[str, int, bool]],
         now: float,
+        limit: int | None = None,
+        level: bool = False,
     ) -> tuple[int, Any]: ...

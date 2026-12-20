@@ -134,11 +134,19 @@ class TreeCursor:
         self._done = False
         self._budget = YieldBudget()
 
-    async def _head(self) -> tuple[str, FileStat] | None:
+    async def _head(
+        self, room: int | None = None
+    ) -> tuple[str, FileStat] | None:
         while not self._pending and not self._done:
             batch = await anext(self._batches, None)
             if batch is None:
                 self._done = True
+            elif room is not None and len(batch) > room + 1:
+                await self.close()
+                self._done = True
+                raise OperationNotSupportedError(
+                    "walk batch exceeds lookahead"
+                )
             else:
                 self._pending.extend(batch)
         return self._pending[0] if self._pending else None
@@ -218,10 +226,13 @@ class TreeCursor:
             overflow = False
             try:
                 while limit is None or len(rows) < limit:
+                    if not self._pending and held and held == lookahead:
+                        overflow = True
+                        break
                     head = (
                         self._pending[0]
                         if self._pending
-                        else await self._head()
+                        else await self._head(lookahead - held)
                     )
                     if head is None:
                         break
@@ -235,8 +246,11 @@ class TreeCursor:
                     parent = rel.rpartition("/")[0]
                     if parent == folder:
                         rows.append(self._pending.popleft())
-                    elif held >= lookahead:
-                        overflow = True
+                    elif held + len(self._pending) > lookahead:
+                        failed = True
+                        self._pending.clear()
+                        waiting.clear()
+                        await self.close()
                         break
                     else:
                         waiting.setdefault(parent, []).append(
