@@ -24,6 +24,7 @@ import {
   listComments,
   listRecords,
   listTables,
+  recordPages,
   updateRecords,
 } from './client.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
@@ -115,6 +116,23 @@ describe('airtable client', () => {
     const found = await listRecords(account.accessor(), ROADMAP, FEATURES, { maxRecords: 2 })
     expect(found.map((r) => r.id)).toEqual(['rec00000000000001', 'rec00000000000002'])
     expect((await account.recordQueries())[0]?.maxRecords).toBe('2')
+  })
+
+  it('applies options to the first page and stops on close', async () => {
+    const pages = recordPages(account.accessor(), ROADMAP, FEATURES, {
+      formula: DONE_FORMULA,
+      fields: ['Priority'],
+      sort: ['Priority:desc'],
+      maxRecords: 4,
+    })
+    expect(await account.recordQueries()).toEqual([])
+    for await (const batch of pages) {
+      expect(batch.map((r) => r.fields)).toEqual([7, 5, 3].map((Priority) => ({ Priority })))
+      break
+    }
+    const calls = await account.recordQueries()
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.maxRecords).toBe('4')
   })
 
   it('filters a view through the api', async () => {

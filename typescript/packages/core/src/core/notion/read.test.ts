@@ -202,9 +202,9 @@ describe('notion read', () => {
     expect(Array.isArray(decoded.blocks)).toBe(true)
     const blocks = decoded.blocks as { id: string }[]
     expect(blocks.map((block) => block.id)).toEqual(['b-top1'])
-    expect(await notion.run.requests()).toEqual([
-      `GET /v1/pages/${TOP}`,
+    expect((await notion.run.requests()).sort()).toEqual([
       `GET /v1/blocks/${TOP}/children`,
+      `GET /v1/pages/${TOP}`,
     ])
     expect((await notion.run.params('GET', CHILDREN)).map((p) => p.page_size)).toEqual(['100'])
   })

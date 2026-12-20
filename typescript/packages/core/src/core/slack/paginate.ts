@@ -23,7 +23,8 @@ export async function* cursorPages<T = Record<string, unknown>>(
 ): AsyncIterableIterator<T[]> {
   const fetchPage = (cursor: string | null) =>
     transport.call(endpoint, cursor === null ? baseParams : { ...baseParams, cursor })
-  for await (const page of apiPages(fetchPage, { itemsKey, nextCursor })) yield page as T[]
+  for await (const page of apiPages(fetchPage, undefined, { itemsKey, nextCursor }))
+    yield page as T[]
 }
 
 function nextCursor(data: Record<string, unknown>): string | null {

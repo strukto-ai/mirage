@@ -57,13 +57,9 @@ export async function cursorItems(
   maxResults?: number,
   shape: PageShape = HAS_MORE_PAGES,
 ): Promise<unknown[]> {
-  if (maxResults !== undefined && maxResults <= 0) return []
   const collected: unknown[] = []
-  for await (const page of cursorPages(fetchPage, shape)) {
+  for await (const page of cursorPages(fetchPage, maxResults, shape)) {
     for (const item of page) collected.push(item)
-    if (maxResults !== undefined && collected.length >= maxResults) {
-      return collected.slice(0, maxResults)
-    }
   }
   return collected
 }
@@ -71,18 +67,30 @@ export async function cursorItems(
 /**
  * Each page's items from a cursor-paginated endpoint, the next page fetched
  * only when the caller pulls it. Fails with `PaginationStalledError` when the
- * reply names a cursor it already sent. Mirrors Python's `cursor_pages`.
+ * reply names a cursor it already sent. `maxResults` limits the total number
+ * of items across all pages. Mirrors Python's `cursor_pages`.
  */
 export async function* cursorPages(
   fetchPage: PageFetch,
+  maxResults?: number,
   shape: PageShape = HAS_MORE_PAGES,
 ): AsyncGenerator<unknown[], void> {
+  if (maxResults !== undefined && maxResults <= 0) return
+  let remaining = maxResults
   const seen = new Set<string>()
   let cursor: string | null = null
   for (;;) {
     const data = await fetchPage(cursor)
     const page = data[shape.itemsKey]
-    yield Array.isArray(page) ? (page as unknown[]) : []
+    const items = Array.isArray(page) ? (page as unknown[]) : []
+    if (remaining !== undefined) {
+      if (items.length >= remaining) {
+        yield items.slice(0, remaining)
+        return
+      }
+      remaining -= items.length
+    }
+    yield items
     cursor = shape.nextCursor(data)
     if (cursor === null) return
     if (seen.has(cursor)) throw new PaginationStalledError(cursor)

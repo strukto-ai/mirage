@@ -28,7 +28,11 @@ def has_more_cursor(data: Mapping[str, Any]) -> str | None:
         data (Mapping[str, Any]): one decoded reply.
     """
     cursor = data.get("next_cursor")
-    if not data.get("has_more") or not isinstance(cursor, str) or not cursor:
+    if (
+        data.get("has_more") is not True
+        or not isinstance(cursor, str)
+        or not cursor
+    ):
         return None
     return cursor
 
@@ -91,19 +95,19 @@ async def cursor_items(
     Raises:
         PaginationStalledError: the endpoint repeated a cursor.
     """
-    if max_results is not None and max_results <= 0:
-        return []
     collected: list[Any] = []
-    async with aclosing(cursor_pages(fetch_page, shape=shape)) as pages:
+    pages = cursor_pages(fetch_page, max_results, shape=shape)
+    async with aclosing(pages):
         async for page in pages:
             collected.extend(page)
-            if max_results is not None and len(collected) >= max_results:
-                return collected[:max_results]
     return collected
 
 
 async def cursor_pages(
-    fetch_page: PageFetch, *, shape: PageShape = HAS_MORE_PAGES
+    fetch_page: PageFetch,
+    max_results: int | None = None,
+    *,
+    shape: PageShape = HAS_MORE_PAGES,
 ) -> AsyncGenerator[list[Any], None]:
     """Each page's items from a cursor-paginated endpoint, the next page
     fetched only when the caller pulls it.
@@ -111,17 +115,27 @@ async def cursor_pages(
     Args:
         fetch_page (PageFetch): performs one page request; receives the
             cursor to resume from, or None for the first page.
+        max_results (int | None): total item limit across all pages.
         shape (PageShape): where the reply keeps its items and cursor.
 
     Raises:
         PaginationStalledError: the endpoint repeated a cursor.
     """
+    if max_results is not None and max_results <= 0:
+        return
+    remaining = max_results
     seen: set[str] = set()
     cursor: str | None = None
     while True:
         data = await fetch_page(cursor)
         page = data.get(shape.items_key)
-        yield page if isinstance(page, list) else []
+        items = page if isinstance(page, list) else []
+        if remaining is not None:
+            if len(items) >= remaining:
+                yield items[:remaining]
+                return
+            remaining -= len(items)
+        yield items
         cursor = shape.next_cursor(data)
         if cursor is None:
             return

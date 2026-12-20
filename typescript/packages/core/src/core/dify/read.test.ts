@@ -20,7 +20,7 @@ import { DifyVFS } from '../../vfs/dify/dify.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { DifyDataset, SEGMENTS } from '../../../tests/core/dify/dataset.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
-import { read, readStream } from './read.ts'
+import { read, readStream, segmentText } from './read.ts'
 
 const GUIDE = '/knowledge/guides/quickstart'
 const decoder = new TextDecoder()
@@ -58,6 +58,27 @@ async function guideRow(): Promise<FileStat> {
 }
 
 // Mirrors test_read.py.
+it.each([
+  { content: null, text: '' },
+  { content: false, text: 'false' },
+  { content: 12, text: '12' },
+  { content: 'é', text: 'é' },
+  { content: { x: 1 }, text: '' },
+])('renders segment content $content as scalar text', ({ content, text }) => {
+  expect(segmentText({ content })).toBe(text)
+})
+
+it('validates an empty window without requesting segments', async () => {
+  const accessor = dataset.accessor()
+  await expect(read(accessor, spec(GUIDE), null, { size: 0 })).rejects.toMatchObject({
+    code: 'ENOENT',
+  })
+  await expect(read(accessor, spec('/knowledge'), null, { size: 0 })).rejects.toMatchObject({
+    code: 'EISDIR',
+  })
+  expect(await dataset.run.params('GET', SEGMENTS)).toEqual([])
+})
+
 it('reads a document from its segments', async () => {
   const data = await read(dataset.accessor(), spec(GUIDE), await guideRow())
 
@@ -87,3 +108,22 @@ it('separates the pages of a stream with one newline', async () => {
   expect(chunks.slice(-2)).toEqual(['\n', 'line 100'])
   expect((await dataset.run.params('GET', SEGMENTS)).map((p) => p.page)).toEqual(['1', '2'])
 })
+
+it.each([
+  { offset: 0, size: 0, pages: [] },
+  { offset: 1, size: 4, pages: ['1'] },
+  { offset: 0, size: 299, pages: ['1'] },
+  { offset: 298, size: 3, pages: ['1', '2'] },
+  { offset: 300, size: undefined, pages: ['1', '2'] },
+])(
+  'reads only the pages needed for byte window $offset, $size',
+  async ({ offset, size, pages }) => {
+    const texts = Array.from({ length: 101 }, () => 'é')
+    await dataset.segments('doc-1', texts)
+    const options = size === undefined ? { offset } : { offset, size }
+    const data = await read(dataset.accessor(), spec(GUIDE), await guideRow(), options)
+    const expected = new TextEncoder().encode(texts.join('\n')).slice(offset)
+    expect(data).toEqual(expected.slice(0, size))
+    expect((await dataset.run.params('GET', SEGMENTS)).map((p) => p.page)).toEqual(pages)
+  },
+)

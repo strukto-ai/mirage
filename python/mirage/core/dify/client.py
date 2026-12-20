@@ -1,8 +1,9 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Any
 
 from mirage.accessor.dify import DifyAccessor
 from mirage.core.api.client import RetryPolicy, api_request, status_error
+from mirage.utils.records import records
 from mirage.vfs.secrets import reveal_secret
 
 
@@ -60,27 +61,18 @@ async def list_all_documents(accessor: DifyAccessor) -> list[dict[str, Any]]:
             f"/datasets/{accessor.config.dataset_id}/documents",
             {"page": page, "limit": 100},
         )
-        for document in payload.get("data") or []:
+        for document in records(payload.get("data")):
             if is_visible_document(document):
                 documents.append(document)
-        if not payload.get("has_more"):
+        if payload.get("has_more") is not True:
             return documents
         page += 1
-
-
-async def get_document_segments(
-    accessor: DifyAccessor, document_id: str
-) -> list[dict[str, Any]]:
-    segments: list[dict[str, Any]] = []
-    async for page in iter_segment_pages(accessor, document_id):
-        segments.extend(page)
-    return segments
 
 
 async def iter_segment_pages(
     accessor: DifyAccessor,
     document_id: str,
-) -> AsyncIterator[list[dict[str, Any]]]:
+) -> AsyncGenerator[list[dict[str, Any]], None]:
     page = 1
     while True:
         payload = await dify_get(
@@ -96,8 +88,8 @@ async def iter_segment_pages(
                 "enabled": "true",
             },
         )
-        yield payload.get("data") or []
-        if not payload.get("has_more"):
+        yield records(payload.get("data"))
+        if payload.get("has_more") is not True:
             return
         page += 1
 

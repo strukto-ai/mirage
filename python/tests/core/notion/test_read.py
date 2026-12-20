@@ -19,6 +19,7 @@ from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.vfs.notion.notion import NotionVFS
 from mirage.workspace import Workspace
+from tests.fixtures.notion_workspace import CHILDREN, PAGE, TOP
 
 READ = importlib.import_module("mirage.core.notion.read")
 FIXTURES = Path(__file__).parents[4] / "integ/fixtures/notion"
@@ -99,6 +100,26 @@ def path():
 @pytest.fixture
 def parent():
     return FileStat(name="DS__ds", type=FileType.DIRECTORY)
+
+
+@pytest.mark.asyncio
+async def test_page_reads_page_and_blocks_once(
+    notion_workspace, notion_accessor
+):
+    name = f"Top1__{TOP}"
+    virtual = f"/pages/{name}/page.json"
+    path = PathSpec(
+        virtual=virtual, vfs_path=virtual[1:], directory=f"/pages/{name}"
+    )
+    parent = FileStat(name=name, type=FileType.DIRECTORY)
+    page = json.loads(await READ.read(notion_accessor, path, None, parent))
+    assert page["page_id"] == TOP
+    assert page["title"] == "Top1"
+    assert [block["id"] for block in page["blocks"]] == ["b-top1"]
+    assert await notion_workspace.paths(PAGE) == [f"/v1/pages/{TOP}"]
+    assert await notion_workspace.paths(CHILDREN) == [
+        f"/v1/blocks/{TOP}/children"
+    ]
 
 
 @pytest.mark.asyncio

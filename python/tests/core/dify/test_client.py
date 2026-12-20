@@ -287,7 +287,7 @@ async def test_dify_post_sends_json_and_retries_server_error(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_get_document_segments_paginates_with_server_filters():
+async def test_segment_pages_paginate_with_server_filters():
     segments_url = f"{DOCUMENTS}/doc-1/segments"
     page_1 = f"{segments_url}?enabled=true&limit=100&page=1&status=completed"
     page_2 = f"{segments_url}?enabled=true&limit=100&page=2&status=completed"
@@ -308,15 +308,18 @@ async def test_get_document_segments_paginates_with_server_filters():
             },
         )
         try:
-            segments = await client.get_document_segments(
-                dify_accessor, "doc-1"
-            )
+            pages = [
+                batch
+                async for batch in client.iter_segment_pages(
+                    dify_accessor, "doc-1"
+                )
+            ]
         finally:
             await dify_accessor.close()
         first = m.requests[("GET", URL(page_1))]
         second = m.requests[("GET", URL(page_2))]
 
-    assert [item["content"] for item in segments] == ["first", "second"]
+    assert pages == [[{"content": "first"}], [{"content": "second"}]]
     assert first[0].kwargs["params"] == {
         "page": 1,
         "limit": 100,

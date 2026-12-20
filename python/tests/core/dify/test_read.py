@@ -1,7 +1,27 @@
 import pytest
 
 from mirage.core.dify import read, tree
+from mirage.types import PathSpec
 from tests.fixtures.dify_dataset import SEGMENTS
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [(None, ""), (False, "false"), (12, "12"), ("é", "é"), ({"x": 1}, "")],
+)
+def test_segment_content_uses_scalar_text(value, text):
+    assert read.segment_text({"content": value}) == text
+
+
+@pytest.mark.asyncio
+async def test_empty_window_validates_the_file_without_requesting_segments(
+    dify_dataset, dify_accessor, guide_path
+):
+    with pytest.raises(FileNotFoundError):
+        await read.read(dify_accessor, guide_path, size=0)
+    with pytest.raises(IsADirectoryError):
+        await read.read(dify_accessor, PathSpec.from_str_path("/"), size=0)
+    assert await dify_dataset.run.params("GET", SEGMENTS) == []
 
 
 @pytest.mark.asyncio
@@ -49,3 +69,29 @@ async def test_read_stream_separates_pages_with_single_newline(
         "1",
         "2",
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "offset,size,pages",
+    [
+        (0, 0, []),
+        (1, 4, ["1"]),
+        (0, 299, ["1"]),
+        (298, 3, ["1", "2"]),
+        (300, None, ["1", "2"]),
+    ],
+)
+async def test_document_windows_stop_at_the_last_needed_page(
+    dify_dataset, dify_accessor, guide_path, offset, size, pages
+):
+    texts = ["é"] * 101
+    await dify_dataset.segments("doc-1", texts)
+    rows = await tree.load_tree(dify_accessor)
+    row = next(r for r in rows["/guides"] if r.name == "quickstart")
+    data = await read.read(dify_accessor, guide_path, offset, size, row)
+    expected = "\n".join(texts).encode()[offset:]
+    assert data == expected[:size]
+    assert [
+        p["page"] for p in await dify_dataset.run.params("GET", SEGMENTS)
+    ] == pages

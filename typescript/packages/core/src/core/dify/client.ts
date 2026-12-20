@@ -118,14 +118,3 @@ export async function* iterSegmentPages(
     page += 1
   }
 }
-
-export async function getDocumentSegments(
-  accessor: DifyAccessor,
-  documentId: string,
-): Promise<Record<string, unknown>[]> {
-  const segments: Record<string, unknown>[] = []
-  for await (const pageSegments of iterSegmentPages(accessor, documentId)) {
-    for (const item of pageSegments) segments.push(item)
-  }
-  return segments
-}
