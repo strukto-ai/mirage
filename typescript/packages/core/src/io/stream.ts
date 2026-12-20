@@ -344,6 +344,7 @@ export function rechunk(source: ByteSource, size: number): OutputStream {
   const cursor = ensureStream(source)[Symbol.asyncIterator]()
   const input = { cursor, exhausted: false }
   return new OutputStream(rechunkParts(input, size), async () => {
-    if (!input.exhausted) await closeQuietly(cursor.return === undefined ? source : cursor)
+    if (!input.exhausted) await closeQuietly(cursor)
+    if (!Object.is(source, cursor)) await closeQuietly(source)
   })
 }

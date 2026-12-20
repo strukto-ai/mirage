@@ -233,15 +233,20 @@ async function closeRechunkOnce(): Promise<void> {
   expect(closed).toHaveBeenCalledTimes(1)
 }
 
-async function drainRechunk(): Promise<void> {
+async function closeRechunkOwner(stop: 'early' | 'tail' | 'end'): Promise<void> {
   const cursor = yieldBytes(encode('abcdef'))
   const closed = vi.spyOn(cursor, 'return')
-  const source = { [Symbol.asyncIterator]: vi.fn().mockReturnValue(cursor) }
+  const source = {
+    [Symbol.asyncIterator]: vi.fn().mockReturnValue(cursor),
+    return: vi.fn().mockResolvedValue(undefined),
+  }
   const stream = rechunk(source, 4)
   expect((await stream.next()).value).toEqual(encode('abcd'))
-  expect((await stream.next()).value).toEqual(encode('ef'))
+  if (stop !== 'early') expect((await stream.next()).value).toEqual(encode('ef'))
+  if (stop === 'end') expect((await stream.next()).done).toBe(true)
   await stream.return()
-  expect(closed).not.toHaveBeenCalled()
+  expect(closed).toHaveBeenCalledTimes(stop === 'early' ? 1 : 0)
+  expect(source.return).toHaveBeenCalledTimes(1)
 }
 
 async function closeFailedRechunk(): Promise<void> {
@@ -255,7 +260,10 @@ async function closeFailedRechunk(): Promise<void> {
 describe('rechunk', () => {
   it('rejects a size that would never advance', rejectEmptyChunkSize)
   it('closes a partly consumed source once', closeRechunkOnce)
-  it('leaves an exhausted iterator alone when closed on its final short block', drainRechunk)
+  it.each(['early', 'tail', 'end'] as const)(
+    'releases the owner and only cancels a live iterator on close (%s)',
+    closeRechunkOwner,
+  )
   it('closes the actual iterator on a failed read', closeFailedRechunk)
   it('cuts a large block into views of it and joins short ones', async () => {
     const big = Uint8Array.from({ length: 10 }, (_, i) => i)
