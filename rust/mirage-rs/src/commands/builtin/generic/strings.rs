@@ -1,3 +1,5 @@
+use std::io::Write as _;
+
 use serde::Deserialize;
 
 use crate::{Stream, StreamError, commands::builtin::utils::number, parse_config};
@@ -107,7 +109,7 @@ struct Strings {
     radix: Option<char>,
     separator: Vec<u8>,
     prefix: Vec<u8>,
-    /// The input from `base` on, which a start not yet settled may read.
+    /// A short one-byte run, or the wide input a start may still read.
     buf: Vec<u8>,
     base: u64,
     /// The next start to try.
@@ -149,42 +151,54 @@ impl Strings {
     fn header(&self, at: u64, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.prefix);
         match self.radix {
-            Some('o') => out.extend_from_slice(format!("{at:7o} ").as_bytes()),
-            Some('d') => out.extend_from_slice(format!("{at:7} ").as_bytes()),
-            Some('x') => out.extend_from_slice(format!("{at:7x} ").as_bytes()),
-            _ => {}
+            Some('o') => write!(out, "{at:7o} "),
+            Some('d') => write!(out, "{at:7} "),
+            Some('x') => write!(out, "{at:7x} "),
+            _ => return,
         }
+        .expect("writing to a byte vector");
     }
 
-    /// Settle what the input on hand decides, keeping what a start not
-    /// yet settled may still read. One-byte characters go out a run at a
-    /// time. A push per byte stores the vector's length each time, and that
-    /// store stalls behind the byte's own when the buffer sits in a
-    /// transparent huge page, where glibc 2.42 and later leave it once the
-    /// heap has grown.
-    fn scan(&mut self, out: &mut Vec<u8>) {
+    /// One-byte runs have no competing alignments. Only a run that
+    /// crosses a chunk boundary below the minimum needs to be saved.
+    fn scan_bytes(&mut self, input: &[u8], out: &mut Vec<u8>) {
+        let mut start = 0;
+        while start < input.len() {
+            let rest = &input[start..];
+            let len = rest
+                .iter()
+                .position(|&b| !self.printable(u32::from(b)))
+                .unwrap_or(rest.len());
+            let ended = len < rest.len();
+            if self.printing.is_some() || (self.buf.len() + len) as u64 >= self.min_len {
+                if self.printing.is_none() {
+                    self.header(self.base + start as u64 - self.buf.len() as u64, out);
+                    out.append(&mut self.buf);
+                }
+                out.extend_from_slice(&rest[..len]);
+                if ended {
+                    out.extend_from_slice(&self.separator);
+                    self.printing = None;
+                } else {
+                    self.printing = Some(self.base + input.len() as u64);
+                }
+            } else if !ended {
+                self.buf.extend_from_slice(rest);
+            }
+            if ended {
+                self.buf.clear();
+            }
+            start += len + usize::from(ended);
+        }
+        self.base += input.len() as u64;
+    }
+
+    /// Wide characters may start at any byte. Keep the bytes that
+    /// another alignment may still read.
+    fn scan_wide(&mut self, out: &mut Vec<u8>) {
         let width = self.width as u64;
         loop {
             if let Some(mut at) = self.printing {
-                if self.width == 1 {
-                    let from = usize::try_from(at - self.base).unwrap_or(usize::MAX);
-                    let rest = self.buf.get(from..).unwrap_or_default();
-                    let run = rest
-                        .iter()
-                        .position(|&byte| !self.printable(u32::from(byte)))
-                        .unwrap_or(rest.len());
-                    let ended = run < rest.len();
-                    out.extend_from_slice(&rest[..run]);
-                    at += run as u64;
-                    if ended {
-                        out.extend_from_slice(&self.separator);
-                        self.printing = None;
-                        self.pos = at + 1;
-                        continue;
-                    }
-                    self.printing = Some(at);
-                    break;
-                }
                 while let Some(c) = self.char_at(at) {
                     if !self.printable(c) {
                         out.extend_from_slice(&self.separator);
@@ -223,15 +237,10 @@ impl Strings {
             }
             if count >= self.min_len {
                 self.header(self.pos, out);
-                if self.width == 1 {
-                    let from = (self.pos - self.base) as usize;
-                    out.extend_from_slice(&self.buf[from..(at - self.base) as usize]);
-                } else {
-                    let mut from = self.pos;
-                    while from < at {
-                        out.push(self.char_at(from).unwrap_or_default() as u8);
-                        from += width;
-                    }
+                let mut from = self.pos;
+                while from < at {
+                    out.push(self.char_at(from).unwrap_or_default() as u8);
+                    from += width;
                 }
                 self.printing = Some(at);
                 continue;
@@ -254,12 +263,18 @@ impl Strings {
 
 impl Stream for Strings {
     fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
-        self.buf.extend_from_slice(input);
-        self.scan(out);
+        if self.width == 1 {
+            self.scan_bytes(input, out);
+        } else {
+            self.buf.extend_from_slice(input);
+            self.scan_wide(out);
+        }
+        crate::release_capacity(&mut self.buf);
         Ok(())
     }
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        self.buf = Vec::new();
         if self.printing.take().is_some() {
             out.extend_from_slice(&self.separator);
         }
@@ -303,6 +318,19 @@ mod tests {
         assert_eq!(strings(r#"{"encoding": "b"}"#), b"hijk\nwxyz\n");
         assert_eq!(strings(r#"{"encoding": "L"}"#), b"zABCD\n");
         assert_eq!(strings(r#"{"encoding": "B"}"#), b"ABCD\n");
+    }
+
+    #[test]
+    fn runs_keep_their_start_offset_and_emit_once_at_the_minimum() {
+        let input = b"abc\0defg\0hijkl\xff\0mnop";
+        let config = r#"{"min_len":"4","encoding":"S","radix":"d","separator":"|"}"#;
+        for size in 1..=input.len() {
+            let chunks: Vec<_> = input.chunks(size).collect();
+            assert_eq!(
+                run("strings", config, &chunks).0,
+                b"      4 defg|      9 hijkl\xff|     16 mnop|"
+            );
+        }
     }
 
     #[test]

@@ -66,6 +66,7 @@ fn filter_memory(kind: &str, config: &[u8], begin: &[u8], chunk: &[u8], bytes: u
 
 #[test]
 fn short_records_bound_allocation_volume_and_live_input() {
+    display_allocations();
     read_request_allocations();
     whole_file_reply_is_not_copied();
     giant_record_growth();
@@ -309,6 +310,40 @@ fn short_records_bound_allocation_volume_and_live_input() {
         largest < RECORD,
         "CRLF record selection reallocated {largest} bytes for a {RECORD}-byte record",
     );
+}
+
+fn display_allocations() {
+    let config = br#"{"tabs":[],"initial_only":false}"#;
+    let tabs = vec![b'\t'; 16 * 1024];
+    filter_memory("expand", config, b"", &tabs, 4 * 1024 * 1024);
+
+    let chunk = vec![b'x'; 16 * 1024];
+    let mut stream = mirage_rs::open("strings", br#"{"min_len":"4194305"}"#).unwrap();
+    let baseline = LIVE.load(Ordering::Relaxed);
+    let mut out = Vec::new();
+    for _ in 0..256 {
+        stream.feed(&chunk, &mut out).unwrap();
+    }
+    stream.feed(b"\0", &mut out).unwrap();
+    let live = LIVE.load(Ordering::Relaxed).saturating_sub(baseline);
+    assert!(out.is_empty());
+    assert!(
+        live < 512 * 1024,
+        "strings kept {live} bytes after a short run"
+    );
+
+    let input: Vec<u8> = (0..=255).cycle().take(16 * 1024).collect();
+    let config = br#"{"options":[["no_squeezing",true],["one_byte_char",true],["format","16/1 \"%3_u \""]],"operands":[],"stdin_name":"hexdump"}"#;
+    let mut stream = mirage_rs::open("hexdump", config).unwrap();
+    stream.request(&mut out).unwrap();
+    stream.respond(b"{}", &input, &mut out).unwrap();
+    ALLOCATION_CALLS.store(0, Ordering::Relaxed);
+    while stream.busy() {
+        stream.drain(&mut out).unwrap();
+    }
+    let calls = ALLOCATION_CALLS.load(Ordering::Relaxed);
+    assert!(out.len() >= input.len() * 6);
+    assert!(calls < 100, "hexdump made {calls} allocations for 16 KiB");
 }
 
 fn read_request_allocations() {

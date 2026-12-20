@@ -286,6 +286,14 @@ impl Expand {
                     return;
                 }
             }
+            // A full window can also consume the last byte. In that
+            // case busy() is false and no drain will retire the input.
+            let Some(&byte) = self.input.get(self.at) else {
+                self.input.clear();
+                crate::release_capacity(&mut self.input);
+                self.at = 0;
+                return;
+            };
             if out.len() >= limit {
                 return;
             }
@@ -302,11 +310,6 @@ impl Expand {
                 self.at += plain;
                 continue;
             }
-            let Some(&byte) = self.input.get(self.at) else {
-                self.input.clear();
-                self.at = 0;
-                return;
-            };
             self.at += 1;
             match byte {
                 b'\t' if self.leading || !self.initial_only => {
@@ -453,10 +456,14 @@ impl Stream for Unexpand {
                         out.push(b'\t');
                     }
                     self.blanks.clear();
+                    crate::release_capacity(&mut self.blanks);
                 }
                 continue;
             }
-            out.append(&mut self.blanks);
+            if !self.blanks.is_empty() {
+                out.append(&mut self.blanks);
+                crate::release_capacity(&mut self.blanks);
+            }
             out.push(byte);
             if blank {
                 self.converting = false;
@@ -540,6 +547,30 @@ mod tests {
         assert_eq!(
             expand(tabs(&[1, 3], 0, 0), true, b"\ta\tb\n \tc\n"),
             b" a\tb\n   c\n"
+        );
+    }
+
+    #[test]
+    fn exact_windows_end_before_the_next_input() {
+        let config = br#"{"tabs":[],"initial_only":false}"#;
+        let mut stream = open("expand", config).unwrap();
+        let mut out = Vec::new();
+        for input in [vec![b'x'; super::OUTPUT], vec![b'\t'; super::OUTPUT / 4]] {
+            stream.feed(&input, &mut out).unwrap();
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+        }
+        stream.feed(b"x\ty\n", &mut out).unwrap();
+        stream.finish(&mut out).unwrap();
+        assert_eq!(
+            out,
+            [
+                vec![b'x'; super::OUTPUT],
+                vec![b' '; super::OUTPUT * 2],
+                b"x       y\n".to_vec()
+            ]
+            .concat()
         );
     }
 

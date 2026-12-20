@@ -436,7 +436,6 @@ struct Dump {
     address: u64,
     block: Vec<u8>,
     previous: Vec<u8>,
-    shown: bool,
     starred: bool,
     showing: Option<Showing>,
     held: VecDeque<Piece>,
@@ -502,18 +501,18 @@ impl Dump {
     fn full(&mut self, block: &[u8], sink: &mut Sink) {
         let address = self.address;
         self.address += block.len() as u64;
-        let repeated = !self.verbose && self.shown && self.previous == block;
-        self.previous.clear();
-        self.previous.extend_from_slice(block);
-        self.shown = true;
-        if repeated {
-            if !self.starred {
-                sink.bytes(b"*\n");
-                self.starred = true;
+        if !self.verbose {
+            if self.previous == block {
+                if !self.starred {
+                    sink.bytes(b"*\n");
+                    self.starred = true;
+                }
+                return;
             }
-            return;
+            self.previous.clear();
+            self.previous.extend_from_slice(block);
+            self.starred = false;
         }
-        self.starred = false;
         let mut cursor = Cursor::default();
         if !self.layout.show(block, address, None, &mut cursor, sink) {
             self.showing = Some(Showing {
@@ -722,7 +721,6 @@ impl Hexdump {
             address: self.skip,
             block: Vec::new(),
             previous: Vec::new(),
-            shown: false,
             starred: false,
             showing: None,
             held: VecDeque::new(),

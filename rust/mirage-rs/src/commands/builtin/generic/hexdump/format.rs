@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 
+use crate::utils::quote::{dump_char, named_byte};
 use crate::workspace::executor::builtins::printf::number::{
     Rendered, render_float, render_integer_into,
 };
@@ -30,13 +31,6 @@ pub(super) const TWO_BYTES_OCTAL: &[&[u8]] =
 pub(super) const TWO_BYTES_HEX: &[&[u8]] = &[
     b"\"%07.7_Ax\\n\"",
     b"\"%07.7_ax \" 8/2 \"   %04x \" \"\\n\"",
-];
-
-/// The names `%_u` shows for the control characters.
-const NAMES: [&[u8]; 32] = [
-    b"nul", b"soh", b"stx", b"etx", b"eot", b"enq", b"ack", b"bel", b"bs", b"ht", b"lf", b"vt",
-    b"ff", b"cr", b"so", b"si", b"dle", b"dc1", b"dc2", b"dc3", b"dc4", b"nak", b"syn", b"etb",
-    b"can", b"em", b"sub", b"esc", b"fs", b"gs", b"rs", b"us",
 ];
 
 /// What a conversion shows.
@@ -557,19 +551,7 @@ pub(super) fn render(print: &Print, data: &[u8], address: u64, sink: &mut Sink) 
         }
         Kind::Escaped => {
             let byte = data.first().copied().unwrap_or(0);
-            let shown: Vec<u8> = match byte {
-                0 => b"\\0".to_vec(),
-                0x07 => b"\\a".to_vec(),
-                0x08 => b"\\b".to_vec(),
-                0x0c => b"\\f".to_vec(),
-                b'\n' => b"\\n".to_vec(),
-                b'\r' => b"\\r".to_vec(),
-                b'\t' => b"\\t".to_vec(),
-                0x0b => b"\\v".to_vec(),
-                0x20..=0x7e => vec![byte],
-                _ => format!("{byte:03o}").into_bytes(),
-            };
-            text(&shown, print, sink);
+            text(dump_char(byte, &mut [0; 3]), print, sink);
         }
         Kind::Printable => {
             let byte = data.first().copied().unwrap_or(0);
@@ -582,13 +564,15 @@ pub(super) fn render(print: &Print, data: &[u8], address: u64, sink: &mut Sink) 
         }
         Kind::Named => {
             let byte = data.first().copied().unwrap_or(0);
-            let shown: Vec<u8> = match byte {
-                0x00..=0x1f => NAMES[usize::from(byte)].to_vec(),
-                0x7f => b"del".to_vec(),
-                0x20..=0x7e => vec![byte],
-                _ => format!("{byte:02x}").into_bytes(),
-            };
-            text(&shown, print, sink);
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            match byte {
+                0..=127 => text(named_byte(&byte), print, sink),
+                _ => text(
+                    &[HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]],
+                    print,
+                    sink,
+                ),
+            }
         }
     }
 }
