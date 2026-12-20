@@ -817,10 +817,10 @@ async def test_a_walk_across_mounts_reads_no_tree_a_mount_sits_under():
 
 
 class ListedRAM(TreeRAM):
-    """A remote mount that records its listings and stats; a listing
-    waits for a sibling's to arrive, a bounded number of loop turns so
-    listings made one at a time still finish, counting how many run at
-    once."""
+    """A remote mount that records its listings and stats, counting how
+    many run at once; a listing yields a turn, so one too many is
+    counted, then waits for a sibling's to arrive, a bounded number of
+    turns so listings made one at a time still finish."""
 
     concurrent_reads = 2
     index_ttl = 600
@@ -840,9 +840,9 @@ class ListedRAM(TreeRAM):
         self.peak = max(self.peak, self.in_flight)
         try:
             for _ in range(200):
+                await asyncio.sleep(0)
                 if self.in_flight >= self.concurrent_reads:
                     break
-                await asyncio.sleep(0)
             return await super().readdir(path)
         finally:
             self.in_flight -= 1
