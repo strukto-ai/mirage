@@ -46,7 +46,11 @@ from mirage.utils.clock import ManualClock
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from mirage.workspace.dispatcher.read_batch import HeldFile, ReadBatch
+from mirage.workspace.dispatcher.read_batch import (
+    READ_AHEAD_BYTES,
+    HeldFile,
+    ReadBatch,
+)
 from mirage.workspace.files import Files
 from mirage.workspace.planner.constants import WALK_ROWS
 from mirage.workspace.types import MountRow
@@ -622,6 +626,53 @@ async def test_a_read_passing_a_report_is_left_to_the_dispatcher():
     assert (await ahead.dispatch("read", c))[0] == b"held"
     assert reads == [("/r/a", None), ("/r/b", report)]
     assert report.completed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sizes", ["unsized", "known_tail", "outlier"])
+async def test_held_batches_learn_unsized_files_in_one_walk(sizes):
+    changes = RecentChanges(ManualClock(), 1)
+    rows: dict[str, FileStat] = {}
+    files: dict[str, bytes] = {}
+    batches: list[list[str]] = []
+    for i in range(100):
+        key = f"f{i:03}"
+        size = 20_000
+        if sizes == "outlier":
+            size = READ_AHEAD_BYTES - 7 if i == 3 else 1
+        known = sizes == "known_tail" and i >= 8
+        files[f"/r/{key}"] = bytes(1 if known else size)
+        rows[key] = FileStat(
+            name=key, type=FileType.FILE, size=1 if known else None
+        )
+
+    async def inner(
+        name: str, path: PathSpec, **options: Any
+    ) -> tuple[Any, IOResult]:
+        if name == "read_tree":
+            return rows, IOResult()
+        assert name == "batch_read" and options["hold"]
+        paths = [p.virtual for p in (path, *options["paths"])]
+        batches.append(paths)
+        assert sum(len(files[p]) for p in paths) <= READ_AHEAD_BYTES
+        held = {p: HeldFile(p, files[p]) for p in paths}
+        return ReadBatch(
+            holds=True, held=held, changes=changes, count=changes.count
+        ), IOResult()
+
+    ahead = ReadAhead(inner, [])
+    ahead.reads_every()
+    await ahead.dispatch("read_tree", _path("/r"))
+    for name, body in files.items():
+        assert (await ahead.dispatch("read", _path(name)))[0] is body
+    assert [p for batch in batches for p in batch] == list(files)
+    widths = [len(batch) for batch in batches]
+    if sizes == "known_tail":
+        assert widths == [8, 64, 28]
+    elif sizes == "unsized":
+        assert widths == [8, 52, 40]
+    else:
+        assert min(widths[:-1]) >= 8 and len(widths) == 3
 
 
 @pytest.mark.asyncio

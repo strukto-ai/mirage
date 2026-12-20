@@ -267,6 +267,8 @@ const LISTINGS = 16
 class Run {
   sent = 0
   latest = 0
+  unsizedBytes = 0
+  samples = 0
   last: number | null = null
   order: Map<string, number> | null = null
   reach = -1
@@ -536,7 +538,7 @@ export class ReadAhead {
         const row = this.stats.get(name) ?? run.rows?.get(name)
         if (row !== undefined) found.set(name, row)
       }
-      if (held) names = fitting(names, found)
+      if (held) names = fitting(names, found, run.unsizedBytes)
       run.sent =
         reads === null ? start + names.length : sentPast(run, start, names, window, scanned)
       while (run.sent < run.names.length && run.warming.has(run.names[run.sent] ?? '')) {
@@ -583,7 +585,19 @@ export class ReadAhead {
         return this.warmed(path, served)
       }
     }
-    return served ? batch.take(path.virtual) : null
+    const data = served ? batch.take(path.virtual) : null
+    if (data !== null) {
+      const row = this.stats.get(path.virtual) ?? run.rows?.get(path.virtual)
+      if (row?.size == null) {
+        // Average the first half-batch, then give each new sample the same
+        // weight. Cap its size so one outlier cannot shrink an unsized batch
+        // below the initial width.
+        const sample = Math.min(data.byteLength, READ_AHEAD_BYTES / READ_AHEAD)
+        run.samples = Math.min(run.samples + 1, READ_AHEAD / 2)
+        run.unsizedBytes = Math.floor((run.unsizedBytes * (run.samples - 1) + sample) / run.samples)
+      }
+    }
+    return data
   }
 
   // Forget what `run` sent before the command knew its mount holds its data,
@@ -784,14 +798,17 @@ function sentPast(
 }
 
 /**
- * The first of `names` whose sizes, where `rows` knows them, fit in what one
- * held batch reads (READ_AHEAD_BYTES); at least one. Mirrors Python's
- * `_fitting`.
+ * The first of `names` that fit one held batch, at least one. Only files
+ * without a size use this run's estimate. Mirrors Python's `_fitting`.
  */
-function fitting(names: string[], rows: ReadonlyMap<string, FileStat>): string[] {
+function fitting(
+  names: string[],
+  rows: ReadonlyMap<string, FileStat>,
+  unsizedBytes: number,
+): string[] {
   let room = READ_AHEAD_BYTES
   for (const [i, name] of names.entries()) {
-    const size = rows.get(name)?.size ?? 0
+    const size = rows.get(name)?.size ?? unsizedBytes
     if (i > 0 && size > room) return names.slice(0, i)
     room -= size
   }

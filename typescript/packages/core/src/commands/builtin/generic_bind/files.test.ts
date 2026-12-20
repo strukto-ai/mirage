@@ -28,7 +28,11 @@ import { ManualClock } from '../../../utils/clock.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../vfs/types.ts'
-import { type HeldFile, ReadBatch } from '../../../workspace/dispatcher/read_batch.ts'
+import {
+  type HeldFile,
+  READ_AHEAD_BYTES,
+  ReadBatch,
+} from '../../../workspace/dispatcher/read_batch.ts'
 import { Files } from '../../../workspace/files.ts'
 import type { MountRow } from '../../../workspace/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -687,6 +691,56 @@ it('leaves a read passing a report to the dispatcher', async () => {
   ])
   expect(report.completed).toBe(true)
 })
+
+it.each(['unsized', 'known_tail', 'outlier'])(
+  'learns unsized files in one walk (%s)',
+  async (sizes) => {
+    const changes = new RecentChanges(new ManualClock(), 1)
+    const rows = new Map<string, FileStat>()
+    const files = new Map<string, Uint8Array>()
+    const batches: string[][] = []
+    for (let i = 0; i < 100; i++) {
+      const key = `f${String(i).padStart(3, '0')}`
+      let size = 20_000
+      if (sizes === 'outlier') size = i === 3 ? READ_AHEAD_BYTES - 7 : 1
+      const known = sizes === 'known_tail' && i >= 8
+      files.set(`/r/${key}`, new Uint8Array(known ? 1 : size))
+      rows.set(key, stat({ name: key, size: known ? 1 : null }))
+    }
+    const inner: DispatchFn = (name, p, _args, kwargs = {}) => {
+      if (name === 'read_tree') return Promise.resolve([rows, new IOResult()])
+      expect(name).toBe('batch_read')
+      expect(kwargs.hold).toBe(true)
+      const paths = [p, ...(kwargs.paths as PathSpec[])].map((path) => path.virtual)
+      batches.push(paths)
+      const held = new Map<string, HeldFile>()
+      let bytes = 0
+      for (const path of paths) {
+        const data = files.get(path)
+        if (data === undefined) throw new Error(path)
+        bytes += data.byteLength
+        held.set(path, { followed: path, data })
+      }
+      expect(bytes).toBeLessThanOrEqual(READ_AHEAD_BYTES)
+      const batch = new ReadBatch({ holds: true, held, changes, count: changes.count })
+      return Promise.resolve([batch, new IOResult()])
+    }
+    const ahead = new ReadAhead(inner, [])
+    ahead.readsEvery()
+    await ahead.dispatch('read_tree', at('/r'))
+    for (const [name, body] of files) {
+      expect((await ahead.dispatch('read', at(name)))[0]).toBe(body)
+    }
+    expect(batches.flat()).toEqual([...files.keys()])
+    const widths = batches.map((batch) => batch.length)
+    if (sizes === 'known_tail') expect(widths).toEqual([8, 64, 28])
+    else if (sizes === 'unsized') expect(widths).toEqual([8, 52, 40])
+    else {
+      expect(Math.min(...widths.slice(0, -1))).toBeGreaterThanOrEqual(8)
+      expect(widths).toHaveLength(3)
+    }
+  },
+)
 
 // What a walk's subtree answers hold is bounded however large the tree: past
 // WALK_ROWS, those the reads have moved into go, oldest first, and one no read
