@@ -186,7 +186,7 @@ describe('LineRegex', () => {
   it('cancels a long automata search and reuses the matcher', async () => {
     const regex = new LineRegex(['^[a-z]+Q$'], 'extended', false, true)
     const controller = new AbortController()
-    const search = regex.extents('a'.repeat(16 << 20), controller.signal)
+    const search = regex.extents('a'.repeat(1 << 20), controller.signal)
     controller.abort()
     await expect(search).rejects.toMatchObject({ name: 'AbortError' })
     expect(await regex.extents('abcQ')).toEqual([[0, 4]])

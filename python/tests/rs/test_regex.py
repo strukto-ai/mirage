@@ -143,9 +143,14 @@ async def test_counted_extents_resume_with_unicode_offsets() -> None:
 
 
 @pytest.mark.asyncio
-async def test_long_automata_search_cancels_and_reuses_the_matcher() -> None:
+async def test_long_automata_search_cancels_and_reuses_the_matcher(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Force a loop turn between drains even on hosts that finish this
+    # search within one normal scheduling interval.
+    monkeypatch.setattr("mirage.io.yield_budget.YIELD_CALLS", 2)
     regex = LineRegex(["^[a-z]+Q$"], "extended", utf8=True)
-    task = asyncio.create_task(regex.extents("a" * (16 << 20)))
+    task = asyncio.create_task(regex.extents("a" * (1 << 20)))
     asyncio.get_running_loop().call_soon(task.cancel)
     with pytest.raises(asyncio.CancelledError):
         await task
