@@ -20,29 +20,6 @@ from mirage.shell.parse.program import ProgramNode
 from mirage.shell.types import Invocation, TSNodeLike
 
 
-def _collect_names(node: TSNodeLike, out: set[str]) -> None:
-    if node.type == "function_definition":
-        return
-    if node.type == "variable_name":
-        text = node.text
-        if text:
-            out.add(decode_text(text))
-        return
-    if node.type in constants.DECLARING_NODES:
-        for child in node.children:
-            if child.type != "variable_name":
-                _collect_names(child, out)
-        return
-    field = constants.TARGET_NAME_FIELDS.get(node.type)
-    target = node.child_by_field_name(field) if field else None
-    if target is not None and any(c.type == "+=" for c in node.children):
-        target = None
-    for child in node.children:
-        if target is not None and child.id == target.id:
-            continue
-        _collect_names(child, out)
-
-
 def walk_tree(root: TSNodeLike) -> Iterator[TSNodeLike]:
     """Every node under ``root``, ``root`` included, depth first.
 
@@ -71,11 +48,14 @@ def walk_named_outside_defs(
         skip (frozenset[str]): further node types whose subtrees the
             caller walks on their own.
     """
-    if node.type == "function_definition" or node.type in skip:
-        return
-    yield node
-    for child in node.named_children:
-        yield from walk_named_outside_defs(child, skip)
+    # An && or || chain nests one list per operator, even on a flat line.
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.type == "function_definition" or current.type in skip:
+            continue
+        yield current
+        stack.extend(reversed(current.named_children))
 
 
 def referenced_names(node: TSNodeLike) -> frozenset[str]:
@@ -96,7 +76,26 @@ def referenced_names(node: TSNodeLike) -> frozenset[str]:
         node (TSNodeLike): root node from parse().
     """
     out: set[str] = set()
-    _collect_names(node, out)
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.type == "function_definition":
+            continue
+        if current.type == "variable_name":
+            text = current.text
+            if text:
+                out.add(decode_text(text))
+            continue
+        children = current.children
+        if current.type in constants.DECLARING_NODES:
+            stack.extend(c for c in children if c.type != "variable_name")
+            continue
+        field = constants.TARGET_NAME_FIELDS.get(current.type)
+        target = current.child_by_field_name(field) if field else None
+        if target is None or any(c.type == "+=" for c in children):
+            stack.extend(children)
+        else:
+            stack.extend(c for c in children if c.id != target.id)
     return frozenset(out)
 
 

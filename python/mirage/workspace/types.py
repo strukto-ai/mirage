@@ -133,18 +133,24 @@ class ExecutionNode:
     unopened: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        d: dict[str, Any] = {}
-        if self.command is not None:
-            d["command"] = self.command
-        if self.op is not None:
-            d["op"] = self.op
-        d["stderr"] = self.stderr.decode(errors="replace")
-        d["exit_code"] = self.exit_code
-        if self.children:
-            d["children"] = [c.to_dict() for c in self.children]
-        if self.records:
-            d["records"] = [r.to_dict() for r in self.records]
-        return d
+        """Build the policy result without recursing down long command lists."""
+        result: dict[str, Any] = {}
+        pending = [(self, result)]
+        while pending:
+            node, row = pending.pop()
+            if node.command is not None:
+                row["command"] = node.command
+            if node.op is not None:
+                row["op"] = node.op
+            row["stderr"] = node.stderr.decode(errors="replace")
+            row["exit_code"] = node.exit_code
+            if node.children:
+                children: list[dict[str, Any]] = [{} for _ in node.children]
+                row["children"] = children
+                pending.extend(zip(node.children, children, strict=True))
+            if node.records:
+                row["records"] = [r.to_dict() for r in node.records]
+        return result
 
 
 class StatusWriter:

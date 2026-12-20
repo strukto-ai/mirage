@@ -25,27 +25,6 @@ export function sameNode(a: TSNodeLike, b: TSNodeLike): boolean {
   return a === b || (a.id !== undefined && a.id === b.id)
 }
 
-function collectNames(node: TSNodeLike, out: Set<string>): void {
-  if (node.type === 'function_definition') return
-  if (node.type === 'variable_name') {
-    if (node.text !== '') out.add(node.text)
-    return
-  }
-  if (constants.DECLARING_NODES.has(node.type)) {
-    for (const child of node.children) {
-      if (child.type !== 'variable_name') collectNames(child, out)
-    }
-    return
-  }
-  const field = constants.TARGET_NAME_FIELDS[node.type]
-  let target = field !== undefined ? (node.childForFieldName?.(field) ?? null) : null
-  if (target !== null && node.children.some((c) => c.type === '+=')) target = null
-  for (const child of node.children) {
-    if (target !== null && sameNode(child, target)) continue
-    collectNames(child, out)
-  }
-}
-
 /** Every node under `root`, `root` included, depth first. */
 export function* walkTree<T extends { readonly children: readonly T[] }>(root: T): Generator<T> {
   const stack = [root]
@@ -70,10 +49,16 @@ export function* walkNamedOutsideDefs(
   node: TSNodeLike,
   skip: ReadonlySet<string> = new Set(),
 ): Generator<TSNodeLike> {
-  if (node.type === 'function_definition' || skip.has(node.type)) return
-  yield node
-  for (const child of node.namedChildren) {
-    yield* walkNamedOutsideDefs(child, skip)
+  // An && or || chain nests one list per operator, even on a flat line.
+  const stack = [node]
+  for (let current = stack.pop(); current !== undefined; current = stack.pop()) {
+    if (current.type === 'function_definition' || skip.has(current.type)) continue
+    yield current
+    const children = current.namedChildren
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i]
+      if (child !== undefined) stack.push(child)
+    }
   }
 }
 
@@ -93,7 +78,25 @@ export function* walkNamedOutsideDefs(
  */
 export function referencedNames(node: TSNodeLike): ReadonlySet<string> {
   const out = new Set<string>()
-  collectNames(node, out)
+  const stack = [node]
+  for (let current = stack.pop(); current !== undefined; current = stack.pop()) {
+    if (current.type === 'function_definition') continue
+    if (current.type === 'variable_name') {
+      const text = current.text
+      if (text !== '') out.add(text)
+      continue
+    }
+    const children = current.children
+    const declaring = constants.DECLARING_NODES.has(current.type)
+    const field = constants.TARGET_NAME_FIELDS[current.type]
+    let target = field !== undefined ? (current.childForFieldName?.(field) ?? null) : null
+    if (target !== null && children.some((child) => child.type === '+=')) target = null
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i]
+      if (child === undefined || (declaring && child.type === 'variable_name')) continue
+      if (target === null || !sameNode(child, target)) stack.push(child)
+    }
+  }
   return out
 }
 

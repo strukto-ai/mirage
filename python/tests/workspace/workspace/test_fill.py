@@ -828,14 +828,17 @@ async def test_cd_dash_fetches_oldpwd():
 
 
 @pytest.mark.asyncio
-async def test_relative_cd_fetches_cdpath():
+@pytest.mark.parametrize(
+    "line, name", [("cd sub", "sub"), ("cd -- -src", "-src")]
+)
+async def test_relative_cd_fetches_cdpath(line, name):
     calls, fetch = counting_source({"CDPATH": "/pp"})
     register_secrets("fake", FakeConfig, fetch)
     ws = _ws({"CDPATH": {"from": "fake", "ref": "c"}})
     try:
-        assert (await ws.shell("mkdir -p /pp/sub")).exit_code == 0
-        io = await ws.shell("cd sub")
-        assert (await io.stdout_str()) == "/pp/sub\n"
+        assert (await ws.shell(f"mkdir -p /pp/{name}")).exit_code == 0
+        io = await ws.shell(line)
+        assert (await io.stdout_str()) == f"/pp/{name}\n"
         assert calls == ["c"]
     finally:
         await ws.close()

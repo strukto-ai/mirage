@@ -141,6 +141,9 @@ def test_opaque_reads(command, opaque):
         # relative operand, and everything for a dynamic word.
         ("cd", {"HOME"}),
         ("cd --", {"HOME"}),
+        ("cd -- -src", {"CDPATH"}),
+        ("cd -P -- --", {"CDPATH"}),
+        ("cd -- -", {"OLDPWD"}),
         ("cd -", {"OLDPWD"}),
         ("cd -L sub", {"CDPATH"}),
         ("cd /a; cd ./b; cd ..", set()),

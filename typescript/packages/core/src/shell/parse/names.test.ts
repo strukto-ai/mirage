@@ -105,6 +105,19 @@ describe('commandInvocations', () => {
     expect(commandInvocations(root)).toEqual(invocations)
   })
 
+  it('reads names and commands in source order in a long AND-OR list', () => {
+    const program = parseProgram('first $A' + ' && : || :'.repeat(2048) + ' && last $B')
+    try {
+      expect(referencedNames(program.root)).toEqual(new Set(['A', 'B']))
+      const commands = commandInvocations(program.root)
+      expect(commands).toHaveLength(4098)
+      expect(commands[0]).toEqual(['first', [null]])
+      expect(commands.at(-1)).toEqual(['last', [null]])
+    } finally {
+      program.release()
+    }
+  })
+
   it('reads a program node for its invocations once', () => {
     // A loop's body is one parse its statements run from each time round, so
     // the parse keeps what it found, until it is released.

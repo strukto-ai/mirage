@@ -110,14 +110,25 @@ export class ExecutionNode {
   }
 
   toDict(): Record<string, unknown> {
-    const d: Record<string, unknown> = {}
-    if (this.command !== null) d.command = this.command
-    if (this.op !== null) d.op = this.op
-    d.stderr = new TextDecoder('utf-8', { fatal: false }).decode(this.stderr)
-    d.exitCode = this.exitCode
-    if (this.children.length > 0) d.children = this.children.map((c) => c.toDict())
-    if (this.records.length > 0) d.records = this.records.map((r) => r.toDict())
-    return d
+    const result: Record<string, unknown> = {}
+    const decoder = new TextDecoder()
+    const pending: [ExecutionNode, Record<string, unknown>][] = [[this, result]]
+    for (let pair = pending.pop(); pair !== undefined; pair = pending.pop()) {
+      const [node, row] = pair
+      if (node.command !== null) row.command = node.command
+      if (node.op !== null) row.op = node.op
+      row.stderr = decoder.decode(node.stderr)
+      row.exitCode = node.exitCode
+      if (node.children.length > 0) {
+        row.children = node.children.map((child) => {
+          const entry = {}
+          pending.push([child, entry])
+          return entry
+        })
+      }
+      if (node.records.length > 0) row.records = node.records.map((r) => r.toDict())
+    }
+    return result
   }
 }
 

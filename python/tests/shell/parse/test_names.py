@@ -115,6 +115,18 @@ def test_command_invocations(command, invocations):
     assert command_invocations(parse(command)) == invocations
 
 
+def test_long_and_or_list_reads_names_and_commands_in_source_order():
+    program = parse_program("first $A" + " && : || :" * 2048 + " && last $B")
+    try:
+        assert referenced_names(program.root) == {"A", "B"}
+        commands = command_invocations(program.root)
+        assert len(commands) == 4098
+        assert commands[0] == ("first", (None,))
+        assert commands[-1] == ("last", (None,))
+    finally:
+        program.release()
+
+
 def test_a_program_node_is_read_for_its_invocations_once():
     # A loop's body is one parse its statements run from each time round,
     # so the parse keeps what it found, until it is released.

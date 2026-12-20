@@ -1152,6 +1152,26 @@ function moves(
 }
 
 /**
+ * Walk nested AND-OR lists in source order within one shell scope.
+ * Keep the original operands so redirects and policy locations still
+ * resolve against their parents. The enclosing scope handles a trailing &.
+ */
+function* listChildren(node: TSNodeLike): Generator<TSNodeLike> {
+  const pending = [node]
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+    if (current.type !== NodeType.LIST) {
+      yield current
+      continue
+    }
+    const children = current.children
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i]
+      if (child !== undefined) pending.push(child)
+    }
+  }
+}
+
+/**
  * One scope's children in order, threading the cwd between them; returns
  * where the scope ends.
  */
@@ -1166,7 +1186,8 @@ function* walkChildren(
   elsewhere: readonly SessionState[],
 ): Walk {
   let walked: Stand = [session, lost, elsewhere]
-  for (const child of node.children) {
+  const children = node.type === NodeType.LIST ? listChildren(node) : node.children
+  for (const child of children) {
     const background = isBackgrounded(child)
     const childPipeline = background
       ? { ...pipeline, background: backgroundPipeline(child) }
