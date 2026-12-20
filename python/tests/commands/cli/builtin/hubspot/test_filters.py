@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.core.hubspot.filters import filter_group
+from mirage.commands.cli.builtin.hubspot.filters import filter_group
 
 
 def test_conditions_join_into_one_group():

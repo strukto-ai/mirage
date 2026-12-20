@@ -16,6 +16,7 @@ import asyncio
 import json
 
 from mirage.accessor.hubspot import HubSpotAccessor
+from mirage.commands.cli.builtin.hubspot.filters import filter_group
 from mirage.commands.cli.builtin.hubspot.render import shown
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
@@ -26,8 +27,6 @@ from mirage.core.hubspot.client import (
     hubspot_call,
     list_associations,
     list_objects,
-    list_owners,
-    next_cursor,
     search_objects,
     segment,
 )
@@ -37,7 +36,11 @@ from mirage.core.hubspot.constants import (
     OBJECT_TYPES,
     PAGE_SIZE,
 )
-from mirage.core.hubspot.filters import filter_group
+from mirage.core.hubspot.paginate import (
+    association_ids,
+    list_owners,
+    next_cursor,
+)
 from mirage.io.types import ByteSource, CommandOutput, IOResult, materialize
 from mirage.shell.bytes import encode_text
 from mirage.types import JsonValue, PathSpec
@@ -341,16 +344,7 @@ async def _activities_of(
     accessor: HubSpotAccessor, kind: str, record: str, activity: str
 ) -> list[Row]:
     to_kind, title, body, status = ACTIVITIES[activity]
-    ids: list[Row] = []
-    after: str | None = None
-    while True:
-        answer = await list_associations(
-            accessor, kind, record, to_kind, after=after
-        )
-        ids += [{"id": str(row["toObjectId"])} for row in answer["results"]]
-        after = next_cursor(answer)
-        if after is None:
-            break
+    ids = await association_ids(accessor, kind, record, to_kind)
     names = [name for name in (title, body, status) if name]
     found = await batch_objects(
         accessor, to_kind, "read", ids, names + ACTIVITY_SHARED

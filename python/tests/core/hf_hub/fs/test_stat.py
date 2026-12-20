@@ -95,7 +95,7 @@ def _point(rows):
 
 def _walk(*rows):
     return patch(
-        "mirage.core.hf_hub.tree.hub_get_response",
+        "mirage.core.hf_hub.paginate.hub_get_response",
         AsyncMock(return_value=page(list(rows))),
     )
 

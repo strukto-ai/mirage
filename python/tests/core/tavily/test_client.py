@@ -26,7 +26,6 @@ from mirage.core.tavily.client import (
     TavilyKeylessLimit,
     TavilyUnanswered,
     tavily_request,
-    timed_body,
 )
 from mirage.core.tavily.config import TavilyConfig
 
@@ -128,18 +127,6 @@ async def test_a_refused_connection_prints_nodes_socket_error():
         "An unexpected error occurred while making the request. "
         f"Error: Error: connect ECONNREFUSED 127.0.0.1:{port}"
     )
-
-
-def test_a_body_without_a_timeout_takes_the_verbs_default():
-    body, seconds = timed_body({"urls": ["u"]}, 30.0)
-    assert body == {"urls": ["u"], "timeout": 30}
-    assert seconds == 30.0
-
-
-def test_a_timeout_the_line_gave_is_kept_where_it_is():
-    body, seconds = timed_body({"timeout": 5, "urls": ["u"]}, 30.0)
-    assert body == {"timeout": 5, "urls": ["u"]}
-    assert seconds == 5.0
 
 
 @pytest.mark.asyncio

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Accessor } from './base.ts'
-import type { LinearTransport } from '../core/linear/client.ts'
+import type { LinearTransport } from '../core/linear/graphql.ts'
 
 /**
  * The mount's handle: the transport plus the configured team filter. The

@@ -16,13 +16,20 @@
 // src/ui/render/extract.ts (MIT; see licenses/third_party/tavily-cli.txt).
 
 import type { TavilyAccessor } from '../../../../accessor/tavily.ts'
-import { tavilyRequest, timedBody } from '../../../../core/tavily/client.ts'
+import { tavilyRequest } from '../../../../core/tavily/client.ts'
 import { EXTRACT_TIMEOUT } from '../../../../core/tavily/constants.ts'
 import type { JsonValue, PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { usage } from './failure.ts'
-import { InvalidOption, clientNameOf, defined, typedChoice, typedNumber } from './options.ts'
+import {
+  InvalidOption,
+  clientNameOf,
+  defined,
+  typedChoice,
+  timedBody,
+  typedNumber,
+} from './options.ts'
 import { Streams, emit, jsonRequested, resolveOutput } from './output.ts'
 import { field, items, jsonText, memberText, pagesText, plain } from './render.ts'
 import { hostnameOf } from './urls.ts'

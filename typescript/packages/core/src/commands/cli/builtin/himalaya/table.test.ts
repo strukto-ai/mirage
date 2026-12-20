@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { envelopesTable, type EnvelopeDocument } from './envelopes.ts'
+import { envelopesTable, type Envelope } from './envelopes.ts'
 import { cell, formatSize, renderTable, row, splitLine } from './table.ts'
 
 function envelope(
@@ -22,10 +22,12 @@ function envelope(
   sender: [string | null, string],
   date: string,
   size: number,
-): EnvelopeDocument {
+): Envelope {
   const [name, email] = sender
   return {
     id,
+    'message-id': `m${id}@example.com`,
+    'in-reply-to': [],
     flags: [],
     subject,
     from: [{ name, email }],

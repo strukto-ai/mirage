@@ -354,11 +354,11 @@ async def _delete(tm: TokenManager) -> None:
 
 
 async def _append(tm: TokenManager) -> dict[str, Any]:
-    return await append_values(tm, "s1", "A1", "[[1]]")
+    return await append_values(tm, "s1", "A1", [[1]])
 
 
 async def _overwrite(tm: TokenManager) -> dict[str, Any]:
-    return await update_values(tm, "s1", "A1", "[[1]]")
+    return await update_values(tm, "s1", "A1", [[1]])
 
 
 SHEET = "https://sheets.googleapis.com/v4/spreadsheets/s1/values/A1"
@@ -542,7 +542,7 @@ async def test_a_dropped_write_is_sent_once():
         )
         tm.get_token = AsyncMock(return_value="tok")
         with pytest.raises(aiohttp.ClientConnectionError):
-            await update_values(tm, "s1", "A1", "[[1]]")
+            await update_values(tm, "s1", "A1", [[1]])
         await tm.pool.close()
     assert received == [b'{"values": [[1]]}']
 

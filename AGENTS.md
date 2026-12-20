@@ -316,6 +316,10 @@ File operations live in `core/x/fs/`. Group `read_tree` and `walk_tree` with
 `read` returns file bytes. When one fetch proves a tree of directory listings,
 `core/hierarchy/fs/readdir.tree_listing` can reuse the rows below the requested
 folder. Shared service helpers, search and events stay in `core/x/`.
+Use `core/api/paginate` for standard cursor walks and `core/x/paginate` for
+dedicated service pagination. Keep a single endpoint's request options with
+that request. CLI argument parsing, path selection and output formatting
+belong in `commands/cli/builtin/<command>/`.
 `vfs/registry.py` (`known_vfs_names`, `build_vfs`) and the entry-point group
 `mirage.vfs` are the registry. A VFS never creates a symlink (`ln -s`
 lands in the namespace; disk reports a host link that stays in its root as

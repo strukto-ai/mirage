@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.core.openapi.page import (
+from mirage.core.openapi.paginate import (
     NextPage,
     arguments_at,
     next_page,

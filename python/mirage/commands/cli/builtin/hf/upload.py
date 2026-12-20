@@ -26,6 +26,11 @@ from mirage.commands.cli.builtin.hf.accessor import (
     text_out,
 )
 from mirage.commands.cli.builtin.hf.download import refuse_variadic
+from mirage.commands.cli.builtin.hf.selection import (
+    deletions_for,
+    filter_repo_paths,
+    repo_files,
+)
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
@@ -37,12 +42,7 @@ from mirage.core.hf_hub.constants import (
     DEFAULT_IGNORE_PATTERNS,
     EMPTY_COMMIT_WARNING,
 )
-from mirage.core.hf_hub.tree import (
-    deletions_for,
-    fetch_repo_tree,
-    filter_repo_paths,
-    repo_files,
-)
+from mirage.core.hf_hub.tree import fetch_repo_tree
 from mirage.errors.fs import fs_strerror
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileType, PathSpec

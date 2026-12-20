@@ -12,73 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// Path filtering follows huggingface_hub 1.16.4 (Apache-2.0; see
-// licenses/third_party/huggingface_hub.txt).
-
-import { asObject, pickString, stringOf } from '../../utils/records.ts'
-import * as kp from '../../utils/key_prefix.ts'
-import { fnmatchcase } from '../../utils/fnmatch.ts'
 import type { HfHubAccessor } from '../../accessor/hf_hub.ts'
-import { HfHubError, apiUrl, hubGetResponse, hubPost, revSegment } from './client.ts'
-import {
-  GITATTRIBUTES,
-  MAX_TREE_PAGES,
-  TREE_PAGE_SIZE,
-  TREE_PAGE_SIZE_EXPANDED,
-} from './constants.ts'
-import type { TreeEntry } from './tree_entry.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
-import { rstripSlash, stripSlash } from '../../utils/slash.ts'
-
-// `Link: <url>; rel="next"`, which is how the tree endpoint hands back its
-// cursor. Bounded repetition on the URL body so a pathological header cannot
-// backtrack quadratically.
-const NEXT_LINK = /<([^>]{1,4096})>\s*;\s*rel="next"/
-
-// The one refusal that means "nothing to list": the mount's key_prefix names
-// no folder. Every other refusal (401 for a bad token or an unknown repo, 403
-// for a gated one, 404 for a missing repo or revision) is an error, because
-// this listing is seeded as the mount's whole index and an empty one would
-// read every file as deleted.
-const MISSING_SUBTREE = 'EntryNotFound'
-
-/** Turn one tree row into a TreeEntry. */
-export function parseEntry(item: Record<string, unknown>): TreeEntry {
-  const lfs = asObject(item.lfs)
-  const commit = asObject(item.lastCommit)
-  const size = item.size
-  return {
-    path: stringOf(item, 'path'),
-    type: pickString(item, 'type') ?? 'file',
-    oid: stringOf(item, 'oid'),
-    size: typeof size === 'number' ? size : undefined,
-    lastModified: stringOf(commit, 'date'),
-    lastCommit: stringOf(commit, 'id'),
-    lfsOid: stringOf(lfs, 'oid'),
-    xetHash: stringOf(item, 'xetHash'),
-  }
-}
-
-/**
- * The next page's URL, read out of the Link header.
- *
- * The Hub pages the tree with an opaque cursor rather than a page number, so
- * the only way to ask for page two is to follow the URL it handed back.
- */
-export function nextCursor(headers: Record<string, string>): string {
-  const link = headers.link ?? ''
-  const match = link === '' ? null : NEXT_LINK.exec(link)
-  return match === null ? '' : (match[1] ?? '')
-}
-
-/** Query for one tree page. */
-export function pageParams(expand: boolean): Record<string, string> {
-  return {
-    recursive: 'true',
-    expand: expand ? 'true' : 'false',
-    limit: String(expand ? TREE_PAGE_SIZE_EXPANDED : TREE_PAGE_SIZE),
-  }
-}
+import { stripSlash } from '../../utils/slash.ts'
+import { HfHubError, apiUrl, hubPost, revSegment } from './client.ts'
+import { pageParams, truncated, walkPages } from './paginate.ts'
+import { collect, type TreeEntry } from './tree_entry.ts'
 
 /**
  * The tree endpoint for a revision and the mount's key prefix: the mount's
@@ -145,78 +83,6 @@ export async function fetchPath(
   return into
 }
 
-/** Fold one page of tree rows into the mount's listing. */
-export function collect(rows: unknown, prefix: string, into: Map<string, TreeEntry>): void {
-  const stem = rstripSlash(prefix)
-  for (const item of Array.isArray(rows) ? rows : []) {
-    if (typeof item !== 'object' || item === null) continue
-    const entry = parseEntry(item as Record<string, unknown>)
-    if (entry.path === '') continue
-    // A prefix mount lists its own subtree, and the row naming that directory
-    // is not a child of anything. `kp.strip` cannot drop it on its own: the
-    // prefix is normalized with a trailing slash, so the bare directory path
-    // does not start with it and comes back unchanged, which would key the
-    // prefix itself under the mount root.
-    if (stem !== '' && entry.path === stem) continue
-    const rel = prefix === '' ? entry.path : kp.strip(prefix, entry.path)
-    if (rel !== '') into.set(rel, entry)
-  }
-}
-
-/**
- * The refusal for a listing the page ceiling cut short.
- *
- * Thrown rather than returned because this listing is not a cache in front
- * of the Hub, it is seeded as the mount's whole index: a partial one reads
- * as a complete one, so every file past the ceiling becomes a confident
- * false absence and `hf download` silently omits it. An error the caller
- * can see is the lesser failure.
- */
-export function truncated(repoId: string): HfHubError {
-  return new HfHubError(`hf: ${repoId}: listing exceeds ${String(MAX_TREE_PAGES)} pages`, 0)
-}
-
-/**
- * Follow the cursor from one page to the last, folding as it goes. Returns the
- * cursor left unfollowed when `limit` ran out, '' when the walk reached the end.
- */
-export async function walkPages(
-  accessor: HfHubAccessor,
-  url: string,
-  params: Record<string, string> | undefined,
-  into: Map<string, TreeEntry>,
-  limit: number = MAX_TREE_PAGES,
-): Promise<string> {
-  let target = url
-  let query = params
-  for (let page = 0; page < limit; page += 1) {
-    let response
-    try {
-      response = await hubGetResponse(accessor.account, target, query)
-    } catch (err) {
-      // Only a request carrying first-page params can learn that the subtree
-      // is missing; a cursor page failing means the listing broke part way,
-      // and keeping what came before would pass a partial tree off as whole.
-      if (
-        query !== undefined &&
-        err instanceof HfHubError &&
-        err.status === 404 &&
-        err.errorCode === MISSING_SUBTREE
-      ) {
-        return ''
-      }
-      throw err
-    }
-    collect(response.data, accessor.keyPrefix, into)
-    target = nextCursor(response.headers)
-    if (target === '') return ''
-    // The cursor URL carries the whole query already; sending the first
-    // page's params alongside it duplicates them.
-    query = undefined
-  }
-  return target
-}
-
 /**
  * Every path under the mount's subtree, in one paged walk.
  *
@@ -258,66 +124,4 @@ export async function fetchRepoTree(
     throw truncated(accessor.repoId)
   }
   return result
-}
-
-/** The file paths of a tree, sorted, its directories left out. */
-export function repoFiles(tree: Map<string, TreeEntry>): string[] {
-  return [...tree.entries()]
-    .filter(([, entry]) => entry.type !== 'directory')
-    .map(([path]) => path)
-    .sort(compareCodePoints)
-}
-
-/**
- * Keep the repo paths an allowlist and a denylist of upstream patterns admit.
- *
- * huggingface_hub's `filter_repo_objects`, the one rule its `--include`,
- * `--exclude` and `--delete` share: a pattern is a CPython fnmatch glob over
- * the whole path, so `*` crosses a `/` (`data/*.json` holds
- * `data/sub/x.json`), `[^a]` is `^` or `a` rather than bash's negation, and a
- * pattern ending in `/` names a folder and matches everything under it. An
- * empty list puts no constraint on the paths.
- */
-export function filterRepoPaths(
-  paths: readonly string[],
-  include: readonly string[],
-  exclude: readonly string[] = [],
-): string[] {
-  const allow = include.map(folderWildcard)
-  const deny = exclude.map(folderWildcard)
-  return paths.filter(
-    (path) =>
-      (allow.length === 0 || allow.some((pattern) => fnmatchcase(path, pattern))) &&
-      !deny.some((pattern) => fnmatchcase(path, pattern)),
-  )
-}
-
-function folderWildcard(pattern: string): string {
-  return pattern.endsWith('/') ? `${pattern}*` : pattern
-}
-
-/**
- * The repo files a set of deletion patterns names, as upstream computes them.
- *
- * huggingface_hub's `_prepare_folder_deletions`: the patterns match the
- * repository's listing, not paths of their own, so `**` or `*.txt` deletes the
- * files it matches and a pattern matching nothing deletes nothing. They match
- * relative to `pathInRepo`, the folder an upload lands in (normalized: no
- * leading or trailing slash, '' for the root), and `.gitattributes` always
- * survives, because the Hub needs it to serve the repo.
- */
-export function deletionsFor(
-  files: readonly string[],
-  patterns: readonly string[],
-  pathInRepo = '',
-): string[] {
-  if (patterns.length === 0) return []
-  const folder = pathInRepo === '' ? '' : `${pathInRepo}/`
-  const relative = new Map<string, string>()
-  for (const file of files) {
-    if (file.startsWith(folder)) relative.set(file.slice(folder.length), file)
-  }
-  return filterRepoPaths([...relative.keys()], patterns)
-    .map((rel) => relative.get(rel) ?? rel)
-    .filter((file) => file !== GITATTRIBUTES)
 }

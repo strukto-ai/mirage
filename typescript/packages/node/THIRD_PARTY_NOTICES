@@ -7,16 +7,16 @@ code came with.
 
 ------------------------------------------------------------------------
 
-python/mirage/core/hf_hub/tree.py and
-typescript/packages/node/src/core/hf_hub/tree.ts follow huggingface_hub
+python/mirage/commands/cli/builtin/hf/selection.py and
+typescript/packages/core/src/commands/cli/builtin/hf/selection.ts follow huggingface_hub
 1.16.4's filter_repo_objects and _prepare_folder_deletions;
 python/mirage/core/hf_hub/constants.py and
-typescript/packages/node/src/core/hf_hub/constants.ts carry its
+typescript/packages/core/src/core/hf_hub/constants.ts carry its
 DEFAULT_IGNORE_PATTERNS and the warning its create_commit logs for a commit
 that changes nothing; python/mirage/commands/cli/builtin/hf/upload.py and
-typescript/packages/node/src/commands/cli/builtin/hf/upload.ts warn as its
+typescript/packages/core/src/commands/cli/builtin/hf/upload.ts warn as its
 `hf upload` does; and python/mirage/commands/cli/builtin/hf/auth.py and
-typescript/packages/node/src/commands/cli/builtin/hf/auth.ts print the
+typescript/packages/core/src/commands/cli/builtin/hf/auth.ts print the
 organizations line of huggingface_hub 0.35.3's commands/user.py
 (https://github.com/huggingface/huggingface_hub). Upstream, hf_api.py is
 Copyright 2019-present, the HuggingFace Inc. team; utils/_paths.py Copyright

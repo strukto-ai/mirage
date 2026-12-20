@@ -21,13 +21,8 @@ import { RAMIndexCacheStore } from '@struktoai/mirage-core/cache/index/ram'
 import { IndexView } from '@struktoai/mirage-core/cache/index/view'
 import { HfHubError } from '@struktoai/mirage-core/core/hf_hub/client'
 import {
-  collect,
-  deletionsFor,
-  filterRepoPaths,
   fetchPath,
   fetchRepoTree,
-  nextCursor,
-  parseEntry,
   pathsInfoUrl,
   treeUrl,
 } from '@struktoai/mirage-core/core/hf_hub/tree'
@@ -36,7 +31,7 @@ import { FileType, PathSpec } from '@struktoai/mirage-core/types'
 import { keepListing } from '@struktoai/mirage-core/workspace/mount/listing'
 import * as client from '@struktoai/mirage-core/core/hf_hub/client'
 import * as repo from '@struktoai/mirage-core/core/hf_hub/repo'
-import type { TreeEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
+import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree_entry'
 import { handle } from '../../../tests/core/hf_hub/_test_util.ts'
 
 // Every accessor here points at the real Hub, so the head a refill asks for
@@ -62,52 +57,6 @@ function page(rows: unknown[], next = '') {
   }
 }
 
-describe('parseEntry', () => {
-  it('keeps the LFS content size, not the pointer size', () => {
-    // An LFS row carries both: `size` is the real content length and
-    // `lfs.pointerSize` is the 135-byte stub git actually stores. Reporting
-    // the stub makes wc -c and ls -l lie and risks a truncated copy.
-    const entry = parseEntry({
-      type: 'file',
-      oid: 'abc',
-      size: 4798702184,
-      path: 'model.safetensors',
-      lfs: { oid: 'sha256hex', size: 4798702184, pointerSize: 135 },
-      xetHash: 'xethash',
-    })
-    expect(entry.size).toBe(4798702184)
-    expect(entry.lfsOid).toBe('sha256hex')
-    expect(entry.xetHash).toBe('xethash')
-  })
-
-  it('reads the last commit when expanded', () => {
-    const entry = parseEntry({
-      type: 'file',
-      oid: 'abc',
-      size: 1,
-      path: 'f',
-      lastCommit: { id: 'c1', date: '2025-01-01T00:00:00.000Z' },
-    })
-    expect(entry.lastModified).toBe('2025-01-01T00:00:00.000Z')
-    expect(entry.lastCommit).toBe('c1')
-  })
-
-  it('leaves mtime empty without expansion', () => {
-    expect(parseEntry(fileRow('f')).lastModified).toBe('')
-  })
-})
-
-describe('nextCursor', () => {
-  it('reads the link header', () => {
-    expect(nextCursor({ link: '<https://h/next>; rel="next"' })).toBe('https://h/next')
-  })
-
-  it('is empty on the last page', () => {
-    expect(nextCursor({})).toBe('')
-    expect(nextCursor({ link: '<https://h/prev>; rel="prev"' })).toBe('')
-  })
-})
-
 describe('treeUrl', () => {
   it('appends the key prefix without its trailing slash', () => {
     expect(treeUrl(handle())).toContain('/api/models/acme/widget/tree/main')
@@ -129,22 +78,6 @@ describe('treeUrl', () => {
     // Unencoded, `feature/foo` names revision `feature` and subtree `foo`,
     // so the mount reads the wrong location or appears empty.
     expect(treeUrl(handle({ revision: 'feature/foo' }))).toContain('/tree/feature%2Ffoo')
-  })
-})
-
-describe('collect', () => {
-  it('strips the key prefix', () => {
-    const into = new Map<string, TreeEntry>()
-    collect([fileRow('sub/dir/a.txt')], 'sub/dir/', into)
-    expect([...into.keys()]).toEqual(['a.txt'])
-  })
-
-  it('drops the row naming the prefix itself', () => {
-    // `kp.strip` cannot drop it: the prefix carries a trailing slash, so the
-    // bare directory path does not start with it and comes back unchanged.
-    const into = new Map<string, TreeEntry>()
-    collect([dirRow('sub/dir'), fileRow('sub/dir/a.txt')], 'sub/dir/', into)
-    expect([...into.keys()]).toEqual(['a.txt'])
   })
 })
 
@@ -432,33 +365,5 @@ describe('a relisting reports what left the repository', () => {
     } finally {
       vi.restoreAllMocks()
     }
-  })
-})
-
-describe('upstream glob patterns', () => {
-  // huggingface_hub's filter_repo_objects: fnmatch over the whole path, so
-  // `*` crosses `/`, and a trailing `/` names a folder.
-  const files = ['.gitattributes', 'a.txt', 'data/b.json', 'data/sub/c.json', 'sub/d.bin']
-
-  it.each([
-    [['*.txt'], [], ['a.txt']],
-    [['data/*.json'], [], ['data/b.json', 'data/sub/c.json']],
-    [['data/'], [], ['data/b.json', 'data/sub/c.json']],
-    [['**'], ['*.json'], ['.gitattributes', 'a.txt', 'sub/d.bin']],
-    [[], ['sub/'], ['.gitattributes', 'a.txt', 'data/b.json', 'data/sub/c.json']],
-  ])('include %j exclude %j keeps %j', (include, exclude, kept) => {
-    expect(filterRepoPaths(files, include, exclude)).toEqual(kept)
-  })
-
-  it.each([
-    [['**'], '', ['a.txt', 'data/b.json', 'data/sub/c.json', 'sub/d.bin']],
-    [['*.json'], '', ['data/b.json', 'data/sub/c.json']],
-    [['sub/'], '', ['sub/d.bin']],
-    [['*.json'], 'data', ['data/b.json', 'data/sub/c.json']],
-    [['sub/*'], 'data', ['data/sub/c.json']],
-    [['nothing*'], '', []],
-    [[], '', []],
-  ])('deletes %j under %j as %j', (patterns, base, doomed) => {
-    expect(deletionsFor(files, patterns, base)).toEqual(doomed)
   })
 })

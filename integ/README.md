@@ -834,7 +834,8 @@ S3's shared `core/s3/types` modules and the consolidated `vfs/types` find
 options also select the whole-host jobs. Pyodide's `runtime/python/pyodide/config.ts`
 stays in the broad TypeScript and runtime filters.
 
-Backend file operations in `core/*/fs/` and shared directory traversal in
+Backend file operations in `core/*/fs/`, pagination in `core/*/paginate`,
+CLI helpers in `commands/cli/builtin/` and shared directory traversal in
 `workspace/planner/` use the whole-host `battery` and `ts` filters.
 
 The `cut` and `tr` Rust engines and their shared stream adapters use the

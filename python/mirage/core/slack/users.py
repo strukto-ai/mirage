@@ -149,20 +149,3 @@ async def list_channel_members(
     for outside in sorted(ids - {str(m.get("id")) for m in found}):
         found.append(await get_user_profile(accessor, outside))
     return [m for m in found if _is_real_user(m)]
-
-
-def matching_users(users: list[SlackUser], query: str) -> list[SlackUser]:
-    """The users whose name, real name or email holds the text.
-
-    Args:
-        users (list[dict]): user dicts.
-        query (str): the text, in any case.
-    """
-    q = query.lower()
-    return [
-        u
-        for u in users
-        if q in u.get("name", "").lower()
-        or q in u.get("real_name", "").lower()
-        or q in u.get("profile", {}).get("email", "").lower()
-    ]

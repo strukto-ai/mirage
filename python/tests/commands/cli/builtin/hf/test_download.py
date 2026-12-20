@@ -28,7 +28,7 @@ from mirage.commands.cli.builtin.hf.download import (
 from mirage.commands.errors import UsageError
 from mirage.core.hf_hub.client import HfHubError
 from mirage.core.hf_hub.repo import Absence
-from mirage.core.hf_hub.tree import parse_entry
+from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS

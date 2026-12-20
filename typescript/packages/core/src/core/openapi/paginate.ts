@@ -31,7 +31,7 @@ import {
 import type { OpenAPIBinding, OpenAPIOperation } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
 
-const logger = getLogger('mirage.core.openapi.page')
+const logger = getLogger('mirage.core.openapi.paginate')
 
 /** Where the next page is: a URL the answer named (possibly relative to the page's), or the same call with one argument changed. */
 export interface NextPage {

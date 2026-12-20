@@ -12,23 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-# Repository arguments are read as go-gh v2.13.0 reads them (MIT; see
-# licenses/third_party/go-gh.txt).
-
-from dataclasses import dataclass
 from typing import Any, cast
-from urllib.parse import urlsplit
 
 from mirage.accessor.github import GitHubAccessor, GitHubAccount
 from mirage.core.github.client import github_get, github_request
 from mirage.core.github.constants import GRAPHQL_PATH
 from mirage.types import JsonValue
-
-
-@dataclass(frozen=True, slots=True)
-class RepoRef:
-    owner: str
-    repo: str
 
 
 async def fetch_default_branch(
@@ -92,105 +81,6 @@ async def ensure_ref(accessor: GitHubAccessor) -> str:
     resolved = await ensure_default_branch(accessor)
     accessor.ref = resolved
     return resolved
-
-
-# go-gh's IsURL: a word that starts `git@` or with a scheme a git remote
-# uses names a repository by URL rather than as `[HOST/]OWNER/REPO`.
-URL_PREFIXES = (
-    "git@",
-    "ssh:",
-    "git+ssh:",
-    "git:",
-    "http:",
-    "git+https:",
-    "https:",
-)
-# The schemes go-gh leaves alone before it reads an scp-style `host:path`.
-PROTOCOLS = (*URL_PREFIXES[1:], "ftp:", "ftps:", "file:")
-
-
-def _url_of(spec: str) -> tuple[str, str, str]:
-    """A repository URL's scheme, host and path, as go-gh's ParseURL
-    reads them: ``git@HOST:OWNER/REPO.git`` is scp syntax for ``ssh://``.
-
-    Args:
-        spec (str): the URL as the line spelled it.
-
-    Raises:
-        ValueError: the URL names no host.
-    """
-    raw = spec
-    if not raw.startswith(PROTOCOLS) and ":" in raw and "\\" not in raw:
-        raw = "ssh://" + raw.replace(":", "/", 1)
-    try:
-        url = urlsplit(raw)
-        host = url.hostname
-    except ValueError:
-        host = None
-    if not host:
-        raise ValueError("no hostname detected")
-    return url.scheme, host, url.path
-
-
-def repo_host(spec: str) -> str | None:
-    """The host a repository argument names, None for ``OWNER/REPO``.
-
-    Args:
-        spec (str): the repository as the line spelled it.
-    """
-    if spec.startswith(URL_PREFIXES):
-        return _url_of(spec)[1]
-    parts = spec.split("/")
-    return parts[0].lower() if len(parts) == 3 else None
-
-
-def _repo_from_url(spec: str) -> RepoRef:
-    """A repository named by URL, as go-gh's ParseURL reads it.
-
-    The path must be exactly two segments once its slashes are trimmed,
-    and ``.git`` comes off the name.
-
-    Args:
-        spec (str): the URL as the line spelled it.
-    """
-    scheme, _host, path = _url_of(spec)
-    if scheme == "ssh" and path.startswith("//"):
-        path = path[1:]
-    parts = path.strip("/").split("/")
-    if len(parts) != 2:
-        raise ValueError(f"invalid path: {path}")
-    return RepoRef(owner=parts[0], repo=parts[1].removesuffix(".git"))
-
-
-def parse_repo(spec: str) -> RepoRef:
-    """Split gh's repository argument.
-
-    A URL (``https://HOST/OWNER/REPO``, ``git@HOST:OWNER/REPO.git``) or
-    ``[HOST/]OWNER/REPO``. The host is optional and leading, so the owner
-    and the repository are always the last two segments. Taking the first
-    two instead reads `github.com/acme/tools` as owner `github.com`, repo
-    `acme` -- a different repository, reported as success.
-
-    Args:
-        spec (str): the repository as the line spelled it.
-
-    Returns:
-        RepoRef: the owner and repository names.
-
-    Raises:
-        ValueError: the spec is neither a URL nor one or two slashes of
-            names.
-    """
-    if spec.startswith(URL_PREFIXES):
-        return _repo_from_url(spec)
-    parts = spec.split("/")
-    # One extra segment is a host; two is not a repository any spelling
-    # of gh's format reaches.
-    if len(parts) not in (2, 3) or not all(parts):
-        raise ValueError(
-            f'expected the "[HOST/]OWNER/REPO" format, got "{spec}"'
-        )
-    return RepoRef(owner=parts[-2], repo=parts[-1])
 
 
 async def login(account: GitHubAccount) -> str:

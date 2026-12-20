@@ -21,6 +21,7 @@ from mirage.commands.cli.builtin.tvly.options import (
     InvalidOption,
     client_name_of,
     defined,
+    timed_body,
     typed_choice,
     typed_number,
 )
@@ -41,7 +42,7 @@ from mirage.commands.cli.builtin.tvly.render import (
 from mirage.commands.cli.builtin.tvly.urls import hostname_of
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.tavily.client import tavily_request, timed_body
+from mirage.core.tavily.client import tavily_request
 from mirage.core.tavily.constants import EXTRACT_TIMEOUT
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec

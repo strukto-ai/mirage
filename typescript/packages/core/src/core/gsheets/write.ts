@@ -12,24 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { JsonValue } from '../../types.ts'
 import { googleRequest, sheetsBase, type TokenManager } from '../google/client.ts'
-
-function parseValues(valuesJson: string): unknown {
-  try {
-    return JSON.parse(valuesJson)
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    throw new Error(`Invalid JSON: ${msg}`)
-  }
-}
 
 export async function appendValues(
   tm: TokenManager,
   spreadsheetId: string,
   range: string,
-  valuesJson: string,
+  values: JsonValue,
 ): Promise<unknown> {
-  const values = parseValues(valuesJson)
   const url = `${sheetsBase(tm)}/spreadsheets/${spreadsheetId}/values/${range}:append?valueInputOption=USER_ENTERED`
   return googleRequest(tm, 'POST', url, {
     json: { values },
@@ -40,9 +31,8 @@ export async function updateValues(
   tm: TokenManager,
   spreadsheetId: string,
   range: string,
-  valuesJson: string,
+  values: JsonValue,
 ): Promise<unknown> {
-  const values = parseValues(valuesJson)
   const url = `${sheetsBase(tm)}/spreadsheets/${spreadsheetId}/values/${range}?valueInputOption=USER_ENTERED`
   return googleRequest(tm, 'PUT', url, {
     json: { values },

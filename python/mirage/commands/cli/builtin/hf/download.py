@@ -24,6 +24,10 @@ from mirage.commands.cli.builtin.hf.accessor import (
     require_operands,
     text_out,
 )
+from mirage.commands.cli.builtin.hf.selection import (
+    filter_repo_paths,
+    repo_files,
+)
 from mirage.commands.cli.operand import ensure_dir
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
@@ -50,11 +54,7 @@ from mirage.core.hf_hub.repo import (
     head_commit,
     revision_url,
 )
-from mirage.core.hf_hub.tree import (
-    fetch_repo_tree,
-    filter_repo_paths,
-    repo_files,
-)
+from mirage.core.hf_hub.tree import fetch_repo_tree
 from mirage.core.hf_hub.tree_entry import TreeEntry
 from mirage.errors.constants import MISS_ERRORS
 from mirage.io.types import ByteSource, IOResult, PathRecord

@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { JsonValue } from '../../types.ts'
-import { argumentsAt, nextPage, recordsOf } from './page.ts'
+import { argumentsAt, nextPage, recordsOf } from './paginate.ts'
 import { buildSource } from './spec.ts'
 import type { OpenAPIOperation } from './types.ts'
 

@@ -18,7 +18,7 @@ import pytest
 
 from mirage.commands.cli.builtin.hf.files import delete_cmd
 from mirage.commands.errors import UsageError
-from mirage.core.hf_hub.tree import parse_entry
+from mirage.core.hf_hub.tree_entry import parse_entry
 from mirage.io.types import materialize
 from tests.commands.cli.builtin.hf.conftest import ANON, leaf_args
 from tests.core.hf_hub.conftest import dir_row, file_row

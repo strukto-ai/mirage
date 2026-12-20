@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonObject } from '../../types.ts'
+import type { JsonObject } from '../../../../types.ts'
 
 export const OPERATORS: Record<string, string> = {
   '@!=': 'NOT_IN',

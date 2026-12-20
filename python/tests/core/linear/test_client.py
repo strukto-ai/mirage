@@ -1,14 +1,8 @@
-from unittest.mock import AsyncMock, patch
-
 import pytest
 
-from mirage.accessor.linear import LinearAccessor
-from mirage.core.linear.client import (
-    LinearAPIError,
-    graphql_request,
-    list_team_issues,
-)
-from mirage.core.linear.config import LinearConfig
+from mirage.core.linear.client import list_team_issues
+from mirage.core.linear.errors import LinearAPIError
+from tests.fixtures.linear_account import GRAPHQL
 
 
 def test_linear_api_error_preserves_explicit_empty_error_list():
@@ -54,6 +48,50 @@ async def test_a_team_listing_pages_no_further_than_a_walks_limit(
     assert await linear_account.count("TeamIssues") == 3
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cursor", "calls"), [(None, 1), ("", 1), ("same", 2)]
+)
+async def test_a_team_listing_stops_on_a_stalled_cursor(
+    linear_account, accessor, cursor, calls
+):
+    info = {"hasNextPage": True, "endCursor": cursor}
+    issues = {"nodes": [{"id": "1"}], "pageInfo": info}
+    body = {"data": {"team": {"issues": issues}}}
+    await linear_account.run.answer_next(
+        "POST", GRAPHQL, 200, body, times=calls
+    )
+    with pytest.raises(LinearAPIError, match="pagination did not advance"):
+        await list_team_issues(accessor, "TEAM1")
+    assert await linear_account.count("TeamIssues") == calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("team", [None, {}, {"issues": {"nodes": {}}}])
+async def test_a_team_listing_rejects_a_malformed_connection(
+    linear_account, accessor, team
+):
+    await linear_account.run.answer_next(
+        "POST", GRAPHQL, 200, {"data": {"team": team}}
+    )
+    with pytest.raises(
+        LinearAPIError, match=r"unexpected GraphQL shape at team\.issues"
+    ):
+        await list_team_issues(accessor, "TEAM1")
+
+
+@pytest.mark.asyncio
+async def test_a_team_listing_ignores_an_unused_cursor(
+    linear_account, accessor
+):
+    nodes = [{"id": "1"}, {"id": "2"}]
+    issues = {"nodes": nodes, "pageInfo": {"hasNextPage": True}}
+    body = {"data": {"team": {"issues": issues}}}
+    await linear_account.run.answer_next("POST", GRAPHQL, 200, body)
+    assert await list_team_issues(accessor, "TEAM1", 1) == nodes
+    assert await linear_account.count("TeamIssues") == 1
+
+
 # Linear filters a team's issues to the projects named, so a project
 # listing reads no issue outside them; no project asks nothing.
 @pytest.mark.asyncio
@@ -71,17 +109,3 @@ async def test_a_project_scoped_listing_asks_only_for_those_projects(
     assert [v["filter"] for v in asked] == [
         {"project": {"id": {"in": ["PROJ1", "P2"]}}}
     ]
-
-
-# A faithful Linear never answers without a data object, so these hand the
-# client each malformed body directly.
-@pytest.mark.asyncio
-@pytest.mark.parametrize("body", [None, {}, {"data": []}, {"data": None}])
-async def test_invalid_graphql_response_is_a_service_error(body):
-    async with LinearAccessor(LinearConfig(api_key="token")) as accessor:
-        with patch(
-            "mirage.core.linear.client.api_request",
-            AsyncMock(return_value=body),
-        ):
-            with pytest.raises(LinearAPIError, match="no data object"):
-                await graphql_request(accessor, "query { viewer { id } }")

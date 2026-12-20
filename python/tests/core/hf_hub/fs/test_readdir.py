@@ -123,6 +123,6 @@ async def test_a_listing_whose_head_fails_raises(accessor, tree, head):
 @pytest.mark.asyncio
 async def test_a_refused_tree_walk_is_permission_denied(accessor, head):
     refused = AsyncMock(side_effect=HfHubError("nope", 401))
-    with patch("mirage.core.hf_hub.tree.hub_get_response", refused):
+    with patch("mirage.core.hf_hub.paginate.hub_get_response", refused):
         with pytest.raises(PermissionError):
             await readdir(accessor, ps(""))

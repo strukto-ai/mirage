@@ -20,7 +20,8 @@ import { repoUrl } from '../../../../core/hf_hub/client.ts'
 import { commit } from '../../../../core/hf_hub/commit.ts'
 import { EMPTY_COMMIT_WARNING } from '../../../../core/hf_hub/constants.ts'
 import { headCommit } from '../../../../core/hf_hub/repo.ts'
-import { deletionsFor, fetchRepoTree, repoFiles } from '../../../../core/hf_hub/tree.ts'
+import { fetchRepoTree } from '../../../../core/hf_hub/tree.ts'
+import { deletionsFor, repoFiles } from './selection.ts'
 import { repoTypeOf, requireOperands, requireToken, textOut } from './accessor.ts'
 
 /**

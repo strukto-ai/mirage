@@ -16,13 +16,27 @@ from mirage.accessor.slack import SlackAccessor
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_bytes
-from mirage.core.slack.users import (
-    list_channel_members,
-    list_users,
-    matching_users,
-)
+from mirage.core.slack.types import SlackUser
+from mirage.core.slack.users import list_channel_members, list_users
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
+
+
+def _matching_users(users: list[SlackUser], query: str) -> list[SlackUser]:
+    """The users whose name, real name or email holds the text.
+
+    Args:
+        users (list[SlackUser]): the users to filter.
+        query (str): the text, in any case.
+    """
+    q = query.lower()
+    return [
+        u
+        for u in users
+        if q in u.get("name", "").lower()
+        or q in u.get("real_name", "").lower()
+        or q in u.get("profile", {}).get("email", "").lower()
+    ]
 
 
 async def list_members(
@@ -37,5 +51,5 @@ async def list_members(
         users = await list_channel_members(accessor, channel)
     else:
         users = await list_users(accessor)
-    users = matching_users(users, fl.as_str("query", ""))
+    users = _matching_users(users, fl.as_str("query", ""))
     return compact_json_bytes(users), IOResult()

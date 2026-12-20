@@ -19,13 +19,14 @@ from mirage.commands.cli.builtin.hf.accessor import (
     require_token,
     text_out,
 )
+from mirage.commands.cli.builtin.hf.selection import deletions_for, repo_files
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.hf_hub.client import repo_url
 from mirage.core.hf_hub.commit import commit
 from mirage.core.hf_hub.constants import EMPTY_COMMIT_WARNING
 from mirage.core.hf_hub.repo import head_commit
-from mirage.core.hf_hub.tree import deletions_for, fetch_repo_tree, repo_files
+from mirage.core.hf_hub.tree import fetch_repo_tree
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 

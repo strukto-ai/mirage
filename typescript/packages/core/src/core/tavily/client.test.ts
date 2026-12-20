@@ -14,13 +14,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TavilyAccessor } from '../../accessor/tavily.ts'
-import {
-  TavilyAPIError,
-  TavilyKeylessLimit,
-  TavilyUnanswered,
-  tavilyRequest,
-  timedBody,
-} from './client.ts'
+import { TavilyAPIError, TavilyKeylessLimit, TavilyUnanswered, tavilyRequest } from './client.ts'
 
 interface Sent {
   url: string
@@ -154,13 +148,5 @@ describe('tavily client', () => {
       },
     )
     expect(sent).toHaveLength(1)
-  })
-
-  it("gives a body without a timeout the verb's default", () => {
-    expect(timedBody({ urls: ['u'] }, 30)).toEqual([{ urls: ['u'], timeout: 30 }, 30])
-  })
-
-  it('keeps a timeout the line gave where it is', () => {
-    expect(timedBody({ timeout: 5, urls: ['u'] }, 30)).toEqual([{ timeout: 5, urls: ['u'] }, 5])
   })
 })

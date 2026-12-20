@@ -48,7 +48,7 @@ describe('appendValues', () => {
   it('POSTs the values under auth and returns the parsed reply', async () => {
     const fetch = respond(200, '{"updates":{"updatedCells":2}}')
     vi.stubGlobal('fetch', fetch)
-    const out = await appendValues(manager(), 'sid', 'Tab!A1', '[["a","b"]]')
+    const out = await appendValues(manager(), 'sid', 'Tab!A1', [['a', 'b']])
     expect(out).toEqual({ updates: { updatedCells: 2 } })
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(APPEND_URL)
     const init = sentInit(fetch)
@@ -61,16 +61,7 @@ describe('appendValues', () => {
 
   it('reports the response body through the shared Google error', async () => {
     vi.stubGlobal('fetch', respond(400, 'boom'))
-    await expect(appendValues(manager(), 'sid', 'Tab!A1', '[[1]]')).rejects.toThrow('boom')
-  })
-
-  it('refuses malformed values before any request goes out', async () => {
-    const fetch = respond(200, '{}')
-    vi.stubGlobal('fetch', fetch)
-    await expect(appendValues(manager(), 'sid', 'Tab!A1', 'not json')).rejects.toThrow(
-      /^Invalid JSON: /,
-    )
-    expect(fetch).not.toHaveBeenCalled()
+    await expect(appendValues(manager(), 'sid', 'Tab!A1', [[1]])).rejects.toThrow('boom')
   })
 })
 
@@ -78,7 +69,7 @@ describe('updateValues', () => {
   it('PUTs the values under auth and returns the parsed reply', async () => {
     const fetch = respond(200, '{"updatedCells":1}')
     vi.stubGlobal('fetch', fetch)
-    const out = await updateValues(manager(), 'sid', 'Tab!A1', '[["x"]]')
+    const out = await updateValues(manager(), 'sid', 'Tab!A1', [['x']])
     expect(out).toEqual({ updatedCells: 1 })
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(UPDATE_URL)
     const init = sentInit(fetch)
@@ -91,15 +82,6 @@ describe('updateValues', () => {
 
   it('reports the response body through the shared Google error', async () => {
     vi.stubGlobal('fetch', respond(500, 'nope'))
-    await expect(updateValues(manager(), 'sid', 'Tab!A1', '[[1]]')).rejects.toThrow('nope')
-  })
-
-  it('refuses malformed values before any request goes out', async () => {
-    const fetch = respond(200, '{}')
-    vi.stubGlobal('fetch', fetch)
-    await expect(updateValues(manager(), 'sid', 'Tab!A1', '{oops')).rejects.toThrow(
-      /^Invalid JSON: /,
-    )
-    expect(fetch).not.toHaveBeenCalled()
+    await expect(updateValues(manager(), 'sid', 'Tab!A1', [[1]])).rejects.toThrow('nope')
   })
 })

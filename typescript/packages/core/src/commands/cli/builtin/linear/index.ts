@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { LinearAccessor } from '../../../../accessor/linear.ts'
-import { HttpLinearTransport } from '../../../../core/linear/client.ts'
+import { HttpLinearTransport } from '../../../../core/linear/graphql.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { CLI, CLIHandler } from '../../types.ts'

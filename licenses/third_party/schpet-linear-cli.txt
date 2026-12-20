@@ -1,7 +1,7 @@
 Issue-reference preparation and relation direction, pagination, and deletion
 behavior in python/mirage/commands/cli/builtin/linear/issue/relation.py,
-python/mirage/core/linear/client.py, and their TypeScript twins are adapted
-from schpet/linear-cli v3.1.0, commit
+python/mirage/core/linear/client.py, python/mirage/core/linear/paginate.py,
+and their TypeScript twins are adapted from schpet/linear-cli v3.1.0, commit
 02571d34be662e5487204841fb80bf23ed79b4f0, specifically refs/issue.rs,
 refs/url.rs and commands/issue/relation/.
 Source: https://github.com/schpet/linear-cli/tree/02571d34be662e5487204841fb80bf23ed79b4f0

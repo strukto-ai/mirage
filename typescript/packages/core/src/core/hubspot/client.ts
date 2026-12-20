@@ -72,11 +72,6 @@ export function segment(value: string): string {
   return encodeURIComponent(value)
 }
 
-/** Where the next page of an answer starts, undefined on the last one. */
-export function nextCursor(answer: Row): string | undefined {
-  return (answer.paging as { next?: { after?: string } } | undefined)?.next?.after
-}
-
 /** One page of a type's records, oldest id first. */
 export async function listObjects(
   accessor: HubSpotAccessor,
@@ -150,17 +145,4 @@ export async function associate(
   const from = source.map(segment).join('/')
   const path = `/crm/v4/objects/${from}/associations/default/${to.map(segment).join('/')}`
   return hubspotCall(accessor, 'PUT', path, { body: {}, retry: WRITE_RETRY })
-}
-
-/** Every user who can own a record. */
-export async function listOwners(accessor: HubSpotAccessor): Promise<Row[]> {
-  const found: Row[] = []
-  const params: Record<string, string> = { limit: String(PAGE_SIZE) }
-  for (;;) {
-    const answer = await hubspotCall(accessor, 'GET', '/crm/v3/owners', { params })
-    found.push(...(answer.results as Row[]))
-    const after = nextCursor(answer)
-    if (after === undefined) return found
-    params.after = after
-  }
 }

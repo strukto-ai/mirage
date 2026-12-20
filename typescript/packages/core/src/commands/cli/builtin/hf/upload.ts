@@ -32,12 +32,8 @@ import {
   DEFAULT_IGNORE_PATTERNS,
   EMPTY_COMMIT_WARNING,
 } from '../../../../core/hf_hub/constants.ts'
-import {
-  deletionsFor,
-  fetchRepoTree,
-  filterRepoPaths,
-  repoFiles,
-} from '../../../../core/hf_hub/tree.ts'
+import { fetchRepoTree } from '../../../../core/hf_hub/tree.ts'
+import { deletionsFor, filterRepoPaths, repoFiles } from './selection.ts'
 import { repoTypeOf, requireOperands, requireToken, textOut } from './accessor.ts'
 import { refuseVariadic } from './download.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'

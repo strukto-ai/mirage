@@ -69,9 +69,10 @@ it('hands back the values of a read as the API answered', async () => {
 it.each([
   ['csv', { values: 'a,b,c' }, [['a', 'b', 'c']]],
   ['json', { json_values: '[["x"],["y"]]' }, [['x'], ['y']]],
+  ['json-first', { values: 'ignored', json_values: '[[1,true,null]]' }, [[1, true, null]]],
 ])('takes %s values for write and append', async (_name, given, values) => {
-  const fake = (_tm: unknown, _id: string, _range: string, json: string) =>
-    Promise.resolve({ updated: 1, values: JSON.parse(json) as unknown })
+  const fake = (_tm: unknown, _id: string, _range: string, rows: unknown) =>
+    Promise.resolve({ updated: 1, values: rows })
   mocks.updateValues.mockImplementation(fake)
   mocks.appendValues.mockImplementation(fake)
   const out = await text(
@@ -79,8 +80,18 @@ it.each([
   )
   await append(ACCESSOR, [], [], flags({ spreadsheet: 's1', ...given }))
   expect(JSON.parse(out)).toEqual({ updated: 1, values })
-  expect(mocks.updateValues.mock.calls[0]?.slice(1, 3)).toEqual(['s1', 'B2'])
-  expect(mocks.appendValues.mock.calls[0]?.slice(1, 3)).toEqual(['s1', 'A1'])
+  expect(mocks.updateValues.mock.calls[0]?.slice(1)).toEqual(['s1', 'B2', values])
+  expect(mocks.appendValues.mock.calls[0]?.slice(1)).toEqual(['s1', 'A1', values])
+})
+
+it.each([
+  ['append', append, 'not json'],
+  ['write', write, '{oops'],
+] as const)('refuses malformed JSON before %s sends a request', async (_name, command, badJson) => {
+  const given = flags({ spreadsheet: 's1', values: 'ignored', json_values: badJson })
+  await expect(command(ACCESSOR, [], [], given)).rejects.toThrow(/^Invalid JSON: /)
+  expect(mocks.appendValues).not.toHaveBeenCalled()
+  expect(mocks.updateValues).not.toHaveBeenCalled()
 })
 
 it('needs values to write', async () => {

@@ -1126,12 +1126,6 @@
     "randomHex": "A byte or formatting helper Python's standard library already provides."
    }
   },
-  "commands/cli/builtin/himalaya/envelopes": {
-   "typescript_only": {
-    "EnvelopeAddress": "A TypeScript shape for dynamic data; Python reads the same values as dicts.",
-    "EnvelopeDocument": "A TypeScript shape for dynamic data; Python reads the same values as dicts."
-   }
-  },
   "commands/cli/builtin/himalaya/query": {
    "python_only": {
     "DATE_FORMATS": "strptime takes format strings; TypeScript parses the same four date forms by pattern."

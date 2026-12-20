@@ -18,7 +18,7 @@ import { appendValues } from '../../../../../core/gsheets/write.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
-import { valuesJsonFromFlags } from './write.ts'
+import { valuesFromFlags } from './write.ts'
 import { compactJsonBytes } from '../../../../../core/render/json.ts'
 
 export async function append(
@@ -32,7 +32,7 @@ export async function append(
     accessor.tokenManager,
     fl.asStr('spreadsheet', ''),
     fl.asStr('range', 'A1'),
-    valuesJsonFromFlags(fl),
+    valuesFromFlags(fl),
   )
   return [compactJsonBytes(result), new IOResult()]
 }

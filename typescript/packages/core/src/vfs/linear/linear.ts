@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { LinearAccessor } from '../../accessor/linear.ts'
-import { HttpLinearTransport } from '../../core/linear/client.ts'
+import { HttpLinearTransport } from '../../core/linear/graphql.ts'
 import { LinearConfig } from '../../core/linear/config.ts'
 import { read as linearRead } from '../../core/linear/fs/read.ts'
 import { readdir as linearReaddir } from '../../core/linear/fs/readdir.ts'

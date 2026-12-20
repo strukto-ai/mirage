@@ -18,7 +18,6 @@ from mirage.core.slack.users import (
     get_user_profile,
     list_channel_members,
     list_users,
-    matching_users,
 )
 from tests.fixtures.slack_workspace import USERS
 
@@ -29,16 +28,6 @@ async def test_list_users(slack_workspace):
     # none of whom is a person to list.
     result = await list_users(slack_workspace.accessor())
     assert [u["name"] for u in result] == ["ana", "ben"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("query", "names"),
-    [("ANA", ["ana"]), ("ben@example", ["ben"]), ("", ["ana", "ben"])],
-)
-async def test_matching_users(slack_workspace, query, names):
-    users = await list_users(slack_workspace.accessor())
-    assert [u["name"] for u in matching_users(users, query)] == names
 
 
 @pytest.mark.asyncio

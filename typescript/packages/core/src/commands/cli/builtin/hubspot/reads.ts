@@ -18,19 +18,18 @@ import {
   hubspotCall,
   listAssociations,
   listObjects,
-  listOwners,
-  nextCursor,
   type Row,
   searchObjects,
   segment,
 } from '../../../../core/hubspot/client.ts'
+import { associationIds, listOwners, nextCursor } from '../../../../core/hubspot/paginate.ts'
 import {
   ACTIVITIES,
   CREATEDATE_TYPES,
   OBJECT_TYPES,
   PAGE_SIZE,
 } from '../../../../core/hubspot/constants.ts'
-import { filterGroup } from '../../../../core/hubspot/filters.ts'
+import { filterGroup } from './filters.ts'
 import { type ByteSource, IOResult, materialize } from '../../../../io/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import type { JsonObject } from '../../../../types.ts'
@@ -267,17 +266,7 @@ async function activitiesOf(
   activity: string,
   [toKind, title, body, status]: [string, string, string, string],
 ): Promise<Row[]> {
-  const ids: Row[] = []
-  let after: string | undefined
-  do {
-    const answer = await listAssociations(accessor, kind, record, toKind, PAGE_SIZE, after)
-    ids.push(
-      ...(answer.results as Row[]).map((row) => ({
-        id: String(row.toObjectId as string | number),
-      })),
-    )
-    after = nextCursor(answer)
-  } while (after !== undefined)
+  const ids = await associationIds(accessor, kind, record, toKind)
   const names = [title, body, status].filter((name) => name !== '')
   const found = await batchObjects(accessor, toKind, 'read', ids, [...names, ...ACTIVITY_SHARED])
   return found.results.map((row) => {

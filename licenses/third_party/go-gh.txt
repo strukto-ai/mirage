@@ -5,11 +5,12 @@ package does, gojq_raised in constants.rs holds the errors its jq package
 reports, and accessor.rs prints each --jq result and stops at a halt or an
 error as its jq package's Evaluate does and reads a github.com subdomain as
 github.com as its auth package's NormalizeHostname has it. And
-rust/mirage-rs/src/core/github/repo.rs, python/mirage/core/github/repo.py and
-typescript/packages/core/src/core/github/repo.ts read a repository argument,
-[HOST/]OWNER/REPO or a git remote URL, as its repository package's Parse and
-its internal/git IsURL, ParseURL and RepoInfoFromURL read one. go-gh carries
-this notice:
+rust/mirage-rs/src/core/github/repo.rs,
+python/mirage/commands/cli/builtin/gh/repo.py and
+typescript/packages/core/src/commands/cli/builtin/gh/repo.ts read a repository
+argument, [HOST/]OWNER/REPO or a git remote URL, as its repository package's
+Parse and its internal/git IsURL, ParseURL and RepoInfoFromURL read one.
+go-gh carries this notice:
 
 MIT License
 

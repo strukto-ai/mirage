@@ -183,7 +183,7 @@ async def test_read_stamps_nothing_when_the_bytes_are_another_version(
 @pytest.mark.asyncio
 async def test_a_read_of_a_repo_the_hub_refuses_is_permission_denied(accessor):
     refused = AsyncMock(side_effect=HfHubError("nope", 403))
-    with patch("mirage.core.hf_hub.tree.hub_get_response", refused):
+    with patch("mirage.core.hf_hub.paginate.hub_get_response", refused):
         with pytest.raises(PermissionError):
             await _read(accessor, ps("a.txt"))
 

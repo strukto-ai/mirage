@@ -24,6 +24,7 @@ from mirage.commands.cli.builtin.tvly.options import (
     client_name_of,
     defined,
     split_csv,
+    timed_body,
     typed_number,
 )
 from mirage.commands.cli.builtin.tvly.output import (
@@ -45,7 +46,7 @@ from mirage.commands.cli.builtin.tvly.urls import host_of, page_slug
 from mirage.commands.cli.operand import ensure_dir
 from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.tavily.client import tavily_request, timed_body
+from mirage.core.tavily.client import tavily_request
 from mirage.core.tavily.constants import SITE_TIMEOUT
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec

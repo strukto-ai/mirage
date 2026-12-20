@@ -60,6 +60,31 @@ function basic(token: string): Record<string, string> {
   return { Authorization: `Basic ${btoa(`x-access-token:${token}`)}` }
 }
 
+it.each([
+  'acme/tools',
+  'github.com/acme/tools',
+  'http://github.com/acme/tools/',
+  'git://github.com/acme/tools',
+  'git@github.com:acme/tools.git',
+])('takes the owner and repository from %s', async (spec) => {
+  await cloneCmd(account({ token: 't' }), [], [spec], ctx(['repo', 'clone', spec]))
+  expect(cloned[0]?.[2]).toEqual(['https://github.com/acme/tools.git'])
+})
+
+it.each([
+  ['a/b/c/d', 'OWNER/REPO'],
+  ['acme/', 'OWNER/REPO'],
+  ['/tools', 'OWNER/REPO'],
+  ['https://github.com/a/b/c', 'invalid path: /a/b/c'],
+  ['https://', 'no hostname detected'],
+])('refuses an invalid repository %s before invoking git', async (spec, message) => {
+  const [, io] =
+    (await cloneCmd(account({ token: 't' }), [], [spec], ctx(['repo', 'clone', spec]))) ?? []
+  expect(io?.exitCode).toBe(1)
+  expect(new TextDecoder().decode(io?.stderr as Uint8Array)).toContain(message)
+  expect(cloned).toEqual([])
+})
+
 it('hands git the URL, the directory after it and the git flags before it, with the token', async () => {
   await cloneCmd(
     account({ token: 't' }),
