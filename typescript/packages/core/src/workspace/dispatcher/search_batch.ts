@@ -121,7 +121,11 @@ export class BatchCollector {
     )
   }
 
-  /** Drain under the mount's caller and copy bytes before the cursor can reuse its buffer. */
+  /**
+   * Drain under the mount's caller and copy bytes before the cursor can reuse
+   * its buffer. A cursor that fails keeps none of its rows, so what they held
+   * is released.
+   */
   private async collect<T>(
     stream: AsyncIterable<T>,
     allowance: number,
@@ -130,6 +134,7 @@ export class BatchCollector {
     const entries: (FileEntry | MissingPathError)[] = []
     const budget = new YieldBudget(callerSignal())
     const cursor = stream[Symbol.asyncIterator]()
+    const held = this.held
     try {
       for (;;) {
         await budget.run()
@@ -143,6 +148,9 @@ export class BatchCollector {
         }
         entries.push(this.retain(entry))
       }
+    } catch (error) {
+      this.held = held
+      throw error
     } finally {
       await closeQuietly(cursor)
     }

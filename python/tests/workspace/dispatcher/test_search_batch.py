@@ -52,7 +52,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import FileSearchControls
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
-from mirage.workspace.dispatcher.search_batch import FileBatch
+from mirage.workspace.dispatcher.search_batch import BatchCollector, FileBatch
 from mirage.workspace.session import SessionState
 
 
@@ -185,6 +185,44 @@ async def test_search_retry_reuses_the_query_and_builds_new_controls() -> None:
             first_controls.inline_bytes == second_controls.inline_bytes == 1024
         )
         assert third_controls.inline_bytes == 960
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_answer_releases_what_its_rows_held() -> None:
+    # A mount that refuses after a few rows: what those rows held must not
+    # count against the next answer sharing the command's allowance.
+    class RefusesMidway(IndexedRAM):
+        refuse = True
+
+        async def candidates(self) -> AsyncIterator[FileEntry]:
+            async for entry in super().candidates():
+                yield entry
+            if self.refuse:
+                raise ValueError("search a word of 3 or more letters")
+
+    mount = RefusesMidway([hit("/db/a", "a", bytes(600))])
+    ws = Workspace({"/db": (mount, MountMode.WRITE)}, max_memory=1024)
+    collector = BatchCollector()
+
+    async def ask() -> FileBatch:
+        batch, _ = await ws.dispatch(
+            "search_files",
+            PathSpec.from_str_path("/db"),
+            query=FileSearchQuery(("apple",), False, False),
+            inline_bytes=1024,
+            search_budget=collector,
+        )
+        assert isinstance(batch, FileBatch)
+        return batch
+
+    try:
+        with pytest.raises(ValueError, match="3 or more letters"):
+            await ask()
+        mount.refuse = False
+        assert (await ask()).paths == {"/db/a"}
+        assert mount.searches == 2
     finally:
         await ws.close()
 
