@@ -1,6 +1,6 @@
 import { WandbAccessor } from '../../accessor/wandb.ts'
 import { WandbConfig } from '../../core/wandb/config.ts'
-import { readMany, readStream } from '../../core/wandb/fs/read.ts'
+import { firstLines, readMany, readStream } from '../../core/wandb/fs/read.ts'
 import { readdir } from '../../core/wandb/fs/readdir.ts'
 import { stat } from '../../core/wandb/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
@@ -57,6 +57,10 @@ export class WandbVFS extends BaseVFS {
   // eslint-disable-next-line @typescript-eslint/require-await
   override async read(path: PathSpec): Promise<ByteSource> {
     return readStream(this.accessor, path)
+  }
+
+  override firstLines(path: PathSpec, n: number): Promise<Uint8Array | null> {
+    return firstLines(this.accessor, path, n)
   }
 
   override readMany(

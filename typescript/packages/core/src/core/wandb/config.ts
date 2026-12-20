@@ -40,7 +40,7 @@ export const WandbConfig = z
       .min(1)
       .default(10000)
       .describe(
-        'The most pages one listing or history read fetches. Past it the read fails rather than return a partial result.',
+        'Maximum pages per listing or history scan. History reads cover at most `pageSize * maxPages` steps. The separate request for the last step can also return the first rows for `head`.',
       ),
   })
   .strict()

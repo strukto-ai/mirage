@@ -1,6 +1,6 @@
 import base64
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from typing import Any, cast
 from urllib.parse import urljoin, urlsplit
 
@@ -14,6 +14,7 @@ from mirage.core.wandb.queries import (
     FILES,
     HISTORY,
     HISTORY_KEYS,
+    HISTORY_START,
     PROJECTS,
     RUN,
     RUNS,
@@ -26,6 +27,13 @@ def response_error(response: aiohttp.ClientResponse, text: str) -> Exception:
     if response.status in (401, 403):
         return PermissionError("W&B authentication or authorization failed")
     return WandbAPIError(f"W&B HTTP {response.status}", response.status)
+
+
+def _last_step(run: Run) -> int:
+    last = (run.get("historyKeys") or {}).get("lastStep", -1)
+    if type(last) is not int or last < -1 or last > (1 << 53) - 1:
+        raise WandbAPIError("W&B invalid last history step")
+    return last
 
 
 class WandbClient:
@@ -68,23 +76,29 @@ class WandbClient:
         cursor = None
         seen: set[str] = set()
         rows: list[dict[str, Any]] = []
+        if limit is not None and limit <= 0:
+            return rows
         for _ in range(self.config.max_pages):
+            size = self.config.page_size
+            if limit is not None:
+                size = min(size, limit - len(rows))
             data = await self.request(
                 query,
                 {
                     **variables,
                     "cursor": cursor,
-                    "perPage": self.config.page_size,
+                    "perPage": size,
                 },
             )
             for key in keys:
                 data = data[key]
                 if data is None:
                     raise FileNotFoundError("W&B object not found")
-            rows.extend(edge["node"] for edge in data["edges"])
+            for edge in data["edges"]:
+                rows.append(edge["node"])
+                if limit is not None and len(rows) >= limit:
+                    return rows
             if not data["pageInfo"]["hasNextPage"]:
-                return rows
-            if limit is not None and len(rows) >= limit:
                 return rows
             cursor = data["pageInfo"]["endCursor"]
             if not cursor or cursor in seen:
@@ -138,31 +152,52 @@ class WandbClient:
         return cast(RunFile, edges[0]["node"]) if edges else None
 
     async def history(
-        self, variables: RunVariables
-    ) -> AsyncIterator[dict[str, Any]]:
-        run = await self.run(variables, HISTORY_KEYS)
-        last = (run.get("historyKeys") or {}).get("lastStep", -1)
-        if not isinstance(last, int) or last < -1:
-            raise WandbAPIError("W&B invalid last history step")
+        self, variables: RunVariables, limit: int | None = None
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        """Read unsampled rows and fetch short prefixes with the step bound.
+
+        The preview replaces the keys request. Gaps may need more pages,
+        but only within the same step budget as a whole read. Whole reads
+        still reject an oversize history before returning any bytes.
+
+        Args:
+            variables (RunVariables): the run identity.
+            limit (int | None): how many logged rows to return.
+        """
+        if limit is not None and limit <= 0:
+            return
         size = self.config.page_size
-        if (last + size) // size > self.config.max_pages:
-            raise WandbAPIError("W&B history pagination limit exceeded")
-        for start in range(0, last + 1, size):
-            stop = min(start + size, last + 1)
+        end = size * self.config.max_pages
+        last = -1
+        if limit is None:
+            last = _last_step(await self.run(variables, HISTORY_KEYS))
+            if last >= end:
+                raise WandbAPIError("W&B history pagination limit exceeded")
+            end = last + 1
+        start = 0
+        while start < end:
+            preview = limit if start == 0 else None
+            width = size if preview is None else max(2, min(size, preview))
+            stop = min(start + width, end)
             query_start = max(0, start - 1) if stop - start == 1 else start
             query_stop = max(stop, query_start + 2)
             data = await self.request(
-                HISTORY,
+                HISTORY_START if preview is not None else HISTORY,
                 {
                     **variables,
                     "minStep": query_start,
                     "maxStep": query_stop,
-                    "pageSize": max(size, query_stop - query_start),
+                    "pageSize": query_stop - query_start,
                 },
             )
             if data["project"] is None or data["project"]["run"] is None:
                 raise FileNotFoundError("W&B run not found")
-            for raw in data["project"]["run"]["history"]:
+            run = data["project"]["run"]
+            if preview is not None:
+                last = _last_step(run)
+                end = min(end, last + 1)
+                stop = min(stop, end)
+            for raw in run["history"]:
                 row = json.loads(raw)
                 if (
                     query_start == start
@@ -170,8 +205,15 @@ class WandbClient:
                     or start <= row["_step"] < stop
                 ):
                     yield row
+                    if limit is not None:
+                        limit -= 1
+                        if limit == 0:
+                            return
+            start = stop
+        if last >= end:
+            raise WandbAPIError("W&B history pagination limit exceeded")
 
-    async def download(self, url: str) -> AsyncIterator[bytes]:
+    async def download(self, url: str) -> AsyncGenerator[bytes, None]:
         url = urljoin(self.config.base_url + "/", url)
         target = urlsplit(url)
         if (

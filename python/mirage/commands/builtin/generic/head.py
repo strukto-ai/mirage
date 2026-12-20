@@ -45,6 +45,7 @@ from mirage.rs.scan import loop_refused, refused, scan
 from mirage.rs.select import progress
 from mirage.rs.stream import close_stream, open_stream
 from mirage.types import (
+    FileStat,
     FileType,
     Limit,
     PathSpec,
@@ -281,7 +282,9 @@ async def head_generic(
     headers on the survivors). A line count (``-n N``, or the default
     10) is asked of ``first_lines`` first, so a mount that can fetch the
     start of a file on its own (a ``LIMIT`` on a table) does not send
-    the rest.
+    the rest. The opening stat selects byte prefixes even when the length
+    is unknown. A range may be buffered whole, so large requests stream
+    and known whole reads can fill the cache.
 
     Args:
         parsed (HeadFlags): the options, read before the operands were.
@@ -302,7 +305,25 @@ async def head_generic(
     stream = stdin_stream(stream, ctx.stdin)
     if paths:
         show_headers = shows_headers(parsed.verbose, parsed.quiet, len(paths))
-        order, unread = await split_opened(paths, stat, "head")
+        count = parsed.bytes_
+        devices: set[PathSpec] = set()
+        prefixes: set[PathSpec] = set()
+
+        async def remember_stat(p: PathSpec) -> FileStat:
+            info = await stat(p)
+            if count is None and info.type is FileType.CHAR_DEVICE:
+                devices.add(p)
+            elif (
+                read_range is not None
+                and count is not None
+                and 0 < count <= 1 << 20
+                and info.type is FileType.FILE
+                and (info.size is None or count < info.size)
+            ):
+                prefixes.add(p)
+            return info
+
+        order, unread = await split_opened(paths, remember_stat, "head")
         if not any(isinstance(p, PathSpec) for p in order):
             return None, operands_io(
                 b"".join(operand_lines(order, unread).values())
@@ -344,25 +365,8 @@ async def head_generic(
             async def bounded() -> AsyncIterator[bytes]:
                 source: AsyncIterator[bytes] | None = None
                 try:
-                    info = await stat(p)
-                    count = parsed.bytes_
-                    room = memory_room() if count is not None else None
-                    # A range may be buffered whole. Keep large requests
-                    # streaming, and let whole reads fill the cache.
-                    if (
-                        read_range is not None
-                        and count is not None
-                        and 0 < count <= 1 << 20
-                        and (room is None or count <= room)
-                        and info.type == FileType.FILE
-                        and info.size is not None
-                        and count < info.size
-                        and revision_for(p.virtual) is None
-                    ):
-                        source = read_range(p, offset=0, size=count)
-                    else:
+                    if p in devices:
                         source = read(p)
-                    if info.type is FileType.CHAR_DEVICE and count is None:
                         async for chunk in truncate_stream(
                             source, io, Limit(max_bytes=CHAR_DEVICE_MAX_BYTES)
                         ):
@@ -373,6 +377,17 @@ async def head_generic(
                         if lines is not None:
                             yield lines
                             return
+                    room = memory_room() if count is not None else None
+                    if (
+                        read_range is not None
+                        and count is not None
+                        and p in prefixes
+                        and (room is None or count <= room)
+                        and revision_for(p.virtual) is None
+                    ):
+                        source = read_range(p, offset=0, size=count)
+                    else:
+                        source = read(p)
                     async for chunk in source:
                         yield chunk
                 except FS_ERRORS as exc:

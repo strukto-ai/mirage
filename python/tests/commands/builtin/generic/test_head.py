@@ -165,9 +165,9 @@ async def _file_stat(p: PathSpec) -> FileStat:
 
 
 def _counted_reads(body: bytes, reads: list[str]):
-    async def stream(p: PathSpec):
+    def stream(p: PathSpec) -> bytes:
         reads.append(p.virtual)
-        yield body
+        return body
 
     return stream
 
@@ -178,10 +178,12 @@ def _counted_reads(body: bytes, reads: list[str]):
     [
         ({"lines": "1", "bytes": "3"}, 6, b"a\nb", 3),
         ({"bytes": "3", "lines": "1"}, 6, b"a\n", None),
-        ({"bytes": "3"}, None, b"a\nb", None),
+        ({"bytes": "3"}, None, b"a\nb", 3),
+        ({"bytes": "12"}, None, b"a\nb\nc\n", 12),
         ({"bytes": "6"}, 6, b"a\nb\nc\n", None),
         ({"bytes": "-2"}, 6, b"a\nb\n", None),
         ({"bytes": "2M"}, 3 << 20, b"a\nb\nc\n", None),
+        ({"bytes": "2M"}, None, b"a\nb\nc\n", None),
     ],
 )
 async def test_head_uses_a_range_for_a_bounded_prefix(
@@ -190,8 +192,10 @@ async def test_head_uses_a_range_for_a_bounded_prefix(
     data = b"a\nb\nc\n"
     reads: list[str] = []
     windows = []
+    stats: list[str] = []
 
     async def stat(p: PathSpec) -> FileStat:
+        stats.append(p.virtual)
         return FileStat(name=p.virtual, type=FileType.FILE, size=size)
 
     async def read_range(p: PathSpec, offset: int, size: int):
@@ -208,6 +212,7 @@ async def test_head_uses_a_range_for_a_bounded_prefix(
     )
     assert await materialize(out) == expected
     assert io.exit_code == 0
+    assert stats == ["/t"]
     assert windows == ([] if window is None else [("/t", 0, window)])
     assert reads == (["/t"] if window is None else [])
 

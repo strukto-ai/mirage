@@ -59,7 +59,7 @@ another W&B server.
   Items per GraphQL page, and steps per window when reading `history.jsonl`.
 </ResponseField>
 <ResponseField name="max_pages" type={"int"} default={"10000"}>
-  The most pages one listing or history read fetches. Past it the read fails rather than return a partial result.
+  Maximum pages per listing or history scan. History reads cover at most `page_size * max_pages` steps. The separate request for the last step can also return the first rows for `head`.
 </ResponseField>
 
 Fields marked secret are redacted in snapshots.
@@ -118,7 +118,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Weights & Biases mounted at
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `head` asks `wandb` instead of reading a file. |
 
     **Limitations of Unix Commands for VFS**
 
@@ -176,7 +176,7 @@ The [VFS.md](/home/setup/vfs-md) an agent reads with Weights & Biases mounted at
 
     | Path | Supported |
     | --- | --- |
-    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `head` asks `wandb` instead of reading a file. |
 
     ## Limitations of Unix Commands for VFS
 

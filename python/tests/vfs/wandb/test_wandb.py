@@ -1,4 +1,5 @@
 import logging
+from collections.abc import AsyncGenerator
 from unittest.mock import AsyncMock
 
 import pytest
@@ -191,3 +192,51 @@ async def test_find_pages_projects_no_further_than_its_walk_limit() -> None:
         assert vfs.accessor.client.request.await_count == 3
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("size", "last", "n"), [(100, 0, 2), (100, 99999, 1), (1, 99999, 1)]
+)
+async def test_head_bounds_a_preview_to_the_snapshot_and_requested_lines(
+    size: int,
+    last: int,
+    n: int,
+) -> None:
+    vfs = WandbVFS(WandbConfig(entities=["lab"], page_size=size, max_pages=1))
+    history = _path("lab/project/run/history.jsonl")
+    run = {
+        "historyKeys": {"lastStep": last},
+        "history": ['{"_step":0}', '{"_step":1}'],
+    }
+    request = AsyncMock(return_value={"project": {"run": run}})
+    vfs.accessor.client.request = request
+    assert await vfs.first_lines(_path("lab/project/run/run.json"), 1) is None
+    assert await vfs.first_lines(history, size + 1) is None
+    assert await vfs.first_lines(history, n) == b'{"_step":0}\n'
+    request.assert_awaited_once()
+    query, params = request.call_args.args
+    assert "query HistoryStart" in query
+    assert params["minStep"] == 0
+    assert params["maxStep"] == params["pageSize"] == 2
+
+
+@pytest.mark.asyncio
+async def test_stopping_a_file_stream_closes_its_download() -> None:
+    vfs = WandbVFS(WandbConfig(entities=["lab"]))
+    closed: list[str] = []
+
+    async def download(url: str) -> AsyncGenerator[bytes, None]:
+        try:
+            yield b"first"
+            pytest.fail("read past the requested chunk")
+        finally:
+            closed.append(url)
+
+    vfs.accessor.client.file = AsyncMock(return_value={"url": "/log"})
+    vfs.accessor.client.download = download
+    stream = await vfs.read(_path("lab/project/run/files/log.txt"))
+    assert isinstance(stream, AsyncGenerator)
+    assert await anext(stream) == b"first"
+    await stream.aclose()
+    assert closed == ["/log"]

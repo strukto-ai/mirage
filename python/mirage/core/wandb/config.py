@@ -32,5 +32,6 @@ class WandbConfig(TimeoutConfig):
     """Items per GraphQL page, and steps per window when reading
     `history.jsonl`."""
     max_pages: int = Field(default=10000, ge=1)
-    """The most pages one listing or history read fetches. Past it the
-    read fails rather than return a partial result."""
+    """Maximum pages per listing or history scan. History reads cover at
+    most `page_size * max_pages` steps. The separate request for the last
+    step can also return the first rows for `head`."""

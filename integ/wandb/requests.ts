@@ -15,6 +15,7 @@ interface Step {
   content_fields: string[]
   invalidate?: boolean
   filename?: string
+  history_windows?: [number, number, number][]
   run_metadata?: boolean
 }
 interface Scenario {
@@ -59,6 +60,7 @@ export function checkRequests(results: RequestResult[], language: string): void 
     const label = `${language}: ${step.command}`
     assert.equal(result.exit_code, 0, label)
     const fields = new Set<string>()
+    const windows: unknown[][] = []
     const operations = result.requests.map((request) => {
       const document = parse(request.query)
       visit(document, {
@@ -70,9 +72,14 @@ export function checkRequests(results: RequestResult[], language: string): void 
       const operation = document.definitions.find((d) => d.kind === Kind.OPERATION_DEFINITION)
       if (operation?.name?.value === 'RunFile')
         assert.deepEqual(request.variables.names, [step.filename], label)
+      if (operation?.name?.value === 'HistoryStart' || operation?.name?.value === 'HistoryPage') {
+        const { minStep, maxStep, pageSize } = request.variables
+        windows.push([minStep, maxStep, pageSize])
+      }
       return operation?.name?.value
     })
     assert.deepEqual(operations, step.operations, label)
+    assert.deepEqual(windows, step.history_windows ?? [], label)
     const content = [
       'config',
       'summaryMetrics',

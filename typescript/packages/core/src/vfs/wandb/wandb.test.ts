@@ -171,3 +171,54 @@ it('lets find page projects no further than its walk limit', async () => {
     await ws.close()
   }
 })
+
+it.each([
+  [100, 0, 2],
+  [100, 99999, 1],
+  [1, 99999, 1],
+])(
+  'bounds a preview by the page size %i, last step %i and line count %i',
+  async (size, last, n) => {
+    const vfs = new WandbVFS(
+      parseConfigWithSchema(WandbConfig, { entities: ['lab'], page_size: size, max_pages: 1 }),
+    )
+    const history = path('lab/project/run/history.jsonl')
+    const run = {
+      historyKeys: { lastStep: last },
+      history: ['{"_step":0}', '{"_step":1}'],
+    }
+    const request = vi.spyOn(vfs.accessor.client, 'request').mockResolvedValue({ project: { run } })
+    expect(await vfs.firstLines(path('lab/project/run/run.json'), 1)).toBeNull()
+    expect(await vfs.firstLines(history, size + 1)).toBeNull()
+    expect(await vfs.firstLines(history, n)).toEqual(new TextEncoder().encode('{"_step":0}\n'))
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('query HistoryStart'),
+      expect.objectContaining({ minStep: 0, maxStep: 2, pageSize: 2 }),
+    )
+  },
+)
+
+it('closes the download when a file stream stops', async () => {
+  const vfs = new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
+  const closed: string[] = []
+  vi.spyOn(vfs.accessor.client, 'file').mockResolvedValue({
+    name: 'log.txt',
+    sizeBytes: null,
+    url: '/log',
+  })
+  vi.spyOn(vfs.accessor.client, 'download').mockImplementation(async function* (url) {
+    try {
+      yield await Promise.resolve(new TextEncoder().encode('first'))
+      throw new Error('read past the requested chunk')
+    } finally {
+      closed.push(url)
+    }
+  })
+  const stream = await vfs.read(path('lab/project/run/files/log.txt'))
+  if (stream instanceof Uint8Array) throw new Error('expected a stream')
+  for await (const chunk of stream) {
+    expect(new TextDecoder().decode(chunk)).toBe('first')
+    break
+  }
+  expect(closed).toEqual(['/log'])
+})

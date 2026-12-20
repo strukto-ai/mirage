@@ -121,7 +121,11 @@ them together. Each pair and the triple used one GraphQL request on the public
 run above and returned the same bytes as reading the files separately on each
 host. The request checks verify the fields selected by GraphQL `@include`.
 Line windows, history and file downloads keep their individual read paths.
-`head -n 1 history.jsonl` still fetches only one history page.
+For a prefix of at most `page_size` lines, `head` requests the step bound and the
+first window together. For one line it asks for two steps, the minimum reliable
+window. If the history has gaps, the next window resumes at the previous
+exclusive end. The prefix stays within the same step budget as a full read.
+The request checks pin the step ranges and sample counts in both hosts.
 
 The mock uses graphql-js for schema validation, fragments, aliases, variable names,
 selection sets, and introspection. Its project/run/file connections cap pages at

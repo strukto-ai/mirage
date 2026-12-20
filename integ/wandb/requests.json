@@ -157,12 +157,20 @@
     "steps": [
       {
         "command": "head -n 1 /wandb/lab/experiments/run-long/history.jsonl",
-        "operations": ["RunExists", "HistoryKeys", "HistoryPage"],
+        "operations": ["RunExists", "HistoryStart"],
+        "history_windows": [[0, 2, 2]],
         "content_fields": ["history", "historyKeys"]
       },
       {
         "command": "head -n 1 /wandb/lab/experiments/run-long/history.jsonl",
-        "operations": ["HistoryKeys", "HistoryPage"],
+        "operations": ["HistoryStart"],
+        "history_windows": [[0, 2, 2]],
+        "content_fields": ["history", "historyKeys"]
+      },
+      {
+        "command": "head -n 3 /wandb/lab/experiments/run-a/history.jsonl",
+        "operations": ["RunExists", "HistoryStart", "HistoryPage"],
+        "history_windows": [[0, 3, 3], [3, 6, 3]],
         "content_fields": ["history", "historyKeys"]
       }
     ]

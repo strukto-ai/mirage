@@ -163,3 +163,52 @@ it.each([
   for await (const row of c.history({ entity: 'lab', project: 'p', run: 'id' })) result.push(row)
   expect(result).toEqual(rows.slice(0, -1))
 })
+
+it('requests only the remaining walk entries', async () => {
+  const c = client()
+  const request = vi
+    .spyOn(c, 'request')
+    .mockResolvedValueOnce(connection('next', true))
+    .mockResolvedValueOnce(connection('last', true))
+  expect(await c.projects('lab', 0)).toEqual([])
+  expect(await c.projects('lab', 2)).toHaveLength(2)
+  expect(request.mock.calls.map((call) => call[1].perPage)).toEqual([2, 1])
+})
+
+it('searches for a sparse preview up to the step budget', async () => {
+  const c = client({ page_size: 4, max_pages: 1 })
+  const variables = { entity: 'lab', project: 'p', run: 'id' }
+  const keys = { historyKeys: { lastStep: 100 } }
+  const prefix = { project: { run: { ...keys, history: [] } } }
+  const tail = { project: { run: { history: ['{"_step":3}'] } } }
+  const request = vi
+    .spyOn(c, 'request')
+    .mockResolvedValueOnce(prefix)
+    .mockResolvedValueOnce(tail)
+    .mockResolvedValueOnce(prefix)
+    .mockResolvedValueOnce(tail)
+    .mockResolvedValueOnce({ project: { run: keys } })
+  const rows = []
+  for await (const row of c.history(variables, 1)) rows.push(row)
+  expect(rows).toEqual([{ _step: 3 }])
+  expect(request.mock.calls.map(([, params]) => [params.minStep, params.maxStep])).toEqual([
+    [0, 2],
+    [2, 4],
+  ])
+  const sparse = c.history(variables, 2)
+  expect((await sparse.next()).value).toEqual({ _step: 3 })
+  await expect(sparse.next()).rejects.toThrow('pagination limit')
+  await expect(c.history(variables).next()).rejects.toThrow('pagination limit')
+  expect(request).toHaveBeenCalledTimes(5)
+})
+
+it('reuses the widened window for a one-step preview', async () => {
+  const c = client({ page_size: 1, max_pages: 2 })
+  const run = { historyKeys: { lastStep: 1 }, history: ['{"_step":1}'] }
+  const request = vi.spyOn(c, 'request').mockResolvedValue({ project: { run } })
+  const variables = { entity: 'lab', project: 'p', run: 'id' }
+  const rows = []
+  for await (const row of c.history(variables, 1)) rows.push(row)
+  expect(rows).toEqual([{ _step: 1 }])
+  expect(request).toHaveBeenCalledTimes(1)
+})

@@ -3,12 +3,29 @@ import { eacces, enoent } from '../../errors/fs.ts'
 import { WandbAPIError } from './errors.ts'
 import type { WandbConfig } from './config.ts'
 import type { Run, RunFile, FileMetadata, RunVariables } from './types.ts'
-import { PROJECTS, RUNS, RUN, FILE, FILES, HISTORY, HISTORY_KEYS } from './queries.ts'
+import {
+  PROJECTS,
+  RUNS,
+  RUN,
+  FILE,
+  FILES,
+  HISTORY,
+  HISTORY_KEYS,
+  HISTORY_START,
+} from './queries.ts'
 
 function responseError(response: Response): Error {
   if ([401, 403].includes(response.status))
     return eacces('W&B authentication or authorization failed')
   return new WandbAPIError(`W&B HTTP ${String(response.status)}`, response.status)
+}
+
+function lastStep(run: Pick<Run, 'historyKeys'>): number {
+  const last = run.historyKeys?.lastStep
+  if (last === undefined) return -1
+  if (!Number.isSafeInteger(last) || last < -1)
+    throw new WandbAPIError('W&B invalid last history step')
+  return last
 }
 
 export class WandbClient {
@@ -41,11 +58,15 @@ export class WandbClient {
     let cursor: string | null = null
     const seen = new Set<string>()
     const rows: T[] = []
+    if (limit !== undefined && limit <= 0) return rows
     for (let page = 0; page < this.config.maxPages; page++) {
       let data: unknown = await this.request(query, {
         ...variables,
         cursor,
-        perPage: this.config.pageSize,
+        perPage:
+          limit === undefined
+            ? this.config.pageSize
+            : Math.min(this.config.pageSize, limit - rows.length),
       })
       for (const key of keys) {
         data = (data as Record<string, unknown>)[key]
@@ -55,9 +76,11 @@ export class WandbClient {
         edges: { node: T }[]
         pageInfo: { endCursor: string | null; hasNextPage: boolean }
       }
-      for (const item of connection.edges.map((edge) => edge.node)) rows.push(item)
+      for (const edge of connection.edges) {
+        rows.push(edge.node)
+        if (limit !== undefined && rows.length >= limit) return rows
+      }
       if (!connection.pageInfo.hasNextPage) return rows
-      if (limit !== undefined && rows.length >= limit) return rows
       cursor = connection.pageInfo.endCursor
       if (!cursor || seen.has(cursor)) throw new WandbAPIError('W&B pagination did not advance')
       seen.add(cursor)
@@ -92,37 +115,56 @@ export class WandbClient {
     if (!data.project?.run) throw enoent('W&B run not found')
     return data.project.run.files.edges[0]?.node ?? null
   }
-  async *history(variables: RunVariables): AsyncGenerator<Record<string, unknown>> {
-    const run = await this.run(variables, HISTORY_KEYS)
-    const last = run.historyKeys?.lastStep ?? -1
-    if (!Number.isSafeInteger(last) || last < -1)
-      throw new WandbAPIError('W&B invalid last history step')
+  /** A short preview replaces the keys request. Gaps may need more pages within
+   * the original step budget. Whole reads reject an oversize history up front. */
+  async *history(variables: RunVariables, limit?: number): AsyncGenerator<Record<string, unknown>> {
+    if (limit !== undefined && limit <= 0) return
     const size = this.config.pageSize
-    if (Math.floor((last + size) / size) > this.config.maxPages)
-      throw new WandbAPIError('W&B history pagination limit exceeded')
-    for (let start = 0; start <= last; start += size) {
-      const stop = Math.min(start + size, last + 1)
+    let end = size * this.config.maxPages
+    let last = -1
+    if (limit === undefined) {
+      last = lastStep(await this.run(variables, HISTORY_KEYS))
+      if (last >= end) throw new WandbAPIError('W&B history pagination limit exceeded')
+      end = last + 1
+    }
+    let start = 0
+    while (start < end) {
+      const preview = start === 0 ? limit : undefined
+      const width = preview === undefined ? size : Math.max(2, Math.min(size, preview))
+      let stop = Math.min(start + width, end)
       const queryStart = stop - start === 1 ? Math.max(0, start - 1) : start
       const queryStop = Math.max(stop, queryStart + 2)
-      const data = await this.request<{ project: { run: { history: string[] } | null } | null }>(
-        HISTORY,
-        {
-          ...variables,
-          minStep: queryStart,
-          maxStep: queryStop,
-          pageSize: Math.max(size, queryStop - queryStart),
-        },
-      )
+      const data = await this.request<{
+        project: { run: ({ history: string[] } & Pick<Run, 'historyKeys'>) | null } | null
+      }>(preview !== undefined ? HISTORY_START : HISTORY, {
+        ...variables,
+        minStep: queryStart,
+        maxStep: queryStop,
+        pageSize: queryStop - queryStart,
+      })
       if (!data.project?.run) throw enoent('W&B run not found')
-      for (const raw of data.project.run.history) {
+      const run = data.project.run
+      if (preview !== undefined) {
+        last = lastStep(run)
+        end = Math.min(end, last + 1)
+        stop = Math.min(stop, end)
+      }
+      for (const raw of run.history) {
         const row = JSON.parse(raw) as Record<string, unknown>
         if (
           (queryStart === start && queryStop === stop) ||
           (typeof row._step === 'number' && start <= row._step && row._step < stop)
-        )
+        ) {
           yield row
+          if (limit !== undefined) {
+            limit--
+            if (limit === 0) return
+          }
+        }
       }
+      start = stop
     }
+    if (last >= end) throw new WandbAPIError('W&B history pagination limit exceeded')
   }
   async *download(url: string): AsyncGenerator<Uint8Array> {
     const target = new URL(url, this.config.baseUrl + '/')

@@ -54,6 +54,18 @@
     "exit_code": 0
   },
   {
+    "name": "history prefix crosses missing steps",
+    "command": "head -n 3 /wandb/lab/experiments/run-a/history.jsonl",
+    "stdout": "{\"_step\":0,\"train_step\":0,\"score\":0.1}\n{\"_step\":1,\"train_step\":100,\"score\":0.9}\n{\"_step\":4,\"train_step\":400,\"loss\":null}\n",
+    "exit_code": 0
+  },
+  {
+    "name": "empty history prefix",
+    "command": "head -n 1 /wandb/lab/experiments/run-b/history.jsonl",
+    "stdout": "",
+    "exit_code": 0
+  },
+  {
     "name": "empty history",
     "command": "cat /wandb/lab/experiments/run-b/history.jsonl",
     "stdout": "",

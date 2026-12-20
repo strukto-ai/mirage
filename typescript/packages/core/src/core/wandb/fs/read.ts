@@ -57,6 +57,19 @@ export async function* readStream(
   yield render(name, run, variables)
 }
 
+/** Buffer at most one page of history. Larger requests stay streaming. */
+export async function firstLines(
+  accessor: WandbAccessor,
+  path: PathSpec,
+  n: number,
+): Promise<Uint8Array | null> {
+  const ps = parts(accessor, path)
+  if (ps.length !== 4 || ps[3] !== 'history.jsonl' || n > accessor.config.pageSize) return null
+  const rows = []
+  for await (const row of accessor.client.history(runVars(ps), n)) rows.push(row)
+  return jsonlBytes(rows)
+}
+
 function render(name: string, run: Run, variables: RunVariables): Uint8Array {
   if (name === 'run.json') return jsonBytes(runMetadata(run, variables))
   if (name === 'config.json') {

@@ -131,21 +131,27 @@ const firstLinesOrFail = (p: PathSpec): Promise<Uint8Array> => {
 it.each([
   [{ lines: '1', bytes: '3' }, 6, 'a\nb', 3],
   [{ bytes: '3', lines: '1' }, 6, 'a\n', null],
-  [{ bytes: '3' }, null, 'a\nb', null],
+  [{ bytes: '3' }, null, 'a\nb', 3],
+  [{ bytes: '12' }, null, 'a\nb\nc\n', 12],
   [{ bytes: '6' }, 6, 'a\nb\nc\n', null],
   [{ bytes: '-2' }, 6, 'a\nb\n', null],
   [{ bytes: '2M' }, 3 << 20, 'a\nb\nc\n', null],
+  [{ bytes: '2M' }, null, 'a\nb\nc\n', null],
 ] as const)(
   'uses a range for a bounded prefix with %j and size %s',
   async (flags, size, expected, window) => {
     const data = ENC.encode('a\nb\nc\n')
     const reads: string[] = []
     const windows: [string, number, number | null][] = []
+    const stats: string[] = []
     const result = await headGeneric(
       [PathSpec.fromStrPath('/t')],
       [],
       ctx(flags),
-      (p) => Promise.resolve(new FileStat({ name: p.virtual, type: FileType.FILE, size })),
+      (p) => {
+        stats.push(p.virtual)
+        return Promise.resolve(new FileStat({ name: p.virtual, type: FileType.FILE, size }))
+      },
       async function* (p) {
         reads.push(p.virtual)
         await Promise.resolve()
@@ -160,6 +166,7 @@ it.each([
     )
     expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe(expected)
     expect(result?.[1].exitCode).toBe(0)
+    expect(stats).toEqual(['/t'])
     expect(windows).toEqual(window === null ? [] : [['/t', 0, window]])
     expect(reads).toEqual(window === null ? ['/t'] : [])
   },
@@ -234,10 +241,9 @@ describe('head asks the mount for the first lines', () => {
       [],
       ctx(flags),
       fileStat,
-      async function* (p) {
+      (p) => {
         reads.push(p.virtual)
-        await Promise.resolve()
-        yield ENC.encode('x\ny\nz\n')
+        return resolveSource(ENC.encode('x\ny\nz\n'))
       },
       (_p, n) => {
         calls.push(n)
