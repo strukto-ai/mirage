@@ -38,6 +38,34 @@ describe('S3 metadata timestamps', () => {
 })
 
 describe('an S3 listing', () => {
+  it('merges files and prefixes in raw key order', async () => {
+    const send = vi
+      .fn()
+      .mockResolvedValueOnce({
+        CommonPrefixes: [{ Prefix: 'p/a/' }, { Prefix: 'p/😀/' }],
+        Contents: [{ Key: 'p/' }, { Key: 'p/a-1' }, { Key: 'p/b' }, { Key: 'p/\ue000' }],
+        IsTruncated: true,
+        NextContinuationToken: 'more',
+      })
+      .mockResolvedValueOnce({ Contents: [{ Key: 'p/😁' }] })
+    const conn: S3Conn = {
+      config: { bucket: 'b' } as S3Config,
+      mod: { ListObjectsV2Command: Command } as unknown as S3Module,
+      send,
+    }
+    const rows = []
+    for await (const row of DRIVER.listChildren(conn, 'p/')) rows.push([row.key, row.kind])
+    expect(rows).toEqual([
+      ['p/', 'marker'],
+      ['p/a-1', 'f'],
+      ['p/a', 'd'],
+      ['p/b', 'f'],
+      ['p/\ue000', 'f'],
+      ['p/😀', 'd'],
+      ['p/😁', 'f'],
+    ])
+  })
+
   it('carries the ETag a HEAD stats', async () => {
     const etag = '"9a0364b9e99bb480dd25e1f0284c8555"'
     const conn: S3Conn = {

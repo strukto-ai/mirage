@@ -124,26 +124,38 @@ async def _connect(accessor: S3Accessor) -> AsyncIterator[S3Conn]:
     yield S3Conn(client=client, config=accessor.config)
 
 
+def _prefix_entry(prefix: str) -> ChildEntry:
+    child = prefix.rstrip("/")
+    if child:
+        return ChildEntry(key=child, kind="d")
+    return ChildEntry(key=prefix, kind="marker")
+
+
 async def _list_children(conn: S3Conn, pfx: str) -> AsyncIterator[ChildEntry]:
     async for page in _list_pages(conn, pfx, delimiter="/"):
-        for cp in page.get("CommonPrefixes") or []:
-            child = cp["Prefix"].rstrip("/")
-            if child:
-                yield ChildEntry(key=child, kind="d")
-            else:
-                yield ChildEntry(key=cp["Prefix"], kind="marker")
+        # A capped readdir can stop mid-page. Merge the two ordered arrays
+        # before stripping the slash, so a-1 still precedes a/.
+        prefixes = page.get("CommonPrefixes") or []
+        at = 0
         for obj in page.get("Contents") or []:
-            relative = obj["Key"][len(pfx) :]
+            key = obj["Key"]
+            while at < len(prefixes) and prefixes[at]["Prefix"] <= key:
+                yield _prefix_entry(prefixes[at]["Prefix"])
+                at += 1
+            relative = key[len(pfx) :]
             if relative and "/" not in relative:
                 yield ChildEntry(
-                    key=obj["Key"],
+                    key=key,
                     kind="f",
                     size=obj.get("Size"),
                     modified=_iso_of(obj.get("LastModified")),
                     fingerprint=_etag_of(obj) or None,
                 )
             else:
-                yield ChildEntry(key=obj["Key"], kind="marker")
+                yield ChildEntry(key=key, kind="marker")
+        while at < len(prefixes):
+            yield _prefix_entry(prefixes[at]["Prefix"])
+            at += 1
 
 
 async def _list_subtree(conn: S3Conn, pfx: str) -> AsyncIterator[TreeEntry]:

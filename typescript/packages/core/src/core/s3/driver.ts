@@ -25,6 +25,7 @@ import type { S3Accessor } from '../../accessor/s3.ts'
 import { VFSName } from '../../types.ts'
 import { eacces, enoent, enotsup, unnamedFsError } from '../../errors/fs.ts'
 import { rstripSlash } from '../../utils/slash.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 import {
   ABSENT_WRITE,
   ANY_WRITE,
@@ -112,19 +113,27 @@ async function connect(accessor: S3Accessor): Promise<ObjectStoreConnection<S3Co
   }
 }
 
+function prefixEntry(prefix: string): ChildEntry {
+  const child = rstripSlash(prefix)
+  return child !== '' ? { key: child, kind: 'd' } : { key: prefix, kind: 'marker' }
+}
+
 async function* listChildren(conn: S3Conn, pfx: string): AsyncIterable<ChildEntry> {
   const input = { Bucket: conn.config.bucket, Prefix: pfx, Delimiter: '/' }
   for await (const page of listPages(conn, input)) {
-    for (const cp of page.CommonPrefixes ?? []) {
-      const p = cp.Prefix
-      if (p === undefined) continue
-      const child = rstripSlash(p)
-      if (child !== '') yield { key: child, kind: 'd' }
-      else yield { key: p, kind: 'marker' }
-    }
+    // A capped readdir can stop mid-page. Compare raw keys, including the
+    // slash, so a-1 still precedes a/.
+    const prefixes = page.CommonPrefixes ?? []
+    let at = 0
     for (const obj of page.Contents ?? []) {
       const key = obj.Key
       if (key === undefined) continue
+      while (at < prefixes.length) {
+        const prefix = prefixes[at]?.Prefix
+        if (prefix !== undefined && compareCodePoints(prefix, key) > 0) break
+        at++
+        if (prefix !== undefined) yield prefixEntry(prefix)
+      }
       const relative = key.slice(pfx.length)
       if (relative !== '' && !relative.includes('/')) {
         const etag = etagOf(obj)
@@ -138,6 +147,10 @@ async function* listChildren(conn: S3Conn, pfx: string): AsyncIterable<ChildEntr
       } else {
         yield { key, kind: 'marker' }
       }
+    }
+    while (at < prefixes.length) {
+      const prefix = prefixes[at++]?.Prefix
+      if (prefix !== undefined) yield prefixEntry(prefix)
     }
   }
 }
