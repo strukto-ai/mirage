@@ -43,7 +43,7 @@ import type { FileSearchControls } from '../../vfs/types.ts'
 import { SessionState } from '../session/session.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { READ_AHEAD_BYTES } from './read_batch.ts'
-import { FileBatch } from './search_batch.ts'
+import { BatchCollector, FileBatch } from './search_batch.ts'
 
 class IndexedRAM extends RAMVFS {
   override readonly searchCoversTree = true
@@ -180,6 +180,48 @@ it('reuses the query and rebuilds controls on a search retry', async () => {
     for (const [query] of attempts) expect(query).toBe(APPLE_QUERY)
     expect(attempts[0]?.[1]).not.toBe(attempts[1]?.[1])
     expect(attempts.map(([, controls]) => controls.inlineBytes)).toEqual([1024, 1024, 960])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Twin of test_a_failed_answer_releases_what_its_rows_held: a mount that
+// refuses after a few rows; what those rows held must not count against the
+// next answer sharing the command's allowance.
+it('releases what a failed answer held before the next one', async () => {
+  class RefusesMidway extends IndexedRAM {
+    refuse = true
+
+    override async searchFiles(
+      scope: PathSpec,
+      query: FileSearchQuery,
+      controls: FileSearchControls,
+    ): Promise<AsyncIterable<FileEntry> | null> {
+      const rows = await super.searchFiles(scope, query, controls)
+      const refuse = this.refuse
+      return (async function* () {
+        if (rows !== null) yield* rows
+        if (refuse) throw new Error('search a word of 3 or more letters')
+      })()
+    }
+  }
+
+  const mount = new RefusesMidway([hit('/db/a', 'a', 'x'.repeat(600))])
+  const ws = new Workspace({ '/db': [mount, MountMode.WRITE] }, { maxMemory: 1024 })
+  const collector = new BatchCollector()
+  const ask = () =>
+    ws.dispatch('search_files', '/db', [APPLE_QUERY], {
+      inline_bytes: 1024,
+      search_budget: collector,
+    })
+
+  try {
+    await expect(ask()).rejects.toThrow('search a word of 3 or more letters')
+    mount.refuse = false
+    const batch = await ask()
+    if (!(batch instanceof FileBatch)) throw new Error('expected a search batch')
+    expect(batch.paths).toEqual(new Set(['/db/a']))
+    expect(mount.searches).toBe(2)
   } finally {
     await ws.close()
   }

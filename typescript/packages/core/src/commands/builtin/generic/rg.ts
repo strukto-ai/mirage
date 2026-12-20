@@ -593,6 +593,7 @@ export async function rgGeneric(
   }
   try {
     let refusedOperands: ReadonlySet<string> = new Set()
+    let refusals: ReadonlyMap<string, string> = new Map()
     if (binding !== undefined) {
       const hints =
         pat !== null &&
@@ -607,6 +608,7 @@ export async function rgGeneric(
       readdir = inputs.readdir
       stat = inputs.stat
       refusedOperands = inputs.refusedOperands
+      refusals = inputs.refusals
     }
     // A line that names no path searches a piped stdin as an implicit `-`
     // operand, so -l, -H, -c and context answer as they do for a typed one
@@ -663,7 +665,7 @@ export async function rgGeneric(
       stopped,
       ignoreReader(ctx.vfs, ctx.scopeRoot),
       notes,
-      { operandReaddir, refusedOperands },
+      { operandReaddir, refusedOperands, refusals },
     )
     if (f.sort !== null && f.sort !== 'none' && !(f.sort === 'path' && !f.sortReverse)) {
       const listed: Haystack[] = []
@@ -962,8 +964,10 @@ function lead(
 // the walk may enter any directory; `resolver` the namespace's links and the
 // dispatcher past them, which -L walks through; `stopped` the directories a
 // search stopped at their mount's `walkLimit`. Only refuse a `refusedOperands`
-// entry if it resolves to a directory. `notes` collects a walked directory's
-// ignore-file lines that do not compile (null logs them).
+// entry if it resolves to a directory. `refusals` are directory operands whose
+// mount refused the search, each with the mount's message, reported as
+// ripgrep reports a directory it cannot read. `notes` collects a walked
+// directory's ignore-file lines that do not compile (null logs them).
 export async function* haystacks(
   paths: readonly PathSpec[],
   rd: (path: string) => Promise<string[]>,
@@ -982,9 +986,16 @@ export async function* haystacks(
     visit?: (operandIndex: number, path: string) => boolean
     operandOrigin?: (path: PathSpec) => PathSpec | undefined
     refusedOperands?: ReadonlySet<string>
+    refusals?: ReadonlyMap<string, string>
   } = {},
 ): AsyncGenerator<Haystack> {
-  const { operandReaddir = rd, visit, operandOrigin, refusedOperands = new Set<string>() } = options
+  const {
+    operandReaddir = rd,
+    visit,
+    operandOrigin,
+    refusedOperands = new Set<string>(),
+    refusals = new Map<string, string>(),
+  } = options
   // ripgrep holds one path that is not a directory to one thread, as it
   // does -j1 and a sort; every other line runs its parallel walker.
   const parallel = runsParallel(f)
@@ -1016,6 +1027,11 @@ export async function* haystacks(
     }
     if (!isDir) {
       yield { virtual: p.virtual, shown: p.rawPath, stat: s, spec: p, resolver: null }
+      continue
+    }
+    const refusal = refusals.get(p.virtual)
+    if (refusal !== undefined) {
+      warnings.push(`rg: ${p.rawPath}: ${refusal}`)
       continue
     }
     if (refusedOperands.has(p.virtual)) {

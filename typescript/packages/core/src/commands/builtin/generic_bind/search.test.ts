@@ -13,13 +13,21 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it, vi } from 'vitest'
+import { eacces } from '../../../errors/fs.ts'
 import type { ByteSource } from '../../../io/types.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
-import { MountMode, PathSpec } from '../../../types.ts'
+import {
+  FileStat,
+  FileType,
+  MountMode,
+  PathSpec,
+  type FileEntry,
+  type FileSearchQuery,
+} from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
-import type { Handed } from '../../../vfs/types.ts'
+import type { BatchStream, FileSearchControls, Handed } from '../../../vfs/types.ts'
 import type { MountView } from '../../../view/types.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { GIT } from '../../cli/builtin/git/index.ts'
@@ -127,10 +135,14 @@ async function run(
   hide?: string[],
   pins: Record<string, string> = {},
   deny?: string[],
+  maxMemory?: number,
 ): Promise<[string, string, number]> {
   for (const dir of ['/d', '/d/sub']) vfs.store.dirs.add(dir)
   for (const [key, data] of Object.entries(TREE)) vfs.store.files.set(key, ENC.encode(data))
-  const ws = new Workspace({ '/': vfs }, { mode: MountMode.WRITE })
+  const ws = new Workspace(
+    { '/': vfs },
+    { mode: MountMode.WRITE, ...(maxMemory === undefined ? {} : { maxMemory }) },
+  )
   for (const [path, rev] of Object.entries(pins)) ws.mount('/').revisions.set(path, rev)
   const scoped = hide !== undefined || deny !== undefined
   try {
@@ -732,4 +744,131 @@ it('answers the files a capped walk may still read', () => {
   // What is left of an allowance other walks share is not known here.
   expect(charge(a, false)).toBe(0)
   expect(shared).toEqual([[walked, 3, 0, false]])
+})
+
+class RefusingRAM extends RAMVFS {
+  reads: string[] = []
+  queries: [readonly string[], readonly string[] | null][] = []
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset?: number,
+    size?: number | null,
+  ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
+    this.reads.push(path.vfsPath)
+    return super.read(path, handed, offset, size)
+  }
+
+  override searchFiles(
+    _scope: PathSpec,
+    query: FileSearchQuery,
+    _controls: FileSearchControls,
+  ): BatchStream<FileEntry> {
+    this.queries.push([query.texts, query.patterns ?? null])
+    if (query.texts.length === 0) throw new Error('search a word of 3 or more letters')
+    return null
+  }
+}
+
+// Twin of test_a_mount_refuses_a_search_it_cannot_narrow: a search no text
+// narrows asks the mount first, without the patterns when no index could use
+// them (-v), and its refusal is the operand's error, as grep and rg report a
+// directory they cannot read. A dotted spelling of the folder is asked too,
+// though no answer stands in for its walk.
+it.each<[string, [string[], string[] | null][]]>([
+  ['rg -lv ada /d', [[[], null]]],
+  ['rg -l ad /d', [[[], ['ad']]]],
+  ['grep -rlv ada /d', [[[], null]]],
+  ['grep -rl ad /d', [[[], ['ad']]]],
+  ['rg -lv ada /d/.', [[[], null]]],
+  ['rg -l ad /d/.', [[[], ['ad']]]],
+  ['grep -rlv ada /d/.', [[[], null]]],
+  ['grep -rl ad /d/.', [[[], ['ad']]]],
+])('lets a mount refuse %s, which no text narrows', async (line, queries) => {
+  const vfs = new RefusingRAM()
+  const words = line.split(' ')
+  const [name, operand] = [words[0] ?? '', words.at(-1) ?? '']
+  expect(await run(vfs, line)).toEqual([
+    '',
+    `${name}: ${operand}: search a word of 3 or more letters\n`,
+    2,
+  ])
+  expect(vfs.queries).toEqual(queries)
+  expect(vfs.reads).toEqual([])
+})
+
+it.each(['rg -lv', 'grep -rlv'])(
+  '%s searches the other operands beside a refused folder',
+  async (cmd) => {
+    const vfs = new RefusingRAM()
+    expect(await run(vfs, `${cmd} ada /d /d/c.txt`)).toEqual([
+      '/d/c.txt\n',
+      `${cmd.split(' ')[0] ?? ''}: /d: search a word of 3 or more letters\n`,
+      2,
+    ])
+    expect(vfs.reads).toEqual(['d/c.txt'])
+  },
+)
+
+it.each(['rg -qv', 'grep -rqv'])('%s exits 0 on a match beside a refused folder', async (cmd) => {
+  const vfs = new RefusingRAM()
+  expect(await run(vfs, `${cmd} ada /d /d/c.txt`)).toEqual([
+    '',
+    `${cmd.split(' ')[0] ?? ''}: /d: search a word of 3 or more letters\n`,
+    0,
+  ])
+})
+
+class FailingSearchRAM extends RAMVFS {
+  override searchFiles(
+    scope: PathSpec,
+    _query: FileSearchQuery,
+    _controls: FileSearchControls,
+  ): BatchStream<FileEntry> {
+    throw eacces(scope)
+  }
+}
+
+// Twin of test_a_failed_refusal_ask_leaves_the_folder_to_the_walk: the ask is
+// advisory, so a filesystem error from the hook is no refusal and the line
+// answers as it does on a mount with no search hook.
+it.each(['rg -lv ada /d', 'grep -rlv ada /d', 'rg -l ad /d/.'])(
+  '%s answers as with no search hook when asking the mount fails',
+  async (line) => {
+    expect(await run(new FailingSearchRAM(), line)).toEqual(await run(new RAMVFS(), line))
+  },
+)
+
+class AnsweringRAM extends RAMVFS {
+  override searchFiles(
+    scope: PathSpec,
+    _query: FileSearchQuery,
+    _controls: FileSearchControls,
+  ): BatchStream<FileEntry> {
+    const base = scope.virtual.replace(/\/+$/, '')
+    const key =
+      [...this.store.files.keys()]
+        .filter((k) => k.startsWith(`${base}/`))
+        .sort(compareCodePoints)[0] ?? ''
+    const stat = new FileStat({
+      name: key.split('/').at(-1) ?? '',
+      type: FileType.FILE,
+      size: this.store.files.get(key)?.byteLength ?? 0,
+    })
+    const path = mountedPath(scope, key.slice(base.length))
+    return (async function* () {
+      for (let i = 0; i < 200; i++) yield await Promise.resolve({ path, stat })
+    })()
+  }
+}
+
+// Twin of test_a_dropped_answer_holds_none_of_the_kept_answers_allowance: the
+// dotted folder's answer is asked only whether the mount refuses and then
+// dropped, so the folder beside it has the whole allowance.
+it('leaves a dropped answer out of the allowance kept answers share', async () => {
+  const line = 'rg -l ada /d/. /d/sub'
+  expect(await run(new AnsweringRAM(), line, undefined, {}, undefined, 75_000)).toEqual(
+    await run(new RAMVFS(), line, undefined, {}, undefined, 75_000),
+  )
 })

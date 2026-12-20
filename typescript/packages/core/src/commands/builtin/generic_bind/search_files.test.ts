@@ -71,6 +71,7 @@ interface Options {
   wide?: boolean
   ignore?: boolean
   decline?: boolean
+  refuse?: boolean
   fail?: boolean
   inlineCap?: number
   metadata?: 'known' | 'unknown' | 'omitted' | 'partial' | 'opaque' | 'opaque_revision'
@@ -172,6 +173,9 @@ class IndexedSQLiteVFS extends SQLiteVFS {
     { inlineBytes }: Parameters<BaseVFS['searchFiles']>[2],
   ): Promise<AsyncIterable<FileEntry> | null> {
     this.searches.push([scope.virtual, texts, ignoreCase, wholeWord])
+    if (this.options.refuse === true && texts.length === 0) {
+      return Promise.reject(new Error('search a word of 3 or more letters'))
+    }
     if (
       this.options.decline === true ||
       texts.length === 0 ||
@@ -417,8 +421,7 @@ describe('grouped search through Workspace.shell', () => {
       expect(result).toEqual([stdout, '', code])
       expect(indexed.legacy).toEqual([])
       if (texts === null) {
-        const expected = command.includes(' -vl ') ? [] : [['/db', [], false, false]]
-        expect(indexed.searches).toEqual(expected)
+        expect(indexed.searches).toEqual([['/db', [], false, false]])
         expect(indexed.listings.length).toBeGreaterThan(0)
         expect(indexed.selects).not.toContain(FIXTURE.rankSql)
       } else {
@@ -505,7 +508,7 @@ describe('grouped search through Workspace.shell', () => {
         expect([...db.yielded].sort()).toEqual(['a', 'child/b', 'nul-hit'])
         expect(db.reads).toEqual(['payload.bin'])
       } else {
-        expect([db.searches, db.legacy]).toEqual([[], []])
+        expect([db.searches, db.legacy]).toEqual([[['/db', [], false, false]], []])
         expect(db.reads).toContain('nul-miss')
       }
     },
@@ -551,6 +554,33 @@ describe('grouped search through Workspace.shell', () => {
     expect(db.listings).toEqual([])
     expect(db.reads).toEqual(['other'])
   })
+
+  it('runs no other search of a refused folder', async () => {
+    const db = new IndexedSQLiteVFS({ refuse: true })
+    expect(await shell(db, 'grep -rlF no /db')).toEqual([
+      '',
+      'grep: /db: search a word of 3 or more letters\n',
+      2,
+    ])
+    expect([db.legacy, db.reads]).toEqual([[], []])
+  })
+
+  // A folder only the index may search is still asked first, so the mount's
+  // message, not the walk limit, tells the agent what to narrow.
+  it.each(['grep -rl ne /db', 'rg -l ne /db', 'grep -rlv needle /db', 'rg -lv needle /db'])(
+    '%s keeps a refusal message without walk budget',
+    async (line) => {
+      const db = new IndexedSQLiteVFS({ refuse: true })
+      db.walkLimit = 0
+      db.searchLimit = 4
+      expect(await shell(db, line)).toEqual([
+        '',
+        `${line.split(' ')[0] ?? ''}: /db: search a word of 3 or more letters\n`,
+        2,
+      ])
+      expect([db.listings, db.reads]).toEqual([[], []])
+    },
+  )
 
   it.each([
     { term: 'needles', hint: 'needle', reads: ['other'] },
@@ -987,7 +1017,10 @@ describe('original search patterns', () => {
     } else {
       const expected = line.startsWith('grep') ? '/db/.literal\n/db/a\n' : '/db/a\n'
       expect(result).toEqual([expected, '', 0])
-      if (line.includes('.patterns') || line.includes('-f -')) expect(db.queries).toEqual([])
+      if (line.includes('.patterns') || line.includes('-f -')) {
+        expect(db.queries).not.toEqual([])
+        for (const [, query] of db.queries) expect(query.texts).toEqual([])
+      }
       for (const [, query] of db.queries)
         expect([query.patterns, query.syntax, query.modes]).toEqual([null, null, null])
     }

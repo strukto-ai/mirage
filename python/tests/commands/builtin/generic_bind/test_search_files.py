@@ -155,6 +155,7 @@ class IndexedSQLiteVFS(SQLiteVFS):
         wide: bool = False,
         ignore: bool = False,
         decline: bool = False,
+        refuse: bool = False,
         fail: bool = False,
         inline_cap: int | None = None,
         metadata: Literal[
@@ -169,6 +170,7 @@ class IndexedSQLiteVFS(SQLiteVFS):
         super().__init__(wide=wide, ignore=ignore)
         self.search_covers_tree = not ignore
         self.decline = decline
+        self.refuse = refuse
         self.fail = fail
         self.inline_cap = inline_cap
         self.metadata = metadata
@@ -188,6 +190,8 @@ class IndexedSQLiteVFS(SQLiteVFS):
         self.searches.append(
             (scope.virtual, texts, query.ignore_case, query.whole_word)
         )
+        if self.refuse and not texts:
+            raise ValueError("search a word of 3 or more letters")
         if self.decline or not texts or any(len(text) < 3 for text in texts):
             return None
         remaining = (
@@ -436,8 +440,8 @@ async def test_grouped_regex_fragments_match_the_same_scan(
     assert result == (stdout, "", code)
     assert not indexed.legacy
     if texts is None:
-        expected = [] if " -vl " in command else [("/db", (), False, False)]
-        assert indexed.searches == expected and indexed.listings
+        assert indexed.searches == [("/db", (), False, False)]
+        assert indexed.listings
         assert FIXTURE["rankSql"] not in indexed.selects
     else:
         assert indexed.searches == [("/db", tuple(texts), ignore_case, False)]
@@ -532,7 +536,8 @@ async def test_rg_text_mode_keeps_misses_without_reading_them(
         assert sorted(db.yielded) == ["a", "child/b", "nul-hit"]
         assert db.reads == ["payload.bin"]
     else:
-        assert not db.searches and not db.legacy
+        assert db.searches == [("/db", (), False, False)]
+        assert not db.legacy
         assert "nul-miss" in db.reads
 
 
@@ -581,6 +586,41 @@ async def test_both_indexes_decline_without_walk_budget() -> None:
     )
     assert db.legacy == ["it"]
     assert not db.listings and db.reads == ["other"]
+
+
+async def test_a_refused_folder_gets_no_other_search() -> None:
+    db = IndexedSQLiteVFS(refuse=True)
+    assert await _shell(db, "grep -rlF no /db") == (
+        "",
+        "grep: /db: search a word of 3 or more letters\n",
+        2,
+    )
+    assert db.legacy == [] and db.reads == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "grep -rl ne /db",
+        "rg -l ne /db",
+        "grep -rlv needle /db",
+        "rg -lv needle /db",
+    ],
+)
+async def test_a_refusal_keeps_its_message_without_walk_budget(
+    line: str,
+) -> None:
+    # A folder only the index may search is still asked first, so the
+    # mount's message, not the walk limit, tells the agent what to narrow.
+    db = IndexedSQLiteVFS(refuse=True)
+    db.walk_limit = 0
+    db.search_limit = 4
+    assert await _shell(db, line) == (
+        "",
+        f"{line.split()[0]}: /db: search a word of 3 or more letters\n",
+        2,
+    )
+    assert not db.listings and db.reads == []
 
 
 @pytest.mark.parametrize(
@@ -1114,7 +1154,12 @@ async def test_search_withholds_originals_when_provenance_or_matcher_is_uncertai
     if line == "rg -l '[' /db":
         assert result[2] == 2 and result[1] and not db.queries
     elif ".patterns" in line or "-f -" in line:
-        assert result == ("/db/a\n", "", 0) and not db.queries
+        assert result == ("/db/a\n", "", 0)
+        assert db.queries
+        assert all(
+            (query.texts, query.patterns) == ((), None)
+            for _, query in db.queries
+        )
     else:
         expected = (
             "/db/.literal\n/db/a\n" if line.startswith("grep") else "/db/a\n"

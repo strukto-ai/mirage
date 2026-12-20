@@ -149,6 +149,8 @@ class BatchCollector:
         prepare: Callable[[T, int], FileEntry | MissingPathError | None],
     ) -> list[FileEntry | MissingPathError]:
         """Drain and close the cursor while the mount and caller are bound.
+        A cursor that fails keeps none of its rows, so what they held is
+        released.
 
         Args:
             stream (AsyncIterator[T]): rows from the backend.
@@ -157,6 +159,7 @@ class BatchCollector:
         """
         entries: list[FileEntry | MissingPathError] = []
         budget = YieldBudget()
+        held = self._held
         try:
             async for row in stream:
                 await budget.run()
@@ -168,6 +171,9 @@ class BatchCollector:
                     ):
                         allowance -= len(entry.content)
                     entries.append(self._retain(entry))
+        except BaseException:
+            self._held = held
+            raise
         finally:
             await close_quietly(stream)
         return entries

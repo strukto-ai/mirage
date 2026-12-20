@@ -23,7 +23,8 @@ from mirage.cache.index import NULL_INDEX
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic_bind.search import capped_reads
 from mirage.commands.cli.builtin.git import GIT
-from mirage.types import MountMode, PathSpec
+from mirage.errors.fs import eacces
+from mirage.types import FileEntry, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
@@ -133,6 +134,7 @@ def _run(
     hide: tuple[str, ...] = (),
     pins: dict[str, str] | None = None,
     deny: tuple[str, ...] = (),
+    max_memory: int | None = None,
 ) -> tuple[bytes, bytes, int]:
     async def run() -> tuple[bytes, bytes, int]:
         vfs._store.dirs.update({"/d", "/d/sub"})
@@ -141,6 +143,7 @@ def _run(
             {"/": (vfs, MountMode.WRITE)},
             mode=MountMode.WRITE,
             cache=CacheConfig(),
+            **({} if max_memory is None else {"max_memory": max_memory}),
         )
         ws.mount("/").revisions = pins or {}
         try:
@@ -886,3 +889,120 @@ def test_capped_reads_answers_the_files_the_walk_may_still_read() -> None:
     # What is left of an allowance other walks share is not known here.
     assert charge(a, False) == 0
     assert shared == [(walked, 3, 0, False)]
+
+
+class RefusingRAM(RAMVFS):
+    """A RAM mount whose search refuses a query it cannot narrow by a
+    text, as a mount that will not read every file does, counting reads
+    and the queries it is asked.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads: list[str] = []
+        self.queries: list[tuple[tuple[str, ...], tuple[str, ...] | None]] = []
+
+    async def read(self, path, offset=0, size=None):
+        self.reads.append(path.vfs_path)
+        return await super().read(path, offset, size)
+
+    def search_files(self, scope, query, *, controls):
+        self.queries.append((query.texts, query.patterns))
+        if not query.texts:
+            raise ValueError("search a word of 3 or more letters")
+        return None
+
+
+@pytest.mark.parametrize(
+    "line, queries",
+    [
+        ("rg -lv ada /d", [((), None)]),
+        ("rg -l ad /d", [((), ("ad",))]),
+        ("grep -rlv ada /d", [((), None)]),
+        ("grep -rl ad /d", [((), ("ad",))]),
+        ("rg -lv ada /d/.", [((), None)]),
+        ("rg -l ad /d/.", [((), ("ad",))]),
+        ("grep -rlv ada /d/.", [((), None)]),
+        ("grep -rl ad /d/.", [((), ("ad",))]),
+    ],
+)
+def test_a_mount_refuses_a_search_it_cannot_narrow(line, queries):
+    # A search no text narrows asks the mount first, without the patterns
+    # when no index could use them (-v), and its refusal is the operand's
+    # error, as grep and rg report a directory they cannot read. A dotted
+    # spelling of the folder is asked too, though no answer stands in for
+    # its walk.
+    vfs = RefusingRAM()
+    name, operand = line.split()[0], line.split()[-1]
+    assert _run(vfs, line) == (
+        b"",
+        f"{name}: {operand}: search a word of 3 or more letters\n".encode(),
+        2,
+    )
+    assert vfs.queries == queries
+    assert vfs.reads == []
+
+
+@pytest.mark.parametrize("name", ["rg -lv", "grep -rlv"])
+def test_a_refused_folder_leaves_the_other_operands_searched(name):
+    vfs = RefusingRAM()
+    assert _run(vfs, f"{name} ada /d /d/c.txt") == (
+        b"/d/c.txt\n",
+        f"{name.split()[0]}: /d: search a word of 3 or more letters\n".encode(),
+        2,
+    )
+    assert vfs.reads == ["d/c.txt"]
+
+
+@pytest.mark.parametrize("name", ["rg -qv", "grep -rqv"])
+def test_a_quiet_match_beside_a_refused_folder_exits_0(name):
+    vfs = RefusingRAM()
+    assert _run(vfs, f"{name} ada /d /d/c.txt") == (
+        b"",
+        f"{name.split()[0]}: /d: search a word of 3 or more letters\n".encode(),
+        0,
+    )
+
+
+class FailingSearchRAM(RAMVFS):
+    """A RAM mount whose search hook fails with a file-system error."""
+
+    def search_files(self, scope, query, *, controls):
+        raise eacces(scope)
+
+
+@pytest.mark.parametrize(
+    "line", ["rg -lv ada /d", "grep -rlv ada /d", "rg -l ad /d/."]
+)
+def test_a_failed_refusal_ask_leaves_the_folder_to_the_walk(line):
+    # The ask is advisory: a file-system error from the hook is no refusal,
+    # so the line answers as it does on a mount with no search hook.
+    assert _run(FailingSearchRAM(), line) == _run(RAMVFS(), line)
+
+
+class AnsweringRAM(RAMVFS):
+    """A RAM mount whose search answers with a long list: the first file
+    below the folder, named 200 times over."""
+
+    def search_files(self, scope, query, *, controls):
+        return self._rows(scope)
+
+    async def _rows(self, scope):
+        base = scope.virtual.rstrip("/")
+        key = min(k for k in self._store.files if k.startswith(base + "/"))
+        row = FileStat(
+            name=key.rsplit("/", 1)[-1],
+            type=FileType.FILE,
+            size=len(self._store.files[key]),
+        )
+        for _ in range(200):
+            yield FileEntry(mounted_path(scope, key[len(base) :]), row)
+
+
+def test_a_dropped_answer_holds_none_of_the_kept_answers_allowance():
+    # The dotted folder's answer is asked only whether the mount refuses
+    # and then dropped, so the folder beside it has the whole allowance.
+    line = "rg -l ada /d/. /d/sub"
+    assert _run(AnsweringRAM(), line, max_memory=75_000) == _run(
+        RAMVFS(), line, max_memory=75_000
+    )

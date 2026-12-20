@@ -175,6 +175,8 @@ metadata by naming the keyword parameters.
     the walk searches, in bytes. Keep `.git`, `.gitignore`, `.ignore` and
     `.rgignore` for ignore discovery.
   - Inversion and output modes such as `rg --stats` can require a walk.
+    Before such a walk reads every file, Mirage asks once with empty `texts`
+    and no `patterns`, so the mount can refuse it (below).
 
   Use `patterns` only when your index supports the syntax and every active mode.
   This index supports ripgrep regexes with optional case folding.
@@ -187,6 +189,25 @@ metadata by naming the keyword parameters.
     return query.modes.every(mode => mode === SearchMode.INSENSITIVE)
   }
   ```
+</Accordion>
+
+<Accordion title="Refuse a search">
+  To refuse a search your mount cannot narrow, raise `ValueError` in
+  `search_files` (throw a plain `Error` in `searchFiles`) with a message
+  for the agent. `grep` and `rg` print it for the operand, as they print a
+  directory they cannot read, read nothing below it, search the other
+  operands and exit 2 (0 under `-q` once a line matched):
+
+  ```text
+  $ rg -lv needle /notes
+  rg: /notes: search a word of 3 or more letters
+  ```
+
+  `grep -v`, `rg -v`, output modes such as `rg --stats` and a pattern
+  with no literal of 3 or more characters reach `search_files` with empty
+  `texts`; only the last comes with its `patterns`, and only when it is
+  typed on the line: patterns read from a file with `-f` come without
+  them. Return `None` (`null`) to let Mirage read the files instead.
 </Accordion>
 
 <Accordion title="Can I skip the directory listing too?">

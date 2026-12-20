@@ -109,11 +109,18 @@ export function rgOriginals(
   ])
 }
 
+/**
+ * What a grep or rg walk reads through once its search is bound:
+ * `refusedOperands` are directory operands refused at their mount's walk
+ * limit, and `refusals` those whose mount refused the search, each with the
+ * mount's message. Mirrors Python's `SearchInputs`.
+ */
 export interface SearchInputs {
   readonly read: ReadStreamFn
   readonly readdir: ReaddirFn
   readonly stat: StatFn
   readonly refusedOperands: ReadonlySet<string>
+  readonly refusals: ReadonlyMap<string, string>
 }
 
 /** Select readers from the compiled query without sharing its stream. */

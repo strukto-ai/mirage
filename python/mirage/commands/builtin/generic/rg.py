@@ -782,6 +782,7 @@ async def rg_generic(
 
     try:
         refused_operands: frozenset[str] = frozenset()
+        refusals: Mapping[str, str] | None = None
         if binding is not None:
             hints = (
                 compiled_hints(pat.stream)
@@ -799,6 +800,7 @@ async def rg_generic(
             inputs = await binding.inputs(f, hints, None, originals)
             read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
             refused_operands = inputs.refused_operands
+            refusals = inputs.refusals
         if not paths:
             # A line that names no path searches a piped stdin as an
             # implicit `-` operand, so -l, -H, -c and context answer as they
@@ -861,6 +863,7 @@ async def rg_generic(
             notes,
             operand_readdir=operand_readdir,
             refused_operands=refused_operands,
+            refusals=refusals,
         )
         if f.sort not in (None, "none") and not (
             f.sort == "path" and not f.sort_reverse
@@ -1252,6 +1255,7 @@ async def haystacks(
     visit: Callable[[int, str], bool] | None = None,
     operand_origin: Callable[[PathSpec], PathSpec | None] | None = None,
     refused_operands: frozenset[str] = frozenset(),
+    refusals: Mapping[str, str] | None = None,
 ) -> AsyncIterator[Haystack]:
     """Every input the line searches, in order: a stdin operand, a named
     file as itself whatever the filters say, and a directory walked.
@@ -1281,6 +1285,9 @@ async def haystacks(
         operand_origin (Callable | None): the operand before link resolution.
         refused_operands (frozenset[str]): operands to refuse only if they
             resolve to directories requiring a scan.
+        refusals (Mapping[str, str] | None): directory operands whose
+            mount refused the search, each with the mount's message,
+            reported as ripgrep reports a directory it cannot read.
     """
     # ripgrep holds one path that is not a directory to one thread, as it
     # does -j1 and a sort; every other line runs its parallel walker.
@@ -1313,6 +1320,9 @@ async def haystacks(
             continue
         if not is_dir:
             yield Haystack(p.virtual, p.raw_path, known, p)
+            continue
+        if refusals and p.virtual in refusals:
+            warnings.append(f"rg: {p.raw_path}: {refusals[p.virtual]}")
             continue
         if p.virtual in refused_operands:
             if p.virtual not in stopped:

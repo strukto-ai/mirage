@@ -14,7 +14,12 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+)
 from functools import partial
 from itertools import batched, product
 
@@ -415,12 +420,32 @@ async def _directories(
     return found
 
 
-def _search_scope(scope: PathSpec, links: LinkView | None) -> bool:
+def _refusable(scope: PathSpec, links: LinkView | None) -> bool:
+    """Whether the mount under a folder can judge a search of it, and so
+    refuse one: the dispatcher checks a dotted spelling (``/db/.``)
+    before the mount sees the call, but a mount knows no link.
+
+    Args:
+        scope (PathSpec): the folder searched.
+        links (LinkView | None): the namespace's symlink facts.
+    """
     return (
         scope.pattern is None
-        and (scope.dotted is None or scope.dotted == scope.virtual + "/")
         and scope.walk_error is None
         and not _linked(links, scope.virtual)
+    )
+
+
+def _search_scope(scope: PathSpec, links: LinkView | None) -> bool:
+    """Whether a mount's answer for a folder can stand in for its walk,
+    which also needs the plain spelling the answer names its files in.
+
+    Args:
+        scope (PathSpec): the folder searched.
+        links (LinkView | None): the namespace's symlink facts.
+    """
+    return _refusable(scope, links) and (
+        scope.dotted is None or scope.dotted == scope.virtual + "/"
     )
 
 
@@ -686,19 +711,95 @@ def _query_for(
     )
 
 
+async def _asked(
+    files: CommandFiles,
+    scope: PathSpec,
+    query: FileSearchQuery,
+    refusals: dict[str, str],
+    *,
+    inline_bytes: int,
+    prune: bool,
+    kept: bool = True,
+) -> FileBatch | None:
+    """The scope's answer to ``query``, or None when its mount declines
+    or refuses the search. A mount refuses with a ValueError, whose
+    message is kept for the scope, as ``before_full_walk`` takes a
+    refusal: the walk then reports the operand and reads nothing there.
+
+    Args:
+        files (CommandFiles): the command's files.
+        scope (PathSpec): the folder searched.
+        query (FileSearchQuery): what the search asks.
+        refusals (dict[str, str]): collects each refused scope's message.
+        inline_bytes (int): the content the answer may carry.
+        prune (bool): whether the answer may stand in for the walk.
+        kept (bool): whether the command keeps the answer; one it drops
+            holds none of the allowance its kept answers share.
+    """
+    try:
+        return await files.search_files(
+            scope, query, inline_bytes=inline_bytes, prune=prune, kept=kept
+        )
+    except UsageError:
+        raise
+    except ValueError as exc:
+        refusals[scope.virtual] = str(exc)
+        return None
+
+
+async def _ask_refusal(
+    files: CommandFiles,
+    scope: PathSpec,
+    query: FileSearchQuery,
+    refusals: dict[str, str],
+) -> None:
+    """Ask a folder's mount only whether it refuses a search the walk
+    runs anyway (``_asked``). A file-system error is no refusal: it leaves
+    the folder to the walk, which meets and reports it as GNU's does.
+
+    Args:
+        files (CommandFiles): the command's files.
+        scope (PathSpec): the folder searched.
+        query (FileSearchQuery): what the search asks.
+        refusals (dict[str, str]): collects each refused scope's message.
+    """
+    try:
+        await _asked(
+            files,
+            scope,
+            query,
+            refusals,
+            inline_bytes=0,
+            prune=False,
+            kept=False,
+        )
+    except OSError as exc:
+        logger.debug("search refusal at %s: %s", scope.virtual, exc)
+
+
 async def _search_batches(
     files: CommandFiles,
     dirs: list[PathSpec],
     links: LinkView | None,
     reads_binary: bool,
+    refusals: dict[str, str],
     *,
     prune_scopes: set[str],
     redirected: bool,
     query_for: Callable[[PathSpec], FileSearchQuery],
 ) -> dict[str, FileBatch]:
     """Ask once per distinct scope, sharing one allowance across operands,
-    with what the walk may search below each (``_query_for``)."""
+    with what the walk may search below each (``_query_for``); a scope
+    whose mount refuses goes to ``refusals`` (``_asked``). A dotted
+    scope's answer cannot stand in for its walk, so its mount is asked
+    only whether it refuses."""
     scopes = {d.virtual: d for d in dirs if _search_scope(d, links)}
+    for scope in {
+        d.virtual: d
+        for d in dirs
+        if d.virtual not in scopes and _refusable(d, links)
+    }.values():
+        await _ask_refusal(files, scope, query_for(scope), refusals)
     if not scopes:
         return {}
     room = memory_room()
@@ -706,15 +807,42 @@ async def _search_batches(
     allowance = 0 if redirected else budget // len(scopes)
     batches = {}
     for scope in scopes.values():
-        batch = await files.search_files(
+        batch = await _asked(
+            files,
             scope,
             query_for(scope),
+            refusals,
             inline_bytes=allowance,
             prune=scope.virtual in prune_scopes and not reads_binary,
         )
         if batch is not None:
             batches[scope.virtual] = batch
     return batches
+
+
+async def _blind_refusals(
+    files: CommandFiles,
+    dirs: list[PathSpec],
+    links: LinkView | None,
+    refusals: dict[str, str],
+    query_for: Callable[[PathSpec], FileSearchQuery],
+) -> None:
+    """Before a search no index narrows reads every file below each
+    directory operand, or meets the walk limit of a folder only its
+    index may search, ask the operand's mount with no texts and no
+    patterns, so it can refuse the search (``_ask_refusal``). Any other
+    answer leaves the files to the walk.
+
+    Args:
+        files (CommandFiles): the command's files.
+        dirs (list[PathSpec]): the directory operands.
+        links (LinkView | None): the namespace's links.
+        refusals (dict[str, str]): collects each refused scope's message.
+        query_for (Callable[[PathSpec], FileSearchQuery]): the query of
+            each scope, with neither texts nor patterns.
+    """
+    for scope in {d.virtual: d for d in dirs if _refusable(d, links)}.values():
+        await _ask_refusal(files, scope, query_for(scope), refusals)
 
 
 async def ruled_out(
@@ -922,6 +1050,7 @@ async def search_inputs(
     )
 
     missing: dict[str, OSError] = {}
+    refusals: dict[str, str] = {}
 
     def inputs(
         reader: ReadStreamFn,
@@ -954,6 +1083,7 @@ async def search_inputs(
             readdir,
             stat if retained_stat is None and not missing else stated,
             refused_operands,
+            refusals,
         )
 
     if isinstance(f, RgFlags) and f.list_files:
@@ -1007,7 +1137,31 @@ async def search_inputs(
         )
     ):
         return inputs(read)
-    if terms is None and not can_group and not fixed_tree and not index_only:
+    blind = terms is None and not can_group and not fixed_tree
+    asked_dirs: list[PathSpec] | None = None
+    if blind and grouped and walked:
+        asked_dirs = await _directories(
+            files,
+            paths,
+            missing,
+            mounts.concurrent_reads if mounts else None,
+        )
+        await _blind_refusals(
+            files,
+            asked_dirs,
+            links,
+            refusals,
+            partial(
+                _query_for,
+                f,
+                paths,
+                ctx.cwd.virtual,
+                excluded_by(mounts),
+                None,
+                None,
+            ),
+        )
+    if blind and not index_only:
         if reads_all:
             files.reads_every(None)
         return inputs(read)
@@ -1015,16 +1169,18 @@ async def search_inputs(
     probe_dirs = (
         can_group or terms is not None or fixed_tree or len(paths) == 1
     )
-    dirs = (
-        await _directories(
-            files,
-            paths,
-            missing,
-            mounts.concurrent_reads if mounts else None,
+    dirs: list[PathSpec] = []
+    if probe_dirs and walked and (grouped or narrows):
+        dirs = (
+            asked_dirs
+            if asked_dirs is not None
+            else await _directories(
+                files,
+                paths,
+                missing,
+                mounts.concurrent_reads if mounts else None,
+            )
         )
-        if probe_dirs and walked and (grouped or narrows)
-        else []
-    )
     root = dirs[0] if len(paths) == 1 and dirs else None
     redirected = current_caller().output_file is not None
     # rg prunes only through a grouped answer, which the dispatcher refuses
@@ -1043,6 +1199,7 @@ async def search_inputs(
             f.binary_mode == "text"
             if isinstance(f, GrepFlags)
             else f.text or f.null_data or f.binary,
+            refusals,
             prune_scopes=prune_scopes,
             redirected=redirected,
             query_for=partial(
@@ -1061,8 +1218,12 @@ async def search_inputs(
 
     legacy_tree = None
     tree_batch = None if root is None else batches.get(root.virtual)
+    # A refused folder is reported and left unread, so no other search
+    # of it runs, and no walk limit stands in for the mount's message.
+    refused = root is not None and root.virtual in refusals
     if (
         root is not None
+        and not refused
         and tree_batch is None
         and root.virtual in prune_scopes
         and legacy
@@ -1075,6 +1236,7 @@ async def search_inputs(
 
     if (
         root is not None
+        and not refused
         and root.virtual in index_only
         and tree_batch is None
         and legacy_tree is None
@@ -1083,7 +1245,11 @@ async def search_inputs(
         raise UsageError(f"{name}: {WalkLimitError(root, 0)}")
 
     named = {p.virtual for p in paths} - {p.virtual for p in dirs}
-    missed_scopes = [d for d in dirs if d.virtual not in batches]
+    missed_scopes = [
+        d
+        for d in dirs
+        if d.virtual not in batches and d.virtual not in refusals
+    ]
     misses = (
         await ruled_out(
             files, ctx, missed_scopes, named, fallback, read_ahead=reads_all
