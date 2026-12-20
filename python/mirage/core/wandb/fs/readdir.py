@@ -22,7 +22,7 @@ def row(
     return FileStat(name=name, type=FileType.FILE, size=size, content=content)
 
 
-def _leaf(name: str) -> FileStat:
+def leaf(name: str) -> FileStat:
     content = ContentType.JSON if name.endswith(".json") else ContentType.TEXT
     return row(name, False, content=content)
 
@@ -106,7 +106,7 @@ async def readdir(
         )
         if listed is None or key not in (listed.entries or []):
             await accessor.client.run(run_vars(ps), RUN_EXISTS)
-        return [_leaf(n) for n in LEAVES] + [row("files", True)]
+        return [leaf(n) for n in LEAVES] + [row("files", True)]
     elif ps[3] == "files":
         files = await accessor.client.files(run_vars(ps))
         return _run_files(path, "/".join(ps[4:]), files)

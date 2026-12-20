@@ -1,11 +1,130 @@
+import logging
 from unittest.mock import AsyncMock
 
 import pytest
 
 from mirage import MountMode, Workspace
+from mirage.core.wandb.errors import WandbAPIError
+from mirage.core.wandb.queries import RUN, RUN_CONFIG_SUMMARY
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
-from mirage.types import Limit
+from mirage.types import ContentType, Limit, PathSpec
 from mirage.vfs.wandb import WandbConfig, WandbVFS
+
+
+def _path(key: str) -> PathSpec:
+    return PathSpec.from_str_path("/wandb/" + key, vfs_path=key)
+
+
+def test_only_batch_whole_metadata_files_from_one_run() -> None:
+    vfs = WandbVFS(WandbConfig(entities=["lab", "other"]))
+    config = _path("lab/project/run/config.json")
+    summary = _path("lab/project/run/summary.json")
+    assert vfs.read_many([config]) is None
+    assert vfs.read_many([config, config]) is None
+    assert vfs.read_many([config, summary], first_lines=0) is None
+    assert vfs.read_many([config, summary], first_lines=1) is None
+    assert vfs.read_many([config, summary], last_lines=1) is None
+    assert vfs.read_many([config, summary], inline_bytes=0) is None
+    for key in (
+        "other/project/run/summary.json",
+        "lab/another/run/summary.json",
+        "lab/project/run-2/summary.json",
+        "lab/project/run/files/summary.json",
+        "lab/project/run/history.jsonl",
+    ):
+        assert vfs.read_many([config, _path(key)]) is None
+
+
+@pytest.mark.asyncio
+async def test_batch_only_holds_whole_files_that_fit() -> None:
+    vfs = WandbVFS(WandbConfig(entities=["lab"]))
+    request = AsyncMock(
+        return_value={
+            "project": {
+                "run": {"name": "run", "config": "{}", "summaryMetrics": "{}"}
+            }
+        }
+    )
+    vfs.accessor.client.request = request
+    config = _path("lab/project/run/config.json")
+    summary = _path("lab/project/run/summary.json")
+    batch = vfs.read_many([config, summary], inline_bytes=3)
+    assert batch is not None
+    request.assert_not_awaited()
+    rows = [row async for row in batch]
+    assert [(row.path, row.data) for row in rows] == [(config, b"{}")]
+    assert rows[0].stat.content == ContentType.JSON
+    request.assert_awaited_once_with(
+        RUN_CONFIG_SUMMARY,
+        {"entity": "lab", "project": "project", "run": "run"},
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_large_run_file_leaves_room_for_smaller_files() -> None:
+    vfs = WandbVFS(WandbConfig(entities=["lab"]))
+    request = AsyncMock(
+        return_value={
+            "project": {
+                "run": {"name": "run", "summaryMetrics": "{}", "config": "{}"}
+            }
+        }
+    )
+    vfs.accessor.client.request = request
+    paths = [
+        _path("lab/project/run/" + name)
+        for name in ("run.json", "summary.json", "config.json")
+    ]
+    batch = vfs.read_many(paths, inline_bytes=2)
+    assert batch is not None
+    assert [(row.path, row.data) async for row in batch] == [(paths[1], b"{}")]
+    request.assert_awaited_once_with(
+        RUN,
+        {
+            "entity": "lab",
+            "project": "project",
+            "run": "run",
+            "config": True,
+            "summary": True,
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_batch_preserves_individual_reads(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    vfs = WandbVFS(WandbConfig(entities=["lab"]))
+    vfs.accessor.client.request = AsyncMock(
+        side_effect=[
+            WandbAPIError("sensitive-response"),
+            {"project": {"run": {"name": "run"}}},
+            {"project": {"run": {"name": "run", "config": "{}"}}},
+            {"project": {"run": {"name": "run", "summaryMetrics": "{}"}}},
+        ]
+    )
+    ws = Workspace({"/wandb": vfs})
+    try:
+        name = "mirage.core.wandb.fs.read"
+        with caplog.at_level(logging.DEBUG, logger=name):
+            result = await ws.shell(
+                "cat /wandb/lab/project/run/config.json"
+                " /wandb/lab/project/run/summary.json"
+            )
+        assert result.exit_code == 0 and result.stdout == b"{}{}"
+        assert [
+            (record.levelno, record.message)
+            for record in caplog.records
+            if record.name == name
+        ] == [
+            (
+                logging.DEBUG,
+                "W&B batch left to individual reads: WandbAPIError",
+            )
+        ]
+        assert "sensitive-response" not in caplog.text
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

@@ -1,14 +1,14 @@
 import { WandbAccessor } from '../../accessor/wandb.ts'
 import { WandbConfig } from '../../core/wandb/config.ts'
-import { readStream } from '../../core/wandb/fs/read.ts'
+import { readMany, readStream } from '../../core/wandb/fs/read.ts'
 import { readdir } from '../../core/wandb/fs/readdir.ts'
 import { stat } from '../../core/wandb/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
-import type { FileStat, PathSpec } from '../../types.ts'
+import type { FileRead, FileStat, PathSpec } from '../../types.ts'
 import { type DirListing, VFSName } from '../../types.ts'
 import { BaseVFS } from '../base.ts'
 import type { RedactedSchema } from '../secrets.ts'
-import type { ConfigState, Handed } from '../types.ts'
+import type { BatchStream, ConfigState, Handed } from '../types.ts'
 
 export const VFS_MD = `\`\`\`text
 {prefix}
@@ -57,6 +57,14 @@ export class WandbVFS extends BaseVFS {
   // eslint-disable-next-line @typescript-eslint/require-await
   override async read(path: PathSpec): Promise<ByteSource> {
     return readStream(this.accessor, path)
+  }
+
+  override readMany(
+    paths: readonly PathSpec[],
+    options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+  ): BatchStream<FileRead> {
+    if (options.firstLines !== undefined || options.lastLines !== undefined) return null
+    return readMany(this.accessor, paths, options.inlineBytes)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {

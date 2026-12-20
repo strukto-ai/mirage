@@ -78,6 +78,24 @@
     "exit_code": 0
   },
   {
+    "name": "same run metadata in operand order",
+    "command": "cat /wandb/lab/experiments/run-a/summary.json /wandb/lab/experiments/run-a/config.json",
+    "stdout": "{\n  \"score\": 0.4\n}{\n  \"lr\": 0.01,\n  \"label\": \"café\"\n}",
+    "exit_code": 0
+  },
+  {
+    "name": "same run metadata with selected fields",
+    "command": "jq -s -c '[.[0].score, .[1].display_name, .[2].label]' /wandb/lab/experiments/run-a/summary.json /wandb/lab/experiments/run-a/run.json /wandb/lab/experiments/run-a/config.json",
+    "stdout": "[0.4,\"duplicate\",\"café\"]\n",
+    "exit_code": 0
+  },
+  {
+    "name": "matching run names across entities remain separate",
+    "command": "jq -s -c 'map(.score)' /wandb/other/experiments/run-a/summary.json /wandb/lab/experiments/run-a/summary.json",
+    "stdout": "[42,0.4]\n",
+    "exit_code": 0
+  },
+  {
     "name": "full run metadata",
     "command": "cat /wandb/lab/experiments/run-a/run.json",
     "stdout": "{\n  \"entity\": \"lab\",\n  \"project\": \"experiments\",\n  \"run\": \"run-a\",\n  \"path\": \"lab/experiments/run-a\",\n  \"storage_id\": \"synthetic-storage-id-a\",\n  \"display_name\": \"duplicate\",\n  \"state\": \"finished\",\n  \"tags\": [\n    \"baseline\",\n    \"café\"\n  ],\n  \"sweep_name\": \"sweep-01\",\n  \"group\": \"ablation\",\n  \"job_type\": \"train\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"read_only\": false,\n  \"created_at\": \"2026-01-01T00:00:00Z\",\n  \"heartbeat_at\": \"2026-01-01T00:05:00Z\",\n  \"description\": \"Synthetic experiment metadata\",\n  \"notes\": \"First line\\nSecond line: café\",\n  \"user\": {\n    \"id\": \"synthetic-user-id-bob\",\n    \"name\": \"Bob Example\",\n    \"username\": \"bob\",\n    \"email\": \"bob@example.com\"\n  },\n  \"system_metrics\": {\n    \"cpu\": 0,\n    \"gpu.0.memoryAllocated\": 128.5,\n    \"nested\": {\n      \"missing\": null\n    }\n  },\n  \"history_line_count\": 4,\n  \"history_keys\": {\n    \"lastStep\": 5,\n    \"keys\": {\n      \"score\": {\n        \"type\": \"number\",\n        \"count\": 3\n      },\n      \"train_step\": {\n        \"type\": \"number\",\n        \"count\": 4\n      }\n    }\n  },\n  \"file_count\": 4\n}",

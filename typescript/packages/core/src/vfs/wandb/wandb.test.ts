@@ -1,10 +1,108 @@
 import { expect, it, vi } from 'vitest'
 import { WandbConfig } from '../../core/wandb/config.ts'
+import { WandbAPIError } from '../../core/wandb/errors.ts'
+import { RUN, RUN_CONFIG_SUMMARY } from '../../core/wandb/queries.ts'
 import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
-import { Limit, MountMode } from '../../types.ts'
+import { captureLogs } from '../../test-utils.ts'
+import { ContentType, Limit, MountMode, PathSpec } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { parseConfigWithSchema } from '../secrets.ts'
 import { WandbVFS } from './wandb.ts'
+
+function path(key: string): PathSpec {
+  return PathSpec.fromStrPath('/wandb/' + key, key)
+}
+
+it('batches only whole metadata files from one run', () => {
+  const vfs = new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab', 'other'] }))
+  const config = path('lab/project/run/config.json')
+  const summary = path('lab/project/run/summary.json')
+  expect(vfs.readMany([config], {})).toBeNull()
+  expect(vfs.readMany([config, config], {})).toBeNull()
+  expect(vfs.readMany([config, summary], { firstLines: 0 })).toBeNull()
+  expect(vfs.readMany([config, summary], { firstLines: 1 })).toBeNull()
+  expect(vfs.readMany([config, summary], { lastLines: 1 })).toBeNull()
+  expect(vfs.readMany([config, summary], { inlineBytes: 0 })).toBeNull()
+  for (const key of [
+    'other/project/run/summary.json',
+    'lab/another/run/summary.json',
+    'lab/project/run-2/summary.json',
+    'lab/project/run/files/summary.json',
+    'lab/project/run/history.jsonl',
+  ])
+    expect(vfs.readMany([config, path(key)], {})).toBeNull()
+})
+
+it('holds only whole files that fit in the batch', async () => {
+  const vfs = new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
+  const request = vi.spyOn(vfs.accessor.client, 'request').mockResolvedValue({
+    project: { run: { name: 'run', config: '{}', summaryMetrics: '{}' } },
+  })
+  const config = path('lab/project/run/config.json')
+  const summary = path('lab/project/run/summary.json')
+  const batch = await vfs.readMany([config, summary], { inlineBytes: 3 })
+  expect(request).not.toHaveBeenCalled()
+  if (batch === null) throw new Error('expected a metadata batch')
+  const rows = []
+  for await (const row of batch) rows.push(row)
+  expect(rows.map((row) => [row.path, new TextDecoder().decode(row.data)])).toEqual([
+    [config, '{}'],
+  ])
+  expect(rows[0]?.stat?.content).toBe(ContentType.JSON)
+  expect(request).toHaveBeenCalledExactlyOnceWith(RUN_CONFIG_SUMMARY, {
+    entity: 'lab',
+    project: 'project',
+    run: 'run',
+  })
+})
+
+it('leaves room for smaller files when run.json exceeds the budget', async () => {
+  const vfs = new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
+  const request = vi.spyOn(vfs.accessor.client, 'request').mockResolvedValue({
+    project: { run: { name: 'run', config: '{}', summaryMetrics: '{}' } },
+  })
+  const paths = ['run.json', 'summary.json', 'config.json'].map((name) =>
+    path('lab/project/run/' + name),
+  )
+  const batch = await vfs.readMany(paths, { inlineBytes: 2 })
+  if (batch === null) throw new Error('expected a metadata batch')
+  const rows = []
+  for await (const row of batch) rows.push([row.path, new TextDecoder().decode(row.data)])
+  expect(rows).toEqual([[paths[1], '{}']])
+  expect(request).toHaveBeenCalledExactlyOnceWith(RUN, {
+    entity: 'lab',
+    project: 'project',
+    run: 'run',
+    config: true,
+    summary: true,
+  })
+})
+
+it('preserves individual reads when the batch fails', async () => {
+  const vfs = new WandbVFS(parseConfigWithSchema(WandbConfig, { entities: ['lab'] }))
+  vi.spyOn(vfs.accessor.client, 'request')
+    .mockRejectedValueOnce(new WandbAPIError('sensitive-response'))
+    .mockResolvedValueOnce({ project: { run: { name: 'run' } } })
+    .mockResolvedValueOnce({ project: { run: { name: 'run', config: '{}' } } })
+    .mockResolvedValueOnce({ project: { run: { name: 'run', summaryMetrics: '{}' } } })
+  const ws = new Workspace({ '/wandb': vfs })
+  const logs = captureLogs()
+  try {
+    const result = await ws.shell(
+      'cat /wandb/lab/project/run/config.json /wandb/lab/project/run/summary.json',
+    )
+    expect(result.exitCode).toBe(0)
+    expect(new TextDecoder().decode(result.stdout)).toBe('{}{}')
+    const name = 'mirage.core.wandb.fs.read'
+    expect(logs.records.filter((record) => record.name === name)).toEqual([
+      { name, level: 'debug', message: 'W&B batch left to individual reads: WandbAPIError' },
+    ])
+    expect(JSON.stringify(logs.records)).not.toContain('sensitive-response')
+  } finally {
+    logs.restore()
+    await ws.close()
+  }
+})
 
 it('isolates mount scopes and directory indexes', async () => {
   const mounts = [

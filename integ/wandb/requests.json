@@ -46,6 +46,16 @@
     ]
   },
   {
+    "name": "cold metadata batch uses a single request",
+    "steps": [
+      {
+        "command": "jq -s length /wandb/lab/experiments/run-a/config.json /wandb/lab/experiments/run-a/summary.json",
+        "operations": ["RunConfigSummary"],
+        "content_fields": ["config", "summaryMetrics"]
+      }
+    ]
+  },
+  {
     "name": "metadata reads fetch only requested fields",
     "steps": [
       {
@@ -55,8 +65,26 @@
       },
       {
         "command": "cat /wandb/lab/experiments/run-a/config.json /wandb/lab/experiments/run-a/summary.json",
-        "operations": ["RunConfig", "RunSummary"],
+        "operations": ["RunConfigSummary"],
         "content_fields": ["config", "summaryMetrics"]
+      },
+      {
+        "command": "cat /wandb/lab/experiments/run-a/run.json /wandb/lab/experiments/run-a/summary.json",
+        "operations": ["Run"],
+        "content_fields": ["historyKeys", "summaryMetrics"],
+        "run_metadata": true
+      },
+      {
+        "command": "cat /wandb/lab/experiments/run-a/config.json /wandb/lab/experiments/run-a/run.json",
+        "operations": ["Run"],
+        "content_fields": ["historyKeys", "config"],
+        "run_metadata": true
+      },
+      {
+        "command": "cat /wandb/lab/experiments/run-a/summary.json /wandb/lab/experiments/run-a/run.json /wandb/lab/experiments/run-a/config.json",
+        "operations": ["Run"],
+        "content_fields": ["historyKeys", "config", "summaryMetrics"],
+        "run_metadata": true
       },
       {
         "command": "cat /wandb/lab/experiments/run-a/summary.json",

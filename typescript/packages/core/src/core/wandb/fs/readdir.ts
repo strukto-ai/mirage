@@ -18,7 +18,7 @@ export function row(
   if (directory) return new FileStat({ name, type: FileType.DIRECTORY, size: 0 })
   return new FileStat({ name, type: FileType.FILE, size, content })
 }
-function leaf(name: string): FileStat {
+export function leaf(name: string): FileStat {
   return row(name, false, null, name.endsWith('.json') ? ContentType.JSON : ContentType.TEXT)
 }
 export function fileTree(files: FileMetadata[]): Map<string, FileStat[]> {

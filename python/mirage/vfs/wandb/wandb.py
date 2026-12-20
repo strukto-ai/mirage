@@ -1,15 +1,16 @@
+from collections.abc import Sequence
 from typing import Any
 
 from mirage.accessor.wandb import WandbAccessor
 from mirage.cache.index import IndexCacheStore
 from mirage.core.wandb.config import WandbConfig
-from mirage.core.wandb.fs.read import read_stream
+from mirage.core.wandb.fs.read import read_many, read_stream
 from mirage.core.wandb.fs.readdir import readdir
 from mirage.core.wandb.fs.stat import stat
 from mirage.io.types import ByteSource
-from mirage.types import DirListing, FileStat, PathSpec, VFSName
+from mirage.types import DirListing, FileRead, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
-from mirage.vfs.types import ReadDirOptions
+from mirage.vfs.types import BatchStream, ReadDirOptions
 
 VFS_MD = """\
 ```text
@@ -57,6 +58,18 @@ class WandbVFS(BaseVFS):
 
     async def read(self, path: PathSpec) -> ByteSource:
         return read_stream(self.accessor, path)
+
+    def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+        inline_bytes: int | None = None,
+    ) -> BatchStream[FileRead]:
+        if first_lines is not None or last_lines is not None:
+            return None
+        return read_many(self.accessor, paths, inline_bytes)
 
     async def stat(
         self, path: PathSpec, entry: FileStat | None = None
