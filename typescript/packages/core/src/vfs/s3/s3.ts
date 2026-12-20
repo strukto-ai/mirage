@@ -102,6 +102,11 @@ export class S3VFS extends BaseVFS<S3Accessor> {
     return !this.presigned && this.read === S3VFS.prototype.read
   }
 
+  /** @internal An override may serve whole files, too. */
+  override windowedBatchesOnly(): boolean {
+    return this.readMany === S3VFS.prototype.readMany
+  }
+
   /**
    * The endpoint this mount's writes go to, for its write-condition row: the
    * config's. The node mount also reads the environment. Mirrors Python's

@@ -585,6 +585,8 @@ export class MountEntry {
     if (vfs.readsRanges) calls.add('read_range')
     if (vfs.individualStatRequests) calls.add('individual_stat_requests')
     if (vfs.supports('readMany')) calls.add('read_many')
+    if (vfs.supports('batchRead') || (calls.has('read_many') && !vfs.windowedBatchesOnly()))
+      calls.add('batches_whole_files')
     return calls
   }
 

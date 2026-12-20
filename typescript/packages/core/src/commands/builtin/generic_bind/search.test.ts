@@ -22,6 +22,7 @@ import {
   MountMode,
   PathSpec,
   type FileEntry,
+  type FileRead,
   type FileSearchQuery,
 } from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
@@ -182,6 +183,66 @@ class PagedRAM extends RAMVFS {
       this.closed++
     }
   }
+}
+
+class BatchedPagedRAM extends PagedRAM {
+  batches: number[] = []
+  singles = 0
+
+  override read(...args: Parameters<RAMVFS['read']>): ReturnType<RAMVFS['read']> {
+    this.singles++
+    return super.read(...args)
+  }
+
+  protected bytes(path: PathSpec): Uint8Array {
+    const data = this.store.files.get(path.virtual)
+    if (data === undefined) throw new Error(path.virtual)
+    return data
+  }
+}
+
+class ReadManyRAM extends BatchedPagedRAM {
+  override async *readMany(
+    paths: readonly PathSpec[],
+    options: { firstLines?: number; lastLines?: number },
+  ): AsyncGenerator<FileRead> {
+    if (options.firstLines !== undefined || options.lastLines !== undefined) return
+    this.batches.push(paths.length)
+    for (const path of paths) {
+      yield { path, data: this.bytes(path), stat: await super.stat(path) }
+    }
+  }
+}
+
+class BatchReadRAM extends BatchedPagedRAM {
+  override batchRead(paths: PathSpec[]): Promise<Map<string, Uint8Array>> {
+    this.batches.push(paths.length)
+    return Promise.resolve(new Map(paths.map((path) => [path.virtual, this.bytes(path)])))
+  }
+}
+
+for (const Store of [ReadManyRAM, BatchReadRAM]) {
+  it.each(['grep -r', 'rg'])(
+    `%s batches whole files across folders on ${Store.name}`,
+    async (command) => {
+      const vfs = new Store()
+      vfs.store.dirs.add('/corpus')
+      const expected: string[] = []
+      for (let i = 0; i < 20; i++) {
+        const folder = `/corpus/${String(i).padStart(2, '0')}`
+        vfs.store.dirs.add(folder)
+        for (let j = 0; j < 10; j++) {
+          const name = `${folder}/${String(j)}.txt`
+          vfs.store.files.set(name, ENC.encode('ada\n'))
+          expected.push(`${name}:ada\n`)
+        }
+      }
+      expect(await run(vfs, `${command} ada /corpus`)).toEqual([expected.join(''), '', 0])
+      expect(vfs.singles).toBe(0)
+      expect(vfs.batches.reduce((sum, n) => sum + n, 0)).toBe(200)
+      expect(vfs.batches.length).toBeLessThanOrEqual(4)
+    },
+  )
 }
 
 it.each([

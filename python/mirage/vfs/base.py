@@ -199,6 +199,11 @@ class BaseVFS:
         fingerprint of the stat that sized the file."""
         return False
 
+    @property
+    def _windowed_batches_only(self) -> bool:
+        """Whether read_many always declines whole-file batches."""
+        return False
+
     # True when read_many(first_lines=0) makes one separate request for
     # each operand. A names-only listing can then avoid speculative stats.
     individual_stat_requests: bool = False

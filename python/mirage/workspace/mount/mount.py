@@ -840,6 +840,10 @@ class MountEntry:
             calls.add("read_range")
         if vfs.individual_stat_requests:
             calls.add("individual_stat_requests")
+        if vfs.supports("batch_read") or (
+            "read_many" in calls and not vfs._windowed_batches_only
+        ):
+            calls.add("batches_whole_files")
         return frozenset(calls)
 
     @property

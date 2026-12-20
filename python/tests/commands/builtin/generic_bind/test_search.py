@@ -24,7 +24,14 @@ from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic_bind.search import capped_reads
 from mirage.commands.cli.builtin.git import GIT
 from mirage.errors.fs import eacces
-from mirage.types import FileEntry, FileStat, FileType, MountMode, PathSpec
+from mirage.types import (
+    FileEntry,
+    FileRead,
+    FileStat,
+    FileType,
+    MountMode,
+    PathSpec,
+)
 from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
@@ -188,6 +195,59 @@ class PagedRAM(RAMVFS):
                     raise eacces(path)
         finally:
             self.closed += 1
+
+
+class BatchedPagedRAM(PagedRAM):
+    def __init__(self):
+        super().__init__()
+        self.batches = []
+        self.singles = 0
+
+    def read(self, path, offset=0, size=None):
+        self.singles += 1
+        return super().read(path, offset, size)
+
+
+class ReadManyRAM(BatchedPagedRAM):
+    async def read_many(self, paths, *, first_lines=None, last_lines=None):
+        if first_lines is not None or last_lines is not None:
+            return
+        self.batches.append(len(paths))
+        for path in paths:
+            yield FileRead(
+                path, self._store.files[path.virtual], await super().stat(path)
+            )
+
+
+class BatchReadRAM(BatchedPagedRAM):
+    async def batch_read(self, paths, limit):
+        self.batches.append(len(paths))
+        return {
+            path.virtual: self._store.files[path.virtual] for path in paths
+        }
+
+
+@pytest.mark.parametrize("command", ["grep -r", "rg"])
+@pytest.mark.parametrize("store", [ReadManyRAM, BatchReadRAM])
+def test_recursive_search_batches_whole_files_across_folders(command, store):
+    vfs = store()
+    vfs._store.dirs.add("/corpus")
+    expected = []
+    for i in range(20):
+        folder = f"/corpus/{i:02}"
+        vfs._store.dirs.add(folder)
+        for j in range(10):
+            name = f"{folder}/{j}.txt"
+            vfs._store.files[name] = b"ada\n"
+            expected.append(f"{name}:ada\n")
+    assert _run(vfs, f"{command} ada /corpus") == (
+        "".join(expected).encode(),
+        b"",
+        0,
+    )
+    assert vfs.singles == 0
+    assert sum(vfs.batches) == 200
+    assert len(vfs.batches) <= 4
 
 
 @pytest.mark.parametrize(

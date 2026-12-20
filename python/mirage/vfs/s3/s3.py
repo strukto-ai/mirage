@@ -101,6 +101,10 @@ class S3VFS(BaseVFS):
     def _pins_ranges(self) -> bool:
         return getattr(self.read, "__func__", None) is S3VFS.read
 
+    @property
+    def _windowed_batches_only(self) -> bool:
+        return getattr(self.read_many, "__func__", None) is S3VFS.read_many
+
     def __init__(self, config: S3Config) -> None:
         super().__init__()
         self.config = config

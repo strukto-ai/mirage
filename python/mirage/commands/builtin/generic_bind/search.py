@@ -1137,6 +1137,12 @@ async def search_inputs(
         else None
     )
 
+    # Read-ahead batches files across sibling directories using the
+    # complete listing. A page alone loses that batch order.
+    paged = files.answers("walk_tree") and (
+        (isinstance(f, RgFlags) and f.list_files)
+        or not files.answers("batches_whole_files")
+    )
     missing: dict[str, OSError] = {}
     refusals: dict[str, str] = {}
 
@@ -1150,10 +1156,7 @@ async def search_inputs(
         read_tree = files.read_tree
         if early and whole and subtree_limit is None:
             read_tree = defer_subtrees(
-                read_tree,
-                streamed=files.walk_tree
-                if files.answers("walk_tree")
-                else None,
+                read_tree, streamed=files.walk_tree if paged else None
             )
         readdir, stat = tree_walk(
             read_tree,
@@ -1170,7 +1173,7 @@ async def search_inputs(
             and listing is None
             and len(paths) == 1
             and subtree_limit is None
-            and files.answers("walk_tree")
+            and paged
             and paths[0].dotted is None
             and _refusable(paths[0], links_of(ctx))
         ):

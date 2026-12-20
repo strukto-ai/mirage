@@ -265,6 +265,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return false
   }
 
+  /** @internal Whether readMany always declines whole-file batches. */
+  windowedBatchesOnly(): boolean {
+    return false
+  }
+
   /** A stat-only readMany sends one request per operand. Names-only
    * listings can then avoid speculative stats. */
   readonly individualStatRequests: boolean = false

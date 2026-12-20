@@ -903,6 +903,10 @@ async function searchInputs(
     room !== null && room <= 32 * 1024 * 1024
       ? Math.max(1, Math.min(1024, Math.floor(room / 4096)))
       : undefined
+  // Read-ahead batches files across sibling directories using the
+  // complete listing. A page alone loses that batch order.
+  const paged =
+    files.answers('walk_tree') && (rg?.listFiles === true || !files.answers('batches_whole_files'))
   const missing = new Map<string, unknown>()
   const refusals = new Map<string, string>()
   function inputs(
@@ -913,7 +917,7 @@ async function searchInputs(
   ): SearchInputs {
     let [readdir, stat] = treeWalk<string[], FileStat>(
       early && whole && subtreeLimit === undefined
-        ? deferSubtrees(files.readTree, files.answers('walk_tree') ? files.walkTree : undefined)
+        ? deferSubtrees(files.readTree, paged ? files.walkTree : undefined)
         : files.readTree,
       files.readdir,
       files.stat,
@@ -929,7 +933,7 @@ async function searchInputs(
       listingFor === undefined &&
       operand !== undefined &&
       subtreeLimit === undefined &&
-      files.answers('walk_tree') &&
+      paged &&
       operand.dotted === null &&
       refusable(operand, linksOf(ctx))
     ) {
