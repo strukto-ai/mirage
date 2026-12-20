@@ -1117,6 +1117,52 @@ fn misordered_hunks_reach_twice_as_far_each_and_stop_at_the_bound() {
 }
 
 #[test]
+fn a_hunk_after_an_insertion_at_the_largest_line_is_still_looked_for() {
+    let diff = "--- f\n+++ f\n@@ -1 +1 @@\n-b\n+B\n@@ -9223372036854775806,0 +1 @@\n+x\n@@ -1 +1 @@\n-z\n+Z\n";
+    let mut host = Host::with(&[("f", "a\nb\n")], diff);
+    let (status, out, _) = patch(&mut host, r#"{"file": "f"}"#);
+    let report = "patching file f\nHunk #1 succeeded at 2 (offset 1 line).\nHunk #3 FAILED at 2.\n1 out of 3 hunks FAILED -- saving rejects to file f.rej\n";
+    assert_eq!((status, out.as_str()), (1, report));
+    assert_eq!(file(&host, "f").as_deref(), Some("a\nB\nx\n"));
+}
+
+#[test]
+fn a_move_whose_hunks_cannot_be_read_is_not_made() {
+    let cases = [
+        (
+            "rename",
+            "@@ -1, +1 @@\n-a\n+b\n",
+            "missing line number at line 7: @@ -1, +1 @@",
+        ),
+        (
+            "rename",
+            "@@ -1 +1 @@\n-a\nXYZ\n+b\n",
+            "malformed patch at line 9: XYZ",
+        ),
+        (
+            "copy",
+            "@@ -1, +1 @@\n-a\n+b\n",
+            "missing line number at line 7: @@ -1, +1 @@",
+        ),
+    ];
+    for (verb, hunk, why) in cases {
+        let diff = format!(
+            "diff --git a/old b/new\nsimilarity index 90%\n{verb} from old\n{verb} to new\n--- a/old\n+++ b/new\n{hunk}"
+        );
+        let mut host = Host::with(&[("old", "a\n")], &diff);
+        let (status, out, err) = patch(&mut host, r#"{"strip": "1"}"#);
+        let done = if verb == "copy" { "copied" } else { "renamed" };
+        let report = format!("patching file new ({done} from old)\n");
+        assert_eq!(
+            (status, out, err),
+            (2, report, format!("patch: **** {why}\n\n"))
+        );
+        assert_eq!(file(&host, "old").as_deref(), Some("a\n"), "{hunk}");
+        assert_eq!(file(&host, "new"), None, "{hunk}");
+    }
+}
+
+#[test]
 fn numbered_backups_keep_counting_past_the_first_run_of_names() {
     let names: Vec<(String, &str)> = (1..=70).map(|n| (format!("f.~{n}~"), "old\n")).collect();
     let mut files: Vec<(&str, &str)> = names.iter().map(|(n, c)| (n.as_str(), *c)).collect();

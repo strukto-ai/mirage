@@ -179,7 +179,7 @@ pub(super) fn search(
             .into_iter()
             .filter(|at| (first..=last).contains(at))
             .chain((farthest + 1).max(first)..used.min(last + 1))
-            .chain((used + 1).max(first)..=last)
+            .chain(used.saturating_add(1).max(first)..=last)
             .find(|&at| found(at));
     }
     let low = used.max(first);
