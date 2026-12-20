@@ -18,10 +18,10 @@ import { buildDeltaHook } from '../../core/airtable/events.ts'
 import {
   firstLines as airtableFirstLines,
   readStream as airtableStream,
-} from '../../core/airtable/read.ts'
-import { readdir as airtableReaddir } from '../../core/airtable/readdir.ts'
+} from '../../core/airtable/fs/read.ts'
+import { readdir as airtableReaddir } from '../../core/airtable/fs/readdir.ts'
 import { linesContaining as airtableLinesContaining } from '../../core/airtable/search.ts'
-import { stat as airtableStat } from '../../core/airtable/stat.ts'
+import { stat as airtableStat } from '../../core/airtable/fs/stat.ts'
 import type { DeltaHook } from '../../events/index.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'

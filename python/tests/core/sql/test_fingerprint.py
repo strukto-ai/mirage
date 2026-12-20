@@ -14,10 +14,10 @@
 
 import pytest
 
-from mirage.core.sql.create import create
 from mirage.core.sql.fingerprint import token_of
+from mirage.core.sql.fs.create import create
+from mirage.core.sql.fs.write import write
 from mirage.core.sql.path import walk
-from mirage.core.sql.write import write
 from mirage.types import FileStat, PathSpec
 from mirage.utils.clock import ManualClock, run_with_system_clock
 from mirage.vfs.sql import SqlVFS

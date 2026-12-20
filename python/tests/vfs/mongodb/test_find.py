@@ -47,18 +47,18 @@ def _fake_cluster():
     exists = {"new_callable": AsyncMock, "return_value": True}
     with (
         patch(
-            "mirage.core.mongodb.readdir.list_databases",
+            "mirage.core.mongodb.fs.readdir.list_databases",
             new_callable=AsyncMock,
             return_value=["appdb"],
         ),
         patch(
-            "mirage.core.mongodb.readdir.list_collections",
+            "mirage.core.mongodb.fs.readdir.list_collections",
             side_effect=_list_collections,
         ),
-        patch("mirage.core.mongodb.readdir.database_exists", **exists),
-        patch("mirage.core.mongodb.readdir.entity_exists", **exists),
-        patch("mirage.core.mongodb.readdir.database_exists", **exists),
-        patch("mirage.core.mongodb.readdir.entity_exists", **exists),
+        patch("mirage.core.mongodb.fs.readdir.database_exists", **exists),
+        patch("mirage.core.mongodb.fs.readdir.entity_exists", **exists),
+        patch("mirage.core.mongodb.fs.readdir.database_exists", **exists),
+        patch("mirage.core.mongodb.fs.readdir.entity_exists", **exists),
         patch(
             "mirage.core.mongodb.client.count_documents",
             new_callable=AsyncMock,

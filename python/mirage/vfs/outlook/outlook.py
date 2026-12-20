@@ -15,11 +15,11 @@
 from typing import Any
 
 from mirage.accessor.outlook import OutlookAccessor, OutlookConfig
-from mirage.core.outlook.read import read as _read
-from mirage.core.outlook.readdir import readdir as _readdir
+from mirage.core.outlook.fs.read import read as _read
+from mirage.core.outlook.fs.readdir import readdir as _readdir
+from mirage.core.outlook.fs.stat import stat as _stat
 from mirage.core.outlook.scope import SEARCHABLE
 from mirage.core.outlook.search import files_containing as _files_containing
-from mirage.core.outlook.stat import stat as _stat
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 

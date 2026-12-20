@@ -17,7 +17,7 @@ import type { PathSpec } from '../../types.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { filesContaining as posixFilesContaining } from '../posix/search.ts'
-import { tree } from './readdir.ts'
+import { tree } from './fs/readdir.ts'
 
 /**
  * The files under a directory holding `text`, by grep on each machine that

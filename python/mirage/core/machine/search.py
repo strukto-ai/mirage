@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.accessor.machine import MachineAccessor
-from mirage.core.machine.readdir import tree
+from mirage.core.machine.fs.readdir import tree
 from mirage.core.posix.search import (
     files_containing as posix_files_containing,
 )

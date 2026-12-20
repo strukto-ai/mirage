@@ -17,7 +17,7 @@ import { PathSpec } from '@struktoai/mirage-core/types'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import { describe, expect, it } from 'vitest'
 import { makeFakeAccessor } from '../../../tests/core/ssh/_test_utils.ts'
-import { readdir } from '../../core/ssh/readdir.ts'
+import { readdir } from '../../core/ssh/fs/readdir.ts'
 import type { SSHAccessor } from '../../accessor/ssh.ts'
 
 async function listed(accessor: SSHAccessor, path: PathSpec): Promise<string[]> {

@@ -16,12 +16,12 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from mirage.accessor.discord import DiscordAccessor
-from mirage.core.discord.read import batch_read as _batch_read
-from mirage.core.discord.read import follow as _follow
-from mirage.core.discord.read import read_range as _read_range
-from mirage.core.discord.read import read_stream as _read_stream
-from mirage.core.discord.readdir import readdir as _readdir
-from mirage.core.discord.stat import stat as _stat
+from mirage.core.discord.fs.read import batch_read as _batch_read
+from mirage.core.discord.fs.read import follow as _follow
+from mirage.core.discord.fs.read import read_range as _read_range
+from mirage.core.discord.fs.read import read_stream as _read_stream
+from mirage.core.discord.fs.readdir import readdir as _readdir
+from mirage.core.discord.fs.stat import stat as _stat
 from mirage.core.time_range import TimeRange
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName

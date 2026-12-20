@@ -11,7 +11,7 @@ from mirage.commands.builtin.generic.join import (
     parse_flags,
 )
 from mirage.commands.errors import UsageError
-from mirage.core.ram.write import write
+from mirage.core.ram.fs.write import write
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

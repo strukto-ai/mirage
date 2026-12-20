@@ -18,7 +18,7 @@ from unittest.mock import Mock
 import pytest
 
 from mirage.accessor.notion import NotionAccessor
-from mirage.core.notion import read as notion_read
+from mirage.core.notion.fs import read as notion_read
 from mirage.core.notion.normalize import normalize_database
 from mirage.core.render.json import json_bytes
 from mirage.types import ContentType, FileStat, FileType, PathSpec

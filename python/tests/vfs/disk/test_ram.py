@@ -17,7 +17,7 @@ import hashlib
 
 import pytest
 
-from mirage.core.ram.read import read
+from mirage.core.ram.fs.read import read
 from mirage.types import FileType, PathSpec
 from tests.fixtures.driver_ops import ops
 

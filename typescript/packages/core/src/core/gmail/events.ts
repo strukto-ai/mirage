@@ -21,7 +21,7 @@ import { changesBetween, changesUnder, lostAt } from '../../events/delta.ts'
 import type { GmailApi } from './api.ts'
 import type { GmailLabel } from './labels.ts'
 import { extractAttachments, extractHeader, type GmailMessageRaw } from './messages.ts'
-import { attachDirName, dateFromInternal, MSG_SUFFIX, msgFilename } from './readdir.ts'
+import { attachDirName, dateFromInternal, MSG_SUFFIX, msgFilename } from './fs/readdir.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.core.gmail.events')

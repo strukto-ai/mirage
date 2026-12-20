@@ -16,7 +16,7 @@ import errno
 
 import pytest
 
-from mirage.core.databricks_volume.rm import rm_recursive
+from mirage.core.databricks_volume.fs.rm import rm_recursive
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
 from tests.fixtures.databricks_volume import DIRS, FILES

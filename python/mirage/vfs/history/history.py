@@ -15,9 +15,9 @@
 from typing import Any
 
 from mirage.accessor.history import HistoryAccessor
-from mirage.core.history.read import read as _read
-from mirage.core.history.readdir import readdir as _readdir
-from mirage.core.history.stat import stat as _stat
+from mirage.core.history.fs.read import read as _read
+from mirage.core.history.fs.readdir import readdir as _readdir
+from mirage.core.history.fs.stat import stat as _stat
 from mirage.observe.observer import Observer
 from mirage.types import FileStat, PathSpec
 from mirage.utils.dates import Made

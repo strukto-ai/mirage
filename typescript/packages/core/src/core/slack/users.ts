@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SlackAccessor } from '../../accessor/slack.ts'
-import { heldPages } from '../hierarchy/readdir.ts'
+import { heldPages } from '../hierarchy/fs/readdir.ts'
 import { cursorPages } from './paginate.ts'
 import { compactJsonBytes } from '../render/json.ts'
 import type { SlackUser } from './types.ts'

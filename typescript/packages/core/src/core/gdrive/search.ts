@@ -19,7 +19,7 @@ import { mountedPath } from '../../utils/key_prefix.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { GoogleApiError } from '../google/client.ts'
 import { rootContext } from './resolve.ts'
-import { PARENTS_PER_QUERY, iterTree } from './tree.ts'
+import { PARENTS_PER_QUERY, iterTree } from './fs/tree.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.core.gdrive.search')

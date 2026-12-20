@@ -13,15 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { MongoDBAccessor } from '../../accessor/mongodb.ts'
-import { streamAny as mongodbStream } from '../../core/mongodb/read.ts'
-import { readdir as mongodbReaddir } from '../../core/mongodb/readdir.ts'
+import { streamAny as mongodbStream } from '../../core/mongodb/fs/read.ts'
+import { readdir as mongodbReaddir } from '../../core/mongodb/fs/readdir.ts'
 import { linesContaining as mongodbLinesContaining } from '../../core/mongodb/search.ts'
-import { stat as mongodbStat } from '../../core/mongodb/stat.ts'
+import { stat as mongodbStat } from '../../core/mongodb/fs/stat.ts'
 import {
   follow as mongodbFollow,
   lastLines as mongodbLastLines,
   lineCount as mongodbLineCount,
-} from '../../core/mongodb/stream.ts'
+} from '../../core/mongodb/fs/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { BaseVFS } from '../base.ts'

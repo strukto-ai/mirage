@@ -20,7 +20,7 @@ import type { JsonValue } from '../../types.ts'
 import { BoxAccount } from '../../../tests/core/box/account.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { entryAt } from '../../../tests/workspace/fixtures/handed.ts'
-import { readdir } from './readdir.ts'
+import { readdir } from './fs/readdir.ts'
 import { filesContaining } from './search.ts'
 
 const SEARCH_ROUTE = '/2.0/search'

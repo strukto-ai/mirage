@@ -17,11 +17,11 @@ from typing import Any
 
 from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.device import active_pipe
+from mirage.core.dev.fs.read import read as dev_read
+from mirage.core.dev.fs.stat import key_stat
+from mirage.core.dev.fs.stat import stat as dev_stat
 from mirage.core.dev.pipe import DevicePipe
-from mirage.core.dev.read import read as dev_read
-from mirage.core.dev.stat import key_stat
-from mirage.core.dev.stat import stat as dev_stat
-from mirage.core.ram.readdir import child_keys
+from mirage.core.ram.fs.readdir import child_keys
 from mirage.io.types import ByteSource
 from mirage.types import FileStat, FileType, PathSpec, VFSName
 from mirage.utils.path import norm

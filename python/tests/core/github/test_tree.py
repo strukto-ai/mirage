@@ -24,7 +24,7 @@ from mirage.cache.index.ram import RAMIndexCacheStore
 from mirage.cache.index.view import IndexView
 from mirage.core.api.errors import ApiError
 from mirage.core.github.client import GitHubApiError
-from mirage.core.github.readdir import readdir
+from mirage.core.github.fs.readdir import readdir
 from mirage.core.github.tree import (
     ensure_tree,
     fetch_dir_page,

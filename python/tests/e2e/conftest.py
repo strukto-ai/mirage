@@ -18,8 +18,8 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from mirage.core.ram.mkdir import mkdir as mem_mkdir
-from mirage.core.ram.write import write as mem_write
+from mirage.core.ram.fs.mkdir import mkdir as mem_mkdir
+from mirage.core.ram.fs.write import write as mem_write
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.disk import DiskVFS
 from mirage.vfs.ram import RAMVFS

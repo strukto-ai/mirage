@@ -18,12 +18,12 @@ import { ListingVersion } from '../../types.ts'
 import { BaseVFS } from '../base.ts'
 import type { Handed, VFSStateBase } from '../types.ts'
 import type { HfHubAccessor } from '../../accessor/hf_hub.ts'
-import { checksum as hubChecksum } from '../../core/hf_hub/checksum.ts'
-import { exists as hubExists } from '../../core/hf_hub/exists.ts'
-import { read as hubRead } from '../../core/hf_hub/read.ts'
-import { readdir as hubReaddir } from '../../core/hf_hub/readdir.ts'
-import { stat as hubStat } from '../../core/hf_hub/stat.ts'
-import { readStream as hubStream } from '../../core/hf_hub/stream.ts'
+import { checksum as hubChecksum } from '../../core/hf_hub/fs/checksum.ts'
+import { exists as hubExists } from '../../core/hf_hub/fs/exists.ts'
+import { read as hubRead } from '../../core/hf_hub/fs/read.ts'
+import { readdir as hubReaddir } from '../../core/hf_hub/fs/readdir.ts'
+import { stat as hubStat } from '../../core/hf_hub/fs/stat.ts'
+import { readStream as hubStream } from '../../core/hf_hub/fs/stream.ts'
 
 /**
  * The shared body of the three Hub *repository* VFS.

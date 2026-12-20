@@ -322,7 +322,7 @@ def test_gridfs_is_allowed_fresh_on_a_constructed_instance():
     # The flag on the class is one line asserting itself; running the
     # verdict on an instance is what proves gridfs can actually declare
     # `fresh`. The token behind the claim is pinned separately, in
-    # tests/core/gridfs/test_read_fingerprint.py.
+    # tests/core/gridfs/fs/test_read_fingerprint.py.
     assert GridFSVFS.read_revalidatable is True
     vfs = GridFSVFS(
         GridFSConfig(uri="mongodb://127.0.0.1:27017", database="d")

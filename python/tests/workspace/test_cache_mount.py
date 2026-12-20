@@ -20,8 +20,8 @@ import pytest
 from mirage.cache.file.config import CacheConfig
 from mirage.commands.config import command
 from mirage.commands.spec import SPECS
-from mirage.core.disk.read import read
-from mirage.core.disk.readdir import readdir
+from mirage.core.disk.fs.read import read
+from mirage.core.disk.fs.readdir import readdir
 from mirage.io.types import IOResult
 from mirage.types import MountMode, PathSpec, ReadPolicy, ReadSpec
 from mirage.utils.glob_walk import make_resolve_glob

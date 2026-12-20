@@ -16,16 +16,16 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from mirage.accessor.postgres import PostgresAccessor
-from mirage.core.postgres.read import first_lines as _first_lines
-from mirage.core.postgres.read import follow as _follow
-from mirage.core.postgres.read import last_lines as _last_lines
-from mirage.core.postgres.read import line_count as _line_count
-from mirage.core.postgres.read import read_stream as _read_stream
-from mirage.core.postgres.readdir import readdir as _readdir
+from mirage.core.postgres.fs.read import first_lines as _first_lines
+from mirage.core.postgres.fs.read import follow as _follow
+from mirage.core.postgres.fs.read import last_lines as _last_lines
+from mirage.core.postgres.fs.read import line_count as _line_count
+from mirage.core.postgres.fs.read import read_stream as _read_stream
+from mirage.core.postgres.fs.readdir import readdir as _readdir
+from mirage.core.postgres.fs.stat import stat as _stat
 from mirage.core.postgres.search import (
     lines_containing as _lines_containing,
 )
-from mirage.core.postgres.stat import stat as _stat
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS

@@ -15,26 +15,26 @@
 from typing import Any
 
 from mirage.accessor.gdrive import GDriveAccessor
-from mirage.core.gdrive.capacity import capacity as _capacity
-from mirage.core.gdrive.checksum import checksum as _checksum
-from mirage.core.gdrive.copy import copy as _copy
-from mirage.core.gdrive.create import create as _create
 from mirage.core.gdrive.events import build_delta_hook
-from mirage.core.gdrive.exists import exists as _exists
-from mirage.core.gdrive.mkdir import mkdir as _mkdir
-from mirage.core.gdrive.read import read as _read
-from mirage.core.gdrive.read import read_stream as _read_stream
-from mirage.core.gdrive.readdir import readdir as _readdir
-from mirage.core.gdrive.rename import rename as _rename
-from mirage.core.gdrive.rm import rm_r as _rm_r
-from mirage.core.gdrive.rmdir import rmdir as _rmdir
+from mirage.core.gdrive.fs.capacity import capacity as _capacity
+from mirage.core.gdrive.fs.checksum import checksum as _checksum
+from mirage.core.gdrive.fs.copy import copy as _copy
+from mirage.core.gdrive.fs.create import create as _create
+from mirage.core.gdrive.fs.exists import exists as _exists
+from mirage.core.gdrive.fs.mkdir import mkdir as _mkdir
+from mirage.core.gdrive.fs.read import read as _read
+from mirage.core.gdrive.fs.read import read_stream as _read_stream
+from mirage.core.gdrive.fs.readdir import readdir as _readdir
+from mirage.core.gdrive.fs.rename import rename as _rename
+from mirage.core.gdrive.fs.rm import rm_r as _rm_r
+from mirage.core.gdrive.fs.rmdir import rmdir as _rmdir
+from mirage.core.gdrive.fs.set_attrs import set_attrs as _set_attrs
+from mirage.core.gdrive.fs.stat import stat as _stat
+from mirage.core.gdrive.fs.tree import tree as _tree
+from mirage.core.gdrive.fs.truncate import truncate as _truncate
+from mirage.core.gdrive.fs.unlink import unlink as _unlink
+from mirage.core.gdrive.fs.write import write as _write
 from mirage.core.gdrive.search import files_containing as _files_containing
-from mirage.core.gdrive.set_attrs import set_attrs as _set_attrs
-from mirage.core.gdrive.stat import stat as _stat
-from mirage.core.gdrive.tree import tree as _tree
-from mirage.core.gdrive.truncate import truncate as _truncate
-from mirage.core.gdrive.unlink import unlink as _unlink
-from mirage.core.gdrive.write import write as _write
 from mirage.core.google.client import TokenManager
 from mirage.events.base import DeltaHook
 from mirage.io.types import ByteSource

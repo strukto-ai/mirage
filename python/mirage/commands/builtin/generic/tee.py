@@ -214,8 +214,8 @@ async def write_output(
 
     "Cannot be written" is any exception the backend raises, not just
     ``OSError``. Most remote writes forward their SDK's own error class —
-    ``core/s3/write.py`` hands back botocore's ``ClientError``,
-    ``core/gridfs/write.py`` pymongo's ``PyMongoError`` — and none of
+    ``core/s3/fs/write.py`` hands back botocore's ``ClientError``,
+    ``core/gridfs/fs/write.py`` pymongo's ``PyMongoError`` — and none of
     those is an ``OSError``, so narrowing the catch would let one
     unreachable operand abort the whole command. ``error_line`` already
     tells the two apart, and this is not swallowing: every caught error is

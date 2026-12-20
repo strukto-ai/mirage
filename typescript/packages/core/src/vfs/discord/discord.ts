@@ -18,9 +18,9 @@ import {
   batchRead as discordBatchRead,
   readRange as discordReadRange,
   readStream as discordReadStream,
-} from '../../core/discord/read.ts'
-import { readdir as discordReaddir } from '../../core/discord/readdir.ts'
-import { stat as discordStat } from '../../core/discord/stat.ts'
+} from '../../core/discord/fs/read.ts'
+import { readdir as discordReaddir } from '../../core/discord/fs/readdir.ts'
+import { stat as discordStat } from '../../core/discord/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { BaseVFS } from '../base.ts'

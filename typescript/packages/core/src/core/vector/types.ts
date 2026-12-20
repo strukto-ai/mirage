@@ -15,8 +15,8 @@
 import type { Accessor } from '../../accessor/base.ts'
 import type { ContentType } from '../../types.ts'
 import type { Codec } from '../hierarchy/codec.ts'
-import type { Reader } from '../hierarchy/read.ts'
-import type { Lister } from '../hierarchy/readdir.ts'
+import type { Reader } from '../hierarchy/fs/read.ts'
+import type { Lister } from '../hierarchy/fs/readdir.ts'
 import type { DetectFn } from '../hierarchy/scope.ts'
 
 export type Row = Record<string, unknown>

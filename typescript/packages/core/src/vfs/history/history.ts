@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { HistoryAccessor } from '../../accessor/history.ts'
-import { read as historyRead } from '../../core/history/read.ts'
-import { readdir as historyReaddir } from '../../core/history/readdir.ts'
-import { stat as historyStat } from '../../core/history/stat.ts'
+import { read as historyRead } from '../../core/history/fs/read.ts'
+import { readdir as historyReaddir } from '../../core/history/fs/readdir.ts'
+import { stat as historyStat } from '../../core/history/fs/stat.ts'
 import type { Observer } from '../../observe/observer.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'

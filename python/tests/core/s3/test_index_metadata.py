@@ -16,8 +16,8 @@ import asyncio
 from contextlib import ExitStack
 
 from mirage.accessor.s3 import S3Accessor
-from mirage.core.s3.readdir import readdir
-from mirage.core.s3.stat import stat
+from mirage.core.s3.fs.readdir import readdir
+from mirage.core.s3.fs.stat import stat
 from mirage.types import FileType, PathSpec
 from mirage.vfs.s3 import S3Config
 from tests.e2e.s3_mock import patch_s3_multi

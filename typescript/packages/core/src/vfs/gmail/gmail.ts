@@ -14,10 +14,10 @@
 
 import { GmailAccessor } from '../../accessor/gmail.ts'
 import { buildDeltaHook } from '../../core/gmail/events.ts'
-import { read as gmailRead } from '../../core/gmail/read.ts'
-import { readdir as gmailReaddir } from '../../core/gmail/readdir.ts'
+import { read as gmailRead } from '../../core/gmail/fs/read.ts'
+import { readdir as gmailReaddir } from '../../core/gmail/fs/readdir.ts'
 import { filesContaining as gmailFilesContaining } from '../../core/gmail/search.ts'
-import { stat as gmailStat } from '../../core/gmail/stat.ts'
+import { stat as gmailStat } from '../../core/gmail/fs/stat.ts'
 import { TokenManager } from '../../core/google/client.ts'
 import type { DeltaHook } from '../../events/base.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'

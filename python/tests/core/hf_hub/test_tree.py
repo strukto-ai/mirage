@@ -21,7 +21,7 @@ from mirage.cache.index import Evicted
 from mirage.cache.index.ram import RAMIndexCacheStore
 from mirage.cache.index.view import IndexView
 from mirage.core.hf_hub.client import HfHubError
-from mirage.core.hf_hub.readdir import readdir
+from mirage.core.hf_hub.fs.readdir import readdir
 from mirage.core.hf_hub.tree import (
     collect,
     deletions_for,

@@ -21,8 +21,8 @@ from mirage.core.msgraph.drive import (
     write_item,
 )
 from mirage.core.onedrive.client import drive_loc
-from mirage.core.onedrive.read import read as onedrive_read
-from mirage.core.onedrive.stream import read_stream as onedrive_stream
+from mirage.core.onedrive.fs.read import read as onedrive_read
+from mirage.core.onedrive.fs.stream import read_stream as onedrive_stream
 from mirage.io.types import ByteSource
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec

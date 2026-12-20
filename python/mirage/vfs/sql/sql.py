@@ -18,33 +18,33 @@ from functools import partial
 from typing import Any
 
 from mirage.accessor.sql import SqlAccessor
-from mirage.core.sql.capacity import count as _count
-from mirage.core.sql.capacity import shared_usage
-from mirage.core.sql.capacity import size_of as _size_of
-from mirage.core.sql.copy import copy as _copy
-from mirage.core.sql.create import create as _create
-from mirage.core.sql.exists import exists as _exists
-from mirage.core.sql.mkdir import mkdir as _mkdir
+from mirage.core.sql.fs.capacity import count as _count
+from mirage.core.sql.fs.capacity import shared_usage
+from mirage.core.sql.fs.capacity import size_of as _size_of
+from mirage.core.sql.fs.copy import copy as _copy
+from mirage.core.sql.fs.create import create as _create
+from mirage.core.sql.fs.exists import exists as _exists
+from mirage.core.sql.fs.mkdir import mkdir as _mkdir
+from mirage.core.sql.fs.pwrite import pwrite as _pwrite
+from mirage.core.sql.fs.read import batch_read as _batch_read
+from mirage.core.sql.fs.read import read as _read
+from mirage.core.sql.fs.readdir import readdir as _readdir
+from mirage.core.sql.fs.readdir import tree as _tree
+from mirage.core.sql.fs.rename import rename as _rename
+from mirage.core.sql.fs.rm import rm_r as _rm_r
+from mirage.core.sql.fs.rmdir import rmdir as _rmdir
+from mirage.core.sql.fs.set_attrs import set_attrs as _set_attrs
+from mirage.core.sql.fs.stat import stat as _stat
+from mirage.core.sql.fs.stream import read_stream as _read_stream
+from mirage.core.sql.fs.truncate import truncate as _truncate
+from mirage.core.sql.fs.unlink import unlink as _unlink
+from mirage.core.sql.fs.write import batch_write as _batch_write
+from mirage.core.sql.fs.write import write as _write
 from mirage.core.sql.path import Walk
 from mirage.core.sql.path import walk as _walk
-from mirage.core.sql.pwrite import pwrite as _pwrite
-from mirage.core.sql.read import batch_read as _batch_read
-from mirage.core.sql.read import read as _read
-from mirage.core.sql.readdir import readdir as _readdir
-from mirage.core.sql.readdir import tree as _tree
-from mirage.core.sql.rename import rename as _rename
-from mirage.core.sql.rm import rm_r as _rm_r
-from mirage.core.sql.rmdir import rmdir as _rmdir
 from mirage.core.sql.search import files_containing as _files_containing
 from mirage.core.sql.search import search_files as _search_files
-from mirage.core.sql.set_attrs import set_attrs as _set_attrs
 from mirage.core.sql.snapshot import restore, snapshot
-from mirage.core.sql.stat import stat as _stat
-from mirage.core.sql.stream import read_stream as _read_stream
-from mirage.core.sql.truncate import truncate as _truncate
-from mirage.core.sql.unlink import unlink as _unlink
-from mirage.core.sql.write import batch_write as _batch_write
-from mirage.core.sql.write import write as _write
 from mirage.errors.types import QuotaExceededError
 from mirage.io.types import ByteSource
 from mirage.types import (

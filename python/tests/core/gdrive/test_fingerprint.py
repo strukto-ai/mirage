@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from mirage.core.gdrive.fingerprint import drive_fingerprint
-from mirage.core.gdrive.readdir import stat_from_item
+from mirage.core.gdrive.fs.readdir import stat_from_item
 
 # Shared with the TypeScript suite, so the two hosts answer one table.
 _FIXTURE = (

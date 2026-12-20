@@ -15,8 +15,8 @@
 import { describe, expect, it } from 'vitest'
 import { makeResolveGlob } from '@struktoai/mirage-core/utils/glob_walk'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { readdir } from '../../core/opfs/readdir.ts'
-import { write } from '../../core/opfs/write.ts'
+import { readdir } from '../../core/opfs/fs/readdir.ts'
+import { write } from '../../core/opfs/fs/write.ts'
 import type { OPFSAccessor } from '../../accessor/opfs.ts'
 import { makeMockAccessor, spec } from '../../../tests/test-utils.ts'
 

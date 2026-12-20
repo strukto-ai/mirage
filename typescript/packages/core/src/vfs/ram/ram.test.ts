@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { mkdir as coreMkdir } from '../../core/ram/mkdir.ts'
+import { mkdir as coreMkdir } from '../../core/ram/fs/mkdir.ts'
 import { ops } from '../../test-utils.ts'
 import { CapacityState, FileType, MountMode, PathSpec, VFSName } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'

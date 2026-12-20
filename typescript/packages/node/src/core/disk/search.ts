@@ -23,7 +23,7 @@ import { mountedPath } from '@struktoai/mirage-core/utils/key_prefix'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
-import { statOf } from './stat.ts'
+import { statOf } from './fs/stat.ts'
 import { insidePath, resolveInside, shownTarget } from './utils.ts'
 
 const logger = getLogger('mirage.core.disk.search')

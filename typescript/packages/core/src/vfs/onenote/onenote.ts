@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { OneNoteAccessor, OneNoteConfig } from '../../accessor/onenote.ts'
-import { read as onenoteRead } from '../../core/onenote/read.ts'
-import { readdir as onenoteReaddir } from '../../core/onenote/readdir.ts'
-import { stat as onenoteStat } from '../../core/onenote/stat.ts'
+import { read as onenoteRead } from '../../core/onenote/fs/read.ts'
+import { readdir as onenoteReaddir } from '../../core/onenote/fs/readdir.ts'
+import { stat as onenoteStat } from '../../core/onenote/fs/stat.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { VFSName } from '../../types.ts'
 import { BaseVFS } from '../base.ts'

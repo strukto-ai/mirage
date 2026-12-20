@@ -21,7 +21,7 @@ import { materialize } from '../../io/types.ts'
 import { answeringFiles } from '../../test-utils.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
 import type { GitHubTransport } from './client.ts'
-import { tree } from './stat.ts'
+import { tree } from './fs/stat.ts'
 import type { TreeEntry } from './tree_entry.ts'
 
 afterEach(() => vi.restoreAllMocks())

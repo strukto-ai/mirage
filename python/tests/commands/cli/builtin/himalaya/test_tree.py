@@ -215,7 +215,7 @@ def mailbox(monkeypatch):
     # CLI files has to show in the mount's listing without waiting out
     # the index TTL. The mailbox here is test state; the VFS, the
     # CLI, the workspace and its caches are the real ones.
-    readdir_module = sys.modules["mirage.core.email.readdir"]
+    readdir_module = sys.modules["mirage.core.email.fs.readdir"]
     store: dict[str, list[str]] = {}
     headers: dict[str, dict] = {}
     listed: list[str] = []

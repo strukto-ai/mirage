@@ -30,7 +30,7 @@ import {
 } from '../../../../core/tests/fixtures/hub_repo.ts'
 import { serve } from '../../../../core/tests/fixtures/simworld_server.ts'
 import { rowAt } from '../../../tests/core/hf_hub/_test_util.ts'
-import { read } from '@struktoai/mirage-core/core/hf_hub/read'
+import { read } from '@struktoai/mirage-core/core/hf_hub/fs/read'
 import { Workspace } from '../../workspace.ts'
 import { buildVfs } from '../registry.ts'
 

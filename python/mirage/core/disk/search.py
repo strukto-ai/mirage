@@ -20,7 +20,7 @@ import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 
 from mirage.accessor.disk import DiskAccessor
-from mirage.core.disk.stat import stat_of
+from mirage.core.disk.fs.stat import stat_of
 from mirage.core.disk.utils import (
     inside_path,
     resolve_inside_sync,

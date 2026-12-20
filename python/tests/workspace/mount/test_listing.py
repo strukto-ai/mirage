@@ -20,7 +20,7 @@ import pytest
 
 from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
 from mirage.cache.index.scope import command_scope
-from mirage.core.object_store.readdir import walk_key
+from mirage.core.object_store.fs.readdir import walk_key
 from mirage.types import DirListing, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.base import BaseVFS

@@ -21,7 +21,7 @@ from mirage.core.api.errors import ApiError
 from mirage.core.hierarchy.probe import row_at, rows_of
 from mirage.core.hierarchy.scope import ROOT
 from mirage.core.linear.client import search_issues
-from mirage.core.linear.readdir import readdir
+from mirage.core.linear.fs.readdir import readdir
 from mirage.core.linear.scope import detect_scope
 from mirage.types import FileStat, PathSpec
 from mirage.utils.key_prefix import mounted_path

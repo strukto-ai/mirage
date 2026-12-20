@@ -21,9 +21,9 @@ from mirage.accessor.outlook import OutlookAccessor
 from mirage.core.hierarchy.probe import row_at, rows_of
 from mirage.core.hierarchy.scope import ROOT
 from mirage.core.msgraph.client import GraphError
-from mirage.core.outlook.readdir import readdir
+from mirage.core.outlook.fs.readdir import readdir
+from mirage.core.outlook.fs.stat import stat
 from mirage.core.outlook.scope import detect_scope
-from mirage.core.outlook.stat import stat
 from mirage.types import DirListing, FileStat, PathSpec
 from mirage.utils.key_prefix import mounted_path
 

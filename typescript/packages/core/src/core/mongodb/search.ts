@@ -15,9 +15,9 @@
 import type { MongoDBAccessor } from '../../accessor/mongodb.ts'
 import type { PathSpec } from '../../types.ts'
 import { recordQueries } from '../../utils/record_search.ts'
-import { entityGuard } from './readdir.ts'
+import { entityGuard } from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
-import { documentLines } from './stream.ts'
+import { documentLines } from './fs/stream.ts'
 
 // The words a document's line holds whatever its keys and strings say:
 // Extended JSON's type wrappers and their keys, the JSON literals, a double's

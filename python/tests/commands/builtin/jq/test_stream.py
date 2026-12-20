@@ -15,7 +15,7 @@
 import asyncio
 import json
 
-from mirage.core.ram.read import read
+from mirage.core.ram.fs.read import read
 from mirage.observe.context import RecordingScope
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.disk.disk import DiskVFS

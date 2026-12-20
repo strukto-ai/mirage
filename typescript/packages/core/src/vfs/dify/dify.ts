@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { DifyAccessor } from '../../accessor/dify.ts'
-import { read, readStream } from '../../core/dify/read.ts'
+import { read, readStream } from '../../core/dify/fs/read.ts'
 import { searchMany } from '../../core/dify/search.ts'
-import { stat } from '../../core/dify/stat.ts'
+import { stat } from '../../core/dify/fs/stat.ts'
 import { DIFY_TREE } from '../../core/dify/tree.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec, SearchQuery } from '../../types.ts'

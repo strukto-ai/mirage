@@ -32,14 +32,15 @@ from mirage.core.sql.constants import (
     SQL,
     TREE_ENTRY_BYTES,
 )
-from mirage.core.sql.mkdir import mkdir
-from mirage.core.sql.pwrite import pwrite
-from mirage.core.sql.read import read
-from mirage.core.sql.readdir import readdir, tree
-from mirage.core.sql.rename import rename
-from mirage.core.sql.rm import rm_r
-from mirage.core.sql.set_attrs import set_attrs
-from mirage.core.sql.stat import stat
+from mirage.core.sql.fs.mkdir import mkdir
+from mirage.core.sql.fs.pwrite import pwrite
+from mirage.core.sql.fs.read import read
+from mirage.core.sql.fs.readdir import readdir, tree
+from mirage.core.sql.fs.rename import rename
+from mirage.core.sql.fs.rm import rm_r
+from mirage.core.sql.fs.set_attrs import set_attrs
+from mirage.core.sql.fs.stat import stat
+from mirage.core.sql.fs.write import write
 from mirage.core.sql.sync import (
     HostPatch,
     Publication,
@@ -52,7 +53,6 @@ from mirage.core.sql.sync import (
     SyncIntegrityError,
     SyncReceipt,
 )
-from mirage.core.sql.write import write
 from mirage.errors.types import QuotaExceededError
 from mirage.io.errors import SyncArchiveError
 from mirage.io.memory import MemoryBudget, run_with_memory

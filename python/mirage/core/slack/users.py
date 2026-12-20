@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 from typing import cast
 
 from mirage.accessor.slack import SlackAccessor
-from mirage.core.hierarchy.readdir import held_pages
+from mirage.core.hierarchy.fs.readdir import held_pages
 from mirage.core.render.json import compact_json_bytes
 from mirage.core.slack.client import slack_get
 from mirage.core.slack.paginate import cursor_pages

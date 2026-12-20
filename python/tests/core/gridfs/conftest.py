@@ -14,7 +14,8 @@
 
 import pytest
 
-from mirage.core.gridfs import client, driver, events, read, stream
+from mirage.core.gridfs import client, driver, events
+from mirage.core.gridfs.fs import read, stream
 from tests.fixtures.gridfs_store import FakeStore
 
 

@@ -22,7 +22,7 @@ import { Workspace } from '../../workspace/workspace/workspace.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { SlackWorkspace } from '../../../tests/core/slack/workspace.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
-import { readdir as slackReaddir } from './readdir.ts'
+import { readdir as slackReaddir } from './fs/readdir.ts'
 
 let origin = ''
 let workspace: SlackWorkspace

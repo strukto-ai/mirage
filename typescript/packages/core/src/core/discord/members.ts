@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DiscordAccessor } from '../../accessor/discord.ts'
-import { heldPages } from '../hierarchy/readdir.ts'
+import { heldPages } from '../hierarchy/fs/readdir.ts'
 import { afterIdPages } from './paginate.ts'
 
 export interface DiscordMember {

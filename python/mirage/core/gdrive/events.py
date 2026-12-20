@@ -20,7 +20,7 @@ from typing import Any, cast
 
 from mirage.accessor.gdrive import GDriveAccessor
 from mirage.core.gdrive.api import DriveApi
-from mirage.core.gdrive.readdir import (
+from mirage.core.gdrive.fs.readdir import (
     items_naming,
     listed_names,
     unique_shared_drive_name,

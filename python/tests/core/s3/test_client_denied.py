@@ -19,11 +19,11 @@ import pytest
 from botocore.exceptions import ClientError
 
 from mirage.accessor.s3 import S3Accessor
-from mirage.core.s3.checksum import checksum
 from mirage.core.s3.client import is_denied
 from mirage.core.s3.driver import DRIVER
-from mirage.core.s3.read import read
-from mirage.core.s3.stream import read_stream
+from mirage.core.s3.fs.checksum import checksum
+from mirage.core.s3.fs.read import read
+from mirage.core.s3.fs.stream import read_stream
 from mirage.core.s3.types import S3Conn
 from mirage.errors.classify import classify
 from mirage.errors.types import FsCondition

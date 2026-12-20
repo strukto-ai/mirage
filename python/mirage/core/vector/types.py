@@ -17,9 +17,9 @@ from dataclasses import dataclass
 from typing import Any, Generic
 
 from mirage.core.hierarchy.codec import Codec
+from mirage.core.hierarchy.fs.read import Reader
+from mirage.core.hierarchy.fs.readdir import Lister
 from mirage.core.hierarchy.probe import A
-from mirage.core.hierarchy.read import Reader
-from mirage.core.hierarchy.readdir import Lister
 from mirage.core.hierarchy.scope import DetectFn
 from mirage.types import ContentType
 

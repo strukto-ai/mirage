@@ -15,9 +15,9 @@
 from typing import Any
 
 from mirage.accessor.onenote import OneNoteAccessor, OneNoteConfig
-from mirage.core.onenote.read import read as _read
-from mirage.core.onenote.readdir import readdir as _readdir
-from mirage.core.onenote.stat import stat as _stat
+from mirage.core.onenote.fs.read import read as _read
+from mirage.core.onenote.fs.readdir import readdir as _readdir
+from mirage.core.onenote.fs.stat import stat as _stat
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 

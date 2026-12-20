@@ -1,5 +1,5 @@
-import { copy as copyCore } from '@struktoai/mirage-core/core/s3/copy'
-import { exists as existsCore } from '@struktoai/mirage-core/core/s3/exists'
+import { copy as copyCore } from '@struktoai/mirage-core/core/s3/fs/copy'
+import { exists as existsCore } from '@struktoai/mirage-core/core/s3/fs/exists'
 import { ops } from '@struktoai/mirage-core/test-utils'
 import { normalizeKeyPrefix } from '@struktoai/mirage-core/vfs/s3/config'
 import { PathSpec } from '@struktoai/mirage-core/types'

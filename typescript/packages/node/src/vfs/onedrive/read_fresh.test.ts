@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { OneDriveAccessor } from '@struktoai/mirage-core/accessor/onedrive'
-import { read } from '@struktoai/mirage-core/core/onedrive/read'
-import { readStream } from '@struktoai/mirage-core/core/onedrive/stream'
+import { read } from '@struktoai/mirage-core/core/onedrive/fs/read'
+import { readStream } from '@struktoai/mirage-core/core/onedrive/fs/stream'
 import { currentCaller, bindCaller } from '@struktoai/mirage-core/context/session_context'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import {

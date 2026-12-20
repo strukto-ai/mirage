@@ -20,7 +20,6 @@ from urllib.parse import urlparse
 from mirage.accessor.s3 import S3Accessor
 from mirage.cache.types import ConditionSupport, ReplaceRequest
 from mirage.core.generic.rewrite import append_by_streamed_rewrite
-from mirage.core.s3.checksum import checksum as _checksum
 from mirage.core.s3.constants import (
     AWS_DOMAINS,
     CONCURRENT_READS,
@@ -28,25 +27,26 @@ from mirage.core.s3.constants import (
     CUSTOM_CONDITION_SUPPORT,
     MD5_ETAG_STORES,
 )
-from mirage.core.s3.copy import copy as _copy
-from mirage.core.s3.copy import copy_from as _copy_from
-from mirage.core.s3.create import create as _create
-from mirage.core.s3.exists import exists as _exists
-from mirage.core.s3.mkdir import mkdir as _mkdir
-from mirage.core.s3.read import read as _read
-from mirage.core.s3.read import read_many as _read_many
-from mirage.core.s3.readdir import readdir as _readdir
-from mirage.core.s3.readdir import tree as _tree
-from mirage.core.s3.readdir import walk as _walk
-from mirage.core.s3.rename import rename as _rename
-from mirage.core.s3.rm import rm_r as _rm_r
-from mirage.core.s3.rmdir import rmdir as _rmdir
-from mirage.core.s3.stat import stat as _stat
-from mirage.core.s3.stream import read_stream as _read_stream
-from mirage.core.s3.truncate import truncate as _truncate
-from mirage.core.s3.unlink import unlink as _unlink
-from mirage.core.s3.write import replace as _replace
-from mirage.core.s3.write import write as _write
+from mirage.core.s3.fs.checksum import checksum as _checksum
+from mirage.core.s3.fs.copy import copy as _copy
+from mirage.core.s3.fs.copy import copy_from as _copy_from
+from mirage.core.s3.fs.create import create as _create
+from mirage.core.s3.fs.exists import exists as _exists
+from mirage.core.s3.fs.mkdir import mkdir as _mkdir
+from mirage.core.s3.fs.read import read as _read
+from mirage.core.s3.fs.read import read_many as _read_many
+from mirage.core.s3.fs.readdir import readdir as _readdir
+from mirage.core.s3.fs.readdir import tree as _tree
+from mirage.core.s3.fs.readdir import walk as _walk
+from mirage.core.s3.fs.rename import rename as _rename
+from mirage.core.s3.fs.rm import rm_r as _rm_r
+from mirage.core.s3.fs.rmdir import rmdir as _rmdir
+from mirage.core.s3.fs.stat import stat as _stat
+from mirage.core.s3.fs.stream import read_stream as _read_stream
+from mirage.core.s3.fs.truncate import truncate as _truncate
+from mirage.core.s3.fs.unlink import unlink as _unlink
+from mirage.core.s3.fs.write import replace as _replace
+from mirage.core.s3.fs.write import write as _write
 from mirage.errors.fs import eisdir, exdev
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileRead, FileStat, PathSpec, VFSName

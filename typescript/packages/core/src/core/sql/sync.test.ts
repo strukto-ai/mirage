@@ -40,14 +40,14 @@ import {
 } from '../../vfs/sql/types.ts'
 import { ARCHIVE_ENTRY_LIMIT } from '../../io/sync_archive.ts'
 import { FILE, FLUSH_BYTES, READ_BYTES, SQL, TREE_ENTRY_BYTES } from './constants.ts'
-import { mkdir } from './mkdir.ts'
-import { pwrite } from './pwrite.ts'
-import { read } from './read.ts'
-import { readdir, tree } from './readdir.ts'
-import { rename } from './rename.ts'
-import { rmR } from './rm.ts'
-import { setAttrs } from './set_attrs.ts'
-import { stat } from './stat.ts'
+import { mkdir } from './fs/mkdir.ts'
+import { pwrite } from './fs/pwrite.ts'
+import { read } from './fs/read.ts'
+import { readdir, tree } from './fs/readdir.ts'
+import { rename } from './fs/rename.ts'
+import { rmR } from './fs/rm.ts'
+import { setAttrs } from './fs/set_attrs.ts'
+import { stat } from './fs/stat.ts'
 import {
   type HostPatch,
   type Publication,
@@ -58,7 +58,7 @@ import {
   SyncFenced,
   SyncIntegrityError,
 } from './sync.ts'
-import { write } from './write.ts'
+import { write } from './fs/write.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()

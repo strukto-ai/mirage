@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { ChromaAccessor } from '../../accessor/chroma.ts'
-import { readStream } from '../../core/chroma/read.ts'
+import { readStream } from '../../core/chroma/fs/read.ts'
 import { filesContaining, searchMany } from '../../core/chroma/search.ts'
-import { stat } from '../../core/chroma/stat.ts'
+import { stat } from '../../core/chroma/fs/stat.ts'
 import { CHROMA_TREE } from '../../core/chroma/tree.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec, SearchQuery } from '../../types.ts'

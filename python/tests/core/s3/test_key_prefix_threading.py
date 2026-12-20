@@ -1,8 +1,8 @@
 import asyncio
 
 from mirage.accessor.s3 import S3Accessor
-from mirage.core.s3.read import read
-from mirage.core.s3.readdir import readdir, tree
+from mirage.core.s3.fs.read import read
+from mirage.core.s3.fs.readdir import readdir, tree
 from mirage.types import PathSpec
 from mirage.vfs.s3 import S3Config
 from tests.e2e.s3_mock import patch_s3_multi

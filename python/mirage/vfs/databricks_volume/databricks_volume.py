@@ -15,19 +15,19 @@
 from typing import Any
 
 from mirage.accessor.databricks_volume import DatabricksVolumeAccessor
-from mirage.core.databricks_volume.copy import copy as _copy
-from mirage.core.databricks_volume.create import create as _create
-from mirage.core.databricks_volume.exists import exists as _exists
-from mirage.core.databricks_volume.mkdir import mkdir as _mkdir
-from mirage.core.databricks_volume.read import read as _read
-from mirage.core.databricks_volume.readdir import readdir as _readdir
-from mirage.core.databricks_volume.rename import rename as _rename
-from mirage.core.databricks_volume.rm import rm_recursive as _rm_r
-from mirage.core.databricks_volume.rmdir import rmdir as _rmdir
-from mirage.core.databricks_volume.stat import stat as _stat
-from mirage.core.databricks_volume.stream import read_stream as _read_stream
-from mirage.core.databricks_volume.unlink import unlink as _unlink
-from mirage.core.databricks_volume.write import write as _write
+from mirage.core.databricks_volume.fs.copy import copy as _copy
+from mirage.core.databricks_volume.fs.create import create as _create
+from mirage.core.databricks_volume.fs.exists import exists as _exists
+from mirage.core.databricks_volume.fs.mkdir import mkdir as _mkdir
+from mirage.core.databricks_volume.fs.read import read as _read
+from mirage.core.databricks_volume.fs.readdir import readdir as _readdir
+from mirage.core.databricks_volume.fs.rename import rename as _rename
+from mirage.core.databricks_volume.fs.rm import rm_recursive as _rm_r
+from mirage.core.databricks_volume.fs.rmdir import rmdir as _rmdir
+from mirage.core.databricks_volume.fs.stat import stat as _stat
+from mirage.core.databricks_volume.fs.stream import read_stream as _read_stream
+from mirage.core.databricks_volume.fs.unlink import unlink as _unlink
+from mirage.core.databricks_volume.fs.write import write as _write
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS

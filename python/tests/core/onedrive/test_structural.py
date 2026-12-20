@@ -3,13 +3,13 @@ from aioresponses import CallbackResult, aioresponses
 from yarl import URL
 
 from mirage.accessor.onedrive import OneDriveAccessor, OneDriveConfig
-from mirage.core.onedrive.create import create
-from mirage.core.onedrive.exists import exists
-from mirage.core.onedrive.mkdir import mkdir
-from mirage.core.onedrive.rename import rename
-from mirage.core.onedrive.rm import rm_r
-from mirage.core.onedrive.rmdir import rmdir
-from mirage.core.onedrive.unlink import unlink
+from mirage.core.onedrive.fs.create import create
+from mirage.core.onedrive.fs.exists import exists
+from mirage.core.onedrive.fs.mkdir import mkdir
+from mirage.core.onedrive.fs.rename import rename
+from mirage.core.onedrive.fs.rm import rm_r
+from mirage.core.onedrive.fs.rmdir import rmdir
+from mirage.core.onedrive.fs.unlink import unlink
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
 

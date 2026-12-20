@@ -15,17 +15,17 @@
 from typing import Any
 
 from mirage.accessor.hf_buckets import HfBucketsAccessor
-from mirage.core.hf_buckets.create import create as _create
-from mirage.core.hf_buckets.exists import exists as _exists
-from mirage.core.hf_buckets.mkdir import mkdir as _mkdir
-from mirage.core.hf_buckets.read import read as _read
-from mirage.core.hf_buckets.readdir import readdir as _readdir
-from mirage.core.hf_buckets.readdir import tree as _tree
-from mirage.core.hf_buckets.rm import rm_r as _rm_r
-from mirage.core.hf_buckets.stat import stat as _stat
-from mirage.core.hf_buckets.stream import read_stream as _read_stream
-from mirage.core.hf_buckets.unlink import unlink as _unlink
-from mirage.core.hf_buckets.write import write as _write
+from mirage.core.hf_buckets.fs.create import create as _create
+from mirage.core.hf_buckets.fs.exists import exists as _exists
+from mirage.core.hf_buckets.fs.mkdir import mkdir as _mkdir
+from mirage.core.hf_buckets.fs.read import read as _read
+from mirage.core.hf_buckets.fs.readdir import readdir as _readdir
+from mirage.core.hf_buckets.fs.readdir import tree as _tree
+from mirage.core.hf_buckets.fs.rm import rm_r as _rm_r
+from mirage.core.hf_buckets.fs.stat import stat as _stat
+from mirage.core.hf_buckets.fs.stream import read_stream as _read_stream
+from mirage.core.hf_buckets.fs.unlink import unlink as _unlink
+from mirage.core.hf_buckets.fs.write import write as _write
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS

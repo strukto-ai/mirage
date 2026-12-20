@@ -3,8 +3,8 @@ import errno
 import pytest
 
 from mirage.accessor.ram import RAMAccessor
-from mirage.core.dev.read import read
-from mirage.core.dev.stat import stat
+from mirage.core.dev.fs.read import read
+from mirage.core.dev.fs.stat import stat
 from mirage.types import DEVICE_NUMBERS_KEY, ContentType, FileType, PathSpec
 from mirage.vfs.dev.store import DevStore
 

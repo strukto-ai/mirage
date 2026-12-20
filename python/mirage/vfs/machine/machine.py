@@ -18,34 +18,34 @@ from typing import Any
 
 from mirage.accessor.machine import MachineAccessor
 from mirage.core.machine import place
-from mirage.core.machine.capacity import capacity as _capacity
-from mirage.core.machine.checksum import checksum as _checksum
-from mirage.core.machine.copy import copy as _copy
-from mirage.core.machine.copy import copy_from as _copy_from
-from mirage.core.machine.copy import dir_copy as _dir_copy
-from mirage.core.machine.create import create as _create
-from mirage.core.machine.mkdir import mkdir as _mkdir
-from mirage.core.machine.pwrite import pwrite as _pwrite
-from mirage.core.machine.read import first_lines as _first_lines
-from mirage.core.machine.read import last_lines as _last_lines
-from mirage.core.machine.read import line_count as _line_count
-from mirage.core.machine.read import read as _read
-from mirage.core.machine.read import read_stream as _read_stream
-from mirage.core.machine.readdir import readdir as _readdir
-from mirage.core.machine.readdir import tree as _tree
-from mirage.core.machine.rename import rename as _rename
-from mirage.core.machine.rm import rm_r as _rm_r
-from mirage.core.machine.rmdir import rmdir as _rmdir
+from mirage.core.machine.fs.capacity import capacity as _capacity
+from mirage.core.machine.fs.checksum import checksum as _checksum
+from mirage.core.machine.fs.copy import copy as _copy
+from mirage.core.machine.fs.copy import copy_from as _copy_from
+from mirage.core.machine.fs.copy import dir_copy as _dir_copy
+from mirage.core.machine.fs.create import create as _create
+from mirage.core.machine.fs.mkdir import mkdir as _mkdir
+from mirage.core.machine.fs.pwrite import pwrite as _pwrite
+from mirage.core.machine.fs.read import first_lines as _first_lines
+from mirage.core.machine.fs.read import last_lines as _last_lines
+from mirage.core.machine.fs.read import line_count as _line_count
+from mirage.core.machine.fs.read import read as _read
+from mirage.core.machine.fs.read import read_stream as _read_stream
+from mirage.core.machine.fs.readdir import readdir as _readdir
+from mirage.core.machine.fs.readdir import tree as _tree
+from mirage.core.machine.fs.rename import rename as _rename
+from mirage.core.machine.fs.rm import rm_r as _rm_r
+from mirage.core.machine.fs.rmdir import rmdir as _rmdir
+from mirage.core.machine.fs.set_attrs import set_attrs as _set_attrs
+from mirage.core.machine.fs.stat import has_hides as _has_hides
+from mirage.core.machine.fs.stat import holder_stat as _holder_stat
+from mirage.core.machine.fs.stat import stat as _stat
+from mirage.core.machine.fs.truncate import truncate as _truncate
+from mirage.core.machine.fs.unlink import unlink as _unlink
+from mirage.core.machine.fs.write import write as _write
 from mirage.core.machine.search import files_containing as _files_containing
-from mirage.core.machine.set_attrs import set_attrs as _set_attrs
-from mirage.core.machine.stat import has_hides as _has_hides
-from mirage.core.machine.stat import holder_stat as _holder_stat
-from mirage.core.machine.stat import stat as _stat
-from mirage.core.machine.truncate import truncate as _truncate
 from mirage.core.machine.types import Landing
-from mirage.core.machine.unlink import unlink as _unlink
 from mirage.core.machine.utils import leaf as _leaf
-from mirage.core.machine.write import write as _write
 from mirage.errors.fs import (
     eisdir,
     enoent,

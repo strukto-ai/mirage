@@ -19,7 +19,7 @@ import { recordQueries } from '../../utils/record_search.ts'
 import { listRecords } from './client.ts'
 import { AirtableApiError } from './errors.ts'
 import { recordsJsonl } from './normalize.ts'
-import { schemaTable } from './readdir.ts'
+import { schemaTable } from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
 import { getLogger } from '../../utils/log.ts'
 

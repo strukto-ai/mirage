@@ -781,7 +781,7 @@ The Cloudflare filter includes the Wasm build scripts in both the core and Cloud
 | `integ/runners/`, `integ/targets.json`                                                                                                                                      | database, observability                             |
 | the FUSE and mount core modules and the FUSE and NFS wiring in either language; `integ/fuse/`, `integ/check_json.py`                                                        | fuse                                                |
 | generated document accessor/core/command/VFS modules and `workspace/documentation/` in either language                                                                      | fuse                                                |
-| `vfs/capacity`, the `core/ram` writers (`dest`, `write`, `pwrite`, `truncate`, `copy`) and `vfs/ram/ram`, `vfs/ram/store` in either language                                | fuse                                                |
+| `vfs/capacity`, the `core/ram/fs` writers (`dest`, `write`, `pwrite`, `truncate`, `copy`) and `vfs/ram/ram`, `vfs/ram/store` in either language                             | fuse                                                |
 | Discord accessor/core/VFS modules, including message types; dispatcher, policy and runtime handle modules in either language                                                | fuse                                                |
 | `rust/`, the shared command streams including colrm and envsubst, date formatter, JSON validation, Lance SQL and jq both hosts run (`rust/python/` skips ts and cloudflare) | ts, battery, hosting, cloudflare, database, runtime |
 | `test_integ.yml`                                                                                                                                                            | every filter                                        |
@@ -833,6 +833,9 @@ LanceDB corpus.
 S3's shared `core/s3/types` modules and the consolidated `vfs/types` find
 options also select the whole-host jobs. Pyodide's `runtime/python/pyodide/config.ts`
 stays in the broad TypeScript and runtime filters.
+
+Backend file operations in `core/*/fs/` and shared directory traversal in
+`workspace/planner/` use the whole-host `battery` and `ts` filters.
 
 The `cut` and `tr` Rust engines and their shared stream adapters use the
 whole-host `battery` and `ts` filters. The paired cut corpus also pins

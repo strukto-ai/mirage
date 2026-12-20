@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DiskAccessor } from '../../accessor/disk.ts'
 import { makeResolveGlob } from '@struktoai/mirage-core/utils/glob_walk'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import { readdir } from '../../core/disk/readdir.ts'
+import { readdir } from '../../core/disk/fs/readdir.ts'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
 
 async function listed(accessor: DiskAccessor, path: PathSpec): Promise<string[]> {

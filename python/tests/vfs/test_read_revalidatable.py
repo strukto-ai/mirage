@@ -30,34 +30,34 @@ import pytest
 from bson import ObjectId
 from moto.server import ThreadedMotoServer
 
-import mirage.core.box.read as box_read
-import mirage.core.dropbox.read as dropbox_read
-import mirage.core.gdocs.read as gdocs_read
-import mirage.core.gdrive.read as gdrive_read
-import mirage.core.github.read as github_read
+import mirage.core.box.fs.read as box_read
+import mirage.core.dropbox.fs.read as dropbox_read
+import mirage.core.gdocs.fs.read as gdocs_read
+import mirage.core.gdrive.fs.read as gdrive_read
+import mirage.core.github.fs.read as github_read
 import mirage.core.gridfs.client as gridfs_client
 import mirage.core.gridfs.driver as gridfs_driver
 import mirage.core.gridfs.events as gridfs_events
-import mirage.core.gridfs.read as gridfs_read
-import mirage.core.gridfs.stream as gridfs_stream
-import mirage.core.gsheets.read as gsheets_read
-import mirage.core.gslides.read as gslides_read
-import mirage.core.hf_buckets.read as hf_buckets_read
-import mirage.core.hf_buckets.stream as hf_buckets_stream
-import mirage.core.hf_hub.read as hf_read
-import mirage.core.hf_hub.stream as hf_stream
+import mirage.core.gridfs.fs.read as gridfs_read
+import mirage.core.gridfs.fs.stream as gridfs_stream
+import mirage.core.gsheets.fs.read as gsheets_read
+import mirage.core.gslides.fs.read as gslides_read
+import mirage.core.hf_buckets.fs.read as hf_buckets_read
+import mirage.core.hf_buckets.fs.stream as hf_buckets_stream
+import mirage.core.hf_hub.fs.read as hf_read
+import mirage.core.hf_hub.fs.stream as hf_stream
 import mirage.core.msgraph.drive as drive_ops
-import mirage.core.s3.read as s3_read
-import mirage.core.s3.stream as s3_stream
+import mirage.core.s3.fs.read as s3_read
+import mirage.core.s3.fs.stream as s3_stream
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import IndexCacheStore, RAMIndexCacheStore
 from mirage.cache.index.ram import ListingCheckStore
-from mirage.core.box.readdir import readdir as box_readdir
-from mirage.core.dropbox.readdir import readdir as dropbox_readdir
-from mirage.core.gdrive.readdir import readdir as gdrive_readdir
-from mirage.core.github.readdir import readdir as github_readdir
+from mirage.core.box.fs.readdir import readdir as box_readdir
+from mirage.core.dropbox.fs.readdir import readdir as dropbox_readdir
+from mirage.core.gdrive.fs.readdir import readdir as gdrive_readdir
+from mirage.core.github.fs.readdir import readdir as github_readdir
 from mirage.core.hf_hub.client import etag_value
-from mirage.core.hf_hub.readdir import readdir as hf_readdir
+from mirage.core.hf_hub.fs.readdir import readdir as hf_readdir
 from mirage.core.render.json import compact_json_bytes
 from mirage.observe.context import OpTimer, recording_active
 from mirage.observe.record import OpRecord

@@ -13,10 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { BinAccessor } from '../../accessor/bin.ts'
-import { read as binRead } from '../../core/bin/read.ts'
-import { readdir as binReaddir } from '../../core/bin/readdir.ts'
+import { read as binRead } from '../../core/bin/fs/read.ts'
+import { readdir as binReaddir } from '../../core/bin/fs/readdir.ts'
 import { refuse } from '../../core/bin/refuse.ts'
-import { stat as binStat } from '../../core/bin/stat.ts'
+import { stat as binStat } from '../../core/bin/fs/stat.ts'
 import { isEnoent, isMissError } from '../../errors/fs.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { FileStat, PathSpec, SetAttrFields } from '../../types.ts'

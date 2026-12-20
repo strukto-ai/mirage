@@ -3,9 +3,9 @@ from typing import Any
 from mirage.accessor.wandb import WandbAccessor
 from mirage.cache.index import IndexCacheStore
 from mirage.core.wandb.config import WandbConfig
-from mirage.core.wandb.read import read_stream
-from mirage.core.wandb.readdir import readdir
-from mirage.core.wandb.stat import stat
+from mirage.core.wandb.fs.read import read_stream
+from mirage.core.wandb.fs.readdir import readdir
+from mirage.core.wandb.fs.stat import stat
 from mirage.io.types import ByteSource
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS

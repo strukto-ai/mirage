@@ -14,7 +14,7 @@
 
 from mirage.accessor.trello import TrelloAccessor
 from mirage.core.trello.client import get_card, get_list
-from mirage.core.trello.readdir import board_in_scope, scope_is_narrowed
+from mirage.core.trello.scope import board_in_scope, scope_is_narrowed
 
 
 def _outside(kind: str, ident: str) -> ValueError:

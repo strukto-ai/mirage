@@ -19,17 +19,17 @@ from http import HTTPStatus
 
 from mirage.accessor.gmail import GmailAccessor
 from mirage.core.gmail.api import GmailApi
+from mirage.core.gmail.fs.readdir import (
+    MSG_SUFFIX,
+    _attach_dir_name,
+    _date_from_internal,
+    _msg_filename,
+)
 from mirage.core.gmail.labels import GmailLabel
 from mirage.core.gmail.messages import (
     GmailMessageRaw,
     _extract_attachments,
     _extract_header,
-)
-from mirage.core.gmail.readdir import (
-    MSG_SUFFIX,
-    _attach_dir_name,
-    _date_from_internal,
-    _msg_filename,
 )
 from mirage.core.google.client import GoogleApiError
 from mirage.events.base import DeltaHook

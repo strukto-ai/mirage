@@ -20,10 +20,10 @@ import type { FsError } from '../../errors/types.ts'
 import { PathSpec } from '../../types.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import { sdkError } from '../../../tests/core/s3/_test_util.ts'
-import { checksum } from './checksum.ts'
+import { checksum } from './fs/checksum.ts'
 import { DRIVER } from './driver.ts'
-import { read } from './read.ts'
-import { readStream } from './stream.ts'
+import { read } from './fs/read.ts'
+import { readStream } from './fs/stream.ts'
 import type { S3Conn, S3Module } from './types.ts'
 
 class HeadObjectCommand {

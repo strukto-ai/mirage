@@ -18,7 +18,7 @@ import aiohttp
 
 from mirage.accessor.gcal import GCalAccessor
 from mirage.core.gcal.day import day_bounds
-from mirage.core.gcal.readdir import (
+from mirage.core.gcal.fs.readdir import (
     bucket_zone,
     calendar_index,
     normalize,

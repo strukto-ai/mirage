@@ -16,9 +16,9 @@ import type { NotionAccessor } from '../../accessor/notion.ts'
 import {
   firstLines as notionFirstLines,
   readStream as notionStream,
-} from '../../core/notion/read.ts'
-import { readdir as notionReaddir } from '../../core/notion/readdir.ts'
-import { stat as notionStat } from '../../core/notion/stat.ts'
+} from '../../core/notion/fs/read.ts'
+import { readdir as notionReaddir } from '../../core/notion/fs/readdir.ts'
+import { stat as notionStat } from '../../core/notion/fs/stat.ts'
 import { type ByteSource } from '../../io/types.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { BaseVFS } from '../base.ts'

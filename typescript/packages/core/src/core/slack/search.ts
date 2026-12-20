@@ -23,7 +23,7 @@ import { listChannels } from './channels.ts'
 import { SlackApiError, type SlackResponse } from './client.ts'
 import { dayOf } from './events/payload.ts'
 import { cursorPages } from './paginate.ts'
-import { readdir } from './readdir.ts'
+import { readdir } from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
 import { getLogger } from '../../utils/log.ts'
 

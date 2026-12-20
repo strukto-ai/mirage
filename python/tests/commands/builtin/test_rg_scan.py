@@ -37,11 +37,11 @@ from mirage.commands.builtin.utils.wrap import to_pathspec
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
-from mirage.core.ram.mkdir import mkdir
-from mirage.core.ram.read import read
-from mirage.core.ram.readdir import readdir
-from mirage.core.ram.stat import stat
-from mirage.core.ram.write import write
+from mirage.core.ram.fs.mkdir import mkdir
+from mirage.core.ram.fs.read import read
+from mirage.core.ram.fs.readdir import readdir
+from mirage.core.ram.fs.stat import stat
+from mirage.core.ram.fs.write import write
 from mirage.io.stream import materialize
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 

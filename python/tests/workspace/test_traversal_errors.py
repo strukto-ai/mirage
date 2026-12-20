@@ -27,7 +27,7 @@ def unreadable_tree(request, tmp_path, monkeypatch):
             (tmp_path / "large").mkdir()
             for number in range(count):
                 (tmp_path / "large" / str(number)).write_bytes(b"x")
-        module = importlib.import_module("mirage.core.disk.readdir")
+        module = importlib.import_module("mirage.core.disk.fs.readdir")
         original = module.read_entries
 
         def read_entries(path: Path, links: bool = False):

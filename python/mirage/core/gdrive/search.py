@@ -18,8 +18,8 @@ import re
 import aiohttp
 
 from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.fs.tree import PARENTS_PER_QUERY, iter_tree
 from mirage.core.gdrive.resolve import root_context
-from mirage.core.gdrive.tree import PARENTS_PER_QUERY, iter_tree
 from mirage.core.google.client import GoogleApiError
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mounted_path

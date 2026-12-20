@@ -13,14 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { QdrantAccessor } from '../../accessor/qdrant.ts'
-import { makeRead } from '../vector/read.ts'
-import { makeReaddir } from '../vector/readdir.ts'
+import { makeRead } from '../vector/fs/read.ts'
+import { makeReaddir } from '../vector/fs/readdir.ts'
 import { makeSearch } from '../vector/search.ts'
-import { makeStat } from '../vector/stat.ts'
+import { makeStat } from '../vector/fs/stat.ts'
 import type { VectorTree } from '../vector/types.ts'
 import { listTables, searchRows, tableExists } from './query.ts'
-import { READERS } from './read.ts'
-import { children } from './readdir.ts'
+import { READERS } from './fs/read.ts'
+import { children } from './fs/readdir.ts'
 import { detectFor } from './scope.ts'
 import { hit } from './search.ts'
 

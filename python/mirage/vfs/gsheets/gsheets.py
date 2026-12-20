@@ -17,11 +17,11 @@ from types import MappingProxyType
 
 from mirage.accessor.gsheets import GSheetsAccessor
 from mirage.core.gsheets.constants import MIME
-from mirage.core.gsheets.read import read as _read
-from mirage.core.gsheets.readdir import readdir
-from mirage.core.gsheets.rename import rename
-from mirage.core.gsheets.stat import stat
-from mirage.core.gsheets.unlink import unlink
+from mirage.core.gsheets.fs.read import read as _read
+from mirage.core.gsheets.fs.readdir import readdir
+from mirage.core.gsheets.fs.rename import rename
+from mirage.core.gsheets.fs.stat import stat
+from mirage.core.gsheets.fs.unlink import unlink
 from mirage.types import PathSpec, VFSName
 from mirage.utils.generated.google_vocabulary import SHEETS_WORDS
 from mirage.utils.ranges import slice_window

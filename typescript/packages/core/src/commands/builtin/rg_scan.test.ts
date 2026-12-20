@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs'
 import { posix } from 'node:path'
 import { expect, describe, it } from 'vitest'
-import { read } from '../../core/ram/read.ts'
+import { read } from '../../core/ram/fs/read.ts'
 import { eacces, enoent } from '../../errors/fs.ts'
 import { materialize } from '../../io/types.ts'
 import { decodeText } from '../../shell/bytes.ts'

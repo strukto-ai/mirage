@@ -16,11 +16,11 @@ from typing import Any
 
 from mirage.accessor.email import EmailAccessor
 from mirage.core.email.config import EmailConfig
-from mirage.core.email.read import batch_read as _batch_read
-from mirage.core.email.read import read as _read
-from mirage.core.email.readdir import readdir as _readdir
+from mirage.core.email.fs.read import batch_read as _batch_read
+from mirage.core.email.fs.read import read as _read
+from mirage.core.email.fs.readdir import readdir as _readdir
+from mirage.core.email.fs.stat import stat as _stat
 from mirage.core.email.search import files_containing as _files_containing
-from mirage.core.email.stat import stat as _stat
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 

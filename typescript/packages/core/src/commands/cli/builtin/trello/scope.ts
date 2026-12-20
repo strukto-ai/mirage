@@ -14,7 +14,7 @@
 
 import type { TrelloAccessor } from '../../../../accessor/trello.ts'
 import { getCard, getList } from '../../../../core/trello/client.ts'
-import { boardInScope, scopeIsNarrowed } from '../../../../core/trello/readdir.ts'
+import { boardInScope, scopeIsNarrowed } from '../../../../core/trello/scope.ts'
 import { stringOf } from '../../../../utils/records.ts'
 
 function outside(kind: string, id: string): Error {

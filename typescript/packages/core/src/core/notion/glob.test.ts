@@ -28,8 +28,8 @@ import {
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
 import { formatSegment } from './pathing.ts'
-import { readdir as notionReaddir } from './readdir.ts'
-import { stat as notionStat } from './stat.ts'
+import { readdir as notionReaddir } from './fs/readdir.ts'
+import { stat as notionStat } from './fs/stat.ts'
 
 const ROADMAP = 'dddd0002-0000-4000-8000-000000000002'
 let origin = ''

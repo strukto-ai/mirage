@@ -16,9 +16,9 @@ from functools import partial
 from typing import Any, Protocol, TypeVar
 
 from mirage.accessor.base import Accessor
-from mirage.core.hierarchy.readdir import Guard
+from mirage.core.hierarchy.fs.readdir import Guard
+from mirage.core.hierarchy.fs.stat import StatHook
 from mirage.core.hierarchy.scope import DetectFn, ScopeMatch
-from mirage.core.hierarchy.stat import StatHook
 from mirage.core.render.json import jsonl_bytes
 from mirage.errors.fs import enoent
 from mirage.types import FileStat, FileType, PathSpec

@@ -23,7 +23,7 @@ import { IndexView } from '../../cache/index/view.ts'
 import { PathSpec } from '../../types.ts'
 import { keepListing } from '../../workspace/mount/listing.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
-import { readdir } from './readdir.ts'
+import { readdir } from './fs/readdir.ts'
 import { pointRow, treeRows } from './tree.ts'
 import { GitHubRepo, TREES, blobSha } from '../../../tests/core/github/repo.ts'
 

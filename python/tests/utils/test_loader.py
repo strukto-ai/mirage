@@ -16,7 +16,7 @@ import asyncio
 
 import pytest
 
-from mirage.core.ram.read import read
+from mirage.core.ram.fs.read import read
 from mirage.types import PathSpec
 from mirage.utils.loader import load_attr
 from tests.fixtures.driver_ops import ops

@@ -17,7 +17,7 @@ import { DirListing, FileStat, FileType, PathSpec } from '../../types.ts'
 import { GoogleApiError } from '../google/client.ts'
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import { GoogleAccount } from '../../../tests/core/google/account.ts'
-import { readdir } from './readdir.ts'
+import { readdir } from './fs/readdir.ts'
 import { driveTargetName, eaccesOnDenied, parentFolder, rootContext } from './resolve.ts'
 
 const DOC_MIME = 'application/vnd.google-apps.document'

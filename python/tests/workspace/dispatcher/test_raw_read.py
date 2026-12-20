@@ -18,7 +18,7 @@ import pytest
 
 from mirage import MountMode, Workspace
 from mirage.cache.file.config import CacheConfig
-from mirage.core.ram.stat import stat as ram_stat
+from mirage.core.ram.fs.stat import stat as ram_stat
 from mirage.types import FileStat, PathSpec, ReadPolicy, ReadSpec
 from mirage.vfs.ram import RAMVFS
 from tests.fixtures.vfs_io import override, render

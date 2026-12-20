@@ -23,7 +23,7 @@ import {
   listCardComments,
   listListCards,
 } from '../../../../core/trello/client.ts'
-import { filteredBoards, filteredWorkspaces } from '../../../../core/trello/readdir.ts'
+import { filteredBoards, filteredWorkspaces } from '../../../../core/trello/scope.ts'
 import {
   normalizeBoard,
   normalizeCard,

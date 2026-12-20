@@ -110,7 +110,7 @@ async def test_a_mount_reads_only_what_its_listings_name():
             "mirage.core.postgres.client.list_tables",
             AsyncMock(return_value=["users"]),
         ),
-        patch("mirage.core.postgres.read.build_entity_schema_json", built),
+        patch("mirage.core.postgres.fs.read.build_entity_schema_json", built),
     ):
         with pytest.raises(FileNotFoundError):
             await ws.dispatch(

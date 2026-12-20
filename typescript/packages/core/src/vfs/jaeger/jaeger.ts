@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JaegerAccessor } from '../../accessor/jaeger.ts'
-import { read as jaegerRead } from '../../core/jaeger/read.ts'
-import { readdir as jaegerReaddir } from '../../core/jaeger/readdir.ts'
-import { stat as jaegerStat } from '../../core/jaeger/stat.ts'
+import { read as jaegerRead } from '../../core/jaeger/fs/read.ts'
+import { readdir as jaegerReaddir } from '../../core/jaeger/fs/readdir.ts'
+import { stat as jaegerStat } from '../../core/jaeger/fs/stat.ts'
 import type { DirListing, FileStat, PathSpec } from '../../types.ts'
 import { BaseVFS } from '../base.ts'
 import type { Handed } from '../types.ts'

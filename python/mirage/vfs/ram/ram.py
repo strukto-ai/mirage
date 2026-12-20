@@ -16,23 +16,23 @@ from collections.abc import AsyncIterator, Awaitable
 from typing import Any
 
 from mirage.accessor.ram import RAMAccessor
-from mirage.core.ram.copy import copy as _copy
-from mirage.core.ram.create import create as _create
-from mirage.core.ram.exists import exists as _exists
-from mirage.core.ram.mkdir import mkdir as _mkdir
-from mirage.core.ram.pwrite import pwrite as _pwrite
-from mirage.core.ram.read import read as _read
-from mirage.core.ram.readdir import readdir as _readdir
-from mirage.core.ram.readdir import tree as _tree
-from mirage.core.ram.rename import rename as _rename
-from mirage.core.ram.rm import rm_r as _rm_r
-from mirage.core.ram.rmdir import rmdir as _rmdir
-from mirage.core.ram.set_attrs import set_attrs as _set_attrs
-from mirage.core.ram.stat import stat as _stat
-from mirage.core.ram.truncate import truncate as _truncate
-from mirage.core.ram.unlink import unlink as _unlink
-from mirage.core.ram.write import batch_write as _batch_write
-from mirage.core.ram.write import write as _write
+from mirage.core.ram.fs.copy import copy as _copy
+from mirage.core.ram.fs.create import create as _create
+from mirage.core.ram.fs.exists import exists as _exists
+from mirage.core.ram.fs.mkdir import mkdir as _mkdir
+from mirage.core.ram.fs.pwrite import pwrite as _pwrite
+from mirage.core.ram.fs.read import read as _read
+from mirage.core.ram.fs.readdir import readdir as _readdir
+from mirage.core.ram.fs.readdir import tree as _tree
+from mirage.core.ram.fs.rename import rename as _rename
+from mirage.core.ram.fs.rm import rm_r as _rm_r
+from mirage.core.ram.fs.rmdir import rmdir as _rmdir
+from mirage.core.ram.fs.set_attrs import set_attrs as _set_attrs
+from mirage.core.ram.fs.stat import stat as _stat
+from mirage.core.ram.fs.truncate import truncate as _truncate
+from mirage.core.ram.fs.unlink import unlink as _unlink
+from mirage.core.ram.fs.write import batch_write as _batch_write
+from mirage.core.ram.fs.write import write as _write
 from mirage.io.types import ByteSource
 from mirage.types import CapacityResult, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS

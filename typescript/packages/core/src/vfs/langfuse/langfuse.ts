@@ -14,9 +14,9 @@
 
 import { LangfuseAccessor } from '../../accessor/langfuse.ts'
 import { HttpLangfuseTransport } from '../../core/langfuse/client.ts'
-import { read as langfuseRead } from '../../core/langfuse/read.ts'
-import { readdir as langfuseReaddir } from '../../core/langfuse/readdir.ts'
-import { stat as langfuseStat } from '../../core/langfuse/stat.ts'
+import { read as langfuseRead } from '../../core/langfuse/fs/read.ts'
+import { readdir as langfuseReaddir } from '../../core/langfuse/fs/readdir.ts'
+import { stat as langfuseStat } from '../../core/langfuse/fs/stat.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { VFSName, type DirListing } from '../../types.ts'
 import { BaseVFS } from '../base.ts'

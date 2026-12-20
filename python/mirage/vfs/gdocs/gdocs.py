@@ -17,11 +17,11 @@ from types import MappingProxyType
 
 from mirage.accessor.gdocs import GDocsAccessor
 from mirage.core.gdocs.constants import MIME
-from mirage.core.gdocs.read import read as _read
-from mirage.core.gdocs.readdir import readdir
-from mirage.core.gdocs.rename import rename
-from mirage.core.gdocs.stat import stat
-from mirage.core.gdocs.unlink import unlink
+from mirage.core.gdocs.fs.read import read as _read
+from mirage.core.gdocs.fs.readdir import readdir
+from mirage.core.gdocs.fs.rename import rename
+from mirage.core.gdocs.fs.stat import stat
+from mirage.core.gdocs.fs.unlink import unlink
 from mirage.types import PathSpec, VFSName
 from mirage.utils.generated.google_vocabulary import DOCS_WORDS
 from mirage.utils.ranges import slice_window

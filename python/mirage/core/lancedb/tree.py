@@ -15,15 +15,15 @@
 import operator
 
 from mirage.accessor.lancedb import LanceDBAccessor
+from mirage.core.lancedb.fs.read import READERS
+from mirage.core.lancedb.fs.readdir import children
 from mirage.core.lancedb.query import list_tables, search_rows, table_exists
-from mirage.core.lancedb.read import READERS
-from mirage.core.lancedb.readdir import children
 from mirage.core.lancedb.scope import detect_for
 from mirage.core.lancedb.search import hit
-from mirage.core.vector.read import make_read
-from mirage.core.vector.readdir import make_readdir
+from mirage.core.vector.fs.read import make_read
+from mirage.core.vector.fs.readdir import make_readdir
+from mirage.core.vector.fs.stat import make_stat
 from mirage.core.vector.search import make_search
-from mirage.core.vector.stat import make_stat
 from mirage.core.vector.types import VectorTree
 
 TREE: VectorTree[LanceDBAccessor] = VectorTree(

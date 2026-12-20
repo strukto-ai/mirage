@@ -2,15 +2,15 @@ import contextlib
 
 import pytest
 
-from mirage.core.nextcloud.copy import copy
-from mirage.core.nextcloud.create import create
-from mirage.core.nextcloud.read import read
-from mirage.core.nextcloud.rename import rename
-from mirage.core.nextcloud.stream import read_stream
-from mirage.core.nextcloud.truncate import truncate
-from mirage.core.nextcloud.unlink import unlink
+from mirage.core.nextcloud.fs.copy import copy
+from mirage.core.nextcloud.fs.create import create
+from mirage.core.nextcloud.fs.read import read
+from mirage.core.nextcloud.fs.rename import rename
+from mirage.core.nextcloud.fs.stream import read_stream
+from mirage.core.nextcloud.fs.truncate import truncate
+from mirage.core.nextcloud.fs.unlink import unlink
+from mirage.core.nextcloud.fs.write import write
 from mirage.core.nextcloud.util import nextcloud_key
-from mirage.core.nextcloud.write import write
 from mirage.types import PathSpec
 
 

@@ -55,7 +55,7 @@ def _found(monkeypatch, docs):
         for doc in docs:
             yield doc
 
-    monkeypatch.setattr("mirage.core.mongodb.stream.iter_documents", found)
+    monkeypatch.setattr("mirage.core.mongodb.fs.stream.iter_documents", found)
     return asked
 
 
@@ -87,7 +87,7 @@ async def test_stopping_after_one_match_closes_the_cursor(monkeypatch):
         finally:
             events.append("closed")
 
-    monkeypatch.setattr("mirage.core.mongodb.stream.iter_documents", found)
+    monkeypatch.setattr("mirage.core.mongodb.fs.stream.iter_documents", found)
     answer = await lines_containing(_accessor(), _path(), "lovelace")
     assert events == []
     async with aclosing(answer):

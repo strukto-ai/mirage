@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { driveFingerprint } from './fingerprint.ts'
-import { statFromItem } from './readdir.ts'
+import { statFromItem } from './fs/readdir.ts'
 
 // Shared with the python suite, so the two hosts answer one table.
 const FIXTURE = new URL('../../../../../../integ/fixtures/gdrive/fingerprint.json', import.meta.url)

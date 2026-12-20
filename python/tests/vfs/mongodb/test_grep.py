@@ -37,7 +37,7 @@ def accessor():
 def _stat_reads(monkeypatch):
     # Fake what stat reads: the existence probes and the counters.
     monkeypatch.setattr(
-        "mirage.core.mongodb.readdir.entity_exists",
+        "mirage.core.mongodb.fs.readdir.entity_exists",
         AsyncMock(return_value=True),
     )
     monkeypatch.setattr(
@@ -76,7 +76,7 @@ async def test_grep_m1_short_circuits_after_first_match(accessor, _stat_reads):
             tag = "FOUND" if i == 3 else "skip"
             yield {"_id": ObjectId(), "i": i, "tag": tag}
 
-    with patch("mirage.core.mongodb.stream.iter_documents", new=_fake):
+    with patch("mirage.core.mongodb.fs.stream.iter_documents", new=_fake):
         ws = Workspace({"/": vfs_over(MongoDBVFS, accessor)})
         data, _ = await run_on_mount(
             ws, "grep", [_path()], ["FOUND"], {"max_count": "1"}

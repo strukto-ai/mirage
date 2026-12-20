@@ -35,8 +35,8 @@ from mirage.core.sql.constants import (
     READ_RUN_BYTES,
     clear_under,
 )
+from mirage.core.sql.fs.pwrite import pwrite
 from mirage.core.sql.path import walk
-from mirage.core.sql.pwrite import pwrite
 from mirage.io.stream import materialize
 from mirage.observe.context import RecordingScope
 from mirage.types import (

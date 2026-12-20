@@ -14,8 +14,8 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { GitHubAccessor, GitHubAccount } from '../accessor/github.ts'
-import { read as githubRead } from '../core/github/read.ts'
-import { stat as githubStat } from '../core/github/stat.ts'
+import { read as githubRead } from '../core/github/fs/read.ts'
+import { stat as githubStat } from '../core/github/fs/stat.ts'
 import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
 import { ManualClock } from '../utils/clock.ts'
 import { ListingCheckStore } from '../cache/index/ram.ts'

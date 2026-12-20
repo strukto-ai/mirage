@@ -19,8 +19,8 @@ import aiohttp
 from mirage.accessor.airtable import AirtableAccessor
 from mirage.core.airtable.client import list_records
 from mirage.core.airtable.errors import AirtableAPIError
+from mirage.core.airtable.fs.readdir import schema_table
 from mirage.core.airtable.normalize import records_jsonl
-from mirage.core.airtable.readdir import schema_table
 from mirage.core.airtable.scope import detect_scope
 from mirage.types import FileStat, PathSpec
 from mirage.utils.record_search import record_queries

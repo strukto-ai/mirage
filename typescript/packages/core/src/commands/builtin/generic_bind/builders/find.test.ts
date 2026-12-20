@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { walkKey } from '../../../../core/object_store/readdir.ts'
+import { walkKey } from '../../../../core/object_store/fs/readdir.ts'
 import type { ReadDirOptions } from '../../../../index.ts'
 import {
   DEFAULT_READ_TTL,

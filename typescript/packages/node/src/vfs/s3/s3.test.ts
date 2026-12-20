@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { copy as copyCore } from '@struktoai/mirage-core/core/s3/copy'
-import { exists as existsCore } from '@struktoai/mirage-core/core/s3/exists'
-import { tree as treeCore } from '@struktoai/mirage-core/core/s3/readdir'
-import { rmR as rmRCore } from '@struktoai/mirage-core/core/s3/rm'
+import { copy as copyCore } from '@struktoai/mirage-core/core/s3/fs/copy'
+import { exists as existsCore } from '@struktoai/mirage-core/core/s3/fs/exists'
+import { tree as treeCore } from '@struktoai/mirage-core/core/s3/fs/readdir'
+import { rmR as rmRCore } from '@struktoai/mirage-core/core/s3/fs/rm'
 import { ops } from '@struktoai/mirage-core/test-utils'
 import { type FileStat, PathSpec } from '@struktoai/mirage-core/types'
 import { writeConditions } from '@struktoai/mirage-core/workspace/mount/write_policy'

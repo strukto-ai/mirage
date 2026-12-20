@@ -14,9 +14,9 @@
 
 import pytest
 
-from mirage.core.document.read import read
-from mirage.core.document.readdir import readdir
-from mirage.core.document.stat import stat
+from mirage.core.document.fs.read import read
+from mirage.core.document.fs.readdir import readdir
+from mirage.core.document.fs.stat import stat
 from mirage.types import FileType, PathSpec
 from mirage.vfs.document.document import DocumentVFS
 

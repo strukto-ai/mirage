@@ -17,8 +17,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mirage.core.ram.readdir import readdir as ram_readdir
-from mirage.core.ram.stat import stat as ram_stat
+from mirage.core.ram.fs.readdir import readdir as ram_readdir
+from mirage.core.ram.fs.stat import stat as ram_stat
 from mirage.io.types import IOResult
 from mirage.types import MountMode, PathSpec
 from mirage.utils.key_prefix import mount_key

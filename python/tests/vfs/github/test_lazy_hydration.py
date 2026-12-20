@@ -16,7 +16,7 @@ import pytest
 
 from mirage.cache.file.config import CacheConfig
 from mirage.core.github.config import GitHubConfig
-from mirage.core.github.readdir import readdir
+from mirage.core.github.fs.readdir import readdir
 from mirage.core.github.tree import ensure_tree
 from mirage.core.github.tree_entry import TreeEntry
 from mirage.types import PathSpec, ReadPolicy, ReadSpec
@@ -193,8 +193,8 @@ async def test_always_reads_current_github_blob_after_probe(
     monkeypatch.setattr(
         "mirage.core.github.tree.fetch_dir_page", fetch_dir_page
     )
-    monkeypatch.setattr("mirage.core.github.read.fetch_blob", fetch_blob)
-    monkeypatch.setattr("mirage.core.github.read.stream_blob", _blob_stream)
+    monkeypatch.setattr("mirage.core.github.fs.read.fetch_blob", fetch_blob)
+    monkeypatch.setattr("mirage.core.github.fs.read.stream_blob", _blob_stream)
     vfs = GitHubVFS(CONFIG, "o", "r", "main")
     ws = Workspace(
         {"/gh": vfs},

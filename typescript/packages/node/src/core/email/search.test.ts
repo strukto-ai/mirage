@@ -28,7 +28,7 @@ vi.mock('@struktoai/mirage-core/core/email/folders', () => ({ listFolders: vi.fn
 import type { EmailAccessor } from '@struktoai/mirage-core/accessor/email'
 import * as client from '@struktoai/mirage-core/core/email/client'
 import * as folderList from '@struktoai/mirage-core/core/email/folders'
-import { msgFilename } from '@struktoai/mirage-core/core/email/readdir'
+import { msgFilename } from '@struktoai/mirage-core/core/email/fs/readdir'
 import {
   buildSearchCriteria,
   buildVfsPath,

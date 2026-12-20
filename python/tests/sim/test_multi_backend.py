@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 from pydantic import SecretStr
 
-import mirage.core.discord.read as discord_read
+import mirage.core.discord.fs.read as discord_read
 from mirage import Mount, MountMode
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.core.discord.history import snowflake_at

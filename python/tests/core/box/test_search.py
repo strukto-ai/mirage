@@ -15,7 +15,7 @@
 import pytest
 
 from mirage.core.box.api import SEARCH_FIELDS
-from mirage.core.box.readdir import readdir
+from mirage.core.box.fs.readdir import readdir
 from mirage.core.box.search import files_containing
 from mirage.types import PathSpec
 from tests.fixtures.handed import entry_at

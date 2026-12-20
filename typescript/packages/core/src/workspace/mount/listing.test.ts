@@ -23,7 +23,7 @@ import { BaseVFS } from '../../vfs/base.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { type Clock, ManualClock } from '../../utils/clock.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { walkKey } from '../../core/object_store/readdir.ts'
+import { walkKey } from '../../core/object_store/fs/readdir.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import {
   beyondWindow,

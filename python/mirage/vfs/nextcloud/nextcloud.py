@@ -1,25 +1,25 @@
 from typing import Any
 
 from mirage.accessor.nextcloud import NextcloudAccessor
-from mirage.core.nextcloud.capacity import capacity as _capacity
-from mirage.core.nextcloud.checksum import checksum as _checksum
-from mirage.core.nextcloud.copy import copy as _copy
-from mirage.core.nextcloud.copy import dir_copy as _dir_copy
-from mirage.core.nextcloud.create import create as _create
-from mirage.core.nextcloud.exists import exists as _exists
-from mirage.core.nextcloud.mkdir import mkdir as _mkdir
-from mirage.core.nextcloud.read import read as _read
-from mirage.core.nextcloud.readdir import readdir as _readdir
-from mirage.core.nextcloud.rename import rename as _rename
-from mirage.core.nextcloud.rm import rm_r as _rm_r
-from mirage.core.nextcloud.rmdir import rmdir as _rmdir
-from mirage.core.nextcloud.set_attrs import set_attrs as _set_attrs
-from mirage.core.nextcloud.stat import stat as _stat
-from mirage.core.nextcloud.stat import tree as _tree
-from mirage.core.nextcloud.stream import read_stream as _read_stream
-from mirage.core.nextcloud.truncate import truncate as _truncate
-from mirage.core.nextcloud.unlink import unlink as _unlink
-from mirage.core.nextcloud.write import write as _write
+from mirage.core.nextcloud.fs.capacity import capacity as _capacity
+from mirage.core.nextcloud.fs.checksum import checksum as _checksum
+from mirage.core.nextcloud.fs.copy import copy as _copy
+from mirage.core.nextcloud.fs.copy import dir_copy as _dir_copy
+from mirage.core.nextcloud.fs.create import create as _create
+from mirage.core.nextcloud.fs.exists import exists as _exists
+from mirage.core.nextcloud.fs.mkdir import mkdir as _mkdir
+from mirage.core.nextcloud.fs.read import read as _read
+from mirage.core.nextcloud.fs.readdir import readdir as _readdir
+from mirage.core.nextcloud.fs.rename import rename as _rename
+from mirage.core.nextcloud.fs.rm import rm_r as _rm_r
+from mirage.core.nextcloud.fs.rmdir import rmdir as _rmdir
+from mirage.core.nextcloud.fs.set_attrs import set_attrs as _set_attrs
+from mirage.core.nextcloud.fs.stat import stat as _stat
+from mirage.core.nextcloud.fs.stat import tree as _tree
+from mirage.core.nextcloud.fs.stream import read_stream as _read_stream
+from mirage.core.nextcloud.fs.truncate import truncate as _truncate
+from mirage.core.nextcloud.fs.unlink import unlink as _unlink
+from mirage.core.nextcloud.fs.write import write as _write
 from mirage.io.types import ByteSource
 from mirage.types import CapacityResult, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS

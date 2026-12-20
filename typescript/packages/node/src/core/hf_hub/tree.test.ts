@@ -31,7 +31,7 @@ import {
   treeRows,
   treeUrl,
 } from '@struktoai/mirage-core/core/hf_hub/tree'
-import { readdir } from '@struktoai/mirage-core/core/hf_hub/readdir'
+import { readdir } from '@struktoai/mirage-core/core/hf_hub/fs/readdir'
 import { FileType, PathSpec } from '@struktoai/mirage-core/types'
 import { keepListing } from '@struktoai/mirage-core/workspace/mount/listing'
 import * as client from '@struktoai/mirage-core/core/hf_hub/client'

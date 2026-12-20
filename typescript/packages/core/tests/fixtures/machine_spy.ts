@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { FIND } from '../../src/core/posix/constants.ts'
-import { treeCommand } from '../../src/core/posix/stat.ts'
+import { treeCommand } from '../../src/core/posix/fs/stat.ts'
 import { materialize, type ByteSource } from '../../src/io/types.ts'
 import {
   CGROUP_LINE,

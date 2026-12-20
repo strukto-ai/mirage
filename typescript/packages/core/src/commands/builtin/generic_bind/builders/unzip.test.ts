@@ -14,9 +14,9 @@
 
 import { describe, expect, it } from 'vitest'
 import { RAMAccessor } from '../../../../accessor/ram.ts'
-import { mkdir } from '../../../../core/ram/mkdir.ts'
-import { read } from '../../../../core/ram/read.ts'
-import { write } from '../../../../core/ram/write.ts'
+import { mkdir } from '../../../../core/ram/fs/mkdir.ts'
+import { read } from '../../../../core/ram/fs/read.ts'
+import { write } from '../../../../core/ram/fs/write.ts'
 import { materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import { decodeBase64 } from '../../../../utils/base64.ts'

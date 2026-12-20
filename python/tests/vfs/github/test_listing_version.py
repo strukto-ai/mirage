@@ -25,7 +25,7 @@ from mirage.cache.index.ram import RAMIndexCacheStore
 from mirage.cache.index.redis import RedisIndexCacheStore
 from mirage.cache.index.scope import command_scope
 from mirage.core.github.config import GitHubConfig
-from mirage.core.github.stat import stat
+from mirage.core.github.fs.stat import stat
 from mirage.rs.ram_index import RAMIndex, Stored, StoredRow
 from mirage.types import (
     MountMode,

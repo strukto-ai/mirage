@@ -15,9 +15,9 @@
 from typing import Any
 
 from mirage.accessor.langfuse import LangfuseAccessor
-from mirage.core.langfuse.read import read as _read
-from mirage.core.langfuse.readdir import readdir as _readdir
-from mirage.core.langfuse.stat import stat as _stat
+from mirage.core.langfuse.fs.read import read as _read
+from mirage.core.langfuse.fs.readdir import readdir as _readdir
+from mirage.core.langfuse.fs.stat import stat as _stat
 from mirage.types import DirListing, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.langfuse.config import LangfuseConfig

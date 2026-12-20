@@ -24,7 +24,7 @@ import {
   READ_RUN_BYTES,
 } from '@struktoai/mirage-core/core/sql/constants'
 import { walk } from '@struktoai/mirage-core/core/sql/path'
-import { pwrite } from '@struktoai/mirage-core/core/sql/pwrite'
+import { pwrite } from '@struktoai/mirage-core/core/sql/fs/pwrite'
 import { materialize } from '@struktoai/mirage-core/io/types'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'

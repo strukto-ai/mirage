@@ -19,7 +19,7 @@ import pytest
 
 from mirage import ReadDirOptions
 from mirage.cache.index import IndexConfig
-from mirage.core.object_store.readdir import walk_key
+from mirage.core.object_store.fs.readdir import walk_key
 from mirage.policy.base import Policy
 from mirage.policy.types import VfsContext
 from mirage.types import (

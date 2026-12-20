@@ -110,7 +110,7 @@ async def test_stat_missing_raises(ws):
 
 @pytest.mark.asyncio
 async def test_path_traversal_raises(local_backend):
-    from mirage.core.disk.stat import stat as core_stat
+    from mirage.core.disk.fs.stat import stat as core_stat
     from mirage.types import PathSpec
 
     with pytest.raises(ValueError):

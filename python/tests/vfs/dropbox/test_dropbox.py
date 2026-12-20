@@ -228,8 +228,8 @@ async def test_truncate_with_no_row_refuses_a_case_alias():
             "mirage.core.dropbox.paths.lookup",
             new=AsyncMock(return_value={".tag": "file", "name": "N"}),
         ),
-        patch("mirage.core.dropbox.read.dropbox_download", download),
-        patch("mirage.core.dropbox.write.dropbox_upload", upload),
+        patch("mirage.core.dropbox.fs.read.dropbox_download", download),
+        patch("mirage.core.dropbox.fs.write.dropbox_upload", upload),
     ):
         with pytest.raises(FileNotFoundError):
             await vfs.truncate(

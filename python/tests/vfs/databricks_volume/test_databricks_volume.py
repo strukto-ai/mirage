@@ -18,10 +18,10 @@ import pytest
 from pydantic import ValidationError
 
 from mirage import MountMode, Workspace
-from mirage.core.databricks_volume.exists import exists
+from mirage.core.databricks_volume.fs.exists import exists
+from mirage.core.databricks_volume.fs.read import read
+from mirage.core.databricks_volume.fs.stream import read_stream
 from mirage.core.databricks_volume.path import backend_path
-from mirage.core.databricks_volume.read import read
-from mirage.core.databricks_volume.stream import read_stream
 from mirage.types import FileStat, FileType, PathSpec, VFSName
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.databricks_volume import (

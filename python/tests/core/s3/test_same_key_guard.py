@@ -18,8 +18,8 @@ from contextlib import ExitStack
 import pytest
 
 from mirage.accessor.s3 import S3Accessor
-from mirage.core.s3.copy import copy
-from mirage.core.s3.rename import rename
+from mirage.core.s3.fs.copy import copy
+from mirage.core.s3.fs.rename import rename
 from mirage.types import PathSpec
 from mirage.vfs.s3 import S3Config
 from tests.e2e.s3_mock import (

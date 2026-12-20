@@ -18,7 +18,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from mirage.core.posix.constants import FIND
-from mirage.core.posix.stat import tree_command
+from mirage.core.posix.fs.stat import tree_command
 from mirage.io.types import ByteSource, materialize
 from mirage.machine.constants import (
     CGROUP_LINE,

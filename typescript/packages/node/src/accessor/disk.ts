@@ -18,7 +18,7 @@ import type { StorageUsage } from '@struktoai/mirage-core/vfs/capacity'
 export class DiskAccessor extends Accessor {
   readonly root: string
   // Whether a listing is stored with its folder's version
-  // (core/disk/listing_version.ts).
+  // (core/disk/fs/listing_version.ts).
   readonly folderVersions: boolean
   /** The root's capacity and counted bytes, null when uncapped. */
   usage: StorageUsage | null = null

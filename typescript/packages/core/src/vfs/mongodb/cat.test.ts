@@ -16,14 +16,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { stubMongoDriver } from '../../../tests/core/mongodb/_test_util.ts'
 import { MongoDBAccessor } from '../../accessor/mongodb.ts'
 import { generic } from '../../commands/builtin/generic_bind/factory.ts'
-import * as statModule from '../../core/mongodb/stat.ts'
+import * as statModule from '../../core/mongodb/fs/stat.ts'
 import { onMount, vfsOver } from '../../test-utils.ts'
 import { PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { MongoDBConfig } from './config.ts'
 import { MongoDBVFS } from './mongodb.ts'
 
-vi.mock('../../core/mongodb/stat.ts', () => ({
+vi.mock('../../core/mongodb/fs/stat.ts', () => ({
   stat: vi.fn(),
 }))
 

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 import pytest
 import pytest_asyncio
 
-import mirage.core.box.read as box_read
+import mirage.core.box.fs.read as box_read
 from mirage import Mount, MountMode, Workspace, WritePolicy
 from mirage.cache.file.config import CacheConfig
 from mirage.errors.types import StaleWriteError

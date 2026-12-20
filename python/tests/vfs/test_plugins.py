@@ -32,10 +32,10 @@ from mirage.commands.builtin.generic_bind.files import (
 )
 from mirage.commands.config import Context
 from mirage.context import reset_caller, set_mount_gate
-from mirage.core.ram.read import read as ram_read
-from mirage.core.ram.readdir import readdir as ram_readdir
-from mirage.core.ram.stat import stat as ram_stat
-from mirage.core.ram.write import write as ram_write
+from mirage.core.ram.fs.read import read as ram_read
+from mirage.core.ram.fs.readdir import readdir as ram_readdir
+from mirage.core.ram.fs.stat import stat as ram_stat
+from mirage.core.ram.fs.write import write as ram_write
 from mirage.io.stream import materialize
 from mirage.io.types import ByteSource
 from mirage.types import FileStat

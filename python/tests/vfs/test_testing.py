@@ -23,10 +23,10 @@ import pytest
 from moto.server import ThreadedMotoServer
 
 from mirage.accessor.ram import RAMAccessor
-from mirage.core.ram.read import read as ram_read
-from mirage.core.ram.readdir import readdir as ram_readdir
-from mirage.core.ram.stat import stat as ram_stat
-from mirage.core.ram.write import write as ram_write
+from mirage.core.ram.fs.read import read as ram_read
+from mirage.core.ram.fs.readdir import readdir as ram_readdir
+from mirage.core.ram.fs.stat import stat as ram_stat
+from mirage.core.ram.fs.write import write as ram_write
 from mirage.core.s3.constants import CONDITION_SUPPORT
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.ranges import slice_window

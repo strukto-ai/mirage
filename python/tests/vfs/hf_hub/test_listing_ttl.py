@@ -16,7 +16,7 @@ import asyncio
 
 import pytest
 
-import mirage.core.hf_hub.readdir as readdir_module
+import mirage.core.hf_hub.fs.readdir as readdir_module
 from mirage.types import MountMode, ReadSpec
 from mirage.vfs.registry import build_vfs
 from mirage.workspace import Workspace
