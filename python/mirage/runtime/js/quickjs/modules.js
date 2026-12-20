@@ -183,6 +183,8 @@
     getter(DataView.prototype, key),
   )
   const BUFFER_DETACHED = getter(ArrayBuffer.prototype, 'detached')
+  const BUFFER_LENGTH = getter(ArrayBuffer.prototype, 'byteLength')
+  const { slice: BUFFER_SLICE, transfer: BUFFER_TRANSFER } = ArrayBuffer.prototype
   function cloneError(message) {
     const e = new Error(message)
     e.name = 'DataCloneError'
@@ -223,7 +225,7 @@
     if (value instanceof ArrayBuffer) {
       if (BUFFER_DETACHED.call(value))
         throw cloneError('An ArrayBuffer is detached and could not be cloned.')
-      return keep(value.slice(0))
+      return keep(BUFFER_SLICE.call(value, 0))
     }
     if (ArrayBuffer.isView(value)) {
       const [buffer, offset, size] = value instanceof DataView ? DATA_VIEW : TYPED_VIEW
@@ -296,10 +298,16 @@
       e.code = 'ERR_MISSING_ARGS'
       throw raise(e)
     }
+    // A transferred buffer clones as a new one of its size, filled once
+    // the clone is done, with what it held then, as the original detaches.
     const moved = transferred(options)
-    const memory = new Map(moved.map((buffer) => [buffer, buffer.slice(0)]))
+    const memory = new Map(
+      moved.map((buffer) => [buffer, new ArrayBuffer(BUFFER_LENGTH.call(buffer))]),
+    )
     const out = cloned(value, memory)
-    for (const buffer of moved) buffer.transfer(0)
+    for (const buffer of moved) {
+      new Uint8Array(memory.get(buffer)).set(new Uint8Array(BUFFER_TRANSFER.call(buffer)))
+    }
     return out
   }
 
@@ -1912,23 +1920,9 @@
     if (type === os.S_IFSOCK)
       throw cpFailure('ERR_FS_CP_SOCKET', 'Cannot copy a socket file: ' + to)
   }
-  // The copy of one source and what lies under it. Each filter question
-  // is yielded and its answer sent back, so cpSync answers them as they
-  // come and cp waits on each.
-  function* copyInto(from, to, st, there, o) {
-    if (kind(st.mode) === os.S_IFDIR) {
-      if (there === null) check(os.mkdir(to, st.mode & 0o777), 'mkdir', to)
-      for (const name of listNames(from, from, 'opendir')) {
-        const src = posix.join(from, name)
-        const dst = posix.join(to, name)
-        if (o.filter && !(yield [src, dst])) continue
-        const sub = copyStat(src, o)
-        const subThere = copyStat(dst, o, true)
-        copyMismatch(src, dst, sub, subThere)
-        yield* copyInto(src, dst, sub, subThere, o)
-      }
-      return
-    }
+  // One file's copy. A target already there goes first, as node unlinks
+  // it, so a link at dest is replaced rather than written through.
+  function copyFile(from, to, st, there, o) {
     copyRefused(st, to)
     if (there !== null && o.force === false) {
       if (!o.errorOnExist) return
@@ -1949,18 +1943,57 @@
       e.path = to
       throw raise(e)
     }
+    if (there !== null) fs.unlinkSync(to)
     write(to, copiedBytes(from), null, 'w')
     if (o.preserveTimestamps) check(os.utimes(to, st.atime, st.mtime), 'utime', to)
   }
+  // The copy of one source and what lies under it, depth first in
+  // listing order off a stack of its own, so no depth runs out of room.
+  // Each filter question is yielded and its answer sent back, so cpSync
+  // answers them as they come and cp waits on each.
+  function* copyInto(from, to, st, there, o) {
+    const work = [[from, to, st, there]]
+    while (work.length > 0) {
+      const [src, dst, known, knownThere] = work.pop()
+      let sub = known
+      let subThere = knownThere
+      if (sub === null) {
+        if (o.filter && !(yield [src, dst])) continue
+        sub = copyStat(src, o)
+        subThere = copyStat(dst, o, true)
+        copyMismatch(src, dst, sub, subThere)
+      }
+      if (kind(sub.mode) !== os.S_IFDIR) {
+        copyFile(src, dst, sub, subThere, o)
+        continue
+      }
+      if (subThere === null) check(os.mkdir(dst, sub.mode & 0o777), 'mkdir', dst)
+      const names = listNames(src, src, 'opendir')
+      for (let i = names.length - 1; i >= 0; i--) {
+        work.push([posix.join(src, names[i]), posix.join(dst, names[i]), null, null])
+      }
+    }
+  }
+  const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino
   // Whether dest lies inside the directory src: under its path, or under
-  // a link to it, which only an ancestor of dest that is src itself shows.
+  // a link into it. The nearest directory above dest that is there,
+  // walked up by '..' as the files resolve it, reaches src then.
   function insideSource(from, to, st) {
     if ((posix.resolve(to) + '/').startsWith(posix.resolve(from) + '/')) return true
-    for (let at = posix.dirname(posix.resolve(to)); ; at = posix.dirname(at)) {
-      const [up, errno] = os.stat(at)
-      if (errno === 0 && up.dev === st.dev && up.ino === st.ino) return true
-      if (at === '/') return false
+    let at = posix.dirname(posix.resolve(to))
+    let [here, errno] = os.stat(at)
+    while (errno !== 0 && at !== '/') {
+      at = posix.dirname(at)
+      ;[here, errno] = os.stat(at)
     }
+    while (errno === 0) {
+      if (sameFile(here, st)) return true
+      at += '/..'
+      const [above, aboveErrno] = os.stat(at)
+      if (aboveErrno !== 0 || sameFile(above, here)) return false
+      here = above
+    }
+    return false
   }
   function cpOptions(options) {
     if (options !== undefined && (options === null || typeof options !== 'object')) {
@@ -1980,7 +2013,7 @@
     if (o.filter && !(yield [from, to])) return
     const st = copyStat(from, o)
     const there = copyStat(to, o, true)
-    if (there !== null && st.dev === there.dev && st.ino === there.ino) {
+    if (there !== null && sameFile(st, there)) {
       throw cpFailure('ERR_FS_CP_EINVAL', 'src and dest cannot be the same ' + to)
     }
     const slashed = from.endsWith('/') ? from : from + '/'

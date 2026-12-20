@@ -649,6 +649,10 @@
         if (i > 0 && size > bytes.length - i + 1) cut = i - 1
       } else if (chunk !== null && e.startsWith('base64')) {
         cut -= bytes.length % 3
+      } else if (chunk !== null && e === 'utf16le') {
+        cut -= bytes.length % 2
+        const unit = cut >= 2 ? bytes[cut - 2] | (bytes[cut - 1] << 8) : 0
+        if (unit >= 0xd800 && unit <= 0xdbff) cut -= 2
       }
       carry = bytes.slice(cut)
       bytes = bytes.subarray(0, cut)

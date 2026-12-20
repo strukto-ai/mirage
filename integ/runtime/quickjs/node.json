@@ -1331,7 +1331,7 @@
     },
     {
       "id": "string_decoder_replaces_each_broken_run",
-      "note": "A broken UTF-8 sequence decodes to one U+FFFD for each run the Encoding Standard cuts it into, in a StringDecoder's end() and a Buffer's text alike, and a cut-short one to a single U+FFFD; utf16le and ucs2 encode and decode. Expected output is Node 24's.",
+      "note": "A broken UTF-8 sequence decodes to one U+FFFD for each run the Encoding Standard cuts it into, in a StringDecoder's end() and a Buffer's text alike, and a cut-short one to a single U+FFFD; utf16le and ucs2 encode and decode, a read stream carrying a split code unit or surrogate pair to its next chunk. Expected output is Node 24's.",
       "world": {
         "machines": {
           "quickjs": {
@@ -1343,7 +1343,7 @@
           "/data": {
             "vfs": "ram",
             "files": {
-              "decode.js": "const { StringDecoder } = require('string_decoder')\nconst shown = (s) => JSON.stringify(s)\nfor (const bytes of [[0xe0, 0x80], [0xe2, 0x82], [0xf0, 0x80]]) {\n  const d = new StringDecoder('utf8')\n  console.log(shown(d.write(Buffer.from(bytes))), shown(d.end()))\n}\nconsole.log(shown(Buffer.from([0xe0, 0x80, 0x41, 0xed, 0xa0, 0x80]).toString()))\nconst wide = Buffer.from('hé€', 'utf16le')\nconsole.log(wide.length, wide.toString('ucs2'), new StringDecoder('utf-16le').write(wide))\n"
+              "decode.js": "const fs = require('fs')\nconst { StringDecoder } = require('string_decoder')\nconst shown = (s) => JSON.stringify(s)\nfor (const bytes of [[0xe0, 0x80], [0xe2, 0x82], [0xf0, 0x80]]) {\n  const d = new StringDecoder('utf8')\n  console.log(shown(d.write(Buffer.from(bytes))), shown(d.end()))\n}\nconsole.log(shown(Buffer.from([0xe0, 0x80, 0x41, 0xed, 0xa0, 0x80]).toString()))\nconst wide = Buffer.from('hé€', 'utf16le')\nconsole.log(wide.length, wide.toString('ucs2'), new StringDecoder('utf-16le').write(wide))\nfs.writeFileSync('/data/u16', Buffer.from('hé😀!', 'utf16le'))\nlet streamed = ''\nfs.createReadStream('/data/u16', { encoding: 'utf16le', highWaterMark: 1 })\n  .on('data', (d) => (streamed += d))\n  .on('end', () => console.log(shown(streamed)))\n"
             }
           }
         }
@@ -1353,7 +1353,7 @@
           "command": "node /data/decode.js",
           "expect": {
             "exit": 0,
-            "stdout": "\"\" \"��\"\n\"\" \"�\"\n\"\" \"��\"\n\"��A���\"\n6 hé€ hé€\n",
+            "stdout": "\"\" \"��\"\n\"\" \"�\"\n\"\" \"��\"\n\"��A���\"\n6 hé€ hé€\n\"hé😀!\"\n",
             "stderr": ""
           }
         }
@@ -1391,7 +1391,7 @@
     },
     {
       "id": "structured_clone_keeps_keys_and_transfers",
-      "note": "structuredClone keeps an own __proto__ key as a key, reads a typed array's bounds from the array itself, and moves a transferred buffer, detaching the original; a detached buffer, a boxed symbol and a transfer list holding a view fail with a DataCloneError. Expected output is Node 24's.",
+      "note": "structuredClone keeps an own __proto__ key as a key, reads a typed array's bounds from the array itself, and moves a transferred buffer as it is once the clone is done, detaching the original; a detached buffer, a boxed symbol and a transfer list holding a view fail with a DataCloneError. Expected output is Node 24's.",
       "world": {
         "machines": {
           "quickjs": {
@@ -1403,7 +1403,7 @@
           "/data": {
             "vfs": "ram",
             "files": {
-              "clone.js": "const parsed = structuredClone(JSON.parse('{\"__proto__\":{\"x\":1},\"y\":2}'))\nconsole.log(Object.keys(parsed), Object.getPrototypeOf(parsed) === Object.prototype)\nclass Short extends Uint8Array {\n  get length() {\n    return 0\n  }\n}\nconsole.log(Array.from(structuredClone(new Short([1, 2, 3]))))\nconst buffer = new ArrayBuffer(4)\nnew Uint8Array(buffer)[1] = 7\nconst moved = structuredClone({ buffer, view: new Uint16Array(buffer, 2, 1) }, { transfer: [buffer] })\nconsole.log(buffer.byteLength, moved.buffer.byteLength, moved.view.buffer === moved.buffer, new Uint8Array(moved.buffer)[1])\nfor (const bad of [() => structuredClone(buffer), () => structuredClone(Object(Symbol('s'))), () => structuredClone(1, { transfer: [new Uint8Array(1)] })]) {\n  try {\n    bad()\n  } catch (e) {\n    console.log(e.name, e.message)\n  }\n}\n"
+              "clone.js": "const parsed = structuredClone(JSON.parse('{\"__proto__\":{\"x\":1},\"y\":2}'))\nconsole.log(Object.keys(parsed), Object.getPrototypeOf(parsed) === Object.prototype)\nclass Short extends Uint8Array {\n  get length() {\n    return 0\n  }\n}\nconsole.log(Array.from(structuredClone(new Short([1, 2, 3]))))\nconst buffer = new ArrayBuffer(4)\nnew Uint8Array(buffer)[1] = 7\nconst moved = structuredClone({ buffer, view: new Uint16Array(buffer, 2, 1) }, { transfer: [buffer] })\nconsole.log(buffer.byteLength, moved.buffer.byteLength, moved.view.buffer === moved.buffer, new Uint8Array(moved.buffer)[1])\nconst late = new ArrayBuffer(1)\nnew Uint8Array(late)[0] = 1\nconst read = structuredClone({ get first() { new Uint8Array(late)[0] = 2; return 0 }, late }, { transfer: [late] })\nconsole.log(new Uint8Array(read.late)[0], late.byteLength)\nfor (const bad of [() => structuredClone(buffer), () => structuredClone(Object(Symbol('s'))), () => structuredClone(1, { transfer: [new Uint8Array(1)] })]) {\n  try {\n    bad()\n  } catch (e) {\n    console.log(e.name, e.message)\n  }\n}\n"
             }
           }
         }
@@ -1413,7 +1413,7 @@
           "command": "node /data/clone.js",
           "expect": {
             "exit": 0,
-            "stdout": "[ '__proto__', 'y' ] true\n[ 1, 2, 3 ]\n0 4 true 7\nDataCloneError An ArrayBuffer is detached and could not be cloned.\nDataCloneError [object Symbol] could not be cloned.\nDataCloneError Found invalid value in transferList.\n",
+            "stdout": "[ '__proto__', 'y' ] true\n[ 1, 2, 3 ]\n0 4 true 7\n2 0\nDataCloneError An ArrayBuffer is detached and could not be cloned.\nDataCloneError [object Symbol] could not be cloned.\nDataCloneError Found invalid value in transferList.\n",
             "stderr": ""
           }
         }
@@ -1451,7 +1451,7 @@
     },
     {
       "id": "fs_cp_copies_devices_empty_and_waits_on_filters",
-      "note": "cpSync and copyFileSync copy a device as an empty file, as node's copy takes the size the source's stat gives; a copy into the source through a link fails; cpSync refuses a filter's promise, which fs.promises.cp waits on. Expected output is Node 24's.",
+      "note": "cpSync and copyFileSync copy a device as an empty file, as node's copy takes the size the source's stat gives; a link at the target is replaced, its file left alone; a copy into the source through a link fails; cpSync refuses a filter's promise, which fs.promises.cp waits on. Expected output is Node 24's, but for the last step: a copy into a directory below the source through a link, where Node 24 recurses until the name is too long and the shim fails as it does for a link to the source, writing nothing.",
       "world": {
         "machines": {
           "quickjs": {
@@ -1463,16 +1463,19 @@
           "/data": {
             "vfs": "ram",
             "files": {
-              "cp.js": "const fs = require('fs')\nfs.cpSync('/dev/zero', '/data/zero')\nfs.copyFileSync('/dev/zero', '/data/zero2')\nconsole.log(fs.statSync('/data/zero').size, fs.statSync('/data/zero2').size)\ntry {\n  fs.cpSync('/data/src', '/data/alias/out', { recursive: true })\n} catch (e) {\n  console.log(e.code, e.message)\n}\ntry {\n  fs.cpSync('/data/src', '/data/sync', { recursive: true, filter: async () => true })\n} catch (e) {\n  console.log(e.code, e.message)\n}\nfs.promises\n  .cp('/data/src', '/data/out', { recursive: true, filter: async (from) => !from.endsWith('skip.txt') })\n  .then(() => console.log(fs.readdirSync('/data/out').sort()))\n",
+              "cp.js": "const fs = require('fs')\nfs.cpSync('/dev/zero', '/data/zero')\nfs.copyFileSync('/dev/zero', '/data/zero2')\nconsole.log(fs.statSync('/data/zero').size, fs.statSync('/data/zero2').size)\nfs.cpSync('/data/src/keep.txt', '/data/link')\nconsole.log(fs.lstatSync('/data/link').isFile(), fs.readFileSync('/data/target.txt', 'utf8'))\ntry {\n  fs.cpSync('/data/src', '/data/alias/out', { recursive: true })\n} catch (e) {\n  console.log(e.code, e.message)\n}\ntry {\n  fs.cpSync('/data/src', '/data/sync', { recursive: true, filter: async () => true })\n} catch (e) {\n  console.log(e.code, e.message)\n}\nfs.promises\n  .cp('/data/src', '/data/out', { recursive: true, filter: async (from) => !from.endsWith('skip.txt') })\n  .then(() => console.log(fs.readdirSync('/data/out').sort()))\n",
+              "cp_sub.js": "const fs = require('fs')\ntry {\n  fs.cpSync('/data/src', '/data/sublink/out', { recursive: true })\n} catch (e) {\n  console.log(e.code, e.message)\n}\nconsole.log(fs.readdirSync('/data/src/sub'))\n",
               "src/keep.txt": "k",
-              "src/skip.txt": "s"
+              "src/skip.txt": "s",
+              "src/sub/note.txt": "n",
+              "target.txt": "t"
             }
           }
         }
       },
       "steps": [
         {
-          "command": "ln -s /data/src /data/alias",
+          "command": "ln -s /data/src /data/alias; ln -s /data/target.txt /data/link; ln -s /data/src/sub /data/sublink",
           "expect": {
             "exit": 0,
             "stdout": "",
@@ -1483,7 +1486,15 @@
           "command": "node /data/cp.js",
           "expect": {
             "exit": 0,
-            "stdout": "0 0\nERR_FS_CP_EINVAL Cannot copy /data/src/ to a subdirectory of self /data/alias/out\nERR_INVALID_RETURN_VALUE Expected boolean to be returned from the \"filter\" function but got an instance of Promise.\n[ 'keep.txt' ]\n",
+            "stdout": "0 0\ntrue t\nERR_FS_CP_EINVAL Cannot copy /data/src/ to a subdirectory of self /data/alias/out\nERR_INVALID_RETURN_VALUE Expected boolean to be returned from the \"filter\" function but got an instance of Promise.\n[ 'keep.txt', 'sub' ]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node /data/cp_sub.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_FS_CP_EINVAL Cannot copy /data/src/ to a subdirectory of self /data/sublink/out\n[ 'note.txt' ]\n",
             "stderr": ""
           }
         }
