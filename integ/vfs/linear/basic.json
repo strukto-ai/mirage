@@ -1,73 +1,8 @@
 {
   "cases": [
     {
-      "id": "ln_root_ls",
-      "seq": 560000,
-      "targets": [
-        "linear"
-      ],
-      "command": "ls /issues",
-      "expect": {
-        "exit": 0,
-        "stdout": "teams\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "ln_teams_ls",
-      "seq": 560001,
-      "targets": [
-        "linear"
-      ],
-      "command": "ls /issues/teams",
-      "expect": {
-        "exit": 0,
-        "stdout": "PLAT__Platform__team_plat\nWEB__Web__team_web\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "ln_team_children_ls",
-      "seq": 560002,
-      "targets": [
-        "linear"
-      ],
-      "command": "ls /issues/teams/PLAT__Platform__team_plat",
-      "expect": {
-        "exit": 0,
-        "stdout": "cycles\ndocuments\nissues\nmembers\nprojects\nteam.json\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "ln_issues_ls",
-      "seq": 560003,
-      "targets": [
-        "linear"
-      ],
-      "command": "ls /issues/teams/PLAT__Platform__team_plat/issues",
-      "expect": {
-        "exit": 0,
-        "stdout": "PLAT-1__iss_plat_1\nPLAT-2__iss_plat_2\n",
-        "stderr": ""
-      }
-    },
-    {
-      "id": "ln_members_ls",
-      "seq": 560004,
-      "targets": [
-        "linear"
-      ],
-      "command": "ls /issues/teams/PLAT__Platform__team_plat/members",
-      "expect": {
-        "exit": 0,
-        "stdout": "Alex_Kim__usr_alex.json\nSam_Rivera__usr_sam.json\n",
-        "stderr": ""
-      }
-    },
-    {
       "id": "ln_projects_ls",
-      "seq": 560005,
+      "seq": 560000,
       "targets": [
         "linear"
       ],
@@ -97,6 +32,71 @@
             "variables": { "teamId": "team_plat", "filter": { "project": { "id": { "in": ["prj_search"] } } }, "after": null, "first": 50 }
           }
         ]
+      }
+    },
+    {
+      "id": "ln_root_ls",
+      "seq": 560001,
+      "targets": [
+        "linear"
+      ],
+      "command": "ls /issues",
+      "expect": {
+        "exit": 0,
+        "stdout": "teams\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_teams_ls",
+      "seq": 560002,
+      "targets": [
+        "linear"
+      ],
+      "command": "ls /issues/teams",
+      "expect": {
+        "exit": 0,
+        "stdout": "PLAT__Platform__team_plat\nWEB__Web__team_web\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_team_children_ls",
+      "seq": 560003,
+      "targets": [
+        "linear"
+      ],
+      "command": "ls /issues/teams/PLAT__Platform__team_plat",
+      "expect": {
+        "exit": 0,
+        "stdout": "cycles\ndocuments\nissues\nmembers\nprojects\nteam.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_issues_ls",
+      "seq": 560004,
+      "targets": [
+        "linear"
+      ],
+      "command": "ls /issues/teams/PLAT__Platform__team_plat/issues",
+      "expect": {
+        "exit": 0,
+        "stdout": "PLAT-1__iss_plat_1\nPLAT-2__iss_plat_2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_members_ls",
+      "seq": 560005,
+      "targets": [
+        "linear"
+      ],
+      "command": "ls /issues/teams/PLAT__Platform__team_plat/members",
+      "expect": {
+        "exit": 0,
+        "stdout": "Alex_Kim__usr_alex.json\nSam_Rivera__usr_sam.json\n",
+        "stderr": ""
       }
     },
     {

@@ -393,6 +393,9 @@ Each entry names a `method` and `path`. A case can also pin the complete
 `variables`. Requests to different paths can race, so only calls to the same
 method and path must keep their order. An empty list forbids any call.
 The runners use the simulator's recorder for targets with fault support.
+The Cloudflare runner records Linear requests at the simulator too. It keeps
+warm caches between commands, so the cold project listing runs first,
+before any other case can cache the team lookup.
 For Jaeger and Langfuse they observe the HTTP clients talking to the seeded
 servers. See `cli/linear.json` and `vfs/observability/langfuse/datasets.json`.
 
