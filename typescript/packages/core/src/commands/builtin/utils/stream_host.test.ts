@@ -22,6 +22,7 @@ import { MemoryExhausted } from '../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
+import { concat } from '../../../utils/bytes.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import type { Context } from '../../config.ts'
 import { Files } from '../../../workspace/files.ts'
@@ -73,6 +74,33 @@ describe('StreamHost', () => {
     expect(whole).toEqual({ reply: { end: true }, data: ENC.encode('one\n') })
     const missing = await h.serve({ op: 'read', fd: 2, path: '/b.txt' }, new Uint8Array())
     expect(missing.reply).toEqual({ error: 'No such file or directory', errno: 'ENOENT' })
+  })
+
+  it.each([4, 5])('keeps gathered reads in parts with a minimum of %i bytes', async (least) => {
+    const h = host({}, parts('ab', 'cd'))
+    const read = { op: 'read', fd: 1, path: '-', least }
+    const served = await h.serve(read, new Uint8Array())
+    expect(served.reply).toEqual(least > 4 ? { end: true } : {})
+    expect(served.data).toEqual([ENC.encode('ab'), ENC.encode('cd')])
+    await h.close()
+  })
+
+  it.each([256, 513])('packs %i tiny fragments without reading ahead', async (count) => {
+    const rows = Array.from({ length: count }, (_, i) => String.fromCharCode(65 + (i % 26)))
+    const h = host({}, parts(...rows.flatMap((row) => [row, '']), 'tail'))
+    try {
+      const read = { op: 'read', fd: 1, path: '-', least: count }
+      const { data, reply } = await h.serve(read, new Uint8Array())
+      const chunks = data instanceof Uint8Array ? [data] : (data ?? [])
+      expect(chunks.length).toBeLessThanOrEqual(3)
+      expect(concat(chunks)).toEqual(ENC.encode(rows.join('')))
+      expect(reply).toEqual({})
+      expect((await h.serve({ op: 'read', fd: 1 }, new Uint8Array())).data).toEqual(
+        ENC.encode('tail'),
+      )
+    } finally {
+      await h.close()
+    }
   })
 
   it('reads a name standing in for an operand as the operand is read', async () => {

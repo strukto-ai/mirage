@@ -634,6 +634,7 @@ impl Program {
 
 /// The first of many lines that may hold a match, as `Program::next_line`
 /// finds it.
+#[derive(Clone, Copy)]
 pub(crate) enum NextLine {
     /// The line holding this offset holds a match, and no line before it
     /// holds one.

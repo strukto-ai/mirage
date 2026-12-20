@@ -72,7 +72,7 @@ describe('formatWcLines', () => {
 })
 
 it('requests only lines, words and bytes by default', async () => {
-  const run = vi.spyOn(rs, 'runStream')
+  const run = vi.spyOn(rs, 'reduceStream')
   try {
     const stdin = new TextEncoder().encode('one two\n')
     const ctx: Context = { stdin, flags: { total: 'only' }, cwd: PathSpec.fromStrPath('/') }
@@ -82,6 +82,7 @@ it('requests only lines, words and bytes by default', async () => {
       'wc',
       { lines: true, words: true, bytes: true, chars: false, max_line_length: false },
       expect.anything(),
+      ctx.signal,
     )
   } finally {
     run.mockRestore()

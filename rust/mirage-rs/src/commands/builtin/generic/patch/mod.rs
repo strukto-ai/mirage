@@ -174,25 +174,9 @@ struct Files {
 impl Files {
     async fn whole(&mut self, name: &[u8], opening: Opening) -> Result<Vec<u8>, Box<Reply>> {
         self.fds += 1;
-        let fd = self.fds;
-        let mut open = Some((name.to_vec(), opening));
-        let mut data = Vec::new();
-        loop {
-            let least = u64::MAX;
-            let read = Request::Read {
-                fd,
-                open: open.take(),
-                least,
-            };
-            let (reply, mut chunk) = self.host.ask(read).await;
-            if failed(&reply) {
-                return Err(Box::new(reply));
-            }
-            data.append(&mut chunk);
-            if reply.end {
-                return Ok(data);
-            }
-        }
+        self.host
+            .read_whole(self.fds, name.to_vec(), opening, failed)
+            .await
     }
 
     /// What `-s` leaves unsaid.

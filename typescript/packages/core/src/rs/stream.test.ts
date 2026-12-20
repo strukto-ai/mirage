@@ -13,20 +13,51 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
+import { CHUNK_SIZE } from '../io/cooperative.ts'
 import { encodeBase64 } from '../utils/base64.ts'
+import { concat } from '../utils/bytes.ts'
 import { StreamRefusal } from './errors.ts'
 import { GlobMatcher } from './glob.ts'
 import { PosixRegex } from './regex.ts'
 import {
   compiledModule,
   mergeOutput,
+  OpenStream,
   openStream,
+  reduceStream,
   serveRequests,
   StreamModule as Streams,
 } from './stream.ts'
 import type * as StreamModule from './stream.ts'
 
 const DECODE = { mode: 'decode', ignore_garbage: false }
+
+it('batches small reads and preserves full chunks for a reduction', async () => {
+  const first = new Uint8Array(CHUNK_SIZE).fill(120)
+  const middle = new TextEncoder().encode('abc')
+  const last = new Uint8Array(CHUNK_SIZE + 2).fill(121)
+  async function* fragments(): AsyncGenerator<Uint8Array> {
+    for (let offset = 0; offset < first.length; offset += 16)
+      yield first.subarray(offset, offset + 16)
+    yield Promise.resolve(new Uint8Array())
+    yield middle
+    yield last
+  }
+  const config = { algorithm: 'sha256', encoding: 'hex' }
+  const expected = await reduceStream('digest', config, concat([first, middle, last]))
+  const feed = vi.spyOn(OpenStream.prototype, 'feed')
+  try {
+    expect(await reduceStream('digest', config, fragments())).toEqual(expected)
+    expect(feed.mock.calls.map(([chunk]) => chunk.byteLength)).toEqual([
+      CHUNK_SIZE,
+      3,
+      CHUNK_SIZE,
+      2,
+    ])
+  } finally {
+    feed.mockRestore()
+  }
+})
 
 // The instance a stream runs on.
 function instance(stream: unknown): unknown {
@@ -277,6 +308,78 @@ describe('adoptModule', () => {
 })
 
 describe('serveRequests', () => {
+  it('does not grow Wasm memory by a payload just to attach its header', async () => {
+    const module = new Streams(compiledModule())
+    const stream = await module.open('sed', { pieces: [{ text: 'w out' }], quiet: true })
+    const wasm = memory(stream)
+    const part = new Uint8Array(16 * 1024).fill(120)
+    let reads = 0
+    let written = 0
+    try {
+      for (;;) {
+        while (stream.busy()) stream.drain()
+        const before = wasm.buffer.byteLength
+        const request = stream.request()
+        if (request === null) break
+        const [header, data] = request
+        if (header.op === 'write' && data.byteLength > 0) {
+          expect(wasm.buffer.byteLength - before).toBeLessThan(data.byteLength)
+          written += data.byteLength
+        }
+        if (header.op !== 'read') stream.respond({}, [])
+        else if (reads++ < 256) stream.respond({}, part)
+        else stream.respond({ end: true }, [])
+      }
+      stream.finish()
+      expect(stream.status()).toBe(0)
+      expect(written).toBe(4 * 1024 * 1024)
+    } finally {
+      stream.close()
+    }
+  })
+
+  it('preserves binary writes across the reply window and skips empty stderr', async () => {
+    const stream = await openStream('sed', { pieces: [{ text: 'w out"ÿ' }] })
+    // The two bytes of the empty JSON header also occupy the window.
+    const rows = [stream.capacity - 2, stream.capacity - 1, 8].map((size) => {
+      const row = new Uint8Array(size).fill(255)
+      row[0] = 0
+      row[size - 1] = 10
+      return row
+    })
+    const writes: Uint8Array[] = []
+    const append = vi.fn(() => Promise.resolve())
+    let index = 0
+    const host: StreamModule.RequestHost = {
+      errors: { closed: false, append },
+      serve(request, data) {
+        if (request.op === 'read') {
+          const row = rows[index++]
+          if (row === undefined) return Promise.resolve({ reply: { end: true } })
+          return Promise.resolve({
+            reply: {},
+            data: [row.subarray(0, 1), new Uint8Array(), row.subarray(1)],
+          })
+        }
+        expect(request.path).toBe('out"ÿ')
+        if (request.op === 'write') writes.push(data)
+        else expect(request.op).toBe('flush')
+        return Promise.resolve({ reply: {} })
+      },
+    }
+    try {
+      const output: Uint8Array[] = []
+      for await (const part of serveRequests(stream, host)) output.push(part)
+      const expected = encodeBase64(concat(rows))
+      expect(encodeBase64(concat(output))).toBe(expected)
+      expect(encodeBase64(concat(writes))).toBe(expected)
+      expect(append).not.toHaveBeenCalled()
+      expect(stream.status()).toBe(0)
+    } finally {
+      stream.close()
+    }
+  })
+
   it('moves stderr out of the stream after each drain', async () => {
     const program = 'BEGIN { for (i = 0; i < 100000; i++) print "line" > "/dev/stderr" }'
     const stream = await openStream('awk', { program })
@@ -295,6 +398,7 @@ describe('serveRequests', () => {
     }
     for await (const _ of serveRequests(stream, host)) void _
     expect(sizes.reduce((a, b) => a + b, 0)).toBe(500000)
+    expect(Math.min(...sizes)).toBeGreaterThan(0)
     expect(Math.max(...sizes)).toBeLessThan(70000)
     stream.close()
   })

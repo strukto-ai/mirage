@@ -795,7 +795,7 @@ describe('jq cleanup', () => {
       }
     }
     try {
-      await expect(ranOver(['/d/one.json'], '.', {}, endless)).rejects.toThrow('No space left')
+      await expect(ranOver(['/d/one.json'], 'debug', {}, endless)).rejects.toThrow('No space left')
       // The option loop's stream, the compile check's and the run's, and the
       // input.
       expect(release).toHaveBeenCalledTimes(3)

@@ -223,6 +223,39 @@ async def test_empty_progress_settles_final_counts_without_repeated_metadata(
 
 
 @pytest.mark.asyncio
+async def test_final_count_settles_once_per_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    f = _flags(count=True)
+    program = open_rg("needle", False, f)
+    calls = 0
+    original_metadata = program.stream.metadata
+
+    def metadata() -> bytes:
+        nonlocal calls
+        calls += 1
+        return original_metadata()
+
+    monkeypatch.setattr(program.stream, "metadata", metadata)
+    data = b"needle\nmiss\nneedle"
+
+    async def source() -> AsyncIterator[bytes]:
+        yield data
+
+    for name in ("a", "café"):
+        tally = Tally()
+        output = [
+            chunk
+            async for chunk in stream_haystack(
+                source(), program, f, name, name, tally, False, False
+            )
+        ]
+        assert b"".join(output) == f"{name}:2\n".encode()
+        assert tally.selected and tally.searched == len(data)
+    assert calls == 2
+
+
+@pytest.mark.asyncio
 async def test_closing_after_visible_output_keeps_current_tally() -> None:
     f = _flags(text=True, stats=True)
     program = open_rg("needle", False, f)

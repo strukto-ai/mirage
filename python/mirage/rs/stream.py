@@ -26,13 +26,15 @@ from typing import NamedTuple, Protocol
 
 from mirage._rs import Stream, StreamError
 from mirage.concurrency.limiter import owned_task, settle
-from mirage.io.cooperative import chunks
+from mirage.io.cooperative import CHUNK_SIZE, chunks
 from mirage.io.spool import ByteSpool
 from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
 from mirage.types import JsonValue
+
+EMPTY_REPLY = "{}"
 
 
 class OpenStream:
@@ -177,15 +179,20 @@ class OpenStream:
         header, data = taken
         return json.loads(header), data
 
-    def respond(self, reply: Mapping[str, JsonValue], data: bytes) -> bytes:
+    def respond(
+        self, reply: Mapping[str, JsonValue], data: bytes | Sequence[bytes]
+    ) -> bytes:
         """Answer the request taken last.
 
         Args:
             reply (Mapping[str, JsonValue]): The host's answer.
-            data (bytes): The bytes it carries.
+            data (bytes | Sequence[bytes]): The bytes or parts it carries.
         """
         try:
-            return self._stream.respond(json.dumps(reply).encode(), data)
+            header = json.dumps(reply) if reply else EMPTY_REPLY
+            if isinstance(data, bytes):
+                return self._stream.respond(header, data)
+            return self._stream.respond_parts(header, data)
         except StreamError as exc:
             raise StreamRefusal(*exc.args) from exc
 
@@ -195,13 +202,13 @@ class Served(NamedTuple):
 
     Args:
         reply (dict[str, JsonValue]): The answer the stream reads.
-        data (bytes): The bytes the answer carries.
+        data (bytes | Sequence[bytes]): The bytes or parts the answer carries.
         output (ByteSource | None): What the host wrote to the output
             doing it, which goes out before the stream's next output.
     """
 
     reply: dict[str, JsonValue]
-    data: bytes = b""
+    data: bytes | Sequence[bytes] = b""
     output: ByteSource | None = None
 
 
@@ -240,40 +247,31 @@ async def serve_requests(
         host (RequestHost): Serves its requests.
     """
     budget = YieldBudget()
-    while True:
-        while stream.busy():
+    finished = False
+    while not finished:
+        if stream.busy():
             await budget.run()
-            output, said = stream.drain(), stream.take_stderr()
-            try:
-                if output:
-                    yield output
-            finally:
-                if not host.errors.closed:
-                    await host.errors.append(said)
-        taken = stream.request()
-        if taken is None:
-            break
-        await budget.run()
-        served = await host.serve(*taken)
-        if served.output is not None:
-            async with aclosing(chunks(served.output)) as pulled:
-                async for chunk in pulled:
-                    yield chunk
-        output = stream.respond(served.reply, served.data)
+            output = stream.drain()
+        elif (taken := stream.request()) is not None:
+            await budget.run()
+            served = await host.serve(*taken)
+            del taken
+            if served.output is not None:
+                async with aclosing(chunks(served.output)) as pulled:
+                    async for chunk in pulled:
+                        yield chunk
+            output = stream.respond(served.reply, served.data)
+            del served
+        else:
+            output = stream.finish()
+            finished = True
         said = stream.take_stderr()
         try:
             if output:
                 yield output
         finally:
-            if not host.errors.closed:
+            if said and not host.errors.closed:
                 await host.errors.append(said)
-    output, said = stream.finish(), stream.take_stderr()
-    try:
-        if output:
-            yield output
-    finally:
-        if not host.errors.closed:
-            await host.errors.append(said)
 
 
 def open_stream(kind: str, config: Mapping[str, JsonValue]) -> OpenStream:
@@ -306,14 +304,63 @@ async def run_stream(
             yield chunk
 
 
-async def _drained(
-    stream: OpenStream, budget: YieldBudget, first: bytes = b""
+async def _batches(source: ByteSource) -> AsyncGenerator[bytes, None]:
+    """Join short reads up to one chunk without retaining the fragments."""
+    pending = bytearray()
+    async with aclosing(chunks(source)) as bounded:
+        async for part in bounded:
+            if pending and len(pending) + len(part) > CHUNK_SIZE:
+                yield bytes(pending)
+                pending.clear()
+            if len(part) == CHUNK_SIZE:
+                yield part
+            else:
+                pending.extend(part)
+                if len(pending) == CHUNK_SIZE:
+                    yield bytes(pending)
+                    pending.clear()
+    if pending:
+        yield bytes(pending)
+
+
+async def reduce_stream(
+    kind: str, config: Mapping[str, JsonValue], source: ByteSource
+) -> bytes:
+    """Batch input only for commands that read through EOF for one result.
+
+    Args:
+        kind (str): The stream to open.
+        config (Mapping[str, JsonValue]): Its configuration.
+        source (ByteSource): Input whose read boundaries do not affect the result.
+    """
+    bounded = chunks(source) if isinstance(source, bytes) else _batches(source)
+    async with aclosing(
+        _feed_stream(open_stream(kind, config), bounded)
+    ) as output:
+        return b"".join([part async for part in output])
+
+
+async def drained(
+    stream: OpenStream,
+    budget: YieldBudget,
+    first: bytes | None = None,
+    *,
+    every_step: bool = False,
 ) -> AsyncGenerator[bytes, None]:
-    if first:
+    """Yield one step and its bounded drains before another input is read.
+
+    Args:
+        stream (OpenStream): The command engine.
+        budget (YieldBudget): Checks for cancellation between calls.
+        first (bytes | None): Output already written by feed or finish.
+        every_step (bool): Include silent steps for immediate diagnostics.
+    """
+    if first is not None and (first or every_step):
         yield first
     while stream.busy():
         await budget.run()
-        if output := stream.drain():
+        output = stream.drain()
+        if output or every_step:
             yield output
 
 
@@ -331,8 +378,11 @@ async def merge_output(
     budget = YieldBudget()
     output = b""
     while True:
-        async for out in _drained(stream, budget, output):
-            yield out
+        if output:
+            yield output
+        if stream.busy():
+            async for out in drained(stream, budget):
+                yield out
         index = stream.wants()
         if index is None:
             break
@@ -343,7 +393,7 @@ async def merge_output(
             if chunk is None
             else stream.feed_input(index, bytes(chunk))
         )
-    async for out in _drained(stream, budget, stream.finish()):
+    async for out in drained(stream, budget, stream.finish()):
         yield out
 
 
@@ -373,18 +423,30 @@ async def chain_output(
             await close_quietly(source)
 
 
-async def stream_output_chunks(
+def stream_output_chunks(
     stream: OpenStream, source: ByteSource, *, owns_stream: bool = True
+) -> AsyncGenerator[bytes, None]:
+    return _feed_stream(stream, chunks(source), owns_stream=owns_stream)
+
+
+async def _feed_stream(
+    stream: OpenStream,
+    bounded: AsyncGenerator[bytes, None],
+    *,
+    owns_stream: bool = True,
 ) -> AsyncGenerator[bytes, None]:
     budget = YieldBudget()
     try:
-        async with aclosing(chunks(source)) as bounded:
+        async with aclosing(bounded):
             async for chunk in bounded:
-                async for out in _drained(stream, budget, stream.feed(chunk)):
-                    yield out
+                if output := stream.feed(chunk):
+                    yield output
+                if stream.busy():
+                    async for out in drained(stream, budget):
+                        yield out
                 if stream.done():
                     break
-        async for out in _drained(stream, budget, stream.finish()):
+        async for out in drained(stream, budget, stream.finish()):
             yield out
     finally:
         if owns_stream:
@@ -404,7 +466,7 @@ async def close_stream(stream: OpenStream) -> None:
         async def retire() -> None:
             try:
                 if stream.cancel():
-                    async for _ in _drained(stream, YieldBudget()):
+                    async for _ in drained(stream, YieldBudget()):
                         pass
             finally:
                 stream.close()

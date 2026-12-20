@@ -66,6 +66,10 @@ fn filter_memory(kind: &str, config: &[u8], begin: &[u8], chunk: &[u8], bytes: u
 
 #[test]
 fn short_records_bound_allocation_volume_and_live_input() {
+    read_request_allocations();
+    whole_file_reply_is_not_copied();
+    giant_record_growth();
+    giant_search_record_growth();
     {
         let line = vec![b'x'; 1 << 20];
         ALLOCATED.store(0, Ordering::Relaxed);
@@ -305,6 +309,129 @@ fn short_records_bound_allocation_volume_and_live_input() {
         largest < RECORD,
         "CRLF record selection reallocated {largest} bytes for a {RECORD}-byte record",
     );
+}
+
+fn read_request_allocations() {
+    let mut stream = mirage_rs::open("sed", br#"{"pieces":[{"text":"d"}]}"#).unwrap();
+    let mut out = Vec::new();
+    let mut payload = Vec::new();
+    for _ in 0..128 {
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        let before = ALLOCATION_CALLS.load(Ordering::Relaxed);
+        let header = stream.request(&mut payload).unwrap();
+        let calls = ALLOCATION_CALLS.load(Ordering::Relaxed) - before;
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&header).unwrap()["op"],
+            "read"
+        );
+        assert!(calls <= 1, "read header used {calls} allocations");
+        stream.respond(b"{}", b"x\n", &mut out).unwrap();
+    }
+}
+
+fn whole_file_reply_is_not_copied() {
+    let mut stream = mirage_rs::open("patch", b"{}").unwrap();
+    let mut out = Vec::new();
+    stream.drain(&mut out).unwrap();
+    let header = stream.request(&mut out).unwrap();
+    let read: serde_json::Value = serde_json::from_slice(&header).unwrap();
+    assert_eq!(read["least"], u64::MAX);
+    // A single invalid line requires no other file-sized allocations.
+    let data = vec![b'x'; 1 << 20];
+    ALLOCATED.store(0, Ordering::Relaxed);
+    stream
+        .respond_owned(br#"{"end":true}"#, data, &mut out)
+        .unwrap();
+    while stream.busy() {
+        stream.drain(&mut out).unwrap();
+    }
+    let allocated = ALLOCATED.load(Ordering::Relaxed);
+    assert_eq!(stream.status(), 2);
+    assert!(
+        allocated < 64 * 1024,
+        "whole read allocated {allocated} bytes"
+    );
+}
+
+fn giant_record_growth() {
+    let mut stream = mirage_rs::open("sed", br#"{"pieces":[{"text":"="}],"quiet":true}"#).unwrap();
+    let mut out = Vec::new();
+    let mut payload = Vec::new();
+    let chunk = vec![b'x'; 16 * 1024];
+    LARGEST_REALLOC.store(0, Ordering::Relaxed);
+    for _ in 0..512 {
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        stream.request(&mut payload).unwrap();
+        stream.respond(b"{}", &chunk, &mut out).unwrap();
+    }
+    let largest = LARGEST_REALLOC.load(Ordering::Relaxed);
+    if cfg!(target_os = "macos") {
+        assert!(largest <= 4 << 20, "record reallocated {largest} bytes");
+    }
+    while stream.busy() {
+        stream.drain(&mut out).unwrap();
+    }
+    stream.request(&mut payload).unwrap();
+    stream.respond(br#"{"end":true}"#, b"", &mut out).unwrap();
+    while stream.busy() {
+        stream.drain(&mut out).unwrap();
+    }
+    stream.finish(&mut out).unwrap();
+    assert_eq!(out, b"1\n");
+    assert_eq!(stream.status(), 0);
+}
+
+fn giant_search_record_growth() {
+    let chunk = vec![b'x'; 16 * 1024];
+    for (kind, config, begin) in [
+        (
+            "grep",
+            r#"{"patterns":["missing"],"syntax":"basic"}"#,
+            r#"{"label":"f"}"#,
+        ),
+        (
+            "rg",
+            r#"{"pattern":"missing"}"#,
+            r#"{"name":"f","binary_mode":"quit"}"#,
+        ),
+    ] {
+        let mut stream = mirage_rs::open(kind, config.as_bytes()).unwrap();
+        stream.begin(begin.as_bytes()).unwrap();
+        let mut out = Vec::new();
+        LARGEST_REALLOC.store(0, Ordering::Relaxed);
+        for _ in 0..512 {
+            stream.feed(&chunk, &mut out).unwrap();
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+        }
+        if cfg!(target_os = "macos") {
+            let largest = LARGEST_REALLOC.load(Ordering::Relaxed);
+            assert!(largest <= 4 << 20, "{kind} reallocated {largest} bytes");
+        }
+        if kind == "grep" {
+            ALLOCATED.store(0, Ordering::Relaxed);
+            stream.feed(b"\n", &mut out).unwrap();
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+            let bytes = ALLOCATED.load(Ordering::Relaxed);
+            assert!(
+                bytes < 1 << 20,
+                "terminating the record allocated {bytes} bytes"
+            );
+        }
+        stream.finish(&mut out).unwrap();
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        assert!(out.is_empty());
+        assert_eq!(stream.status(), 1);
+    }
 }
 
 fn selection_and_sort_windows() {

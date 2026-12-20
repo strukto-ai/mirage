@@ -325,6 +325,76 @@
         "stdout": "2\n8192\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "rg_inverted_count_across_blocks_and_unterminated_lines",
+      "seq": 110000211,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "awk 'BEGIN { for (i=0; i<6000; i++) printf \"hit hit\\n\\nmiss\\n\"; printf \"hit\" }' | rg -vc hit; printf 'hit hit\\n\\nmiss\\nhit' | rg -c 'h.t'; printf 'hit hit\\nhit' | rg -vc --include-zero hit",
+      "expect": {
+        "exit": 1,
+        "stdout": "12000\n2\n0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "rg_count_multiple_patterns_with_utf8_filename",
+      "seq": 110000212,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'hit hit\\nmiss\\nok' > /data/rg-count.txt && printf 'ok\\nhit\\nhit hit' > /data/rg-café.txt && rg -j1 -c -e hit -e ok /data/rg-count.txt /data/rg-café.txt && rm /data/rg-count.txt /data/rg-café.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/rg-count.txt:2\n/data/rg-café.txt:3\n",
+        "stderr": ""
+      }
     }
   ]
 }

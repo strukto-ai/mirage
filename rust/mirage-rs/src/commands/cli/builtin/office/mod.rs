@@ -52,7 +52,7 @@ use self::sheet::{
 use self::types::{Advice, Config, Out, Outcome, Output, unsupported_text};
 use self::xml::{HEAD, Kind, MAIN, REL, before_end, retag, strip, tags, text};
 use crate::commands::builtin::generic::zip::{Piece, write_out};
-use crate::request::{Opening, Request, WriteMode, failed, failure_text};
+use crate::request::{Opening, WriteMode, failed, failure_text};
 use crate::task::Host;
 
 /// What a path names; a sheet as typed, resolved against the workbook.
@@ -1572,33 +1572,22 @@ async fn batch_source(host: &Host, config: &Config) -> Result<String, Fail> {
         Some(name) if name.as_slice() != b"-" => (name.clone(), Opening::Operand(2)),
         _ => (b"-".to_vec(), Opening::Name),
     };
-    let mut data = Vec::new();
-    let mut open = Some((name, opening));
-    loop {
-        let (reply, mut chunk) = host
-            .ask(Request::Read {
-                fd: 9,
-                open: open.take(),
-                least: u64::MAX,
-            })
-            .await;
-        if failed(&reply) {
+    let data = host
+        .read_whole(9, name, opening, failed)
+        .await
+        .map_err(|reply| {
             if reply.names(&["ENOENT", "ENOTDIR"]) {
                 let shown = config
                     .input_absolute
                     .clone()
                     .or_else(|| config.input.clone())
                     .unwrap_or_default();
-                return Err(Fail::of(format!("Input file not found: {}", text(&shown))));
+                return Fail::of(format!("Input file not found: {}", text(&shown)));
             }
-            return Err(Fail::of(text(&failure_text(&reply))));
-        }
-        data.append(&mut chunk);
-        if reply.end {
-            break;
-        }
-    }
-    Ok(String::from_utf8_lossy(&data).into_owned())
+            Fail::of(text(&failure_text(&reply)))
+        })?;
+    Ok(String::from_utf8(data)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned()))
 }
 
 /// The warnings a batch item raises before it runs.

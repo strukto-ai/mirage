@@ -17,7 +17,7 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.errors.fs import enoent
 from mirage.io.types import PathRecord, materialize
-from mirage.rs import run_stream
+from mirage.rs.stream import reduce_stream
 from mirage.types import FileRead, FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
@@ -114,7 +114,7 @@ def _sync_read(_path):
 @pytest.mark.asyncio
 async def test_default_wc_requests_only_lines_words_and_bytes():
     with patch(
-        "mirage.commands.builtin.generic.wc.run_stream", wraps=run_stream
+        "mirage.commands.builtin.generic.wc.reduce_stream", wraps=reduce_stream
     ) as scan:
         output, _, _ = await format_multi(
             [PathSpec.from_str_path("/a")], read=_sync_read

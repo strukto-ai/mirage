@@ -209,11 +209,16 @@ pub(crate) struct Held {
 impl Held {
     /// Write `data`: what fills whole blocks goes to `out`, the rest waits.
     pub(crate) fn put(&mut self, data: &[u8], out: &mut Vec<u8>) {
-        self.held.extend_from_slice(data);
-        let whole = self.held.len() / STDIO_BLOCK * STDIO_BLOCK;
-        if whole > 0 {
-            out.extend(self.held.drain(..whole));
+        let whole = (self.held.len() + data.len()) / STDIO_BLOCK * STDIO_BLOCK;
+        if whole == 0 {
+            self.held.extend_from_slice(data);
+            return;
         }
+        let (direct, tail) = data.split_at(whole - self.held.len());
+        out.reserve(whole);
+        out.append(&mut self.held);
+        out.extend_from_slice(direct);
+        self.held.extend_from_slice(tail);
     }
 
     /// Flush: all that waits goes to `out`.
@@ -387,5 +392,20 @@ mod tests {
         assert_eq!(out.len(), 8192);
         held.flush(&mut out);
         assert_eq!(out.len(), 8200);
+    }
+
+    #[test]
+    fn a_large_write_keeps_only_the_last_partial_block() {
+        let mut held = super::Held::default();
+        let mut out = b"before".to_vec();
+        let data = vec![b'y'; 4 << 20];
+        held.put(b"x", &mut out);
+        held.put(&data, &mut out);
+        assert_eq!(&out[..7], b"beforex");
+        assert_eq!(&out[7..], &data[..data.len() - 1]);
+        assert_eq!(held.held, b"y");
+        assert!(held.held.capacity() <= super::STDIO_BLOCK);
+        held.flush(&mut out);
+        assert_eq!(&out[7..], data);
     }
 }

@@ -228,6 +228,31 @@ it('settles final counts without repeated metadata during empty progress', async
   }
 })
 
+it('settles a final count once per file', async () => {
+  const f = flagsOf({ count: true })
+  const program = await openRg('needle', false, f)
+  const metadata = vi.spyOn(program.stream, 'metadata')
+  const data = ENC.encode('needle\nmiss\nneedle')
+  async function* source(): AsyncIterable<Uint8Array> {
+    yield await Promise.resolve(data)
+  }
+  try {
+    for (const name of ['a', 'café']) {
+      const tally: Tally = { selected: false }
+      const output = await materialize(
+        streamHaystack(source(), program, f, name, name, tally, undefined, false, false),
+      )
+      expect(DEC.decode(output)).toBe(`${name}:2\n`)
+      expect(tally.selected).toBe(true)
+      expect(tally.searched).toBe(data.length)
+    }
+    expect(metadata).toHaveBeenCalledTimes(2)
+  } finally {
+    metadata.mockRestore()
+    program.stream.close()
+  }
+})
+
 it('keeps the current tally when the consumer closes after visible output', async () => {
   const f = flagsOf({ text: true, stats: true })
   const program = await openRg('needle', false, f)

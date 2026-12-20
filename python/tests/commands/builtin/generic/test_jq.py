@@ -854,7 +854,7 @@ async def test_a_spool_that_fails_still_closes_the_inputs_and_the_stream(
 
     monkeypatch.setattr(jq_module, "ByteSpool", Lost)
     monkeypatch.setattr(jq_module, "close_stream", closing)
-    source, _ = await jq([_path("/d/one.json")], ".", stream=endless)
+    source, _ = await jq([_path("/d/one.json")], "debug", stream=endless)
     with pytest.raises(OSError, match="No space left"):
         await materialize(source)
     # The option loop's stream, the compile check's and the run's, and

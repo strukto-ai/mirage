@@ -8,10 +8,11 @@ mod search;
 mod step;
 pub(crate) mod stream;
 
+use memchr::memmem;
 use regex_automata::nfa::thompson::{self, WhichCaptures};
 use regex_automata::util::look::LookMatcher;
 use regex_automata::{Anchored, Input, MatchKind, hybrid, meta};
-use regex_syntax::hir::Hir;
+use regex_syntax::hir::{Hir, HirKind};
 
 use self::backtrack::splits_char;
 pub(crate) use self::backtrack::unit_at;
@@ -67,9 +68,13 @@ pub(crate) struct Options {
     pub(crate) extents: bool,
 }
 
+enum First {
+    Literal(Box<memmem::Finder<'static>>),
+    Regex(Box<(meta::Regex, meta::Cache)>),
+}
+
 pub(crate) struct Automata {
-    first: meta::Regex,
-    cache: meta::Cache,
+    first: First,
     longest: Option<(hybrid::dfa::DFA, hybrid::dfa::Cache)>,
 }
 
@@ -168,12 +173,18 @@ impl Automata {
         } else {
             None
         };
-        let cache = first.create_cache();
-        Ok(Automata {
-            first,
-            cache,
-            longest,
-        })
+        // Use the lowered expression, including case folding and line or
+        // word assertions. Compile first so the same size limits apply.
+        let first = if let [hir] = hirs
+            && let HirKind::Literal(bytes) = hir.kind()
+            && !bytes.0.is_empty()
+        {
+            First::Literal(Box::new(memmem::Finder::new(&bytes.0).into_owned()))
+        } else {
+            let cache = first.create_cache();
+            First::Regex(Box::new((first, cache)))
+        };
+        Ok(Automata { first, longest })
     }
 
     /// The leftmost match in `hay[from..to]`, never an empty one inside a
@@ -185,10 +196,15 @@ impl Automata {
         to: usize,
         utf8: bool,
     ) -> Option<(usize, usize)> {
+        let (regex, cache) = match &mut self.first {
+            First::Literal(finder) => {
+                let start = from + finder.find(hay.get(from..to)?)?;
+                return Some((start, start + finder.needle().len()));
+            }
+            First::Regex(pair) => pair.as_mut(),
+        };
         loop {
-            let found = self
-                .first
-                .search_with(&mut self.cache, &Input::new(hay).span(from..to))?;
+            let found = regex.search_with(cache, &Input::new(hay).span(from..to))?;
             if !(utf8 && found.is_empty() && splits_char(hay, found.start())) {
                 return Some((found.start(), found.end()));
             }

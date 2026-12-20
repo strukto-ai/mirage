@@ -68,6 +68,8 @@ import { isStdin, rangedStream, resolveSource, stdinByName, stdinUnopened } from
 // The operands a program reads its standard input by: `-`, and the paths that
 // name descriptor 0.
 const STDIN_NAMES: ReadonlySet<string> = new Set(['-', ...STDIN_PATHS])
+// Combine a batch only when all its fragments fit in one ordinary chunk.
+const READ_BATCH = 256
 const logger = getLogger('mirage.commands.builtin.utils.stream_host')
 
 async function* spooled(spool: ByteSpool): AsyncIterable<Uint8Array> {
@@ -479,29 +481,46 @@ export class StreamHost {
     }
     if (source === undefined) return { reply: { ...opened, end: true } }
     let next: IteratorResult<Uint8Array>
-    const parts: Uint8Array[] = []
+    let data: Uint8Array | Uint8Array[] | undefined
     try {
       next = await source.next()
-      // A file read whole gathers chunks to `least` bytes a reply, the last
-      // of them sent with the end of the input.
-      const least = typeof request.least === 'number' ? request.least : 0
-      for (let size = 0; next.done !== true; next = await source.next()) {
-        parts.push(next.value)
-        size += next.value.byteLength
-        if (size >= least) break
+      if (next.done !== true) {
+        const { least } = request
+        data = next.value
+        if (typeof least !== 'number' || data.byteLength >= least) return { reply: opened, data }
+        // Keep full chunks separate, but bound the number of tiny
+        // fragments held until Rust takes a whole file.
+        const parts = [data]
+        let size = data.byteLength
+        let start = 0
+        let before = 0
+        while (size < least) {
+          next = await source.next()
+          if (next.done === true) break
+          parts.push(next.value)
+          size += next.value.byteLength
+          if (parts.length - start === READ_BATCH) {
+            if (size - before <= CHUNK_SIZE) {
+              const batch = concat(parts.slice(start))
+              parts.length = start
+              parts.push(batch)
+            }
+            start = parts.length
+            before = size
+          }
+        }
+        data = parts.length === 1 ? parts[0] : parts
       }
     } catch (err) {
       this.inputs.delete(fd)
       return this.failed(fd, err)
     }
-    const reply = next.done === true ? { ...opened, end: true } : opened
     if (next.done === true) {
       this.inputs.delete(fd)
       this.named.delete(fd)
+      opened.end = true
     }
-    if (parts.length === 0) return { reply }
-    const [only, ...more] = parts
-    return { reply, data: only !== undefined && more.length === 0 ? only : parts }
+    return data === undefined ? { reply: opened } : { reply: opened, data }
   }
 
   /**

@@ -12,11 +12,10 @@ const INPUT_CAPACITY: usize = 96 * 1024;
 struct Slot {
     stream: Box<dyn Stream>,
     out: Vec<u8>,
+    header: Vec<u8>,
     error: Vec<u8>,
     /// The status the last refusal exits with.
     status: i32,
-    /// A reply being handed over a window at a time.
-    staged: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -76,7 +75,8 @@ fn call(
     })
 }
 
-/// A scratch buffer of `len` bytes for `mirage_rs_open`'s kind and config.
+/// A scratch buffer for open arguments or a reply larger than the input
+/// window. The next call takes ownership of the buffer.
 #[unsafe(no_mangle)]
 pub extern "C" fn mirage_rs_args(len: usize) -> *mut u8 {
     STATE.with_borrow_mut(|state| {
@@ -106,9 +106,9 @@ pub extern "C" fn mirage_rs_open(kind_len: usize, config_len: usize) -> u32 {
                 let slot = Slot {
                     stream,
                     out: Vec::new(),
+                    header: Vec::new(),
                     error: Vec::new(),
                     status: 0,
-                    staged: Vec::new(),
                 };
                 state.slots.insert(handle, slot);
                 if state.input.is_empty() {
@@ -248,9 +248,8 @@ pub extern "C" fn mirage_rs_take_stderr(handle: u32) -> i32 {
     })
 }
 
-/// Put the request the stream waits on at `mirage_rs_output`, the bytes it
-/// carries then its JSON header, so the bytes stay where the stream wrote
-/// them; returns the header's length, or -1 when it waits on none.
+/// Keep the header separate so appending it cannot double the capacity of
+/// a full payload. Return its length, or -1 when there is no request.
 #[unsafe(no_mangle)]
 pub extern "C" fn mirage_rs_request(handle: u32) -> i32 {
     with_slot(handle, -1, |slot| {
@@ -258,55 +257,50 @@ pub extern "C" fn mirage_rs_request(handle: u32) -> i32 {
         mirage_rs::release_capacity(&mut slot.out);
         match slot.stream.request(&mut slot.out) {
             Some(header) => {
-                slot.out.extend_from_slice(&header);
-                i32::try_from(header.len()).unwrap_or(-1)
+                slot.header = header;
+                i32::try_from(slot.header.len()).unwrap_or(-1)
             }
             None => -1,
         }
     })
 }
 
-/// Make room for a reply of `len` bytes before it is staged, so a file read
-/// whole lands in one allocation of its size rather than doubling to it.
 #[unsafe(no_mangle)]
-pub extern "C" fn mirage_rs_reserve(handle: u32, len: usize) -> i32 {
-    with_slot(handle, 1, |slot| {
-        slot.staged.reserve_exact(len);
-        0
-    })
+pub extern "C" fn mirage_rs_header(handle: u32) -> *const u8 {
+    with_slot(handle, std::ptr::null(), |slot| slot.header.as_ptr())
 }
 
-/// Append the first `len` bytes of the input window to the reply being
-/// handed over.
+/// Release a large request as soon as the host has its copy, before it
+/// awaits I/O or runs another command on the same instance.
 #[unsafe(no_mangle)]
-pub extern "C" fn mirage_rs_stage(handle: u32, len: usize) -> i32 {
-    STATE.with_borrow_mut(|state| {
-        let Some(slot) = state.slots.get_mut(&handle) else {
-            return 1;
-        };
-        slot.staged
-            .extend_from_slice(&state.input[..len.min(state.input.len())]);
-        0
-    })
+pub extern "C" fn mirage_rs_release_request(handle: u32) {
+    with_slot(handle, (), |slot| {
+        slot.out = Vec::new();
+        slot.header = Vec::new();
+    });
 }
 
-/// Answer the request taken last with the staged reply: the bytes it
-/// carries, then `reply_len` bytes of JSON, which come off the end so the
-/// bytes before them are handed over where they lie.
+/// The payload followed by its JSON header. Borrow a normal reply from the
+/// shared input window, as the Python binding borrows the caller's bytes.
+/// A larger reply arrives directly in the args buffer so a stream keeping
+/// a whole file can take ownership of it.
 #[unsafe(no_mangle)]
-pub extern "C" fn mirage_rs_respond(handle: u32, reply_len: usize) -> i32 {
-    with_slot(handle, 1, |slot| {
-        slot.out.clear();
-        mirage_rs::release_capacity(&mut slot.out);
-        let mut data = std::mem::take(&mut slot.staged);
-        let reply = data.split_off(data.len().saturating_sub(reply_len));
-        match slot.stream.respond_owned(&reply, data, &mut slot.out) {
-            Ok(()) => 0,
-            Err(err) => {
-                slot.refuse(err);
-                1
-            }
+pub extern "C" fn mirage_rs_respond(handle: u32, len: usize, data_len: usize) -> i32 {
+    if len <= INPUT_CAPACITY {
+        return call(handle, len, |stream, input, out| {
+            let (data, reply) = input
+                .split_at_checked(data_len)
+                .ok_or_else(|| StreamError::new("bad stream reply length"))?;
+            stream.respond(reply, data, out)
+        });
+    }
+    let mut data = STATE.with_borrow_mut(|state| std::mem::take(&mut state.args));
+    call(handle, 0, |stream, _, out| {
+        if data.len() != len || data_len > len {
+            return Err(StreamError::new("bad stream reply length"));
         }
+        let reply = data.split_off(data_len);
+        stream.respond_owned(&reply, data, out)
     })
 }
 

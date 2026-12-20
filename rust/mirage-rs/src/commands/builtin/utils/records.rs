@@ -12,9 +12,36 @@ pub(crate) enum Take<T = Vec<u8>> {
 /// hold.
 const GROW_LIMIT: usize = MAX_HELD + MAX_HELD / 2;
 
-/// A record passed `MAX_HELD` with no terminator.
+/// A record passed `MAX_HELD` with no terminator or exhausted memory.
 #[derive(Debug)]
 pub(crate) struct Overlong;
+
+/// Grow a record buffer geometrically, leaving room for a final chunk
+/// past the record limit even on wasm32.
+pub(crate) fn append(buffer: &mut Vec<u8>, data: &[u8]) -> Result<(), Overlong> {
+    let needed = buffer.len().saturating_add(data.len());
+    if needed > buffer.capacity() {
+        let doubled = buffer.capacity().saturating_mul(2).min(GROW_LIMIT);
+        // A delimiter arriving separately after a full block should not
+        // double a large record just to terminate it.
+        let capacity = needed.saturating_add(1).max(doubled);
+        // On macOS repeated reallocations past 4 MiB can leave hundreds
+        // of MiB resident after the records are freed. A fresh allocation
+        // of the same size can reuse the previous record's storage.
+        if cfg!(target_os = "macos") && capacity > 4 << 20 && !buffer.is_empty() {
+            let mut next = Vec::new();
+            next.try_reserve_exact(capacity).map_err(|_| Overlong)?;
+            next.extend_from_slice(buffer);
+            *buffer = next;
+        } else {
+            buffer
+                .try_reserve_exact(capacity - buffer.len())
+                .map_err(|_| Overlong)?;
+        }
+    }
+    buffer.extend_from_slice(data);
+    Ok(())
+}
 
 /// The bytes an input has delivered, read back a record at a time: a
 /// record ends at its terminator, and the last one at the end of input.
@@ -46,13 +73,7 @@ impl Records {
         if self.buf.len() + data.len() > self.buf.capacity() {
             self.drain_read();
         }
-        let needed = self.buf.len() + data.len();
-        if needed > self.buf.capacity() {
-            let doubled = self.buf.capacity().saturating_mul(2).min(GROW_LIMIT);
-            self.buf.reserve_exact(needed.max(doubled) - self.buf.len());
-        }
-        self.buf.extend_from_slice(data);
-        Ok(())
+        append(&mut self.buf, data)
     }
 
     fn drain_read(&mut self) {

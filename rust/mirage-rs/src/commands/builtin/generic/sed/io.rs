@@ -1,5 +1,6 @@
 use std::task::Poll;
 
+use crate::commands::builtin::utils::records;
 use crate::constants::{KEPT, MAX_HELD, MAX_LINKS};
 use crate::descriptor;
 pub(super) use crate::request::Io;
@@ -16,6 +17,14 @@ pub(super) struct Failure {
 }
 
 impl Failure {
+    fn no_memory() -> Failure {
+        Self::from(Reply {
+            error: Some("Cannot allocate memory".into()),
+            errno: Some("ENOMEM".into()),
+            ..Reply::default()
+        })
+    }
+
     pub(super) fn from(reply: Reply) -> Failure {
         Failure {
             text: bytes(reply.error.as_deref().unwrap_or_default()),
@@ -126,11 +135,7 @@ impl LineReader {
         let cut = memchr::memchr(self.delimiter, &self.buf[from..]).map(|at| from + at);
         // A line longer than sed holds is a read it cannot make.
         if cut.unwrap_or(self.buf.len()) - self.start > MAX_HELD {
-            return Poll::Ready(Err(Failure::from(Reply {
-                error: Some("Cannot allocate memory".into()),
-                errno: Some("ENOMEM".into()),
-                ..Reply::default()
-            })));
+            return Poll::Ready(Err(Failure::no_memory()));
         }
         if let Some(cut) = cut {
             let line = self.take(cut, cut + 1);
@@ -206,7 +211,9 @@ impl LineReader {
                 self.scanned -= self.start;
                 self.start = 0;
             }
-            self.buf.extend_from_slice(data);
+            if records::append(&mut self.buf, data).is_err() {
+                self.failed = Some(Failure::no_memory());
+            }
         }
     }
 }

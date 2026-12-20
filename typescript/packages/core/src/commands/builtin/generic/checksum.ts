@@ -17,7 +17,7 @@ import { AsyncLineIterator } from '../../../io/async_line_iterator.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused } from '../../../rs/scan.ts'
-import { openStreamSync, runStream } from '../../../rs/stream.ts'
+import { openStreamSync, reduceStream, runStream } from '../../../rs/stream.ts'
 import { byteView } from '../../../shell/bytes.ts'
 import { UsageError } from '../../errors.ts'
 import { specOf } from '../../spec/builtins.ts'
@@ -110,12 +110,10 @@ async function hashSource(
   algorithm: string,
   encoding = 'hex',
 ): Promise<Uint8Array> {
-  const parts: Uint8Array[] = []
   const [family = algorithm, bits] = algorithm.split('-')
   const config: Record<string, string> = { algorithm: family, encoding }
   if (bits !== undefined) config.length = bits
-  for await (const part of runStream('digest', config, source)) parts.push(part)
-  return concat(parts)
+  return reduceStream('digest', config, source)
 }
 
 async function report(io: IOResult, prog: string, path: PathSpec, err: unknown): Promise<void> {

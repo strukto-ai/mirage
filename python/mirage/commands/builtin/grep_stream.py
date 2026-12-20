@@ -28,18 +28,9 @@ from mirage.io.stream import close_quietly
 from mirage.io.types import IOResult, materialize
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
-from mirage.rs.stream import OpenStream, open_stream
-from mirage.shell.bytes import encode_text
+from mirage.rs.stream import OpenStream, drained, open_stream
+from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import JsonValue
-
-
-def latin1(data: bytes) -> str:
-    """Bytes as the stream reads them: one character per byte.
-
-    Args:
-        data (bytes): the bytes to send.
-    """
-    return data.decode("latin-1")
 
 
 def stream_config(
@@ -69,7 +60,7 @@ def stream_config(
         syntax = "basic"
     separator = group_line(f)
     return {
-        "patterns": [latin1(part) for part in patterns],
+        "patterns": [byte_view(part) for part in patterns],
         "lookup": lookup,
         "syntax": syntax,
         "ignore_case": f.ignore_case,
@@ -91,7 +82,7 @@ def stream_config(
         "null_data": f.null_data,
         "null": f.null,
         "initial_tab": f.initial_tab,
-        "separator": latin1(separator) if separator else None,
+        "separator": byte_view(separator) if separator else None,
     }
 
 
@@ -152,11 +143,11 @@ async def stream_input(
     budget = YieldBudget()
     stream.begin(
         {
-            "label": latin1(encode_text(path)),
+            "label": byte_view(path),
             "show_filename": show_filename,
             "list_label": None
             if list_label is None
-            else latin1(encode_text(list_label)),
+            else byte_view(list_label),
             "size": size,
             "after_output": after_output,
         }
@@ -170,16 +161,24 @@ async def stream_input(
             async for chunk in source:
                 await budget.run()
                 for offset in range(0, len(chunk), PROBE_BLOCK_BYTES):
-                    if stream.done():
+                    if (offset or consume_all) and stream.done():
                         if kept is not None:
                             kept.append(chunk[offset:])
                         break
-                    await budget.run()
+                    if offset:
+                        await budget.run()
                     block = chunk[offset : offset + PROBE_BLOCK_BYTES]
-                    async for output in drained(
-                        stream, stream.feed(block), io, budget
-                    ):
+                    output = stream.feed(block)
+                    await settle(stream, io)
+                    if output:
                         yield output
+                    if stream.busy():
+                        async for part in drained(
+                            stream, budget, every_step=True
+                        ):
+                            await settle(stream, io)
+                            if part:
+                                yield part
                     if shared is not None:
                         kept = _past_position(stream, kept, block, fed)
                     fed += len(block)
@@ -189,8 +188,12 @@ async def stream_input(
         if shared is not None and kept:
             shared.lines.unread(b"".join(kept))
         await close_quietly(source)
-    async for output in drained(stream, stream.finish(), io, budget):
-        yield output
+    async for output in drained(
+        stream, budget, stream.finish(), every_step=True
+    ):
+        await settle(stream, io)
+        if output:
+            yield output
 
 
 def _past_position(
@@ -212,27 +215,6 @@ def _past_position(
     if at is None:
         return None
     return [block[min(at - fed, len(block)) :]]
-
-
-async def drained(
-    stream: OpenStream, output: bytes, io: IOResult, budget: YieldBudget
-) -> AsyncGenerator[bytes, None]:
-    """One call's output, then the rest of its work while it is busy.
-
-    Args:
-        stream (OpenStream): the grep stream.
-        output (bytes): what the call wrote.
-        io (IOResult): the input's result.
-        budget (YieldBudget): yields to the event loop between steps.
-    """
-    while True:
-        await settle(stream, io)
-        if output:
-            yield output
-        if not stream.busy():
-            return
-        await budget.run()
-        output = stream.drain()
 
 
 async def settle(stream: OpenStream, io: IOResult) -> None:

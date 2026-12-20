@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
-use crate::request::{Reply, Request, WriteMode, failed, failure_text};
+use crate::request::{Opening, Reply, Request, WriteMode, failed, failure_text, take_payload};
 use crate::{Stream, StreamError};
 
 #[derive(Default)]
@@ -73,6 +73,36 @@ impl Host {
 
     pub(crate) fn warn(&self, data: &[u8]) {
         self.slot().err.extend_from_slice(data);
+    }
+
+    /// A file read whole. Keep the first reply's allocation even when a
+    /// host answers the read in several parts. Each command recognizes
+    /// its own file errors.
+    pub(crate) async fn read_whole(
+        &self,
+        fd: u32,
+        path: Vec<u8>,
+        opening: Opening,
+        failed: fn(&Reply) -> bool,
+    ) -> Result<Vec<u8>, Box<Reply>> {
+        let mut open = Some((path, opening));
+        let mut data = Vec::new();
+        loop {
+            let (reply, mut chunk) = self
+                .ask(Request::Read {
+                    fd,
+                    open: open.take(),
+                    least: u64::MAX,
+                })
+                .await;
+            if failed(&reply) {
+                return Err(Box::new(reply));
+            }
+            take_payload(&mut data, &mut chunk);
+            if reply.end {
+                return Ok(data);
+            }
+        }
     }
 
     /// What stands at a path: `dir`, `file`, or None.

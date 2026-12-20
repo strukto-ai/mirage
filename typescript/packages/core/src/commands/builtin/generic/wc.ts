@@ -16,7 +16,7 @@ import { fsStrerror, isEbadf, isEisdir, isFsError, isUnopened } from '../../../e
 import { fsErrorLine, ZERO_LENGTH_NAME } from '../../../errors/render.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { IOResult, SizedInput, type ByteSource, type PathRecord } from '../../../io/types.ts'
-import { openStreamSync, runStream } from '../../../rs/stream.ts'
+import { openStreamSync, reduceStream } from '../../../rs/stream.ts'
 import { byteView, decodeText, encodeText } from '../../../shell/bytes.ts'
 import { FileType, PathSpec, type ReadStreamFn } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
@@ -142,10 +142,7 @@ async function wc(source: ByteSource, ctx: Context, flags: WcFlags): Promise<WcC
   if (!Object.values(config).some(Boolean)) {
     Object.assign(config, { lines: true, words: true, bytes: true })
   }
-  let report = ''
-  for await (const part of runStream('wc', config, chunks(source, ctx.signal))) {
-    report += decoder.decode(part)
-  }
+  const report = decoder.decode(await reduceStream('wc', config, source, ctx.signal))
   const [lines = 0, words = 0, bytes = 0, chars = 0, maxLineLength = 0] = report
     .split(' ')
     .map((value) => Number(value))
