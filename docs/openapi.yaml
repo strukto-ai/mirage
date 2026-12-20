@@ -592,7 +592,7 @@ paths:
               mcp: true
       responses:
         '200':
-          description: Matching operations and their input schemas.
+          description: Matching operations, schemas and read-only hints.
           content:
             application/json:
               schema:
@@ -608,11 +608,17 @@ paths:
                   - source: weather
                     mcp: get_weather
                     description: Get the temperature in a city.
+                    readOnlyHint: true
                     inputSchema:
                       type: object
                       properties:
                         city: {type: string}
                       required: [city]
+                    outputSchema:
+                      type: object
+                      properties:
+                        temperature: {type: number}
+                      required: [temperature]
         '400':
           $ref: '#/components/responses/400'
         '401':
@@ -7336,6 +7342,9 @@ components:
         functions:
           type: string
           description: A Python file with one operation per function.
+        graphql:
+          type: string
+          description: Inline document of named GraphQL queries. Set the full endpoint in config.base_url.
         openapi:
           anyOf:
             - type: string
@@ -8708,7 +8717,7 @@ components:
           description: Key under `tools` in the workspace configuration.
         kind:
           type: string
-          enum: [cli, script, functions, openapi, mcp, program]
+          enum: [cli, script, functions, graphql, openapi, mcp, program]
         cli:
           type: [string, 'null']
           description: Command name, or null when the CLI is unavailable.
@@ -8716,7 +8725,7 @@ components:
         code_mode: {type: boolean}
     ToolMatch:
       type: object
-      required: [source, description, inputSchema]
+      required: [source, description, inputSchema, readOnlyHint]
       properties:
         source:
           type: string
@@ -8726,6 +8735,13 @@ components:
           type: object
           additionalProperties: true
           description: JSON Schema for the operation's arguments.
+        readOnlyHint:
+          type: boolean
+          description: True when the operation declares it only reads data for all arguments. False includes unknown and conflicting hints. Policy still applies to every call.
+        outputSchema:
+          type: object
+          additionalProperties: true
+          description: JSON Schema for the operation's result, when declared. MCP wraps non-object results in a `result` property.
         cli:
           type: string
           description: Command and subcommands in the virtual shell.

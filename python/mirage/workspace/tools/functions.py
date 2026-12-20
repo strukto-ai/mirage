@@ -27,6 +27,7 @@ from referencing.exceptions import Unresolvable
 
 from mirage.commands.builtin.utils.limit import guard_output, run_with_timeout
 from mirage.commands.cli import mcp
+from mirage.commands.cli.mcp.annotations import tool_read_only
 from mirage.commands.cli.mcp.types import MCPTool
 from mirage.commands.cli.source import flag_leaf, flattened, takes_flags
 from mirage.commands.cli.types import FlagInput, FlagKind
@@ -210,7 +211,7 @@ class ToolFunction:
                     }
                 )
             return entry
-        return {
+        native: dict[str, JsonValue] = {
             **(
                 self.tool.definition
                 or {
@@ -221,6 +222,14 @@ class ToolFunction:
             ),
             "name": self.name,
         }
+        hints = native.get("annotations")
+        if (
+            not self.read_only
+            and isinstance(hints, dict)
+            and hints.get("readOnlyHint") is True
+        ):
+            native["annotations"] = {**hints, "readOnlyHint": False}
+        return native
 
     def mcp_result(self, text: str, failed: bool) -> dict[str, JsonValue]:
         """Render a generated call for MCP or Code Mode.
@@ -711,6 +720,8 @@ def _source_kind(install: CLIInstall | MCPInstall) -> str:
     if isinstance(install, MCPInstall) or install.cli.mcp is not None:
         return "mcp"
     cli = install.cli
+    if cli.graphql is not None:
+        return "graphql"
     if cli.openapi is not None:
         return "openapi"
     if cli.functions is not None:
@@ -736,16 +747,13 @@ def functions_of(install: CLIInstall | MCPInstall) -> list[ToolFunction]:
         if fn.tool is not None:
             schema = (fn.tool.definition or {}).get("outputSchema")
             output = schema if isinstance(schema, dict) else None
-            read_only = (
-                fn.tool.annotations.get("readOnlyHint") is True
-                and fn.tool.annotations.get("destructiveHint", False) is False
-            )
+            read_only = tool_read_only(fn.tool)
         else:
             assert isinstance(install, CLIInstall)
             leaf = install.cli.handlers.get(" ".join(fn.words[1:]))
             output = leaf.output_schema if leaf else None
             read_only = (
-                kind in ("cli", "openapi")
+                kind in ("cli", "graphql", "openapi")
                 and leaf is not None
                 and leaf.fn is not None
                 and not leaf.write
@@ -791,8 +799,9 @@ def _leaves_of(
                 tool=tool,
             )
         return
-    if cli.openapi is not None:
-        for operation in cli.openapi.operations:
+    api = cli.graphql or cli.openapi
+    if api is not None:
+        for operation in api.operations:
             yield _sourced(
                 identifier(PREFIX, key, operation.name),
                 (head, operation.name),
@@ -1372,7 +1381,7 @@ async def call_mcp(
                 if reading
                 else CommandRead(function.words, operands=tokens[-1:])
             ),
-            write=tool.annotations.get("readOnlyHint") is not True,
+            write=not function.read_only,
             session=view,
             vfs=vfs,
             caller=caller,

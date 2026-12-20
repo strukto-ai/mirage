@@ -13,10 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from unittest.mock import AsyncMock
 
 import pytest
 
 from mirage.accessor.openapi import OpenAPIAccessor
+from mirage.core.api.errors import ApiError
 from mirage.core.openapi.config import OpenAPIConfig
 from mirage.core.openapi.errors import OpenAPIHTTPError
 from mirage.core.openapi.request import request_of
@@ -303,3 +305,25 @@ async def test_a_spec_fetch_that_carries_headers_refuses_a_redirect():
                 await accessor.fetch_spec()
     assert caught.value.status == 302
     assert str(caught.value) == "HTTP 302: redirect not followed"
+
+
+@pytest.mark.asyncio
+async def test_oauth_does_not_replay_a_transport_failure_with_status_401(
+    monkeypatch,
+):
+    config = OpenAPIConfig(
+        spec="https://example.org/openapi.json",
+        base_url="https://example.org",
+        oauth={"client_id": "c", "client_secret": "s"},
+    )
+    failure = ApiError("transport failed", 401)
+    send = AsyncMock(side_effect=failure)
+    monkeypatch.setattr("mirage.accessor.http.api_request", send)
+    async with OpenAPIAccessor(config) as accessor:
+        token = AsyncMock(return_value="token")
+        monkeypatch.setattr(accessor.grant, "get_token", token)
+        with pytest.raises(ApiError) as caught:
+            await accessor.follow("https://example.org/items")
+    assert caught.value is failure
+    send.assert_awaited_once()
+    token.assert_awaited_once()

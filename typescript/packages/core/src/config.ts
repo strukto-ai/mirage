@@ -20,6 +20,7 @@ import { functionsCli } from './commands/cli/functions/build.ts'
 import { buildCli as buildMcpCli, mcpSource } from './commands/cli/mcp/build.ts'
 import { MCPToolsError } from './commands/cli/mcp/errors.ts'
 import { parseMCPConfig, type MCPConfig } from './core/mcp/config.ts'
+import { graphqlCli } from './commands/cli/graphql/build.ts'
 import { openapiCli } from './commands/cli/openapi/build.ts'
 import { OpenAPISpecError } from './core/openapi/errors.ts'
 import { loadDocument } from './core/openapi/spec.ts'
@@ -682,6 +683,7 @@ interface ToolSource {
   script?: string
   functions?: string
   mcp?: string | Record<string, unknown>
+  graphql?: string
   openapi?: string | Record<string, unknown>
   program?: string
 }
@@ -819,7 +821,7 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
         Object.entries(source).every(
           ([kind, value]) =>
             (typeof value === 'string' && value.trim()) ||
-            (SOURCE_CLIS.has(kind) &&
+            ((kind === 'mcp' || kind === 'openapi') &&
               isPlainObject(value) &&
               isConfigPointer(value) &&
               value.from === STRUKTO &&
@@ -832,7 +834,7 @@ export function checkTools(tools: unknown, machines: ReadonlySet<string>): void 
       )
     validateDocument('config', source, at + '.source', { names: 'tool_source' })
     if (typeof source.cli === 'string' && SOURCE_CLIS.has(source.cli))
-      throw new Error(`${at}: use source.mcp or source.openapi directly`)
+      throw new Error(`${at}: use source.${source.cli} directly`)
     if (!isPlainObject(requested)) throw new Error(`${at}: interfaces must be a mapping`)
     validateDocument('config', requested, at + '.interfaces', { names: 'tool_interfaces' })
     for (const [key, value] of Object.entries(requested)) {
@@ -1296,6 +1298,7 @@ async function cliEntry(
       runtime: block.runtime ?? null,
     })
   }
+  if (source.graphql !== undefined) return graphqlCli(source.graphql)
   if (source.functions !== undefined) {
     if (!host) throw new Error('this host cannot read a functions file')
     return functionsCli(loadFunctionsSource(source.functions, host))
@@ -1340,7 +1343,8 @@ function toolSettings({
 }: ToolBlock<ToolSource>): Record<string, unknown> {
   if (
     configHoldsPointer(source as Record<string, unknown>) ||
-    (source.openapi !== undefined && isConfigPointer(config.base_url))
+    ((source.openapi !== undefined || source.graphql !== undefined) &&
+      isConfigPointer(config.base_url))
   )
     throw new Error('tool source must be public. Put credentials in config.auth')
   const stdio = stdioCommand(source)

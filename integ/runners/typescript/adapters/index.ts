@@ -23,6 +23,7 @@ import * as lancedb from '@lancedb/lancedb'
 import { QdrantClient } from '@qdrant/js-client-rest'
 import { Workspace as BrowserWorkspace, OPFSVFS } from '@struktoai/mirage-browser'
 import { AST_GREP } from '@struktoai/mirage-core/clis/ast_grep'
+import { TEAM_ISSUES_QUERY } from '@struktoai/mirage-core/core/linear/queries'
 import { TrelloConfig } from '@struktoai/mirage-core/core/trello/config'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { ScriptSource } from '@struktoai/mirage-core/runtime/types'
@@ -63,6 +64,7 @@ import {
   GitHubVFS,
   GmailVFS,
   GoogleDriveVFS,
+  graphqlCli,
   GridFSVFS,
   GSheetsVFS,
   GSlidesVFS,
@@ -531,6 +533,13 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
   })
   installLocalClis(ws, target)
   if (target.service === 'mcp') await installMcpClis(ws, target)
+  if (target.service === 'linear' && target.clis?.includes('tracker') === true) {
+    const { graphql } = await resetLinear()
+    ws.registerCli('tracker', graphqlCli(TEAM_ISSUES_QUERY), {
+      base_url: graphql,
+      headers: { Authorization: 'integ-key' },
+    })
+  }
   if (target.service === 'openapi') await installOpenapiClis(ws, target)
   const tavily = target.service === 'tavily' ? await installTavily(ws) : null
   const hubspot = target.service === 'hubspot' ? await installHubSpot(ws) : null
@@ -2558,7 +2567,7 @@ async function openDiscord(target: Target): Promise<Open> {
   return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
 }
 
-async function openLinear(target: Target): Promise<Open> {
+async function resetLinear(): Promise<{ origin: string; graphql: string }> {
   const endpoint = process.env.LINEAR_URL
   if (!endpoint) throw new Error('linear target requires LINEAR_URL')
   // The server outlives a single run here, so mutations from the CLI
@@ -2572,6 +2581,11 @@ async function openLinear(target: Target): Promise<Open> {
   const resetUrl = `${origin}/reset`
   const reset = await fetch(resetUrl, { method: 'POST' })
   if (!reset.ok) throw new Error(`linear /reset failed: ${String(reset.status)}`)
+  return { origin, graphql }
+}
+
+async function openLinear(target: Target): Promise<Open> {
+  const { origin, graphql } = await resetLinear()
   const mounts: Record<string, LinearVFS | RAMVFS> = {}
   for (const m of target.mounts) {
     if (m.vfs === 'ram') {

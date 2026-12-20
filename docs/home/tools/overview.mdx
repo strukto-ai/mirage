@@ -2,17 +2,18 @@
 title: "Tools for AI Agents: MCP Servers, APIs and CLIs"
 sidebarTitle: Overview
 icon: toolbox
-description: "Register an MCP server, an OpenAPI spec, a CLI or a file of functions once. An agent calls each operation as a shell command, an MCP tool or a Code Mode function, and an application through the SDK or HTTP."
+description: "Register an MCP server, an OpenAPI spec, a GraphQL document, a CLI or a file of functions once. An agent calls each operation as a shell command, an MCP tool or a Code Mode function, and an application through the SDK or HTTP."
 ---
 
-A tool gives an agent operations to call: an MCP server's tools, an
-API's endpoints, a CLI's subcommands or the functions in a Python file.
+An agent can call an MCP server's tools, named GraphQL queries, OpenAPI
+operations, CLI subcommands or the functions in a Python file.
 Each tool is one entry under `tools` in `workspace.yaml`, and its
 `source` says where the operations come from:
 
 | Source | Entry |
 | --- | --- |
 | [MCP server](/home/tools/mcp) | `source: {mcp: https://mcp.deepwiki.com/mcp}` |
+| [GraphQL queries](/home/tools/graphql) | `source: {graphql: "query Me { viewer { id } }"}` |
 | [OpenAPI spec](/home/tools/openapi) | `source: {openapi: ./spec.yaml}` |
 | [Built-in CLI](/home/setup/clis), such as `gh` or `slack` | `source: {cli: gh}` |
 | [Functions file](/home/tools/custom#function-files) | `source: {functions: ./orders.py}` |
@@ -38,7 +39,7 @@ An agent can reach the same operation through three interfaces.
 Which ways a tool gets depends on its source:
 
 - An MCP server's tools become MCP tools and Code Mode functions.
-- An OpenAPI spec, a CLI, a functions file or a script becomes a shell
+- A GraphQL document, an OpenAPI spec, a CLI, a functions file or a script becomes a shell
   command and Code Mode functions.
 - A program on a machine becomes a shell command.
 

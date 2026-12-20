@@ -1,0 +1,98 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+from unittest.mock import AsyncMock
+
+import pytest
+
+from mirage import Workspace, graphql_cli
+from mirage.accessor.graphql import GraphQLAccessor
+from mirage.core.graphql.errors import GraphQLRequestError
+
+DOCUMENT = """
+query Viewer { viewer { id } }
+query ListTeams($first: Int! = 5, $teamIds: [ID!], $filter: Filter, $active: Boolean) {
+  teams(first: $first, ids: $teamIds, filter: $filter, active: $active) { nodes { id } }
+}
+"""
+CONFIG = {"base_url": "https://example.invalid/graphql"}
+
+
+@pytest.mark.asyncio
+async def test_calls_share_the_fixed_document_and_typed_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    execute = AsyncMock(return_value={"teams": {"nodes": []}})
+    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    with Workspace({}) as ws:
+        ws.register_cli("work", graphql_cli(DOCUMENT), CONFIG, mcp=True)
+        result = await ws.shell(
+            "work list-teams --team-ids a --team-ids b --no-active "
+            "--filter '{\"name\":null}'"
+        )
+        assert result.exit_code == 0
+        assert await result.stdout_str() == '{"teams":{"nodes":[]}}\n'
+        execute.assert_awaited_once_with(
+            DOCUMENT,
+            "ListTeams",
+            {
+                "teamIds": ["a", "b"],
+                "active": False,
+                "filter": {"name": None},
+            },
+        )
+        name = "mcp__work__list_teams"
+        response = await ws.tools.call(name, {"first": 2})
+        assert not response.is_error
+        execute.assert_awaited_with(DOCUMENT, "ListTeams", {"first": 2})
+        assert (await ws.tools.call(name, {"first": None})).is_error
+        assert (await ws.tools.call(name, {"teamIds": ["a", None]})).is_error
+        assert execute.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_bad_input_and_denied_commands_never_reach_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    execute = AsyncMock()
+    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    with Workspace({}) as ws:
+        ws.register_cli("work", graphql_cli(DOCUMENT), CONFIG, mcp=True)
+        for flags in ["--filter bad", "--query other", "--first bad"]:
+            assert (await ws.shell("work list-teams " + flags)).exit_code == 2
+        limited = await ws.session(
+            "limited", profile={"commands": {"work": "deny"}}
+        )
+        assert (await limited.shell("work viewer")).exit_code != 0
+        execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_request_errors_have_no_partial_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    execute = AsyncMock(
+        side_effect=GraphQLRequestError("GraphQL response contains errors")
+    )
+    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    with Workspace({}) as ws:
+        ws.register_cli("work", graphql_cli(DOCUMENT), CONFIG)
+        result = await ws.shell("work viewer")
+        execute.assert_awaited_once_with(DOCUMENT, "Viewer", {})
+        assert result.exit_code == 1
+        assert await result.stdout_str() == ""
+        assert (
+            await result.stderr_str()
+            == "viewer: GraphQL response contains errors\n"
+        )

@@ -748,6 +748,9 @@ importers:
       buffer:
         specifier: ^6.0.3
         version: 6.0.3
+      graphql:
+        specifier: 16.11.0
+        version: 16.11.0
       isomorphic-git:
         specifier: ^1.38.9
         version: 1.38.9

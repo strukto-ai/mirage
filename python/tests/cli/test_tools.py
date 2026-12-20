@@ -197,6 +197,8 @@ def test_search_only_sends_requested_filters_and_prints_the_names(client):
         },
         "description": "List pages",
         "inputSchema": {"required": ["repoName"]},
+        "readOnlyHint": True,
+        "outputSchema": {"type": "array"},
     }
     client.answer = {"items": [match]}
     result = _tools(
@@ -234,7 +236,9 @@ def test_search_only_sends_requested_filters_and_prints_the_names(client):
         "  MCP  read_wiki_structure",
         "  Monty  read_wiki_structure",
         "  QuickJS  mcp__deepwiki__read_wiki_structure",
+        "  Read-only hint  yes",
         '  Input  {"required":["repoName"]}',
+        '  Output  {"type":"array"}',
     ]
     client.answer = {"items": []}
     assert json.loads(_tools("search", "absent").output) == []

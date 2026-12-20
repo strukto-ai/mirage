@@ -120,6 +120,7 @@ it('returns callable names and schemas from search', async () => {
       source: 'repo',
       description: tool?.description,
       inputSchema: tool?.inputSchema,
+      readOnlyHint: true,
       mcp: name,
     }
     expect(await ws.tools.search(name, { mcp: true, limit: 1 })).toEqual([expected])

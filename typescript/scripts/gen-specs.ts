@@ -27,7 +27,9 @@ import { SHELL_SYNOPSES, SYNOPSES } from '@struktoai/mirage-core/commands/spec/s
 import type { Command } from '@struktoai/mirage-core/commands/config'
 import { declaredFacts } from '@struktoai/mirage-core/commands/builtin/generic_bind/factory'
 import { MCPAuth, MCPConfig } from '@struktoai/mirage-core/core/mcp/config'
-import { OpenAPIAuth, OpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
+import { HTTPAuth } from '@struktoai/mirage-core/core/api/config'
+import { GraphQLConfig } from '@struktoai/mirage-core/core/graphql/config'
+import { OpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
 import { LineFacts } from '@struktoai/mirage-core/types'
 import { lineFacts } from '@struktoai/mirage-core/workspace/lookup/constants'
 import { type ApiDeps, registerApi } from '@struktoai/mirage-server/api'
@@ -440,7 +442,8 @@ function emitVfsNames(
     configs,
     cli_specs: programs,
     mcp_config: cliConfig({ MCPConfig, MCPAuth }),
-    openapi_config: cliConfig({ OpenAPIConfig, OpenAPIAuth }),
+    graphql_config: cliConfig({ GraphQLConfig, HTTPAuth }),
+    openapi_config: cliConfig({ OpenAPIConfig, HTTPAuth }),
     shell_specs: Object.fromEntries(
       Object.keys(SHELL_SPECS)
         .sort(compareCodePoints)

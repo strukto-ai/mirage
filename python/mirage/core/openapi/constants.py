@@ -11,6 +11,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+from mirage.core.api.constants import MAX_REPLY as MAX_REPLY
+
 # Operations one spec may select.
 MAX_OPERATIONS = 1024
 # Schema nodes one operation's params and body may expand to.
@@ -33,8 +36,6 @@ MAP_KEYS = frozenset(
         "definitions",
     }
 )
-# Bytes one reply may carry.
-MAX_REPLY = 16 * 1024 * 1024
 # The methods an OpenAPI path item may hold, in the order it lists them.
 METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 # Header params OpenAPI says are ignored; the client sets them itself.

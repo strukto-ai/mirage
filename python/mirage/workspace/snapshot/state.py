@@ -28,7 +28,7 @@ from mirage.cache.file.entry import CacheEntry
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.file.utils import token_or_none
-from mirage.commands.cli import mcp, openapi
+from mirage.commands.cli import graphql, mcp, openapi
 from mirage.commands.cli.functions.build import functions_cli
 from mirage.commands.cli.mcp.constants import NAME as MCP_NAME
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
@@ -344,6 +344,8 @@ def cli_snapshot(install: CLIInstall | MCPInstall) -> dict[str, Any]:
         }
         entry[ToolKey.MACHINE] = install.cli.machine
         entry[ToolKey.RUNTIME] = install.cli.runtime
+    if install.cli.graphql is not None:
+        entry[ToolKey.GRAPHQL] = install.cli.graphql.document
     described = install.cli.openapi
     if described is not None:
         entry[ToolKey.OPENAPI] = {
@@ -413,6 +415,8 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI | MCPSource:
             ),
         )
         return server if entry.get(ToolKey.MCP_ONLY) else mcp.build_cli(server)
+    if ToolKey.GRAPHQL in entry:
+        return graphql.graphql_cli(entry[ToolKey.GRAPHQL])
     described = entry.get(ToolKey.OPENAPI)
     if isinstance(described, dict):
         return openapi.build_cli(
@@ -732,7 +736,7 @@ async def resolve_tool_overrides(
             continue
         row = entries[name]
         if (ToolKey.MCP in row and is_config_pointer(config.get("url"))) or (
-            ToolKey.OPENAPI in row
+            (ToolKey.OPENAPI in row or ToolKey.GRAPHQL in row)
             and any(
                 is_config_pointer(config.get(key))
                 for key in ("spec", "base_url")

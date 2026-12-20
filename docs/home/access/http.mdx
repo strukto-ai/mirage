@@ -159,7 +159,7 @@ to use Alice’s permissions. Omit it to use the default session.
 | Request | JSON body | Response |
 | --- | --- | --- |
 | `GET /tools` | None | `items` lists visible sources and enabled interfaces. |
-| `POST /tools/search` | `{"query":"wiki","mcp":true}` | `items` lists matching operations and input schemas. |
+| `POST /tools/search` | `{"query":"wiki","mcp":true}` | `items` lists matching operations, input schemas, read-only hints and any declared output schemas. |
 | `POST /tools/call` | `{"name":"read_wiki_structure","arguments":{"repoName":"openai/openai-agents-python"}}` | `text`, `is_error` and the native `mcp` result when available. |
 
 Use the `mcp` name returned by search. Omit filters to include commands

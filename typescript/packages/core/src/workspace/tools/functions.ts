@@ -24,6 +24,7 @@ import { postCommandGate, postExecuteGate } from '../../policy/policies.ts'
 import type { CommandContext } from '../../policy/types.ts'
 import { resolved } from '../node/admission.ts'
 import { ExecutionNode } from '../types.ts'
+import { toolReadOnly } from '../../commands/cli/mcp/annotations.ts'
 import type { MCPTool } from '../../commands/cli/mcp/types.ts'
 import { flagLeaf, flattened, takesFlags } from '../../commands/cli/source.ts'
 import type { FlagInput, FlagKind } from '../../commands/cli/types.ts'
@@ -196,7 +197,7 @@ export class ToolFunction {
       }
       return entry
     }
-    return {
+    const native: Record<string, JsonValue> = {
       ...(this.tool.definition ?? {
         description: this.description,
         inputSchema: this.inputSchema,
@@ -204,6 +205,10 @@ export class ToolFunction {
       }),
       name: this.name,
     }
+    const hints = native.annotations
+    if (!this.readOnly && isRecord(hints) && hints.readOnlyHint === true)
+      native.annotations = { ...hints, readOnlyHint: false }
+    return native
   }
 
   /** Render a generated call for MCP or Code Mode. */
@@ -610,6 +615,7 @@ function flagSchema(
 function sourceKind(install: CLIInstall | MCPInstall): string {
   if ('source' in install || install.cli.mcp) return 'mcp'
   const { cli } = install
+  if (cli.graphql) return 'graphql'
   if (cli.openapi) return 'openapi'
   if (cli.functions) return 'functions'
   if (cli.script) return 'script'
@@ -627,14 +633,12 @@ export function functionsOf(install: CLIInstall | MCPInstall): ToolFunction[] {
     if (fn.tool) {
       const schema = fn.tool.definition?.outputSchema
       outputSchema = isRecord(schema) ? schema : null
-      const { readOnlyHint, destructiveHint } = fn.tool.annotations
-      readOnly =
-        readOnlyHint === true && (destructiveHint === undefined || destructiveHint === false)
+      readOnly = toolReadOnly(fn.tool)
     } else {
       const leaf = 'cli' in install ? install.cli.handlers[fn.words.slice(1).join(' ')] : undefined
       outputSchema = leaf?.outputSchema ?? null
       readOnly =
-        (kind === 'cli' || kind === 'openapi') &&
+        (kind === 'cli' || kind === 'graphql' || kind === 'openapi') &&
         !!leaf?.fn &&
         !leaf.write &&
         !leaf.writeWhen.length &&
@@ -675,8 +679,9 @@ function* leavesOf(install: CLIInstall | MCPInstall, key: string): Generator<Too
     }
     return
   }
-  if (cli.openapi) {
-    for (const operation of cli.openapi.operations)
+  const api = cli.graphql ?? cli.openapi
+  if (api) {
+    for (const operation of api.operations)
       yield sourced(
         identifier(PREFIX, key, operation.name),
         [head, operation.name],
@@ -1158,7 +1163,7 @@ async function callMcp(
       program: fn.words,
       words: reading ? contextWords(name, reading, []) : [],
       read: reading?.read ?? { path: fn.words, flags: [], operands: tokens.slice(-1) },
-      write: tool.annotations.readOnlyHint !== true,
+      write: !fn.readOnly,
       ...views,
     }
     if (await resolved(ctx, await policies.preCommand(ctx), registry, signal, null)) return denied

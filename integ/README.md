@@ -93,7 +93,7 @@ and runs conformance after.
   which only the case's own line writes, so the case passes only on an
   access that runs its line beside the held one rather than behind it.
 - `tools/`: every case for the tools a workspace installs, a folder per source
-  or surface: `mcp/` and `openapi/` for the battery (a command, Code Mode and
+  or surface: `graphql/`, `mcp/` and `openapi/` for the battery (a command, Code Mode and
   the MCP mount), `script/`, `functions/` and `code_mode/` for the runtime
   suite, and `sources/` for the access suite. `tools/README.md` charts what
   each file pins.

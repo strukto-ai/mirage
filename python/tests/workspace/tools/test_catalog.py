@@ -91,6 +91,7 @@ async def test_search_returns_callable_names_and_schemas() -> None:
             "source": "repo",
             "description": tool.description,
             "inputSchema": tool.input_schema,
+            "readOnlyHint": True,
             "mcp": name,
         }
         assert await ws.tools.search(name, mcp=True, limit=1) == [expected]

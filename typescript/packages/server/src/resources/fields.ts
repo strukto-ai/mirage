@@ -14,9 +14,11 @@
 
 import { cliSpecFor, knownCliNames } from '@struktoai/mirage-core/commands/cli/specs'
 import { NAME as MCP_CLI } from '@struktoai/mirage-core/commands/cli/mcp/constants'
+import { NAME as GRAPHQL_CLI } from '@struktoai/mirage-core/commands/cli/graphql/constants'
 import { NAME as OPENAPI_CLI } from '@struktoai/mirage-core/commands/cli/openapi/constants'
 import { GhConfig } from '@struktoai/mirage-core/core/github/config'
 import { MCPConfig } from '@struktoai/mirage-core/core/mcp/config'
+import { GraphQLConfig } from '@struktoai/mirage-core/core/graphql/config'
 import { OpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
 import { MachineConfig } from '@struktoai/mirage-core/machine/config'
 import { knownProviders, machineClass } from '@struktoai/mirage-core/machine/registry'
@@ -184,13 +186,14 @@ function connectionTypes(): TypeTable {
 }
 
 /**
- * Every registered CLI that takes a config, and `mcp` and `openapi`, with its
- * fields. An `mcp` entry names its server by URL or by command; the
- * workspace's tool block names the machine a command runs on.
+ * Configuration fields for registered and generated CLIs.
+ * An MCP entry names its server by URL or command. The workspace tool
+ * block names the machine that runs the command.
  */
 function toolTypes(): TypeTable {
   const out: TypeTable = {
     [MCP_CLI]: modelFields(MCPConfig).filter((field) => field.name !== 'machine'),
+    [GRAPHQL_CLI]: modelFields(GraphQLConfig),
     [OPENAPI_CLI]: modelFields(OpenAPIConfig),
   }
   for (const name of knownCliNames()) {

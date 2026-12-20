@@ -119,7 +119,10 @@ function formatMatches(items: ToolMatch[]): string {
       if (item.mcp !== undefined) lines.push(`  MCP  ${item.mcp}`)
       if (item.code_mode?.monty !== undefined) lines.push(`  Monty  ${item.code_mode.monty}`)
       if (item.code_mode?.quickjs !== undefined) lines.push(`  QuickJS  ${item.code_mode.quickjs}`)
+      lines.push(`  Read-only hint  ${item.readOnlyHint ? 'yes' : 'no'}`)
       lines.push(`  Input  ${JSON.stringify(item.inputSchema)}`)
+      if (item.outputSchema !== undefined)
+        lines.push(`  Output  ${JSON.stringify(item.outputSchema)}`)
       return lines.join('\n')
     })
     .join('\n\n')
@@ -156,7 +159,7 @@ export function registerToolCommands(parent: Command): void {
   toolCommand(
     program,
     'search',
-    'Find operations and their input schemas. Combine filters to match any.',
+    'Find operations, schemas and read-only hints. Combine filters to match any.',
   )
     .argument('<query>', 'Text to find in tool names and descriptions')
     .option('--cli', 'Show CLI commands')

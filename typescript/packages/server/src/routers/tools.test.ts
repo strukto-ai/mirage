@@ -149,6 +149,49 @@ describe('the tool routes', () => {
     })
   })
 
+  it('describes only installed GraphQL queries over HTTP', async () => {
+    const app = buildApp()
+    apps.push(app)
+    const config = { base_url: 'https://example.invalid/graphql' }
+    const query = 'query ListTeams($first: Int!) { groups: teams(first: $first) { id } }'
+    const tracker = { source: { graphql: query }, config, interfaces: { cli: 'work', mcp: true } }
+    const created = await app.inject({
+      method: 'POST',
+      url: '/v1/workspaces',
+      payload: { config: { mounts: {}, tools: { tracker } } },
+    })
+    expect(created.statusCode, created.body).toBe(201)
+    const url = `/v1/workspaces/${created.json<{ id: string }>().id}/tools`
+    const invalid = {
+      source: { graphql: query + ' mutation RemoveTeam { removeTeam }' },
+      config,
+    }
+    const rejected = await app.inject({ method: 'POST', url, payload: { tools: { invalid } } })
+    expect(rejected.statusCode, rejected.body).toBe(400)
+    const found = await app.inject({
+      method: 'POST',
+      url: `${url}/search`,
+      payload: { query: 'ListTeams' },
+    })
+    expect(found.statusCode, found.body).toBe(200)
+    expect(found.json()).toMatchObject({
+      items: [
+        {
+          source: 'tracker',
+          cli: 'work list-teams',
+          mcp: 'mcp__tracker__list_teams',
+          readOnlyHint: true,
+          inputSchema: {
+            type: 'object',
+            properties: { first: { type: 'integer' } },
+            required: ['first'],
+          },
+          outputSchema: { type: 'object', properties: { groups: {} } },
+        },
+      ],
+    })
+  })
+
   it('uses live registrations and profiles for discovery and calls', async () => {
     const { app, id } = await workspace(true)
     const root = `/v1/workspaces/${id}`

@@ -100,6 +100,8 @@ export interface ToolMatch {
   source: string
   description: string
   inputSchema: Readonly<Record<string, JsonValue>>
+  readOnlyHint: boolean
+  outputSchema?: Readonly<Record<string, JsonValue>>
   cli?: string
   mcp?: string
   code_mode?: Partial<Record<CodeRuntime, string>>

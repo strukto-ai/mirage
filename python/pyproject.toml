@@ -59,6 +59,7 @@ dependencies = [
     # zoneinfo reads the host's zone files first; a host with none (a slim
     # image, Windows) falls back to this package, or every `TZ` reads UTC.
     "tzdata>=2026.5",
+    "graphql-core>=3.2.6,<4",
 ]
 
 [project.urls]

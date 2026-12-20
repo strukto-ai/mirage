@@ -1,0 +1,109 @@
+{
+  "targets": [
+    "cli-graphql"
+  ],
+  "cases": [
+    {
+      "id": "graphql_filters_team_issues",
+      "seq": 578000,
+      "command": "tracker team-issues --team-id team_plat --first 10 --filter '{\"project\":{\"id\":{\"in\":[\"prj_search\"]}}}' | jq -r '.team.issues.nodes[].identifier'",
+      "expect": {
+        "exit": 0,
+        "stdout": "PLAT-1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_limits_the_page",
+      "seq": 578001,
+      "command": "tracker team-issues --team-id team_plat --first 1 | jq -r '.team.issues | .nodes[].title, .pageInfo.hasNextPage'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Add search API\ntrue\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_rejects_query_override",
+      "seq": 578002,
+      "command": "tracker team-issues --team-id team_plat --first 1 --query 'query Other { viewer { name } }'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "tracker team-issues: unrecognized option '--query'\nTry 'tracker team-issues --help' for more information.\n"
+      }
+    },
+    {
+      "id": "graphql_rejects_an_invalid_integer",
+      "seq": 578003,
+      "command": "tracker team-issues --team-id team_plat --first all",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "tracker team-issues: invalid int value: 'all' for '--first'\nTry 'tracker team-issues --help' for more information.\n"
+      }
+    },
+    {
+      "id": "graphql_session_denies_named_query",
+      "seq": 578004,
+      "session": "guarded",
+      "command": "tracker team-issues --team-id team_plat --first 1",
+      "expect": {
+        "exit": 126,
+        "stdout": "",
+        "stderr": "tracker: Permission denied\n"
+      }
+    },
+    {
+      "id": "graphql_code_mode_reads_the_next_page",
+      "seq": 578005,
+      "command": "python3 -c 'r = await mcp__tracker__team_issues(teamId=\"team_plat\", first=1, after=\"iss_plat_1\")\nprint(r[\"structuredContent\"][\"team\"][\"issues\"][\"nodes\"][0][\"identifier\"])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "PLAT-2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_code_mode_hides_denied_query",
+      "seq": 578006,
+      "session": "guarded",
+      "command": "python3 -c 'print([t[\"name\"] for t in (await tool_search(query=\"team\"))[\"tools\"] if \"tracker\" in t[\"name\"]])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_code_mode_discovers_the_query",
+      "seq": 578007,
+      "command": "python3 -c 'hit, = (await tool_search(query=\"tracker\"))[\"tools\"]\nprint(hit[\"name\"], hit[\"annotations\"][\"readOnlyHint\"])\nprops = hit[\"inputSchema\"][\"properties\"]\nprint(hit[\"inputSchema\"][\"required\"], props[\"first\"][\"type\"], props[\"after\"][\"type\"])\nprint(hit[\"outputSchema\"][\"type\"], hit[\"outputSchema\"][\"properties\"])'",
+      "expect": {
+        "exit": 0,
+        "stdout": "mcp__tracker__team_issues True\n['teamId', 'first'] integer string\nobject {'team': {}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_help_lists_named_queries",
+      "seq": 578008,
+      "command": "tracker --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: tracker [-h] {team-issues} ...\n\nRun a named GraphQL query\n\ncommands:\n  team-issues  GraphQL query TeamIssues\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "graphql_help_lists_query_variables",
+      "seq": 578009,
+      "command": "tracker team-issues --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: tracker team-issues --team-id TEAM_ID --first FIRST [--after AFTER] [--filter JSON] [-h]\n\nGraphQL query TeamIssues\n\noptions:\n  --team-id TEAM_ID  (required)\n  --first FIRST      (required)\n  --after AFTER\n  --filter JSON\n  -h, --help         Show this help and exit\n\nJSON options (schema):\n{\"--filter\":{}}\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

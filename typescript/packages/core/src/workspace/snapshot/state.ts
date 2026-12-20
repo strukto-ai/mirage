@@ -23,6 +23,7 @@ import { buildCli as buildMcpCli } from '../../commands/cli/mcp/build.ts'
 import { NAME as MCP_NAME } from '../../commands/cli/mcp/constants.ts'
 import type { MCPSource } from '../../commands/cli/mcp/types.ts'
 import { MCPConfig } from '../../core/mcp/config.ts'
+import { graphqlCli } from '../../commands/cli/graphql/build.ts'
 import { buildCli as buildOpenapiCli } from '../../commands/cli/openapi/build.ts'
 import type { Location } from '../../core/openapi/types.ts'
 import { cliSpecFor } from '../../commands/cli/specs.ts'
@@ -333,6 +334,7 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI | MCPSource {
     return entry.mcp_only === true ? server : buildMcpCli(server)
   }
   if (entry.functions !== undefined) return functionsCli(entry.functions)
+  if (entry.graphql !== undefined) return graphqlCli(entry.graphql)
   const described = entry.openapi
   if (described !== undefined) {
     return buildOpenapiCli({
@@ -445,6 +447,7 @@ function cliSnapshot(install: CLIInstall | MCPInstall): CLISnapshot {
     entry[ToolKey.MACHINE] = install.cli.machine
     entry[ToolKey.RUNTIME] = install.cli.runtime
   }
+  if (install.cli.graphql) entry[ToolKey.GRAPHQL] = install.cli.graphql.document
   const described = install.cli.openapi
   if (described !== null) {
     entry[ToolKey.OPENAPI] = {
@@ -548,7 +551,7 @@ export async function resolveToolOverrides(
     const entry = entries.get(name)
     if (
       (entry?.mcp !== undefined && isConfigPointer(config.url)) ||
-      (entry?.openapi !== undefined &&
+      ((entry?.openapi !== undefined || entry?.graphql !== undefined) &&
         (isConfigPointer(config.spec) || isConfigPointer(config.base_url)))
     )
       throw new Error('tool source must be public. Put credentials in config.auth')

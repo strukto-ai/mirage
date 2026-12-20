@@ -134,7 +134,10 @@ def search_tools(
             "source": entry.source,
             "description": entry.fn.description,
             "inputSchema": dict(entry.fn.input_schema),
+            "readOnlyHint": entry.fn.read_only,
         }
+        if entry.fn.output_schema is not None:
+            row["outputSchema"] = dict(entry.fn.output_schema)
         names = []
         if cli and entry.cli:
             row["cli"] = entry.cli

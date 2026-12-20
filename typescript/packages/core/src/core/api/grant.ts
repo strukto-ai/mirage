@@ -63,7 +63,8 @@ function metadataErrorOf(response: Response): Error {
   return new OAuthGrantError(`answered ${String(response.status)}`, response.status)
 }
 
-const encoded = (text: string): string =>
+/** Escape a credential for a query or form with RFC 3986 encoding. */
+export const encoded = (text: string): string =>
   encodeURIComponent(text).replace(
     /[!'()*]/g,
     (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,

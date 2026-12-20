@@ -21,6 +21,7 @@ import type { JsonValue, Limit, PathSpec } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { CommandFn } from '../config.ts'
 import { argumentDest, compileSpec } from '../spec/compile.ts'
+import type { GraphQLSource } from '../../core/graphql/types.ts'
 import type { OpenAPISource } from '../../core/openapi/types.ts'
 import type { FunctionsSource } from './functions/types.ts'
 import type { MCPSource } from './mcp/types.ts'
@@ -201,6 +202,8 @@ export class CLI {
   readonly runtime: string | null
   /** The MCP tool list the tree was built from, so a snapshot rebuilds it without the server. */
   readonly mcp: MCPSource | null
+  /** The installed query document and its operations. */
+  readonly graphql: GraphQLSource | null
   /** The operations the tree was built from, so a snapshot rebuilds it without the spec. */
   readonly openapi: OpenAPISource | null
   /** The script file the tree was built from, so a snapshot rebuilds it without the file. */
@@ -218,6 +221,7 @@ export class CLI {
     machine?: string
     runtime?: string | null
     mcp?: MCPSource | null
+    graphql?: GraphQLSource | null
     openapi?: OpenAPISource | null
     functions?: FunctionsSource | null
   }) {
@@ -227,6 +231,7 @@ export class CLI {
     this.machine = init.machine ?? IN_PROCESS
     this.runtime = init.runtime ?? null
     this.mcp = init.mcp ?? null
+    this.graphql = init.graphql ?? null
     this.openapi = init.openapi ?? null
     this.functions = init.functions ?? null
     this.vfsOnly = init.vfsOnly ?? false
@@ -278,6 +283,7 @@ function validateCli(cli: CLI): void {
     if (
       cli.script !== null ||
       cli.mcp !== null ||
+      cli.graphql !== null ||
       cli.openapi !== null ||
       cli.functions !== null ||
       cli.runtime !== null ||
@@ -290,6 +296,12 @@ function validateCli(cli: CLI): void {
   }
   if (cli.script !== null && cli.mcp !== null) {
     throw new Error(`cli '${name}': an MCP tree takes no script`)
+  }
+  if (
+    cli.graphql !== null &&
+    [cli.mcp, cli.openapi, cli.script, cli.functions].some((item) => item !== null)
+  ) {
+    throw new Error(`cli '${name}': a GraphQL tree takes no other source`)
   }
   if (cli.script !== null && cli.openapi !== null) {
     throw new Error(`cli '${name}': an OpenAPI tree takes no script`)

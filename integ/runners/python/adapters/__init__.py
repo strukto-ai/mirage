@@ -47,7 +47,7 @@ from moto.server import ThreadedMotoServer
 from pymongo import AsyncMongoClient
 from qdrant_client import AsyncQdrantClient, models
 
-from mirage import MountMode, Workspace
+from mirage import MountMode, Workspace, graphql_cli
 from mirage.accessor.github import GitHubAccessor
 from mirage.accessor.hf_hub import HfHubAccessor
 from mirage.accessor.onedrive import OneDriveConfig
@@ -65,6 +65,7 @@ from mirage.core.databricks_volume.path import configured_root
 from mirage.core.email.config import EmailConfig
 from mirage.core.github.client import GitHubApiError, github_request
 from mirage.core.hf_hub.commit import Addition, commit
+from mirage.core.linear.queries import TEAM_ISSUES_QUERY
 from mirage.runtime.types import ScriptSource
 from mirage.types import JsonValue, PathSpec, ReadSpec, WritePolicy
 from mirage.utils.clock import ManualClock
@@ -2145,6 +2146,13 @@ class LinearService:
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
         return {
+            "tracker": (
+                graphql_cli(TEAM_ISSUES_QUERY),
+                {
+                    "base_url": self.graphql,
+                    "headers": {"Authorization": "integ-key"},
+                },
+            ),
             "linear": (
                 cli_spec_for("linear"),
                 {

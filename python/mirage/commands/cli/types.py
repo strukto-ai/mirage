@@ -30,6 +30,7 @@ from mirage.commands.spec.types import (
     FlagValue,
     WordKind,
 )
+from mirage.core.graphql.types import GraphQLSource
 from mirage.core.openapi.types import OpenAPISource
 from mirage.policy.types import FlagFact
 from mirage.runtime.constants import HOST, IN_PROCESS, SCRIPT_MACHINES
@@ -197,6 +198,7 @@ class CLI:
             machine; None for the first that speaks its language.
         mcp (MCPSource | None): the MCP tool list the tree was built
             from, so a snapshot rebuilds it without the server.
+        graphql (GraphQLSource | None): the query document and its operations.
         openapi (OpenAPISource | None): the operations the tree was
             built from, so a snapshot rebuilds it without the spec.
         functions (FunctionsSource | None): the script file the tree was
@@ -211,6 +213,7 @@ class CLI:
     machine: str = IN_PROCESS
     runtime: str | None = None
     mcp: MCPSource | None = None
+    graphql: GraphQLSource | None = None
     openapi: OpenAPISource | None = None
     functions: FunctionsSource | None = None
     vfs_only: bool = False
@@ -272,6 +275,7 @@ def _validate_cli(cli: CLI) -> None:
         if (
             cli.script is not None
             or cli.mcp is not None
+            or cli.graphql is not None
             or cli.openapi is not None
             or cli.functions is not None
             or cli.runtime is not None
@@ -283,6 +287,11 @@ def _validate_cli(cli: CLI) -> None:
             raise ValueError(f"cli {name!r}: program serves the whole CLI")
     if cli.script is not None and cli.mcp is not None:
         raise ValueError(f"cli {name!r}: an MCP tree takes no script")
+    if cli.graphql is not None and any(
+        item is not None
+        for item in (cli.mcp, cli.openapi, cli.script, cli.functions)
+    ):
+        raise ValueError(f"cli {name!r}: a GraphQL tree takes no other source")
     if cli.script is not None and cli.openapi is not None:
         raise ValueError(f"cli {name!r}: an OpenAPI tree takes no script")
     if cli.script is not None and cli.functions is not None:

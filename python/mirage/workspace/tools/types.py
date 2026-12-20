@@ -139,6 +139,8 @@ class ToolMatch(TypedDict):
     source: str
     description: str
     inputSchema: dict[str, JsonValue]
+    readOnlyHint: bool
+    outputSchema: NotRequired[dict[str, JsonValue]]
     cli: NotRequired[str]
     mcp: NotRequired[str]
     code_mode: NotRequired[dict[str, str]]

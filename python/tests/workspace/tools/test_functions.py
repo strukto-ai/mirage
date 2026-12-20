@@ -45,6 +45,7 @@ from mirage.io import IOResult
 from mirage.policy.base import Policy
 from mirage.policy.types import (
     Ask,
+    CommandContext,
     CommandResultContext,
     Deny,
     ExecuteResultContext,
@@ -191,7 +192,10 @@ def test_discovery_binds_the_source_independently_of_the_command() -> None:
                 assert fn.owner is install.activity
 
 
-def test_registered_result_schemas_keep_static_effects_and_identity() -> None:
+@pytest.mark.asyncio
+async def test_registered_result_schemas_keep_static_effects_and_identity() -> (
+    None
+):
     schema: dict[str, JsonValue] = {
         "type": "object",
         "properties": {"id": {"type": "integer"}},
@@ -248,9 +252,25 @@ def test_registered_result_schemas_keep_static_effects_and_identity() -> None:
         assert entries[name]["outputSchema"] == schema
         assert entries[name]["annotations"] == {"readOnlyHint": False}
     assert entries["ambiguous"]["annotations"] == {
-        "readOnlyHint": True,
+        "readOnlyHint": False,
         "destructiveHint": True,
     }
+    assert tools[-1].annotations["readOnlyHint"] is True
+    ws = Workspace({})
+    try:
+        ws.register_cli("pager", cli)
+        for verb in ("list", "raw", "ack"):
+            (match,) = await ws.tools.search(
+                f"pager {verb}", cli=True, limit=1
+            )
+            assert match["outputSchema"] == schema
+            assert match["readOnlyHint"] is (verb == "list")
+        agent = await ws.session(
+            "agent", profile={"commands": {"pager": "deny"}}
+        )
+        assert await agent.tools.search("pager") == []
+    finally:
+        await ws.close()
 
 
 def test_a_specs_options_and_operands_are_one_objects_properties() -> None:
@@ -857,6 +877,38 @@ async def test_relaxing_a_default_keeps_the_schemas_other_rules() -> None:
                 ),
             )
             assert result.text == "True\nFalse\nFalse\nFalse\nTrue\nFalse\n"
+        finally:
+            await ws.close()
+
+
+class ReadOnlyPolicy(Policy):
+    async def pre_command(self, ctx: CommandContext) -> Deny | None:
+        return Deny("writes disabled") if ctx.write else None
+
+
+@pytest.mark.asyncio
+async def test_mcp_conflicting_hints_are_writes_on_every_interface() -> None:
+    tool = types.Tool(
+        name="replace_items",
+        input_schema={"type": "object"},
+        output_schema={
+            "type": "object",
+            "properties": {"id": {"type": "integer"}},
+        },
+        annotations=types.ToolAnnotations(
+            read_only_hint=True, destructive_hint=True
+        ),
+    )
+    async with served_mcp([tool]) as mcp:
+        ws = Workspace({}, policies=[ReadOnlyPolicy()])
+        try:
+            await ws.register_mcp("fruit", mcp.bearer_config(), cli="market")
+            (match,) = await ws.tools.search(tool.name)
+            assert match["outputSchema"] == tool.output_schema
+            assert match["readOnlyHint"] is False
+            assert (await ws.tools.call(match["mcp"], {})).is_error
+            assert (await ws.shell(match["cli"])).exit_code == 126
+            assert mcp.started == []
         finally:
             await ws.close()
 
@@ -1596,6 +1648,19 @@ async def test_openapi_search_describes_the_structured_result() -> None:
     table = installed_functions({"items": CLIInstall("items", cli)})
     items = table["mcp__items__list_items"]
     pages = table["mcp__items__list_pages"]
+    ws = Workspace({})
+    try:
+        config = {
+            "spec": "https://example.invalid/spec",
+            "base_url": "https://example.invalid",
+        }
+        ws.register_cli("items", cli, config, mcp=True)
+        for fn, schema in ((items, rows), (pages, page)):
+            (match,) = await ws.tools.search(fn.name, mcp=True, limit=1)
+            assert match["outputSchema"] == schema
+            assert match["readOnlyHint"] is True
+    finally:
+        await ws.close()
     wrapped = {
         "type": "object",
         "properties": {"result": rows},

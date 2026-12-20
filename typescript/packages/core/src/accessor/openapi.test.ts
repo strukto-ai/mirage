@@ -12,8 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SPEC, servedOpenapi, type FakeAPI } from '../../tests/fixtures/openapi_server.ts'
+import { ApiError } from '../core/api/errors.ts'
 import { parseOpenAPIConfig } from '../core/openapi/config.ts'
 import { requestOf } from '../core/openapi/request.ts'
 import { buildSource } from '../core/openapi/spec.ts'
@@ -263,5 +264,27 @@ describe('OpenAPIAccessor', () => {
     expect(error).toBeInstanceOf(OpenAPIHTTPError)
     expect((error as OpenAPIHTTPError).status).toBe(302)
     expect((error as OpenAPIHTTPError).message).toBe('HTTP 302: redirect not followed')
+  })
+
+  it('does not replay an OAuth call after a transport failure with status 401', async () => {
+    const accessor = new OpenAPIAccessor(
+      parseOpenAPIConfig({
+        spec: 'https://example.org/openapi.json',
+        base_url: 'https://example.org',
+        oauth: { client_id: 'c', client_secret: 's' },
+      }),
+    )
+    if (accessor.grant === null) throw new Error('missing grant')
+    const failure = new ApiError('transport failed', 401)
+    const token = vi.spyOn(accessor.grant, 'getToken').mockResolvedValue('token')
+    const send = vi.spyOn(globalThis, 'fetch').mockRejectedValue(failure)
+    try {
+      await expect(accessor.follow('https://example.org/items')).rejects.toBe(failure)
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(token).toHaveBeenCalledTimes(1)
+    } finally {
+      send.mockRestore()
+      token.mockRestore()
+    }
   })
 })

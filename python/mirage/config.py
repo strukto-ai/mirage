@@ -40,7 +40,7 @@ from pydantic.json_schema import SkipJsonSchema
 from mirage.accessor.base import Accessor
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index.config import IndexConfig, RedisIndexConfig
-from mirage.commands.cli import mcp, openapi
+from mirage.commands.cli import graphql, mcp, openapi
 from mirage.commands.cli.constants import SOURCE_CLIS
 from mirage.commands.cli.functions.build import functions_cli
 from mirage.commands.cli.mcp.errors import MCPToolsError
@@ -321,6 +321,7 @@ class ToolSource(TypedDict, total=False):
     script: str
     functions: str
     mcp: str | dict[str, Any]
+    graphql: str
     openapi: str | dict[str, Any]
     program: str
 
@@ -413,7 +414,7 @@ class ToolBlock(BaseModel):
                     "Keep credentials in config"
                 )
             if source.get("cli") in SOURCE_CLIS:
-                raise ValueError("use source.mcp or source.openapi directly")
+                raise ValueError(f"use source.{source['cli']} directly")
         if "program" in source:
             if not self.machine.strip() or self.machine in (HOST, IN_PROCESS):
                 raise ValueError("program requires a named sandbox machine")
@@ -489,7 +490,7 @@ def tool_settings(block: ToolBlock) -> dict[str, Any]:
     if block.connection is not None or isinstance(block.source, str):
         raise ValueError("resolve tool connections before use")
     if config_holds_pointer(block.source) or (
-        "openapi" in block.source
+        ("openapi" in block.source or "graphql" in block.source)
         and is_config_pointer(block.config.get("base_url"))
     ):
         raise ValueError(
@@ -875,6 +876,8 @@ def _cli_entry(name: str, block: ToolBlock) -> CLI:
             machine=block.machine,
             runtime=block.runtime,
         )
+    if "graphql" in source:
+        return graphql.graphql_cli(source["graphql"])
     if "functions" in source:
         return functions_cli(_load_functions_source(source["functions"]))
     ref = source["cli"]

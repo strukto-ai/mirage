@@ -166,6 +166,7 @@
     "@opentelemetry/api": "^1.10.0",
     "bson": "^7.3.2",
     "buffer": "^6.0.3",
+    "graphql": "16.11.0",
     "isomorphic-git": "^1.38.9",
     "pako": "^1.0.11",
     "yaml": "^2.6.0",

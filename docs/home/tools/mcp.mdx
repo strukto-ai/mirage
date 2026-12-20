@@ -374,8 +374,9 @@ each skill's folder at the mount's root.
   a shell command, a rule names the entry and the tool's own name
   (`tracker` and `delete_issue`); with `interfaces: {cli: issues}`, the shell
   names (`issues delete-issue`), for every way of calling it.
-- A tool the server marks `readOnlyHint` runs as a read; every other tool
-  counts as a write.
+- Mirage treats a tool as a read only when the server sets
+  `readOnlyHint: true` and leaves `destructiveHint` absent or false.
+  Conflicting hints count as a write in the shell, MCP and Code Mode.
 - A `pre_network` policy or a `network:` setting that leaves out the
   server's host refuses the call before anything is sent.
 

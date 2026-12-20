@@ -21,6 +21,7 @@ import type { JsonValue } from '../../../types.ts'
 import { CommandSpec } from '../../spec/types.ts'
 import { commandClash, flagLeaf, flattened, inputsNote, jsonLeaf, takesFlags } from '../source.ts'
 import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
+import { toolReadOnly } from './annotations.ts'
 import { callTool, causes } from './call.ts'
 import { commandWord } from '../../../utils/naming.ts'
 import { NAME } from './constants.ts'
@@ -79,10 +80,7 @@ export function buildCli(source: MCPSource): CLI {
       const inputs = leaves[index]?.[1] ?? null
       const fn: CLIVerbFn<MCPAccessor> = (accessor, paths, texts, ctx) =>
         callTool(tool.name, inputs, accessor, paths, texts, ctx)
-      return [
-        commandWord(tool.name),
-        new CLIHandler({ fn, write: tool.annotations.readOnlyHint !== true }),
-      ]
+      return [commandWord(tool.name), new CLIHandler({ fn, write: !toolReadOnly(tool) })]
     }),
   )
   const offered: [boolean, CommandSpec[], CLIVerbFn<MCPAccessor>[]][] = [

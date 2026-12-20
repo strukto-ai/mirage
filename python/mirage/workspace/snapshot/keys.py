@@ -119,6 +119,7 @@ class ToolKey(StrEnum):
     MACHINE = "machine"
     RUNTIME = "runtime"
     MCP = "mcp"
+    GRAPHQL = "graphql"
     OPENAPI = "openapi"
     FUNCTIONS = "functions"
 

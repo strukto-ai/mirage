@@ -123,7 +123,7 @@ Mirage's built-in tools return text and set `isError` on failure.
 | Tool | Does | Read-only |
 | --- | --- | --- |
 | [`tools_list`](#manage-workspace-tools) | List sources visible to this session. | yes |
-| [`tools_search`](#manage-workspace-tools) | Find operations, their names and input schemas. | yes |
+| [`tools_search`](#manage-workspace-tools) | Find operations, their names, schemas and read-only hints. | yes |
 | [`tools_add`](#manage-workspace-tools) | Add sources to the workspace with management enabled. | |
 | [`tools_remove`](#manage-workspace-tools) | Remove one source with management enabled. | |
 | [`shell`](#shell) | Run a shell line. | |
@@ -168,8 +168,12 @@ For example, use MCP `tools/call` with these names and arguments in order.
 | `mcp__repo__version` | `{}` |
 | `tools_remove` | `{"name":"repo"}` |
 
-Search accepts `cli`, `mcp` and `code_mode` filters. Use the returned
+Search accepts `cli`, `mcp` and `code_mode` filters. Each match includes
+`inputSchema`, `readOnlyHint` and, when declared, `outputSchema`.
+An absent or conflicting read-only declaration yields `readOnlyHint: false`.
+The session's policy still applies to each call. Use the returned
 `mcp` name to call an operation.
+
 Adding or removing a source affects **all sessions** until the workspace
 stops. Edit [workspace YAML](/home/configuration/workspace#tools) to keep
 the change across restarts.
