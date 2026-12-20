@@ -7,7 +7,6 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
 
@@ -47,6 +46,7 @@ from mirage.io.spool import ByteSpool
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs import StreamRefusal, open_stream, run_stream
 from mirage.rs.scan import refused
+from mirage.rs.stream import reduce_stream
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import byte_view, encode_text
 from mirage.types import JsonValue, PathSpec, PolymorphicReadFn, StatFn
@@ -390,8 +390,7 @@ async def hash_source(
     config: dict[str, JsonValue] = {"algorithm": family, "encoding": encoding}
     if bits:
         config["length"] = bits
-    async with aclosing(run_stream("digest", config, source)) as parts:
-        return b"".join([part async for part in parts])
+    return await reduce_stream("digest", config, source)
 
 
 async def _report(

@@ -15,8 +15,8 @@ from mirage.commands.errors import UsageError
 from mirage.io.stream import close_quietly, discard_streams
 from mirage.io.yield_budget import YieldBudget
 from mirage.rs.errors import StreamRefusal
-from mirage.rs.stream import OpenStream, open_stream
-from mirage.shell.bytes import encode_text
+from mirage.rs.stream import OpenStream, drained, open_stream
+from mirage.shell.bytes import byte_view
 from mirage.types import JsonValue
 
 TALLY = TypeAdapter(Tally)
@@ -27,10 +27,6 @@ OUTPUT_BYTES = 64 * 1024
 @dataclass(frozen=True, slots=True)
 class RgProgram:
     stream: OpenStream
-
-
-def latin1(text: str) -> str:
-    return encode_text(text).decode("latin-1")
 
 
 def stream_config(
@@ -86,14 +82,14 @@ def stream_config(
         ban_nul=not (f.text or f.null_data),
         regex_size_limit=f.regex_size_limit,
         dfa_size_limit=f.dfa_size_limit,
-        replace=None if f.replace is None else latin1(f.replace),
+        replace=None if f.replace is None else byte_view(f.replace),
         context_separator=(
             None
             if f.context_separator is None
-            else latin1(f.context_separator)
+            else byte_view(f.context_separator)
         ),
-        field_match_separator=latin1(f.field_match_separator),
-        field_context_separator=latin1(f.field_context_separator),
+        field_match_separator=byte_view(f.field_match_separator),
+        field_context_separator=byte_view(f.field_context_separator),
     )
     return config
 
@@ -167,18 +163,6 @@ class HeldOutput:
         return piece
 
 
-async def drained(
-    stream: OpenStream, output: bytes, budget: YieldBudget
-) -> AsyncIterator[bytes]:
-    while True:
-        if output:
-            yield output
-        if not stream.busy():
-            return
-        await budget.run()
-        output = stream.drain()
-
-
 def format_message(message: dict[str, JsonValue]) -> bytes:
     return open_stream("rg_format", {}).feed(json.dumps(message).encode())
 
@@ -204,10 +188,15 @@ async def stream_haystack(
         if named or f.binary
         else "quit"
     )
+    shown = byte_view(name)
     stream.begin(
         {
-            "name": latin1(name),
-            "label": None if label is None else latin1(label),
+            "name": shown,
+            "label": shown
+            if label == name
+            else None
+            if label is None
+            else byte_view(label),
             "binary_mode": binary_mode,
             "encoding": f.encoding,
             "pipe": pipe,
@@ -216,36 +205,44 @@ async def stream_haystack(
     )
     budget = YieldBudget()
     held = HeldOutput(stream, tally)
+    final_piece = None
     try:
         if not stream.done():
             async for chunk in source:
                 await budget.run()
+                if not chunk:
+                    continue
                 for offset in range(0, len(chunk), BLOCK_BYTES):
-                    if stream.done():
-                        break
-                    await budget.run()
-                    async for output in drained(
-                        stream,
-                        stream.feed(chunk[offset : offset + BLOCK_BYTES]),
-                        budget,
-                    ):
-                        if (piece := held.add(output)) is not None:
-                            yield piece
+                    if offset:
+                        if stream.done():
+                            break
+                        await budget.run()
+                    block = chunk[offset : offset + BLOCK_BYTES]
+                    output = stream.feed(block)
+                    if output and (piece := held.add(output)) is not None:
+                        yield piece
+                    if stream.busy():
+                        async for output in drained(stream, budget):
+                            if (piece := held.add(output)) is not None:
+                                yield piece
                 if (piece := held.take()) is not None:
                     yield piece
                 if stream.done():
                     break
-        async for output in drained(stream, stream.finish(), budget):
+        async for output in drained(stream, budget, stream.finish()):
             if (piece := held.add(output)) is not None:
                 yield piece
-        if (piece := held.take()) is not None:
-            yield piece
+        final_piece = held.take()
+        if final_piece is not None:
+            yield final_piece
     except BaseException as exc:
         if not isinstance(exc, GeneratorExit):
             await discard_streams(source)
         raise
     finally:
-        settle(stream, tally)
+        # A final piece already settled the tally before it reached the reader.
+        if final_piece is None:
+            settle(stream, tally)
         await close_quietly(source)
 
 

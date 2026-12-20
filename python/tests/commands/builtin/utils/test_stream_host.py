@@ -72,6 +72,51 @@ async def test_an_operand_as_typed_reads_through_the_mount() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("least", "ended"), [(4, False), (5, True)])
+async def test_gathered_reads_keep_the_parts_until_rust_takes_them(
+    least: int, ended: bool
+) -> None:
+    host = _host({}, stdin=b"ab|cd")
+    read: dict[str, JsonValue] = {
+        "op": "read",
+        "fd": 1,
+        "path": "-",
+        "least": least,
+    }
+    served = await host.serve(read, b"")
+    assert served.reply == ({"end": True} if ended else {})
+    assert served.data == [b"ab", b"cd"]
+    assert (1 in host.inputs) is not ended
+    await host.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [256, 513])
+async def test_tiny_fragments_are_packed_without_reading_ahead(
+    count: int,
+) -> None:
+    rows = [bytes([65 + i % 26]) for i in range(count)]
+    host = _host({}, stdin=b"||".join([*rows, b"tail"]))
+    read: dict[str, JsonValue] = {
+        "op": "read",
+        "fd": 1,
+        "path": "-",
+        "least": count,
+    }
+    try:
+        served = await host.serve(read, b"")
+        parts = (
+            [served.data] if isinstance(served.data, bytes) else served.data
+        )
+        assert len(parts) <= 3
+        assert b"".join(parts) == b"".join(rows)
+        assert served.reply == {}
+        assert (await host.serve({"op": "read", "fd": 1}, b"")).data == b"tail"
+    finally:
+        await host.close()
+
+
+@pytest.mark.asyncio
 async def test_a_name_standing_in_for_an_operand_reads_as_one() -> None:
     # Outside a workspace only the operand's reader can serve a name.
     host = _host({"/a.txt.zip": b"stored\n"})

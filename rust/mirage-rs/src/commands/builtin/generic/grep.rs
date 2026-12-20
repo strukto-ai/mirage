@@ -4,7 +4,7 @@ use memchr::{memchr, memchr_iter, memmem, memrchr};
 use serde::Deserialize;
 use serde_json::Value as Json;
 
-use crate::commands::builtin::utils::number;
+use crate::commands::builtin::utils::{number, records};
 use crate::commands::spec::scan_grammar::{self, Typed, Values};
 use crate::constants::MAX_HELD;
 use crate::utils::regex::hints::{SearchHints, SearchMetadata};
@@ -827,7 +827,6 @@ impl Grep {
         // position that a capped search reports to its caller.
         let config = &self.config;
         let count_only = config.count
-            && !config.invert
             && config.max_count.is_none()
             && !config.quiet
             && !config.files_with_matches
@@ -940,8 +939,16 @@ impl Grep {
                 }
             };
             if count_only && let Some(input) = &mut self.input {
+                if self.config.invert {
+                    // Count only the terminators before the matching line's
+                    // own terminator, or the entire gap after the last hit.
+                    let until = hit.map_or(scan.to + 1, |(_, end)| end);
+                    input.count += wide(memchr_iter(term, &hay[scan.pos..until]).count());
+                }
                 let Some((_, end)) = hit else { return true };
-                input.count += 1;
+                if !self.config.invert {
+                    input.count += 1;
+                }
                 scan.pos = end + 1;
                 scan.test = scan.pos;
                 continue;
@@ -1103,7 +1110,8 @@ impl Stream for Grep {
             }
             return Ok(());
         }
-        input.pending.extend_from_slice(block);
+        records::append(&mut input.pending, block)
+            .map_err(|_| StreamError::refusal(b"grep: memory exhausted", 2))?;
         if input.nul {
             for byte in &mut input.pending[start..] {
                 if *byte == 0 {
@@ -1480,6 +1488,28 @@ mod tests {
         let config = r#"{"patterns":["bc"],"syntax":"basic","byte_offsets":true}"#;
         let (out, _, _) = grep(config, &[b"x\na", b"bc\nzz\nb", b"c"]);
         assert_eq!(out, "2:abc\n9:bc\n");
+    }
+
+    #[test]
+    fn inverted_counts_skip_whole_gaps_across_input_and_budget_boundaries() {
+        let mut data = b"\nmiss\nhit hit\n".repeat(6000);
+        data.extend_from_slice(b"last");
+        for width in [11, 65536, data.len()] {
+            let chunks: Vec<_> = data.chunks(width).collect();
+            let (out, err, status) = grep(
+                r#"{"patterns":["hit"],"syntax":"basic","count":true,"invert":true}"#,
+                &chunks,
+            );
+            assert_eq!(out, "12001\n");
+            assert!(err.is_empty());
+            assert_eq!(status, 0);
+        }
+        let (out, _, status) = grep(
+            r#"{"patterns":["hit"],"syntax":"fixed","count":true,"invert":true,"null_data":true}"#,
+            &[b"a\0hit\0b\0hit hit\0"],
+        );
+        assert_eq!(out, "2\n");
+        assert_eq!(status, 0);
     }
 
     #[test]

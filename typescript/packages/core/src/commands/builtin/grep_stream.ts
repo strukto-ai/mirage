@@ -12,29 +12,19 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { encodeText } from '../../shell/bytes.ts'
+import { byteView, encodeText } from '../../shell/bytes.ts'
 import type { SharedInput } from '../../io/async_line_iterator.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import { materialize, type IOResult } from '../../io/types.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { StreamRefusal } from '../../rs/errors.ts'
-import { openStream, type OpenStream } from '../../rs/stream.ts'
+import { drained, openStream, type OpenStream } from '../../rs/stream.ts'
 import type { JsonValue } from '../../types.ts'
 import { concat } from '../../utils/bytes.ts'
 import { UsageError } from '../errors.ts'
 import { PROBE_BLOCK_BYTES, groupLine, type GrepFlags } from './grep_binary.ts'
 import type { SearchLookup } from './grep_pushdown.ts'
 import { RegexSyntax } from './types.ts'
-
-/** Bytes as the stream reads them: one character per byte. Mirrors Python's latin1. */
-export function latin1(data: Uint8Array): string {
-  // A piece at a time: spreading a large array overflows the call stack.
-  const piece = 8192
-  let text = ''
-  for (let offset = 0; offset < data.byteLength; offset += piece)
-    text += String.fromCharCode(...data.subarray(offset, offset + piece))
-  return text
-}
 
 /**
  * The mirage-rs grep stream's configuration for a command line; a null
@@ -67,7 +57,7 @@ export function streamConfig(
   const separator = groupLine(f)
   return {
     lookup,
-    patterns: patterns.map(latin1),
+    patterns: patterns.map((part) => byteView(part)),
     syntax,
     ignore_case: f.ignoreCase,
     word: f.wholeWord,
@@ -88,7 +78,7 @@ export function streamConfig(
     null_data: f.nullData === true,
     null: f.null === true,
     initial_tab: f.initialTab === true,
-    separator: separator === '' ? null : latin1(encodeText(separator)),
+    separator: separator === '' ? null : byteView(separator),
   }
 }
 
@@ -112,25 +102,13 @@ export async function openGrep(
 }
 
 /** Record the input's status and any notice as soon as they change. Mirrors Python's settle. */
-async function settle(stream: OpenStream, io: IOResult): Promise<void> {
+function settle(stream: OpenStream, io: IOResult): Promise<void> | void {
   io.exitCode = stream.status()
   const notice = stream.takeStderr()
-  if (notice.byteLength > 0) io.stderr = concat([await materialize(io.stderr), notice])
-}
-
-/** One call's output, then the rest of its work while it is busy. Mirrors Python's drained. */
-async function* drained(
-  stream: OpenStream,
-  output: Uint8Array,
-  io: IOResult,
-  budget: YieldBudget,
-): AsyncIterable<Uint8Array> {
-  for (;;) {
-    await settle(stream, io)
-    if (output.byteLength > 0) yield output
-    if (!stream.busy()) return
-    await budget.run()
-    output = stream.drain()
+  if (notice.byteLength > 0) {
+    return materialize(io.stderr).then((previous) => {
+      io.stderr = concat([previous, notice])
+    })
   }
 }
 
@@ -180,9 +158,9 @@ export async function* streamInput(
 ): AsyncIterable<Uint8Array> {
   const budget = new YieldBudget(signal)
   stream.begin({
-    label: latin1(encodeText(path)),
+    label: byteView(path),
     show_filename: showFilename,
-    list_label: listLabel === null ? null : latin1(encodeText(listLabel)),
+    list_label: listLabel === null ? null : byteView(listLabel),
     size,
     after_output: afterOutput,
   })
@@ -193,15 +171,31 @@ export async function* streamInput(
     // -m0 reads nothing.
     if (!stream.done() || consumeAll) {
       for await (const chunk of source) {
-        await budget.run()
+        const pending = budget.run()
+        if (pending !== undefined) await pending
         for (let offset = 0; offset < chunk.byteLength; offset += PROBE_BLOCK_BYTES) {
-          if (stream.done()) {
+          if ((offset > 0 || consumeAll) && stream.done()) {
             kept?.push(chunk.slice(offset))
             break
           }
-          await budget.run()
-          const block = chunk.subarray(offset, offset + PROBE_BLOCK_BYTES)
-          yield* drained(stream, stream.feed(block), io, budget)
+          if (offset > 0) {
+            const next = budget.run()
+            if (next !== undefined) await next
+          }
+          const block =
+            chunk.byteLength <= PROBE_BLOCK_BYTES
+              ? chunk
+              : chunk.subarray(offset, offset + PROBE_BLOCK_BYTES)
+          const output = stream.feed(block)
+          const notice = settle(stream, io)
+          if (notice !== undefined) await notice
+          if (output.byteLength > 0) yield output
+          if (stream.busy()) {
+            for await (const part of drained(stream, budget, undefined, true)) {
+              await settle(stream, io)
+              if (part.byteLength > 0) yield part
+            }
+          }
           if (shared !== null) kept = pastPosition(stream, kept, block, fed)
           fed += block.byteLength
         }
@@ -212,5 +206,8 @@ export async function* streamInput(
     if (shared !== null && kept !== null) shared.lines.unread(concat(kept))
     await closeQuietly(source)
   }
-  yield* drained(stream, stream.finish(), io, budget)
+  for await (const part of drained(stream, budget, stream.finish(), true)) {
+    await settle(stream, io)
+    if (part.byteLength > 0) yield part
+  }
 }

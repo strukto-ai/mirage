@@ -13,9 +13,7 @@ use std::slice;
 use serde::Deserialize;
 
 use crate::{
-    Stream, StreamError,
-    constants::{MAX_HELD, OUTPUT},
-    parse_config,
+    Stream, StreamError, commands::builtin::utils::records, constants::OUTPUT, parse_config,
 };
 use cost::{COST_BYTES, cost, lengths_cost, weight};
 use key::{Compare, Comparison, Found, Held};
@@ -337,18 +335,7 @@ impl Span for Numbered {
 }
 
 fn append(buffer: &mut Vec<u8>, input: &[u8]) -> Result<(), StreamError> {
-    let needed = buffer.len().saturating_add(input.len());
-    if needed > buffer.capacity() {
-        let grown = buffer
-            .capacity()
-            .saturating_mul(2)
-            .min(MAX_HELD + MAX_HELD / 2);
-        buffer
-            .try_reserve_exact(needed.max(grown) - buffer.len())
-            .map_err(|_| StreamError::refusal(b"sort: memory exhausted", 2))?;
-    }
-    buffer.extend_from_slice(input);
-    Ok(())
+    records::append(buffer, input).map_err(|_| StreamError::refusal(b"sort: memory exhausted", 2))
 }
 
 fn write_record(

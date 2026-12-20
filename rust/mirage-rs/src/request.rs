@@ -2,11 +2,13 @@
 //! for, and the host's answers, which awk, sed, split, csplit and od
 //! share.
 
+use std::borrow::Cow;
 #[cfg(feature = "gh")]
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
 
-use serde::Deserialize;
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Serializer};
 use serde_json::{Map, Value as Json};
 
 use crate::{Stream, StreamError};
@@ -246,7 +248,7 @@ pub(crate) enum Request {
 }
 
 /// Hand a payload on without copying it when nothing came before it.
-fn take_payload(data: &mut Vec<u8>, payload: &mut Vec<u8>) {
+pub(crate) fn take_payload(data: &mut Vec<u8>, payload: &mut Vec<u8>) {
     if data.is_empty() {
         std::mem::swap(data, payload);
     } else {
@@ -254,213 +256,218 @@ fn take_payload(data: &mut Vec<u8>, payload: &mut Vec<u8>) {
     }
 }
 
-#[cfg(feature = "gh")]
-fn pairs(items: &[(String, String)]) -> Json {
-    Json::Array(
-        items
-            .iter()
-            .map(|(key, value)| Json::Array(vec![key.as_str().into(), value.as_str().into()]))
-            .collect(),
-    )
+fn latin1(bytes: &[u8]) -> Cow<'_, str> {
+    match str::from_utf8(bytes) {
+        Ok(text) if text.is_ascii() => Cow::Borrowed(text),
+        _ => Cow::Owned(crate::byte_text(bytes)),
+    }
 }
 
-fn latin1(bytes: &[u8]) -> Json {
-    Json::String(crate::byte_text(bytes))
-}
-
-fn opening(put: &mut impl FnMut(&str, Json), path: &[u8], opening: Opening) {
+fn opening<M: SerializeMap>(header: &mut M, path: &[u8], opening: Opening) -> Result<(), M::Error> {
     match opening {
         Opening::Spool { fd, skip } => {
-            put("spool", fd.into());
+            header.serialize_entry("spool", &fd)?;
             if skip > 0 {
-                put("skip", skip.into());
+                header.serialize_entry("skip", &skip)?;
             }
         }
         Opening::Window { fd, skip, size } => {
-            put("spool", fd.into());
-            put("skip", skip.into());
-            put("size", size.into());
+            header.serialize_entry("spool", &fd)?;
+            header.serialize_entry("skip", &skip)?;
+            header.serialize_entry("size", &size)?;
         }
         Opening::Operand(operand) => {
-            put("path", latin1(path));
-            put("operand", operand.into());
+            header.serialize_entry("path", &latin1(path))?;
+            header.serialize_entry("operand", &operand)?;
         }
         Opening::Range(operand, skip, size) => {
-            put("path", latin1(path));
-            put("operand", operand.into());
-            put("skip", skip.into());
+            header.serialize_entry("path", &latin1(path))?;
+            header.serialize_entry("operand", &operand)?;
+            header.serialize_entry("skip", &skip)?;
             if let Some(size) = size {
-                put("size", size.into());
+                header.serialize_entry("size", &size)?;
             }
         }
         Opening::AsOperand => {
-            put("path", latin1(path));
-            put("as_operand", true.into());
+            header.serialize_entry("path", &latin1(path))?;
+            header.serialize_entry("as_operand", &true)?;
         }
         Opening::File => {
-            put("path", latin1(path));
-            put("file", true.into());
+            header.serialize_entry("path", &latin1(path))?;
+            header.serialize_entry("file", &true)?;
         }
-        Opening::Name => put("path", latin1(path)),
+        Opening::Name => header.serialize_entry("path", &latin1(path))?,
     }
+    Ok(())
 }
 
 impl Request {
     /// The request as the host reads it: its JSON header, its payload
     /// moved to `data`.
     pub(crate) fn encode(&mut self, data: &mut Vec<u8>) -> Vec<u8> {
-        let mut header = Map::new();
-        let mut put = |key: &str, value: Json| {
-            header.insert(key.to_owned(), value);
-        };
+        let mut out = Vec::with_capacity(64);
+        let mut serializer = serde_json::Serializer::new(&mut out);
+        let header = serializer
+            .serialize_map(None)
+            .expect("request header starts");
+        self.write_header(header, data)
+            .expect("request header serializes");
+        out
+    }
+
+    fn write_header<M: SerializeMap>(
+        &mut self,
+        mut header: M,
+        data: &mut Vec<u8>,
+    ) -> Result<M::Ok, M::Error> {
         match self {
             Request::Date {
                 zone,
                 instant,
                 year,
             } => {
-                put("op", "date".into());
-                put("zone", zone.clone().map_or(Json::Null, Json::String));
+                header.serialize_entry("op", "date")?;
+                header.serialize_entry("zone", zone)?;
                 if let Some(instant) = instant {
-                    put("instant", (*instant).into());
+                    header.serialize_entry("instant", instant)?;
                 }
                 if let Some(year) = year {
-                    put("year", (*year).into());
+                    header.serialize_entry("year", year)?;
                 }
             }
-            Request::Clock => put("op", "clock".into()),
+            Request::Clock => header.serialize_entry("op", "clock")?,
             Request::Read { fd, open, least } => {
-                put("op", "read".into());
-                put("fd", (*fd).into());
+                header.serialize_entry("op", "read")?;
+                header.serialize_entry("fd", fd)?;
                 if *least > 0 {
-                    put("least", (*least).into());
+                    header.serialize_entry("least", least)?;
                 }
                 if let Some((path, how)) = open {
-                    opening(&mut put, path, *how);
+                    opening(&mut header, path, *how)?;
                 }
             }
             Request::Close { fd } => {
-                put("op", "close".into());
-                put("fd", (*fd).into());
+                header.serialize_entry("op", "close")?;
+                header.serialize_entry("fd", fd)?;
             }
             Request::Fill {
                 spool,
                 open: (path, how),
             } => {
-                put("op", "fill".into());
-                opening(&mut put, path, *how);
-                put("into", (*spool).into());
+                header.serialize_entry("op", "fill")?;
+                opening(&mut header, path, *how)?;
+                header.serialize_entry("into", spool)?;
             }
             Request::Unlink { path } => {
-                put("op", "unlink".into());
-                put("path", latin1(path));
+                header.serialize_entry("op", "unlink")?;
+                header.serialize_entry("path", &latin1(path))?;
             }
             Request::Scratch { path } => {
-                put("op", "scratch".into());
-                put("path", latin1(path));
+                header.serialize_entry("op", "scratch")?;
+                header.serialize_entry("path", &latin1(path))?;
             }
             Request::Stat { path } => {
-                put("op", "stat".into());
-                put("path", latin1(path));
+                header.serialize_entry("op", "stat")?;
+                header.serialize_entry("path", &latin1(path))?;
             }
             Request::Mkdir { path } => {
-                put("op", "mkdir".into());
-                put("path", latin1(path));
+                header.serialize_entry("op", "mkdir")?;
+                header.serialize_entry("path", &latin1(path))?;
             }
             Request::Readlink { path } => {
-                put("op", "readlink".into());
-                put("path", latin1(path));
+                header.serialize_entry("op", "readlink")?;
+                header.serialize_entry("path", &latin1(path))?;
             }
             Request::Symlink { path, target } => {
-                put("op", "symlink".into());
-                put("path", latin1(path));
-                put("target", latin1(target));
+                header.serialize_entry("op", "symlink")?;
+                header.serialize_entry("path", &latin1(path))?;
+                header.serialize_entry("target", &latin1(target))?;
             }
             Request::Copy { from, to } => {
-                put("op", "copy".into());
-                put("path", latin1(from));
-                put("to", latin1(to));
+                header.serialize_entry("op", "copy")?;
+                header.serialize_entry("path", &latin1(from))?;
+                header.serialize_entry("to", &latin1(to))?;
             }
             Request::Rename { from, to } => {
-                put("op", "rename".into());
-                put("path", latin1(from));
-                put("to", latin1(to));
+                header.serialize_entry("op", "rename")?;
+                header.serialize_entry("path", &latin1(from))?;
+                header.serialize_entry("to", &latin1(to))?;
             }
             Request::Unread { data: payload } => {
-                put("op", "unread".into());
+                header.serialize_entry("op", "unread")?;
                 take_payload(data, payload);
             }
             Request::Rmdir { path } => {
-                put("op", "rmdir".into());
-                put("path", latin1(path));
+                header.serialize_entry("op", "rmdir")?;
+                header.serialize_entry("path", &latin1(path))?;
             }
             Request::Chmod { path, mode } => {
-                put("op", "chmod".into());
-                put("path", latin1(path));
-                put("mode", (*mode).into());
+                header.serialize_entry("op", "chmod")?;
+                header.serialize_entry("path", &latin1(path))?;
+                header.serialize_entry("mode", mode)?;
             }
             Request::Walls { times } => {
-                put("op", "walls".into());
-                put("times", times.clone().into());
+                header.serialize_entry("op", "walls")?;
+                header.serialize_entry("times", times)?;
             }
             Request::Utime { path, mtime, local } => {
-                put("op", "utime".into());
-                put("path", latin1(path));
-                put("mtime", (*mtime).into());
-                put("local", (*local).into());
+                header.serialize_entry("op", "utime")?;
+                header.serialize_entry("path", &latin1(path))?;
+                header.serialize_entry("mtime", mtime)?;
+                header.serialize_entry("local", local)?;
             }
             Request::Write {
                 path,
                 mode,
                 data: payload,
             } => {
-                put("op", "write".into());
-                put("path", latin1(path));
+                header.serialize_entry("op", "write")?;
+                header.serialize_entry("path", &latin1(path))?;
                 match mode {
-                    WriteMode::Truncate => put("append", false.into()),
-                    WriteMode::Append => put("append", true.into()),
-                    WriteMode::Create => put("create", true.into()),
-                    WriteMode::Whole => put("whole", true.into()),
-                    WriteMode::Replace => put("atomic", true.into()),
+                    WriteMode::Truncate => header.serialize_entry("append", &false)?,
+                    WriteMode::Append => header.serialize_entry("append", &true)?,
+                    WriteMode::Create => header.serialize_entry("create", &true)?,
+                    WriteMode::Whole => header.serialize_entry("whole", &true)?,
+                    WriteMode::Replace => header.serialize_entry("atomic", &true)?,
                     WriteMode::Spool { fd, skip } => {
-                        put("append", true.into());
-                        put("spool", (*fd).into());
+                        header.serialize_entry("append", &true)?;
+                        header.serialize_entry("spool", fd)?;
                         if *skip > 0 {
-                            put("skip", (*skip).into());
+                            header.serialize_entry("skip", skip)?;
                         }
                     }
                     WriteMode::Window { fd, skip, size } => {
-                        put("create", true.into());
-                        put("spool", (*fd).into());
-                        put("skip", (*skip).into());
-                        put("size", (*size).into());
+                        header.serialize_entry("create", &true)?;
+                        header.serialize_entry("spool", fd)?;
+                        header.serialize_entry("skip", skip)?;
+                        header.serialize_entry("size", size)?;
                     }
                     WriteMode::Slice { fd, skip, size } => {
-                        put("append", true.into());
-                        put("spool", (*fd).into());
-                        put("skip", (*skip).into());
-                        put("size", (*size).into());
+                        header.serialize_entry("append", &true)?;
+                        header.serialize_entry("spool", fd)?;
+                        header.serialize_entry("skip", skip)?;
+                        header.serialize_entry("size", size)?;
                     }
                 }
                 take_payload(data, payload);
             }
             Request::Flush { path } => {
-                put("op", "flush".into());
+                header.serialize_entry("op", "flush")?;
                 if let Some(path) = path {
-                    put("path", latin1(path));
+                    header.serialize_entry("path", &latin1(path))?;
                 }
             }
             Request::Spool { fd, data: payload } => {
-                put("op", "spool".into());
-                put("fd", (*fd).into());
+                header.serialize_entry("op", "spool")?;
+                header.serialize_entry("fd", fd)?;
                 take_payload(data, payload);
             }
             Request::Emit { fd, window } => {
-                put("op", "emit".into());
-                put("fd", (*fd).into());
+                header.serialize_entry("op", "emit")?;
+                header.serialize_entry("fd", fd)?;
                 if let Some((skip, size)) = window {
-                    put("skip", (*skip).into());
-                    put("size", (*size).into());
+                    header.serialize_entry("skip", skip)?;
+                    header.serialize_entry("size", size)?;
                 }
             }
             Request::Run {
@@ -468,13 +475,13 @@ impl Request {
                 stdin,
                 stdout,
             } => {
-                put("op", "run".into());
-                put("command", latin1(command));
+                header.serialize_entry("op", "run")?;
+                header.serialize_entry("command", &latin1(command))?;
                 if let Some(stdin) = stdin {
-                    put("stdin", (*stdin).into());
+                    header.serialize_entry("stdin", stdin)?;
                 }
                 if let Some(stdout) = stdout {
-                    put("stdout", (*stdout).into());
+                    header.serialize_entry("stdout", stdout)?;
                 }
             }
             #[cfg(feature = "gh")]
@@ -486,15 +493,15 @@ impl Request {
                 body,
                 raw_body,
             } => {
-                put("op", "http".into());
-                put("method", method.as_str().into());
-                put("path", path.as_str().into());
-                put("params", pairs(params));
-                put("headers", pairs(headers));
+                header.serialize_entry("op", "http")?;
+                header.serialize_entry("method", method)?;
+                header.serialize_entry("path", path)?;
+                header.serialize_entry("params", params)?;
+                header.serialize_entry("headers", headers)?;
                 if let Some(payload) = body {
-                    put("has_body", true.into());
+                    header.serialize_entry("has_body", &true)?;
                     if *raw_body {
-                        put("raw_body", true.into());
+                        header.serialize_entry("raw_body", &true)?;
                     }
                     take_payload(data, payload);
                 }
@@ -506,38 +513,38 @@ impl Request {
                 content_type,
                 bytes,
             } => {
-                put("op", "upload_attachment".into());
-                put("repository_id", repository_id.as_str().into());
-                put("name", name.as_str().into());
-                put("content_type", content_type.as_str().into());
+                header.serialize_entry("op", "upload_attachment")?;
+                header.serialize_entry("repository_id", repository_id)?;
+                header.serialize_entry("name", name)?;
+                header.serialize_entry("content_type", content_type)?;
                 take_payload(data, bytes);
             }
             #[cfg(feature = "gh")]
             Request::ReadFile { flag, path, option } => {
-                put("op", "read_file".into());
+                header.serialize_entry("op", "read_file")?;
                 if let Some(flag) = flag {
-                    put("flag", flag.as_str().into());
+                    header.serialize_entry("flag", flag)?;
                 }
                 if let Some(path) = path {
-                    put("path", path.as_str().into());
+                    header.serialize_entry("path", path)?;
                 }
-                put("option", option.as_str().into());
+                header.serialize_entry("option", option)?;
             }
             #[cfg(feature = "gh")]
-            Request::Now => put("op", "now".into()),
+            Request::Now => header.serialize_entry("op", "now")?,
             #[cfg(feature = "gh")]
             Request::Sleep { seconds } => {
-                put("op", "sleep".into());
-                put("seconds", (*seconds).into());
+                header.serialize_entry("op", "sleep")?;
+                header.serialize_entry("seconds", seconds)?;
             }
             Request::Memory { size } => {
-                put("op", "memory".into());
-                put("size", (*size).into());
+                header.serialize_entry("op", "memory")?;
+                header.serialize_entry("size", size)?;
             }
             #[cfg(feature = "gh")]
             Request::Jq { program, doc } => {
-                put("op", "jq".into());
-                put("program", program.as_str().into());
+                header.serialize_entry("op", "jq")?;
+                header.serialize_entry("program", program)?;
                 take_payload(data, doc);
             }
             #[cfg(feature = "gh")]
@@ -546,13 +553,13 @@ impl Request {
                 message,
                 code,
             } => {
-                put("op", "fail".into());
-                put("kind", (*kind).into());
-                put("message", message.as_str().into());
-                put("code", (*code).into());
+                header.serialize_entry("op", "fail")?;
+                header.serialize_entry("kind", kind)?;
+                header.serialize_entry("message", message)?;
+                header.serialize_entry("code", code)?;
             }
         }
-        serde_json::to_vec(&Json::Object(header)).unwrap_or_default()
+        header.end()
     }
 
     /// Whether the host writes to the output while doing it.
@@ -626,6 +633,9 @@ pub(crate) struct Reply {
 
 impl Reply {
     pub(crate) fn decode(reply: &[u8]) -> Result<Reply, String> {
+        if reply == b"{}" {
+            return Ok(Self::default());
+        }
         serde_json::from_slice(reply).map_err(|err| format!("bad stream reply: {err}"))
     }
 

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use super::errors::Fail;
 use super::package::{Pkg, relative};
 use super::tree::{self, Kid, Tree};
-use crate::request::{Opening, Request, failed, failure_text};
+use crate::request::{Opening, failed, failure_text};
 use crate::task::Host;
 
 /// An image as a picture embeds it.
@@ -149,27 +149,14 @@ fn image(bytes: Vec<u8>, ext: &'static str, content_type: &'static str) -> Image
 
 /// The file `name` names, read whole through the host.
 async fn read(host: &Host, name: &str) -> Result<Vec<u8>, String> {
-    let mut data = Vec::new();
-    let mut open = Some((name.as_bytes().to_vec(), Opening::File));
-    loop {
-        let (reply, mut chunk) = host
-            .ask(Request::Read {
-                fd: 11,
-                open: open.take(),
-                least: u64::MAX,
-            })
-            .await;
-        if failed(&reply) {
+    host.read_whole(11, name.as_bytes().to_vec(), Opening::File, failed)
+        .await
+        .map_err(|reply| {
             if reply.names(&["ENOENT", "ENOTDIR", "EISDIR"]) {
-                return Err(format!("Image file not found: {name}"));
+                return format!("Image file not found: {name}");
             }
-            return Err(String::from_utf8_lossy(&failure_text(&reply)).into_owned());
-        }
-        data.append(&mut chunk);
-        if reply.end {
-            return Ok(data);
-        }
-    }
+            String::from_utf8_lossy(&failure_text(&reply)).into_owned()
+        })
 }
 
 /// The extension of the last name in `path`, lowercased, without its dot.

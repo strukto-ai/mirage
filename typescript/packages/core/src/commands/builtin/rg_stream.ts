@@ -4,8 +4,8 @@ import { closeQuietly, discardStreams } from '../../io/stream.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { StreamRefusal } from '../../rs/errors.ts'
 import type { OpenStream } from '../../rs/stream.ts'
-import { openStream, openStreamSync } from '../../rs/stream.ts'
-import { encodeText } from '../../shell/bytes.ts'
+import { drained, openStream, openStreamSync } from '../../rs/stream.ts'
+import { byteView, encodeText } from '../../shell/bytes.ts'
 import type { JsonValue } from '../../types.ts'
 import { UsageError } from '../errors.ts'
 import { foldsCase, type RgFlags, type Tally, type Totals } from './rg_search.ts'
@@ -27,14 +27,6 @@ const ENC = new TextEncoder()
 
 export class RgProgram {
   constructor(readonly stream: OpenStream) {}
-}
-
-export function latin1(text: string): string {
-  const data = encodeText(text)
-  const pieces: string[] = []
-  for (let at = 0; at < data.length; at += 8192)
-    pieces.push(String.fromCharCode(...data.subarray(at, at + 8192)))
-  return pieces.join('')
 }
 
 export function streamConfig(
@@ -86,10 +78,10 @@ export function streamConfig(
     max_count: f.maxCount,
     context_after: f.contextAfter,
     context_before: f.contextBefore,
-    replace: f.replace === null ? null : latin1(f.replace),
-    context_separator: f.contextSeparator === null ? null : latin1(f.contextSeparator),
-    field_match_separator: latin1(f.fieldMatchSeparator),
-    field_context_separator: latin1(f.fieldContextSeparator),
+    replace: f.replace === null ? null : byteView(f.replace),
+    context_separator: f.contextSeparator === null ? null : byteView(f.contextSeparator),
+    field_match_separator: byteView(f.fieldMatchSeparator),
+    field_context_separator: byteView(f.fieldContextSeparator),
   }
 }
 
@@ -137,36 +129,23 @@ export class HeldOutput {
     private readonly tally: Tally,
   ) {}
 
-  /** Hold `output`, and hand on what is held once it reaches `OUTPUT_BYTES`. */
-  add(output: Uint8Array): readonly Uint8Array[] {
+  /** Hand on the held pieces once they reach the output threshold. */
+  add(output: Uint8Array): readonly Uint8Array[] | null {
     if (output.byteLength > 0) {
       this.parts.push(output)
       this.size += output.byteLength
     }
-    return this.size >= OUTPUT_BYTES ? this.take() : []
+    return this.size >= OUTPUT_BYTES ? this.take() : null
   }
 
   /** What is held, none when nothing is. */
-  take(): readonly Uint8Array[] {
-    if (this.parts.length === 0) return []
+  take(): readonly Uint8Array[] | null {
+    if (this.parts.length === 0) return null
     settle(this.stream, this.tally)
     const parts = this.parts
     this.parts = []
     this.size = 0
     return parts
-  }
-}
-
-async function* drained(
-  stream: OpenStream,
-  output: Uint8Array,
-  budget: YieldBudget,
-): AsyncGenerator<Uint8Array> {
-  for (;;) {
-    if (output.byteLength > 0) yield output
-    if (!stream.busy()) return
-    await budget.run()
-    output = stream.drain()
   }
 }
 
@@ -200,9 +179,10 @@ export async function* streamHaystack(
         : named || f.binary
           ? 'convert'
           : 'quit'
+  const shown = byteView(name)
   stream.begin({
-    name: latin1(name),
-    label: label === null ? null : latin1(label),
+    name: shown,
+    label: label === name ? shown : label === null ? null : byteView(label),
     binary_mode: binaryMode,
     encoding: f.encoding ?? 'auto',
     pipe,
@@ -210,27 +190,48 @@ export async function* streamHaystack(
   })
   const budget = new YieldBudget(signal)
   const held = new HeldOutput(stream, tally)
+  let finalPieces: readonly Uint8Array[] | null = null
   try {
     if (!stream.done()) {
       for await (const chunk of source) {
-        await budget.run()
+        const pending = budget.run()
+        if (pending !== undefined) await pending
+        if (chunk.byteLength === 0) continue
         for (let offset = 0; offset < chunk.byteLength; offset += BLOCK_BYTES) {
-          if (stream.done()) break
-          await budget.run()
-          const fed = stream.feed(chunk.subarray(offset, offset + BLOCK_BYTES))
-          for await (const output of drained(stream, fed, budget)) yield* held.add(output)
+          if (offset > 0) {
+            if (stream.done()) break
+            const next = budget.run()
+            if (next !== undefined) await next
+          }
+          const block =
+            chunk.byteLength <= BLOCK_BYTES ? chunk : chunk.subarray(offset, offset + BLOCK_BYTES)
+          const output = stream.feed(block)
+          const ready = output.byteLength > 0 ? held.add(output) : null
+          if (ready !== null) yield* ready
+          if (stream.busy()) {
+            for await (const part of drained(stream, budget)) {
+              const pieces = held.add(part)
+              if (pieces !== null) yield* pieces
+            }
+          }
         }
-        yield* held.take()
+        const rest = held.take()
+        if (rest !== null) yield* rest
         if (stream.done()) break
       }
     }
-    for await (const output of drained(stream, stream.finish(), budget)) yield* held.add(output)
-    yield* held.take()
+    for await (const output of drained(stream, budget, stream.finish())) {
+      const ready = held.add(output)
+      if (ready !== null) yield* ready
+    }
+    finalPieces = held.take()
+    if (finalPieces !== null) yield* finalPieces
   } catch (error) {
     await discardStreams(source)
     throw error
   } finally {
-    settle(stream, tally)
+    // A final piece already settled the tally before it reached the reader.
+    if (finalPieces === null) settle(stream, tally)
     await closeQuietly(source)
   }
 }

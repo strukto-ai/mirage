@@ -87,6 +87,9 @@ logger = logging.getLogger(__name__)
 # that name descriptor 0.
 STDIN_NAMES = frozenset({"-", *STDIN_PATHS})
 
+# Combine a batch only when all its fragments fit in one ordinary chunk.
+READ_BATCH = 256
+
 
 async def _spooled(spool: ByteSpool) -> AsyncIterator[bytes]:
     async with spool:
@@ -206,17 +209,17 @@ class StreamHost:
         if self.taken:
             return
         named = None if name is None else stdin_by_name(self.given, name)
-        if named is not None:
-            async for chunk in named:
-                yield chunk
-            return
-        if self.shared is None:
-            async for chunk in self.stdin:
-                yield chunk
+        budget = YieldBudget()
+        if named is not None or self.shared is None:
+            source = named if named is not None else self.stdin
+            async for chunk in source:
+                if chunk:
+                    yield chunk
+                else:
+                    await budget.run()
             return
         # Shared input arrives whole and is cut here, so what the stream
         # hands back takes the rest of its chunk with it.
-        budget = YieldBudget()
         while (whole := await self.shared.lines.read_chunk()) is not None:
             for offset in range(0, len(whole), CHUNK_SIZE):
                 await budget.run()
@@ -532,29 +535,38 @@ class StreamHost:
                 self.inputs[fd] = source
         if source is None:
             return Served({**opened, "end": True})
-        least = request.get("least")
-        ended = False
+        data: bytes | list[bytes] = b""
         try:
             chunk = await anext(source, None)
-            # A file read whole gathers chunks to `least` bytes a reply, the
-            # last of them sent with the end of the input.
-            if chunk is not None and isinstance(least, int):
-                parts, size = [chunk], len(chunk)
+            if chunk is not None:
+                least = request.get("least")
+                data = bytes(chunk)
+                if not isinstance(least, int) or len(data) >= least:
+                    return Served(opened, data)
+                # Keep full chunks separate, but bound the number of tiny
+                # fragments held until Rust takes a whole file.
+                parts, size = [data], len(data)
+                start = before = 0
+                budget = YieldBudget()
                 while size < least:
-                    if (more := await anext(source, None)) is None:
-                        ended = True
+                    if (chunk := await anext(source, None)) is None:
                         break
-                    parts.append(more)
-                    size += len(more)
-                chunk = b"".join(parts)
+                    parts.append(bytes(chunk))
+                    size += len(chunk)
+                    if len(parts) - start == READ_BATCH:
+                        await budget.run()
+                        if size - before <= CHUNK_SIZE:
+                            parts[start:] = [b"".join(parts[start:])]
+                        start, before = len(parts), size
+                data = parts[0] if len(parts) == 1 else parts
         except Exception as exc:
             del self.inputs[fd]
             return self._failed(fd, exc)
-        if chunk is None or ended:
+        if chunk is None:
             del self.inputs[fd]
             self.named.pop(fd, None)
-            return Served({**opened, "end": True}, bytes(chunk or b""))
-        return Served(opened, bytes(chunk))
+            opened["end"] = True
+        return Served(opened, data)
 
     async def _replace(
         self, path: PathSpec, atomic: bool, source: ByteSource

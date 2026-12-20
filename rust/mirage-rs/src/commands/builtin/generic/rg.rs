@@ -193,6 +193,17 @@ impl Config {
             self.granular() || self.counts() || self.count_matches
         }
     }
+
+    /// Only a line count can consume a whole run of confirmed lines
+    /// without collecting match positions or stopping within the run.
+    fn counts_lines(&self) -> bool {
+        self.count_only
+            && self.max_count.is_none()
+            && !self.quiet
+            && !self.files_only
+            && !self.files_without_match
+            && !self.needs_every_match()
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -2182,6 +2193,42 @@ enum Passed {
     Short,
 }
 
+/// Count confirmed lines in a bounded window without making a record per
+/// hit. Leave a candidate or an unfinished search to the ordinary matcher.
+#[inline(never)]
+fn count_lines(
+    program: &Program,
+    finder: &mut LineFinder,
+    lines: &[u8],
+    terminator: u8,
+    mut found: NextLine,
+    budget: &mut usize,
+) -> (usize, u64) {
+    let mut used = 0;
+    let mut hits = 0;
+    loop {
+        match found {
+            NextLine::Match(at) => {
+                let from = used + at;
+                used = memchr::memchr(terminator, &lines[from..])
+                    .map_or(lines.len(), |end| from + end + 1);
+                hits += 1;
+            }
+            NextLine::None => {
+                used = lines.len();
+                break;
+            }
+            NextLine::Candidate(_) | NextLine::Paused(_) => break,
+        }
+        if used == lines.len() || used >= *budget {
+            break;
+        }
+        found = program.next_line(finder, &lines[used..], terminator, budget);
+    }
+    *budget = budget.saturating_sub(used);
+    (used, hits)
+}
+
 impl Input {
     fn new(begin: Begin, config: &Config) -> Self {
         Self {
@@ -2304,6 +2351,18 @@ impl Input {
             || self.lines.at < self.gathered.len()
     }
 
+    /// Consume complete lines, including a final unterminated one.
+    fn advance(&mut self, bytes: usize, terminator: u8) -> u64 {
+        let span = &self.pending[..bytes];
+        let lines = memchr::memchr_iter(terminator, span).count() as u64
+            + u64::from(span.last() != Some(&terminator));
+        self.number += lines;
+        self.offset += bytes as u64;
+        self.tally.searched = self.offset;
+        self.pending.consume(bytes);
+        lines
+    }
+
     /// Pass the lines ahead that hold no match, as grep-searcher's fast
     /// line search passes them: `next_line` reads as many whole lines as
     /// half the budget reaches at once, every line before the one it stops
@@ -2342,7 +2401,19 @@ impl Input {
         if window == 0 {
             return Passed::Short;
         }
-        let found = program.next_line(finder, &pending[..window], terminator, budget);
+        let lines = &pending[..window];
+        let found = program.next_line(finder, lines, terminator, budget);
+        if config.counts_lines() {
+            let (used, hits) = count_lines(program, finder, lines, terminator, found, budget);
+            if used > 0 {
+                let lines = self.advance(used, terminator);
+                let selected = if config.invert { lines - hits } else { hits };
+                self.count += selected;
+                self.selected += selected;
+                self.tally.selected |= selected > 0;
+                return Passed::Lines;
+            }
+        }
         let (clear, alone, known) = match found {
             NextLine::Paused(at) => match line_start(pending, at.min(window - 1), terminator) {
                 0 => (
@@ -2380,10 +2451,7 @@ impl Input {
             }
         }
         if skip > 0 {
-            self.number += memchr::memchr_iter(terminator, &pending[..skip]).count() as u64;
-            self.offset += skip as u64;
-            self.tally.searched = self.offset;
-            self.pending.consume(skip);
+            self.advance(skip, terminator);
         }
         self.line_by_line = alone - skip;
         self.clear = if config.invert { clear } else { 0 };
@@ -3579,7 +3647,7 @@ impl Stream for Rg {
         self.haystack
             .as_mut()
             .expect("input has a haystack")
-            .feed(input, false);
+            .feed(input, false)?;
         self.drive(out)
     }
     fn feed_input(
@@ -3602,7 +3670,7 @@ impl Stream for Rg {
             self.haystack
                 .as_mut()
                 .expect("input has a haystack")
-                .feed(b"", true);
+                .feed(b"", true)?;
             self.ending = true;
         }
         self.drive(out)
@@ -3851,6 +3919,28 @@ mod tests {
         let mut metadata = Vec::new();
         stream.metadata(&mut metadata);
         (out, serde_json::from_slice(&metadata).unwrap())
+    }
+
+    #[test]
+    fn counting_confirmed_lines_agrees_with_searching_each_line() {
+        let mut data = b"hit hit\n\nmiss\nhit\r\n".repeat(850);
+        data.extend_from_slice(b"hit");
+        for pattern in ["hit", "hit|miss", "^$", "$", "h.+t", "absent"] {
+            for invert in [false, true] {
+                let config = json!({
+                    "pattern": pattern, "count_only": true, "invert": invert,
+                    "include_zero": true,
+                });
+                let expected = run_lines(&data, &config, 997, false);
+                for width in [17, super::WORK, 65536] {
+                    assert_eq!(
+                        run_lines(&data, &config, width, true),
+                        expected,
+                        "{config}, width {width}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

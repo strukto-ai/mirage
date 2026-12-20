@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 
 use serde::Deserialize;
 
+use crate::commands::builtin::utils::records;
 use crate::task::{self, Host};
 use crate::utils::utf8::next_lossy;
 use crate::utils::width::{TAB_WIDTH, char_width, is_space};
@@ -1265,11 +1266,10 @@ impl Stream for Column {
             .rows
             .saturating_mul(size_of::<Cell>())
             .saturating_add(self.text.len() + input.len());
-        if held > MAX_HELD {
+        if held > MAX_HELD || records::append(&mut self.text, input).is_err() {
             self.text = Vec::new();
             return Err(StreamError::refusal(OUT_OF_MEMORY, 1));
         }
-        self.text.extend_from_slice(input);
         Ok(())
     }
     fn end_input(&mut self, _: usize, out: &mut Vec<u8>) -> Result<(), StreamError> {

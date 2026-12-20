@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import MIRAGE_RS_WASM, { AHEAD } from '#mirage-rs-wasm'
-import { chunks } from '../io/cooperative.ts'
+import { CHUNK_SIZE, chunks } from '../io/cooperative.ts'
 import { SEALED } from '../io/pipe.ts'
 import type { util } from 'zod'
 import { YieldBudget } from '../io/yield_budget.ts'
@@ -42,9 +42,9 @@ interface Exports {
   mirage_rs_metadata(handle: number): number
   mirage_rs_take_stderr(handle: number): number
   mirage_rs_request(handle: number): number
-  mirage_rs_reserve(handle: number, len: number): number
-  mirage_rs_stage(handle: number, len: number): number
-  mirage_rs_respond(handle: number, replyLen: number): number
+  mirage_rs_header(handle: number): number
+  mirage_rs_release_request(handle: number): void
+  mirage_rs_respond(handle: number, len: number, dataLen: number): number
   mirage_rs_output(handle: number): number
   mirage_rs_output_len(handle: number): number
   mirage_rs_error(handle: number): number
@@ -70,6 +70,7 @@ const RECYCLE_BYTES =
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
+const EMPTY_REPLY = encoder.encode('{}')
 const movables = new WeakMap<Exports, Set<OpenStream>>()
 
 const logger = getLogger('mirage.rs.stream')
@@ -393,12 +394,19 @@ export class OpenStream {
   /** The host operation the stream waits on and the bytes it carries, null while it waits on none. */
   request(): [Record<string, util.JSONType>, Uint8Array] | null {
     return this.guard(() => {
-      const len = this.exports.mirage_rs_request(this.handle)
+      const { exports, handle } = this
+      const len = exports.mirage_rs_request(handle)
       if (len < 0) return null
-      const taken = this.collect(0, [])
-      const at = taken.byteLength - len
-      const header = JSON.parse(decoder.decode(taken.subarray(at))) as Record<string, util.JSONType>
-      return [header, taken.subarray(0, at)]
+      const size = exports.mirage_rs_output_len(handle)
+      try {
+        const header = new Uint8Array(exports.memory.buffer, exports.mirage_rs_header(handle), len)
+        const request = JSON.parse(decoder.decode(header)) as Record<string, util.JSONType>
+        const data =
+          size === 0 ? new Uint8Array() : bytesAt(exports, exports.mirage_rs_output(handle), size)
+        return [request, data]
+      } finally {
+        if (size + len > this.capacity) exports.mirage_rs_release_request(handle)
+      }
     })
   }
 
@@ -407,22 +415,28 @@ export class OpenStream {
     reply: Readonly<Record<string, util.JSONType>>,
     data: Uint8Array | readonly Uint8Array[],
   ): Uint8Array {
-    const header = encoder.encode(JSON.stringify(reply))
-    const parts = [...(data instanceof Uint8Array ? [data] : data), header]
+    const json = JSON.stringify(reply)
+    const header = json === '{}' ? EMPTY_REPLY : encoder.encode(json)
+    const size =
+      data instanceof Uint8Array
+        ? data.byteLength
+        : data.reduce((total, part) => total + part.byteLength, 0)
+    const len = size + header.byteLength
     return this.guard(() => {
-      this.exports.mirage_rs_reserve(
-        this.handle,
-        parts.reduce((size, part) => size + part.byteLength, 0),
-      )
-      for (const part of parts) {
-        for (let offset = 0; offset < part.byteLength; offset += this.capacity) {
-          const piece = part.subarray(offset, offset + this.capacity)
-          const window = this.exports.mirage_rs_input(this.handle)
-          new Uint8Array(this.exports.memory.buffer, window, piece.byteLength).set(piece)
-          this.exports.mirage_rs_stage(this.handle, piece.byteLength)
+      const { exports, handle } = this
+      const ptr =
+        len <= this.capacity ? exports.mirage_rs_input(handle) : exports.mirage_rs_args(len)
+      const buffer = new Uint8Array(exports.memory.buffer, ptr, len)
+      if (data instanceof Uint8Array) buffer.set(data)
+      else {
+        let offset = 0
+        for (const part of data) {
+          buffer.set(part, offset)
+          offset += part.byteLength
         }
       }
-      return this.collect(this.exports.mirage_rs_respond(this.handle, header.byteLength), [])
+      buffer.set(header, size)
+      return this.collect(exports.mirage_rs_respond(handle, len, size), [])
     })
   }
 
@@ -484,11 +498,9 @@ export class OpenStream {
 
   private collect(status: number, before: readonly Uint8Array[]): Uint8Array {
     const { exports, handle } = this
-    const output = bytesAt(
-      exports,
-      exports.mirage_rs_output(handle),
-      exports.mirage_rs_output_len(handle),
-    )
+    const len = exports.mirage_rs_output_len(handle)
+    const output =
+      len === 0 ? new Uint8Array() : bytesAt(exports, exports.mirage_rs_output(handle), len)
     if (status === 0) return output
     const message = decoder.decode(
       bytesAt(exports, exports.mirage_rs_error(handle), exports.mirage_rs_error_len(handle)),
@@ -529,36 +541,33 @@ export async function* serveRequests(
   signal?: AbortSignal,
 ): AsyncGenerator<Uint8Array> {
   const budget = new YieldBudget(signal)
-  for (;;) {
-    while (stream.busy()) {
-      await budget.run()
-      const output = stream.drain()
-      const said = stream.takeStderr()
-      try {
-        if (output.byteLength > 0) yield output
-      } finally {
-        if (!host.errors.closed) await host.errors.append(said)
+  let finished = false
+  while (!finished) {
+    let output: Uint8Array
+    if (stream.busy()) {
+      const pending = budget.run()
+      if (pending !== undefined) await pending
+      output = stream.drain()
+    } else {
+      const taken = stream.request()
+      if (taken === null) {
+        output = stream.finish()
+        finished = true
+      } else {
+        const pending = budget.run()
+        if (pending !== undefined) await pending
+        const served = await host.serve(...taken)
+        if (served.output !== undefined && served.output !== null)
+          yield* chunks(served.output, signal)
+        output = stream.respond(served.reply, served.data ?? [])
       }
     }
-    const taken = stream.request()
-    if (taken === null) break
-    await budget.run()
-    const served = await host.serve(...taken)
-    if (served.output !== undefined && served.output !== null) yield* chunks(served.output, signal)
-    const output = stream.respond(served.reply, served.data ?? new Uint8Array())
     const said = stream.takeStderr()
     try {
       if (output.byteLength > 0) yield output
     } finally {
-      if (!host.errors.closed) await host.errors.append(said)
+      if (said.byteLength > 0 && !host.errors.closed) await host.errors.append(said)
     }
-  }
-  const tail = stream.finish()
-  const said = stream.takeStderr()
-  try {
-    if (tail.byteLength > 0) yield tail
-  } finally {
-    if (!host.errors.closed) await host.errors.append(said)
   }
 }
 
@@ -668,16 +677,62 @@ export async function* runStream(
   yield* streamOutputChunks(stream, source, signal)
 }
 
-async function* drained(
+/** Join short reads up to one chunk without retaining the fragments. */
+async function* batches(
+  source: Uint8Array | AsyncIterable<Uint8Array>,
+  signal?: AbortSignal,
+): AsyncGenerator<Uint8Array> {
+  let pending: Uint8Array | undefined
+  let size = 0
+  for await (const part of chunks(source, signal)) {
+    if (pending !== undefined && size + part.byteLength > CHUNK_SIZE) {
+      yield pending.subarray(0, size)
+      pending = undefined
+      size = 0
+    }
+    if (part.byteLength === CHUNK_SIZE) yield part
+    else {
+      pending ??= new Uint8Array(CHUNK_SIZE)
+      pending.set(part, size)
+      size += part.byteLength
+      if (size === CHUNK_SIZE) {
+        yield pending
+        pending = undefined
+        size = 0
+      }
+    }
+  }
+  if (pending !== undefined) yield pending.subarray(0, size)
+}
+
+/** Batch input only for commands that read through EOF for one result. */
+export async function reduceStream(
+  kind: string,
+  config: Readonly<Record<string, util.JSONType>>,
+  source: Uint8Array | AsyncIterable<Uint8Array>,
+  signal?: AbortSignal,
+): Promise<Uint8Array> {
+  const parts: Uint8Array[] = []
+  const bounded = source instanceof Uint8Array ? chunks(source, signal) : batches(source, signal)
+  const stream = await openStream(kind, config)
+  for await (const part of feedStream(stream, bounded, signal)) parts.push(part)
+  return concat(parts)
+}
+
+/** Yield a step and its bounded drains. Include silent steps for commands
+ * which must report status or diagnostics before their next read. */
+export async function* drained(
   stream: OpenStream,
   budget: YieldBudget,
-  first: Uint8Array = new Uint8Array(),
+  first?: Uint8Array,
+  everyStep = false,
 ): AsyncGenerator<Uint8Array> {
-  if (first.byteLength > 0) yield first
+  if (first !== undefined && (first.byteLength > 0 || everyStep)) yield first
   while (stream.busy()) {
-    await budget.run()
+    const pending = budget.run()
+    if (pending !== undefined) await pending
     const output = stream.drain()
-    if (output.byteLength > 0) yield output
+    if (output.byteLength > 0 || everyStep) yield output
   }
 }
 
@@ -694,10 +749,12 @@ export async function* mergeOutput(
   const budget = new YieldBudget(signal)
   let output: Uint8Array = new Uint8Array()
   for (;;) {
-    yield* drained(stream, budget, output)
+    if (output.byteLength > 0) yield output
+    if (stream.busy()) yield* drained(stream, budget)
     const index = stream.wants()
     if (index === null) break
-    await budget.run()
+    const pending = budget.run()
+    if (pending !== undefined) await pending
     const chunk = await read(index)
     output = chunk === null ? stream.endInput(index) : stream.feedInput(index, chunk)
   }
@@ -731,16 +788,27 @@ export async function* chainOutput(
   }
 }
 
-export async function* streamOutputChunks(
+export function streamOutputChunks(
   stream: OpenStream,
   source: Uint8Array | AsyncIterable<Uint8Array>,
   signal?: AbortSignal,
   ownsStream = true,
 ): AsyncGenerator<Uint8Array> {
+  return feedStream(stream, chunks(source, signal), signal, ownsStream)
+}
+
+async function* feedStream(
+  stream: OpenStream,
+  bounded: AsyncIterable<Uint8Array>,
+  signal?: AbortSignal,
+  ownsStream = true,
+): AsyncGenerator<Uint8Array> {
   const budget = new YieldBudget(signal)
   try {
-    for await (const chunk of chunks(source, signal)) {
-      yield* drained(stream, budget, stream.feed(chunk))
+    for await (const chunk of bounded) {
+      const output = stream.feed(chunk)
+      if (output.byteLength > 0) yield output
+      if (stream.busy()) yield* drained(stream, budget)
       if (stream.done()) break
     }
     yield* drained(stream, budget, stream.finish())

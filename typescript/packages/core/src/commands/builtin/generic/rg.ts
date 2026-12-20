@@ -38,7 +38,7 @@ import { WalkLimitError } from '../../../errors/types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
-import { decodeText, encodeText, textView } from '../../../shell/bytes.ts'
+import { byteView, decodeText, encodeText, textView } from '../../../shell/bytes.ts'
 import { scanned } from '../../../rs/scan.ts'
 import { inlinePatterns, resolvePattern } from '../grep_pattern.ts'
 import { compiledHints, rgOriginals, type SearchBinding } from '../grep_pushdown.ts'
@@ -69,7 +69,6 @@ import {
   type RgProgram,
   formatOutput,
   formatMessage,
-  latin1,
   openRg,
   streamHaystack,
   totalsConfig,
@@ -943,9 +942,9 @@ function lead(
     summary: f.countOnly || f.countMatches || f.filesOnly || f.filesWithoutMatch || f.quiet,
     no_filename: f.noFilename,
     context: printsContext(f),
-    separator: f.contextSeparator === null ? null : latin1(f.contextSeparator),
-    label: label === null ? null : latin1(label),
-    terminator: latin1(recordEnd(f)),
+    separator: f.contextSeparator === null ? null : byteView(f.contextSeparator),
+    label: label === null ? null : byteView(label),
+    terminator: byteView(recordEnd(f)),
     null: f.null,
     printed,
     binary,
@@ -1302,7 +1301,7 @@ async function* searchAll(
       skipped ||= tally.skipped === true
       if (records) {
         if (chunks.length > 0) {
-          const begin = formatOutput(pat, { kind: 'begin', name: latin1(name) })
+          const begin = formatOutput(pat, { kind: 'begin', name: byteView(name) })
           const sent = begin.length + chunks.reduce((sum, c) => sum + c.length, 0)
           yield begin
           for (const chunk of chunks) yield chunk
@@ -1310,7 +1309,7 @@ async function* searchAll(
             totals.add(tally, sent, elapsed)
             yield formatOutput(pat, {
               kind: 'end',
-              name: latin1(name),
+              name: byteView(name),
               nul: tally.nul ?? null,
               selected: tally.selected,
               matches: tally.matches ?? 0,

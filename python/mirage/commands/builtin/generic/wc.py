@@ -1,7 +1,6 @@
 import functools
 import inspect
 from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
-from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Callable, TypeAlias
 
@@ -28,8 +27,7 @@ from mirage.errors.render import ZERO_LENGTH_NAME, fs_error_line
 from mirage.errors.types import BadDescriptorError
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.types import ByteSource, IOResult, PathRecord, SizedInput
-from mirage.rs import run_stream
-from mirage.rs.stream import open_stream
+from mirage.rs.stream import open_stream, reduce_stream
 from mirage.shell.bytes import byte_view, decode_text, encode_text
 from mirage.types import FileType, JsonValue, PathSpec, PolymorphicReadFn
 from mirage.utils.quote import shell_quote, shell_quote_always
@@ -165,8 +163,7 @@ async def wc(
     }
     if flags is not None and not any(config.values()):
         config.update(lines=True, words=True, bytes=True)
-    async with aclosing(run_stream("wc", config, src)) as parts:
-        report = b"".join([part async for part in parts])
+    report = await reduce_stream("wc", config, src)
     lines, words, bytes_count, chars, max_len = (
         int(value) for value in report.split()
     )

@@ -59,7 +59,6 @@ from mirage.commands.builtin.rg_stream import (
     RgProgram,
     format_message,
     format_output,
-    latin1,
     open_rg,
     stream_haystack,
     totals_config,
@@ -99,7 +98,7 @@ from mirage.io.types import (
 from mirage.rs.scan import scanned
 from mirage.rs.stream import close_stream
 from mirage.runtime.types import DispatchFn, ShellFn
-from mirage.shell.bytes import decode_text, encode_text, text_view
+from mirage.shell.bytes import byte_view, decode_text, encode_text, text_view
 from mirage.shell.constants import NOT_FOUND_STATUS
 from mirage.shell.join import shell_join
 from mirage.types import (
@@ -1219,8 +1218,8 @@ def _lead(
         "context": prints_context(f),
         "separator": None
         if f.context_separator is None
-        else latin1(f.context_separator),
-        "label": None if label is None else latin1(label),
+        else byte_view(f.context_separator),
+        "label": None if label is None else byte_view(label),
         "terminator": record_end(f).decode("latin-1"),
         "null": f.null,
         "printed": printed,
@@ -1612,7 +1611,7 @@ async def _search_all(
             if records:
                 if chunks:
                     begin = format_output(
-                        pat, {"kind": "begin", "name": latin1(name)}
+                        pat, {"kind": "begin", "name": byte_view(name)}
                     )
                     sent = len(begin) + sum(len(c) for c in chunks)
                     yield begin
@@ -1624,7 +1623,7 @@ async def _search_all(
                             pat,
                             {
                                 "kind": "end",
-                                "name": latin1(name),
+                                "name": byte_view(name),
                                 "nul": tally.nul,
                                 "selected": tally.selected,
                                 "matches": tally.matches,

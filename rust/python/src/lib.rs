@@ -7,7 +7,8 @@ mod text;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::pybacked::PyBackedBytes;
+use pyo3::types::{PyBytes, PyString};
 
 create_exception!(mirage._rs, StreamError, PyException);
 
@@ -143,25 +144,49 @@ impl Stream {
         PyBytes::new(py, &err)
     }
 
-    /// The host operation the stream waits on, as its JSON header and the
-    /// bytes it carries, or None while it waits on none.
+    /// Decode the JSON header directly into a Python string. Only the
+    /// payload needs a Python bytes object.
     fn request<'py>(
         &mut self,
         py: Python<'py>,
-    ) -> Option<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
+    ) -> PyResult<Option<(Bound<'py, PyString>, Bound<'py, PyBytes>)>> {
         let mut data = Vec::new();
-        let header = self.inner.request(&mut data)?;
-        Some((PyBytes::new(py, &header), PyBytes::new(py, &data)))
+        let Some(header) = self.inner.request(&mut data) else {
+            return Ok(None);
+        };
+        Ok(Some((
+            PyString::from_bytes(py, &header)?,
+            PyBytes::new(py, &data),
+        )))
     }
 
     /// Answer the request taken last with a JSON reply and its bytes.
     fn respond<'py>(
         &mut self,
         py: Python<'py>,
-        reply: &[u8],
+        reply: &str,
         data: &[u8],
     ) -> PyResult<Bound<'py, PyBytes>> {
-        self.step(py, |stream, out| stream.respond(reply, data, out))
+        self.step(py, |stream, out| {
+            stream.respond(reply.as_bytes(), data, out)
+        })
+    }
+
+    /// Gather a multipart read once, off the GIL, into the buffer a stream
+    /// reading a whole file can keep.
+    fn respond_parts<'py>(
+        &mut self,
+        py: Python<'py>,
+        reply: &str,
+        parts: Vec<PyBackedBytes>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        self.step(py, |stream, out| {
+            let mut data = Vec::with_capacity(parts.iter().map(|part| part.len()).sum());
+            for part in &parts {
+                data.extend_from_slice(part);
+            }
+            stream.respond_owned(reply.as_bytes(), data, out)
+        })
     }
 }
 

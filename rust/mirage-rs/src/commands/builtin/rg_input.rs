@@ -4,6 +4,7 @@ use encoding_rs::{CoderResult, Decoder, Encoding, UTF_8};
 use memchr::memchr;
 
 use crate::StreamError;
+use crate::commands::builtin::utils::records;
 
 const BLOCK: usize = 64 * 1024;
 
@@ -113,9 +114,9 @@ impl Haystack {
         })
     }
 
-    pub(crate) fn feed(&mut self, data: &[u8], last: bool) {
+    pub(crate) fn feed(&mut self, data: &[u8], last: bool) -> Result<(), StreamError> {
         if self.stopped {
-            return;
+            return Ok(());
         }
         let mut decoded = self.decode.feed(data, last);
         if self.filling {
@@ -123,7 +124,6 @@ impl Haystack {
                 self.newline = memchr(b'\n', &decoded).map(|at| self.held.len() + at);
             }
             let nul = memchr(0, &decoded).map(|at| self.held.len() + at);
-            self.held.extend_from_slice(&decoded);
             let end = if self.mode == "quit" {
                 self.newline.map(|at| (at / BLOCK + 1) * BLOCK)
             } else {
@@ -132,7 +132,7 @@ impl Haystack {
             if self.mode == "quit" && nul.is_some_and(|at| end.is_none_or(|end| at < end)) {
                 self.nul = nul.map(|at| at as u64);
                 self.stopped = true;
-                self.held.clear();
+                self.held = Vec::new();
                 self.ready.push_back(Read {
                     data: Vec::new(),
                     position: 0,
@@ -140,10 +140,16 @@ impl Haystack {
                     converted: false,
                     skipped: true,
                 });
-                return;
+                return Ok(());
+            }
+            if self.held.is_empty() {
+                self.held = decoded;
+            } else {
+                records::append(&mut self.held, &decoded)
+                    .map_err(|_| StreamError::refusal(b"rg: memory exhausted", 2))?;
             }
             if !last && end.is_none_or(|end| self.held.len() < end) {
-                return;
+                return Ok(());
             }
             self.filling = false;
             let mut held = std::mem::take(&mut self.held);
@@ -158,6 +164,7 @@ impl Haystack {
                 self.probe(block.to_vec(), false);
             }
         }
+        Ok(())
     }
 
     pub(crate) fn retire(&mut self) {
@@ -272,10 +279,11 @@ mod tests {
     #[test]
     fn walked_file_stops_at_nul_while_growing_its_first_read() {
         let mut input = Haystack::new("quit", "none", false).unwrap();
-        input.feed(&vec![b'x'; 10000], false);
+        input.feed(&vec![b'x'; 10000], false).unwrap();
         assert!(input.ready.is_empty());
-        input.feed(b"\0", false);
+        input.feed(b"\0", false).unwrap();
         assert!(input.stopped);
+        assert_eq!(input.held.capacity(), 0);
         let read = input.ready.pop_front().unwrap();
         assert!(read.skipped);
         assert_eq!(read.nul, Some(10000));
@@ -285,13 +293,13 @@ mod tests {
     fn walked_file_grows_to_the_first_newline_but_pipe_does_not_wait() {
         let mut input = Haystack::new("quit", "none", false).unwrap();
         for _ in 0..20 {
-            input.feed(&vec![b'y'; 8192], false);
+            input.feed(&vec![b'y'; 8192], false).unwrap();
             assert!(input.ready.is_empty());
         }
-        input.feed(b"\nz\n", true);
+        input.feed(b"\nz\n", true).unwrap();
         assert_eq!(input.ready.pop_front().unwrap().data.len(), 163843);
         let mut pipe = Haystack::new("quit", "none", true).unwrap();
-        pipe.feed(b"needle\n", false);
+        pipe.feed(b"needle\n", false).unwrap();
         assert_eq!(pipe.ready.pop_front().unwrap().data, b"needle\n");
     }
 }
