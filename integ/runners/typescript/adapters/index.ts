@@ -23,7 +23,6 @@ import * as lancedb from '@lancedb/lancedb'
 import { QdrantClient } from '@qdrant/js-client-rest'
 import { Workspace as BrowserWorkspace, OPFSVFS } from '@struktoai/mirage-browser'
 import { AST_GREP } from '@struktoai/mirage-core/clis/ast_grep'
-import { TEAM_ISSUES_QUERY } from '@struktoai/mirage-core/core/linear/queries'
 import { TrelloConfig } from '@struktoai/mirage-core/core/trello/config'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { ScriptSource } from '@struktoai/mirage-core/runtime/types'
@@ -540,7 +539,9 @@ async function openRam(target: Target, options?: OpenOptions): Promise<Open> {
     const { graphql } = await resetLinear()
     await ws.addTools({
       tracker: {
-        source: { graphql: TEAM_ISSUES_QUERY },
+        source: {
+          graphql: readFileSync(join(integRoot(), 'tools/graphql/team-issues.graphql'), 'utf8'),
+        },
         config: { base_url: graphql, headers: { Authorization: 'integ-key' } },
       },
     })

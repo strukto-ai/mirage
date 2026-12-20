@@ -65,7 +65,6 @@ from mirage.core.databricks_volume.path import configured_root
 from mirage.core.email.config import EmailConfig
 from mirage.core.github.client import GitHubApiError, github_request
 from mirage.core.hf_hub.commit import Addition, commit
-from mirage.core.linear.queries import TEAM_ISSUES_QUERY
 from mirage.runtime.types import ScriptSource
 from mirage.types import JsonValue, PathSpec, ReadSpec, WritePolicy
 from mirage.utils.clock import ManualClock
@@ -3580,9 +3579,15 @@ async def install_target_tools(
         return
     for name in target.get("clis", []):
         if isinstance(service, LinearService) and name == "tracker":
+            document = (
+                Path(__file__).resolve().parents[3]
+                / "tools/graphql/team-issues.graphql"
+            )
             tools = {
                 name: {
-                    "source": {"graphql": TEAM_ISSUES_QUERY},
+                    "source": {
+                        "graphql": document.read_text(encoding="utf-8")
+                    },
                     "config": {
                         "base_url": service.graphql,
                         "headers": {"Authorization": "integ-key"},

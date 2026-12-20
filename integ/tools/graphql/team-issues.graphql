@@ -1,0 +1,8 @@
+query TeamIssues($teamId: String!, $first: Int!, $after: String, $filter: IssueFilter) {
+  team(id: $teamId) {
+    issues(first: $first, after: $after, filter: $filter) {
+      nodes { identifier title }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
