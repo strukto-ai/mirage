@@ -4,6 +4,7 @@ from mirage.io import IOResult
 from mirage.io.stream import materialize
 from mirage.io.types import ByteSource
 from mirage.shell.call_stack import CallStack
+from mirage.shell.console import JobConsole
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -27,6 +28,7 @@ class FakeShell:
         self.lines: list[str] = []
         self.stdins: list[ByteSource | None] = []
         self.stacks: list[CallStack | None] = []
+        self.sinks: list[JobConsole | None] = []
         self.exit_code = exit_code
         self.stdout = stdout
 
@@ -36,10 +38,12 @@ class FakeShell:
         session_id: str,
         stdin: ByteSource | None = None,
         call_stack: CallStack | None = None,
+        sink: JobConsole | None = None,
     ) -> IOResult:
         self.lines.append(line)
         self.stdins.append(stdin)
         self.stacks.append(call_stack)
+        self.sinks.append(sink)
         return IOResult(stdout=self.stdout, exit_code=self.exit_code)
 
 
@@ -248,6 +252,18 @@ async def test_run_mode_passes_stdin():
 
 
 @pytest.mark.asyncio
+async def test_run_mode_writes_where_the_statement_writes():
+    # The target writes into the statement's sink as it runs, as eval's
+    # line does, so `command yes | head -n1` ends once head has its line.
+    shell = FakeShell()
+    sink = JobConsole()
+    await handle_command_builtin(
+        shell, ["cat"], make_session(), make_registry(), sink=sink
+    )
+    assert shell.sinks == [sink]
+
+
+@pytest.mark.asyncio
 async def test_run_mode_masks_function_then_restores():
     session = make_session()
     body = ["<fn-body>"]
@@ -259,6 +275,7 @@ async def test_run_mode_masks_function_then_restores():
         session_id: str,
         stdin: ByteSource | None = None,
         call_stack: CallStack | None = None,
+        sink: JobConsole | None = None,
     ) -> IOResult:
         seen["masked"] = "cat" not in session.functions
         return IOResult(exit_code=0)
@@ -286,6 +303,7 @@ async def test_run_mode_masks_a_function_the_builtin_is_shadowed_by(
         session_id: str,
         stdin: ByteSource | None = None,
         call_stack: CallStack | None = None,
+        sink: JobConsole | None = None,
     ) -> IOResult:
         seen["masked"] = name not in session.functions
         return IOResult(exit_code=0)

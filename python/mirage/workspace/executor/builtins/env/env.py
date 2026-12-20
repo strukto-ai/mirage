@@ -24,6 +24,7 @@ from mirage.context import (
 from mirage.io.types import ByteSource
 from mirage.rs.session import ShellVars
 from mirage.shell.bytes import encode_text
+from mirage.shell.console import JobConsole
 from mirage.shell.constants import BIN_PREFIX
 from mirage.shell.join import shell_join
 from mirage.shell.variable import ShellVar
@@ -155,6 +156,7 @@ async def handle_env(
     args: list[str],
     session: SessionState,
     stdin: ByteSource | None = None,
+    sink: JobConsole | None = None,
 ) -> Result:
     """Run the ``env`` builtin (print environment or run a command).
 
@@ -163,14 +165,20 @@ async def handle_env(
     the session's sorted by name (mirage's pinned order where bash's
     follows its hash table), terminated per entry by newline or NUL
     (``-0``). With a command it runs it under the modified environment,
-    forwarding stdin, then restores the session environment. Missing
-    commands fail like GNU with the shell's own exit 127.
+    forwarding stdin, then restores the session environment. The command
+    writes where the statement writes, as it runs, since env execs it
+    onto its own descriptors: ``env yes | head -n1`` ends once head has
+    read its line, and its stderr keeps its place among its stdout
+    (``2>&1``). Missing commands fail like GNU with the shell's own exit
+    127.
 
     Args:
         execute_fn (Callable): shell evaluator for the inner command.
         args (list[str]): words after the ``env`` name.
         session (SessionState): shell session state.
         stdin (ByteSource | None): piped input forwarded to the command.
+        sink (JobConsole | None): where the statement writes, and so the
+            command; None returns its output.
     """
     child = env_child(args, session)
     if isinstance(child, str):
@@ -197,7 +205,10 @@ async def handle_env(
     token = set_program_invocation(session, f"env: '{quote_text(command[0])}'")
     try:
         io = await execute_fn(
-            shell_join(command), session_id=session.session_id, stdin=stdin
+            shell_join(command),
+            session_id=session.session_id,
+            stdin=stdin,
+            sink=sink,
         )
     finally:
         reset_caller(token)
@@ -213,5 +224,9 @@ async def env_builtin(call: BuiltinCall) -> Result:
         call (BuiltinCall): the invocation.
     """
     return await handle_env(
-        call.execute_fn, list(call.argv.args), call.context.session, call.stdin
+        call.execute_fn,
+        list(call.argv.args),
+        call.context.session,
+        call.stdin,
+        call.sink,
     )

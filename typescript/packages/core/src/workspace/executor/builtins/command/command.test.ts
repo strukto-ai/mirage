@@ -14,6 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { CallStack } from '../../../../shell/call_stack.ts'
+import { JobConsole } from '../../../../shell/console/job_console.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { ToolRegistry } from '../../../tools/registry.ts'
@@ -245,6 +246,26 @@ describe('handleCommandBuiltin run mode', () => {
     const piped = new TextEncoder().encode('piped\n')
     await handleCommandBuiltin(shell, ['cat'], makeSession(), makeRegistry(), piped)
     expect(shell).toHaveBeenCalledWith('cat', expect.objectContaining({ stdin: piped }))
+  })
+
+  it('writes where the statement writes', async () => {
+    // The target writes into the statement's sink as it runs, as eval's line
+    // does, so `command yes | head -n1` ends once head has its line.
+    const shell = vi.fn(() => Promise.resolve(new IOResult()))
+    const sink = new JobConsole()
+    await handleCommandBuiltin(
+      shell,
+      ['cat'],
+      makeSession(),
+      makeRegistry(),
+      null,
+      null,
+      undefined,
+      new Map(),
+      new Map(),
+      sink,
+    )
+    expect(shell).toHaveBeenCalledWith('cat', expect.objectContaining({ sink }))
   })
 
   it("runs the target in the caller's frames", async () => {

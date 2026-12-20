@@ -5,7 +5,10 @@ from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput
 from mirage.types import FileStat, FileType, PolicyDecision
 from mirage.workspace.executor.builtins.script import read_script_text
-from mirage.workspace.executor.builtins.script.script import run_input
+from mirage.workspace.executor.builtins.script.script import (
+    read_script_bytes,
+    run_input,
+)
 from mirage.workspace.session import SessionState
 
 
@@ -32,6 +35,28 @@ async def test_read_script_text_calls_a_directory_a_directory():
 
     with pytest.raises(IsADirectoryError):
         await read_script_text(dispatch, "/sub", session.cwd)
+
+
+@pytest.mark.asyncio
+async def test_read_script_bytes_samples_only_the_head_bash_looks_at():
+    # A binary check reads no more of a file than bash samples, and stops
+    # the read there, however long the file is.
+    pulled: list[int] = []
+
+    async def body():
+        for index in range(100):
+            pulled.append(index)
+            yield b"#" * 1024
+
+    async def dispatch(op, path, **kwargs):
+        if op == "stat":
+            return FileStat(name="big.sh", type=FileType.FILE), None
+        assert kwargs == {"stream": True}
+        return body(), None
+
+    head = await read_script_bytes(dispatch, "/big.sh", "/", sample=True)
+    assert head == b"#" * 80
+    assert pulled == [0]
 
 
 @pytest.mark.asyncio

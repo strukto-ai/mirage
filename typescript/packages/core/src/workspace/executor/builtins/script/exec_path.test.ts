@@ -33,6 +33,63 @@ function makeWs(): Workspace {
 }
 
 describe('direct path execution', () => {
+  it.each([
+    ['exec /work/binary', false],
+    ['exec /work/missing', false],
+    ['exec nosuch_zz', true],
+  ])(
+    'keeps the EXIT action of a failed %s only for a name it finds no file for',
+    async (line, cleanup) => {
+      // bash lets go of the shell's actions once it has a file to run, so an
+      // exec it then refuses ends the shell without its EXIT action; a name it
+      // finds no file for keeps it.
+      const ws = makeWs()
+      await ws.dispatch('write', '/work/binary', [
+        Uint8Array.from('\x7fELF\x02\x01\x01\0binary', (c) => c.charCodeAt(0)),
+      ])
+      await ws.shell('chmod +x /work/binary')
+      const result = await ws.shell(`(trap 'echo CLEANUP' EXIT; ${line}); echo rc=$?`)
+      expect(stdoutStr(result).includes('CLEANUP\n')).toBe(cleanup)
+    },
+  )
+
+  it.each([
+    ['exec /work/binary', false],
+    ['exec /work/missing', false],
+    ['exec /work/plain', false],
+    ['exec true', false],
+    ['exec nosuch_zz', true],
+  ])(
+    "gives back a function's caller actions after %s in it only if exec kept them",
+    async (line, kept) => {
+      // A function holds its caller's ERR and RETURN actions while it runs; an
+      // exec in it that let go of the shell's actions, whether its file then
+      // ran or not, leaves none to give back, as one outside a function leaves
+      // none, while a name it finds no file for keeps them.
+      const ws = makeWs()
+      await ws.dispatch('write', '/work/binary', [
+        Uint8Array.from('\x7fELF\x02\x01\x01\0binary', (c) => c.charCodeAt(0)),
+      ])
+      await ws.shell("chmod +x /work/binary; printf 'echo hi\\n' > /work/plain")
+      const ran = await ws.shell(
+        `trap 'echo ERR' ERR; trap 'echo RETURN' RETURN; f() { ${line}; }; f; echo AFTER`,
+      )
+      expect(stdoutStr(ran)).toBe('')
+      const result = await ws.shell('trap -p')
+      expect(stdoutStr(result)).toBe(
+        kept ? "trap -- 'echo ERR' ERR\ntrap -- 'echo RETURN' RETURN\n" : '',
+      )
+    },
+  )
+
+  it('runs a program named by its path as it writes', async () => {
+    // Mirage's own program under /usr/bin writes where the statement does, so
+    // `yes` there ends once head has read its line.
+    const ws = makeWs()
+    const result = await ws.shell('/usr/bin/yes | head -n1; echo "${PIPESTATUS[*]}"')
+    expect(stdoutStr(result)).toBe('y\n141 0\n')
+  })
+
   it('runs a script written to a mount', async () => {
     const ws = makeWs()
     await ws.shell("printf 'echo ran\\n' > /work/run.sh; chmod +x /work/run.sh")
@@ -270,6 +327,7 @@ it.each([
     'command /work/binary',
     'env /work/binary',
     'exec /work/binary',
+    'exec -c /work/binary',
     'bash /work/binary',
     'sh /work/binary',
   ]) {
@@ -283,7 +341,15 @@ it.each([
       ? '/work/binary: /work/binary: cannot execute binary file\n'
       : '/work/binary: cannot execute binary file: Exec format error\n'
     expect(stderrStr(result)).toBe(
-      /^(bash|sh|env|exec) /.test(command) ? message : `bash: line 1: ${message}`,
+      // bash's exec says it twice, the second time with the errno it is
+      // left with, which only -c leaves as the loader's.
+      command.startsWith('exec ')
+        ? `bash: line 1: ${message}bash: line 1: /work/binary: ${
+            command.includes(' -c ') ? 'Exec format error' : 'Success'
+          }\n`
+        : /^(bash|sh|env) /.test(command)
+          ? message
+          : `bash: line 1: ${message}`,
     )
     expect(stdoutStr(await ws.shell('echo alive'))).toBe('alive\n')
   }

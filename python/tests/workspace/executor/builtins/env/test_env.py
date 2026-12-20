@@ -4,6 +4,7 @@ import pytest
 
 from mirage.io import IOResult
 from mirage.io.stream import materialize
+from mirage.shell.console import JobConsole
 from mirage.shell.constants import DEFAULT_PATH
 from mirage.shell.variable import ManagedRef, ShellVar, VarAttr
 from mirage.workspace.executor.builtins.env import handle_env
@@ -94,6 +95,18 @@ async def test_env_run_form_forwards_stdin_and_restores_env():
 
 
 @pytest.mark.asyncio
+async def test_env_run_form_writes_where_the_statement_writes():
+    # env execs its command onto its own descriptors, so the command
+    # writes into the statement's sink as it runs: `env yes | head -n1`
+    # ends once head has its line, and stderr keeps its place (`2>&1`).
+    execute_fn = AsyncMock(return_value=IOResult(exit_code=0))
+    sink = JobConsole()
+    await handle_env(execute_fn, ["yes"], make_session(), sink=sink)
+    _, kwargs = execute_fn.call_args
+    assert kwargs["sink"] is sink
+
+
+@pytest.mark.asyncio
 async def test_env_run_form_drops_a_pending_managed_entry():
     # A still-unfetched managed entry is a scalar in waiting, so the
     # swapped scope drops it like any replaced scalar: surviving would
@@ -106,7 +119,7 @@ async def test_env_run_form_drops_a_pending_managed_entry():
     )
     inner: dict[str, ShellVar] = {}
 
-    async def execute_fn(command, session_id, stdin=None):
+    async def execute_fn(command, session_id, stdin=None, sink=None):
         inner.update(session.vars)
         return IOResult(exit_code=0)
 

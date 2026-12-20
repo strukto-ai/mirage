@@ -810,6 +810,10 @@ async function runTimed(
   context: EvaluationContext,
   stdin: ByteSource | null,
   callStack: CallStack,
+  // Where the statement writes: the pipeline writes there as it runs, and the
+  // report follows what it wrote before the next statement runs. Unset
+  // returns the report on the result.
+  sink?: JobConsole,
 ): Promise<RedirectResult> {
   const session = context.session
   const started = performance.now()
@@ -845,6 +849,7 @@ async function runTimed(
   }
   const [stdout, io, execNode] = ran
   if (portable !== null) io.stderr = reported(await io.materializeStderr(), portable)
+  if (sink !== undefined) return drained(sink, stdout, io, execNode)
   return [stdout, io, execNode]
 }
 
@@ -1312,15 +1317,16 @@ async function executeNodeBody(
 
   // A sink turns this walk from "return your output" into "write your
   // output". Sequencing constructs pass it to their children so each
-  // statement lands as it finishes, and a pipeline streams its last
-  // stage; everything else runs unchanged and has its result drained
-  // here. Only these kinds inherit a sink, so capture sites keep
-  // receiving their output as a value.
+  // statement lands as it finishes, a pipeline streams its last stage
+  // and a timed one writes before its report; everything else runs
+  // unchanged and has its result drained here. Only these kinds inherit
+  // a sink, so capture sites keep receiving their output as a value.
   if (
     sink !== undefined &&
     !STREAMING_KINDS.has(kind) &&
     kind !== NodeKind.COMMAND &&
     kind !== NodeKind.PIPELINE &&
+    kind !== NodeKind.TIMED &&
     kind !== NodeKind.REDIRECT &&
     kind !== NodeKind.VAR_ASSIGN &&
     kind !== NodeKind.VAR_ASSIGNS
@@ -1347,7 +1353,7 @@ async function executeNodeBody(
     )
 
   if (kind === NodeKind.TIMED) {
-    return runTimed(stream, node, context, stdin, callStack)
+    return runTimed(stream, node, context, stdin, callStack, sink)
   }
 
   if (kind === NodeKind.COMMENT) {

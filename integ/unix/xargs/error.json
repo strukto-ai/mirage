@@ -639,11 +639,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'a\\nb\\n' | xargs -n1 sh -c 'echo $0; exit 255'; echo code=$?; printf 'a\\nb\\n' | xargs -n1 sh -c 'exit 127'; echo code=$?; printf 'a\\nb\\n' | xargs -P2 -n1 sh -c 'sleep 0.3; echo $0; exit 255' | sort; echo \"code=${PIPESTATUS[1]}\"",
+      "command": "printf 'a\\nb\\n' | xargs -n1 sh -c 'echo $0; exit 255'; echo code=$?; printf 'a\\nb\\n' | xargs -n1 sh -c 'exit 127'; echo code=$?; printf 'a\\nb\\n' | xargs -P2 -n1 sh -c 'sleep 0.3; echo $0; exit 255' | sort; echo \"code=${PIPESTATUS[1]}\"; printf 'a\\nb\\n' | xargs -P2 -n1 sh -c 'echo $0; exit 255' | sort; echo \"code=${PIPESTATUS[1]}\"; { echo a; sleep 0.3; echo b; } | xargs -t -P2 -n1 sh -c 'echo ran $0; exit 255' 2>&1; echo code=$?; seq 5 | xargs -n1 sh -c 'echo $0; exit 255' 2>&1 | head -1; echo \"${PIPESTATUS[*]}\"",
       "expect": {
         "exit": 0,
-        "stdout": "a\ncode=124\ncode=123\na\nb\ncode=124\n",
-        "stderr": "xargs: sh: exited with status 255; aborting\nxargs: sh: exited with status 255; aborting\nxargs: sh: exited with status 255; aborting\n"
+        "stdout": "a\ncode=124\ncode=123\na\nb\ncode=124\na\nb\ncode=124\nsh -c 'echo ran $0; exit 255' a\nran a\nsh -c 'echo ran $0; exit 255' b\nxargs: sh: exited with status 255; aborting\ncode=124\n1\n0 141 0\n",
+        "stderr": "xargs: sh: exited with status 255; aborting\nxargs: sh: exited with status 255; aborting\nxargs: sh: exited with status 255; aborting\nxargs: sh: exited with status 255; aborting\nxargs: sh: exited with status 255; aborting\n"
       }
     },
     {
@@ -709,10 +709,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf \"a b 'c\" | xargs sh -c 'exit 1'; echo code=$?; printf 'a\\nb \"c\\n' | xargs -L1 sh -c 'exit 1'; echo code=$?",
+      "command": "printf \"a b 'c\" | xargs sh -c 'exit 1'; echo code=$?; printf 'a\\nb \"c\\n' | xargs -L1 sh -c 'exit 1'; echo code=$?; printf \"a b 'c\\n\" | xargs sh -c 'sleep 0.2; echo \"$@\"' sh 2>&1; echo code=$?; printf \"a\\nb 'c\\n\" | xargs -P2 -n1 sh -c 'sleep 0.2; exit 255' 2>&1; echo code=$?",
       "expect": {
         "exit": 0,
-        "stdout": "code=123\ncode=123\n",
+        "stdout": "code=123\ncode=123\nxargs: unmatched single quote; by default quotes are special to xargs unless you use the -0 option\na b\ncode=1\nxargs: unmatched single quote; by default quotes are special to xargs unless you use the -0 option\nxargs: sh: exited with status 255; aborting\nxargs: sh: exited with status 255; aborting\ncode=124\n",
         "stderr": "xargs: unmatched single quote; by default quotes are special to xargs unless you use the -0 option\nxargs: unmatched double quote; by default quotes are special to xargs unless you use the -0 option\n"
       }
     },
@@ -954,10 +954,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "echo x | xargs sh -c 'kill -9 $$'; echo rc=$?",
+      "command": "echo x | xargs sh -c 'kill -9 $$'; echo rc=$?; ( exec 3> >(true); wait $!; printf 'a\\n' | xargs sh -c 'echo err >&2; echo out' 2>&3; echo rc=$? ); ( trap '' PIPE; exec 3> >(true); wait $!; printf 'a\\n' | xargs sh -c 'echo err >&2; echo out' 2>&3; echo rc=$? )",
       "expect": {
         "exit": 0,
-        "stdout": "rc=125\n",
+        "stdout": "rc=125\nrc=141\nout\nrc=0\n",
         "stderr": "xargs: sh: terminated by signal 9\n"
       }
     },

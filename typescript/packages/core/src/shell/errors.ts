@@ -119,6 +119,10 @@ export class ExitSignal extends Error {
   // The program an `exec` replaced the shell with, whose actions went with
   // it.
   replaced: string | null = null
+  // Whether an `exec` raised it once it let go of the shell's actions, as
+  // bash does once it has a file to run, whether the file then runs or not:
+  // a function it unwinds gives back none it took from its caller.
+  cleared = false
   // Whether stdout is a nested line's (an `exec`'d program's, or an ERR or
   // RETURN action's that left), which the redirects the signal unwinds
   // through still route. An EXIT action's output goes around those

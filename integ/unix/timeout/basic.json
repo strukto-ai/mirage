@@ -505,10 +505,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "echo hi | timeout 1 cat; echo hi | timeout 1 wc -c",
+      "command": "echo hi | timeout 1 cat; echo hi | timeout 1 wc -c; timeout 5 sh -c 'echo err >&2; echo out; echo err2 >&2' 2>&1",
       "expect": {
         "exit": 0,
-        "stdout": "hi\n3\n",
+        "stdout": "hi\n3\nerr\nout\nerr2\n",
         "stderr": ""
       }
     },

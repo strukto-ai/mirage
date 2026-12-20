@@ -162,6 +162,11 @@ export async function handleExecPath(
           session,
           registry,
           stdin,
+          null,
+          undefined,
+          new Map(),
+          new Map(),
+          sink,
         ),
       ),
     )

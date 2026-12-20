@@ -136,15 +136,18 @@ class ExitSignal(Exception):
     before it applies the command's redirects, so that diagnostic goes
     around them; any other goes through the redirects it was written
     under. ``replaced`` names the program an ``exec`` replaced the shell
-    with, whose actions went with it. ``unrouted`` marks ``stdout`` as a
-    nested line's (an ``exec``'d program's, or an ERR or RETURN action's
-    that left), which the redirects the signal unwinds through still
-    route. An EXIT action's output goes around those redirects, as bash
-    runs it once the shell has unwound: ``cleanup`` is that output, the
-    end of ``stdout``. ``sourced`` marks one raised in text ``eval`` or
-    ``source`` ran: a forked stage or job reports its contained status
-    even for a simple command (``eval ': ${U?}' | cat`` is 1,
-    ``: ${U?} | cat`` 127). ``refused`` marks the end of a line whose
+    with, whose actions went with it. ``cleared`` marks one an ``exec``
+    raised once it let go of the shell's actions, as bash does once it
+    has a file to run, whether the file then runs or not: a function it
+    unwinds gives back none it took from its caller. ``unrouted`` marks
+    ``stdout`` as a nested line's (an ``exec``'d program's, or an ERR or
+    RETURN action's that left), which the redirects the signal unwinds
+    through still route. An EXIT action's output goes around those
+    redirects, as bash runs it once the shell has unwound: ``cleanup`` is
+    that output, the end of ``stdout``. ``sourced`` marks one raised in
+    text ``eval`` or ``source`` ran: a forked stage or job reports its
+    contained status even for a simple command (``eval ': ${U?}' | cat``
+    is 1, ``: ${U?} | cat`` 127). ``refused`` marks the end of a line whose
     substitution bash cannot parse, which an EXIT action ends without
     changing the status the shell leaves with.
     """
@@ -164,6 +167,7 @@ class ExitSignal(Exception):
         )
         self.expanding: int | None = None
         self.replaced: str | None = None
+        self.cleared = False
         self.unrouted = False
         self.cleanup = b""
         self.sourced = False

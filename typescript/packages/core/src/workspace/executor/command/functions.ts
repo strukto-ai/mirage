@@ -192,9 +192,9 @@ export async function runShellFunction(
       return [stdout, io, lastExec]
     })
   } catch (err) {
-    // An `exec` replaced the shell: the actions went with it, so the ones
-    // the body took from its caller do not come back.
-    if (err instanceof ExitSignal && err.replaced !== null) lifted = [null, null]
+    // An `exec` let go of the shell's actions, whether its file then ran or
+    // not, so the ones the body took from its caller do not come back.
+    if (err instanceof ExitSignal && err.cleared) lifted = [null, null]
     throw err
   } finally {
     ;[

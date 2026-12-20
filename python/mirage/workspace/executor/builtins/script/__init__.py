@@ -12,21 +12,46 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.workspace.executor.builtins.script.bash import (
-    handle_bash,
-    parse_bash_args,
-)
-from mirage.workspace.executor.builtins.script.exec_path import (
-    handle_exec_path,
-    shebang_words,
-)
-from mirage.workspace.executor.builtins.script.script import (
-    read_script_file,
-    read_script_text,
-    script_error,
-)
-from mirage.workspace.executor.builtins.script.source import handle_source
-from mirage.workspace.executor.builtins.script.types import BashArgs
+from typing import TYPE_CHECKING
+
+from mirage.utils.loader import lazy_exports
+
+if TYPE_CHECKING:
+    from mirage.workspace.executor.builtins.script.bash import (
+        handle_bash,
+        parse_bash_args,
+    )
+    from mirage.workspace.executor.builtins.script.exec_path import (
+        handle_exec_path,
+        shebang_words,
+    )
+    from mirage.workspace.executor.builtins.script.script import (
+        read_script_file,
+        read_script_text,
+        script_error,
+    )
+    from mirage.workspace.executor.builtins.script.source import (
+        handle_source,
+    )
+    from mirage.workspace.executor.builtins.script.types import BashArgs
+
+_EXPORTS: dict[str, tuple[str, ...]] = {
+    "mirage.workspace.executor.builtins.script.bash": (
+        "handle_bash",
+        "parse_bash_args",
+    ),
+    "mirage.workspace.executor.builtins.script.exec_path": (
+        "handle_exec_path",
+        "shebang_words",
+    ),
+    "mirage.workspace.executor.builtins.script.script": (
+        "read_script_file",
+        "read_script_text",
+        "script_error",
+    ),
+    "mirage.workspace.executor.builtins.script.source": ("handle_source",),
+    "mirage.workspace.executor.builtins.script.types": ("BashArgs",),
+}
 
 __all__ = [
     "BashArgs",
@@ -39,3 +64,5 @@ __all__ = [
     "script_error",
     "shebang_words",
 ]
+
+__getattr__ = lazy_exports(__name__, _EXPORTS)

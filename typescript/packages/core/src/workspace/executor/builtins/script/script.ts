@@ -16,6 +16,7 @@ import { resolvePathStat } from '../../../../commands/builtin/utils/paths.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { eisdir, fsStrerror } from '../../../../errors/fs.ts'
 import type { SharedInput } from '../../../../io/async_line_iterator.ts'
+import { readPrefix } from '../../../../io/cooperative.ts'
 import { checkMemory } from '../../../../io/memory.ts'
 import { asyncChain } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
@@ -62,6 +63,10 @@ export function scriptError(
   ]
 }
 
+// The head of a file bash samples before it runs it, which tells a binary from
+// a script (`isBinary`).
+const SAMPLE_BYTES = 80
+
 /**
  * Read a script file through the op dispatcher.
  *
@@ -78,16 +83,22 @@ export function scriptError(
  * such file".
  *
  * The caller owns the diagnostic: `source` and a nested shell word the same
- * failure differently and exit differently on it.
+ * failure differently and exit differently on it. With `sample` only the head
+ * bash samples (`SAMPLE_BYTES`) is read, and the read stops there.
  */
 export async function readScriptBytes(
   dispatch: DispatchFn,
   path: string,
   cwd: string,
+  sample = false,
 ): Promise<Uint8Array> {
   const scope = toScope(resolvePath(path, cwd))
   const stat = await resolvePathStat(dispatch, scope)
   if (stat !== null && stat.type === FileType.DIRECTORY) throw eisdir(path)
+  if (sample) {
+    const [stream] = await dispatch('read', scope, [], { stream: true })
+    return readPrefix((stream as ByteSource | null) ?? new Uint8Array(), SAMPLE_BYTES)
+  }
   const [data] = await dispatch('read', scope)
   if (data === null || data === undefined) return new Uint8Array()
   return materialize(data as ByteSource)
@@ -115,7 +126,7 @@ export function isBinary(data: Uint8Array): boolean {
   // Bash checks ELF magic and NUL before the first newline in its
   // initial 80-byte sample, not whether the entire file is UTF-8.
   if (data[0] === 0x7f && data[1] === 0x45 && data[2] === 0x4c && data[3] === 0x46) return true
-  for (const byte of data.subarray(0, 80)) {
+  for (const byte of data.subarray(0, SAMPLE_BYTES)) {
     if (byte === 0x0a) break
     if (byte === 0) return true
   }
