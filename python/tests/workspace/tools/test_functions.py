@@ -1223,6 +1223,51 @@ async def test_hidden_cli_is_unavailable_in_a_nested_shell() -> None:
 
 
 @pytest.mark.asyncio
+async def test_hidden_openapi_cli_keeps_argument_rules() -> None:
+    async with served_openapi() as api:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            config = {"spec": api.spec_url, "base_url": api.url}
+            ws.register_cli(
+                "items",
+                await openapi_cli(config),
+                config,
+                shell=False,
+                mcp=True,
+            )
+            session = await ws.session(
+                "restricted",
+                profile={
+                    "commands": {
+                        "items": {
+                            "create-item": {
+                                "--name": {"values": {"admin": "deny"}}
+                            }
+                        }
+                    }
+                },
+            )
+            create = session.tools.mcp["mcp__items__create_item"]
+            blocked = await create.execute({"name": "admin"})
+            assert blocked.is_error and "Permission denied" in blocked.text
+            result = await session.tools.code_execute(
+                "monty",
+                'print((await mcp__items__create_item(name="admin"))["isError"])',
+            )
+            assert result.text == "True\n"
+            assert api.requests == []
+            assert not (await create.execute({"name": "pear"})).is_error
+            assert [json.loads(r["body"]) for r in api.requests] == [
+                {"name": "pear"}
+            ]
+            assert (
+                await session.shell("items create-item --name=pear")
+            ).exit_code == 127
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_hidden_mcp_cli_keeps_argument_rules() -> None:
     async with served_mcp() as mcp:
         ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])

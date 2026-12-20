@@ -116,6 +116,8 @@ type, so Mirage leaves that type open.
 - Non-null variables without defaults are required. Omit a variable to use
   its GraphQL default. Direct tool calls accept explicit `null` for nullable
   variables and list items. For example, `after` accepts a cursor or `null`.
+- Direct calls accept a string or an integer for an `ID`. Shell flags keep
+  IDs as text, so `--id 007` sends `"007"`.
 - In the shell, use repeated flags for lists of strings or numbers and JSON
   for input objects. Scalar flags and repeated values cannot carry an
   explicit `null`.

@@ -21,6 +21,8 @@ export interface GraphQLOperation {
   readonly operationId: string
   readonly description: string
   readonly inputSchema: Readonly<Record<string, JsonValue>>
+  /** The same variables with IDs read as text. */
+  readonly flagSchema: Readonly<Record<string, JsonValue>>
   readonly outputSchema: Readonly<Record<string, JsonValue>> | null
 }
 

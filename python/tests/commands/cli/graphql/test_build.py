@@ -50,7 +50,7 @@ async def test_queries_keep_their_alias_and_policy_across_restore() -> None:
         assert hit["readOnlyHint"] is True
         assert hit["inputSchema"] == {
             "type": "object",
-            "properties": {"teamId": {"type": "string"}},
+            "properties": {"teamId": {"type": ["string", "integer"]}},
             "required": ["teamId"],
         }
         assert hit["outputSchema"] == {

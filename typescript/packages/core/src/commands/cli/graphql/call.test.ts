@@ -59,11 +59,35 @@ it('keeps the document fixed and passes typed variables across interfaces', asyn
     expect(execute.mock.calls[1]?.slice(0, 3)).toEqual([DOCUMENT, 'ListTeams', { first: 2 }])
     expect((await ws.tools.call(name, { first: null })).isError).toBe(true)
     expect(execute).toHaveBeenCalledTimes(2)
-    for (const variables of [{ teamIds: null, active: null }, { teamIds: ['a', null] }]) {
+    for (const variables of [{ teamIds: null, active: null }, { teamIds: ['a', 123, null] }]) {
       expect((await ws.tools.call(name, variables)).isError).toBeFalsy()
       expect(execute.mock.lastCall?.slice(0, 3)).toEqual([DOCUMENT, 'ListTeams', variables])
     }
     expect(execute).toHaveBeenCalledTimes(4)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('accepts string and integer IDs and keeps shell IDs as text', async () => {
+  const document = 'query Team($id: ID!) { team(id: $id) { name } }'
+  const execute = vi
+    .spyOn(GraphQLAccessor.prototype, 'execute')
+    .mockResolvedValue({ team: { name: 'Work' } })
+  const ws = new Workspace({})
+  try {
+    await ws.addTools({ work: { ...TOOLS.work, source: { graphql: document } } })
+    const name = 'mcp__work__team'
+    for (const id of ['007', 123]) {
+      expect((await ws.tools.call(name, { id })).isError).toBeFalsy()
+      expect(execute.mock.lastCall?.slice(0, 3)).toEqual([document, 'Team', { id }])
+    }
+    expect((await ws.shell('work team --id 007')).exitCode).toBe(0)
+    expect(execute.mock.lastCall?.slice(0, 3)).toEqual([document, 'Team', { id: '007' }])
+    for (const id of [1.5, true, null]) {
+      expect((await ws.tools.call(name, { id })).isError).toBe(true)
+    }
+    expect(execute).toHaveBeenCalledTimes(3)
   } finally {
     await ws.close()
   }

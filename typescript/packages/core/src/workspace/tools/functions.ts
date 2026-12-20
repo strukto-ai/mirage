@@ -66,7 +66,7 @@ import { MCP_TOOL_NAMES, TOOL_NAMES } from './constants.ts'
 import { catalog, definitions, listing, search } from './search.ts'
 import { sourceOf, toolName } from './registry.ts'
 import type { Activity } from '../../utils/activity.ts'
-import type { CLIInvocation, CLIShell, ToolInstall } from './types.ts'
+import type { CLIInstall, CLIInvocation, CLIShell, ToolInstall } from './types.ts'
 
 const logger = getLogger('mirage.workspace.tools.functions')
 const DEC = new TextDecoder()
@@ -605,6 +605,13 @@ function opened(
   return out
 }
 
+function flagInputs(
+  schema: Readonly<Record<string, JsonValue>>,
+  operation: ToolFunction['operation'],
+): readonly FlagInput[] {
+  return flagLeaf('', '', operation && 'flagSchema' in operation ? operation.flagSchema : schema)[1]
+}
+
 /**
  * A subcommand built from a schema (an MCP tool, an OpenAPI operation, a
  * script's function), which takes that schema's object: as one option per
@@ -618,7 +625,7 @@ function sourced(
   flags: boolean,
   options: { operation?: ToolFunction['operation']; pythonContainers?: boolean } = {},
 ): ToolFunction {
-  const inputs = flags ? flagLeaf('', '', schema)[1] : null
+  const inputs = flags ? flagInputs(schema, options.operation) : null
   const properties = isRecord(schema.properties) ? schema.properties : {}
   const defaulted = new Set(
     Object.entries(properties)
@@ -688,6 +695,11 @@ export function functionsOf(install: ToolInstall): ToolFunction[] {
   })
 }
 
+/** A hidden CLI can cover every operation or only those needing file I/O. */
+function hasCliLeaf(install: ToolInstall, name: string): install is CLIInstall {
+  return 'cli' in install && Object.hasOwn(install.cli.handlers, name)
+}
+
 function* leavesOf(install: ToolInstall, key: string): Generator<ToolFunction> {
   const head = install.name
   const source = sourceOf(install)
@@ -720,7 +732,7 @@ function* leavesOf(install: ToolInstall, key: string): Generator<ToolFunction> {
         [head, operation.name],
         operation.description,
         operation.inputSchema,
-        cliOnly || ('cli' in install && install.shellEnabled !== false),
+        hasCliLeaf(install, operation.name),
         cliOnly ? {} : { operation },
       )
     }
@@ -1109,7 +1121,7 @@ function policyWords(
     (value) => value === null || (Array.isArray(value) && value.includes(null)),
   )
   const words = hasNull
-    ? flagWords(flagLeaf('', '', fn.inputSchema)[1], {}, [], options, new Set(), nulls)
+    ? flagWords(flagInputs(fn.inputSchema, fn.operation), {}, [], options, new Set(), nulls)
     : fn.lower(options)
   if (extra.length) words.push(compactJsonText(Object.fromEntries(extra)))
   return { words, nulls }
@@ -1235,16 +1247,14 @@ async function callStructured(
       return failure(`${fn.name}: invalid ${kind} arguments`)
     }
     const argv = tokens.slice(1)
+    const cliLeaf = hasCliLeaf(install, fn.words[1] ?? '')
     let grammar = registry
-    if ('cli' in install && install.shellEnabled === false) {
+    if (cliLeaf && install.shellEnabled === false) {
       grammar = Object.create(registry, {
         tools: { value: registry.tools.forCall(install) },
       }) as MountRegistry
     }
-    const reading =
-      'cli' in install && (install.shellEnabled !== false || fn.mcpTool)
-        ? readLine(grammar, name, argv, argv, session.cwd)
-        : null
+    const reading = cliLeaf ? readLine(grammar, name, argv, argv, session.cwd) : null
     if (
       reading &&
       (!reading.read ||

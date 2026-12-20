@@ -52,7 +52,7 @@ it('keeps the query alias and command policy across restore', async () => {
         readOnlyHint: true,
         inputSchema: {
           type: 'object',
-          properties: { teamId: { type: 'string' } },
+          properties: { teamId: { type: ['string', 'integer'] } },
           required: ['teamId'],
         },
         outputSchema: { type: 'object', properties: { team: {} } },

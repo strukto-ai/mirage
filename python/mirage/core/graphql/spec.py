@@ -39,23 +39,31 @@ _SCALARS = {
 }
 
 
-def _type_schema(node: TypeNode) -> dict[str, JsonValue]:
+def _type_schema(node: TypeNode, *, flags: bool) -> dict[str, JsonValue]:
     """Each GraphQL type, including each list element, is nullable unless marked !."""
     inner = node.type if isinstance(node, NonNullTypeNode) else node
     non_null = inner is not node
     if isinstance(inner, ListTypeNode):
         return {
             "type": "array" if non_null else ["array", "null"],
-            "items": _type_schema(inner.type),
+            "items": _type_schema(inner.type, flags=flags),
         }
     assert isinstance(inner, NamedTypeNode)
+    if inner.name.value == "ID" and not flags:
+        return {
+            "type": ["string", "integer"]
+            if non_null
+            else ["string", "integer", "null"],
+        }
     scalar = _SCALARS.get(inner.name.value)
     if scalar is None:
         return {"not": {"type": "null"}} if non_null else {}
     return {"type": scalar if non_null else [scalar, "null"]}
 
 
-def _input_schema(query: OperationDefinitionNode) -> dict[str, JsonValue]:
+def _input_schema(
+    query: OperationDefinitionNode, *, flags: bool
+) -> dict[str, JsonValue]:
     properties: dict[str, JsonValue] = {}
     required: list[JsonValue] = []
     for variable in query.variable_definitions or ():
@@ -64,7 +72,7 @@ def _input_schema(query: OperationDefinitionNode) -> dict[str, JsonValue]:
         name = variable.variable.name.value
         if name in properties:
             raise GraphQLSpecError("duplicate GraphQL variable")
-        schema = _type_schema(variable.type)
+        schema = _type_schema(variable.type, flags=flags)
         if variable.default_value is not None:
             schema["default"] = value_from_ast_untyped(variable.default_value)
         elif isinstance(variable.type, NonNullTypeNode):
@@ -133,7 +141,8 @@ def build_source(document: str) -> GraphQLSource:
                 name=name,
                 operation_id=operation_id,
                 description=f"GraphQL query {operation_id}",
-                input_schema=_input_schema(definition),
+                input_schema=_input_schema(definition, flags=False),
+                flag_schema=_input_schema(definition, flags=True),
                 output_schema=_output_schema(definition),
             )
         )

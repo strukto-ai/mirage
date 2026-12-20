@@ -29,7 +29,7 @@ export function buildCli(source: GraphQLSource): CLI {
   for (const op of source.operations) {
     let leaf
     try {
-      leaf = flagLeaf(op.name, op.description, op.inputSchema, HELP_LIMIT)
+      leaf = flagLeaf(op.name, op.description, op.flagSchema, HELP_LIMIT)
     } catch (error) {
       throw new GraphQLSpecError(`operation '${op.name}': ${(error as Error).message}`)
     }

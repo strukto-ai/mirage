@@ -74,11 +74,33 @@ async def test_calls_share_the_fixed_document_and_typed_inputs(
         assert execute.await_count == 2
         for variables in (
             {"teamIds": None, "active": None},
-            {"teamIds": ["a", None]},
+            {"teamIds": ["a", 123, None]},
         ):
             assert not (await ws.tools.call(name, variables)).is_error
             execute.assert_awaited_with(DOCUMENT, "ListTeams", variables)
         assert execute.await_count == 4
+
+
+@pytest.mark.asyncio
+async def test_id_inputs_accept_strings_and_integers_and_keep_shell_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = "query Team($id: ID!) { team(id: $id) { name } }"
+    execute = AsyncMock(return_value={"team": {"name": "Work"}})
+    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
+    with Workspace({}) as ws:
+        await ws.add_tools(
+            {"work": {**TOOLS["work"], "source": {"graphql": document}}}
+        )
+        name = "mcp__work__team"
+        for value in ("007", 123):
+            assert not (await ws.tools.call(name, {"id": value})).is_error
+            execute.assert_awaited_with(document, "Team", {"id": value})
+        assert (await ws.shell("work team --id 007")).exit_code == 0
+        execute.assert_awaited_with(document, "Team", {"id": "007"})
+        for invalid in (1.5, True, None):
+            assert (await ws.tools.call(name, {"id": invalid})).is_error
+        assert execute.await_count == 3
 
 
 class ActivePolicy(Policy):

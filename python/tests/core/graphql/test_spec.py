@@ -35,7 +35,7 @@ def test_named_queries_keep_the_document_and_response_keys() -> None:
     assert first.description == "GraphQL query ListPRsByID"
     assert first.input_schema == {
         "type": "object",
-        "properties": {"id": {"type": "string"}},
+        "properties": {"id": {"type": ["string", "integer"]}},
         "required": ["id"],
     }
     assert first.output_schema == {
@@ -99,7 +99,7 @@ def test_list_and_item_nullability_are_independent_of_default_values() -> None:
             "term": {"type": ["string", "null"], "default": None},
             "ids": {
                 "type": ["array", "null"],
-                "items": {"type": ["string", "null"]},
+                "items": {"type": ["string", "integer", "null"]},
                 "default": ["id", None],
             },
             "filter": {"default": None},

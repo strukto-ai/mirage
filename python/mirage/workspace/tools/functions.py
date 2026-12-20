@@ -19,7 +19,7 @@ import logging
 import re
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
-from typing import Literal
+from typing import Literal, TypeGuard
 
 import jsonschema
 from referencing import Registry
@@ -688,6 +688,15 @@ def _opened(
     return opened
 
 
+def _flag_inputs(
+    schema: Mapping[str, JsonValue],
+    operation: MCPTool | GraphQLOperation | OpenAPIOperation | None,
+) -> tuple[FlagInput, ...]:
+    if isinstance(operation, GraphQLOperation):
+        schema = operation.flag_schema
+    return flag_leaf("", "", schema)[1]
+
+
 def _sourced(
     name: str,
     words: tuple[str, ...],
@@ -724,7 +733,7 @@ def _sourced(
     lower = (
         functools.partial(
             flag_words,
-            flag_leaf("", "", schema)[1],
+            _flag_inputs(schema, operation),
             {},
             (),
             defaulted=defaulted,
@@ -821,6 +830,11 @@ def functions_of(install: ToolInstall) -> list[ToolFunction]:
     return result
 
 
+def _has_cli_leaf(install: ToolInstall, name: str) -> TypeGuard[CLIInstall]:
+    """A hidden CLI can cover every operation or only those needing file I/O."""
+    return isinstance(install, CLIInstall) and name in install.cli.handlers
+
+
 def _leaves_of(install: ToolInstall, key: str) -> Iterator[ToolFunction]:
     head = install.name
     source = source_of(install)
@@ -852,8 +866,7 @@ def _leaves_of(install: ToolInstall, key: str) -> Iterator[ToolFunction]:
                 (head, op.name),
                 op.description,
                 op.input_schema,
-                cli_only
-                or (isinstance(install, CLIInstall) and install.shell_enabled),
+                _has_cli_leaf(install, op.name),
                 operation=None if cli_only else op,
             )
         return
@@ -1328,7 +1341,7 @@ def _policy_words(
         value is None or (isinstance(value, list) and None in value)
         for value in options.values()
     ):
-        inputs = flag_leaf("", "", function.input_schema)[1]
+        inputs = _flag_inputs(function.input_schema, function.operation)
         switches: list[str] = []
         words = flag_words(inputs, {}, (), options, null_switches=switches)
         nulls = tuple(switches)
@@ -1450,9 +1463,7 @@ async def call_structured(
             return _failure(f"{function.name}: invalid {kind} arguments")
         argv = tokens[1:]
         reading = None
-        if isinstance(install, CLIInstall) and (
-            install.shell_enabled or function.mcp_tool is not None
-        ):
+        if _has_cli_leaf(install, function.words[1]):
             grammar = registry
             if not install.shell_enabled:
                 grammar = copy.copy(registry)

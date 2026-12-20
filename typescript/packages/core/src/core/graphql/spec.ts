@@ -35,27 +35,30 @@ const SCALARS = new Map([
 ])
 
 /** Each GraphQL type, including each list element, is nullable unless marked !. */
-function typeSchema(node: TypeNode): Record<string, JsonValue> {
+function typeSchema(node: TypeNode, flags: boolean): Record<string, JsonValue> {
   const nonNull = node.kind === Kind.NON_NULL_TYPE
   const inner = nonNull ? node.type : node
   if (inner.kind === Kind.LIST_TYPE) {
     return {
       type: nonNull ? 'array' : ['array', 'null'],
-      items: typeSchema(inner.type),
+      items: typeSchema(inner.type, flags),
     }
+  }
+  if (inner.name.value === 'ID' && !flags) {
+    return { type: nonNull ? ['string', 'integer'] : ['string', 'integer', 'null'] }
   }
   const scalar = SCALARS.get(inner.name.value)
   if (scalar === undefined) return nonNull ? { not: { type: 'null' } } : {}
   return { type: nonNull ? scalar : [scalar, 'null'] }
 }
 
-function inputSchema(query: OperationDefinitionNode): Record<string, JsonValue> {
+function inputSchema(query: OperationDefinitionNode, flags: boolean): Record<string, JsonValue> {
   const properties = Object.create(null) as Record<string, JsonValue>
   const required: string[] = []
   for (const variable of query.variableDefinitions ?? []) {
     const name = variable.variable.name.value
     if (Object.hasOwn(properties, name)) throw new GraphQLSpecError('duplicate GraphQL variable')
-    const schema = typeSchema(variable.type)
+    const schema = typeSchema(variable.type, flags)
     if (variable.defaultValue !== undefined) {
       schema.default = valueFromASTUntyped(variable.defaultValue) as JsonValue
     } else if (variable.type.kind === Kind.NON_NULL_TYPE) {
@@ -114,7 +117,8 @@ export function buildSource(document: string): GraphQLSource {
       name,
       operationId,
       description: `GraphQL query ${operationId}`,
-      inputSchema: inputSchema(definition),
+      inputSchema: inputSchema(definition, false),
+      flagSchema: inputSchema(definition, true),
       outputSchema: outputSchema(definition),
     })
   }

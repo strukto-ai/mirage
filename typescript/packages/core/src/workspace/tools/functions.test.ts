@@ -1087,6 +1087,37 @@ except NameError:
     }
   })
 
+  it('keeps argument rules for a hidden OpenAPI CLI', async () => {
+    const api = await servedOpenapi()
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      const config = { spec: api.specUrl, base_url: api.url }
+      ws.registerCli('items', await openapiCli(config), config, { shell: false, mcp: true })
+      const session = await ws.session('restricted', {
+        profile: SessionProfile({
+          commands: { items: { 'create-item': { '--name': { values: { admin: 'deny' } } } } },
+        }),
+      })
+      const create = session.tools.mcp.get('mcp__items__create_item')
+      if (!create) throw new Error('missing create_item')
+      const blocked = await create.execute({ name: 'admin' })
+      expect(blocked.isError).toBe(true)
+      expect(blocked.content[0]?.text).toContain('Permission denied')
+      const result = await session.tools.codeExecute(
+        'monty',
+        'print((await mcp__items__create_item(name="admin"))["isError"])',
+      )
+      expect(result.content[0]?.text).toBe('True\n')
+      expect(api.requests).toEqual([])
+      expect((await create.execute({ name: 'pear' })).isError).toBeFalsy()
+      expect(api.requests.map((r) => JSON.parse(r.body) as unknown)).toEqual([{ name: 'pear' }])
+      expect((await session.shell('items create-item --name=pear')).exitCode).toBe(127)
+    } finally {
+      await ws.close()
+      await api.close()
+    }
+  }, 30_000)
+
   it('keeps argument rules for a hidden MCP CLI', async () => {
     const mcp = await servedMcp()
     const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })

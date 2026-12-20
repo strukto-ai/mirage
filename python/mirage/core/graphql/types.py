@@ -26,6 +26,7 @@ class GraphQLOperation:
         operation_id (str): the query's exact name for operationName.
         description (str): the command's help text.
         input_schema (Mapping[str, JsonValue]): the query variables.
+        flag_schema (Mapping[str, JsonValue]): the same variables with IDs read as text.
         output_schema (Mapping[str, JsonValue] | None): the known keys of
             the response data, if any.
     """
@@ -34,6 +35,7 @@ class GraphQLOperation:
     operation_id: str
     description: str
     input_schema: Mapping[str, JsonValue]
+    flag_schema: Mapping[str, JsonValue]
     output_schema: Mapping[str, JsonValue] | None = None
 
 

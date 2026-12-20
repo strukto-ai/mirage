@@ -36,7 +36,7 @@ def build_cli(source: GraphQLSource) -> CLI:
     for op in source.operations:
         try:
             spec, inputs = flag_leaf(
-                op.name, op.description, op.input_schema, HELP_LIMIT
+                op.name, op.description, op.flag_schema, HELP_LIMIT
             )
         except ValueError as exc:
             raise GraphQLSpecError(f"operation {op.name!r}: {exc}") from None

@@ -29,7 +29,9 @@ from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.google.config import GoogleConfig
 from mirage.io import IOResult
+from mirage.types import MountMode
 from mirage.utils.clock import ManualClock
+from mirage.vfs.ram import RAMVFS
 from mirage.workspace.tools.registry import ToolRegistry
 from mirage.workspace.workspace.workspace import Workspace
 from tests.fixtures.openapi_server import SPEC, served_openapi
@@ -90,7 +92,7 @@ async def test_openapi_without_cli_distinguishes_null_from_omitted(
     schema = body["content"]["application/json"]["schema"]
     schema["properties"]["help"] = {"type": "string", "nullable": True}
     async with served_openapi(document) as api:
-        ws = Workspace({})
+        ws = Workspace({"/data": (RAMVFS(), MountMode.WRITE)})
         try:
             await ws.add_tools(
                 {
@@ -125,6 +127,18 @@ async def test_openapi_without_cli_distinguishes_null_from_omitted(
                 {"name": "pear"},
                 {"name": "pear", "help": None},
             ]
+            if with_upload:
+                await ws.shell("cat > /data/note.bin", stdin=b"a\x00b\n")
+                upload = ws.tools.mcp["mcp__items__upload"]
+                result = await upload.execute({"file": "/data/note.bin"})
+                assert not result.is_error, result.text
+                sent = api.requests[-1]
+                assert sent["path"] == "/uploads"
+                assert 'filename="note.bin"' in sent["body"]
+                assert "\r\n\r\na\x00b\n\r\n--" in sent["body"]
+                hidden = await ws.shell("items upload --file /data/note.bin")
+                assert hidden.exit_code == 127
+                assert len(api.requests) == 3
         finally:
             await ws.close()
 

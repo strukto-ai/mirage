@@ -35,7 +35,7 @@ it('keeps the document, query names and response keys', () => {
   expect(first?.description).toBe('GraphQL query ListPRsByID')
   expect(first?.inputSchema).toEqual({
     type: 'object',
-    properties: { id: { type: 'string' } },
+    properties: { id: { type: ['string', 'integer'] } },
     required: ['id'],
   })
   expect(first?.outputSchema).toEqual({
@@ -91,7 +91,11 @@ it('keeps list and item nullability independent of default values', () => {
     type: 'object',
     properties: {
       term: { type: ['string', 'null'], default: null },
-      ids: { type: ['array', 'null'], items: { type: ['string', 'null'] }, default: ['id', null] },
+      ids: {
+        type: ['array', 'null'],
+        items: { type: ['string', 'integer', 'null'] },
+        default: ['id', null],
+      },
       filter: { default: null },
       levels: { type: 'array', items: { type: ['integer', 'null'] }, default: [1, null] },
       labels: { type: ['array', 'null'], items: { type: 'string' } },

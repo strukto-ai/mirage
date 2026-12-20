@@ -33,6 +33,8 @@ import { SLACK } from '../../commands/cli/builtin/slack/index.ts'
 import { TRELLO } from '../../commands/cli/builtin/trello/index.ts'
 import { SPEC, servedOpenapi } from '../../../tests/fixtures/openapi_server.ts'
 import { SessionProfile } from '../../policy/profile.ts'
+import { MountMode } from '../../types.ts'
+import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { ToolRegistry } from './registry.ts'
 
@@ -101,7 +103,7 @@ describe('ToolRegistry', () => {
       const schema = body.content['application/json'].schema
       Object.assign(schema.properties, { help: { type: 'string', nullable: true } })
       const fake = await servedOpenapi(document)
-      const ws = new Workspace({})
+      const ws = new Workspace({ '/data': [new RAMVFS(), MountMode.WRITE] })
       try {
         await ws.addTools({
           items: {
@@ -131,6 +133,18 @@ describe('ToolRegistry', () => {
           { name: 'pear' },
           { name: 'pear', help: null },
         ])
+        if (withUpload) {
+          await ws.shell('cat > /data/note.bin', { stdin: new TextEncoder().encode('a\0b\n') })
+          const upload = ws.tools.mcp.get('mcp__items__upload')
+          if (upload === undefined) throw new Error('missing upload')
+          expect((await upload.execute({ file: '/data/note.bin' })).isError).not.toBe(true)
+          const sent = fake.requests.at(-1)
+          expect(sent?.path).toBe('/uploads')
+          expect(sent?.body).toContain('filename="note.bin"')
+          expect(sent?.body).toContain('\r\n\r\na\0b\n\r\n--')
+          expect((await ws.shell('items upload --file /data/note.bin')).exitCode).toBe(127)
+          expect(fake.requests).toHaveLength(3)
+        }
       } finally {
         await ws.close()
         await fake.close()
