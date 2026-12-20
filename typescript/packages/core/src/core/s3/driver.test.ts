@@ -33,7 +33,8 @@ describe('S3 metadata timestamps', () => {
     expect((await DRIVER.head(conn, 'a.txt'))?.modified).toBe(expected)
     const children = []
     for await (const child of DRIVER.listChildren(conn, '')) children.push(child)
-    expect(children).toEqual([{ key: 'a.txt', kind: 'f', size: 2, modified: expected }])
+    expect(children).toMatchObject([{ key: 'a.txt', kind: 'f', size: 2, modified: expected }])
+    expect(children[0]?.pagePrefix?.('z/')).toBe(false)
   })
 })
 

@@ -133,6 +133,9 @@ class ChildEntry:
         fingerprint (str | None): the file's content identity (ETag,
             revision id), as ``stat`` reports it; None when the listing
             carries none.
+        page_prefix (Callable | None): check a slash-terminated sibling
+            prefix at or after this row in raw key order. None as the
+            answer means the current page cannot settle the prefix.
     """
 
     key: str
@@ -140,6 +143,9 @@ class ChildEntry:
     size: int | None = None
     modified: str = ""
     fingerprint: str | None = None
+    page_prefix: Callable[[str], bool | None] | None = field(
+        default=None, compare=False, repr=False
+    )
 
 
 @dataclass(frozen=True, slots=True)

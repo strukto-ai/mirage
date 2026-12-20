@@ -14,7 +14,7 @@
 
 import { DirListing, FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
-import type { TreeEntry } from '../driver.ts'
+import type { ChildEntry, TreeEntry } from '../driver.ts'
 import type { Accessor } from '../../../accessor/base.ts'
 import { eacces, enotsup, isEacces, listingError } from '../../../errors/fs.ts'
 import * as kp from '../../../utils/key_prefix.ts'
@@ -63,8 +63,10 @@ async function probeDir<A extends Accessor, C>(
   kpfx: string,
   named: PathSpec,
   key: string,
+  pagePrefix?: ChildEntry['pagePrefix'],
 ): Promise<boolean> {
-  return provesDirectory(driver, conn, kp.applyDir(kpfx, key), named)
+  const prefix = kp.applyDir(kpfx, key)
+  return pagePrefix?.(prefix) ?? provesDirectory(driver, conn, prefix, named)
 }
 
 /** Build a prefix listing over one driver. Mirrors Python's `make_readdir`. */
@@ -105,7 +107,7 @@ export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, 
               try {
                 if (
                   folder + '/' === reached ||
-                  (await probeDir(driver, conn, kpfx, path, folder))
+                  (await probeDir(driver, conn, kpfx, path, folder, child.pagePrefix))
                 ) {
                   names.add(folder)
                   dirKeys.add(folder)

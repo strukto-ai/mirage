@@ -113,9 +113,27 @@ async function connect(accessor: S3Accessor): Promise<ObjectStoreConnection<S3Co
   }
 }
 
-function prefixEntry(prefix: string): ChildEntry {
+function pagePrefixLookup(page: Listing): (prefix: string) => boolean | undefined {
+  const prefixes = page.CommonPrefixes ?? []
+  const lastKey = page.Contents?.at(-1)?.Key ?? ''
+  const truncated = page.IsTruncated === true
+  return (prefix) => {
+    for (const row of prefixes) {
+      if (row.Prefix !== undefined && compareCodePoints(row.Prefix, prefix) >= 0)
+        return row.Prefix === prefix
+    }
+    // Either sorted array can prove we have listed past the prefix.
+    if (truncated && compareCodePoints(lastKey, prefix) < 0) return undefined
+    return false
+  }
+}
+
+function prefixEntry(
+  prefix: string,
+  pagePrefix: NonNullable<ChildEntry['pagePrefix']>,
+): ChildEntry {
   const child = rstripSlash(prefix)
-  return child !== '' ? { key: child, kind: 'd' } : { key: prefix, kind: 'marker' }
+  return child !== '' ? { key: child, kind: 'd', pagePrefix } : { key: prefix, kind: 'marker' }
 }
 
 async function* listChildren(conn: S3Conn, pfx: string): AsyncIterable<ChildEntry> {
@@ -124,6 +142,7 @@ async function* listChildren(conn: S3Conn, pfx: string): AsyncIterable<ChildEntr
     // A capped readdir can stop mid-page. Compare raw keys, including the
     // slash, so a-1 still precedes a/.
     const prefixes = page.CommonPrefixes ?? []
+    const pagePrefix = pagePrefixLookup(page)
     let at = 0
     for (const obj of page.Contents ?? []) {
       const key = obj.Key
@@ -132,7 +151,7 @@ async function* listChildren(conn: S3Conn, pfx: string): AsyncIterable<ChildEntr
         const prefix = prefixes[at]?.Prefix
         if (prefix !== undefined && compareCodePoints(prefix, key) > 0) break
         at++
-        if (prefix !== undefined) yield prefixEntry(prefix)
+        if (prefix !== undefined) yield prefixEntry(prefix, pagePrefix)
       }
       const relative = key.slice(pfx.length)
       if (relative !== '' && !relative.includes('/')) {
@@ -140,6 +159,7 @@ async function* listChildren(conn: S3Conn, pfx: string): AsyncIterable<ChildEntr
         yield {
           key,
           kind: 'f',
+          pagePrefix,
           size: obj.Size ?? null,
           modified: isoOf(obj.LastModified),
           ...(etag !== '' ? { fingerprint: etag } : {}),
@@ -150,7 +170,7 @@ async function* listChildren(conn: S3Conn, pfx: string): AsyncIterable<ChildEntr
     }
     while (at < prefixes.length) {
       const prefix = prefixes[at++]?.Prefix
-      if (prefix !== undefined) yield prefixEntry(prefix)
+      if (prefix !== undefined) yield prefixEntry(prefix, pagePrefix)
     }
   }
 }

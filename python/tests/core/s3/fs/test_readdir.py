@@ -14,14 +14,19 @@
 
 import asyncio
 from contextlib import ExitStack
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from mirage.accessor.s3 import S3Accessor
 from mirage.core.s3.fs.readdir import readdir
-from mirage.types import PathSpec
+from mirage.types import DirListing, PathSpec
 from mirage.vfs.s3 import S3Config
-from tests.e2e.s3_mock import patch_s3_multi
+from tests.e2e.s3_mock import (
+    MultiBucketSession,
+    patch_s3_multi,
+    patch_s3_session,
+)
 
 _TREE = {
     "a.txt": b"file",
@@ -63,6 +68,50 @@ def _readdir(store: dict[str, bytes], virtual: str, key_prefix: str = ""):
 
 def test_readdir_lists_a_prefix():
     assert _readdir(_TREE, "/dir") == ["/dir/f.txt", "/dir/sub"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("suffix", "truncated", "expected", "probes"),
+    [
+        ("a/", True, "a", 0),
+        ("b/", True, "a-1", 0),
+        ("b", True, "a-1", 0),
+        ("", False, "a-1", 0),
+        ("", True, "a", 1),
+    ],
+)
+async def test_capped_listing_probes_only_beyond_the_page(
+    suffix, truncated, expected, probes
+):
+    prefix = "team/d/"
+    session = MultiBucketSession(
+        {"test-bucket": {prefix + "a/x": b"x"} if probes else {}}
+    )
+    client = session.client()
+    keys = ["a-1", "a-2", "a-3"]
+    if suffix and not suffix.endswith("/"):
+        keys.append(suffix)
+    pages = MagicMock()
+    pages.__aiter__.return_value = [
+        {
+            "Contents": [{"Key": prefix + name} for name in keys],
+            "CommonPrefixes": (
+                [{"Prefix": prefix + suffix}] if suffix.endswith("/") else []
+            ),
+            "IsTruncated": truncated,
+            "NextContinuationToken": "more" if truncated else None,
+        }
+    ]
+    with (
+        patch_s3_session(session),
+        patch.object(client, "get_paginator") as get,
+    ):
+        get.return_value.paginate.return_value = pages
+        listed = await readdir(_accessor("team"), _path("/d"), 2)
+    assert isinstance(listed, DirListing) and listed.partial
+    assert listed.entries[0].name == expected
+    assert client.bucket_calls["list_objects_v2", "test-bucket"] == probes
 
 
 def test_readdir_marker_only_directory_is_empty_not_missing():
