@@ -358,30 +358,52 @@ impl Posix {
         to: usize,
         budget: &mut u64,
     ) -> Result<Option<(usize, usize)>, usize> {
+        if from >= to {
+            return Ok(None);
+        }
+        let room = usize::try_from(*budget).unwrap_or(usize::MAX);
+        let floor = from.max(to.saturating_sub(room));
+        if floor == to {
+            return Err(to);
+        }
         if let Some(literal) = &self.literal {
             let literal = literal.finder.needle();
             let stop = (to + literal.len() - 1).min(hay.len());
-            let found = memchr::memmem::rfind(&hay[from..stop], literal);
-            return Ok(found.map(|at| (from + at, from + at + literal.len())));
+            if let Some(offset) = memchr::memmem::rfind(&hay[floor..stop], literal) {
+                let at = floor + offset;
+                *budget -= (to - at) as u64;
+                return Ok(Some((at, at + literal.len())));
+            }
+            *budget -= (to - floor) as u64;
+            return if floor > from { Err(floor) } else { Ok(None) };
         }
         let starts = *self
             .starts
             .get_or_insert_with(|| first_bytes(&mut self.automata));
         let mut below = to;
-        while let Some(at) = hay[from..below]
-            .iter()
-            .rposition(|&b| starts[usize::from(b)])
-        {
+        while below > from {
             if *budget == 0 {
                 return Err(below);
             }
-            *budget -= 1;
-            let place = from + at;
+            let room = usize::try_from(*budget).unwrap_or(usize::MAX);
+            let floor = from.max(below.saturating_sub(room));
+            let Some(offset) = hay[floor..below]
+                .iter()
+                .rposition(|&b| starts[usize::from(b)])
+            else {
+                *budget -= (below - floor) as u64;
+                below = floor;
+                continue;
+            };
+            let place = floor + offset;
+            let resume = self.resumes(Pause::Latest { place });
+            if !resume {
+                *budget -= (below - place) as u64;
+            }
             if self.utf8 && super::splits_char(hay, place) {
                 below = place;
                 continue;
             }
-            let resume = self.paused.take() == Some(Pause::Latest { place });
             match self.anchored(hay, place, resume, budget) {
                 Step::Paused => {
                     self.paused = Some(Pause::Latest { place });
@@ -402,12 +424,14 @@ impl Posix {
         resume: bool,
         budget: &mut u64,
     ) -> Step<Option<usize>> {
-        let automaton = self.automata.as_mut().and_then(|a| a.longest.as_mut());
-        if let Some((dfa, cache)) = automaton.filter(|_| !resume) {
-            let input = Input::new(hay).span(at..hay.len()).anchored(Anchored::Yes);
-            if let Ok(found) = dfa.try_search_fwd(cache, &input) {
-                return Step::Done(found.map(|end| end.offset()));
+        if let Some(automaton) = &mut self.automata {
+            if let Ok(found) = automaton.anchored(hay, at, budget) {
+                return found;
             }
+            self.automata = None;
+            return self
+                .program
+                .longest_from(hay, at, false, &mut self.scratch, budget);
         }
         self.program
             .longest_from(hay, at, resume, &mut self.scratch, budget)
@@ -1347,6 +1371,35 @@ mod tests {
             match call(&mut 1) {
                 Step::Done(value) => return (value, pauses),
                 Step::Paused => pauses += 1,
+            }
+        }
+    }
+
+    #[test]
+    fn a_reverse_scan_can_pause_inside_a_skip_and_an_anchored_attempt() {
+        let hay = b"zzzaaabxxxxxxxx";
+        for (pattern, expected) in [
+            ("aaab", Some((3, 7))),
+            ("a+b", Some((5, 7))),
+            ("a.*c", None),
+            ("ab|abxx", Some((5, 9))),
+        ] {
+            let mut regex = compile(pattern, true, "");
+            let mut to = hay.len();
+            let mut pauses = 0;
+            loop {
+                match regex.latest(hay, 1, to, &mut 1) {
+                    Ok(found) => {
+                        assert_eq!(found, expected, "{pattern}");
+                        assert!(pauses > 0);
+                        break;
+                    }
+                    Err(below) => {
+                        pauses += 1;
+                        assert!(pauses < 128);
+                        to = below;
+                    }
+                }
             }
         }
     }

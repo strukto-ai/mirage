@@ -87,6 +87,21 @@ impl Pcre {
         })
     }
 
+    /// Try the exact translated expression for a counted search without
+    /// subgroups. The widened expression used for lookup hints cannot
+    /// decide matches. PCRE-only syntax stays with the compiled engine.
+    pub(crate) fn counted_hir(&self) -> Option<regex_syntax::hir::Hir> {
+        if !self.source.contains('{') || self.group_count() != 1 {
+            return None;
+        }
+        regex_syntax::ParserBuilder::new()
+            .unicode(!self.bytes)
+            .utf8(false)
+            .build()
+            .parse(&self.source)
+            .ok()
+    }
+
     /// Run `search` under each limit until one answers: its answer, and
     /// the most backtracking steps it can have taken.
     fn climb<T>(

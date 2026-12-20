@@ -1060,6 +1060,41 @@
         "pcre2",
         "ignore_case"
       ]
+    },
+    {
+      "id": "rg_P_multiple_counted_classes",
+      "seq": 28160004,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "printf 'ααaabXbbYaabXbbY\\n' | rg -oP '.{2}[ab]X[ab].{1}Y'",
+      "expect": {
+        "exit": 0,
+        "stdout": "aabXbbY\naabXbbY\n",
+        "stderr": ""
+      },
+      "flags": [
+        "pcre2",
+        "only_matching"
+      ]
     }
   ]
 }

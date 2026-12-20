@@ -6,7 +6,6 @@
 use std::ops::Deref;
 
 use grep_regex::{CompiledNfa, LiteralFilters, RegexMatcherBuilder};
-use memchr::memmem;
 use regex_automata::hybrid::{LazyStateID, dfa};
 use regex_automata::nfa::thompson::backtrack::{self, BoundedBacktracker};
 use regex_automata::nfa::thompson::{NFA, State, WhichCaptures};
@@ -17,6 +16,7 @@ use regex_automata::{Anchored, Input, MatchErrorKind, MatchKind, PatternID, Span
 
 use crate::utils::pcre::{self, Pcre};
 use crate::utils::regex::hints::SearchHints;
+use crate::utils::regex::{Step, literal::Literal};
 
 use crate::StreamError;
 
@@ -146,8 +146,8 @@ pub(crate) struct Program {
     /// NFA searches alone.
     automata: Option<(dfa::DFA, dfa::DFA)>,
     filters: LiteralFilters,
-    /// The searcher of `filters.exact`, built once for every haystack.
-    exact: Option<memmem::Finder<'static>>,
+    /// A literal alone or with exact class repetitions on either side.
+    exact: Option<Box<Literal>>,
     /// What reads the groups of a match the automata found, in one step,
     /// when the match is short enough for its bounded memory.
     backtracker: Option<BoundedBacktracker>,
@@ -242,6 +242,7 @@ impl Program {
             lookup_terms: required_terms,
             outer_ignore_case,
             literal_filters: filters,
+            hir,
         } = builder.build_nfa(patterns, captures).map_err(|err| {
             let mut message = err.to_string();
             if message.contains("the literal") && message.contains("not allowed") {
@@ -264,10 +265,13 @@ impl Program {
         let multiline = options.multiline
             && (!non_matching.contains(terminator)
                 || options.null_data && !non_matching.contains(b'\n'));
-        let exact = filters
-            .exact
-            .as_ref()
-            .map(|literal| memmem::Finder::new(literal).into_owned());
+        let exact = if filters.exact.is_some()
+            || matches!(hir.kind(), regex_syntax::hir::HirKind::Concat(_))
+        {
+            Literal::new(&hir).map(Box::new)
+        } else {
+            None
+        };
         let backtracker = (automata.is_some() && nfa.group_info().group_len(PatternID::ZERO) > 1)
             .then(|| {
                 BoundedBacktracker::builder()
@@ -383,7 +387,7 @@ impl Program {
             nfa: NFA::never_match(),
             automata: None,
             filters: LiteralFilters::default(),
-            exact: None,
+            exact: Literal::perl(&compiled),
             backtracker: None,
             many_lines: false,
             selects_with_terminator: false,
@@ -470,6 +474,7 @@ impl Program {
             forward: self
                 .automata
                 .as_ref()
+                .filter(|_| self.exact.is_none())
                 .map(|(forward, _)| (forward.clone(), forward.create_cache())),
             reverse: self
                 .automata
@@ -499,7 +504,7 @@ impl Program {
         budget: &mut usize,
     ) -> NextLine {
         debug_assert!(self.many_lines);
-        if let Some(exact) = &self.exact {
+        if let Some(exact) = self.exact.as_ref().and_then(|literal| literal.plain()) {
             let found = exact.find(lines);
             *budget =
                 budget.saturating_sub(found.map_or(lines.len(), |at| at + exact.needle().len()));
@@ -1128,6 +1133,7 @@ impl Walk {
 }
 
 pub(crate) struct Search {
+    literal_at: Option<crate::utils::regex::literal::Cursor>,
     haystack: Vec<u8>,
     all: bool,
     phase: Phase,
@@ -1169,6 +1175,7 @@ impl Search {
         Self {
             haystack,
             all,
+            literal_at: None,
             phase: Phase::Reject { cursor: 0 },
             from: 0,
             at: 0,
@@ -1304,6 +1311,7 @@ impl Search {
 
     pub(crate) fn reset(&mut self, haystack: Vec<u8>, all: bool) {
         self.haystack = haystack;
+        self.literal_at = None;
         self.all = all;
         self.from = 0;
         self.at = 0;
@@ -1322,38 +1330,37 @@ impl Search {
     }
 
     pub(crate) fn step(&mut self, program: &Program, budget: &mut usize) -> bool {
-        if let Some(pcre) = &program.pcre {
+        if let Some(pcre) = &program.pcre
+            && program.exact.is_none()
+        {
             return self.step_pcre(pcre, budget);
         }
         if let Some(finder) = &program.exact {
-            let literal = finder.needle();
             while *budget > 0 && !matches!(self.phase, Phase::Done) {
                 if matches!(self.phase, Phase::Emit { .. }) {
                     *budget -= 1;
                     self.one(program);
                     continue;
                 }
-                let end = self.haystack.len().min(
-                    self.from
-                        .saturating_add(*budget)
-                        .saturating_add(literal.len() - 1),
+                let mut left = *budget as u64;
+                let found = finder.find(
+                    &mut self.literal_at,
+                    &self.haystack,
+                    self.from,
+                    self.haystack.len(),
+                    &mut left,
                 );
-                if let Some(at) = finder.find(&self.haystack[self.from..end]) {
-                    let start = self.from + at;
-                    let end = start + literal.len();
-                    *budget = budget.saturating_sub(at + literal.len());
-                    self.candidate.resize(2, None);
-                    self.candidate[0] = Some(start);
-                    self.candidate[1] = Some(end);
-                    self.has_candidate = true;
-                    self.finish_match();
-                } else if end == self.haystack.len() {
-                    *budget = budget.saturating_sub(end - self.from);
-                    self.phase = Phase::Done;
-                } else {
-                    let next = end - (literal.len() - 1);
-                    *budget = budget.saturating_sub(next - self.from);
-                    self.from = next;
+                *budget = left as usize;
+                match found {
+                    Step::Paused => return false,
+                    Step::Done(None) => self.phase = Phase::Done,
+                    Step::Done(Some((start, end))) => {
+                        self.candidate.resize(2, None);
+                        self.candidate[0] = Some(start);
+                        self.candidate[1] = Some(end);
+                        self.has_candidate = true;
+                        self.finish_match();
+                    }
                 }
             }
             return matches!(self.phase, Phase::Done);
@@ -2139,6 +2146,24 @@ mod tests {
     }
 
     #[test]
+    fn counted_classes_around_a_literal_resume_at_the_next_candidate() {
+        for pattern in [
+            "[ab]{2}aba[cd]{2}",
+            ".{2}aba.{2}",
+            ".{2}aba",
+            "aba.{2}",
+            "(.{2})aba.{2}",
+        ] {
+            compare(
+                &[pattern],
+                "abababacc\nλλaba🐚🐚xxaba".as_bytes(),
+                rg_matcher::Options::default(),
+                1,
+            );
+        }
+    }
+
+    #[test]
     fn prefix_scan_defers_hits_in_the_overlap_fringe() {
         let filter = regex_automata::util::prefilter::Prefilter::new(
             regex_automata::MatchKind::LeftmostFirst,
@@ -2328,7 +2353,7 @@ mod tests {
     #[test]
     fn an_automaton_that_builds_a_state_a_byte_gives_the_search_to_the_nfa() {
         let program = rg_matcher::Program::with_options(
-            &["a[ab]{2000}c".to_owned()],
+            &["a[ab]{1999,2000}c".to_owned()],
             rg_matcher::Options::default(),
         )
         .unwrap();

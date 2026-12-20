@@ -86,15 +86,31 @@ def _words(data: bytes) -> tuple[int, ...]:
     return struct.unpack(f"<{len(data) // 4}I", data)
 
 
-def _spans(subject: _Subject, data: bytes) -> list[Span]:
-    spans: list[Span] = []
-    previous = end = 0
-    for start, stop in struct.iter_unpack("<II", data):
-        begin = end if start == previous else subject.index(start)
-        end = subject.index(stop)
-        spans.append((begin, end))
-        previous = stop
-    return spans
+def _spans(line: str, size: int, data: bytes) -> list[Span]:
+    pairs = struct.iter_unpack("<II", data)
+    if size == len(line):
+        return list(pairs)
+    # Extents arrive in order. Skip whole blocks between matches and
+    # keep only the current position, even for a single very long line.
+    pos = offset = 0
+
+    def index(target: int) -> int:
+        nonlocal pos, offset
+        while target - offset >= 128 and pos + 128 <= len(line):
+            width = len(encode_text(line[pos : pos + 128]))
+            if offset + width > target:
+                break
+            pos += 128
+            offset += width
+        while offset < target:
+            width = _byte_length(line[pos])
+            if offset + width > target:
+                break
+            offset += width
+            pos += 1
+        return pos
+
+    return [(index(start), index(stop)) for start, stop in pairs]
 
 
 def _open(config: Mapping[str, JsonValue]) -> OpenStream:
@@ -449,11 +465,11 @@ class LineRegex:
             SearchLimit: a -P search gave up at PCRE2's match limit, after
                 the matches it carries.
         """
-        subject = _Subject(line, self.utf8)
+        subject = from_byte_view(line, self.utf8)
         try:
-            found = await self._streams.ask({"op": "extents"}, subject.data)
-            return _spans(subject, found)
+            found = await self._streams.ask({"op": "extents"}, subject)
+            return _spans(line, len(subject), found)
         except StreamRefusal as exc:
             raise SearchLimit(
-                exc.message, _spans(subject, exc.output)
+                exc.message, _spans(line, len(subject), exc.output)
             ) from exc

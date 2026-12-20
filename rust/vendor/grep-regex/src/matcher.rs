@@ -33,6 +33,8 @@ pub struct CompiledNfa {
     pub outer_ignore_case: bool,
     /// Optional acceleration derived from the exact matcher's normalized HIR.
     pub literal_filters: LiteralFilters,
+    /// Normalized expression, including the configured record boundaries.
+    pub hir: Hir,
 }
 
 /// Literal roles have different offset guarantees.
@@ -289,6 +291,7 @@ impl RegexMatcherBuilder {
             lookup_terms,
             outer_ignore_case: chir.outer_ignore_case(),
             literal_filters,
+            hir: chir.into_hir(),
         })
     }
 

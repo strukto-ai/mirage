@@ -860,7 +860,12 @@ impl Grep {
                 };
                 // The records before the first the gate passes hold
                 // no match, so none of them is tested on its own.
-                let Some(at) = self.regex.passes(hay, scan.test, edge) else {
+                let Step::Done(candidate) =
+                    self.regex.passes(hay, scan.test, edge, &mut self.budget)
+                else {
+                    return Step::Paused;
+                };
+                let Some(at) = candidate else {
                     self.spend(edge + 1 - scan.test);
                     scan.test = edge + 1;
                     continue;
@@ -1064,6 +1069,9 @@ impl Grep {
 impl Stream for Grep {
     fn begin(&mut self, config: &[u8]) -> Result<(), StreamError> {
         let begin: Begin = parse_config(config)?;
+        if self.busy() {
+            self.regex.forget();
+        }
         let width = if !self.config.initial_tab {
             0
         } else {
@@ -1693,6 +1701,30 @@ mod tests {
         }
         assert!(out.is_empty());
         assert!(stream.feed(b"b\n", &mut out).is_err());
+    }
+
+    #[test]
+    fn beginning_another_input_discards_a_paused_search() {
+        for (pattern, terminated) in [("hit", true), ("^x+hit", false)] {
+            let config = json!({"patterns": [pattern], "syntax": "extended"});
+            let mut stream = open("grep", &serde_json::to_vec(&config).unwrap()).unwrap();
+            stream.begin(br#"{"label":"skipped"}"#).unwrap();
+            let mut line = vec![b'x'; 90_000];
+            if terminated {
+                line.push(b'\n');
+            }
+            let mut out = Vec::new();
+            stream.feed(&line, &mut out).unwrap();
+            if !terminated {
+                stream.finish(&mut out).unwrap();
+            }
+            assert!(stream.busy(), "{pattern}");
+            stream.begin(br#"{"label":"next"}"#).unwrap();
+            stream.feed(b"xhit\n", &mut out).unwrap();
+            stream.finish(&mut out).unwrap();
+            assert_eq!(out, b"xhit\n", "{pattern}");
+            assert_eq!(stream.status(), 0);
+        }
     }
 
     #[test]

@@ -254,6 +254,10 @@ impl RegexStream {
             ) => {
                 let to = hay.len() - 1;
                 while self.at <= to {
+                    if *budget == 0 {
+                        return Ok(Step::Paused);
+                    }
+                    let at = self.at;
                     let found = match regex.extent(hay, 0, self.at, to, budget) {
                         Step::Done(found) => found,
                         Step::Paused => return Ok(Step::Paused),
@@ -282,6 +286,7 @@ impl RegexStream {
                     } else {
                         self.at = start + regex.unit_len(hay, start, to);
                     }
+                    *budget = budget.saturating_sub((self.at - at) as u64);
                 }
             }
             _ => return Err(StreamError::new("regex operation does not fit its mode")),
@@ -295,6 +300,9 @@ impl RegexStream {
     fn settle(&mut self) {
         self.busy = false;
         self.reply.clear();
+        if self.reply.capacity() > KEPT {
+            self.reply.shrink_to(KEPT);
+        }
         self.walk = Walk::default();
         self.tally = Tally::default();
         self.subject.clear();
@@ -498,6 +506,69 @@ mod tests {
         assert!(
             needles(br#"{"mode":"posix","pattern":"a*","dialect":"posix"}"#)
                 .contains(r#""needles":null"#)
+        );
+    }
+
+    #[test]
+    fn long_lines_without_a_literal_resume_inside_the_search() {
+        let mut stream =
+            open(br#"{"mode":"lines","patterns":["^[ab]+","[ab]+c$"],"syntax":"extended"}"#)
+                .unwrap();
+        let mut line = vec![b'a'; 3 * STEPS as usize];
+        line.push(b'c');
+        let mut out = Vec::new();
+        stream.begin(br#"{"op":"extents"}"#).unwrap();
+        stream.feed(&line, &mut out).unwrap();
+        stream.finish(&mut out).unwrap();
+        assert!(stream.busy());
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        assert_eq!(words(&out), [0, line.len() as u32]);
+        let miss = vec![b'x'; 2 * STEPS as usize];
+        assert_eq!(ask(stream.as_mut(), r#"{"op":"test"}"#, &miss), [0]);
+    }
+
+    #[test]
+    fn counted_classes_reject_incomplete_and_overlapping_candidates() {
+        let mut stream =
+            open(br#"{"mode":"lines","patterns":["[ab]{2}aba[cd]{2}"],"syntax":"extended"}"#)
+                .unwrap();
+        let mut line = vec![b'x'; STEPS as usize - 3];
+        line.extend_from_slice(b"abababacc");
+        let start = STEPS as u32 - 1;
+        assert_eq!(
+            words(&ask(stream.as_mut(), r#"{"op":"extents"}"#, &line)),
+            [start, start + 7]
+        );
+        assert!(ask(stream.as_mut(), r#"{"op":"extents"}"#, b"abaxxababa").is_empty());
+    }
+
+    #[test]
+    fn repeated_line_extents_resume_and_can_be_abandoned() {
+        let mut stream = open(
+            br#"{"mode":"lines","patterns":[".{900}needle.{1600}"],"syntax":"extended","utf8":true}"#,
+        ).unwrap();
+        let block = format!("{}needle{}", "λ".repeat(900), "a".repeat(1600));
+        let subject = block.repeat(24);
+        let mut out = Vec::new();
+        stream.begin(br#"{"op":"extents"}"#).unwrap();
+        stream.feed(subject.as_bytes(), &mut out).unwrap();
+        stream.finish(&mut out).unwrap();
+        assert!(stream.busy());
+        assert!(out.is_empty());
+        assert!(ask(stream.as_mut(), r#"{"op":"extents"}"#, b"needle").is_empty());
+        let spans = words(&ask(
+            stream.as_mut(),
+            r#"{"op":"extents"}"#,
+            subject.as_bytes(),
+        ));
+        let width = block.len() as u32;
+        assert_eq!(
+            spans,
+            (0..24)
+                .flat_map(|i| [i * width, (i + 1) * width])
+                .collect::<Vec<_>>()
         );
     }
 

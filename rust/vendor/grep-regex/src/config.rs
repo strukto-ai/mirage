@@ -234,6 +234,10 @@ impl ConfiguredHIR {
         &self.hir
     }
 
+    pub(crate) fn into_hir(self) -> Hir {
+        self.hir
+    }
+
     pub(crate) fn outer_ignore_case(&self) -> bool {
         self.outer_ignore_case
     }
