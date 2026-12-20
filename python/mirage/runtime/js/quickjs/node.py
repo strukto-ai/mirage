@@ -22,6 +22,13 @@ NODE_SHIM = (
     .read_bytes()
     .decode("utf-8")
 )
+# Node's larger modules (os, crypto, url, ...), which the shim compiles the
+# first time a program reaches one. The TypeScript build embeds this file too.
+NODE_MODULES = (
+    (files("mirage.runtime.js.quickjs") / "modules.js")
+    .read_bytes()
+    .decode("utf-8")
+)
 
 
 def node_preamble(argv: list[str], script: str | None) -> str:
@@ -37,5 +44,6 @@ def node_preamble(argv: list[str], script: str | None) -> str:
     """
     return (
         f"std.evalScript({json.dumps(NODE_SHIM)})"
-        f"({json.dumps(argv)}, {json.dumps(script)});"
+        f"({json.dumps(argv)}, {json.dumps(script)}, "
+        f"{json.dumps(NODE_MODULES)});"
     )

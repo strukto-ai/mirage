@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
-import { NODE_SHIM } from './node.ts'
+import { NODE_MODULES, NODE_SHIM } from './node.ts'
 import { QuickJsRuntime } from './runtime.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
@@ -44,6 +44,7 @@ it('embeds the QuickJS guest shipped in the Python package', () => {
     import.meta.url,
   )
   expect(NODE_SHIM).toBe(readFileSync(path, 'utf8'))
+  expect(NODE_MODULES).toBe(readFileSync(new URL('modules.js', path), 'utf8'))
 })
 
 it('rejects only the promise whose reply exceeds the run budget', async () => {

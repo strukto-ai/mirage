@@ -978,7 +978,7 @@
           "expect": {
             "exit": 1,
             "stdout": "",
-            "stderr_contains": "Cannot find module 'axios': quickjs has buffer, fs, fs/promises, path, process, readline, util and files by path, no npm"
+            "stderr_contains": "Cannot find module 'axios': quickjs has buffer, crypto, events, fs, fs/promises, os, path, process, readline, string_decoder, url, util and files by path, no npm"
           }
         },
         {
@@ -1088,6 +1088,433 @@
           "expect": {
             "exit": 0,
             "stdout": "4\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "events_order_listeners_as_node",
+      "note": "require('events') is node's EventEmitter: prepended and once listeners in node's order, a subclass's listeners called on it, an unhandled non-Error 'error' as ERR_UNHANDLED_ERROR, and EventEmitter.once as a promise. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "events.js": "const EventEmitter = require('events')\nconst e = new EventEmitter()\nconst seen = []\ne.on('x', (a) => seen.push('a' + a))\ne.prependListener('x', (a) => seen.push('p' + a))\ne.once('x', (a) => seen.push('o' + a))\nconsole.log(e.emit('x', 1), e.emit('x', 2), e.emit('y'), seen.join(' '), e.listenerCount('x'))\nclass Job extends EventEmitter {}\nconst job = new Job()\njob.on('done', function (n) {\n  console.log('done', n, this === job)\n})\njob.emit('done', 7)\ntry {\n  job.emit('error', 'boom')\n} catch (err) {\n  console.log(err.code, err.message)\n}\nEventEmitter.once(job, 'ready').then(([v]) => console.log('ready', v))\njob.emit('ready', 'yes')\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/events.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "true true false p1 a1 o1 p2 a2 2\ndone 7 true\nERR_UNHANDLED_ERROR Unhandled error. ('boom')\nready yes\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "crypto_digests_match_the_shell",
+      "note": "createHash and createHmac work out SHA-256, MD5 and HMAC as node does, so a digest equals sha256sum's and md5sum's; randomUUID and randomBytes read the kernel's random bytes. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "hash.js": "const crypto = require('crypto')\nconst data = require('fs').readFileSync('/data/notes.txt')\nconsole.log(crypto.createHash('sha256').update(data).digest('hex') + '  /data/notes.txt')\nconsole.log(crypto.createHash('md5').update(data).digest('hex') + '  /data/notes.txt')\nconsole.log(crypto.createHmac('sha256', 'key').update('The quick brown fox').digest('base64'))\nconst id = crypto.randomUUID()\nconst v4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/\nconsole.log(v4.test(id), crypto.randomBytes(8).length, typeof globalThis.crypto.getRandomValues)\n",
+              "notes.txt": "alpha\nbeta\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/hash.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "e49c81e2d2f84e259d40e2fb8192f3bcd198b355184845d76d8f58807d0d78ee  /data/notes.txt\n852e77b490fb4e8653fbc11f4c6f89c2  /data/notes.txt\nID0eXO3S0Y+MWjvv8L2cHry5cJffyyiMRrAMkif94sA=\ntrue 8 function\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "sha256sum /data/notes.txt; md5sum /data/notes.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "e49c81e2d2f84e259d40e2fb8192f3bcd198b355184845d76d8f58807d0d78ee  /data/notes.txt\n852e77b490fb4e8653fbc11f4c6f89c2  /data/notes.txt\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "url_parses_as_node",
+      "note": "URL resolves against a base, drops a default port, percent-encodes a path and a query, and keeps searchParams in step; fileURLToPath and pathToFileURL convert both ways, and a bad URL fails with ERR_INVALID_URL. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "url.js": "const u = new URL('../docs/a b.md?x=1&y=two words#top', 'https://Example.com:443/base/index.html')\nconsole.log(u.href)\nconsole.log(u.origin, u.pathname, u.searchParams.get('y'))\nu.searchParams.append('z', 'é&')\nconsole.log(u.search)\nconst { fileURLToPath, pathToFileURL } = require('url')\nconsole.log(fileURLToPath('file:///data/a%20b.txt'), pathToFileURL('/data/c d.txt').href)\ntry {\n  new URL('not a url')\n} catch (e) {\n  console.log(e.code, e.message)\n}\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/url.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "https://example.com/docs/a%20b.md?x=1&y=two%20words#top\nhttps://example.com /docs/a%20b.md two words\n?x=1&y=two+words&z=%C3%A9%26\n/data/a b.txt file:///data/c%20d.txt\nERR_INVALID_URL Invalid URL\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "string_decoder_and_structured_clone",
+      "note": "StringDecoder holds a character split across writes, and structuredClone copies a cycle, a Date, a Set and a Map, refusing a function with a DataCloneError. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "text.js": "const { StringDecoder } = require('string_decoder')\nconst d = new StringDecoder('utf8')\nconst euro = Buffer.from('€uro')\nconsole.log(JSON.stringify([d.write(euro.subarray(0, 2)), d.write(euro.subarray(2)), d.end()]))\nconst src = { when: new Date(0), tags: new Set(['a']), map: new Map([[1, { n: 1 }]]) }\nsrc.self = src\nconst copy = structuredClone(src)\nconsole.log(copy !== src, copy.self === copy, copy.when.toISOString(), [...copy.tags], copy.map.get(1).n)\ntry {\n  structuredClone({ f() {} })\n} catch (e) {\n  console.log(e.name, e.message)\n}\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/text.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "[\"\",\"€uro\",\"\"]\ntrue true 1970-01-01T00:00:00.000Z [ 'a' ] 1\nDataCloneError f() {} could not be cloned.\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "fs_cp_copies_a_tree",
+      "note": "cpSync copies a directory only when recursive, naming the directory with node's trailing slash otherwise, and makes a file's missing parents. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "cp.js": "const fs = require('fs')\nfs.cpSync('/data/src', '/data/out', { recursive: true })\ntry {\n  fs.cpSync('/data/src', '/data/flat')\n} catch (e) {\n  console.log(e.code, e.message)\n}\nfs.cpSync('/data/src/a.txt', '/data/new/deep/a.txt')\nconsole.log(fs.readFileSync('/data/new/deep/a.txt', 'utf8'))\n",
+              "src/a.txt": "A",
+              "src/sub/b.txt": "B"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/cp.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_FS_EISDIR Recursive option not enabled, cannot copy a directory: /data/src/\nA\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "find /data/out | sort",
+          "expect": {
+            "exit": 0,
+            "stdout": "/data/out\n/data/out/a.txt\n/data/out/sub\n/data/out/sub/b.txt\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "process_is_an_emitter",
+      "note": "process names the platform and architecture uname does, keeps hrtime, and emits 'exit' with the code process.exit() is called with.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "proc.js": "console.log(process.platform, process.arch, typeof process.hrtime.bigint(), process.hrtime().length)\nprocess.on('exit', (code) => console.log('exit', code))\nprocess.exit(3)\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/proc.js",
+          "expect": {
+            "exit": 3,
+            "stdout": "linux x64 bigint 2\nexit 3\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "os_names_the_machine_the_shell_names",
+      "note": "require('os') reports the machine uname, hostname and nproc name, in node's spelling (linux, x64), so no host detail leaks.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "os.js": "const os = require('os')\nconsole.log(os.platform(), os.type(), os.arch(), os.machine(), os.hostname(), os.release())\nconsole.log(os.availableParallelism(), os.cpus().length, os.endianness(), JSON.stringify(os.EOL))\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/os.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "linux Linux x64 x86_64 mirage mirage\n1 1 LE \"\\n\"\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "uname -s -n -r -m; nproc",
+          "expect": {
+            "exit": 0,
+            "stdout": "Linux mirage mirage x86_64\n1\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "string_decoder_replaces_each_broken_run",
+      "note": "A broken UTF-8 sequence decodes to one U+FFFD for each run the Encoding Standard cuts it into, in a StringDecoder's end() and a Buffer's text alike, and a cut-short one to a single U+FFFD; utf16le and ucs2 encode and decode, a read stream carrying a split code unit or surrogate pair to its next chunk, and a Buffer's toString cuts a fractional offset to a whole byte. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "decode.js": "const fs = require('fs')\nconst { StringDecoder } = require('string_decoder')\nconst shown = (s) => JSON.stringify(s)\nfor (const bytes of [[0xe0, 0x80], [0xe2, 0x82], [0xf0, 0x80]]) {\n  const d = new StringDecoder('utf8')\n  console.log(shown(d.write(Buffer.from(bytes))), shown(d.end()))\n}\nconsole.log(shown(Buffer.from([0xe0, 0x80, 0x41, 0xed, 0xa0, 0x80]).toString()))\nconst wide = Buffer.from('hé€', 'utf16le')\nconsole.log(wide.length, wide.toString('ucs2'), new StringDecoder('utf-16le').write(wide))\nconst ab = Buffer.from('ABC', 'utf16le')\nconsole.log(shown(ab.toString('utf16le', 0.5)), shown(ab.toString('ucs2', 1.5, 4.9)), shown(ab.toString('hex', 0.5, 3.5)), shown(ab.toString('utf16le', NaN, 4)))\nfs.writeFileSync('/data/u16', Buffer.from('hé😀!', 'utf16le'))\nlet streamed = ''\nfs.createReadStream('/data/u16', { encoding: 'utf16le', highWaterMark: 1 })\n  .on('data', (d) => (streamed += d))\n  .on('end', () => console.log(shown(streamed)))\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/decode.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "\"\" \"��\"\n\"\" \"�\"\n\"\" \"��\"\n\"��A���\"\n6 hé€ hé€\n\"ABC\" \"䈀\" \"410042\" \"AB\"\n\"hé😀!\"\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "crypto_checks_its_arguments_as_node",
+      "note": "A hash reads a string in utf16le, and in UTF-8 for an encoding node does not know; odd hex, a numeric HMAC key and a fill outside its buffer fail with node's codes; a second HMAC digest is empty; randomFillSync counts offset and size in the array's elements. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "crypto.js": "const crypto = require('crypto')\nconst tried = (f) => {\n  try {\n    return f()\n  } catch (e) {\n    return e.code + ': ' + e.message\n  }\n}\nconsole.log(crypto.createHash('md5').update('hé', 'utf16le').digest('hex'))\nconsole.log(crypto.createHash('md5').update('hé', 'no-such').digest('hex') === crypto.createHash('md5').update('hé').digest('hex'))\nconsole.log(tried(() => crypto.createHash('md5').update('abc', 'hex')))\nconsole.log(Buffer.isBuffer(crypto.createHash('md5').update('x').digest('no-such')))\nconsole.log(tried(() => crypto.createHmac('sha256', 5)))\nconst h = crypto.createHmac('sha256', 'k').update('x')\nconsole.log(h.digest('hex').length, JSON.stringify(h.digest('hex')), h.digest().length)\nconst words = new Uint32Array(3)\ncrypto.randomFillSync(words, 1, 1)\nconsole.log(Array.from(words, (w) => w !== 0))\nconsole.log(tried(() => crypto.randomFillSync(new Uint8Array(4), 2, 5)))\nconsole.log(tried(() => crypto.randomFillSync(new Uint8Array(4), 2 ** 33)))\nconsole.log(tried(() => crypto.randomFillSync(new Uint8Array(4), '1')))\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/crypto.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "a6863f142e78b444c09e9121e358d971\ntrue\nERR_INVALID_ARG_VALUE: The argument 'encoding' is invalid for data of length 3. Received 'hex'\ntrue\nERR_INVALID_ARG_TYPE: The \"key\" argument must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey. Received type number (5)\n64 \"\" 0\n[ false, true, false ]\nERR_OUT_OF_RANGE: The value of \"size + offset\" is out of range. It must be <= 4. Received 7\nERR_OUT_OF_RANGE: The value of \"offset\" is out of range. It must be >= 0 && <= 4. Received 8_589_934_592\nERR_INVALID_ARG_TYPE: The \"offset\" argument must be of type number. Received type string ('1')\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "structured_clone_keeps_keys_and_transfers",
+      "note": "structuredClone keeps an own __proto__ key as a key, reads a typed array's bounds from the array itself, and moves a transferred buffer as it is once the clone is done, detaching the original: one a getter detached comes back empty and one it resized at its new size, and a view that no longer fits fails; a resizable buffer stays resizable. A detached buffer, a boxed symbol and a transfer list holding a view fail with a DataCloneError. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "clone.js": "const parsed = structuredClone(JSON.parse('{\"__proto__\":{\"x\":1},\"y\":2}'))\nconsole.log(Object.keys(parsed), Object.getPrototypeOf(parsed) === Object.prototype)\nclass Short extends Uint8Array {\n  get length() {\n    return 0\n  }\n}\nconsole.log(Array.from(structuredClone(new Short([1, 2, 3]))))\nconst buffer = new ArrayBuffer(4)\nnew Uint8Array(buffer)[1] = 7\nconst moved = structuredClone({ buffer, view: new Uint16Array(buffer, 2, 1) }, { transfer: [buffer] })\nconsole.log(buffer.byteLength, moved.buffer.byteLength, moved.view.buffer === moved.buffer, new Uint8Array(moved.buffer)[1])\nconst late = new ArrayBuffer(1)\nnew Uint8Array(late)[0] = 1\nconst read = structuredClone({ get first() { new Uint8Array(late)[0] = 2; return 0 }, late }, { transfer: [late] })\nconsole.log(new Uint8Array(read.late)[0], late.byteLength)\nfor (const bad of [() => structuredClone(buffer), () => structuredClone(Object(Symbol('s'))), () => structuredClone(1, { transfer: [new Uint8Array(1)] })]) {\n  try {\n    bad()\n  } catch (e) {\n    console.log(e.name, e.message)\n  }\n}\nconst gone = new ArrayBuffer(4)\nconst emptied = structuredClone({ get x() { gone.transfer(); return 1 }, gone }, { transfer: [gone] })\nconsole.log(emptied.x, emptied.gone.byteLength, emptied.gone.detached, gone.detached)\nconst grows = new ArrayBuffer(2, { maxByteLength: 8 })\nconst grown = structuredClone({ get x() { grows.resize(4); new Uint8Array(grows)[3] = 9; return 1 }, grows }, { transfer: [grows] })\nconsole.log(Array.from(new Uint8Array(grown.grows)), grown.grows.resizable, grown.grows.maxByteLength, structuredClone(new ArrayBuffer(1, { maxByteLength: 2 })).resizable)\nconst shrinks = new ArrayBuffer(4, { maxByteLength: 4 })\ntry {\n  structuredClone({ view: new Uint8Array(shrinks, 0, 4), get x() { shrinks.resize(2); return 1 } }, { transfer: [shrinks] })\n} catch (e) {\n  console.log(e.name, e.message, e.constructor === Error, shrinks.detached)\n}\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/clone.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "[ '__proto__', 'y' ] true\n[ 1, 2, 3 ]\n0 4 true 7\n2 0\nDataCloneError An ArrayBuffer is detached and could not be cloned.\nDataCloneError [object Symbol] could not be cloned.\nDataCloneError Found invalid value in transferList.\n1 0 false true\n[ 0, 0, 0, 9 ] true 8 true\nError Unable to deserialize cloned data. true true\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "url_search_params_walk_the_live_list",
+      "note": "URLSearchParams sorts names by UTF-16 code units, and its iterators and forEach read the list as it stands at each step; a URL's searchParams read its parsed query, and a setter whose value fails to convert changes nothing. Expected output is Node 24's.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "url.js": "const sorted = new URLSearchParams('%F0%9F%98%81=1&%F0%9F%98%80=2&b=3&a=4')\nsorted.sort()\nconsole.log(sorted.toString())\nconst live = new URLSearchParams('a=1&b=2')\nconst keys = live.keys()\nkeys.next()\nlive.append('c', '3')\nconsole.log([...keys])\nconst seen = []\nconst params = new URLSearchParams('a=1&b=2&c=3')\nparams.forEach((v, k) => {\n  seen.push(k)\n  if (k === 'a') params.delete('b')\n})\nconsole.log(seen)\nconst u = new URL('https://example.test/??k=v')\nconsole.log([...u.searchParams.keys()], u.search)\nu.search = '?a=x\\ny'\nconsole.log(u.search, JSON.stringify(u.searchParams.get('a')))\ntry {\n  u.pathname = {\n    toString() {\n      throw new Error('no')\n    },\n  }\n} catch (e) {\n  console.log(e.message, u.pathname)\n}\n"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "node /data/url.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "a=4&b=3&%F0%9F%98%80=2&%F0%9F%98%81=1\n[ 'b', 'c' ]\n[ 'a', 'c' ]\n[ '?k' ] ??k=v\n?a=xy \"xy\"\nno /\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "fs_cp_copies_devices_empty_and_waits_on_filters",
+      "note": "cpSync and copyFileSync copy a device as an empty file, as node's copy takes the size the source's stat gives; a link at the target is replaced, its file left alone; a copy into the source through a link fails; cpSync refuses a filter's promise, which fs.promises.cp waits on. Expected output is Node 24's, but for the last step: a copy into a directory below the source through a link, where Node 24 recurses until the name is too long and the shim fails as it does for a link to the source, writing nothing. A source entry that is a link to its own target is refused before the target goes, the message node gives one such file; Node 24's recursive copy reports EEXIST there. A link at the target that leads nowhere is replaced as well, its target never made, as node's lstat and unlink of the target do.",
+      "world": {
+        "machines": {
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "mounts": {
+          "/data": {
+            "vfs": "ram",
+            "files": {
+              "cp.js": "const fs = require('fs')\nfs.cpSync('/dev/zero', '/data/zero')\nfs.copyFileSync('/dev/zero', '/data/zero2')\nconsole.log(fs.statSync('/data/zero').size, fs.statSync('/data/zero2').size)\nfs.cpSync('/data/src/keep.txt', '/data/link')\nconsole.log(fs.lstatSync('/data/link').isFile(), fs.readFileSync('/data/target.txt', 'utf8'))\ntry {\n  fs.cpSync('/data/src', '/data/alias/out', { recursive: true })\n} catch (e) {\n  console.log(e.code, e.message)\n}\ntry {\n  fs.cpSync('/data/src', '/data/sync', { recursive: true, filter: async () => true })\n} catch (e) {\n  console.log(e.code, e.message)\n}\nfs.promises\n  .cp('/data/src', '/data/out', { recursive: true, filter: async (from) => !from.endsWith('skip.txt') })\n  .then(() => console.log(fs.readdirSync('/data/out').sort()))\n",
+              "cp_sub.js": "const fs = require('fs')\ntry {\n  fs.cpSync('/data/src', '/data/sublink/out', { recursive: true })\n} catch (e) {\n  console.log(e.code, e.message)\n}\nconsole.log(fs.readdirSync('/data/src/sub'))\n",
+              "src/keep.txt": "k",
+              "src/skip.txt": "s",
+              "src/sub/note.txt": "n",
+              "target.txt": "t",
+              "cp_same.js": "const fs = require('fs')\nfor (const [from, to] of [\n  ['/data/same/f', '/data/dst/f'],\n  ['/data/same', '/data/dst'],\n]) {\n  try {\n    fs.cpSync(from, to, { recursive: true, dereference: true })\n  } catch (e) {\n    console.log(e.code, e.message)\n  }\n}\nconsole.log(fs.readFileSync('/data/dst/f', 'utf8'))\n",
+              "cp_dangle.js": "const fs = require('fs')\nfs.cpSync('/data/src/keep.txt', '/data/dangle')\nfs.cpSync('/data/src', '/data/merge', { recursive: true })\nconsole.log(\n  fs.existsSync('/data/nowhere'),\n  fs.lstatSync('/data/dangle').isFile(),\n  fs.lstatSync('/data/merge/keep.txt').isFile(),\n)\n",
+              "dst/f": "keep"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "ln -s /data/src /data/alias; ln -s /data/target.txt /data/link; ln -s /data/src/sub /data/sublink; mkdir /data/same; ln -s /data/dst/f /data/same/f; mkdir /data/merge; ln -s /data/nowhere /data/dangle; ln -s /data/nowhere /data/merge/keep.txt",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node /data/cp.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "0 0\ntrue t\nERR_FS_CP_EINVAL Cannot copy /data/src/ to a subdirectory of self /data/alias/out\nERR_INVALID_RETURN_VALUE Expected boolean to be returned from the \"filter\" function but got an instance of Promise.\n[ 'keep.txt', 'sub' ]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node /data/cp_sub.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_FS_CP_EINVAL Cannot copy /data/src/ to a subdirectory of self /data/sublink/out\n[ 'note.txt' ]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node /data/cp_same.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "ERR_FS_CP_EINVAL src and dest cannot be the same /data/dst/f\nERR_FS_CP_EINVAL src and dest cannot be the same /data/dst/f\nkeep\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node /data/cp_dangle.js",
+          "expect": {
+            "exit": 0,
+            "stdout": "false true true\n",
+            "stderr": ""
           }
         }
       ]
