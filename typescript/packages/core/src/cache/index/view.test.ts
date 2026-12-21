@@ -1108,6 +1108,21 @@ it('failed observation recovery cannot touch a replacement mount', async () => {
   expect((await index.listDir('/data')).entries).toEqual(['/data/replacement'])
 })
 
+it('drops a guarded refill if the fetch loses its generation while publishing', async () => {
+  const index = new RAMIndexCacheStore()
+  const view = new IndexView(index, new RAMFileCacheStore(), '/data', () => true)
+  const row = new FileStat({ name: 'old', type: FileType.FILE })
+  let current = true
+  const refill = index.refillDir.bind(index)
+  vi.spyOn(index, 'refillDir').mockImplementation(async (...args) => {
+    current = false
+    return refill(...args)
+  })
+  const token = await view.refillToken()
+  expect(await view.refillDir('/data/a', [['old', row]], token, null, {}, () => current)).toBeNull()
+  expect((await view.listDir('/data/a')).status).toBe(LookupStatus.NOT_FOUND)
+})
+
 it('listing refills recover a failed observation scope', async () => {
   const index = new RAMIndexCacheStore()
   const view = new IndexView(

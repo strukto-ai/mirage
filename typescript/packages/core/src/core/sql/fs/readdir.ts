@@ -14,9 +14,20 @@
 
 import type { SqlAccessor } from '../../../accessor/sql.ts'
 import { memoryRoom } from '../../../io/memory.ts'
-import type { FileStat, PathSpec } from '../../../types.ts'
+import { DirListing, type FileStat, type PathSpec } from '../../../types.ts'
+import { getLogger } from '../../../utils/log.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import { SQL, TREE_ENTRY_BYTES, childCountOf, childrenOf, foldersOf } from '../constants.ts'
+import type { SqlRow } from '../../../vfs/sql/types.ts'
+import type { ReadDirOptions } from '../../../vfs/types.ts'
+import {
+  LISTING_SEED_ROWS,
+  MAX_PARAMS,
+  SQL,
+  TREE_ENTRY_BYTES,
+  childCountOf,
+  childrenOf,
+  foldersOf,
+} from '../constants.ts'
 import {
   inodeOf,
   inodeStat,
@@ -29,11 +40,23 @@ import {
 } from '../inode.ts'
 import { notListable, target, walk } from '../path.ts'
 
+const logger = getLogger('mirage.core.sql.fs.readdir')
+
 function under(p: string): string {
   return p === '/' ? '/' : `${p}/`
 }
 
-export async function readdir(accessor: SqlAccessor, path: PathSpec): Promise<FileStat[]> {
+export function readdir(accessor: SqlAccessor, path: PathSpec): Promise<FileStat[]>
+export function readdir(
+  accessor: SqlAccessor,
+  path: PathSpec,
+  options: ReadDirOptions | undefined,
+): Promise<FileStat[] | DirListing>
+export async function readdir(
+  accessor: SqlAccessor,
+  path: PathSpec,
+  options?: ReadDirOptions,
+): Promise<FileStat[] | DirListing> {
   // A pattern spec addresses the directory whose entries the glob filters.
   const w = await walk(accessor, path.pattern !== null ? path.dir : path)
   const node = target(w)
@@ -44,13 +67,103 @@ export async function readdir(accessor: SqlAccessor, path: PathSpec): Promise<Fi
     const child = inodeOf(row)
     if (child !== null) entries.push([String(row.name), child])
   }
-  entries.sort(([a], [b]) => compareCodePoints(a, b))
+  const prefix = under(w.p)
+  if (options !== undefined && (options.remainingDepth ?? 1) > 1 && path.pattern === null) {
+    const seeds = await seedListings(accessor, entries, options)
+    if (seeds.size > 0) {
+      try {
+        return await listingStats(accessor, prefix, entries, seeds)
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') throw err
+        logger.debug?.(
+          `SQL seeded metadata left to separate listings: ${err instanceof Error ? err.name : typeof err}`,
+        )
+      }
+    }
+  }
+  return listingStats(accessor, prefix, entries, new Map())
+}
+
+async function listingStats(
+  accessor: SqlAccessor,
+  prefix: string,
+  entries: [string, Inode][],
+  seeds: Map<string, [string, Inode][]>,
+): Promise<FileStat[] | DirListing> {
   const nodes = entries.map(([, child]) => child)
+  for (const children of seeds.values()) for (const [, child] of children) nodes.push(child)
   const counts = await subdirCounts(accessor, nodes)
   const attrs = await syncAttrs(accessor, nodes)
-  return entries.map(([name, child]) =>
-    inodeStat(under(w.p) + name, child, counts.get(child.ino) ?? 0, attrs.get(child.ino) ?? null),
-  )
+  const stats = (folder: string, listing: [string, Inode][]): FileStat[] =>
+    listing
+      .sort(([a], [b]) => compareCodePoints(a, b))
+      .map(([name, child]) =>
+        inodeStat(folder + name, child, counts.get(child.ino) ?? 0, attrs.get(child.ino) ?? null),
+      )
+  const root = stats(prefix, entries)
+  if (seeds.size === 0) return root
+  return new DirListing({
+    entries: root,
+    seeds: new Map([...seeds].map(([rel, listing]) => [rel, stats(prefix + rel + '/', listing)])),
+  })
+}
+
+/** Seed only whole listings out of each bounded batch of parents. */
+async function seedListings(
+  accessor: SqlAccessor,
+  entries: [string, Inode][],
+  options: ReadDirOptions,
+): Promise<Map<string, [string, Inode][]>> {
+  let budget = Math.min(LISTING_SEED_ROWS, (options.limit ?? Infinity) - entries.length)
+  let room = memoryRoom() ?? Infinity
+  budget = Math.min(budget, Math.floor(room / TREE_ENTRY_BYTES))
+  let frontier = entries
+    .filter(([, child]) => isDir(child))
+    .map(([name, child]) => [name, child.ino] as const)
+  const seeds = new Map<string, [string, Inode][]>()
+  const step = MAX_PARAMS - 1
+  const encoder = new TextEncoder()
+  for (let depth = 1; depth < (options.remainingDepth ?? 1); depth++) {
+    if (frontier.length === 0 || frontier.length > budget) break
+    const nextLevel: (readonly [string, number])[] = []
+    for (let start = 0; start < frontier.length; start += step) {
+      const batch = frontier.slice(start, start + step)
+      const parents = new Map(batch.map(([rel, ino]) => [ino, rel]))
+      if (parents.size !== batch.length) return seeds
+      budget -= parents.size
+      if (budget < 0) return seeds
+      let rows: SqlRow[]
+      try {
+        rows = await accessor.query(childrenOf(parents.size), [...parents.keys(), budget + 1])
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') throw err
+        logger.debug?.(
+          `SQL seeds left to separate listings: ${err instanceof Error ? err.name : typeof err}`,
+        )
+        return seeds
+      }
+      if (rows.length > budget) return seeds
+      budget -= rows.length
+      const byFolder = new Map<string, [string, Inode][]>(
+        [...parents.values()].map((rel) => [rel, []]),
+      )
+      for (const row of rows) {
+        const child = inodeOf(row)
+        const parent = parents.get(Number(row.parent_ino))
+        if (child === null || parent === undefined) continue
+        const name = String(row.name)
+        const rel = parent + '/' + name
+        room -= TREE_ENTRY_BYTES + encoder.encode(rel).byteLength + (isLink(child) ? child.size : 0)
+        if (room < 0) return seeds
+        byFolder.get(parent)?.push([name, child])
+        if (isDir(child)) nextLevel.push([rel, child.ino])
+      }
+      budget = Math.min(budget, Math.floor(room / TREE_ENTRY_BYTES))
+      for (const [rel, children] of byFolder) seeds.set(rel, children)
+    }
+    frontier = nextLevel
+  }
+  return seeds
 }
 
 /** A whole subtree's rows by relative path, each folder's link count read

@@ -427,9 +427,10 @@ export class IndexView extends IndexCacheStore {
     token: string,
     expiredAt?: Date | null,
     options: SetDirOptions & { partial?: boolean } = {},
+    current?: () => boolean,
   ): Promise<Evicted[] | null> {
     const gone = await this.fence(async () => {
-      if (this.unverified || !this.owns(path)) return null
+      if (this.unverified || !this.owns(path) || current?.() === false) return null
       const prefix = rstripSlash(path) + '/'
       const owned = entries.filter(([name]) => this.owns(prefix + name))
       const result = await this.inner.refillDir(path, owned, token, this.deadline(expiredAt), {
@@ -437,6 +438,10 @@ export class IndexView extends IndexCacheStore {
         excluded: [...(options.excluded ?? []), ...this.excludedPrefixes()],
       })
       if (result === null) return null
+      if (current?.() === false) {
+        await this.inner.invalidateDir(path)
+        return null
+      }
       this.noted(path)
       return result.filter((child) => this.owns(child.path))
     })

@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { IndexCacheStore } from '../../cache/index/store.ts'
+import { IndexView } from '../../cache/index/view.ts'
 import { entryOrWarm } from '../../cache/index/warm.ts'
 import { walkBoundary, walkKey } from '../../core/object_store/fs/readdir.ts'
 import { closeQuietly } from '../../io/stream.ts'
@@ -61,6 +62,7 @@ export async function keepListing(
   listed: readonly FileStat[] | DirListing,
   refill: string | null = null,
   fetched?: Map<string, FileStat | null>,
+  seedsCurrent?: () => boolean,
 ): Promise<string[]> {
   const listing = listed instanceof DirListing ? listed : new DirListing({ entries: listed })
   const rows: [string, FileStat][] = listing.entries.map((row) => [row.name, row])
@@ -87,10 +89,13 @@ export async function keepListing(
   else await index.setDir(key, rows, null, { window: listing.window, version: listing.version })
   const stem = key === '/' ? '' : key
   for (const [relative, children] of listing.seeds) {
+    if (seedsCurrent?.() === false) break
     const seeded: [string, FileStat][] = children.map((row) => [row.name, row])
     const folder = `${stem}/${stripSlash(relative)}`
     const options = { window: listing.window, version: listing.version }
     if (refill === null) await index.setDir(folder, seeded, null, options)
+    else if (index instanceof IndexView)
+      await index.refillDir(folder, seeded, refill, null, options, seedsCurrent)
     else await index.refillDir(folder, seeded, refill, null, options)
   }
   return listing.entries.map((row) => `${stem}/${row.name}`)

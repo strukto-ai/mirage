@@ -204,6 +204,11 @@ class BaseVFS:
         """Whether read_many always declines whole-file batches."""
         return False
 
+    @property
+    def _batches_stats(self) -> bool:
+        """Whether read_many can answer metadata-only requests."""
+        return True
+
     # True when read_many(first_lines=0) makes one separate request for
     # each operand. A names-only listing can then avoid speculative stats.
     individual_stat_requests: bool = False

@@ -507,9 +507,14 @@ class IndexView(IndexCacheStore):
         window: bool = False,
         excluded: tuple[str, ...] = (),
         version: str | None = None,
+        current: Callable[[], bool] | None = None,
     ) -> list[Evicted] | None:
         async with self._fence():
-            if self._unverified or not self._owns(vfs_path):
+            if (
+                self._unverified
+                or not self._owns(vfs_path)
+                or (current is not None and not current())
+            ):
                 return None
             prefix = vfs_path.rstrip("/") + "/"
             owned = [
@@ -528,6 +533,9 @@ class IndexView(IndexCacheStore):
                 version=version,
             )
             if gone is None:
+                return None
+            if current is not None and not current():
+                await self._store.invalidate_dir(vfs_path)
                 return None
             self._noted(vfs_path)
             gone = [child for child in gone if self._owns(child.path)]

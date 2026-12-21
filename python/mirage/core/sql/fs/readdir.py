@@ -12,10 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections import deque
 
 from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.constants import (
+    LISTING_SEED_ROWS,
+    MAX_PARAMS,
     SQL,
     TREE_ENTRY_BYTES,
     child_count_of,
@@ -34,16 +37,23 @@ from mirage.core.sql.inode import (
 )
 from mirage.core.sql.path import not_listable, target, walk
 from mirage.io.memory import memory_room
-from mirage.types import FileStat, PathSpec
+from mirage.types import DirListing, FileStat, PathSpec
+from mirage.utils.abort import MirageAbortError
+from mirage.vfs.types import ReadDirOptions
+
+logger = logging.getLogger(__name__)
 
 
 def _under(p: str) -> str:
     return "/" if p == "/" else f"{p}/"
 
 
-async def readdir(accessor: SqlAccessor, path: PathSpec) -> list[FileStat]:
-    # A pattern spec addresses the directory whose entries the glob
-    # filters.
+async def readdir(
+    accessor: SqlAccessor,
+    path: PathSpec,
+    options: ReadDirOptions | None = None,
+) -> list[FileStat] | DirListing:
+    # A pattern spec addresses the directory whose entries the glob filters.
     w = await walk(accessor, path.dir if path.pattern is not None else path)
     node = target(w)
     if node is None or not is_dir(node):
@@ -53,19 +63,130 @@ async def readdir(accessor: SqlAccessor, path: PathSpec) -> list[FileStat]:
         child = inode_of(row)
         if child is not None:
             entries.append((str(row["name"]), child))
-    entries.sort(key=lambda e: e[0])
+    prefix = _under(w.p)
+    if (
+        options is not None
+        and options.remaining_depth > 1
+        and path.pattern is None
+    ):
+        seeds = await _seed_listings(accessor, entries, options)
+        if seeds:
+            try:
+                return await _listing_stats(accessor, prefix, entries, seeds)
+            except MirageAbortError:
+                raise
+            except Exception as exc:
+                logger.debug(
+                    "SQL seeded metadata left to separate listings: %s",
+                    type(exc).__name__,
+                )
+    return await _listing_stats(accessor, prefix, entries, {})
+
+
+async def _listing_stats(
+    accessor: SqlAccessor,
+    prefix: str,
+    entries: list[tuple[str, Inode]],
+    seeds: dict[str, list[tuple[str, Inode]]],
+) -> list[FileStat] | DirListing:
     nodes = [child for _, child in entries]
+    nodes.extend(child for children in seeds.values() for _, child in children)
     counts = await subdir_counts(accessor, nodes)
     attrs = await sync_attrs(accessor, nodes)
-    return [
-        inode_stat(
-            _under(w.p) + name,
-            child,
-            counts.get(child.ino, 0),
-            attrs.get(child.ino),
-        )
-        for name, child in entries
-    ]
+
+    def stats(folder: str, listing: list[tuple[str, Inode]]) -> list[FileStat]:
+        return [
+            inode_stat(
+                folder + name,
+                child,
+                counts.get(child.ino, 0),
+                attrs.get(child.ino),
+            )
+            for name, child in sorted(listing, key=lambda row: row[0])
+        ]
+
+    root = stats(prefix, entries)
+    if not seeds:
+        return root
+    return DirListing(
+        root,
+        {
+            rel: stats(f"{prefix}{rel}/", listing)
+            for rel, listing in seeds.items()
+        },
+    )
+
+
+async def _seed_listings(
+    accessor: SqlAccessor,
+    entries: list[tuple[str, Inode]],
+    options: ReadDirOptions,
+) -> dict[str, list[tuple[str, Inode]]]:
+    """Seed only whole listings out of each bounded batch of parents."""
+    budget = LISTING_SEED_ROWS
+    if options.limit is not None:
+        budget = min(budget, options.limit - len(entries))
+    room = memory_room()
+    if room is not None:
+        budget = min(budget, room // TREE_ENTRY_BYTES)
+    frontier = [(name, child.ino) for name, child in entries if is_dir(child)]
+    seeds: dict[str, list[tuple[str, Inode]]] = {}
+    step = MAX_PARAMS - 1
+    for _ in range(1, options.remaining_depth):
+        if not frontier or len(frontier) > budget:
+            break
+        next_level: list[tuple[str, int]] = []
+        for start in range(0, len(frontier), step):
+            batch = frontier[start : start + step]
+            parents = {ino: rel for rel, ino in batch}
+            # A shared inode cannot identify which path to seed.
+            if len(parents) != len(batch):
+                return seeds
+            budget -= len(parents)
+            if budget < 0:
+                return seeds
+            try:
+                rows = await accessor.query(
+                    children_of(len(parents)), (*parents, budget + 1)
+                )
+            except MirageAbortError:
+                raise
+            except Exception as exc:
+                logger.debug(
+                    "SQL seeds left to separate listings: %s",
+                    type(exc).__name__,
+                )
+                return seeds
+            if len(rows) > budget:
+                return seeds
+            budget -= len(rows)
+            by_folder: dict[str, list[tuple[str, Inode]]] = {
+                rel: [] for rel in parents.values()
+            }
+            used = 0
+            for row in rows:
+                child = inode_of(row)
+                if child is None:
+                    continue
+                parent = parents[int(row["parent_ino"] or 0)]
+                name = str(row["name"])
+                rel = f"{parent}/{name}"
+                used += (
+                    TREE_ENTRY_BYTES
+                    + len(rel.encode())
+                    + (child.size if is_link(child) else 0)
+                )
+                by_folder[parent].append((name, child))
+                if is_dir(child):
+                    next_level.append((rel, child.ino))
+            if room is not None:
+                room -= used
+                if room < 0:
+                    return seeds
+                budget = min(budget, room // TREE_ENTRY_BYTES)
+            seeds.update(by_folder)
+        frontier = next_level
+    return seeds
 
 
 def _tree_stats(

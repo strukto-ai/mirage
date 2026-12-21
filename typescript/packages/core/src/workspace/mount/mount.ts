@@ -1669,10 +1669,18 @@ export class MountEntry {
     const seeded = await index.storedListing(key, glob)
     if (seeded !== null) return seeded
     const refill = await index.refillToken()
+    const generation = this.cacheManager?.generation
     currentCaller().fileSignal?.throwIfAborted()
     const listed = await this.vfs.readdir(path, Object.freeze({ ...handed, remainingDepth: 1 }))
     currentCaller().fileSignal?.throwIfAborted()
-    return keepListing(index, key, listed, refill, fetched)
+    return keepListing(
+      index,
+      key,
+      listed,
+      refill,
+      fetched,
+      () => this.cacheManager?.generation === generation,
+    )
   }
 
   /**
@@ -1968,7 +1976,9 @@ export class MountEntry {
             searchBudget instanceof BatchCollector ? searchBudget : new BatchCollector()
           return memory.candidates(result as AsyncIterable<FileEntry>, Number(kwargs.inline_bytes))
         }
-        const kept = this.lists ? await this.kept(name, scope, index, result, refill) : result
+        const kept = this.lists
+          ? await this.kept(name, scope, index, result, refill, generation)
+          : result
         if (name === 'stat') {
           if (kept instanceof FileStat && this.wants('stat').length === 0) {
             await this.observe(index, [scope])
@@ -2024,10 +2034,18 @@ export class MountEntry {
     index: IndexCacheStore,
     result: unknown,
     refill: string | null = null,
+    generation?: number,
   ): Promise<unknown> {
     const key = indexKey(this.prefix, scope)
     if (name === 'readdir') {
-      return keepListing(index, key, result as readonly FileStat[] | DirListing, refill)
+      return keepListing(
+        index,
+        key,
+        result as readonly FileStat[] | DirListing,
+        refill,
+        undefined,
+        () => this.cacheManager?.generation === generation,
+      )
     }
     if (name === 'read_tree' && result instanceof Map) {
       const tree = result as Map<string, FileStat>
