@@ -30,12 +30,14 @@ import {
   getObjectEtag,
   getUpload,
   listBuckets,
-  listObjects,
+  listObjectRange,
   listParts,
   listUploads,
+  prefixEnd,
   putObject,
   putPart,
 } from './store.ts'
+import type { KeyBound } from './store.ts'
 import {
   bucketList,
   bucketRegion,
@@ -170,6 +172,39 @@ function compareKeys(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a), Buffer.from(b))
 }
 
+function tightenLower(current: KeyBound, candidate: KeyBound): KeyBound {
+  const order = compareKeys(candidate.key, current.key)
+  if (order > 0) return candidate
+  if (order < 0) return current
+  return { key: current.key, inclusive: current.inclusive && candidate.inclusive }
+}
+
+function initialObjectCursor(
+  prefix: string,
+  delimiter: string,
+  after: string,
+  afterPrefix: boolean,
+): KeyBound | null {
+  let lower: KeyBound = { key: prefix, inclusive: true }
+  if (after === '') return lower
+  if (afterPrefix) {
+    const afterEnd = prefixEnd(after)
+    if (afterEnd === undefined) return null
+    lower = tightenLower(lower, { key: afterEnd, inclusive: true })
+  } else {
+    lower = tightenLower(lower, { key: after, inclusive: false })
+  }
+  if (delimiter !== '' && after.startsWith(prefix)) {
+    const delimiterIndex = after.indexOf(delimiter, prefix.length)
+    if (delimiterIndex >= 0) {
+      const commonPrefixEnd = prefixEnd(after.slice(0, delimiterIndex + delimiter.length))
+      if (commonPrefixEnd === undefined) return null
+      lower = tightenLower(lower, { key: commonPrefixEnd, inclusive: true })
+    }
+  }
+  return lower
+}
+
 function listBucketObjects(ctx: Ctx, bucket: string): Reply {
   const prefix = ctx.query.get('prefix') ?? ''
   const delimiter = ctx.query.get('delimiter') ?? ''
@@ -191,29 +226,58 @@ function listBucketObjects(ctx: Ctx, bucket: string): Reply {
   const after = decodedToken?.slice(1) ?? marker
   const afterPrefix = decodedToken?.startsWith('p') ?? false
   const entries: ListEntry[] = []
-  let last: { name: string; rawKey: string; isPrefix: boolean } | undefined
+  let last: { name: string; isPrefix: boolean } | undefined
   let truncated = false
   if (maxKeys > 0) {
-    for (const row of listObjects(ctx, bucket, prefix)) {
-      if (
-        after !== '' &&
-        (compareKeys(row.key, after) <= 0 || (afterPrefix && row.key.startsWith(after)))
-      )
-        continue
-      const delimiterIndex = delimiter ? row.key.indexOf(delimiter, prefix.length) : -1
-      const name =
-        delimiterIndex < 0 ? row.key : row.key.slice(0, delimiterIndex + delimiter.length)
-      if (delimiterIndex >= 0 && after !== '' && compareKeys(name, after) <= 0) continue
-      if (name === last?.name) {
-        last.rawKey = row.key
-        continue
+    const upper = prefixEnd(prefix)
+    let cursor = initialObjectCursor(prefix, delimiter, after, afterPrefix)
+    let step = delimiter ? 1 : maxKeys + 1
+    while (cursor !== null && (upper === undefined || compareKeys(cursor.key, upper) < 0)) {
+      const batchLimit = Math.min(maxKeys - entries.length + 1, step)
+      const rows = listObjectRange(ctx, bucket, cursor, upper, batchLimit)
+      if (rows.length === 0) break
+      let skippedCollapsed = false
+      let collapsedPrefix: string | undefined
+      for (const row of rows) {
+        if (collapsedPrefix !== undefined && row.key.startsWith(collapsedPrefix)) {
+          skippedCollapsed = true
+          continue
+        }
+        const delimiterIndex = delimiter ? row.key.indexOf(delimiter, prefix.length) : -1
+        if (delimiterIndex >= 0) {
+          const name = row.key.slice(0, delimiterIndex + delimiter.length)
+          collapsedPrefix = name
+          if (after !== '' && compareKeys(name, after) <= 0) {
+            skippedCollapsed = true
+            continue
+          }
+          if (entries.length === maxKeys) {
+            truncated = true
+            break
+          }
+          entries.push({ prefix: name })
+          last = { name, isPrefix: true }
+        } else {
+          collapsedPrefix = undefined
+          if (entries.length === maxKeys) {
+            truncated = true
+            break
+          }
+          entries.push(row)
+          last = { name: row.key, isPrefix: false }
+        }
       }
-      if (entries.length === maxKeys) {
-        truncated = true
-        break
+      if (truncated || rows.length < batchLimit) break
+      if (collapsedPrefix !== undefined) {
+        const nextKey = prefixEnd(collapsedPrefix)
+        if (nextKey === undefined) break
+        cursor = { key: nextKey, inclusive: true }
+      } else {
+        const lastRow = rows.at(-1)
+        if (lastRow === undefined) break
+        cursor = { key: lastRow.key, inclusive: false }
       }
-      entries.push(delimiterIndex < 0 ? row : { prefix: name })
-      last = { name, rawKey: row.key, isPrefix: delimiterIndex >= 0 }
+      step = skippedCollapsed ? 1 : Math.min(step * 2, maxKeys + 1)
     }
   }
   return objectList({
@@ -231,7 +295,7 @@ function listBucketObjects(ctx: Ctx, bucket: string): Reply {
     truncated,
     ...(truncated && last !== undefined
       ? {
-          nextMarker: last.rawKey,
+          nextMarker: last.name,
           nextToken: Buffer.from((last.isPrefix ? 'p' : 'k') + last.name).toString('base64url'),
         }
       : {}),

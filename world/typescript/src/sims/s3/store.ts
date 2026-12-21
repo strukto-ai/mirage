@@ -79,7 +79,7 @@ function md5(content: Uint8Array): string {
 }
 
 // SQLite's BINARY collation compares UTF-8 in Unicode code point order.
-function prefixEnd(prefix: string): string | undefined {
+export function prefixEnd(prefix: string): string | undefined {
   const chars = [...prefix]
   while (chars.length > 0) {
     const code = chars.pop()?.codePointAt(0)
@@ -88,6 +88,11 @@ function prefixEnd(prefix: string): string | undefined {
     }
   }
   return undefined
+}
+
+export interface KeyBound {
+  key: string
+  inclusive: boolean
 }
 
 function keyRange(prefix: string): { where: string; params: string[] } {
@@ -156,19 +161,28 @@ export function getObjectEtag({ sql, tenant }: Ctx, bucket: string, key: string)
   )
 }
 
-export function listObjects({ sql, tenant }: Ctx, bucket: string, prefix: string): ObjectSummary[] {
-  const { where, params } = keyRange(prefix)
+export function listObjectRange(
+  { sql, tenant }: Ctx,
+  bucket: string,
+  lower: KeyBound,
+  upper: string | undefined,
+  limit: number,
+): ObjectSummary[] {
+  const comparator = lower.inclusive ? '>=' : '>'
+  const upperClause = upper === undefined ? '' : ' AND key < ?'
+  const params: (string | number)[] =
+    upper === undefined
+      ? [tenant, bucket, lower.key, limit]
+      : [tenant, bucket, lower.key, upper, limit]
   return all<Omit<ObjectSummary, 'key'> & { key: Uint8Array }>(
     sql,
     'SELECT ' +
       KEY_BYTES +
       ', length(content) AS size, etag, lastModified FROM S3Object WHERE ' +
       IN_BUCKET +
-      ' AND ' +
-      where +
-      ' ORDER BY S3Object.key',
-    tenant,
-    bucket,
+      ` AND key ${comparator} ?` +
+      upperClause +
+      ' ORDER BY S3Object.key LIMIT ?',
     ...params,
   ).map((row) => ({ ...row, key: UTF8.decode(row.key) }))
 }
