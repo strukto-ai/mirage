@@ -1019,33 +1019,44 @@ class FailingRAMVFS(RAMVFS):
     Args:
         failing (list[str]): names, spelled as a mount's ``files``
             spells them, whose stat and read fail.
-        read_errors (list[str]): names that stat successfully but fail
-            their read with EIO.
+        read_errors (dict[str, int]): names that stat successfully and
+            the byte offset where each read fails with EIO.
     """
 
     read_tree = BaseVFS.read_tree
 
-    def __init__(self, failing: list[str], read_errors: list[str]) -> None:
+    def __init__(
+        self, failing: list[str], read_errors: dict[str, int]
+    ) -> None:
         super().__init__()
         self._failing = frozenset(failing)
-        self._read_errors = frozenset(read_errors)
+        self._read_errors = read_errors
 
     async def stat(self, path: PathSpec) -> FileStat:
-        self._refuse(path)
+        self._checked_name(path)
         return await super().stat(path)
 
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
-    ) -> bytes:
-        self._refuse(path, reading=True)
-        return await super().read(path, offset, size)
+    ) -> bytes | AsyncIterator[bytes]:
+        end = self._read_errors.get(self._checked_name(path))
+        if end is None or (size is not None and offset + size <= end):
+            return await super().read(path, offset, size)
+        if offset >= end:
+            raise fs_error(path, FsCondition.EIO)
+        data = await super().read(path, offset, end - offset)
 
-    def _refuse(self, path: PathSpec, *, reading: bool = False) -> None:
+        async def stream() -> AsyncIterator[bytes]:
+            yield data
+            raise fs_error(path, FsCondition.EIO)
+
+        return stream()
+
+    def _checked_name(self, path: PathSpec) -> str:
         name = path.vfs_path.strip("/")
         if name in self._failing:
             raise RuntimeError("upstream 502 Bad Gateway")
-        if reading and name in self._read_errors:
-            raise fs_error(path, FsCondition.EIO)
+        return name
 
 
 async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
@@ -1058,7 +1069,7 @@ async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
         return SizelessRAMVFS()
     if kind == "ram":
         vfs = (
-            FailingRAMVFS(spec.get("failing", []), spec.get("read_errors", []))
+            FailingRAMVFS(spec.get("failing", []), spec.get("read_errors", {}))
             if "failing" in spec or "read_errors" in spec
             else RAMVFS(**spec.get("config", {}))
         )

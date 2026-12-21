@@ -10,3 +10,10 @@ const Progress = z.object({
 export function progress(stream: OpenStream): z.infer<typeof Progress> {
   return Progress.parse(JSON.parse(decodeText(stream.metadata())))
 }
+
+export function skipComplete(stream: OpenStream): boolean {
+  return (
+    z.object({ skipped: z.boolean().optional() }).parse(JSON.parse(decodeText(stream.metadata())))
+      .skipped === true
+  )
+}

@@ -24,7 +24,11 @@ from mirage.commands.builtin.generic.tail.seek import (
     records_from_end,
     tail_input,
 )
-from mirage.commands.builtin.generic.tail.types import TailCounts, TailFlags
+from mirage.commands.builtin.generic.tail.types import (
+    TailCounts,
+    TailFlags,
+    TailRead,
+)
 from mirage.commands.builtin.utils.links import dispatch_of
 from mirage.commands.builtin.utils.operands import (
     operand_lines,
@@ -59,7 +63,7 @@ from mirage.io.yield_budget import YieldBudget
 from mirage.observe.context import revision_for
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import loop_refused, refused, scan
-from mirage.rs.select import progress
+from mirage.rs.select import progress, skip_complete
 from mirage.rs.stream import close_stream, open_stream
 from mirage.shell.bytes import encode_text
 from mirage.types import (
@@ -150,8 +154,9 @@ def _read_ends(counts: TailCounts) -> bool:
     GNU tail reads what it prints in one pass under a byte count, from
     either end, and under ``-n +1`` (or ``+0``), which skips nothing; a
     read that fails in that pass exits 1 at once, so no later operand
-    opens and nothing is followed. A count of lines from the end, or of
-    lines to skip, reports the failure and goes on to the next operand.
+    opens and nothing is followed. A failure counting lines from the end
+    or skipping lines advances to the next operand. Once the skip is
+    complete the same one-pass print starts, even at a chunk boundary.
 
     Args:
         counts (TailCounts): what tail prints.
@@ -264,6 +269,7 @@ async def tail(
     from_line: int | None = None,
     from_byte: int | None = None,
     terminator: int = 10,
+    status: TailRead | None = None,
 ) -> AsyncGenerator[bytes, None]:
     forward = from_byte is not None or from_line is not None
     byte_mode = from_byte is not None or (from_line is None and c is not None)
@@ -305,6 +311,17 @@ async def tail(
             await budget.run()
             if output := engine.drain():
                 yield output
+    except OSError as exc:
+        if (
+            status is not None
+            and from_line is not None
+            and (
+                isinstance(exc, READ_FAILURES)
+                or classify(exc) is FsCondition.EIO
+            )
+        ):
+            status.ends = skip_complete(engine)
+        raise
     finally:
         await close_stream(engine)
 
@@ -322,7 +339,7 @@ async def tail_multi(
     unread: Mapping[str, bytes] | None = None,
     io: IOResult | None = None,
     selected: bool = False,
-    read_ends: bool = False,
+    status: TailRead | None = None,
 ) -> AsyncIterator[bytes]:
     """Run tail over multiple already-resolved paths.
 
@@ -341,27 +358,21 @@ async def tail_multi(
             not read (a directory): each prints its header, then its line.
         io (IOResult | None): the result a failed read is reported on,
             so the next operand still prints; None lets it raise.
-        read_ends (bool): a read that fails after its operand opened
-            ends tail there (``_read_ends``), the later operands unsaid.
+        status (TailRead | None): whether a failed read ends the command.
     """
     unread = unread or {}
     lines = operand_lines(paths, unread)
-    printed = 0
+    printed = False
     for i, p in enumerate(paths):
         if isinstance(p, bytes):
             if io is not None:
                 await say(io, lines.pop(i))
             continue
-        header = b""
-        if show_headers:
-            # The blank line goes before a printed block, not an operand:
-            # a file after one that printed nothing starts without it.
-            header = operand_header(p, printed > 0)
-        pending = header
+        pending = operand_header(p, printed) if show_headers else b""
         if p.raw_path in unread:
             if pending:
                 yield pending
-                printed += 1
+                printed = True
             if io is not None:
                 await say(io, lines.pop(i))
             continue
@@ -382,12 +393,14 @@ async def tail_multi(
                     from_line=from_line,
                     from_byte=from_byte,
                     terminator=terminator,
+                    status=status,
                 )
             )
             async with aclosing(output) as parts:
                 async for chunk in parts:
                     if pending:
                         yield pending
+                        printed = True
                         pending = b""
                     yield chunk
         except OSError as exc:
@@ -410,15 +423,13 @@ async def tail_multi(
             # Report first, as the reader may stop at the operand's header.
             if pending and failed_read:
                 yield pending
-                pending = b""
-            if read_ends and failed_read:
+                printed = True
+            if failed_read and status is not None and status.ends:
                 return
         else:
             if pending:
                 yield pending
-                pending = b""
-        if header and not pending:
-            printed += 1
+                printed = True
 
 
 async def _tail_file(
@@ -429,6 +440,7 @@ async def _tail_file(
     read_range: ReadStreamFn | None,
     last_lines: Callable[[PathSpec, int], Awaitable[bytes | None]] | None,
     counts: TailCounts,
+    status: TailRead | None = None,
     box: list[int] | None = None,
     sought: Callable[[], Awaitable[AsyncGenerator[bytes, None] | None]]
     | None = None,
@@ -444,6 +456,7 @@ async def _tail_file(
         read_range (ReadStreamFn | None): the backend's byte window.
         last_lines (Callable | None): the mount's ``last_lines``.
         counts (TailCounts): what to print.
+        status (TailRead | None): tracks a failure after skipping lines.
         box (list[int] | None): receives where in the file the print
             ended, which a follow polls from.
     """
@@ -542,6 +555,7 @@ async def _tail_file(
             from_line=counts.from_line,
             from_byte=counts.from_byte,
             terminator=counts.terminator,
+            status=status,
         )
     ) as output:
         async for part in output:
@@ -655,7 +669,8 @@ async def tail_generic(
             ),
             None,
         )
-        if stop is not None and _read_ends(counts):
+        ends = _read_ends(counts)
+        if stop is not None and ends:
             order = order[: stop + 1]
             following = False
         opened = [p for p in order if isinstance(p, PathSpec)]
@@ -723,7 +738,7 @@ async def tail_generic(
                 io=io,
                 unread=frozenset(unread),
                 only_stdin=all(is_stdin(p) for p in paths),
-                read_ends=_read_ends(counts),
+                read_ends=ends,
                 follow_lines=n if from_end else None,
                 follow_op=follow_op,
                 processes=ctx.processes,
@@ -731,6 +746,7 @@ async def tail_generic(
             return OutputStream(followed, followed.aclose, paced=True), io
         if not opened:
             return None, io
+        status = TailRead(ends)
         return tail_multi(
             order,
             read=functools.partial(
@@ -740,6 +756,7 @@ async def tail_generic(
                 read_range=read_range,
                 last_lines=last_lines,
                 counts=counts,
+                status=status,
                 sought=seek,
             ),
             selected=True,
@@ -751,7 +768,7 @@ async def tail_generic(
             show_headers=show_headers,
             unread=unread,
             io=io,
-            read_ends=_read_ends(counts),
+            status=status,
         ), io
     found = await seek()
     body: AsyncIterator[bytes] = (

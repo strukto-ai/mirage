@@ -593,6 +593,32 @@ async def test_tail_reuses_only_the_windows_that_fit(size, room, reread):
 
 
 @pytest.mark.asyncio
+async def test_tail_separates_the_next_header_after_a_failed_reread():
+    fs = _Growing({"/bad": b"x\nshown" + b"a" * CHUNK_SIZE, "/good": b"ok\n"})
+
+    async def ranged(p, *, offset, size):
+        if offset and fs.windows:
+            raise fs_error(p, FsCondition.EIO)
+        async for part in fs.read_range(p, offset, size):
+            yield part
+
+    stream, io = await _tail_generic(
+        _paths("/bad", "/good"),
+        [],
+        Context(flags={"lines": "1"}),
+        fs.stat,
+        fs.read,
+        ranged,
+    )
+    out = await run_with_memory(
+        MemoryBudget(CHUNK_SIZE, lambda: 0), _drain(stream)
+    )
+    assert out == b"==> /bad <==\nshown\n==> /good <==\nok\n"
+    assert io.exit_code == 1
+    assert io.stderr == b"tail: error reading '/bad': Input/output error\n"
+
+
+@pytest.mark.asyncio
 async def test_tail_drops_the_suffix_when_a_short_window_forces_a_restart():
     fs = _Growing({"/d/log": b"x\n" + b"a" * (CHUNK_SIZE + 1)})
 

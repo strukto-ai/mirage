@@ -435,6 +435,32 @@ it.each([
   expect(fs.wholeReads).toBe(0)
 })
 
+it('separates the next header after a failed reread', async () => {
+  const fs = new Growing(new Map())
+  fs.set('/bad', 'x\nshown' + 'a'.repeat(CHUNK_SIZE))
+  fs.set('/good', 'ok\n')
+  async function* ranged(p: PathSpec, offset: number, size: number | null) {
+    if (offset && fs.windows.length) throw fsError(p, 'EIO')
+    yield* fs.readRange(p, offset, size)
+  }
+  const result = await tailGeneric(
+    [spec('/bad'), spec('/good')],
+    [],
+    ctx({ lines: '1' }),
+    fs.stream,
+    fs.stat,
+    ranged,
+  )
+  if (result === null) throw new Error('missing command result')
+  const [source, io] = result
+  const out = await runWithMemory(new MemoryBudget(CHUNK_SIZE, () => 0), () => materialize(source))
+  expect(DEC.decode(out)).toBe('==> /bad <==\nshown\n==> /good <==\nok\n')
+  expect(io.exitCode).toBe(1)
+  expect(DEC.decode(io.stderr as Uint8Array)).toBe(
+    "tail: error reading '/bad': Input/output error\n",
+  )
+})
+
 it('drops the suffix when a short window forces a restart', async () => {
   const fs = new Growing(new Map([['/d/log', ENC.encode('x\n' + 'a'.repeat(CHUNK_SIZE + 1))]]))
   async function* short(p: PathSpec, offset: number, size: number | null) {

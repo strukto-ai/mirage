@@ -363,9 +363,15 @@ impl Stream for Select {
     }
 
     fn metadata(&self, out: &mut Vec<u8>) {
+        // A skip may finish exactly at a chunk boundary, before any output.
+        let skipped = if self.mode == Mode::Skip && self.remaining == 0 {
+            r#","skipped":true"#
+        } else {
+            ""
+        };
         out.extend_from_slice(
             format!(
-                "{{\"consumed\":{},\"retained\":{}}}",
+                "{{\"consumed\":{},\"retained\":{}{skipped}}}",
                 self.consumed, self.bytes
             )
             .as_bytes(),
@@ -448,6 +454,26 @@ mod tests {
         let mut metadata = Vec::new();
         stream.metadata(&mut metadata);
         assert_eq!(metadata, b"{\"consumed\":2,\"retained\":0}");
+    }
+
+    #[test]
+    fn skip_reports_the_boundary_before_emitting_output() {
+        let mut stream = open(
+            "select",
+            br#"{"mode":"skip","unit":"records","count":"2","terminator":0}"#,
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        for (part, complete) in [(b"a\0b".as_slice(), false), (b"\0", true)] {
+            stream.feed(part, &mut output).unwrap();
+            assert!(output.is_empty());
+            let mut metadata = Vec::new();
+            stream.metadata(&mut metadata);
+            let progress: serde_json::Value = serde_json::from_slice(&metadata).unwrap();
+            assert_eq!(progress["skipped"] == true, complete);
+        }
+        stream.feed(b"c", &mut output).unwrap();
+        assert_eq!(output, b"c");
     }
 
     #[test]

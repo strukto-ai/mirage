@@ -212,8 +212,8 @@ interface MountSpecJson {
   // Names, spelled as `files` spells them, whose stat and read fail the
   // way an upstream 5xx does while the listing still names them.
   failing?: string[]
-  // These names stat successfully but fail their read with EIO.
-  read_errors?: string[]
+  // Names that stat successfully and the byte offset where each read fails with EIO.
+  read_errors?: Record<string, number>
   limits?: Record<string, Record<string, unknown>>
   // The RAM store's own settings, as a mount block's `config` names them.
   config?: { capacity?: number | string }
@@ -1022,16 +1022,17 @@ class FailingRAMVFS extends RAMVFS {
   }
 
   private readonly failing: ReadonlySet<string>
-  private readonly readErrors: ReadonlySet<string>
+  private readonly readErrors: ReadonlyMap<string, number>
 
   constructor(spec: MountSpecJson) {
     super()
     this.failing = new Set(spec.failing)
-    this.readErrors = new Set(spec.read_errors)
+    this.readErrors = new Map(Object.entries(spec.read_errors ?? {}))
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    if (this.fails(path)) return Promise.reject(new Error('upstream 502 Bad Gateway'))
+    if (this.failing.has(this.key(path)))
+      return Promise.reject(new Error('upstream 502 Bad Gateway'))
     return super.stat(path)
   }
 
@@ -1041,13 +1042,30 @@ class FailingRAMVFS extends RAMVFS {
     offset = 0,
     size: number | null = null,
   ): ReturnType<RAMVFS['read']> {
-    if (this.fails(path)) return Promise.reject(new Error('upstream 502 Bad Gateway'))
-    if (this.fails(path, this.readErrors)) return Promise.reject(fsError(path, 'EIO'))
-    return super.read(path, handed, offset, size)
+    const name = this.key(path)
+    if (this.failing.has(name)) return Promise.reject(new Error('upstream 502 Bad Gateway'))
+    const end = this.readErrors.get(name)
+    if (end === undefined || (size !== null && offset + size <= end)) {
+      return super.read(path, handed, offset, size)
+    }
+    if (offset >= end) return Promise.reject(fsError(path, 'EIO'))
+    return this.readPrefix(path, handed, offset, end - offset)
   }
 
-  private fails(path: PathSpec, names = this.failing): boolean {
-    return names.has(path.vfsPath.split('/').filter(Boolean).join('/'))
+  private async *readPrefix(
+    path: PathSpec,
+    handed: Handed | undefined,
+    offset: number,
+    size: number,
+  ): AsyncIterable<Uint8Array> {
+    const data = await super.read(path, handed, offset, size)
+    if (data instanceof Uint8Array) yield data
+    else yield* data
+    throw fsError(path, 'EIO')
+  }
+
+  private key(path: PathSpec): string {
+    return path.vfsPath.split('/').filter(Boolean).join('/')
   }
 }
 

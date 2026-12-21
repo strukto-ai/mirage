@@ -152,9 +152,9 @@
               "note": "abcde",
               "good": "first\nsecond\n"
             },
-            "read_errors": [
-              "note"
-            ]
+            "read_errors": {
+              "note": 0
+            }
           }
         }
       },
@@ -189,6 +189,50 @@
             "exit": 1,
             "stdout": "==> /api/note <==\n",
             "stderr": "tail: error reading '/api/note': Input/output error\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tail_continues_after_read_error_only_while_skipping_lines",
+      "world": {
+        "machines": {},
+        "mounts": {
+          "/": {
+            "vfs": "ram",
+            "files": {
+              "bad": "skip\nshown\nhidden\n",
+              "good": "first\nsecond\nthird\nfourth\n"
+            },
+            "read_errors": {
+              "bad": 11
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "tail -n +2 /bad /good",
+          "expect": {
+            "exit": 1,
+            "stdout": "==> /bad <==\nshown\n",
+            "stderr": "tail: error reading '/bad': Input/output error\n"
+          }
+        },
+        {
+          "command": "tail -n +3 /bad /good",
+          "expect": {
+            "exit": 1,
+            "stdout": "==> /bad <==\n",
+            "stderr": "tail: error reading '/bad': Input/output error\n"
+          }
+        },
+        {
+          "command": "tail -n +4 /bad /good",
+          "expect": {
+            "exit": 1,
+            "stdout": "==> /bad <==\n\n==> /good <==\nfourth\n",
+            "stderr": "tail: error reading '/bad': Input/output error\n"
           }
         }
       ]
