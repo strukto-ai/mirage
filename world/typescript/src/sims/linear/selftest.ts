@@ -459,6 +459,11 @@ async function projection(at: string): Promise<void> {
   )
 
   // Raw verbatim overlay (non-scalar JSON value stored in a scalar field) passes through unchanged.
+  const beforeVerbatim = await rawGraphql(at, {
+    query: 'query Issue($issueId: String!) { issue(id: $issueId) { id title } }',
+    variables: { issueId: 'iss_plat_2' },
+  })
+  const origTitle = obj(data(beforeVerbatim.body).issue).title ?? null
   await rawGraphql(at, {
     query:
       'mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }',
@@ -473,6 +478,11 @@ async function projection(at: string): Promise<void> {
     obj(data(verbatimRead.body).issue).title,
     ['verbatim', 'list'],
   )
+  await rawGraphql(at, {
+    query:
+      'mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }',
+    variables: { id: 'iss_plat_2', input: { title: origTitle } },
+  })
 
   // linear-cli v3.1.0 relation documents (GetIssueId, ListIssueRelations, FindIssueRelation).
   const cliGetId = await rawGraphql(at, {
@@ -492,14 +502,120 @@ async function projection(at: string): Promise<void> {
     }`,
     variables: { issueId: 'iss_plat_1' },
   })
-  eq('linear-cli ListIssueRelations document succeeds', errorOf(cliListRel.body), '')
+  eq('linear-cli ListIssueRelations returns 200', cliListRel.status, 200)
+  eq('linear-cli ListIssueRelations has no errors', errorOf(cliListRel.body), '')
+  eq(
+    'linear-cli ListIssueRelations resolves issue id',
+    obj(data(cliListRel.body).issue).id,
+    'iss_plat_1',
+  )
+  check(
+    'linear-cli ListIssueRelations returns relation connection arrays',
+    Array.isArray(obj(obj(data(cliListRel.body).issue).relations).nodes) &&
+      Array.isArray(obj(obj(data(cliListRel.body).issue).inverseRelations).nodes),
+  )
   const cliFindRel = await rawGraphql(at, {
     query: `query FindIssueRelation($issueId: String!, $first: Int!, $after: String) {
       issue(id: $issueId) { relations(first: $first, after: $after) { nodes { id type relatedIssue { id } } pageInfo { hasNextPage endCursor } } }
     }`,
     variables: { issueId: 'iss_plat_1', first: 100, after: null },
   })
-  eq('linear-cli FindIssueRelation document succeeds', errorOf(cliFindRel.body), '')
+  eq('linear-cli FindIssueRelation returns 200', cliFindRel.status, 200)
+  eq('linear-cli FindIssueRelation has no errors', errorOf(cliFindRel.body), '')
+  check(
+    'linear-cli FindIssueRelation returns relation nodes array',
+    Array.isArray(obj(obj(data(cliFindRel.body).issue).relations).nodes),
+  )
+
+  // Skipped duplicate selection does not leak fields into merged results.
+  const skippedDup = await rawGraphql(at, {
+    query: 'query Teams { teams { nodes { id } nodes @skip(if: true) { name } } }',
+  })
+  eq('skipped duplicate selection does not leak fields', skippedDup.status, 200)
+  eq(
+    'skipped duplicate selection omits skipped subfields',
+    Object.keys(obj(arr(obj(data(skippedDup.body).teams).nodes)[0])).sort(),
+    ['id'],
+  )
+
+  // Field arguments (literals and renamed variables) bind to handler variables.
+  const literalFirst = await rawGraphql(at, {
+    query: 'query Teams { teams(first: 1) { nodes { key } } }',
+  })
+  eq(
+    'teams(first: 1) literal argument limits rows',
+    arr(obj(data(literalFirst.body).teams).nodes),
+    [{ key: 'PLAT' }],
+  )
+  const renamedVarMutation = await rawGraphql(at, {
+    query:
+      'mutation IssueUpdate($target: String!, $patch: IssueUpdateInput!) { issueUpdate(id: $target, input: $patch) { success issue { id identifier } } }',
+    variables: { target: 'iss_plat_1', patch: { priority: 2 } },
+  })
+  eq(
+    'renamed mutation variables bind via AST arguments',
+    obj(data(renamedVarMutation.body).issueUpdate),
+    { success: true, issue: { id: 'iss_plat_1', identifier: 'PLAT-1' } },
+  )
+  const afterRenamedUpdate = await rawGraphql(at, {
+    query: 'query Issue($target: String!) { issue(id: $target) { id priority } }',
+    variables: { target: 'iss_plat_1' },
+  })
+  eq(
+    'renamed mutation variables persisted priority update',
+    obj(data(afterRenamedUpdate.body).issue),
+    { id: 'iss_plat_1', priority: 2 },
+  )
+
+  // Lone anonymous query and multiple active root aliases execute independently.
+  const anonQuery = await rawGraphql(at, {
+    query: '{ teams(first: 1) { nodes { key } } }',
+  })
+  eq('lone anonymous query routes and projects', data(anonQuery.body), {
+    teams: { nodes: [{ key: 'PLAT' }] },
+  })
+  const multiRoot = await rawGraphql(at, {
+    query:
+      'query Teams { one: teams(first: 1) { nodes { key } } two: teams(first: 2) { nodes { key } } }',
+  })
+  eq('multiple active root aliases execute with distinct arguments', data(multiRoot.body), {
+    one: { nodes: [{ key: 'PLAT' }] },
+    two: { nodes: [{ key: 'PLAT' }, { key: 'WEB' }] },
+  })
+
+  // Node interface fragments and searchIssues __typename values.
+  const nodeFrag = await rawGraphql(at, {
+    query: 'query Teams { teams(first: 1) { nodes { ... on Node { id } } } }',
+  })
+  eq('... on Node fragment spreads match entity types', data(nodeFrag.body), {
+    teams: { nodes: [{ id: 'team_plat' }] },
+  })
+  const searchTypeNames = await rawGraphql(at, {
+    query:
+      'query IssueSearch($term: String!) { searchIssues(term: $term) { __typename nodes { __typename id } } }',
+    variables: { term: 'search' },
+  })
+  eq(
+    'searchIssues emits IssueSearchPayload and IssueSearchResult __typename',
+    data(searchTypeNames.body),
+    {
+      searchIssues: {
+        __typename: 'IssueSearchPayload',
+        nodes: [{ __typename: 'IssueSearchResult', id: 'iss_plat_1' }],
+      },
+    },
+  )
+
+  // __proto__ alias is emitted as an own JSON property without prototype mutation.
+  const protoAlias = await rawGraphql(at, {
+    query: 'query Teams { teams(first: 1) { nodes { __proto__: key } } }',
+  })
+  eq('__proto__ alias returns 200', protoAlias.status, 200)
+  check(
+    '__proto__ alias serializes as an own JSON property',
+    protoAlias.text.includes('"__proto__":"PLAT"'),
+    protoAlias.text,
+  )
 
   // Skipped root mutation does not execute.
   const skippedMutation = await rawGraphql(at, {
@@ -515,15 +631,14 @@ async function projection(at: string): Promise<void> {
       'query TeamIssues($teamId: String!) { team(id: $teamId) { issues { nodes { title } } } }',
     variables: { teamId: 'team_plat' },
   })
+  const afterSkipNodes = arr(obj(obj(data(afterSkip.body).team).issues).nodes)
   check(
     'skipped root mutation wrote no issue',
-    arr(obj(obj(data(afterSkip.body).team).issues).nodes).every(
-      (n) => obj(n).title !== 'should not exist',
-    ),
+    afterSkipNodes.length >= 2 && afterSkipNodes.every((n) => obj(n).title !== 'should not exist'),
   )
 
   // Error cases: syntax error, unknown field, wrong op kind, missing sub-selection, scalar sub-selection,
-  // cross-op child field, cyclic fragment, invalid mutation selection (no side effect).
+  // cross-op child field, cyclic fragment, directives, variable validation, conflicting args, invalid mutation.
   const errorCases: Array<[string, Obj]> = [
     ['syntax error returns GraphQL errors', { query: 'query Teams { ' }],
     [
@@ -561,6 +676,70 @@ async function projection(at: string): Promise<void> {
           'fragment A on Team { ...B } fragment B on Team { ...A } query Teams { teams { nodes { ...A } } }',
       },
     ],
+    [
+      'unknown fragment inside non-matching inline fragment returns GraphQL errors',
+      {
+        query: 'query Teams { teams { nodes { id ... on User { ...MissingFragment } } } }',
+      },
+    ],
+    [
+      'conflicting alias with skipped selection returns GraphQL errors',
+      {
+        query: 'query Teams { teams { nodes { a: id a: name @skip(if: true) } } }',
+      },
+    ],
+    [
+      'conflicting arguments on same response key returns GraphQL errors',
+      {
+        query:
+          'query Teams { teams(first: 1) { nodes { id } } teams(first: 2) { nodes { name } } }',
+      },
+    ],
+    [
+      'duplicate operation names in unselected operations return GraphQL errors',
+      {
+        query:
+          'query Teams { teams { nodes { id } } } query Dup { teams { nodes { id } } } query Dup { teams { nodes { key } } }',
+        operationName: 'Teams',
+      },
+    ],
+    [
+      'anonymous operation alongside named operation returns GraphQL errors',
+      {
+        query: 'query Teams { teams { nodes { id } } } { teams { nodes { key } } }',
+        operationName: 'Teams',
+      },
+    ],
+    [
+      'non-executable SDL definition in document returns GraphQL errors',
+      {
+        query: 'type Foo { id: ID } query Teams { teams { nodes { id } } }',
+        operationName: 'Teams',
+      },
+    ],
+    [
+      'unknown operation directive returns GraphQL errors',
+      { query: 'query Teams @bogus { teams { nodes { id } } }' },
+    ],
+    [
+      'repeated @skip directive on same field returns GraphQL errors',
+      { query: 'query Teams { teams { nodes { id @skip(if: false) @skip(if: true) } } }' },
+    ],
+    [
+      'non-Boolean variable on @include(if:) returns GraphQL errors',
+      {
+        query: 'query Teams($bad: String!) { teams { nodes { id @include(if: $bad) } } }',
+        variables: { bad: 'yes' },
+      },
+    ],
+    [
+      'undefined variable reference returns GraphQL errors',
+      { query: 'query Teams { teams(first: $missing) { nodes { id } } }' },
+    ],
+    [
+      'missing required non-null variable returns GraphQL errors',
+      { query: 'query Teams($first: Int!) { teams(first: $first) { nodes { id } } }' },
+    ],
     ['multiple operations without operationName returns GraphQL errors', { query: multiDoc }],
     [
       'invalid mutation selection fails before writing',
@@ -584,11 +763,10 @@ async function projection(at: string): Promise<void> {
       'query TeamIssues($teamId: String!) { team(id: $teamId) { issues { nodes { title } } } }',
     variables: { teamId: 'team_plat' },
   })
+  const afterBadNodes = arr(obj(obj(data(afterBadMutation.body).team).issues).nodes)
   check(
     'invalid mutation selection wrote no issue',
-    arr(obj(obj(data(afterBadMutation.body).team).issues).nodes).every(
-      (n) => obj(n).title !== 'never created',
-    ),
+    afterBadNodes.length >= 2 && afterBadNodes.every((n) => obj(n).title !== 'never created'),
   )
 }
 

@@ -78,7 +78,7 @@ async function statAt(path: string): Promise<FileStat> {
 type Row = Record<string, unknown>
 
 async function listed(query: string, path: string[]): Promise<Row> {
-  let found: unknown = await linear.ask(query, { teamId: 'TEAM1' })
+  let found: unknown = await linear.ask(query, { teamId: 'TEAM1', first: 50 })
   for (const key of path) found = (found as Row)[key]
   return (found as { nodes: Row[] }).nodes[0] ?? {}
 }

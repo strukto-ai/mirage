@@ -838,13 +838,18 @@ export const listRelations: Op = async (ctx, vars) => {
   const v = pyDictOr(vars)
   const parent = await issueById(ctx, idOf(v.issueId ?? v.id))
   if (parent === null) return dataReply({ issue: null })
+  const outVars = v.relationsVars !== undefined && v.relationsVars !== null ? v.relationsVars : vars
+  const inVars =
+    v.inverseRelationsVars !== undefined && v.inverseRelationsVars !== null
+      ? v.inverseRelationsVars
+      : vars
   return dataReply({
     issue: {
       id: parent.id,
       identifier: parent.identifier,
       title: parent.title,
-      relations: await relationPage(ctx, vars, false),
-      inverseRelations: await relationPage(ctx, vars, true),
+      relations: await relationPage(ctx, outVars, false),
+      inverseRelations: await relationPage(ctx, inVars, true),
     },
   })
 }
