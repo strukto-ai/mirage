@@ -375,23 +375,28 @@ async def test_live_e2b_listener_shares_registry_and_releases_http_on_sigterm():
         companion.bind((loopback, 0))
         native_port = native.getsockname()[1]
         e2b_port = companion.getsockname()[1]
+        # Keep the native port bound across startup. The E2B listener
+        # binds by number, so reserve it until the child has built the app.
+        server = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import os, sys, uvicorn; from mirage.server import build_app; "
+            "app = build_app(); os.close(int(sys.argv[2])); "
+            "uvicorn.run(app, fd=int(sys.argv[1]))",
+            str(native.fileno()),
+            str(companion.fileno()),
+            pass_fds=(native.fileno(), companion.fileno()),
+            env={
+                **os.environ,
+                ENV_E2B_PORT: str(e2b_port),
+                "MIRAGE_AUTH_MODE": "token",
+                "MIRAGE_AUTH_TOKEN": KEY["X-API-Key"],
+            },
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
     native_base = f"http://{loopback}:{native_port}"
     e2b_base = f"http://{loopback}:{e2b_port}"
-    server = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-c",
-        "import sys, uvicorn; from mirage.server import build_app; "
-        "uvicorn.run(build_app(), host='127.0.0.1', port=int(sys.argv[1]))",
-        str(native_port),
-        env={
-            **os.environ,
-            ENV_E2B_PORT: str(e2b_port),
-            "MIRAGE_AUTH_MODE": "token",
-            "MIRAGE_AUTH_TOKEN": KEY["X-API-Key"],
-        },
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
     try:
         async with AsyncClient(trust_env=False) as client:
             async with asyncio.timeout(10):
