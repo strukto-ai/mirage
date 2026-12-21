@@ -127,10 +127,72 @@ Mount the notes and search for `mirage`.
     constructor. See [VFS.md](/home/setup/vfs-md).
 </Accordion>
 
-## Optional methods
+## Choosing between VFS methods and custom commands
 
-Read commands already work. To save requests, [choose a VFS method](/home/integration/overview#choose-a-vfs-method)
-for searches, bulk reads or recursive listings.
+With `readdir`, `stat` and `read`, agents can use builtin commands such as
+`ls`, `cat`, `grep`, `rg` and `find` across mounts. Your VFS describes its
+own files. The shell handles flags, traversal and output formatting.
+
+If your backend can answer a request more efficiently,
+[choose a VFS method](/home/integration/overview#choose-a-vfs-method)
+to speed up the builtin command.
+
+| Goal | Python | TypeScript |
+| --- | --- | --- |
+| [List a directory tree](/home/integration/walks) | `read_tree` | `readTree` |
+| [Search with an index](/home/integration/search) | `search_files` | `searchFiles` |
+| [Read files in batches](/home/integration/lines) | `read_many` | `readMany` |
+
+### Custom commands and nested mounts
+
+Suppose you mount a separate archive under the notes from the example above.
+
+```text
+/notes/
+├── hello.txt
+└── archive/       ← separate mount
+    └── old.txt
+```
+
+With the builtins, `ls -R /notes` lists both directories and
+`grep -r hello /notes` searches both files. You can replace either command
+on `/notes` by registering a handler with its own command specification.
+
+| Custom command on `/notes` | `ls -R /notes` | `grep -r hello /notes` |
+| --- | --- | --- |
+| None | Lists both directories | Searches both files |
+| `grep` | Lists both directories | Custom `grep` handler |
+| `ls` | Custom `ls` handler | Searches both files |
+| Both | Custom `ls` handler | Custom `grep` handler |
+
+The shell does not automatically enter nested mounts on behalf of these
+handlers. A handler that queries its own database directly can still return
+files hidden by a nested mount. Naming the child directly still works. For example,
+`grep -r hello /notes/archive` uses the command available on the archive mount.
+
+### Why the distinction matters
+
+A custom command can give `-r` a different meaning or return a single JSON
+document. Assuming that `-r` requests recursion could access paths outside
+the requested scope. Appending another mount's output could break the JSON.
+If a command names paths on multiple mounts with incompatible command
+specifications, the shell can reject the invocation.
+
+### When to register a custom command
+
+Give a service-specific operation a distinct name so agents can still use
+the builtin. For example, a document database could offer a `catalog-search`
+command that ranks results by relevance.
+
+```bash
+grep -ri "quarterly revenue" /notes
+catalog-search --limit 10 "quarterly revenue"
+```
+
+You can grant permission to run each command separately. A rule that blocks
+directory walks alone may still allow a custom `grep -r` to run.
+
+## Optional methods
 
 | Functions | Enables |
 | --- | --- |
