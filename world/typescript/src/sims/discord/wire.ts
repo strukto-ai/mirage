@@ -61,12 +61,6 @@ function digitsOf(s: string): string {
   return bare.startsWith('+') ? bare.slice(1) : bare
 }
 
-export function pyIntStrict(raw: string): number {
-  const parsed = pyInt(raw)
-  if (parsed === null) throw new BodyError(`not an integer: ${JSON.stringify(raw)}`)
-  return parsed
-}
-
 // The cursors are compared as integers, and python raised on anything that is
 // not one, which aiohttp answered as a 500. BigInt('') is 0n, so the check has
 // to be explicit or an empty ?after= silently becomes "from the beginning".
@@ -131,18 +125,34 @@ export function cdnQuery(run: string, tenant: string): string {
   return parts.length === 0 ? '' : `?${parts.join('&')}`
 }
 
-export function resolveBase(value: JsonValue, base: string, suffix = ''): JsonValue {
-  if (typeof value === 'string') {
-    if (!value.includes(BASE_TOKEN)) return value
-    return value.split(BASE_TOKEN).join(base) + suffix
-  }
-  if (Array.isArray(value)) return value.map((item) => resolveBase(item, base, suffix))
-  if (isObject(value)) {
-    const out: { [key: string]: JsonValue } = {}
-    for (const [k, v] of Object.entries(value)) out[k] = resolveBase(v, base, suffix)
+// Replace the `{base}` origin placeholder on attachment URLs only; never touch
+// user-authored message content, filenames, or poll text.
+function resolveAttachmentUrl(
+  value: JsonValue | undefined,
+  base: string,
+  suffix: string,
+): JsonValue | undefined {
+  if (typeof value !== 'string' || !value.startsWith(BASE_TOKEN)) return value
+  return base + value.slice(BASE_TOKEN.length) + suffix
+}
+
+export function resolveMessageAttachments(
+  message: { [key: string]: JsonValue },
+  base: string,
+  suffix = '',
+): { [key: string]: JsonValue } {
+  const raw = message.attachments
+  if (!Array.isArray(raw) || raw.length === 0) return message
+  const attachments = raw.map((item) => {
+    if (!isObject(item)) return item
+    const out: { [key: string]: JsonValue } = { ...item }
+    const url = resolveAttachmentUrl(item.url, base, suffix)
+    if (url !== undefined) out.url = url
+    const proxyUrl = resolveAttachmentUrl(item.proxy_url, base, suffix)
+    if (proxyUrl !== undefined) out.proxy_url = proxyUrl
     return out
-  }
-  return value
+  })
+  return { ...message, attachments }
 }
 
 export function unauthorized(): Reply {
@@ -163,27 +173,4 @@ export function unknownMessage(): Reply {
 
 export function invalidFormBody(): Reply {
   return { status: 400, body: { message: 'Invalid Form Body', code: 50035 } }
-}
-
-export interface ByteRange {
-  start: number
-  end: number
-}
-
-// Deliberately as narrow as the python original: a suffix range (`bytes=-500`)
-// is read as start 0 / end 501, because that is what the partition-based parser
-// it replaces did, and the CDN cases pin that answer.
-export function parseRange(header: string | undefined, size: number): ByteRange | null {
-  if (header === undefined || !header.startsWith('bytes=')) return null
-  const spec = header.slice('bytes='.length)
-  const dash = spec.indexOf('-')
-  const startText = dash === -1 ? spec : spec.slice(0, dash)
-  const endText = dash === -1 ? '' : spec.slice(dash + 1)
-  // python parsed both halves with int(), so a junk bound raised and answered
-  // 500. Number() answered NaN instead, which rendered a 206 with an empty body
-  // and `Content-Range: bytes NaN-NaN/<size>` -- an answer a range-applying
-  // client accepts and reads zero bytes from, which is worse than an error.
-  const start = startText === '' ? 0 : pyIntStrict(startText)
-  const end = endText === '' ? size : pyIntStrict(endText) + 1
-  return { start, end: Math.min(end, size) }
 }

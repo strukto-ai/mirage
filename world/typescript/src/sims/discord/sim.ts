@@ -15,9 +15,10 @@
 import type { SQLInputValue } from 'node:sqlite'
 import { parseConfig } from '../../engine/config.ts'
 import { schemaBeside } from '../../engine/fixture.ts'
+import { rangeReply } from '../../engine/index.ts'
 import { route } from '../../engine/route.ts'
 import type { Ctx, Route } from '../../engine/route.ts'
-import { BYTES, all, bytes, exec, one } from '../../engine/sql.ts'
+import { BYTES, all, bytes, exec, one, transaction } from '../../engine/sql.ts'
 import type { Sim } from '../../engine/base.ts'
 import type { JsonValue, Reply } from '../../engine/types.ts'
 import { readMultipart } from '../box/multipart.ts'
@@ -40,10 +41,9 @@ import {
   invalidFormBody,
   isObject,
   missingAccess,
-  parseRange,
   postSnowflake,
   requireBody,
-  resolveBase,
+  resolveMessageAttachments,
   unauthorized,
   unknownChannel,
   unknownMessage,
@@ -169,10 +169,35 @@ async function messageIn(
   return rows[0] ?? null
 }
 
+const UNSIGNED_SNOWFLAKE_RE = /^\d+$/
+const UINT64_MAX = 18446744073709551615n
+
+function shouldAdvanceLastMessageId(current: string | null, nextId: string): boolean {
+  if (current === null || !UNSIGNED_SNOWFLAKE_RE.test(current)) return true
+  const currentNum = BigInt(current)
+  if (currentNum > UINT64_MAX) return true
+  return BigInt(nextId) > currentNum
+}
+
+function resolveMessage(ctx: Ctx, body: { [key: string]: JsonValue }): JsonValue {
+  return resolveMessageAttachments(body, baseOf(ctx.url), cdnQuery(ctx.run, ctx.tenant))
+}
+
+async function requireVisibleChannel(ctx: Ctx, channelId: string): Promise<DiscordChannel | Reply> {
+  const channel = await channelRow(ctx, channelId)
+  if (channel === null) return unknownChannel()
+  if (channel.botHidden) return missingAccess()
+  return channel
+}
+
+function isReply(value: DiscordChannel | Reply): value is Reply {
+  return 'status' in value
+}
+
 // Newest first, whichever cursor selected the window. The selection reads
 // `seq` (insertion order) and the answer sorts on `idNum` (the snowflake), and
-// those are genuinely different orders once a message has been posted: a
-// posted id derives from a base below every fixture id.
+// those can differ whenever a fixture seeds a snowflake newer than
+// POST_SNOWFLAKE_BASE.
 function newestFirst(rows: DiscordMessage[]): DiscordMessage[] {
   return [...rows].sort((a, b) => (a.idNum < b.idNum ? 1 : a.idNum > b.idNum ? -1 : 0))
 }
@@ -243,9 +268,8 @@ async function searchMembers(ctx: Ctx): Promise<Reply> {
 async function channelMessages(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
-  const channel = await channelRow(ctx, channelId)
-  if (channel === null) return unknownChannel()
-  if (channel.botHidden) return missingAccess()
+  const channel = await requireVisibleChannel(ctx, channelId)
+  if (isReply(channel)) return channel
   const limit = clamp(ctx.query.get('limit'), 50, MESSAGES_MAX_LIMIT)
   const after = ctx.query.get('after')
   const before = ctx.query.get('before')
@@ -271,42 +295,43 @@ async function channelMessages(ctx: Ctx): Promise<Reply> {
   } else {
     rows = messages(ctx, 'channelId = ? ORDER BY seq DESC LIMIT ?', channelId, limit)
   }
-  const base = baseOf(ctx.url)
-  const query = cdnQuery(ctx.run, ctx.tenant)
   return {
     status: 200,
-    body: newestFirst(rows).map((m) => resolveBase(renderMessage(m), base, query)),
+    body: newestFirst(rows).map((m) =>
+      resolveMessage(ctx, renderMessage(m) as { [key: string]: JsonValue }),
+    ),
   }
+}
+
+interface PreparedAttachment {
+  id: string
+  seq: number
+  body: Uint8Array
 }
 
 // A message with attachments arrives as multipart: the JSON body in its
 // `payload_json` part and each file in a `files[n]` part, named by the
-// `attachments` entry whose id is n. Each file is stored as a blob the CDN
-// route serves, and the reply carries its resolved url, as Discord's does.
-async function attachmentsOf(
+// `attachments` entry whose id is n. Prepare wire entries and blobs up front
+// so the blob inserts, message insert, and channel pointer update all commit
+// atomically in one transaction.
+function prepareAttachments(
   ctx: Ctx,
   payload: { [key: string]: JsonValue },
   parts: Awaited<ReturnType<typeof readMultipart>>,
-): Promise<JsonValue[]> {
+): { wire: JsonValue[]; blobs: PreparedAttachment[] } {
   const declared = Array.isArray(payload.attachments) ? payload.attachments : []
-  const out: JsonValue[] = []
+  const wire: JsonValue[] = []
+  const blobs: PreparedAttachment[] = []
   for (const entry of declared) {
     if (!isObject(entry)) continue
     const part = parts[`files[${String(entry.id)}]`]
     if (part === undefined) continue
-    const n = ctx.minter.next('attachment')
-    const id = postSnowflake(n)
+    const seq = ctx.minter.next('attachment')
+    const id = postSnowflake(seq)
     const filename = typeof entry.filename === 'string' ? entry.filename : 'file'
     const url = `${BASE_TOKEN}/attachments/${id}/${encodeURIComponent(filename)}`
-    exec(
-      ctx.sql,
-      `INSERT INTO DiscordBlob (tenant, id, seq, body) VALUES (?, ?, ?, ${BYTES})`,
-      ctx.tenant,
-      id,
-      n,
-      ...bytes(part.bytes),
-    )
-    out.push({
+    blobs.push({ id, seq, body: part.bytes })
+    wire.push({
       id,
       filename,
       size: part.bytes.length,
@@ -315,20 +340,20 @@ async function attachmentsOf(
       content_type: 'application/octet-stream',
     })
   }
-  return out
+  return { wire, blobs }
 }
 
 async function createMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
-  const channel = await channelRow(ctx, channelId)
-  if (channel === null) return unknownChannel()
-  if (channel.botHidden) return missingAccess()
+  const channel = await requireVisibleChannel(ctx, channelId)
+  if (isReply(channel)) return channel
   const type = ctx.headers['content-type']
   const multipart = (Array.isArray(type) ? type[0] : type)?.startsWith('multipart/form-data')
   let raw = ctx.body
   let body: { [key: string]: JsonValue }
   let attachments: JsonValue[] = []
+  let blobs: PreparedAttachment[] = []
   if (multipart === true) {
     const parts = await readMultipart(ctx)
     const payload = parts.payload_json
@@ -339,55 +364,88 @@ async function createMessage(ctx: Ctx): Promise<Reply> {
     } catch {
       return invalidFormBody()
     }
-    attachments = await attachmentsOf(ctx, body, parts)
+    const prepared = prepareAttachments(ctx, body, parts)
+    attachments = prepared.wire
+    blobs = prepared.blobs
   } else {
     requireBody(raw)
     body = bodyObject(ctx.json())
   }
+  const content = pyField(raw, 'content')
   const bot = await botPayload(ctx)
-  const tail = one<{ seq: number | null }>(
-    ctx.sql,
-    'SELECT MAX(seq) AS seq FROM DiscordMessage WHERE tenant = ? AND channelId = ?',
-    ctx.tenant,
-    channelId,
-  )
-  const id = postSnowflake(ctx.minter.next('post'))
   const poll = body.poll
-  exec(
-    ctx.sql,
-    'INSERT INTO DiscordMessage (tenant, id, seq, idNum, channelId, guildId, content, ' +
-      'timestamp, editedTimestamp, authorJson, attachmentsJson, pollJson) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)',
-    ctx.tenant,
-    id,
-    (tail?.seq ?? -1) + 1,
-    BigInt(id),
-    channelId,
-    channel.guildId,
-    pyField(raw, 'content'),
-    POST_TIMESTAMP,
-    JSON.stringify({ ...bot, bot: true }),
-    JSON.stringify(attachments),
-    // Discord echoes the poll object (with defaults resolved) on the created
-    // message; the sim echoes it verbatim.
-    poll !== undefined && isObject(poll) ? JSON.stringify(poll) : null,
-  )
-  const row = messageById(ctx, id)
-  if (attachments.length === 0) return { status: 200, body: renderMessage(row) }
+  const pollJson = poll !== undefined && isObject(poll) ? JSON.stringify(poll) : null
+  const id = postSnowflake(ctx.minter.next('post'))
+  const idNum = BigInt(id)
+  const row = transaction(ctx.sql, () => {
+    for (const blob of blobs) {
+      exec(
+        ctx.sql,
+        `INSERT INTO DiscordBlob (tenant, id, seq, body) VALUES (?, ?, ?, ${BYTES})`,
+        ctx.tenant,
+        blob.id,
+        blob.seq,
+        ...bytes(blob.body),
+      )
+    }
+    const tail = one<{ seq: number | null }>(
+      ctx.sql,
+      'SELECT MAX(seq) AS seq FROM DiscordMessage WHERE tenant = ? AND channelId = ?',
+      ctx.tenant,
+      channelId,
+    )
+    exec(
+      ctx.sql,
+      'INSERT INTO DiscordMessage (tenant, id, seq, idNum, channelId, guildId, content, ' +
+        'timestamp, editedTimestamp, authorJson, attachmentsJson, pollJson) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)',
+      ctx.tenant,
+      id,
+      (tail?.seq ?? -1) + 1,
+      idNum,
+      channelId,
+      channel.guildId,
+      content,
+      POST_TIMESTAMP,
+      JSON.stringify({ ...bot, bot: true }),
+      JSON.stringify(attachments),
+      // Discord echoes the poll object (with defaults resolved) on the created
+      // message; the sim echoes it verbatim.
+      pollJson,
+    )
+    const current = one<{ lastMessageId: string | null }>(
+      ctx.sql,
+      'SELECT lastMessageId FROM DiscordChannel WHERE tenant = ? AND id = ?',
+      ctx.tenant,
+      channelId,
+    )
+    if (shouldAdvanceLastMessageId(current?.lastMessageId ?? null, id)) {
+      changeOne(
+        ctx,
+        'UPDATE DiscordChannel SET lastMessageId = ? WHERE tenant = ? AND id = ?',
+        id,
+        ctx.tenant,
+        channelId,
+      )
+    }
+    return messageById(ctx, id)
+  })
   return {
     status: 200,
-    body: resolveBase(renderMessage(row), baseOf(ctx.url), cdnQuery(ctx.run, ctx.tenant)),
+    body: resolveMessage(ctx, renderMessage(row) as { [key: string]: JsonValue }),
   }
 }
 
 async function editMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
+  const channel = await requireVisibleChannel(ctx, channelId)
+  if (isReply(channel)) return channel
   const messageId = ctx.params.message_id ?? ''
-  requireBody(ctx.body)
-  bodyObject(ctx.json())
   const found = await messageIn(ctx, channelId, messageId)
   if (found === null) return unknownMessage()
+  requireBody(ctx.body)
+  bodyObject(ctx.json())
   changeOne(
     ctx,
     'UPDATE DiscordMessage SET content = ?, editedTimestamp = ? WHERE tenant = ? AND id = ?',
@@ -397,15 +455,19 @@ async function editMessage(ctx: Ctx): Promise<Reply> {
     messageId,
   )
   const row = messageById(ctx, messageId)
-  // Deliberately NOT base-resolved: the python sim returned the stored dict
-  // here, so an edited message that carries attachments answers with the
-  // literal {base} placeholder its url was seeded with.
-  return { status: 200, body: renderMessage(row) }
+  return {
+    status: 200,
+    body: resolveMessage(ctx, renderMessage(row) as { [key: string]: JsonValue }),
+  }
 }
 
+// Deleting a message intentionally leaves DiscordChannel.lastMessageId
+// unchanged, matching Discord's documented behavior.
 async function deleteMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
+  const channel = await requireVisibleChannel(ctx, channelId)
+  if (isReply(channel)) return channel
   const messageId = ctx.params.message_id ?? ''
   const found = await messageIn(ctx, channelId, messageId)
   if (found === null) return unknownMessage()
@@ -416,8 +478,8 @@ async function deleteMessage(ctx: Ctx): Promise<Reply> {
 async function createThread(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
-  const channel = await channelRow(ctx, channelId)
-  if (channel === null) return unknownChannel()
+  const channel = await requireVisibleChannel(ctx, channelId)
+  if (isReply(channel)) return channel
   const messageId = ctx.params.message_id
   if (messageId !== undefined && (await messageIn(ctx, channelId, messageId)) === null) {
     return unknownMessage()
@@ -450,9 +512,8 @@ async function guildInfo(ctx: Ctx): Promise<Reply> {
 // Missing Access, as reading it is.
 async function channelInfo(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
-  const row = await channelRow(ctx, ctx.params.channel_id ?? '')
-  if (row === null) return unknownChannel()
-  if (row.botHidden) return missingAccess()
+  const row = await requireVisibleChannel(ctx, ctx.params.channel_id ?? '')
+  if (isReply(row)) return row
   return { status: 200, body: renderChannel(row) }
 }
 
@@ -461,16 +522,15 @@ async function searchMessages(ctx: Ctx): Promise<Reply> {
   const guildId = ctx.params.guild_id ?? ''
   const needle = ctx.query.get('content') ?? ''
   const channelFilter = ctx.query.get('channel_id')
-  const base = baseOf(ctx.url)
-  const query = cdnQuery(ctx.run, ctx.tenant)
   const channels = channelsOf(ctx, guildId)
   const contexts: JsonValue[] = []
   for (const channel of channels) {
+    if (channel.botHidden) continue
     if (channelFilter !== null && channel.id !== channelFilter) continue
     const rows = messages(ctx, 'channelId = ? ORDER BY seq', channel.id)
     for (const row of rows) {
       if (needle !== '' && !row.content.includes(needle)) continue
-      contexts.push([resolveBase(renderMessage(row), base, query)])
+      contexts.push([resolveMessage(ctx, renderMessage(row) as { [key: string]: JsonValue })])
     }
   }
   // A page of at most 25 hits from `offset`, as Discord answers one, and the
@@ -486,6 +546,8 @@ async function searchMessages(ctx: Ctx): Promise<Reply> {
 async function addReaction(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
+  const channel = await requireVisibleChannel(ctx, channelId)
+  if (isReply(channel)) return channel
   const messageId = ctx.params.message_id ?? ''
   if ((await messageIn(ctx, channelId, messageId)) === null) return unknownMessage()
   exec(
@@ -506,6 +568,8 @@ async function addReaction(ctx: Ctx): Promise<Reply> {
 async function getMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
+  const channel = await requireVisibleChannel(ctx, channelId)
+  if (isReply(channel)) return channel
   const messageId = ctx.params.message_id ?? ''
   const row = await messageIn(ctx, channelId, messageId)
   if (row === null) return unknownMessage()
@@ -530,12 +594,14 @@ async function getMessage(ctx: Ctx): Promise<Reply> {
       }
     })
   }
-  return { status: 200, body }
+  return { status: 200, body: resolveMessage(ctx, body) }
 }
 
 async function setPin(ctx: Ctx, pinnedAt: string | null): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
   const channelId = ctx.params.channel_id ?? ''
+  const channel = await requireVisibleChannel(ctx, channelId)
+  if (isReply(channel)) return channel
   const messageId = ctx.params.message_id ?? ''
   if ((await messageIn(ctx, channelId, messageId)) === null) return unknownMessage()
   changeOne(
@@ -559,9 +625,11 @@ function removePin(ctx: Ctx): Promise<Reply> {
 // Most recent pin first, a page at a time, `before` a pin's own timestamp.
 async function channelPins(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
+  const channelId = ctx.params.channel_id ?? ''
+  const channel = await requireVisibleChannel(ctx, channelId)
+  if (isReply(channel)) return channel
   const limit = Number(ctx.url.searchParams.get('limit') ?? '50')
   const before = ctx.url.searchParams.get('before')
-  const channelId = ctx.params.channel_id ?? ''
   const rows =
     before === null
       ? messages(
@@ -576,9 +644,10 @@ async function channelPins(ctx: Ctx): Promise<Reply> {
           channelId,
           before,
         )
-  const items = rows
-    .slice(0, limit)
-    .map((row) => ({ pinned_at: row.pinnedAt ?? '', message: renderMessage(row) }))
+  const items = rows.slice(0, limit).map((row) => ({
+    pinned_at: row.pinnedAt ?? '',
+    message: resolveMessage(ctx, renderMessage(row) as { [key: string]: JsonValue }),
+  }))
   return { status: 200, body: { items, has_more: rows.length > limit } }
 }
 
@@ -595,25 +664,20 @@ async function attachment(ctx: Ctx): Promise<Reply> {
   // An empty Buffer would set Content-Type: application/octet-stream, and
   // aiohttp's bare `web.Response(status=404)` sends no Content-Type at all.
   if (row === null) return { status: 404 }
-  const body = Buffer.from(row.body)
-  const raw = ctx.headers.range
-  const header = Array.isArray(raw) ? raw[0] : raw
-  const window = parseRange(header, body.length)
-  if (window === null) return { status: 200, body }
-  if (window.start >= body.length) {
+  const reply = rangeReply(ctx.headers, row.body)
+  // Guard against engine/range.ts returning 206 bytes 0--1/0 for suffix
+  // ranges on empty blobs until engine/range.ts handles size === 0 itself.
+  if (row.body.length === 0 && reply.status === 206) {
     return {
       status: 416,
       body: Buffer.alloc(0),
-      headers: { 'Content-Range': `bytes */${String(body.length)}` },
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'Content-Range': 'bytes */0',
+      },
     }
   }
-  return {
-    status: 206,
-    body: body.subarray(window.start, Math.max(window.start, window.end)),
-    headers: {
-      'Content-Range': `bytes ${String(window.start)}-${String(window.end - 1)}/${String(body.length)}`,
-    },
-  }
+  return reply
 }
 
 export const discordSim: Sim = {

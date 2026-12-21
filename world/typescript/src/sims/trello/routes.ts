@@ -17,7 +17,9 @@ import { exec, plainWords, route } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { WRITE_STAMP } from './config.ts'
 import {
+  allBoards,
   allCards,
+  badRequest,
   boardById,
   boardJson,
   boardMemberIds,
@@ -36,74 +38,122 @@ import {
   memberById,
   nextSeq,
   notFound,
+  parseBoolParam,
+  parseClosedFilter,
+  parseCsvParam,
+  parseFields,
   parseIds,
+  parseLimitParam,
+  projectFields,
   workspaceById,
   workspacesOf,
 } from './views.ts'
 
+const SEARCH_MODEL_TYPES: ReadonlySet<string> = new Set([
+  'cards',
+  'boards',
+  'organizations',
+  'members',
+  'actions',
+  'all',
+])
+
+function isReply(value: unknown): value is Reply {
+  return typeof value === 'object' && value !== null && 'status' in value
+}
+
 async function listWorkspaces(ctx: Ctx): Promise<Reply> {
+  const fields = parseFields(ctx.query)
   const rows = workspacesOf(ctx.sql, ctx.tenant)
   return {
     status: 200,
-    body: rows.map((w) => ({ id: w.id, displayName: w.displayName, name: w.name })),
+    body: rows.map((w) =>
+      projectFields({ id: w.id, displayName: w.displayName, name: w.name }, fields),
+    ),
   }
 }
 
+// Omitted `filter` defaults to `all` for compatibility with callers that list
+// all seeded boards; unmodeled visibility/star filters return 400.
 async function workspaceBoards(ctx: Ctx): Promise<Reply> {
   const workspaceId = ctx.params.workspace ?? ''
   const ws = workspaceById(ctx.sql, ctx.tenant, workspaceId)
   if (ws === null) return notFound('organization')
-  const rows = boardsIn(ctx.sql, ctx.tenant, workspaceId)
-  return { status: 200, body: rows.map(boardJson) }
+  const filter = parseClosedFilter(ctx.query)
+  if (isReply(filter)) return filter
+  const fields = parseFields(ctx.query)
+  const rows = boardsIn(ctx.sql, ctx.tenant, workspaceId, filter)
+  return { status: 200, body: rows.map((b) => projectFields(boardJson(b), fields)) }
 }
 
 async function getBoard(ctx: Ctx): Promise<Reply> {
   const board = boardById(ctx.sql, ctx.tenant, ctx.params.board ?? '')
-  return board === null ? notFound('board') : { status: 200, body: boardJson(board) }
+  if (board === null) return notFound('board')
+  const fields = parseFields(ctx.query)
+  return { status: 200, body: projectFields(boardJson(board), fields) }
 }
 
+// Omitted `filter` defaults to `all` (deliberate compatibility deviation from
+// Trello's `open` default so callers inspecting archived lists keep working).
 async function boardLists(ctx: Ctx): Promise<Reply> {
   const boardId = ctx.params.board ?? ''
   const board = boardById(ctx.sql, ctx.tenant, boardId)
   if (board === null) return notFound('board')
-  const rows = listsIn(ctx.sql, ctx.tenant, boardId)
+  const filter = parseClosedFilter(ctx.query)
+  if (isReply(filter)) return filter
+  const fields = parseFields(ctx.query)
+  const rows = listsIn(ctx.sql, ctx.tenant, boardId, filter)
   return {
     status: 200,
-    body: rows.map((l) => ({
-      id: l.id,
-      name: l.name,
-      idBoard: l.boardId,
-      closed: l.closed,
-      pos: l.pos,
-    })),
+    body: rows.map((l) =>
+      projectFields(
+        {
+          id: l.id,
+          name: l.name,
+          idBoard: l.boardId,
+          closed: l.closed,
+          pos: l.pos,
+        },
+        fields,
+      ),
+    ),
   }
 }
 
 async function getList(ctx: Ctx): Promise<Reply> {
   const list = listById(ctx.sql, ctx.tenant, ctx.params.list ?? '')
-  return list === null
-    ? notFound('list')
-    : {
-        status: 200,
-        body: {
-          id: list.id,
-          name: list.name,
-          idBoard: list.boardId,
-          closed: list.closed,
-          pos: list.pos,
-        },
-      }
+  if (list === null) return notFound('list')
+  const fields = parseFields(ctx.query)
+  return {
+    status: 200,
+    body: projectFields(
+      {
+        id: list.id,
+        name: list.name,
+        idBoard: list.boardId,
+        closed: list.closed,
+        pos: list.pos,
+      },
+      fields,
+    ),
+  }
 }
 
 async function boardMembers(ctx: Ctx): Promise<Reply> {
   const boardId = ctx.params.board ?? ''
   const board = boardById(ctx.sql, ctx.tenant, boardId)
   if (board === null) return notFound('board')
+  const fields = parseFields(ctx.query)
   const rows: JsonValue[] = []
   for (const id of boardMemberIds(ctx.sql, ctx.tenant, boardId)) {
     const member = memberById(ctx.sql, ctx.tenant, id)
     if (member !== null) {
-      rows.push({ id: member.id, username: member.username, fullName: member.fullName })
+      rows.push(
+        projectFields(
+          { id: member.id, username: member.username, fullName: member.fullName },
+          fields,
+        ),
+      )
     }
   }
   return { status: 200, body: rows }
@@ -113,25 +163,47 @@ async function boardLabels(ctx: Ctx): Promise<Reply> {
   const boardId = ctx.params.board ?? ''
   const board = boardById(ctx.sql, ctx.tenant, boardId)
   if (board === null) return notFound('board')
+  const fields = parseFields(ctx.query)
   const rows = labelsIn(ctx.sql, ctx.tenant, boardId)
   return {
     status: 200,
-    body: rows.map((l) => ({ id: l.id, name: l.name, color: l.color, idBoard: l.boardId })),
+    body: rows.map((l) =>
+      projectFields({ id: l.id, name: l.name, color: l.color, idBoard: l.boardId }, fields),
+    ),
   }
 }
 
+// Omitted `filter` defaults to `all` and omitted `members` with omitted
+// `fields` keeps the full card shape (including `members`) so existing Mirage
+// callers and fixtures stay unchanged.
 async function listCards(ctx: Ctx): Promise<Reply> {
   const listId = ctx.params.list ?? ''
   const list = listById(ctx.sql, ctx.tenant, listId)
   if (list === null) return notFound('list')
-  const rows = cardsIn(ctx.sql, ctx.tenant, listId)
+  const filter = parseClosedFilter(ctx.query)
+  if (isReply(filter)) return filter
+  const members = parseBoolParam(ctx.query, 'members')
+  if (isReply(members)) return members
+  const fields = parseFields(ctx.query)
+  const memberFields = parseFields(ctx.query, 'member_fields')
+  const rows = cardsIn(ctx.sql, ctx.tenant, listId, filter)
   const views: JsonValue[] = []
-  for (const row of rows) views.push(await cardView(ctx.sql, ctx.tenant, row.id))
+  for (const row of rows) {
+    views.push(await cardView(ctx.sql, ctx.tenant, row.id, { fields, members, memberFields }))
+  }
   return { status: 200, body: views }
 }
 
 async function getCard(ctx: Ctx): Promise<Reply> {
-  const view = await cardView(ctx.sql, ctx.tenant, ctx.params.card ?? '')
+  const members = parseBoolParam(ctx.query, 'members')
+  if (isReply(members)) return members
+  const fields = parseFields(ctx.query)
+  const memberFields = parseFields(ctx.query, 'member_fields')
+  const view = await cardView(ctx.sql, ctx.tenant, ctx.params.card ?? '', {
+    fields,
+    members,
+    memberFields,
+  })
   return view === null ? notFound('card') : { status: 200, body: view }
 }
 
@@ -139,28 +211,97 @@ async function cardActions(ctx: Ctx): Promise<Reply> {
   const cardId = ctx.params.card ?? ''
   const card = cardById(ctx.sql, ctx.tenant, cardId)
   if (card === null) return notFound('card')
-  return { status: 200, body: await commentActions(ctx.sql, ctx.tenant, cardId) }
+  const memberCreator = parseBoolParam(ctx.query, 'memberCreator')
+  if (isReply(memberCreator)) return memberCreator
+  const filters = parseCsvParam(ctx.query, 'filter')
+  if (isReply(filters)) return filters
+  if (filters !== null && !filters.includes('all') && !filters.includes('commentCard')) {
+    return { status: 200, body: [] }
+  }
+  const fields = parseFields(ctx.query)
+  const memberCreatorFields = parseFields(ctx.query, 'memberCreator_fields')
+  return {
+    status: 200,
+    body: await commentActions(ctx.sql, ctx.tenant, cardId, {
+      fields,
+      includeMemberCreator: memberCreator ?? true,
+      memberCreatorFields,
+    }),
+  }
 }
 
-// Trello's search, cards only: the cards whose name or description holds
-// every word of the query among its plain words, case folded, up to
-// cards_limit.
+// Trello's search: matches cards (name + desc) and boards (name) over plain
+// words, case folded. Omitted `modelTypes` defaults to `cards` for backwards
+// compatibility; `organizations`, `members` and `actions` are accepted and
+// answer `[]`.
 async function search(ctx: Ctx): Promise<Reply> {
+  const rawModels = parseCsvParam(ctx.query, 'modelTypes')
+  if (isReply(rawModels)) return rawModels
+  if (rawModels !== null) {
+    for (const token of rawModels) {
+      if (!SEARCH_MODEL_TYPES.has(token)) return badRequest('invalid value for modelTypes')
+    }
+  }
+  const selected = new Set(
+    rawModels === null
+      ? ['cards']
+      : rawModels.includes('all')
+        ? ['cards', 'boards', 'organizations', 'members', 'actions']
+        : rawModels,
+  )
+  const cardsLimit = parseLimitParam(ctx.query, 'cards_limit')
+  if (isReply(cardsLimit)) return cardsLimit
+  const boardsLimit = parseLimitParam(ctx.query, 'boards_limit')
+  if (isReply(boardsLimit)) return boardsLimit
+  for (const name of ['organizations_limit', 'members_limit', 'actions_limit'] as const) {
+    const checked = parseLimitParam(ctx.query, name)
+    if (isReply(checked)) return checked
+  }
+  const cardMembers = parseBoolParam(ctx.query, 'card_members')
+  if (isReply(cardMembers)) return cardMembers
+
   const words = (ctx.query.get('query') ?? '')
     .toLowerCase()
     .split(/\s+/)
     .filter((word) => word !== '')
-  const limit = Number(ctx.query.get('cards_limit') ?? '10')
-  const rows = allCards(ctx.sql, ctx.tenant)
-  const cards: JsonValue[] = []
-  for (const row of rows) {
-    if (cards.length >= limit) break
-    const haystack = plainWords(`${row.name} ${row.desc}`).toLowerCase()
-    if (words.length > 0 && words.every((word) => haystack.includes(word))) {
-      cards.push({ id: row.id })
+
+  const body: Record<string, JsonValue> = {}
+  if (selected.has('cards')) {
+    const cardFields = parseFields(ctx.query, 'card_fields')
+    const cardMemberFields = parseFields(ctx.query, 'card_member_fields')
+    const rows = allCards(ctx.sql, ctx.tenant)
+    const cards: JsonValue[] = []
+    for (const row of rows) {
+      if (cards.length >= cardsLimit) break
+      const haystack = plainWords(`${row.name} ${row.desc}`).toLowerCase()
+      if (words.length > 0 && words.every((word) => haystack.includes(word))) {
+        const view = await cardView(ctx.sql, ctx.tenant, row.id, {
+          fields: cardFields,
+          members: cardMembers === true,
+          memberFields: cardMemberFields,
+        })
+        if (view !== null) cards.push(view)
+      }
     }
+    body.cards = cards
   }
-  return { status: 200, body: { cards } }
+  if (selected.has('boards')) {
+    const boardFields = parseFields(ctx.query, 'board_fields')
+    const rows = allBoards(ctx.sql, ctx.tenant)
+    const boards: JsonValue[] = []
+    for (const row of rows) {
+      if (boards.length >= boardsLimit) break
+      const haystack = plainWords(row.name).toLowerCase()
+      if (words.length > 0 && words.every((word) => haystack.includes(word))) {
+        boards.push(projectFields(boardJson(row), boardFields))
+      }
+    }
+    body.boards = boards
+  }
+  if (selected.has('organizations')) body.organizations = []
+  if (selected.has('members')) body.members = []
+  if (selected.has('actions')) body.actions = []
+  return { status: 200, body }
 }
 
 async function createCard(ctx: Ctx): Promise<Reply> {

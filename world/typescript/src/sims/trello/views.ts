@@ -109,13 +109,135 @@ export function workspaceById(db: Db, tenant: string, id: string): WorkspaceRow 
   )
 }
 
-export function boardsIn(db: Db, tenant: string, workspaceId: string): BoardRow[] {
+export type ClosedFilter = 'all' | 'open' | 'closed' | 'none'
+
+// TrelloBoard has no visibility or star columns in schema.sql, so unmodeled
+// board filters (members/organization/public/starred) fail loud with 400
+// rather than silently falling back to all boards.
+export const CLOSED_FILTERS: ReadonlySet<string> = new Set(['all', 'open', 'closed', 'none'])
+
+export interface CardViewOptions {
+  fields?: Set<string> | null
+  members?: boolean | null
+  memberFields?: Set<string> | null
+}
+
+export interface CommentActionsOptions {
+  fields?: Set<string> | null
+  includeMemberCreator?: boolean
+  memberCreatorFields?: Set<string> | null
+}
+
+export function badRequest(message: string): Reply {
+  return { status: 400, body: { message } }
+}
+
+function splitCsv(raw: string): string[] {
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '')
+}
+
+// Parse a comma-separated query parameter. Omitted -> `null`. When present,
+// every occurrence must yield at least one non-empty token.
+export function parseCsvParam(query: URLSearchParams, name: string): string[] | null | Reply {
+  const values = query.getAll(name)
+  if (values.length === 0) return null
+  const tokens: string[] = []
+  for (const raw of values) {
+    const parts = splitCsv(raw)
+    if (parts.length === 0) return badRequest(`invalid value for ${name}`)
+    tokens.push(...parts)
+  }
+  return tokens
+}
+
+export function parseFields(query: URLSearchParams, name = 'fields'): Set<string> | null {
+  const tokens = query.getAll(name).flatMap(splitCsv)
+  if (tokens.length === 0 || tokens.includes('all')) return null
+  return new Set(tokens)
+}
+
+export function projectFields(
+  record: Record<string, JsonValue>,
+  fields: Set<string> | null,
+): Record<string, JsonValue> {
+  if (fields === null) return record
+  const out: Record<string, JsonValue> = {}
+  for (const [key, value] of Object.entries(record)) {
+    if (key === 'id' || fields.has(key)) out[key] = value
+  }
+  return out
+}
+
+export function parseClosedFilter(query: URLSearchParams): ClosedFilter | Reply {
+  const tokens = parseCsvParam(query, 'filter')
+  if (tokens === null) return 'all'
+  if (!Array.isArray(tokens)) return tokens
+  for (const token of tokens) {
+    if (!CLOSED_FILTERS.has(token)) return badRequest('invalid value for filter')
+  }
+  const set = new Set(tokens)
+  if (set.has('all') || (set.has('open') && set.has('closed'))) return 'all'
+  if (set.has('open')) return 'open'
+  if (set.has('closed')) return 'closed'
+  return 'none'
+}
+
+export function parseBoolParam(query: URLSearchParams, name: string): boolean | null | Reply {
+  const values = query.getAll(name)
+  if (values.length === 0) return null
+  if (values.length > 1) return badRequest(`invalid value for ${name}`)
+  const raw = values[0] ?? ''
+  if (raw === 'true') return true
+  if (raw === 'false') return false
+  return badRequest(`invalid value for ${name}`)
+}
+
+export function parseLimitParam(
+  query: URLSearchParams,
+  name: string,
+  fallback = 10,
+  max = 1000,
+): number | Reply {
+  const values = query.getAll(name)
+  if (values.length === 0) return fallback
+  if (values.length > 1) return badRequest(`invalid value for ${name}`)
+  const raw = values[0] ?? ''
+  if (!/^\d+$/.test(raw)) return badRequest(`invalid value for ${name}`)
+  const parsed = Number(raw)
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > max) {
+    return badRequest(`invalid value for ${name}`)
+  }
+  return parsed
+}
+
+function closedClause(filter: ClosedFilter): string {
+  if (filter === 'open') return ' AND closed = 0'
+  if (filter === 'closed') return ' AND closed = 1'
+  return ''
+}
+
+export function boardsIn(
+  db: Db,
+  tenant: string,
+  workspaceId: string,
+  filter: ClosedFilter = 'all',
+): BoardRow[] {
+  if (filter === 'none') return []
   return all<Flags<BoardRow, 'closed'>>(
     db,
-    `${BOARD} WHERE tenant = ? AND workspaceId = ? ORDER BY seq`,
+    `${BOARD} WHERE tenant = ? AND workspaceId = ?${closedClause(filter)} ORDER BY seq`,
     tenant,
     workspaceId,
   ).map(toBoard)
+}
+
+export function allBoards(db: Db, tenant: string): BoardRow[] {
+  return all<Flags<BoardRow, 'closed'>>(db, `${BOARD} WHERE tenant = ? ORDER BY seq`, tenant).map(
+    toBoard,
+  )
 }
 
 export function boardById(db: Db, tenant: string, id: string): BoardRow | null {
@@ -123,10 +245,16 @@ export function boardById(db: Db, tenant: string, id: string): BoardRow | null {
   return row === null ? null : toBoard(row)
 }
 
-export function listsIn(db: Db, tenant: string, boardId: string): ListRow[] {
+export function listsIn(
+  db: Db,
+  tenant: string,
+  boardId: string,
+  filter: ClosedFilter = 'all',
+): ListRow[] {
+  if (filter === 'none') return []
   return all<Flags<ListRow, 'closed'>>(
     db,
-    `${LIST} WHERE tenant = ? AND boardId = ? ORDER BY seq`,
+    `${LIST} WHERE tenant = ? AND boardId = ?${closedClause(filter)} ORDER BY seq`,
     tenant,
     boardId,
   ).map(toList)
@@ -155,10 +283,16 @@ export function labelsIn(db: Db, tenant: string, boardId: string): LabelRow[] {
   )
 }
 
-export function cardsIn(db: Db, tenant: string, listId: string): CardRow[] {
+export function cardsIn(
+  db: Db,
+  tenant: string,
+  listId: string,
+  filter: ClosedFilter = 'all',
+): CardRow[] {
+  if (filter === 'none') return []
   return all<Flags<CardRow, 'dueComplete' | 'closed'>>(
     db,
-    `${CARD} WHERE tenant = ? AND listId = ? ORDER BY seq`,
+    `${CARD} WHERE tenant = ? AND listId = ?${closedClause(filter)} ORDER BY seq`,
     tenant,
     listId,
   ).map(toCard)
@@ -229,7 +363,7 @@ export function notFound(what: string): Reply {
   return { status: 404, body: { message: `${what} not found` } }
 }
 
-export function boardJson(b: BoardRow): JsonValue {
+export function boardJson(b: BoardRow): Record<string, JsonValue> {
   return {
     id: b.id,
     name: b.name,
@@ -264,66 +398,119 @@ export async function cardLabelIds(db: Db, tenant: string, cardId: string): Prom
 // point lookup rather than a join, because nothing enforces the relation: a
 // dangling listId would drop the card from a join, where the lookup still
 // renders the card.
-export async function cardView(db: Db, tenant: string, cardId: string): Promise<JsonValue | null> {
+export async function cardView(
+  db: Db,
+  tenant: string,
+  cardId: string,
+  opts?: CardViewOptions,
+): Promise<JsonValue | null> {
   const card = cardById(db, tenant, cardId)
   if (card === null) return null
-  const list = listById(db, tenant, card.listId)
+  const fields = opts?.fields ?? null
+  const includeMembers =
+    opts?.members === true
+      ? true
+      : opts?.members === false
+        ? false
+        : fields === null || fields.has('members')
+  const needBoard = fields === null || fields.has('idBoard')
+  const needLabels = fields === null || fields.has('labels')
+  const list = needBoard ? listById(db, tenant, card.listId) : null
   const memberIds = parseIds(card.idMembers)
-  const labelIds = parseIds(card.labelIds)
   const labels: JsonValue[] = []
-  for (const labelId of labelIds) {
-    const label = one<LabelRow>(db, `${LABEL} WHERE tenant = ? AND id = ?`, tenant, labelId)
-    if (label !== null) {
-      labels.push({ id: label.id, name: label.name, color: label.color, idBoard: label.boardId })
+  if (needLabels) {
+    for (const labelId of parseIds(card.labelIds)) {
+      const label = one<LabelRow>(db, `${LABEL} WHERE tenant = ? AND id = ?`, tenant, labelId)
+      if (label !== null) {
+        labels.push({ id: label.id, name: label.name, color: label.color, idBoard: label.boardId })
+      }
     }
   }
   const members: JsonValue[] = []
-  for (const memberId of memberIds) {
-    const member = memberById(db, tenant, memberId)
-    if (member !== null) {
-      members.push({ id: member.id, username: member.username, fullName: member.fullName })
+  if (includeMembers) {
+    const memberFields = opts?.memberFields ?? null
+    for (const memberId of memberIds) {
+      const member = memberById(db, tenant, memberId)
+      if (member !== null) {
+        members.push(
+          projectFields(
+            { id: member.id, username: member.username, fullName: member.fullName },
+            memberFields,
+          ),
+        )
+      }
     }
   }
   const shortUrl = `https://trello.com/c/${card.id}`
-  return {
-    id: card.id,
-    name: card.name,
-    desc: card.desc,
-    idBoard: list === null ? null : list.boardId,
-    idList: card.listId,
-    idMembers: memberIds,
-    due: card.due,
-    dueComplete: card.dueComplete,
-    closed: card.closed,
-    dateLastActivity: card.dateLastActivity,
-    shortUrl,
-    url: shortUrl,
-    labels,
-    members,
-  }
+  const out = projectFields(
+    {
+      id: card.id,
+      name: card.name,
+      desc: card.desc,
+      idBoard: list === null ? null : list.boardId,
+      idList: card.listId,
+      idMembers: memberIds,
+      due: card.due,
+      dueComplete: card.dueComplete,
+      closed: card.closed,
+      dateLastActivity: card.dateLastActivity,
+      shortUrl,
+      url: shortUrl,
+      labels,
+    },
+    fields,
+  )
+  if (includeMembers) out.members = members
+  return out
 }
 
-export async function commentActions(db: Db, tenant: string, cardId: string): Promise<JsonValue[]> {
+export async function commentActions(
+  db: Db,
+  tenant: string,
+  cardId: string,
+  opts?: CommentActionsOptions,
+): Promise<JsonValue[]> {
   const comments = all<CommentRow>(
     db,
     `${COMMENT} WHERE tenant = ? AND cardId = ? ORDER BY seq`,
     tenant,
     cardId,
   )
+  const fields = opts?.fields ?? null
+  const includeCreator = opts?.includeMemberCreator ?? true
+  const creatorFields = opts?.memberCreatorFields ?? null
   const rows: JsonValue[] = []
   for (const comment of comments) {
-    const member = comment.memberId === null ? null : memberById(db, tenant, comment.memberId)
-    rows.push({
+    let projectedCreator: Record<string, JsonValue> | undefined
+    if (includeCreator) {
+      const member = comment.memberId === null ? null : memberById(db, tenant, comment.memberId)
+      projectedCreator = projectFields(
+        {
+          id: member?.id ?? null,
+          fullName: member?.fullName ?? null,
+          username: member?.username ?? null,
+        },
+        creatorFields,
+      )
+    }
+    const base: Record<string, JsonValue> = {
       id: comment.id,
       type: 'commentCard',
       date: comment.date,
-      memberCreator: {
-        id: member?.id ?? null,
-        fullName: member?.fullName ?? null,
-        username: member?.username ?? null,
-      },
+      ...(projectedCreator !== undefined ? { memberCreator: projectedCreator } : {}),
       data: { text: comment.text, card: { id: cardId } },
-    })
+    }
+    if (fields === null) {
+      rows.push(base)
+    } else {
+      const out: Record<string, JsonValue> = {}
+      for (const [key, value] of Object.entries(base)) {
+        if (key === 'id' || fields.has(key) || (includeCreator && key === 'memberCreator')) {
+          out[key] = value
+        }
+      }
+      rows.push(out)
+    }
   }
   return rows
 }
