@@ -45,6 +45,9 @@ export interface Handed {
   // This reader expects to consume every byte. It may still be cancelled.
   // Python's read declares the optional keyword consume_all.
   readonly consumeAll?: boolean
+  /** Check a verified remaining byte count before fetching more of a direct copy.
+   * May throw to stop the transfer. Mirrors Python's check_remaining. */
+  readonly checkRemaining?: (remaining: number) => void
 }
 
 /**

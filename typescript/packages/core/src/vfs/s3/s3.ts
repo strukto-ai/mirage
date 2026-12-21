@@ -147,7 +147,13 @@ export class S3VFS extends BaseVFS<S3Accessor> {
     // The root names no object: a GET of the bare bucket answers its listing.
     if (stripSlash(path.mountPath) === '') throw eisdir(path)
     if (offset === 0 && size === null)
-      return s3Stream(this.accessor, path, undefined, handed?.consumeAll)
+      return s3Stream(
+        this.accessor,
+        path,
+        undefined,
+        handed?.consumeAll,
+        handed?.consumeAll ? undefined : handed?.checkRemaining,
+      )
     return s3ReadRange(this.accessor, path, offset, size, handed?.version ?? null)
   }
 

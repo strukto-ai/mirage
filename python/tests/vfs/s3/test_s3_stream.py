@@ -13,12 +13,15 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from collections.abc import AsyncIterator
 from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from mirage.accessor.s3 import S3Accessor
+from mirage.core.s3.fs.stream import DEFAULT_CHUNK_SIZE
+from mirage.io.cooperative import CHUNK_SIZE
 from mirage.types import PathSpec
-from mirage.vfs.s3 import S3Config
+from mirage.vfs.s3 import S3VFS, S3Config
 from tests.e2e.s3_mock import S3_SESSION
 
 
@@ -94,6 +97,37 @@ def test_read_stream_yields_chunks():
         chunks = asyncio.run(_run())
     assert b"".join(chunks) == b"a" * 100
     assert len(chunks) >= 2
+
+
+def test_a_whole_get_preserves_ranged_chunk_size_for_a_pipe_copy():
+    data = b"x" * (2 * CHUNK_SIZE)
+    session = _mock_session(data)
+    path = PathSpec.from_str_path("/test.txt")
+    checked: list[int] = []
+
+    async def _run():
+        vfs = S3VFS(_config().config)
+        try:
+            plain = await vfs.read(path, consume_all=True)
+            piped = await vfs.read(
+                path, consume_all=True, check_remaining=checked.append
+            )
+            assert isinstance(plain, AsyncIterator)
+            assert isinstance(piped, AsyncIterator)
+            assert [len(c) async for c in plain] == [CHUNK_SIZE] * 2
+            assert [len(c) async for c in piped] == [DEFAULT_CHUNK_SIZE] * 4
+        finally:
+            await vfs.accessor.close()
+
+    with patch(S3_SESSION, return_value=session):
+        asyncio.run(_run())
+    client = session.client.return_value.__aenter__.return_value
+    assert client.get_object.await_count == 2
+    assert all(
+        "Range" not in call.kwargs
+        for call in client.get_object.await_args_list
+    )
+    assert checked == []
 
 
 def test_read_bytes_returns_bytes():

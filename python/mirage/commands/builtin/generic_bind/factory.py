@@ -43,6 +43,7 @@ from mirage.io.types import (
     SizedInput,
     UnreadableInput,
 )
+from mirage.shell.console.pipe import inherit_pipe_reader
 from mirage.types import LineFacts, PathSpec
 
 _BY_NAME = {b.name: b for b in BUILDERS}
@@ -63,6 +64,7 @@ def rechunked(stdin: ByteSource) -> ByteSource:
     if isinstance(stdin, SharedInput) and stdin.directory is not None:
         return stdin.directory
     pieces = chunks(stdin)
+    inherit_pipe_reader(stdin, pieces)
     if isinstance(stdin, SharedInput) and stdin.fstat is not None:
         return SizedInput(pieces, stdin.fstat, stdin.path, stdin)
     return pieces

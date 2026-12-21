@@ -133,7 +133,13 @@ export async function pump(
       if (pipe === null) continue
       if (!eager) await pipe.drain()
       if (pipe.closedReader) {
-        if (steady && pipe.runsOn()) await runOn(console_, parts, pipe, chunk.byteLength)
+        if (steady && pipe.runsOn()) {
+          try {
+            await runOn(console_, parts, pipe, chunk.byteLength)
+          } finally {
+            pipe.runOnRoom = null
+          }
+        }
         return
       }
     }
@@ -157,7 +163,9 @@ async function runOn(
   pipe: BytePipe,
   ahead: number,
 ): Promise<void> {
-  if (ahead > pipe.capacity) throw new PipeClosed()
+  pipe.runOnRoom = pipe.capacity
+  pipe.checkRemaining(ahead)
+  pipe.runOnRoom -= ahead
   for (;;) {
     const next = await parts.next()
     if (next.done === true) return
@@ -166,8 +174,8 @@ async function runOn(
       if (chunk.byteLength > 0) await console_.emit(partChannel, chunk)
       continue
     }
-    ahead += chunk.byteLength
-    if (ahead > pipe.capacity) throw new PipeClosed()
+    pipe.checkRemaining(chunk.byteLength)
+    pipe.runOnRoom -= chunk.byteLength
     if (!pipe.runsOn()) {
       if (chunk.byteLength > 0) throw new PipeClosed()
       return

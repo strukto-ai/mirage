@@ -45,7 +45,7 @@ interface CatFlags {
   readonly squeezeBlank: boolean
 }
 
-function parseFlags(bag: Record<string, FlagValue>): CatFlags {
+export function parseFlags(bag: Record<string, FlagValue>): CatFlags {
   const fl = new FlagView(bag, specOf('cat'))
   const showAll = fl.asBool('show_all')
   return {
@@ -56,6 +56,11 @@ function parseFlags(bag: Record<string, FlagValue>): CatFlags {
     showNonprinting: fl.asBool('show_nonprinting') || fl.asBool('e') || fl.asBool('t') || showAll,
     squeezeBlank: fl.asBool('squeeze_blank'),
   }
+}
+
+/** Whether cat rewrites bytes for display. */
+export function wantsDisplay(parsed: CatFlags): boolean {
+  return Object.values(parsed).some(Boolean)
 }
 
 async function displayLines(
@@ -105,11 +110,11 @@ export async function catGeneric(
   ctx: Context,
   stat: StatFn,
   stream: ReadStreamFn,
+  display = parseFlags(ctx.flags),
 ): Promise<CommandFnResult> {
   stat = stdinStat(stat)
   stream = stdinStream(stream, ctx.stdin)
-  const display = parseFlags(ctx.flags)
-  const wantsDisplay = Object.values(display).some(Boolean)
+  const rewrite = wantsDisplay(display)
   if (paths.length > 0) {
     const devices = new Set<string>()
     const rememberStat = async (p: PathSpec): Promise<FileStat> => {
@@ -143,10 +148,10 @@ export async function catGeneric(
             io,
             output,
           )
-    const out: ByteSource = wantsDisplay ? await displayLines(merged, display, ctx.signal) : merged
+    const out: ByteSource = rewrite ? await displayLines(merged, display, ctx.signal) : merged
     return [out, io]
   }
   const source = resolveSource(ctx.stdin)
-  const out: ByteSource = wantsDisplay ? await displayLines(source, display, ctx.signal) : source
+  const out: ByteSource = rewrite ? await displayLines(source, display, ctx.signal) : source
   return [out, new IOResult()]
 }

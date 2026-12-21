@@ -1392,11 +1392,11 @@ export class MountEntry {
     index: IndexCacheStore,
     path: PathSpec,
     signal?: AbortSignal,
-    consumeAll = false,
+    demand: Pick<Handed, 'consumeAll' | 'checkRemaining'> = {},
   ): Promise<ByteSource> {
     const handed = await this.handedFor('read', path, null, index)
     currentCaller().fileSignal?.throwIfAborted()
-    return vfs.read(path, consumeAll ? { ...handed, consumeAll } : handed, 0, null, signal)
+    return vfs.read(path, { ...handed, ...demand }, 0, null, signal)
   }
 
   /** The VFS's write of a whole file, handed what is at its path and the directory it goes in. */
@@ -1882,9 +1882,9 @@ export class MountEntry {
     scope: PathSpec,
     index: IndexCacheStore,
     signal: AbortSignal | undefined,
-    consumeAll: boolean,
+    demand: Pick<Handed, 'consumeAll' | 'checkRemaining'>,
   ): AsyncIterable<Uint8Array> {
-    yield* asStream(this.answer(vfs, index, scope, signal, consumeAll))
+    yield* asStream(this.answer(vfs, index, scope, signal, demand))
   }
 
   /**
@@ -2073,19 +2073,20 @@ export class MountEntry {
     scope: PathSpec,
     access?: SessionAccess,
     consumeAll = false,
+    checkRemaining?: (remaining: number) => void,
   ): AsyncIterable<Uint8Array> {
+    const demand = {
+      ...(consumeAll ? { consumeAll } : {}),
+      ...(checkRemaining ? { checkRemaining } : {}),
+    }
     const vfs = this.viewFor(access)
     this.checkActive()
     const caller = this.onMount(currentCaller())
     const signal = callerSignal()
     const stream =
       this.wants('read').length > 0 || vfs.read.constructor.name === 'AsyncFunction'
-        ? this.streamed(vfs, scope, this.index, signal, consumeAll)
-        : asStream(
-            bindCaller(caller, async () =>
-              vfs.read(scope, consumeAll ? { consumeAll } : {}, 0, null, signal),
-            ),
-          )
+        ? this.streamed(vfs, scope, this.index, signal, demand)
+        : asStream(bindCaller(caller, async () => vfs.read(scope, demand, 0, null, signal)))
     return this.activity.hold(
       withEgress(withCaller(this.observeStream(scope, this.index, stream), caller)),
     ) as AsyncIterable<Uint8Array>

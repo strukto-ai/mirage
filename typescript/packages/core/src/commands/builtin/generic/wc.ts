@@ -18,6 +18,7 @@ import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { IOResult, SizedInput, type ByteSource, type PathRecord } from '../../../io/types.ts'
 import { openStreamSync, reduceStream } from '../../../rs/stream.ts'
 import { byteView, decodeText, encodeText, utf8Locale } from '../../../shell/bytes.ts'
+import { markPipeReaderDraining } from '../../../shell/console/pipe.ts'
 import { FileType, PathSpec, type ReadStreamFn } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
@@ -498,6 +499,8 @@ export async function wcGeneric(
     parsed.bytes && !(parsed.lines || parsed.words || parsed.chars || parsed.maxLineLength)
       ? await countedBySeek(ctx.stdin, mountsOf(ctx))
       : null
+  const release =
+    left === null && ctx.signal?.aborted !== true ? markPipeReaderDraining(ctx.stdin) : undefined
   try {
     counts =
       left !== null
@@ -510,6 +513,8 @@ export async function wcGeneric(
     // and the error naming it as standard input.
     counts = { lines: 0, words: 0, bytes: 0, chars: 0, maxLineLength: 0 }
     io = new IOResult({ exitCode: 1, stderr: encodeText(fsErrorLine('wc', STDIN_NAME, e)) })
+  } finally {
+    release?.()
   }
   const values = selectedValues(counts, parsed)
   if (parsed.total === 'only') {

@@ -19,6 +19,7 @@ import { eacces, enoent } from '../../../errors/fs.ts'
 import { GlobLimitError } from '../../../errors/types.ts'
 import { yieldBytes } from '../../../io/stream.ts'
 import { type ByteSource, IOResult, materialize, OpReport } from '../../../io/types.ts'
+import { Channel } from '../../../shell/console/types.ts'
 import { RecentChanges } from '../../../mount/changes.ts'
 import type { Policy } from '../../../policy/base.ts'
 import type { VfsContext } from '../../../policy/types.ts'
@@ -578,6 +579,19 @@ it.each([
 
 class ReadIntentRAM extends RAMVFS {
   readonly intent: boolean[] = []
+  private readerReady = false
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    // Hold the copy until the reader has asked for stdin. Production
+    // dispatch never waits and may legitimately win this race.
+    if (path.virtual === '/r/ready') {
+      const pipe = currentCaller().session?.jobWaits?.output.target.pipeFor(Channel.STDOUT)
+      if (!pipe) throw new Error('expected a pipeline writer')
+      await pipe.asked()
+      this.readerReady = true
+    }
+    return super.stat(path)
+  }
 
   override async read(
     path: PathSpec,
@@ -585,6 +599,10 @@ class ReadIntentRAM extends RAMVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<ByteSource> {
+    if (path.virtual === '/r/ready') {
+      expect(this.readerReady).toBe(true)
+      this.readerReady = false
+    }
     this.intent.push(handed?.consumeAll === true)
     return await (super.read(path, handed, offset, size) as Promise<ByteSource>)
   }
@@ -592,6 +610,7 @@ class ReadIntentRAM extends RAMVFS {
 
 it('requests the whole stream only for readers that need EOF', async () => {
   const vfs = new ReadIntentRAM()
+  vfs.store.files.set('/ready', ENC.encode('one\ntwo\n'))
   vfs.store.files.set('/f.gz', await gzip(ENC.encode('one\ntwo\n')))
   vfs.store.files.set('/f', ENC.encode('one\ntwo\n'))
   const ws = new Workspace({ '/r': vfs })
@@ -601,14 +620,63 @@ it('requests the whole stream only for readers that need EOF', async () => {
     'sha256sum /r/f',
     'gzip -l /r/f.gz',
     'cat /r/f | head -c 1',
+    'cat /r/ready | wc -c',
+    'tail -n +1 /r/ready | wc -c',
+    'cat /r/f | head -c 1 | wc -c',
+    'cat /r/f | wc -c /r/f',
     'grep -m1 one /r/f',
     'wc -c /r/f',
   ]) {
     const out = await ws.shell(line)
     expect([out.exitCode, DEC.decode(out.stderr)]).toEqual([0, ''])
   }
-  expect(vfs.intent).toEqual([true, true, true, false, false])
+  expect(vfs.intent).toEqual([true, true, true, false, true, false, false, false, false])
 })
+
+class WindowedRAM extends RAMVFS {
+  pipeCopies: string[] = []
+  fetched = 0
+
+  override async *read(path: PathSpec, handed?: Handed): AsyncIterable<Uint8Array> {
+    if (handed?.checkRemaining !== undefined) this.pipeCopies.push(path.virtual)
+    const data = await materialize(await super.read(path, handed))
+    this.fetched++
+    yield data.subarray(0, 65536)
+    handed?.checkRemaining?.(data.byteLength - 65536)
+    this.fetched++
+    yield data.subarray(65536)
+  }
+}
+
+it('keeps a redirected copy independent of the stage pipe', async () => {
+  const vfs = new WindowedRAM()
+  for (const path of ['/f', '/g']) vfs.store.files.set(path, ENC.encode('x'.repeat(65537)))
+  const ws = new Workspace({ '/r': vfs, '/out': [new RAMVFS(), MountMode.WRITE] })
+  open.push(ws)
+  const out = await ws.shell(
+    '{ cat /r/g > /out/saved & wait; cat /r/f; } | head -c1; wc -c < /out/saved',
+  )
+  expect([DEC.decode(out.stdout), DEC.decode(out.stderr)]).toEqual(['x65537\n', ''])
+  const redirected = await ws.shell('{ exec > /out/other; cat /r/g; } | wc -c')
+  expect(DEC.decode(redirected.stderr)).toBe('')
+  expect(vfs.pipeCopies).toEqual(['/r/f'])
+})
+
+it.each(['cat', 'cat -u', 'tail -n +1'])(
+  'stops %s before fetching bytes that cannot fit',
+  async (writer) => {
+    const vfs = new WindowedRAM()
+    vfs.store.files.set('/f', ENC.encode('x'.repeat(65537)))
+    const ws = new Workspace({ '/r': vfs })
+    open.push(ws)
+    const out = await ws.shell(`set -o pipefail; ${writer} /r/f | head -c1`)
+    expect([DEC.decode(out.stdout), DEC.decode(out.stderr), out.exitCode]).toEqual(['x', '', 141])
+    expect(vfs.fetched).toBe(1)
+    const full = await ws.shell(`${writer} /r/f | wc -c`)
+    expect([DEC.decode(full.stdout), full.exitCode]).toEqual(['65537\n', 0])
+    expect(vfs.fetched).toBe(3)
+  },
+)
 
 it.each(['wc -l', 'sha256sum', 'md5'])(
   'keeps the ordinary read path when %s feeds a pipe',
