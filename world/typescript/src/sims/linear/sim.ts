@@ -17,22 +17,21 @@ import type { Ctx, Route } from '../../engine/route.ts'
 import type { Sim } from '../../engine/base.ts'
 import type { Reply } from '../../engine/types.ts'
 import { config } from './config.ts'
-import { OPS, errorsReply } from './ops.ts'
+import { OPS, dataReply, errorsReply } from './ops.ts'
+import {
+  compileOperation,
+  parseOperation,
+  projectObject,
+  projectReply,
+  resolveVariables,
+} from './project.ts'
 import { PyError, pyDict, pyStrOr } from './pyval.ts'
 import { afterRows } from './seed.ts'
 
-// The whole surface is one POST. Which operation runs is read off the first
-// `query <Name>` or `mutation <Name>` in the document, not off the path and
-// not off a parsed selection set: this sim answers a fixed set of documents
-// the client ships, so the name is the routing key and the field list is
-// assumed rather than honoured.
-//
-// The class is spelled out rather than written `\w`, because the two languages
-// disagree about what that means: python's is unicode-aware and JavaScript's
-// is ASCII, so `query Teams` with an accented letter in it parsed as a name
-// one character long and the refusal named the wrong operation.
-const OP_RE = /(?:query|mutation)\s+([\p{L}\p{N}_]+)/u
-
+// The whole surface is one POST. The document is parsed with graphql-js,
+// resolved by GraphQL §6.1 operation selection, validated against the sim's
+// static shape table before the handler runs, and projected strictly through
+// the selected operation's selection set.
 const graphql = async (ctx: Ctx): Promise<Reply> => {
   // A body the old sim could not read was a crash, not a refusal: it called
   // request.json() and then .get() on the result, so an empty body, a
@@ -42,12 +41,18 @@ const graphql = async (ctx: Ctx): Promise<Reply> => {
   if (ctx.body.length === 0) throw new PyError('request body is not JSON')
   const body = pyDict(ctx.json())
   const query = pyStrOr(body.query)
-  const match = OP_RE.exec(query)
-  if (match === null) return errorsReply('could not parse operation')
-  const name = match[1] ?? ''
-  const op = OPS.get(name.toLowerCase())
-  if (op === undefined) return errorsReply(`unknown operation: ${name}`)
-  return op(ctx, body.variables)
+  const parsed = parseOperation(query, body.operationName)
+  if (!parsed.ok) return errorsReply(parsed.message)
+  const spec = OPS.get(parsed.value.name.toLowerCase())
+  if (spec === undefined) return errorsReply(`unknown operation: ${parsed.value.name}`)
+  if (parsed.value.kind !== spec.kind) {
+    return errorsReply(`operation ${parsed.value.name} must be a ${spec.kind}`)
+  }
+  const { effectiveVars, directiveVars } = resolveVariables(parsed.value.operation, body.variables)
+  const compiled = compileOperation(parsed.value, spec.rootField, spec.rootShape, directiveVars)
+  if (!compiled.ok) return errorsReply(compiled.message)
+  if (!compiled.value.hasRootCall) return dataReply(projectObject({}, compiled.value.plan))
+  return projectReply(await spec.run(ctx, effectiveVars), compiled.value.plan)
 }
 
 // Marked as a write although most operations only read: one path carries both,

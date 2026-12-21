@@ -189,7 +189,8 @@ CREATE TABLE "Issue" (
   PRIMARY KEY ("tenant", "id"),
   CONSTRAINT "issues" FOREIGN KEY ("tenant", "teamId") REFERENCES "Team" ("tenant", "id")
 );
-CREATE INDEX "Issue_tenant_teamId_idx" ON "Issue" ("tenant", "teamId");
+CREATE INDEX "Issue_tenant_teamId_seq_idx" ON "Issue" ("tenant", "teamId", "seq");
+CREATE INDEX "Issue_tenant_seq_idx" ON "Issue" ("tenant", "seq");
 
 CREATE TABLE "Comment" (
   "tenant" TEXT NOT NULL,

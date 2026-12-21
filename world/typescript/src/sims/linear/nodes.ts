@@ -212,6 +212,7 @@ export function cycleNode(cycle: Cycle): JsonValue {
     startsAt: cycle.startsAt,
     endsAt: cycle.endsAt,
     updatedAt: cycle.updatedAt,
+    url: cycle.url,
   }
 }
 

@@ -34,6 +34,7 @@ import {
   teamNode,
   userNode,
 } from './nodes.ts'
+import type { ShapeName } from './project.ts'
 import { pyDictOr, pyGe, pyInt, pyJoinPart, pyKey, pyList, pyStrOr, pyTruthy } from './pyval.ts'
 import { isNaturalInt, isNaturalString, readRaw, stage, writeRaw } from './raw.ts'
 import type { RawMap } from './raw.ts'
@@ -307,11 +308,13 @@ export const issueHistory: Op = async (ctx, vars) => {
 }
 
 export const issueComments: Op = async (ctx, vars) => {
+  const row = await issueById(ctx, idOf(pyDictOr(vars).issueId ?? pyDictOr(vars).id))
+  if (row === null) return dataReply({ issue: null })
   const rows = all<Comment>(
     ctx.sql,
     `${COMMENT} WHERE tenant = ? AND issueId = ? ORDER BY seq ASC`,
     ctx.tenant,
-    idOf(pyDictOr(vars).issueId) ?? '',
+    row.id,
   )
   const refs = await loadRefs(ctx.sql, ctx.tenant)
   return dataReply({
@@ -951,38 +954,53 @@ export const deleteRelation: Op = async (ctx, vars) => {
   return dataReply({ issueRelationDelete: { success: true } })
 }
 
+export interface OpSpec {
+  readonly kind: 'query' | 'mutation'
+  readonly rootField: string
+  readonly rootShape: ShapeName
+  readonly run: Op
+}
+
+function queryOp(rootField: string, rootShape: ShapeName, run: Op): OpSpec {
+  return { kind: 'query', rootField, rootShape, run }
+}
+
+function mutationOp(rootField: string, rootShape: ShapeName, run: Op): OpSpec {
+  return { kind: 'mutation', rootField, rootShape, run }
+}
+
 // A Map, not an object literal. `OPS[name.toLowerCase()]` reached
 // Object.prototype for two names the operation pattern accepts:
 // `query constructor` found the Object constructor and `query __proto__`
 // found the prototype, so both answered 500 where the old sim answered
 // `unknown operation`.
-export const OPS = new Map<string, Op>(
+export const OPS = new Map<string, OpSpec>(
   Object.entries({
-    getissueid: issue,
-    listissuerelations: listRelations,
-    getoutgoingrelationspage: outgoingRelations,
-    getincomingrelationspage: incomingRelations,
-    findissuerelation: outgoingRelations,
-    createissuerelation: createRelation,
-    deleteissuerelation: deleteRelation,
-    teams,
-    teammembers: teamMembers,
-    teamissues: teamIssues,
-    teamprojects: teamProjects,
-    teamcycles: teamCycles,
-    teamlabels: teamLabels,
-    teamdocuments: teamDocuments,
-    issue,
-    issuecomments: issueComments,
-    issuehistory: issueHistory,
-    comment: commentById,
-    issuelookup: issueLookup,
-    userlookup: userLookup,
-    viewer,
-    issuesearch: issueSearch,
-    issuecreate: issueCreate,
-    issueupdate: issueUpdate,
-    commentcreate: commentCreate,
-    commentupdate: commentUpdate,
+    getissueid: queryOp('issue', 'IssueNode', issue),
+    listissuerelations: queryOp('issue', 'IssueRelationsRoot', listRelations),
+    getoutgoingrelationspage: queryOp('issue', 'IssueOutgoingRelationsRoot', outgoingRelations),
+    getincomingrelationspage: queryOp('issue', 'IssueIncomingRelationsRoot', incomingRelations),
+    findissuerelation: queryOp('issue', 'IssueOutgoingRelationsRoot', outgoingRelations),
+    createissuerelation: mutationOp('issueRelationCreate', 'IssueRelationPayload', createRelation),
+    deleteissuerelation: mutationOp('issueRelationDelete', 'DeletePayload', deleteRelation),
+    teams: queryOp('teams', 'TeamConnection', teams),
+    teammembers: queryOp('team', 'TeamMembersRoot', teamMembers),
+    teamissues: queryOp('team', 'TeamIssuesRoot', teamIssues),
+    teamprojects: queryOp('team', 'TeamProjectsRoot', teamProjects),
+    teamcycles: queryOp('team', 'TeamCyclesRoot', teamCycles),
+    teamlabels: queryOp('team', 'TeamLabelsRoot', teamLabels),
+    teamdocuments: queryOp('documents', 'DocumentConnection', teamDocuments),
+    issue: queryOp('issue', 'IssueNode', issue),
+    issuecomments: queryOp('issue', 'IssueCommentsRoot', issueComments),
+    issuehistory: queryOp('issue', 'IssueHistoryRoot', issueHistory),
+    comment: queryOp('comment', 'CommentById', commentById),
+    issuelookup: queryOp('issues', 'IssueLookupConnection', issueLookup),
+    userlookup: queryOp('users', 'UserLookupConnection', userLookup),
+    viewer: queryOp('viewer', 'UserNode', viewer),
+    issuesearch: queryOp('searchIssues', 'IssueSearchConnection', issueSearch),
+    issuecreate: mutationOp('issueCreate', 'IssuePayload', issueCreate),
+    issueupdate: mutationOp('issueUpdate', 'IssuePayload', issueUpdate),
+    commentcreate: mutationOp('commentCreate', 'CommentPayload', commentCreate),
+    commentupdate: mutationOp('commentUpdate', 'CommentPayload', commentUpdate),
   }),
 )

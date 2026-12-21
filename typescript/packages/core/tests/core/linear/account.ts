@@ -80,10 +80,10 @@ export class LinearAccount {
     return new LinearAccessor(this.transport(), options)
   }
 
-  /** The data Linear answers one operation with, asked as another client does. */
-  async ask(operation: string, variables: Row = {}): Promise<Row> {
+  /** The data Linear answers one GraphQL document with, asked as another client does. */
+  async ask(query: string, variables: Row = {}): Promise<Row> {
     const answer = await this.run.call<{ data: Row }>('POST', GRAPHQL, {
-      json: { query: `query ${operation} { }`, variables },
+      json: { query, variables },
     })
     return answer.data
   }

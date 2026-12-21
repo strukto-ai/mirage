@@ -14,15 +14,67 @@
 
 import { spawn } from 'node:child_process'
 import type { ChildProcessByStdio } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import type { Readable } from 'node:stream'
 import { ANNOUNCE_RE } from '../../engine/announce.ts'
 import type { JsonValue } from '../../engine/types.ts'
 import { PACKAGE, TSX, serveArgv } from '../../paths.ts'
+import { config } from './config.ts'
 
 // A fixture member's email, which the sim takes as its key.
 const SAM = 'sam@strukto.ai'
 
 type Obj = Record<string, JsonValue>
+
+const DOCS: Readonly<Record<string, string>> = {
+  IssueComments: `query IssueComments($issueId: String!, $first: Int, $after: String) {
+    issue(id: $issueId) {
+      comments(first: $first, after: $after) {
+        nodes { id body url createdAt updatedAt user { id name displayName email } parent { id } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }`,
+  CommentCreate: `mutation CommentCreate($input: CommentCreateInput!) {
+    commentCreate(input: $input) {
+      success
+      comment { id issue { id identifier } }
+    }
+  }`,
+  Comment: `query Comment($id: String!) {
+    comment(id: $id) {
+      id body url createdAt updatedAt
+      user { id name displayName email }
+      parent { id }
+      issue { id identifier }
+    }
+  }`,
+  IssueHistory: `query IssueHistory($issueId: String!, $first: Int, $after: String) {
+    issue(id: $issueId) {
+      id
+      history(first: $first, after: $after) {
+        nodes { id createdAt fromState { id name } toState { id name } actor { id name displayName email } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }`,
+  IssueUpdate: `mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {
+    issueUpdate(id: $id, input: $input) {
+      success
+      issue { id identifier }
+    }
+  }`,
+  CreateIssueRelation: `mutation CreateIssueRelation($input: IssueRelationCreateInput!) {
+    issueRelationCreate(input: $input) {
+      success
+      issueRelation { id type issue { id identifier title } relatedIssue { id identifier title } }
+    }
+  }`,
+  DeleteIssueRelation: `mutation DeleteIssueRelation($id: String!) {
+    issueRelationDelete(id: $id) { success }
+  }`,
+}
 
 let checks = 0
 
@@ -89,14 +141,27 @@ async function launch(): Promise<Sim> {
   return { child, endpoint: first.split('=').slice(1).join('=') }
 }
 
-// One GraphQL operation, by its name, as the person whose email is `key`.
-async function ask(at: string, operation: string, variables: Obj, key = SAM): Promise<Obj> {
+interface RawReply {
+  status: number
+  text: string
+  body: Obj
+}
+
+async function rawGraphql(at: string, payload: Obj, key = SAM): Promise<RawReply> {
   const response = await fetch(`${at}/graphql`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: key },
-    body: JSON.stringify({ query: `query ${operation}`, variables }),
+    body: JSON.stringify(payload),
   })
-  return obj((await response.json()) as JsonValue)
+  const text = await response.text()
+  return { status: response.status, text, body: obj(JSON.parse(text) as JsonValue) }
+}
+
+// One GraphQL operation, by its name, as the person whose email is `key`.
+async function ask(at: string, operation: string, variables: Obj, key = SAM): Promise<Obj> {
+  const query = DOCS[operation]
+  if (query === undefined) throw new Error(`missing selftest document for ${operation}`)
+  return (await rawGraphql(at, { query, variables }, key)).body
 }
 
 function data(reply: Obj): Obj {
@@ -135,6 +200,16 @@ async function replies(at: string): Promise<void> {
     'a seeded comment answers none',
     seeded.map((c) => field(c, 'parent')),
     seeded.map(() => null),
+  )
+  eq(
+    'IssueComments resolves an issue identifier as well as its id',
+    (await comments(at, 'PLAT-1')).length,
+    seeded.length,
+  )
+  eq(
+    'IssueComments returns issue: null for an unknown issue id',
+    data(await ask(at, 'IssueComments', { issueId: 'iss_none', first: 10 })).issue,
+    null,
   )
   eq(
     'a reply to a comment that does not exist is refused',
@@ -236,10 +311,324 @@ async function history(at: string): Promise<void> {
   )
 }
 
+async function projection(at: string): Promise<void> {
+  const fullTeams = await rawGraphql(at, {
+    query: `query Teams {
+      teams {
+        nodes { id key name description timezone updatedAt states { nodes { id name type } } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }`,
+  })
+  const narrowTeams = await rawGraphql(at, {
+    query: 'query Teams { teams { nodes { id name } } }',
+  })
+  check(
+    'narrow Teams drops wire bytes by >60% and omits unrequested fields',
+    narrowTeams.text.length < fullTeams.text.length * 0.4,
+    `${String(narrowTeams.text.length)}B vs ${String(fullTeams.text.length)}B`,
+  )
+  const firstTeam = obj(arr(obj(data(narrowTeams.body).teams).nodes)[0])
+  eq('narrow Teams keeps only id and name', Object.keys(firstTeam), ['id', 'name'])
+
+  const fullIssues = await rawGraphql(at, {
+    query: `query TeamIssues($teamId: String!) {
+      team(id: $teamId) {
+        issues {
+          nodes {
+            id identifier title description priority dueDate url createdAt updatedAt
+            parent { id identifier }
+            team { id key name }
+            state { id name }
+            project { id name }
+            cycle { id name number }
+            assignee { id name email }
+            creator { id name email }
+            labels { nodes { id name } }
+          }
+          pageInfo { hasNextPage endCursor }
+        }
+      }
+    }`,
+    variables: { teamId: 'team_plat' },
+  })
+  const narrowIssues = await rawGraphql(at, {
+    query:
+      'query TeamIssues($teamId: String!) { team(id: $teamId) { issues { nodes { id identifier } } } }',
+    variables: { teamId: 'team_plat' },
+  })
+  check(
+    'narrow TeamIssues drops wire bytes by >60%',
+    narrowIssues.text.length < fullIssues.text.length * 0.4,
+    `${String(narrowIssues.text.length)}B vs ${String(fullIssues.text.length)}B`,
+  )
+  const narrowNode = obj(arr(obj(obj(data(narrowIssues.body).team).issues).nodes)[0])
+  eq('narrow TeamIssues keeps only id and identifier', Object.keys(narrowNode), [
+    'id',
+    'identifier',
+  ])
+
+  const noProject = await rawGraphql(at, {
+    query: `query TeamIssues($teamId: String!) {
+      team(id: $teamId) {
+        issues { nodes { id identifier title state { id name } url } pageInfo { hasNextPage endCursor } }
+      }
+    }`,
+    variables: { teamId: 'team_plat' },
+  })
+  const noProjectNodes = arr(obj(obj(data(noProject.body).team).issues).nodes).map(obj)
+  check(
+    'dropping project { id } omits project from every TeamIssues node',
+    noProjectNodes.length > 0 && noProjectNodes.every((n) => !Object.hasOwn(n, 'project')),
+  )
+
+  const cycleWithUrl = await rawGraphql(at, {
+    query:
+      'query TeamCycles($teamId: String!) { team(id: $teamId) { cycles { nodes { id url } } } }',
+    variables: { teamId: 'team_plat' },
+  })
+  eq(
+    'cycleNode emits url when selected',
+    arr(obj(obj(data(cycleWithUrl.body).team).cycles).nodes)[0],
+    { id: 'cyc_1', url: 'https://linear.app/strukto/cycle/1' },
+  )
+  const cycleWithoutUrl = await rawGraphql(at, {
+    query:
+      'query TeamCycles($teamId: String!) { team(id: $teamId) { cycles { nodes { id name } } } }',
+    variables: { teamId: 'team_plat' },
+  })
+  eq(
+    'cycleNode omits url when not selected',
+    Object.keys(obj(arr(obj(obj(data(cycleWithoutUrl.body).team).cycles).nodes)[0])),
+    ['id', 'name'],
+  )
+
+  // Aliases, named fragments, inline fragments, @include/@skip, variable defaults, operationName.
+  const multiDoc = `
+    fragment IssueCore on Issue {
+      key: identifier
+      ... on Issue { state { stateName: name } }
+    }
+    query Teams($first: Int = 1) {
+      teams(first: $first) { nodes { teamKey: key } }
+    }
+    query Issue($issueId: String!, $withUrl: Boolean = true, $hideTitle: Boolean = true) {
+      issue(id: $issueId) {
+        __typename
+        ...IssueCore
+        title @skip(if: $hideTitle)
+        url @include(if: $withUrl)
+      }
+    }
+  `
+  const pickedTeams = await rawGraphql(at, { query: multiDoc, operationName: 'Teams' })
+  eq(
+    'operationName selects Teams and applies variable default $first = 1',
+    arr(obj(data(pickedTeams.body).teams).nodes),
+    [{ teamKey: 'PLAT' }],
+  )
+  const pickedIssue = await rawGraphql(at, {
+    query: multiDoc,
+    operationName: 'Issue',
+    variables: { issueId: 'iss_plat_1', hideTitle: false },
+  })
+  eq(
+    'aliases, fragments, inline fragments, __typename, @include and @skip work',
+    data(pickedIssue.body).issue,
+    {
+      __typename: 'Issue',
+      key: 'PLAT-1',
+      state: { stateName: 'Duplicate' },
+      title: 'Add the search API',
+      url: 'https://linear.app/strukto/issue/PLAT-1',
+    },
+  )
+  const hiddenIssue = await rawGraphql(at, {
+    query: multiDoc,
+    operationName: 'Issue',
+    variables: { issueId: 'iss_plat_1', withUrl: false },
+  })
+  eq(
+    '@skip(if: true) and @include(if: false) omit fields from the projected object',
+    data(hiddenIssue.body).issue,
+    {
+      __typename: 'Issue',
+      key: 'PLAT-1',
+      state: { stateName: 'Duplicate' },
+    },
+  )
+
+  // Raw verbatim overlay (non-scalar JSON value stored in a scalar field) passes through unchanged.
+  await rawGraphql(at, {
+    query:
+      'mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }',
+    variables: { id: 'iss_plat_2', input: { title: ['verbatim', 'list'] } },
+  })
+  const verbatimRead = await rawGraphql(at, {
+    query: 'query Issue($issueId: String!) { issue(id: $issueId) { id title } }',
+    variables: { issueId: 'iss_plat_2' },
+  })
+  eq(
+    'verbatim non-scalar overlay value in a scalar field passes through unchanged',
+    obj(data(verbatimRead.body).issue).title,
+    ['verbatim', 'list'],
+  )
+
+  // linear-cli v3.1.0 relation documents (GetIssueId, ListIssueRelations, FindIssueRelation).
+  const cliGetId = await rawGraphql(at, {
+    query: 'query GetIssueId($id: String!) { issue(id: $id) { id } }',
+    variables: { id: 'PLAT-1' },
+  })
+  eq('linear-cli GetIssueId document succeeds', data(cliGetId.body), {
+    issue: { id: 'iss_plat_1' },
+  })
+  const cliListRel = await rawGraphql(at, {
+    query: `query ListIssueRelations($issueId: String!) {
+      issue(id: $issueId) {
+        id identifier title
+        relations(first: 100) { nodes { id type relatedIssue { identifier title } } pageInfo { hasNextPage endCursor } }
+        inverseRelations(first: 100) { nodes { id type issue { identifier title } } pageInfo { hasNextPage endCursor } }
+      }
+    }`,
+    variables: { issueId: 'iss_plat_1' },
+  })
+  eq('linear-cli ListIssueRelations document succeeds', errorOf(cliListRel.body), '')
+  const cliFindRel = await rawGraphql(at, {
+    query: `query FindIssueRelation($issueId: String!, $first: Int!, $after: String) {
+      issue(id: $issueId) { relations(first: $first, after: $after) { nodes { id type relatedIssue { id } } pageInfo { hasNextPage endCursor } } }
+    }`,
+    variables: { issueId: 'iss_plat_1', first: 100, after: null },
+  })
+  eq('linear-cli FindIssueRelation document succeeds', errorOf(cliFindRel.body), '')
+
+  // Skipped root mutation does not execute.
+  const skippedMutation = await rawGraphql(at, {
+    query:
+      'mutation IssueCreate($input: IssueCreateInput!, $run: Boolean!) { issueCreate(input: $input) @include(if: $run) { success } }',
+    variables: { input: { teamId: 'team_plat', title: 'should not exist' }, run: false },
+  })
+  eq('skipped root mutation returns empty data without executing', skippedMutation.body, {
+    data: {},
+  })
+  const afterSkip = await rawGraphql(at, {
+    query:
+      'query TeamIssues($teamId: String!) { team(id: $teamId) { issues { nodes { title } } } }',
+    variables: { teamId: 'team_plat' },
+  })
+  check(
+    'skipped root mutation wrote no issue',
+    arr(obj(obj(data(afterSkip.body).team).issues).nodes).every(
+      (n) => obj(n).title !== 'should not exist',
+    ),
+  )
+
+  // Error cases: syntax error, unknown field, wrong op kind, missing sub-selection, scalar sub-selection,
+  // cross-op child field, cyclic fragment, invalid mutation selection (no side effect).
+  const errorCases: Array<[string, Obj]> = [
+    ['syntax error returns GraphQL errors', { query: 'query Teams { ' }],
+    [
+      'unknown field returns GraphQL errors',
+      { query: 'query Teams { teams { nodes { bogusField } } }' },
+    ],
+    [
+      'wrong operation kind returns GraphQL errors',
+      {
+        query:
+          'query IssueCreate($input: IssueCreateInput!) { issueCreate(input: $input) { success } }',
+        variables: { input: { teamId: 'team_plat', title: 'bad' } },
+      },
+    ],
+    [
+      'missing sub-selection on object returns GraphQL errors',
+      { query: 'query Teams { teams { nodes } }' },
+    ],
+    [
+      'sub-selection on scalar returns GraphQL errors',
+      { query: 'query Teams { teams { nodes { id { nope } } } }' },
+    ],
+    [
+      'unpopulated child on op root returns GraphQL errors',
+      {
+        query:
+          'query Issue($issueId: String!) { issue(id: $issueId) { comments { nodes { id } } } }',
+        variables: { issueId: 'iss_plat_1' },
+      },
+    ],
+    [
+      'cyclic fragment returns GraphQL errors',
+      {
+        query:
+          'fragment A on Team { ...B } fragment B on Team { ...A } query Teams { teams { nodes { ...A } } }',
+      },
+    ],
+    ['multiple operations without operationName returns GraphQL errors', { query: multiDoc }],
+    [
+      'invalid mutation selection fails before writing',
+      {
+        query:
+          'mutation IssueCreate($input: IssueCreateInput!) { issueCreate(input: $input) { success nope } }',
+        variables: { input: { teamId: 'team_plat', title: 'never created' } },
+      },
+    ],
+  ]
+  for (const [label, payload] of errorCases) {
+    const res = await rawGraphql(at, payload)
+    check(
+      label,
+      res.status === 400 && errorOf(res.body) !== '',
+      `${String(res.status)} ${errorOf(res.body)}`,
+    )
+  }
+  const afterBadMutation = await rawGraphql(at, {
+    query:
+      'query TeamIssues($teamId: String!) { team(id: $teamId) { issues { nodes { title } } } }',
+    variables: { teamId: 'team_plat' },
+  })
+  check(
+    'invalid mutation selection wrote no issue',
+    arr(obj(obj(data(afterBadMutation.body).team).issues).nodes).every(
+      (n) => obj(n).title !== 'never created',
+    ),
+  )
+}
+
+function indexes(): void {
+  const db = new DatabaseSync(':memory:')
+  try {
+    db.exec(readFileSync(config.schema, 'utf8'))
+    const plan = (sql: string): string =>
+      (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as Array<{ detail: string }>)
+        .map((r) => r.detail)
+        .join(' | ')
+    const byTeam = plan('SELECT id FROM Issue WHERE tenant = ? AND teamId = ? ORDER BY seq ASC')
+    check(
+      'Issue team listing uses Issue_tenant_teamId_seq_idx without temp sort',
+      byTeam.includes('Issue_tenant_teamId_seq_idx') && !byTeam.includes('TEMP B-TREE'),
+      byTeam,
+    )
+    const byTenant = plan('SELECT id FROM Issue WHERE tenant = ? ORDER BY seq ASC')
+    check(
+      'Issue tenant scan uses Issue_tenant_seq_idx without temp sort',
+      byTenant.includes('Issue_tenant_seq_idx') && !byTenant.includes('TEMP B-TREE'),
+      byTenant,
+    )
+    const maxSeq = plan('SELECT MAX(seq) AS n FROM Issue WHERE tenant = ?')
+    check(
+      'Issue MAX(seq) uses Issue_tenant_seq_idx',
+      maxSeq.includes('Issue_tenant_seq_idx'),
+      maxSeq,
+    )
+  } finally {
+    db.close()
+  }
+}
+
 const sim = await launch()
 try {
   await replies(sim.endpoint)
   await history(sim.endpoint)
+  await projection(sim.endpoint)
+  indexes()
   process.stdout.write(`linear selftest: ${String(checks)} checks passed\n`)
 } finally {
   sim.child.kill()
