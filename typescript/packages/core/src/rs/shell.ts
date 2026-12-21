@@ -12,7 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { hasAborted, makeAbortError } from '../utils/abort.ts'
 import MIRAGE_SHELL_WASM from '#mirage-shell-wasm'
+import { turn } from '../io/yield_budget.ts'
 import { decodeText, encodeText } from '../shell/bytes.ts'
 import type { Heredoc, ShellNode } from '../shell/types.ts'
 import { compileSync } from './stream.ts'
@@ -24,6 +26,9 @@ export interface Exports {
   readonly memory: WebAssembly.Memory
   mirage_rs_args(len: number): number
   mirage_rs_shell_parse(len: number, aliasesLen: number, extglob: number): number
+  mirage_rs_shell_start(len: number, aliasesLen: number, extglob: number): number
+  mirage_rs_shell_advance(handle: number): number
+  mirage_rs_shell_cancel(handle: number): void
   mirage_rs_shell_table(): number
   mirage_rs_shell_error_at(): number
   mirage_rs_shell_status(): number
@@ -509,20 +514,59 @@ export function parseShell(
   extglob = true,
 ): ShellTree {
   const wasm = instance()
+  const [length, names] = writeSource(wasm, source, aliases)
+  return readTree(wasm, source, wasm.mirage_rs_shell_parse(length, names, extglob ? 1 : 0))
+}
+
+/** Only a handle survives a turn. Another line can grow WASM memory
+ * or replace the scratch table while this one is suspended. */
+export async function parseShellAsync(
+  source: string,
+  aliases: Iterable<string>,
+  extglob: boolean,
+  signal?: AbortSignal,
+): Promise<ShellTree> {
+  if (hasAborted(signal)) throw makeAbortError(signal)
+  const wasm = instance()
+  const [length, names] = writeSource(wasm, source, aliases)
+  const handle = wasm.mirage_rs_shell_start(length, names, extglob ? 1 : 0)
+  try {
+    for (;;) {
+      const count = wasm.mirage_rs_shell_advance(handle)
+      if (count < 0) throw new Error('shell parse ended')
+      if (count > 0) return readTree(wasm, source, count)
+      await turn()
+      if (hasAborted(signal)) throw makeAbortError(signal)
+    }
+  } finally {
+    wasm.mirage_rs_shell_cancel(handle)
+  }
+}
+
+function writeSource(wasm: Exports, source: string, aliases: Iterable<string>): [number, number] {
   const bytes = encodeText(source)
   const names = encoder.encode([...aliases].map((name) => `${name}\0`).join(''))
   const args = wasm.mirage_rs_args(bytes.byteLength + names.byteLength)
   bytesAt(wasm, args, bytes.byteLength).set(bytes)
   bytesAt(wasm, args + bytes.byteLength, names.byteLength).set(names)
-  const count = wasm.mirage_rs_shell_parse(bytes.byteLength, names.byteLength, extglob ? 1 : 0)
-  const ptr = wasm.mirage_rs_shell_table()
-  const table = new Uint32Array(wasm.memory.buffer, ptr, count * WORDS).slice()
-  const at = wasm.mirage_rs_shell_error_at()
-  let error: ShellTree['error'] = null
-  if (at >= 0) error = { index: at, status: wasm.mirage_rs_shell_status() }
-  const readsOn = wasm.mirage_rs_shell_reads_on() === 1
-  const extras = readExtras(wasm, source)
-  return new ShellTree(source, table, wasm.mirage_rs_shell_tree(), error, extras, readsOn)
+  return [bytes.byteLength, names.byteLength]
+}
+
+function readTree(wasm: Exports, source: string, count: number): ShellTree {
+  const handle = wasm.mirage_rs_shell_tree()
+  try {
+    const ptr = wasm.mirage_rs_shell_table()
+    const table = new Uint32Array(wasm.memory.buffer, ptr, count * WORDS).slice()
+    const at = wasm.mirage_rs_shell_error_at()
+    let error: ShellTree['error'] = null
+    if (at >= 0) error = { index: at, status: wasm.mirage_rs_shell_status() }
+    const readsOn = wasm.mirage_rs_shell_reads_on() === 1
+    const extras = readExtras(wasm, source)
+    return new ShellTree(source, table, handle, error, extras, readsOn)
+  } catch (error) {
+    wasm.mirage_rs_shell_drop_tree(handle)
+    throw error
+  }
 }
 
 /** What a parse says of the line beyond its nodes: its extras, laid out as

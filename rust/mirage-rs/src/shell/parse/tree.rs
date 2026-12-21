@@ -324,6 +324,9 @@ impl Syn {
 /// first child or after its last belong to its parent. `comments` are in
 /// source order.
 pub(crate) fn place_comments(root: &mut Syn, comments: &[(usize, usize)]) {
+    if comments.is_empty() {
+        return;
+    }
     let comments = comments
         .iter()
         .map(|&(start, end)| Syn::leaf("comment", start, end))
@@ -863,7 +866,12 @@ fn drop_hidden(root: &mut Syn) {
 }
 
 /// Lay a built tree out level by level, with its points.
-pub(crate) fn lay_out(source: Vec<u8>, mut root: Syn, error: Option<Refusal>) -> Tree {
+pub(crate) async fn lay_out(
+    source: Vec<u8>,
+    mut root: Syn,
+    error: Option<Refusal>,
+    batch: usize,
+) -> Tree {
     drop_hidden(&mut root);
     let lines: Vec<usize> = std::iter::once(0)
         .chain(memchr::memchr_iter(b'\n', &source).map(|at| at + 1))
@@ -875,7 +883,22 @@ pub(crate) fn lay_out(source: Vec<u8>, mut root: Syn, error: Option<Refusal>) ->
     let mut nodes: Vec<Node> = Vec::new();
     let mut queue = std::collections::VecDeque::new();
     queue.push_back((&root, u32::MAX));
+    let mut left = batch;
     while let Some((syn, parent)) = queue.pop_front() {
+        if left == 0 {
+            let mut paused = false;
+            std::future::poll_fn(|cx| {
+                if paused {
+                    return std::task::Poll::Ready(());
+                }
+                paused = true;
+                cx.waker().wake_by_ref();
+                std::task::Poll::Pending
+            })
+            .await;
+            left = batch;
+        }
+        left -= 1;
         let index = to_u32(nodes.len());
         if parent != u32::MAX {
             let slot = &mut nodes[parent as usize];

@@ -5,7 +5,7 @@ mod ram_index;
 #[cfg(target_arch = "wasm32")]
 mod session;
 
-use mirage_rs::shell::parse::SourceMap;
+use mirage_rs::shell::parse::{Options, Parse, SourceMap, Tree};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -115,7 +115,12 @@ fn utf16_offsets(source: &[u8]) -> SourceMap {
 /// stays kept under `mirage_rs_shell_tree`'s handle for the engine.
 #[unsafe(no_mangle)]
 pub extern "C" fn mirage_rs_shell_parse(len: usize, aliases_len: usize, extglob: u32) -> usize {
-    let args = ARGS.with_borrow_mut(std::mem::take);
+    let (source, options) = parse_args(len, aliases_len, extglob);
+    publish(mirage_rs::shell::parse::parse_with(&source, &options))
+}
+
+fn parse_args(len: usize, aliases_len: usize, extglob: u32) -> (Vec<u8>, Options) {
+    let mut args = ARGS.with_borrow_mut(std::mem::take);
     let source = &args[..len.min(args.len())];
     let options = mirage_rs::shell::parse::Options {
         aliases: args[source.len()..(len + aliases_len).min(args.len())]
@@ -125,7 +130,61 @@ pub extern "C" fn mirage_rs_shell_parse(len: usize, aliases_len: usize, extglob:
             .collect(),
         extglob: extglob != 0,
     };
-    let tree = mirage_rs::shell::parse::parse_with(source, &options);
+    args.truncate(len);
+    (args, options)
+}
+
+/// Unlike the scratch table of a completed parse, each paused parse
+/// survives other calls on this same instance.
+#[derive(Default)]
+struct Parses {
+    active: HashMap<u32, Parse>,
+    next: u32,
+}
+
+thread_local! {
+    static PARSES: RefCell<Parses> = RefCell::new(Parses::default());
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_shell_start(len: usize, aliases_len: usize, extglob: u32) -> u32 {
+    let (source, options) = parse_args(len, aliases_len, extglob);
+    PARSES.with_borrow_mut(|parses| {
+        loop {
+            parses.next = parses.next.wrapping_add(1).max(1);
+            if !parses.active.contains_key(&parses.next) {
+                break;
+            }
+        }
+        parses
+            .active
+            .insert(parses.next, Parse::new(source, options));
+        parses.next
+    })
+}
+
+/// Zero means paused. Every completed tree has at least its program root.
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_shell_advance(handle: u32) -> usize {
+    let Some(mut parse) = PARSES.with_borrow_mut(|p| p.active.remove(&handle)) else {
+        return usize::MAX;
+    };
+    match parse.advance() {
+        std::task::Poll::Ready(tree) => publish(tree),
+        std::task::Poll::Pending => {
+            PARSES.with_borrow_mut(|p| p.active.insert(handle, parse));
+            0
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_shell_cancel(handle: u32) {
+    PARSES.with_borrow_mut(|p| p.active.remove(&handle));
+}
+
+fn publish(tree: Tree) -> usize {
+    let source = tree.original.as_slice();
     let utf16 = utf16_offsets(&tree.source);
     let typed;
     let typed = if tree.offsets.is_identity() {
@@ -443,6 +502,32 @@ pub extern "C" fn mirage_rs_shell_names_len() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_parses_can_be_cancelled_independently() {
+        let start = |line: &[u8]| {
+            let source = line.repeat(5000);
+            let len = source.len();
+            ARGS.with_borrow_mut(|args| *args = source);
+            mirage_rs_shell_start(len, 0, 1)
+        };
+        let one = start(b"echo one\n");
+        let two = start(b"echo two\n");
+        assert_eq!(mirage_rs_shell_advance(one), 0);
+        assert_eq!(mirage_rs_shell_advance(two), 0);
+        mirage_rs_shell_cancel(one);
+        assert_eq!(mirage_rs_shell_advance(one), usize::MAX);
+        while mirage_rs_shell_advance(two) == 0 {}
+        let tree = mirage_rs_shell_tree();
+        TREES.with_borrow(|trees| {
+            assert_eq!(
+                trees.kept[&tree].source.as_slice(),
+                b"echo two\n".repeat(5000)
+            );
+        });
+        mirage_rs_shell_drop_tree(tree);
+        PARSES.with_borrow(|p| assert!(p.active.is_empty()));
+    }
 
     #[test]
     fn dropping_oldest_tree_releases_later_diagnostic_scratch() {

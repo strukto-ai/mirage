@@ -967,10 +967,14 @@ async function runPreparedLine(
         const recorded = options.record !== false && command.replaceAll('\n', '') !== ''
         try {
           const aliases = expandingAliases(effectiveSession)
+          const extglob = effectiveSession.shopts.extglob ?? false
           const root =
-            argv === undefined
-              ? parser.parse(command, aliases, effectiveSession.shopts.extglob ?? false)
-              : literalTree(argv)
+            argv !== undefined
+              ? literalTree(argv)
+              : command.length < 8192
+                ? parser.parse(command, aliases, extglob)
+                : await parser.parseLine(command, aliases, extglob, stop)
+          if (hasAborted(stop)) throw makeAbortError(stop)
           const history = recorded
             ? await openHistory(
                 env,

@@ -924,6 +924,8 @@ def refused_row(node: TSNodeLike) -> int | None:
     Args:
         node (TSNodeLike): a parsed input's root.
     """
+    if getattr(node, "error", False) is None:
+        return None
     statements = [
         c for c in node.children if c.is_named and c.type != NT.COMMENT
     ]

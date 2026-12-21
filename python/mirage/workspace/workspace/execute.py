@@ -1422,7 +1422,7 @@ async def run_prepared_line(
     try:
         aliases = expanding_aliases(effective_session)
         ast = (
-            parse_scope.parse(
+            await parse_scope.parse_line(
                 command,
                 aliases,
                 effective_session.shopts.get("extglob", False),
@@ -1430,6 +1430,8 @@ async def run_prepared_line(
             if argv is None
             else literal_tree(argv)
         )
+        if cancel is not None and cancel.is_set():
+            raise MirageAbortError()
         if recorded:
             history = await _open_history(
                 ws,

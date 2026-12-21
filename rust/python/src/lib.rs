@@ -259,6 +259,7 @@ fn mirage_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<session::Shell>()?;
     m.add_class::<session::ShellTask>()?;
     m.add_class::<NFSServer>()?;
+    m.add_class::<shell::ShellParse>()?;
     m.add_class::<shell::ShellTree>()?;
     m.add_class::<shell::ShellNode>()?;
     m.add_class::<shell::ShellHeredoc>()?;
