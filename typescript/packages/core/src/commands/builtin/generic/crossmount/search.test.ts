@@ -959,6 +959,12 @@ it.each([
     expected: [0, bytes('/custom/note.md:', [0xff, 0xfe], '\n', RAM_RECORD), ''],
   },
   {
+    chunks: [],
+    operands: TWO_RUNS,
+    fail: true,
+    expected: [2, bytes(RAM_RECORD), 'grep: /custom/note.md: No such file or directory\n'],
+  },
+  {
     chunks: [CUSTOM_RECORD],
     operands: TWO_RUNS,
     fail: true,

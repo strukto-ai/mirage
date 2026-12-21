@@ -1050,6 +1050,16 @@ async def test_other_grep_forms_keep_the_runs_bytes(line):
             (0, b"/custom/note.md:\xff\xfe\n" + RAM_RECORD, None),
         ),
         (
+            [],
+            TWO_RUNS,
+            True,
+            (
+                2,
+                RAM_RECORD,
+                b"grep: /custom/note.md: No such file or directory\n",
+            ),
+        ),
+        (
             [CUSTOM_RECORD],
             TWO_RUNS,
             True,
