@@ -22,6 +22,7 @@ import { makeReaddir } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { entryStat } from '../../hierarchy/fs/stat.ts'
 import { listBases, listTables } from '../client.ts'
+import { AirtableApiError } from '../errors.ts'
 import { asRows, normalizeBase, normalizeTable } from '../normalize.ts'
 import { baseDirname, tableDirname, viewFilename } from '../pathing.ts'
 import { detectScope } from '../scope.ts'
@@ -36,7 +37,7 @@ export const VIEW = entryStat('view_id', ContentType.TEXT)
 
 // The base listing row base.json renders, rebuilt from the directory's row
 // that listing wrote, so its size needs no second call.
-function baseRow(entry: FileStat): Record<string, unknown> {
+export function baseRow(entry: FileStat): Record<string, unknown> {
   return {
     id: entry.extra.base_id ?? null,
     name: entry.extra.base_name ?? null,
@@ -76,15 +77,29 @@ async function listBasesDir(accessor: AirtableAccessor, _match: ScopeMatch): Pro
   )
 }
 
+/** Refresh a listed base's schema, treating a revoked grant as absent. */
+export async function baseSchema(
+  accessor: AirtableAccessor,
+  baseId: string,
+): Promise<Record<string, unknown>[] | null> {
+  try {
+    return await listTables(accessor, baseId)
+  } catch (err) {
+    if (err instanceof AirtableApiError && err.notFound) return null
+    throw err
+  }
+}
+
 // One schema call answers the base AND every table directory and views
 // directory under it, so they are seeded rather than refetched.
 async function listBase(
   accessor: AirtableAccessor,
   match: ScopeMatch,
   entry: FileStat,
-): Promise<DirListing> {
+): Promise<DirListing | null> {
   const baseId = match.slots.base_id ?? ''
-  const tables = await listTables(accessor, baseId)
+  const tables = await baseSchema(accessor, baseId)
+  if (tables === null) return null
   const baseJson = jsonBytes(normalizeBase(baseRow(entry), tables))
   const rows = [BASE_JSON('base.json', baseId, { size: baseJson.byteLength })]
   const seeds = new Map<string, FileStat[]>()
@@ -103,6 +118,7 @@ export async function schemaTable(
   match: ScopeMatch,
 ): Promise<Record<string, unknown>> {
   const tableId = match.slots.table_id ?? ''
+  // Search falls back on ENOENT. An API refusal must reach the caller.
   for (const table of await listTables(accessor, match.slots.base_id ?? '')) {
     if (table.id === tableId) return table
   }

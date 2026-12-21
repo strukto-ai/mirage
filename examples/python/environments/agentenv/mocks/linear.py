@@ -48,6 +48,107 @@ PATCH_AND_DESCRIPTION = (
     "patch cannot be combined with description, "
     "patch edits the current description"
 )
+QUERIES: dict[str, str] = {
+    "Teams": (
+        "query Teams($first: Int, $after: String) { "
+        "teams(first: $first, after: $after) { "
+        "nodes { id key name description timezone updatedAt "
+        "states { nodes { id name type } } } "
+        "pageInfo { hasNextPage endCursor } } }"
+    ),
+    "TeamIssues": (
+        "query TeamIssues($teamId: String!, $first: Int, $after: String) "
+        "{ team(id: $teamId) { issues(first: $first, after: $after) { "
+        "nodes { id identifier title description priority dueDate url "
+        "createdAt updatedAt parent { id identifier } "
+        "team { id key name } state { id name } project { id name } "
+        "cycle { id name number } assignee { id name email } "
+        "creator { id name email } labels { nodes { id name } } } "
+        "pageInfo { hasNextPage endCursor } } } }"
+    ),
+    "TeamMembers": (
+        "query TeamMembers($teamId: String!, $first: Int, $after: String) "
+        "{ team(id: $teamId) { members(first: $first, after: $after) { "
+        "nodes { id name displayName email active admin url updatedAt } "
+        "pageInfo { hasNextPage endCursor } } } }"
+    ),
+    "TeamLabels": (
+        "query TeamLabels($teamId: String!, $first: Int, $after: String) "
+        "{ team(id: $teamId) { labels(first: $first, after: $after) { "
+        "nodes { id name color } "
+        "pageInfo { hasNextPage endCursor } } } }"
+    ),
+    "TeamProjects": (
+        "query TeamProjects($teamId: String!, $first: Int, "
+        "$after: String) { team(id: $teamId) { "
+        "projects(first: $first, after: $after) { "
+        "nodes { id name description status { type } url updatedAt "
+        "lead { id } } pageInfo { hasNextPage endCursor } } } }"
+    ),
+    "TeamDocuments": (
+        "query TeamDocuments($teamId: ID!, $first: Int, $after: String) "
+        "{ documents(filter: { team: { id: { eq: $teamId } } }, "
+        "first: $first, after: $after) { nodes { id title content url "
+        "createdAt updatedAt project { id name } "
+        "creator { id name email } } "
+        "pageInfo { hasNextPage endCursor } } }"
+    ),
+    "Issue": (
+        "query Issue($issueId: String!) { issue(id: $issueId) { "
+        "id identifier title description priority dueDate url "
+        "createdAt updatedAt parent { id identifier } "
+        "team { id key name } state { id name } project { id name } "
+        "cycle { id name number } assignee { id name email } "
+        "creator { id name email } labels { nodes { id name } } } }"
+    ),
+    "IssueSearch": (
+        "query IssueSearch($term: String!, $first: Int) { "
+        "searchIssues(term: $term, first: $first) { nodes { "
+        "id identifier title state { id name } "
+        "assignee { id displayName email } url } } }"
+    ),
+    "IssueHistory": (
+        "query IssueHistory($issueId: String!, $first: Int, "
+        "$after: String) { issue(id: $issueId) { id "
+        "history(first: $first, after: $after) { nodes { id createdAt "
+        "fromState { id name } toState { id name } "
+        "actor { id name displayName email } } "
+        "pageInfo { hasNextPage endCursor } } } }"
+    ),
+    "IssueComments": (
+        "query IssueComments($issueId: String!, $first: Int, "
+        "$after: String) { issue(id: $issueId) { "
+        "comments(first: $first, after: $after) { nodes { id body url "
+        "createdAt updatedAt user { id name displayName email } "
+        "parent { id } } pageInfo { hasNextPage endCursor } } } }"
+    ),
+    "Comment": (
+        "query Comment($id: String!) { comment(id: $id) { id body url "
+        "createdAt updatedAt user { id name displayName email } "
+        "parent { id } issue { id identifier } } }"
+    ),
+    "IssueCreate": (
+        "mutation IssueCreate($input: IssueCreateInput!) { "
+        "issueCreate(input: $input) { success "
+        "issue { id identifier } } }"
+    ),
+    "IssueUpdate": (
+        "mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) { "
+        "issueUpdate(id: $id, input: $input) { success "
+        "issue { id identifier } } }"
+    ),
+    "CommentCreate": (
+        "mutation CommentCreate($input: CommentCreateInput!) { "
+        "commentCreate(input: $input) { success "
+        "comment { id issue { id identifier } } } }"
+    ),
+    "CommentUpdate": (
+        "mutation CommentUpdate($id: String!, "
+        "$input: CommentUpdateInput!) { "
+        "commentUpdate(id: $id, input: $input) { success "
+        "comment { id issue { id identifier } } } }"
+    ),
+}
 
 
 def is_named(row: dict, who: str) -> bool:
@@ -363,14 +464,13 @@ class Linear(Service):
         self.followed = {}
 
     async def ask(self, operation: str, **variables: Any) -> dict:
-        """One operation of Linear's API. The mock answers it by its name
-        with every field, so none are listed.
+        """One operation of Linear's API.
 
         Args:
             operation (str): the operation, as Mirage's client names it.
             **variables (Any): its variables.
         """
-        body = {"query": f"query {operation}", "variables": variables}
+        body = {"query": QUERIES[operation], "variables": variables}
         return (await self.call("POST", "/graphql", body))["data"]
 
     async def teams(self) -> list[dict]:

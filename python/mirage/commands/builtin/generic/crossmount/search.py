@@ -84,7 +84,11 @@ from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.commands.errors import IncompatibleSearchGrammar
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.builtins import SearchName
-from mirage.commands.spec.flag_view import FlagBag, FlagView
+from mirage.commands.spec.flag_view import (
+    FlagBag,
+    FlagView,
+    spec_flag_names,
+)
 from mirage.commands.spec.types import FlagValue
 from mirage.concurrency.limiter import bounded_map_stream
 from mirage.context.session_context import current_caller, with_caller
@@ -123,6 +127,29 @@ class SearchContext:
     utf8: bool
     requires_file_scopes: Callable[[str], bool] | None = None
     operand_origin: OperandOrigin | None = None
+
+
+_RECORD_SWITCHES = frozenset({"ignore_case", "line_number"})
+
+
+def _separates_grep_records(request: SearchRequest, view: FlagView) -> bool:
+    """Whether the runs of this grep print plain records that a run's
+    missing final newline must not join to the next run's first record.
+
+    Only a plain grep qualifies: a pattern operand, two or more path
+    operands, none of them standard input, and no option but -i and -n.
+    Any other option keeps the runs' bytes as they are.
+
+    Args:
+        request (SearchRequest): the search as the line asked for it.
+        view (FlagView): its options, read through grep's spec.
+    """
+    if request.name != "grep" or not request.texts or len(request.paths) < 2:
+        return False
+    if any(is_stdin(path) for path in request.paths):
+        return False
+    typed = view.typed_order(*spec_flag_names(SPECS["grep"]))
+    return _RECORD_SWITCHES.issuperset(typed)
 
 
 def _admit_grep(
@@ -495,6 +522,7 @@ async def run_search(
 
     footed = rg is not None and (rg.stats or rg.json)
     separator = run_separator(name, flags)
+    separates_records = _separates_grep_records(request, view)
     # Keep one copy of the startup diagnostics each native run repeats.
     # Planned discovery adds its directory ignore notes to the same list.
     show_ignore_notes = rg is not None and not (
@@ -518,6 +546,7 @@ async def run_search(
         totals = Totals()
         footers = False
         printed = False
+        open_record = False
         refused = False
         silent = bool(grep and grep.no_messages or rg and rg.no_messages)
         discovered = scopes()
@@ -604,8 +633,13 @@ async def run_search(
                                 continue
                             if first and printed and separator:
                                 yield separator
+                            if first and open_record:
+                                yield b"\n"
                             first = False
                             printed = True
+                            open_record = (
+                                separates_records and not data.endswith(b"\n")
+                            )
                             yield data
                 finally:
                     # Recorded even when the reader stops inside this run,

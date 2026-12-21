@@ -20,7 +20,7 @@ import { stripSlash } from '../../../utils/slash.ts'
 import type { DetectFn } from '../../hierarchy/scope.ts'
 import { TOP_LEVEL_DIRS } from '../constants.ts'
 import { globToModifiedRange } from '../date_glob.ts'
-import { appFile } from '../entry.ts'
+import { appCorpus, appFile } from '../entry.ts'
 
 /**
  * The readdir of a Google app mount: its corpora and their files. Sheets,
@@ -48,15 +48,14 @@ export function makeAppReaddir(
     if (match.kind !== 'corpus') throw enoent(path.virtual)
 
     const { files, complete } = await accessor.drive.listAllFiles({
+      owned: key === 'owned',
       mimeType: mime,
       modifiedAfter: modifiedRange ? modifiedRange[0] : null,
       modifiedBefore: modifiedRange ? modifiedRange[1] : null,
     })
-    const isOwned = key === 'owned'
     const rows: FileStat[] = []
     for (const f of files) {
-      const firstOwner = (f.owners ?? [])[0] ?? {}
-      if ((firstOwner.me === true) !== isOwned) continue
+      if (appCorpus(f) !== key) continue
       rows.push(appFile(makeFilename(f.name, f.id, f.modifiedTime ?? ''), f))
     }
     // A modified-range listing is a filtered view rather than the directory,

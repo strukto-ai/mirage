@@ -59,7 +59,7 @@ export function parseRange(
     // read `bytes=-5` as the FIRST six, which is the opposite window. Spelling
     // it correctly here costs nothing and removes the trap.
     const n = Number(endRaw)
-    if (n === 0) return 'unsatisfiable'
+    if (n === 0 || size === 0) return 'unsatisfiable'
     return { start: Math.max(0, size - n), end: size }
   }
   const start = Number(startRaw)
@@ -89,9 +89,6 @@ export function rangeReply(
   contentType = 'application/octet-stream',
 ): Reply {
   const window = parseRange(rangeHeaderOf(headers), content.length)
-  if (window === null) {
-    return { status: 200, body: Buffer.from(content), headers: { 'Content-Type': contentType } }
-  }
   if (window === 'unsatisfiable') {
     return {
       status: 416,
@@ -102,9 +99,18 @@ export function rangeReply(
       },
     }
   }
+  if (window === null) {
+    return {
+      status: 200,
+      body: Buffer.isBuffer(content) ? content : Buffer.from(content),
+      headers: { 'Content-Type': contentType },
+    }
+  }
   return {
     status: 206,
-    body: Buffer.from(content.slice(window.start, window.end)),
+    body: Buffer.isBuffer(content)
+      ? content.subarray(window.start, window.end)
+      : Buffer.from(content.subarray(window.start, window.end)),
     headers: {
       'Content-Type': contentType,
       'Content-Range': `bytes ${String(window.start)}-${String(window.end - 1)}/${String(content.length)}`,

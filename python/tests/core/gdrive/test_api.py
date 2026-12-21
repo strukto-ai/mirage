@@ -53,9 +53,14 @@ DELEGATIONS = [
     Delegation("list_shared_drives", (), ()),
     Delegation(
         "list_all_files",
-        ("m", "lo", "hi"),
+        ("m", "lo", "hi", False),
         (),
-        {"mime_type": "m", "modified_after": "lo", "modified_before": "hi"},
+        {
+            "mime_type": "m",
+            "modified_after": "lo",
+            "modified_before": "hi",
+            "owned": False,
+        },
     ),
     Delegation("search_files", ("t", ["p"], "m"), ("t", ["p"], "m")),
     Delegation("get_file", ("f1",), ("f1", ITEM_FIELDS)),

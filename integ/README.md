@@ -853,8 +853,10 @@ Backend file operations in `core/*/fs/`, pagination in `core/*/paginate`,
 CLI helpers in `commands/cli/builtin/` and shared directory traversal in
 `workspace/planner/` use the whole-host `battery` and `ts` filters.
 
-Agent actions in `workspace/agent/` and tool registration in `workspace/tools/`
-use the whole-host `battery` and `ts` filters and the `runtime` filters.
+Agent actions in `workspace/agent/`, tool registration in `workspace/tools/`
+and the search index in `workspace/tools/search/` use the whole-host
+`battery` and `ts` filters and the `runtime` filters. Search cases run
+through `integ/tools/code_mode/` and `integ/tools/sources/`.
 The shared `integ/access/cases.json` checks file previews and overwrites.
 The `agents/deferred` adapter falls under both `runtime` filters. The
 TypeScript core exports it, so it also selects the TypeScript whole-host
@@ -959,10 +961,11 @@ registered `grep`/`rg` handlers, including filters, depth, sorting and links.
 The target combines nested service mounts, a regular RAM mount, a child that
 serves metadata without search commands, and hidden descendants.
 `crossmount/service/native.json` also covers repeated operands, quiet stopping,
-errors, an existing custom aggregate registration, and one CLI invocation
-through dispatcher calls. A barrier proves native read preparation is bounded to
-four invocations; stream cases check partial failures, timeout cleanup and early
-pipe closure. Mutation commands and shared stdin retain serial execution.
+a grep run that ends without a newline, errors, an existing custom aggregate
+registration, and one CLI invocation through dispatcher calls. A barrier proves
+native read preparation is bounded to four invocations; stream cases check
+partial failures, timeout cleanup and early pipe closure. Mutation commands
+and shared stdin retain serial execution.
 The program cases cover program files read across mounts (`grep -f`, `sed -f`,
 `awk -f`, `jq --rawfile`). Both core shards discover this target from the
 manifest; the shared parity job also compares it and `ram-nested`. The existing `python/**`, `typescript/**`, and `integ/**`

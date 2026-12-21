@@ -162,6 +162,28 @@ async def test_readdir_traces_threads_configured_window():
 
 
 @pytest.mark.asyncio
+async def test_glob_and_cat_fetch_operations_once():
+    url = "http://localhost:16686/api/v3"
+    operations = [{"name": "GET /café", "spanKind": "server"}]
+    mount = JaegerVFS(JaegerConfig())
+    with aioresponses() as api, Workspace({"/j": mount}) as ws:
+        api.get(
+            url + "/services", payload={"services": ["checkout"]}, repeat=True
+        )
+        api.get(
+            url + "/operations?service=checkout",
+            payload={"operations": operations},
+            repeat=True,
+        )
+        result = await ws.shell("cat /j/services/checkout/*.json")
+        assert result.exit_code == 0
+        assert result.stdout == json_bytes(operations)
+        assert {
+            url.path: len(calls) for (_, url), calls in api.requests.items()
+        } == {"/api/v3/services": 1, "/api/v3/operations": 1}
+
+
+@pytest.mark.asyncio
 async def test_readdir_dotfile_raises(accessor):
     with pytest.raises(FileNotFoundError):
         await readdir(accessor, spec("services/.hidden"))

@@ -19,6 +19,11 @@ import type { DriveApi } from '../gdrive/api.ts'
 import { GoogleApiError } from './client.ts'
 import type { DriveFile } from './drive.ts'
 
+/** Match Drive's membership query across the file's entire owner list. */
+export function appCorpus(item: DriveFile): 'owned' | 'shared' {
+  return item.owners?.some((owner) => owner.me === true) ? 'owned' : 'shared'
+}
+
 /**
  * A native app file as its corpus listing names it and stat answers. The
  * size stays null: Drive reports the source document's storage size, not the
@@ -64,11 +69,10 @@ export async function resolveAppEntry(
     throw enoent(path.virtual)
   }
   const name = filename(item.name, item.id, item.modifiedTime ?? '')
-  const owned = item.owners?.[0]?.me === true
   if (
     item.trashed === true ||
     item.mimeType !== mime ||
-    owned !== (match.slots.corpus === 'owned') ||
+    appCorpus(item) !== match.slots.corpus ||
     name !== path.vfsPath.split('/').at(-1)
   ) {
     throw enoent(path.virtual)

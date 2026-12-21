@@ -270,6 +270,30 @@ async function accountControls(root: string): Promise<void> {
       'only its requests were recorded',
       (await eng.raw.requests()).join() === 'POST /api/chat.postMessage',
     )
+    const report = await eng.raw.requestReport()
+    check(
+      'requestReport exposes accounting fields and summary',
+      report.requests.length === 1 &&
+        report.requests[0]?.status === 429 &&
+        report.requests[0]?.source === 'fault' &&
+        report.requests[0]?.outcome === 'finished' &&
+        report.summary.peak_in_flight === 1,
+    )
+    const stopped = await eng.raw.stopRequests()
+    check(
+      'stopRequests returns report and stops recording',
+      stopped.requests.length === 1 && (await eng.raw.requestReport()).requests.length === 0,
+    )
+    check('profile starts unset', (await eng.raw.profile()) === null)
+    const savedProfile = await eng.raw.setProfile({ default: { delay_ms: 0 } })
+    check(
+      'profile set/get/clear are tenant-scoped',
+      savedProfile.default?.delay_ms === 0 &&
+        (await eng.raw.profile())?.default?.delay_ms === 0 &&
+        (await ops.raw.profile()) === null &&
+        (await eng.raw.clearProfile())?.default?.delay_ms === 0 &&
+        (await eng.raw.profile()) === null,
+    )
     const where = { text: 'incident' }
     check(
       'only the successful post landed',

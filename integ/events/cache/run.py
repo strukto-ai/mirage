@@ -68,11 +68,12 @@ async def run_case(mount: str, case: dict) -> None:
         cache=CacheConfig(),
         index=IndexConfig(ttl=600),
     )
-    queue = ArmedQueue(PathSpec.from_str_path(root))
+    watch = root + "/" + case["watch"] if "watch" in case else root
+    queue = ArmedQueue(PathSpec.from_str_path(watch))
     ws.attach_event_runtime(
         EventHub(ws.registry, queue_factory=lambda _roots: queue)
     )
-    stream = ws.events(root)
+    stream = ws.events(watch)
     pending = None
     touched: set[str] = set()
 
@@ -109,6 +110,7 @@ async def run_case(mount: str, case: dict) -> None:
 
             event = case["event"]
             path = root + "/" + event["path"]
+            target = root + "/" + event.get("delivered", event["path"])
             previous = (
                 root + "/" + event["previous"] if "previous" in event else None
             )
@@ -116,8 +118,8 @@ async def run_case(mount: str, case: dict) -> None:
             async def consume() -> None:
                 delivered = await anext(stream)
                 assert delivered.kind.value == event["kind"]
-                assert delivered.path.virtual == path
-                assert delivered.path.vfs_path == path[len(mount) + 1 :]
+                assert delivered.path.virtual == target
+                assert delivered.path.vfs_path == target[len(mount) + 1 :]
                 assert (
                     delivered.previous_path.virtual
                     if delivered.previous_path

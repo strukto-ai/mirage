@@ -50,6 +50,12 @@ update: /data/report.csv
 | `move` | it was renamed or moved; the change also carries its previous path |
 | `unknown` | something changed but the service gave no details; read the path again |
 
+If a service reports an `unknown` change above a watched folder, Mirage
+asks listeners on the same mount to refresh their affected paths. For
+example, a listener on `/docs/owned` gets `unknown` at `/docs/owned` when
+the feed loses track of changes under `/docs`. For a glob subscription,
+repeat the listing with that pattern.
+
 ## Push
 
 The service sends each change: a webhook, a stream or a file watcher. A hook
@@ -135,6 +141,13 @@ for (;;) {
 }
 ```
 </CodeGroup>
+
+Google Docs, Sheets and Slides checkpoints belong to the app that
+created them. Resuming a checkpoint from before Mirage checked all
+file owners triggers an `unknown` event. Refresh the affected paths.
+When rolling back to an older version, discard the newer checkpoint,
+start a fresh poll with no checkpoint and rebuild the inventory before
+resuming from that poll's checkpoint.
 
 | VFS | Service |
 | --- | --- |

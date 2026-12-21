@@ -16,6 +16,7 @@ import type { JsonValue } from '../../engine/index.ts'
 
 export interface DocumentRow {
   id: string
+  datasetId: string | null
   name: string
   slug: string | null
   metadataName: string

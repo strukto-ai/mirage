@@ -70,6 +70,7 @@ import {
   exdev,
   staleWrite,
   isConfirmedMissing,
+  isEacces,
   isEnoent,
   isEnotdir,
   isFsError,
@@ -100,7 +101,7 @@ import {
   WalkRefusal,
 } from '../../rs/namespace.ts'
 import { visibilityConfig } from '../../rs/policy.ts'
-import { MemoryExhausted } from '../../io/errors.ts'
+import { MemoryExhausted, PipeClosed } from '../../io/errors.ts'
 import { type Egress, liveEgress, runWithEgress } from '../../io/gateway.ts'
 import { ResponseTooLargeError } from '../../core/api/errors.ts'
 import { runWithMemory } from '../../io/memory.ts'
@@ -916,6 +917,7 @@ interface Call {
   stream: boolean
   /** The reader intends to drain this stream. */
   consumeAll?: boolean
+  checkRemaining?: (remaining: number) => void
   /** Whether a read skips the file cache, neither served from it nor kept in it. */
   direct: boolean
   /**
@@ -1049,7 +1051,8 @@ function probed(call: Call, mount: MountEntry): FileStat | null {
   )
     return null
   const row = manager.probedStat(call.path)
-  if (call.fresh && !row?.fingerprint) return null
+  if (call.fresh && (!row?.fingerprint || (row.size === 0 && !mount.vfs.readProvesFile())))
+    return null
   return row
 }
 
@@ -1442,6 +1445,7 @@ export class Dispatcher {
     const {
       stream,
       consume_all: consumeAll,
+      check_remaining: checkRemaining,
       direct,
       warm,
       fresh,
@@ -1450,6 +1454,7 @@ export class Dispatcher {
     } = (kwargs ?? {}) as {
       stream?: unknown
       consume_all?: unknown
+      check_remaining?: (remaining: number) => void
       direct?: unknown
       warm?: unknown
       fresh?: unknown
@@ -1546,6 +1551,7 @@ export class Dispatcher {
     call.egress = egressOwner
     call.stream = name === 'read' && stream === true
     call.consumeAll = call.stream && consumeAll === true
+    if (call.stream && typeof checkRemaining === 'function') call.checkRemaining = checkRemaining
     call.direct = name === 'read' && direct === true
     call.warm = isWarm
     call.fresh = name === 'stat' && fresh === true
@@ -2558,6 +2564,7 @@ export class Dispatcher {
         yield chunk
       }
     } catch (err) {
+      if (err instanceof PipeClosed) throw err
       if (await this.readHitADir(path, err)) throw eisdir(path)
       throw err
     } finally {
@@ -2599,15 +2606,31 @@ export class Dispatcher {
       throw e
     }
     return readHitADir(
-      (p) => this.lstat(prober, p),
+      (p) => this.lstat(prober, p, isEnoent(err) || isEacces(err)),
       followed === path.virtual ? path : PathSpec.fromStrPath(followed),
       err,
     )
   }
 
   /** The entry at `path` itself, as lstat answers; throws when nothing is there. */
-  private async lstat(caller: Caller | undefined, path: PathSpec): Promise<FileStat> {
-    const [row] = await this.dispatch('stat', path, [], { nofollow: true }, undefined, caller)
+  private async lstat(
+    caller: Caller | undefined,
+    path: PathSpec,
+    recheckEmpty: boolean,
+  ): Promise<FileStat> {
+    // A missing or denied key may now be a prefix despite an empty file probe.
+    const mount = recheckEmpty ? this.namespace.tryMountFor(path.virtual) : null
+    const probe = mount?.cacheManager?.probedStat(path)
+    const fresh =
+      probe?.type === FileType.FILE && probe.size === 0 && mount?.vfs.readProvesFile() === true
+    const [row] = await this.dispatch(
+      'stat',
+      path,
+      [],
+      { nofollow: true, fresh },
+      undefined,
+      caller,
+    )
     if (!(row instanceof FileStat)) throw enoent(path)
     return row
   }
@@ -3598,7 +3621,15 @@ export class Dispatcher {
   ): Promise<AsyncIterable<Uint8Array>> {
     const open = (): Promise<readonly [AsyncIterable<Uint8Array>, OpRecord[]]> =>
       commandRecords((mine) =>
-        Promise.resolve([mount.readStream(scope, this.access, call.consumeAll), mine] as const),
+        Promise.resolve([
+          mount.readStream(
+            scope,
+            this.access,
+            call.consumeAll && (filler === null || call.checkRemaining === undefined),
+            filler === null ? call.checkRemaining : undefined,
+          ),
+          mine,
+        ] as const),
       )
     if (filler !== null && mount.livePipe(scope.virtual, this.access) === null) {
       const [stream, records, joined] = await filler.fillStream(

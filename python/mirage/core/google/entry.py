@@ -22,6 +22,20 @@ from mirage.errors.fs import enoent
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 
 
+def app_corpus(item: Mapping[str, Any]) -> str:
+    """Match Drive's membership query across the file's entire owner list.
+
+    Args:
+        item (Mapping[str, Any]): the Drive file resource.
+    """
+    owners = item.get("owners") or ()
+    return (
+        "owned"
+        if any(owner.get("me") is True for owner in owners)
+        else "shared"
+    )
+
+
 def app_file(name: str, item: Mapping[str, Any]) -> FileStat:
     """A native app file as its corpus listing names it and stat answers.
 
@@ -73,12 +87,10 @@ async def resolve_app_entry(
             raise
         raise enoent(path.virtual) from exc
     name = filename(item["name"], item["id"], item.get("modifiedTime", ""))
-    owners = item.get("owners", [])
-    owned = bool(owners) and owners[0].get("me") is True
     if (
         item.get("trashed", False)
         or item.get("mimeType") != mime
-        or owned != (match.slots["corpus"] == "owned")
+        or app_corpus(item) != match.slots["corpus"]
         or name != path.vfs_path.rsplit("/", 1)[-1]
     ):
         raise enoent(path.virtual)

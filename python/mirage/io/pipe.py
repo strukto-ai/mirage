@@ -24,6 +24,9 @@ class BytePipe:
             (``runs_on``), as a writer process fills a kernel pipe.
 
     Attributes:
+        drains_to_eof (bool): the active reader committed to consuming stdin.
+        run_on_room (int | None): space left while the executor accounts
+            for writes after reader exit, otherwise None.
         feeders (list[BytePipe]): the pipes the writer may read: its
             stdin, the ``<( )`` files of the command writing now and those
             open where the pipe was made.
@@ -48,6 +51,8 @@ class BytePipe:
         self._capacity = capacity
         self._gate = gate
         self._shell = shell
+        self.drains_to_eof = False
+        self.run_on_room: int | None = None
         self._steady_writer = False
         self._written = False
         self.feeders: list[BytePipe] = []
@@ -104,6 +109,15 @@ class BytePipe:
         """Whether the writer goes on once the reader left, into the room
         the buffer had: a shell's pipe, steadily fed."""
         return self._shell and self.steadily_fed()
+
+    def check_remaining(self, remaining: int) -> None:
+        """Stop a copy that cannot fit after its reader has left.
+
+        Args:
+            remaining (int): bytes still to copy, known by the source.
+        """
+        if self.run_on_room is not None and remaining > self.run_on_room:
+            raise PipeClosed()
 
     async def write(self, data: bytes) -> None:
         """Accept bytes in bounded chunks, waiting for available capacity.

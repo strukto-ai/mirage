@@ -251,13 +251,23 @@ function widePoints(): { id: number; payload: { code: string; name: string } }[]
   return points
 }
 
+function compareIds(a: string | number, b: string | number): number {
+  if (typeof a === 'number' && typeof b === 'number') return a - b
+  if (typeof a === 'number') return -1
+  if (typeof b === 'number') return 1
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
 function pagingClient(state: { pages: number }, points: QdrantPoint[] = widePoints()) {
   return {
-    scroll(_collection: string, opts: { limit: number; offset: number | null }) {
+    scroll(_collection: string, opts: { limit: number; offset: string | number | null }) {
       state.pages += 1
-      const start = opts.offset ?? 0
-      const window = points.slice(start, start + opts.limit)
-      const next = start + opts.limit < points.length ? start + opts.limit : null
+      const ordered = [...points].sort((a, b) => compareIds(a.id, b.id))
+      const offset = opts.offset
+      const remaining =
+        offset === null ? ordered : ordered.filter((p) => compareIds(p.id, offset) >= 0)
+      const window = remaining.slice(0, opts.limit).map((p) => structuredClone(p))
+      const next = remaining.length > opts.limit ? (remaining[opts.limit]?.id ?? null) : null
       return Promise.resolve({ points: window, next_page_offset: next })
     },
     createPayloadIndex(_collection: string, _opts: object) {

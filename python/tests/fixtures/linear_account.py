@@ -93,19 +93,18 @@ class LinearAccount:
         self._accessors.append(accessor)
         return accessor
 
-    async def ask(self, operation: str, **variables: Any) -> dict[str, Any]:
-        """The data Linear answers one operation with, asked as another
-        client does.
+    async def ask(self, query: str, **variables: Any) -> dict[str, Any]:
+        """The data Linear answers one GraphQL document with, asked as
+        another client does.
 
         Args:
-            operation (str): the operation's name, ``TeamIssues`` and the
-                like.
+            query (str): the GraphQL document to send.
             **variables (Any): its variables.
         """
         answer = await self.run.call(
             "POST",
             GRAPHQL,
-            json={"query": f"query {operation} {{ }}", "variables": variables},
+            json={"query": query, "variables": variables},
         )
         return answer["data"]
 

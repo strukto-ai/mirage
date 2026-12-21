@@ -13,12 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { FunctionError } from '../../runtime/errors.ts'
-import type { JsonValue } from '../../types.ts'
-import { Activity } from '../../utils/activity.ts'
-import { declaration } from './declarations.ts'
-import { catalog, definitions, listing, rank, search } from './search.ts'
-import { ToolFunction, jsonWords } from './functions.ts'
+import { FunctionError } from '../../../runtime/errors.ts'
+import type { JsonValue } from '../../../types.ts'
+import { Activity } from '../../../utils/activity.ts'
+import { declaration } from '../declarations.ts'
+import { catalog, definitions, listing, search } from './code_mode.ts'
+import { rank } from './query.ts'
+import { ToolFunction, jsonWords } from '../functions.ts'
 
 function order(verb: string, schema: Record<string, JsonValue> = { type: 'object' }): ToolFunction {
   return new ToolFunction(
@@ -122,61 +123,57 @@ it.each<[Record<string, JsonValue>, string]>([
 })
 
 it('reads the schema of each anyOf branch', () => {
-  const functions = new Map([
-    [
-      'ship',
-      {
-        name: 'ship',
-        description: 'Send a parcel.',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            to: { anyOf: [{ type: 'string', description: 'warehouse code' }, { type: 'null' }] },
-          },
-        },
-        definition: undefined,
-        words: ['ship'],
+  const ship = new ToolFunction(
+    'ship',
+    ['ship'],
+    'Send a parcel.',
+    {
+      type: 'object',
+      properties: {
+        to: { anyOf: [{ type: 'string', description: 'warehouse code' }, { type: 'null' }] },
       },
-    ],
-  ])
+    },
+    jsonWords,
+  )
+  const functions = new Map([['ship', ship]])
   expect(rank(functions, 'warehouse').map((fn) => fn.name)).toEqual(['ship'])
 })
 
 it('answers MCP definitions for a program that is not Codex JavaScript', () => {
-  const tool = {
-    name: 'ship',
-    description: 'Send a parcel.',
-    inputSchema: { type: 'object' },
-    definition: undefined,
-    words: ['ship'],
-  }
+  const tool = new ToolFunction('ship', ['ship'], 'Send a parcel.', { type: 'object' }, jsonWords)
   expect(definitions(new Map([['ship', tool]]), { query: 'parcel' })).toEqual({
     tools: [{ name: 'ship', description: 'Send a parcel.', inputSchema: { type: 'object' } }],
   })
 })
 
 it('gives a definition without a description an empty one', () => {
-  const tool = {
-    name: 'mcp__post__ship',
-    description: '',
-    inputSchema: { type: 'object' },
-    definition: { name: 'mcp__post__ship', inputSchema: { type: 'object' } },
-    words: ['post', 'ship'],
-  }
+  const inputSchema = { type: 'object' }
+  const tool = new ToolFunction(
+    'mcp__post__ship',
+    ['post', 'ship'],
+    '',
+    inputSchema,
+    jsonWords,
+    null,
+    {
+      name: 'ship',
+      description: '',
+      inputSchema,
+      annotations: {},
+      definition: { name: 'ship', inputSchema },
+    },
+  )
   const entry = { name: 'mcp__post__ship', inputSchema: { type: 'object' }, description: '' }
   const functions = new Map([[tool.name, tool]])
   expect(definitions(functions, { query: 'ship' })).toEqual({ tools: [entry] })
   expect(listing(functions)).toEqual([entry])
 })
 
+function tool(name: string, description: string): ToolFunction {
+  return new ToolFunction(name, [name], description, { type: 'object' }, jsonWords)
+}
+
 it('matches a singular query against a plural name', () => {
-  const tool = (name: string, description: string) => ({
-    name,
-    description,
-    inputSchema: { type: 'object' },
-    definition: undefined,
-    words: [name],
-  })
   const functions = new Map([
     ['list_items', tool('list_items', 'List everything.')],
     ['get_status', tool('get_status', 'Report the status.')],
@@ -190,13 +187,6 @@ it('matches a singular query against a plural name', () => {
 it('splits a camelCase name into its words', () => {
   // Langfuse's MCP names its tools in camelCase; read as one word,
   // `listObservations` never matched a search for observations.
-  const tool = (name: string, description: string) => ({
-    name,
-    description,
-    inputSchema: { type: 'object' },
-    definition: undefined,
-    words: [name],
-  })
   const functions = new Map([
     ['listObservations', tool('listObservations', 'Find and review observations.')],
     ['comments_create', tool('comments_create', 'Attach a comment to a trace or observation.')],
@@ -209,13 +199,6 @@ it('splits a camelCase name into its words', () => {
 it('still matches a joined word whole', () => {
   // Splitting `OAuth` and `GitHub` into parts keeps the whole word, so a
   // query that spells it in lower case still finds it.
-  const tool = (name: string, description: string) => ({
-    name,
-    description,
-    inputSchema: { type: 'object' },
-    definition: undefined,
-    words: [name],
-  })
   const functions = new Map([
     ['login', tool('login', 'Configure OAuth.')],
     ['repos', tool('repos', 'List GitHub repositories.')],

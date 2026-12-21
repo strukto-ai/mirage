@@ -30,6 +30,7 @@ import {
 import { serve } from '../../../tests/fixtures/simworld_server.ts'
 import {
   AirtableAccount,
+  BASES,
   COMMENTS,
   DONE_FORMULA,
   FEATURES,
@@ -84,6 +85,17 @@ describe('airtable client', () => {
   it('honors the configured base scope', async () => {
     expect((await listBases(account.accessor())).map((b) => b.id)).toEqual([ROADMAP, OPS])
     expect((await listBases(account.accessor({ baseIds: [OPS] }))).map((b) => b.id)).toEqual([OPS])
+  })
+
+  it('stops listing bases once the scope is complete', async () => {
+    expect(await listBases(account.accessor({ baseIds: [] }))).toEqual([])
+    expect(await account.asked()).toEqual([])
+    await account.run.answerNext('GET', BASES, 200, {
+      bases: [{ id: OPS }, { id: ROADMAP }],
+      offset: 'unused',
+    })
+    expect(await listBases(account.accessor({ baseIds: [ROADMAP] }))).toEqual([{ id: ROADMAP }])
+    expect(await account.asked()).toEqual([`GET ${BASES}`])
   })
 
   it('names the call and the type on a bad token', async () => {

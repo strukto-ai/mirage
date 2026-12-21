@@ -7,6 +7,35 @@
   },
   "cases": [
     {
+      "id": "s3_pipe_copies_stop_after_head_and_drain_into_wc",
+      "world": {
+        "mounts": {
+          "/s3": {
+            "vfs": "s3",
+            "scoped": true
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "{ printf x; head -c 131072 /dev/zero; } > /s3/seed && mv /s3/seed /s3/pipe",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "cat /s3/pipe | head -c1; echo \"${PIPESTATUS[*]}\"; tail -n +1 /s3/pipe | head -c1; echo \"${PIPESTATUS[*]}\"; cat /s3/pipe | wc -c; echo \"${PIPESTATUS[*]}\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "x141 0\nx141 0\n131073\n0 0\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "s3_read",
       "world": {
         "machines": {

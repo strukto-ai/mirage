@@ -161,10 +161,17 @@ call from the agent.
 ## Search
 
 Code Mode, Mirage's MCP server, the SDKs, the `mirage` CLI and HTTP all
-share one search. It ranks operations by their names,
-descriptions and parameters, folds plurals (`item` finds `list_items`),
-and returns 8 matches unless asked for 1 to 100. A query that is an
-operation's exact name returns that operation alone.
+share one search. An exact callable name takes priority. For keyword queries,
+Mirage ranks operations with BM25 using source names and public titles,
+operation names, MCP tool titles, descriptions and input parameters. A search for `tracker`
+finds Git operations by the source's description, `Content tracker`, even
+when the command has an alias. Search folds plurals (`item` finds
+`list_items`) and returns up to 8 matches by default. Set `limit` to 1–100.
+
+The same operation can have different names on each interface. Search
+returns names for the enabled interfaces you request. For example, with
+`interfaces: {mcp: false, code_mode: true}`, a program can still find and
+call the function. It stays off the list of individual MCP tools.
 
 Mirage checks the current session's profile before ranking results. Two agents
 can share a registration while seeing different operations. Each search and

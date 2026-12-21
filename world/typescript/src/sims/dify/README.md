@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `7585cac3e9fab33c6c74d822898e0c63961e91d368d254efd492af6ea64756f5`. A world that holds another digest in a
+Schema sha256: `e42ab24dc590b4a1b55309c5c3094dfce28c8b3232aaf25d928556d2d0b15ed8`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -31,6 +31,7 @@ Table `DifyDocument`; key `id`.
 | Column | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | string | yes |  |  |
+| `datasetId` | string | no |  |  |
 | `name` | string | yes |  |  |
 | `slug` | string | no |  |  |
 | `metadataName` | string | no | `"slug"` |  |
@@ -52,6 +53,8 @@ Table `DifySegment`; key `pk`.
 | `pk` | int64 | no |  | numbered when left out |
 | `documentId` | string | yes |  | `documents.jsonl` `id` |
 | `content` | string | yes |  |  |
+| `status` | string | no | `"completed"` |  |
+| `enabled` | bool | no | `true` |  |
 | `seq` | int64 | no |  | its line number unless stated |
 
 ## `retrievalRules.jsonl`
@@ -61,7 +64,9 @@ Table `DifyRetrievalRule`; key `id`.
 | Column | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | string | yes |  |  |
+| `datasetId` | string | no |  |  |
 | `keywords` | string | yes |  |  |
+| `searchMethod` | string | no |  |  |
 | `seq` | int64 | no |  | its line number unless stated |
 
 A row may nest `hits` (`hits.jsonl`).
@@ -99,6 +104,8 @@ dataset_info:
     features:
       - name: id
         dtype: string
+      - name: datasetId
+        dtype: string
       - name: name
         dtype: string
       - name: slug
@@ -125,13 +132,21 @@ dataset_info:
         dtype: string
       - name: content
         dtype: string
+      - name: status
+        dtype: string
+      - name: enabled
+        dtype: bool
       - name: seq
         dtype: int64
   - config_name: retrievalRules
     features:
       - name: id
         dtype: string
+      - name: datasetId
+        dtype: string
       - name: keywords
+        dtype: string
+      - name: searchMethod
         dtype: string
       - name: seq
         dtype: int64

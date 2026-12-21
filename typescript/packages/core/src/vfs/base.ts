@@ -265,6 +265,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return false
   }
 
+  /** @internal Whether a successful whole read, even empty, rules out a directory. */
+  readProvesFile(): boolean {
+    return false
+  }
+
   /** @internal Whether readMany always declines whole-file batches. */
   windowedBatchesOnly(): boolean {
     return false
@@ -431,7 +436,9 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * resources in a finally block so a consumer can stop before EOF.
    * The workspace handles the caller's stream option. A read receives
    * `handed.consumeAll` when the reader expects to consume every byte.
-   * It may still be cancelled.
+   * It may still be cancelled. For a direct copy, a reader may call
+   * `handed.checkRemaining` with the verified number of bytes left before
+   * fetching more. Propagate any exception and release the stream as on close.
    * A window comes with `handed.version`, the fingerprint of the stat its
    * reader sized the file by. A read that checks it fails with EIO if the
    * version has changed so a reader never combines windows from different

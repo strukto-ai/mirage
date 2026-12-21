@@ -17,22 +17,13 @@ import type { Ctx, Route } from '../../engine/route.ts'
 import type { Sim } from '../../engine/base.ts'
 import type { Reply } from '../../engine/types.ts'
 import { config } from './config.ts'
-import { OPS, errorsReply } from './ops.ts'
+import { executeGraphql } from './project.ts'
 import { PyError, pyDict, pyStrOr } from './pyval.ts'
 import { afterRows } from './seed.ts'
 
-// The whole surface is one POST. Which operation runs is read off the first
-// `query <Name>` or `mutation <Name>` in the document, not off the path and
-// not off a parsed selection set: this sim answers a fixed set of documents
-// the client ships, so the name is the routing key and the field list is
-// assumed rather than honoured.
-//
-// The class is spelled out rather than written `\w`, because the two languages
-// disagree about what that means: python's is unicode-aware and JavaScript's
-// is ASCII, so `query Teams` with an accented letter in it parsed as a name
-// one character long and the refusal named the wrong operation.
-const OP_RE = /(?:query|mutation)\s+([\p{L}\p{N}_]+)/u
-
+// The whole surface is one POST. The document is parsed and validated against
+// the Linear GraphQL schema via graphql-js before any handler runs, and each
+// active selection is resolved and projected strictly through its selection set.
 const graphql = async (ctx: Ctx): Promise<Reply> => {
   // A body the old sim could not read was a crash, not a refusal: it called
   // request.json() and then .get() on the result, so an empty body, a
@@ -42,12 +33,7 @@ const graphql = async (ctx: Ctx): Promise<Reply> => {
   if (ctx.body.length === 0) throw new PyError('request body is not JSON')
   const body = pyDict(ctx.json())
   const query = pyStrOr(body.query)
-  const match = OP_RE.exec(query)
-  if (match === null) return errorsReply('could not parse operation')
-  const name = match[1] ?? ''
-  const op = OPS.get(name.toLowerCase())
-  if (op === undefined) return errorsReply(`unknown operation: ${name}`)
-  return op(ctx, body.variables)
+  return executeGraphql(ctx, query, body.operationName, body.variables)
 }
 
 // Marked as a write although most operations only read: one path carries both,

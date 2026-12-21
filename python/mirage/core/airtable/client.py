@@ -161,15 +161,27 @@ async def list_bases(accessor: AirtableAccessor) -> list[dict[str, Any]]:
     Args:
         accessor (AirtableAccessor): the account.
     """
-    bases = await cursor_items(
+    ids = accessor.config.base_ids
+    if ids is not None and not ids:
+        return []
+    remaining = None if ids is None else set(ids)
+    pages = cursor_pages(
         partial(_page, accessor, META_KEY, "/meta/bases", {}), shape=BASES
     )
-    wanted = accessor.config.base_ids
-    return [
-        base
-        for base in as_rows(bases)
-        if wanted is None or base.get("id") in wanted
-    ]
+    bases = []
+    async with aclosing(pages):
+        async for page in pages:
+            if remaining is None:
+                bases.extend(as_rows(page))
+                continue
+            for base in as_rows(page):
+                base_id = base.get("id")
+                if isinstance(base_id, str) and base_id in remaining:
+                    remaining.remove(base_id)
+                    bases.append(base)
+            if not remaining:
+                break
+    return bases
 
 
 async def list_tables(

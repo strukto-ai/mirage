@@ -82,7 +82,7 @@
     },
     {
       "id": "tool_search_respects_command_names_and_permissions",
-      "note": "Both runtimes resolve a complete command to one function, rank other matches by the same metadata and omit denied commands.",
+      "note": "Both runtimes resolve a complete command, rank descriptions and search the Git source title (Content tracker). The guest sees only the version operation from that source, even with the direct MCP interface off.",
       "world": {
         "machines": {
           "monty": {
@@ -106,26 +106,42 @@
             "commands": {
               "orders": {
                 "cancel": "deny"
+              },
+              "vcs": {
+                "*": "deny",
+                "version": "allow"
               }
             }
           }
         },
-        "profile": "guest"
+        "profile": "guest",
+        "tools": {
+          "repo": {
+            "source": {
+              "cli": "git"
+            },
+            "interfaces": {
+              "cli": "vcs",
+              "mcp": false,
+              "code_mode": true
+            }
+          }
+        }
       },
       "steps": [
         {
-          "command": "python3 -c 'for q in (\"orders quote\", \"shipment\", \"cancel\"):\n    hits = await tool_search(query=q)\n    print([t[\"name\"] for t in hits[\"tools\"]])'",
+          "command": "python3 -c 'for q in (\"orders quote\", \"shipment\", \"cancel\", \"tracker\"):\n    hits = await tool_search(query=q)\n    print([t[\"name\"] for t in hits[\"tools\"]])'",
           "expect": {
             "exit": 0,
-            "stdout": "['mcp__orders__quote']\n['mcp__orders__history', 'mcp__orders__quote']\n[]\n",
+            "stdout": "['mcp__orders__quote']\n['mcp__orders__history', 'mcp__orders__quote']\n[]\n['mcp__repo__version']\n",
             "stderr": ""
           }
         },
         {
-          "command": "node -m -e 'for (const query of [\"orders quote\", \"shipment\", \"cancel\"]) { const hits = await tools.tool_search({query}); text(hits.tools.map(t => t.name)) }'",
+          "command": "node -m -e 'for (const query of [\"orders quote\", \"shipment\", \"cancel\", \"tracker\"]) { const hits = await tools.tool_search({query}); text(hits.tools.map(t => t.name)) }'",
           "expect": {
             "exit": 0,
-            "stdout": "[\"mcp__orders__quote\"]\n[\"mcp__orders__history\",\"mcp__orders__quote\"]\n[]\n",
+            "stdout": "[\"mcp__orders__quote\"]\n[\"mcp__orders__history\",\"mcp__orders__quote\"]\n[]\n[\"mcp__repo__version\"]\n",
             "stderr": ""
           }
         }

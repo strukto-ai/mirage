@@ -370,6 +370,7 @@ def _handed_on(
     fn: Callable[..., Any],
     index: IndexCacheStore,
     consume_all: bool = False,
+    check_remaining: Callable[[int], None] | None = None,
     /,
     **stats: FileStat | str | None,
 ) -> dict[str, Any]:
@@ -381,6 +382,7 @@ def _handed_on(
         fn (Callable[..., Any]): the backend function.
         index (IndexCacheStore): the mount's index.
         consume_all (bool): a streamed reader intends to consume every byte.
+        check_remaining (Callable | None): check the bytes left in a copy.
         **stats (FileStat | str | None): the stats the mount resolved,
             and the version a window is pinned to.
     """
@@ -395,6 +397,8 @@ def _handed_on(
         handed["index"] = index
     if consume_all and "consume_all" in names:
         handed["consume_all"] = True
+    if check_remaining is not None and "check_remaining" in names:
+        handed["check_remaining"] = check_remaining
     return handed
 
 
@@ -2234,6 +2238,7 @@ class MountEntry:
         path: PathSpec,
         *,
         consume_all: bool = False,
+        check_remaining: Callable[[int], None] | None = None,
     ) -> Awaitable[ByteSource] | AsyncIterator[bytes]:
         """What the VFS's read of a whole file returns, called with the
         stats it declares.
@@ -2242,10 +2247,14 @@ class MountEntry:
             index (IndexCacheStore): the mount's index.
             path (PathSpec): the file, keyed below the mount.
             consume_all (bool): the reader intends to drain this stream.
+            check_remaining (Callable | None): check the bytes left in a copy.
         """
         read = self.vfs.read
         handed = await self._handed(read, path, {}, index)
-        return read(path, **_handed_on(read, index, consume_all, **handed))
+        return read(
+            path,
+            **_handed_on(read, index, consume_all, check_remaining, **handed),
+        )
 
     async def _write(
         self, index: IndexCacheStore, path: PathSpec, data: ByteSource
@@ -3898,7 +3907,11 @@ class MountEntry:
         return pipe_below(accessor, key)
 
     async def _streamed(
-        self, scope: PathSpec, index: IndexCacheStore, consume_all: bool
+        self,
+        scope: PathSpec,
+        index: IndexCacheStore,
+        consume_all: bool,
+        check_remaining: Callable[[int], None] | None,
     ) -> AsyncIterator[bytes]:
         """The VFS's read of ``scope`` as a stream, called on the first
         pull and handed the stats it declares.
@@ -3907,9 +3920,15 @@ class MountEntry:
             scope (PathSpec): the file, keyed below the mount.
             index (IndexCacheStore): the mount's index.
             consume_all (bool): the reader intends to drain this stream.
+            check_remaining (Callable | None): check the bytes left in a copy.
         """
         source = _as_stream(
-            await self._answer(index, scope, consume_all=consume_all)
+            await self._answer(
+                index,
+                scope,
+                consume_all=consume_all,
+                check_remaining=check_remaining,
+            )
         )
         try:
             async for chunk in source:
@@ -3918,7 +3937,11 @@ class MountEntry:
             await close_quietly(source)
 
     def read_stream(
-        self, path: str, *, consume_all: bool = False
+        self,
+        path: str,
+        *,
+        consume_all: bool = False,
+        check_remaining: Callable[[int], None] | None = None,
     ) -> AsyncIterator[bytes]:
         """The VFS's streamed read of ``path``, framed for later pulls.
 
@@ -3933,6 +3956,7 @@ class MountEntry:
         Args:
             path (str): virtual path.
             consume_all (bool): the reader intends to drain this stream.
+            check_remaining (Callable | None): check the bytes left in a copy.
         """
         if self.retiring:
             raise ebusy(self.prefix)
@@ -3943,10 +3967,15 @@ class MountEntry:
         )
         read = self.vfs.read
         source = (
-            self._streamed(scope, self.index, consume_all)
+            self._streamed(scope, self.index, consume_all, check_remaining)
             if _wants(read) or inspect.iscoroutinefunction(read)
             else _as_stream(
-                read(scope, **_handed_on(read, self.index, consume_all))
+                read(
+                    scope,
+                    **_handed_on(
+                        read, self.index, consume_all, check_remaining
+                    ),
+                )
             )
         )
         caller = self._on_mount(current_caller())

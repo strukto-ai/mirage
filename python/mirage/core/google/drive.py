@@ -284,6 +284,7 @@ async def list_all_files(
     page_size: int = 1000,
     modified_after: str | None = None,
     modified_before: str | None = None,
+    owned: bool | None = None,
 ) -> tuple[list[DriveFile], bool]:
     """List all files (no folder filter) via Drive API.
 
@@ -306,6 +307,7 @@ async def list_all_files(
             with modifiedTime >= this.
         modified_before (str | None): RFC3339 timestamp; include only files
             with modifiedTime < this.
+        owned (bool | None): filter on account ownership when specified.
 
     Returns:
         tuple[list[dict], bool]: file metadata dicts, and whether Drive
@@ -320,6 +322,8 @@ async def list_all_files(
         parts.append(f"modifiedTime >= '{modified_after}'")
     if modified_before:
         parts.append(f"modifiedTime < '{modified_before}'")
+    if owned is not None:
+        parts.append("'me' in owners" if owned else "not ('me' in owners)")
     q = " and ".join(parts) if parts else None
     files: list[DriveFile] = []
     complete = True

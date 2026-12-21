@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+
 import pytest
 
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
@@ -30,6 +32,10 @@ from mirage.commands.builtin.generic_bind.files import (
 from mirage.commands.config import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.io import IOResult
+from mirage.io.async_line_iterator import SharedInput
+from mirage.io.types import materialize
+from mirage.shell.console.pipe import PipeConsole
+from mirage.shell.console.types import Channel
 from mirage.types import MountMode, PathSpec
 from mirage.workspace.files import Files
 
@@ -84,6 +90,43 @@ async def test_a_builder_with_no_workspace_files_is_refused():
     )
     assert stdout is None
     assert (io.exit_code, io.stderr) == (1, b"cat: no workspace files\n")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["complete", "invalid", "cancel"])
+async def test_wc_marks_its_pipe_only_when_it_counts_stdin(outcome):
+    invalid = outcome == "invalid"
+    pipe = PipeConsole()
+    writer = pipe.pipe_for(Channel.STDOUT)
+    assert writer is not None
+    flags = {"bytes": True, "total": "bogus"} if invalid else {"bytes": True}
+    task = asyncio.ensure_future(
+        generic("wc").fn(
+            None,
+            [],
+            [],
+            Context(
+                stdin=SharedInput(pipe.stream()),
+                flags=flags,
+                vfs=Files(_nothing, log_ops=False),
+            ),
+        )
+    )
+    if not invalid:
+        await asyncio.wait_for(writer.asked(), timeout=5)
+        assert writer.drains_to_eof
+    if outcome == "cancel":
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not writer.drains_to_eof
+        return
+    await pipe.emit(Channel.STDOUT, b"abc")
+    pipe.end()
+    stdout, io = await task
+    assert not writer.drains_to_eof
+    assert io.exit_code == (1 if invalid else 0)
+    assert await materialize(stdout) == (b"" if invalid else b"3\n")
 
 
 @pytest.mark.asyncio

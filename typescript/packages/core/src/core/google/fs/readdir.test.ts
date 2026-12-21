@@ -80,6 +80,35 @@ describe('makeAppReaddir', () => {
     expect(out.entries[0]?.extra).toEqual({ doc_id: mine, doc_name: 'Mine', source_size: 12 })
   })
 
+  it('filters each corpus on Drive and keeps shared drive files', async () => {
+    const mine = await account.create('Mine', MIME)
+    const team = await account.sharedDrive('Team')
+    const shared = await account.create('Team sheet', MIME, team)
+    await account.run.recordRequests()
+    const client = accessor()
+    const owned = (await READDIR(client, spec('/m/owned'))) as DirListing
+    const others = (await READDIR(client, spec('/m/shared'))) as DirListing
+    expect(owned.entries.map((row) => row.extra.doc_id)).toEqual([mine])
+    expect(others.entries.map((row) => row.extra.doc_id)).toEqual([shared])
+    const [first, second] = await account.asked('GET', FILES)
+    expect(new URLSearchParams(first?.query).get('q')).toContain("and 'me' in owners")
+    expect(new URLSearchParams(second?.query).get('q')).toContain("and not ('me' in owners)")
+  })
+
+  it('uses membership across all owners to choose the corpus', async () => {
+    const files = [
+      { id: 'a', name: 'Joint', owners: [{ me: false }, { me: true }] },
+      { id: 'b', name: 'Team', owners: [] },
+      { id: 'c', name: 'Shared' },
+    ]
+    const client = accessor()
+    for (const [folder, expected] of Object.entries({ owned: ['a'], shared: ['b', 'c'] })) {
+      await account.run.answerNext('GET', FILES, 200, { files })
+      const listing = (await READDIR(client, spec(`/m/${folder}`))) as DirListing
+      expect(listing.entries.map((row) => row.extra.doc_id)).toEqual(expected)
+    }
+  })
+
   it('lists the corpora at the root without a request', async () => {
     await account.run.recordRequests()
     const out = (await READDIR(accessor(), spec('/m'))) as FileStat[]

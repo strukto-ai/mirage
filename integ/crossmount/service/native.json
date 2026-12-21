@@ -933,6 +933,36 @@
         "stdout": "./capped-root/linked/00-first.txt:hit first\n",
         "stderr": "rg: ./capped-root: stopped after 1 files (walk_limit); narrow the path\n"
       }
+    },
+    {
+      "id": "xm_native_grep_separates_an_unterminated_run",
+      "seq": 961231,
+      "command": "printf 'unterminated\\n' > /a/x.unterminated; printf 'unterminated\\n' > /b/y.txt; grep unterminated /a/x.unterminated /b/y.txt /a/x.unterminated",
+      "expect": {
+        "exit": 0,
+        "stdout": "/a/x.unterminated:unterminated\n/b/y.txt:unterminated\n/a/x.unterminated:unterminated",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_grep_count_keeps_an_unterminated_run",
+      "seq": 961232,
+      "command": "printf 'unterminated\\n' > /a/x.unterminated; printf 'unterminated\\n' > /b/y.txt; grep -c unterminated /a/x.unterminated /b/y.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "/a/x.unterminated:unterminated/b/y.txt:1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_native_grep_terminates_native_records",
+      "seq": 961233,
+      "command": "printf 'x hit' > /a/unterminated.txt; printf 'y hit' > /b/unterminated.txt; grep hit /a/unterminated.txt /b/unterminated.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "/a/unterminated.txt:x hit\n/b/unterminated.txt:y hit\n",
+        "stderr": ""
+      }
     }
   ]
 }

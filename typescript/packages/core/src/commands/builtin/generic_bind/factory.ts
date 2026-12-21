@@ -22,6 +22,7 @@ import {
   type ByteSource,
 } from '../../../io/types.ts'
 import { encodeText } from '../../../shell/bytes.ts'
+import { inheritPipeReader } from '../../../shell/console/pipe.ts'
 import { LineFacts, type PathSpec } from '../../../types.ts'
 import {
   type CommandFn,
@@ -56,6 +57,7 @@ export function rechunked(
   }
   if (stdin instanceof SharedInput && stdin.directory !== null) return stdin.directory
   const pieces = chunks(stdin, signal, split)
+  inheritPipeReader(stdin, pieces)
   if (stdin instanceof SharedInput && stdin.fstat !== null) {
     return new SizedInput(pieces, stdin.fstat, stdin.path, stdin)
   }

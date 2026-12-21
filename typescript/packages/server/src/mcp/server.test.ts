@@ -261,10 +261,12 @@ describe('createMirageMcpServer', () => {
     const tools = (await client.listTools()).tools
     const code = tools.find((t) => t.name === 'code_execute')
     expect(code).toBeDefined()
-    const said = (code?.description ?? '').split('\n')
-    expect(said[1]).toContain('Python')
-    expect(code?.description).not.toContain('JavaScript')
-    expect(said).toContain('- mcp__orders__quote({weight, service?}): Price a shipment.')
+    const said = code?.description ?? ''
+    expect(said).toContain('Python')
+    expect(said).not.toContain('JavaScript')
+    expect(said).toContain('await tool_search(')
+    expect(said).toContain('- orders — ')
+    expect(said).not.toContain('mcp__orders__quote')
     expect(code?.inputSchema.required).toEqual(['code'])
     expect(Object.keys(code?.inputSchema.properties ?? {})).toEqual(['code'])
     const result = await client.callTool({

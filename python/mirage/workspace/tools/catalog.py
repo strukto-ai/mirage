@@ -24,11 +24,11 @@ from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.functions import (
     ToolFunction,
-    operations_of,
+    compiled_tools,
     python_functions,
-    resolve_functions,
 )
-from mirage.workspace.tools.search import checked, rank_keys
+from mirage.workspace.tools.search.query import checked, select
+from mirage.workspace.tools.search.types import Candidate
 from mirage.workspace.tools.types import (
     ToolMatch,
     ToolSourceSummary,
@@ -57,9 +57,9 @@ def tool_catalog(
         session (SessionState): the loaded session.
         runtimes (Sequence[CodeRuntime]): interpreters this session can use.
     """
-    operations = operations_of(registry.tools.registrations())
+    compiled = compiled_tools(registry.tools)
     entries = {}
-    for _, fn in operations:
+    for fn in compiled.operations:
         if allowed(session, registry, session.cwd, fn.words, node=True):
             entry = ToolEntry(fn.source_name, fn.kind, fn)
             if fn.shell_enabled:
@@ -71,7 +71,7 @@ def tool_catalog(
     ) -> dict[str, ToolFunction]:
         return {
             name: fn
-            for name, fn in resolve_functions(operations, target).items()
+            for name, fn in compiled.resolve(target).items()
             if fn.words in entries
         }
 
@@ -126,36 +126,18 @@ def select_tools(
         raise ValueError("cli, mcp and code_mode must be booleans")
     if not (cli or mcp or code_mode):
         cli = mcp = code_mode = True
-    candidates = {}
-    exact = []
-    fallback = None
+    candidates = []
     for entry in entries:
-        if not (
-            (cli and entry.cli)
-            or (mcp and entry.mcp)
-            or (code_mode and entry.code_mode)
-        ):
-            continue
-        if (
-            (cli and query == entry.cli)
-            or (mcp and query == entry.mcp)
-            or (code_mode and query in entry.code_mode.values())
-        ):
-            exact.append(entry)
-            if len(exact) == limit:
-                return exact
-        elif query == entry.cli:
-            fallback = entry
-        else:
-            candidates[entry.fn.words] = entry
-    if exact:
-        return exact
-    if fallback is not None:
-        return [fallback]
-    ranked = rank_keys(
-        {key: entry.fn for key, entry in candidates.items()}, query
-    )
-    return [candidates[key] for key in ranked[:limit]]
+        names = []
+        if cli and entry.cli:
+            names.append(entry.cli)
+        if mcp and entry.mcp:
+            names.append(entry.mcp)
+        if code_mode:
+            names.extend(entry.code_mode.values())
+        if names:
+            candidates.append(Candidate(entry, entry.fn, tuple(names)))
+    return select(candidates, query, limit)
 
 
 def search_tools(

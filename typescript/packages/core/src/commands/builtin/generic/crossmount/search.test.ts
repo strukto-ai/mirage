@@ -17,7 +17,7 @@ import { generic } from '../../generic_bind/factory.ts'
 import { command as registerCommand } from '../../../config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 import { IOResult, materialize, type ByteSource } from '../../../../io/types.ts'
-import { enotdir } from '../../../../errors/fs.ts'
+import { enoent, enotdir } from '../../../../errors/fs.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { VfsContext } from '../../../../policy/types.ts'
 import { SessionProfile } from '../../../../policy/profile.ts'
@@ -25,6 +25,8 @@ import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../../type
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../../vfs/types.ts'
 import { NamespaceReader } from '../../../../workspace/dispatcher/reader.ts'
+import { encodeText } from '../../../../shell/bytes.ts'
+import { concat } from '../../../../utils/bytes.ts'
 import { Mount } from '../../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { runSearch } from './search.ts'
@@ -810,4 +812,264 @@ it('waits on no later operand stat once its reader stops', async () => {
   } finally {
     stalled.resolve(undefined)
   }
+})
+
+const CUSTOM_RECORD = '/custom/note.md:NEEDLE custom'
+const RAM_RECORD = '/ram/note.md:NEEDLE ram\n'
+const RAM_NUMBERED = '/ram/note.md:2:NEEDLE ram\n'
+const TWO_RUNS = '/custom/note.md /ram/note.md'
+
+function bytes(...parts: (string | number[])[]): Uint8Array {
+  return concat(
+    parts.map((part) => (typeof part === 'string' ? encodeText(part) : Uint8Array.from(part))),
+  )
+}
+
+// Twin of _records_workspace: /custom with a grep and rg under the builtin
+// grammars that print `chunks` and no final newline, beside /ram.
+async function recordsWorkspace(
+  chunks: Uint8Array[],
+  options: { calls?: string[]; fail?: boolean; limit?: Limit } = {},
+): Promise<Workspace> {
+  const ws = new Workspace(
+    { '/custom': new RAMVFS(), '/ram': new RAMVFS() },
+    {
+      mode: MountMode.WRITE,
+      ...(options.limit === undefined ? {} : { commandLimits: { grep: options.limit } }),
+    },
+  )
+  for (const name of ['grep', 'rg'] as const) {
+    ws.mount('/custom').registerCommands(
+      registerCommand({
+        name,
+        vfs: null,
+        spec: generic(name).spec,
+        fn: (_accessor, paths) => {
+          options.calls?.push(...paths.map((path) => path.virtual))
+          async function* out(): AsyncGenerator<Uint8Array> {
+            await Promise.resolve()
+            yield* chunks
+            if (options.fail === true) throw enoent(paths[0] ?? '')
+          }
+          return [out(), new IOResult()]
+        },
+      }),
+    )
+  }
+  const setup = await ws.shell(
+    "printf 'Alpha\\nNEEDLE custom\\n' > /custom/note.md; " +
+      "printf 'Gamma\\nNEEDLE ram\\n' > /ram/note.md; touch /ram/empty; " +
+      "printf 'quiet\\n' > /ram/rules",
+  )
+  expect(setup.exitCode).toBe(0)
+  return ws
+}
+
+// Twin of test_plain_grep_ends_an_unterminated_run_before_the_next_record.
+it.each([
+  ['-i needle', RAM_RECORD],
+  ['-y needle', RAM_RECORD],
+  ['--ignore-case needle', RAM_RECORD],
+  ['-i -i needle', RAM_RECORD],
+  ['-i -- needle', RAM_RECORD],
+  ['NEEDLE', RAM_RECORD],
+  ['-n NEEDLE', RAM_NUMBERED],
+  ['--line-number NEEDLE', RAM_NUMBERED],
+  ['-in needle', RAM_NUMBERED],
+  ['-ni needle', RAM_NUMBERED],
+])('ends an unterminated run before the next record of grep %s', async (options, ram) => {
+  const ws = await recordsWorkspace([encodeText(CUSTOM_RECORD)])
+  try {
+    const result = await ws.shell(`grep ${options} ${TWO_RUNS}`)
+    expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+      0,
+      `${CUSTOM_RECORD}\n${ram}`,
+      '',
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Twin of test_other_grep_forms_keep_the_runs_bytes.
+it.each([
+  `grep -H -i needle ${TWO_RUNS}`,
+  `grep -h -i needle ${TWO_RUNS}`,
+  `grep -c -i needle ${TWO_RUNS}`,
+  `grep -l -i needle ${TWO_RUNS}`,
+  `grep -o -i needle ${TWO_RUNS}`,
+  `grep -Z -i needle ${TWO_RUNS}`,
+  `grep -z -i needle ${TWO_RUNS}`,
+  `grep -A0 -i needle ${TWO_RUNS}`,
+  `grep -s -i needle ${TWO_RUNS}`,
+  `grep -i -e needle ${TWO_RUNS}`,
+  `grep -r -i needle ${TWO_RUNS}`,
+  `grep --color -i needle ${TWO_RUNS}`,
+  "printf 'needle\\n' | grep -i needle /custom/note.md - /ram/note.md",
+  `rg -i needle ${TWO_RUNS}`,
+])('keeps the runs’ bytes of %s', async (line) => {
+  const ws = await recordsWorkspace([encodeText(CUSTOM_RECORD)])
+  try {
+    const result = await ws.shell(line)
+    expect(result.stdoutText.startsWith(CUSTOM_RECORD)).toBe(true)
+    const rest = result.stdoutText.slice(CUSTOM_RECORD.length)
+    expect(rest).not.toBe('')
+    expect(rest.startsWith('\n')).toBe(false)
+  } finally {
+    await ws.close()
+  }
+})
+
+// Twin of test_an_exclusion_file_keeps_the_runs_bytes_even_when_empty.
+it.each(['/ram/empty', '/ram/rules'])(
+  'keeps the runs’ bytes under an exclusion file %s',
+  async (rules) => {
+    const ws = await recordsWorkspace([encodeText(CUSTOM_RECORD)])
+    try {
+      const result = await ws.shell(`grep -i --exclude-from=${rules} needle ${TWO_RUNS}`)
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        0,
+        `${CUSTOM_RECORD}${RAM_RECORD}`,
+        '',
+      ])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+// Twin of test_plain_grep_separates_only_records_a_later_run_follows.
+it.each([
+  {
+    chunks: [CUSTOM_RECORD],
+    operands: '/custom/note.md /ram/note.md /custom/note.md',
+    expected: [0, bytes(CUSTOM_RECORD, '\n', RAM_RECORD, CUSTOM_RECORD), ''],
+  },
+  {
+    chunks: ['/custom/note.md:NEE', '', 'DLE custom'],
+    operands: TWO_RUNS,
+    expected: [0, bytes(CUSTOM_RECORD, '\n', RAM_RECORD), ''],
+  },
+  {
+    chunks: [CUSTOM_RECORD],
+    operands: '/custom/note.md /ram/empty /custom/note.md',
+    expected: [0, bytes(CUSTOM_RECORD, '\n', CUSTOM_RECORD), ''],
+  },
+  {
+    chunks: [CUSTOM_RECORD],
+    operands: '/custom/note.md /ram/missing /custom/note.md',
+    expected: [
+      2,
+      bytes(CUSTOM_RECORD, '\n', CUSTOM_RECORD),
+      'grep: /ram/missing: No such file or directory\n',
+    ],
+  },
+  {
+    chunks: [CUSTOM_RECORD],
+    operands: '/ram/note.md /custom/note.md',
+    expected: [0, bytes(RAM_RECORD, CUSTOM_RECORD), ''],
+  },
+  {
+    chunks: [`${CUSTOM_RECORD}\r\n`],
+    operands: TWO_RUNS,
+    expected: [0, bytes(CUSTOM_RECORD, '\r\n', RAM_RECORD), ''],
+  },
+  {
+    chunks: [bytes('/custom/note.md:', [0xff, 0xfe])],
+    operands: TWO_RUNS,
+    expected: [0, bytes('/custom/note.md:', [0xff, 0xfe], '\n', RAM_RECORD), ''],
+  },
+  {
+    chunks: [],
+    operands: TWO_RUNS,
+    fail: true,
+    expected: [2, bytes(RAM_RECORD), 'grep: /custom/note.md: No such file or directory\n'],
+  },
+  {
+    chunks: [CUSTOM_RECORD],
+    operands: TWO_RUNS,
+    fail: true,
+    expected: [
+      2,
+      bytes(CUSTOM_RECORD, '\n', RAM_RECORD),
+      'grep: /custom/note.md: No such file or directory\n',
+    ],
+  },
+])(
+  'separates only the records a later run follows: $operands',
+  async ({ chunks, operands, fail, expected }) => {
+    const calls: string[] = []
+    const ws = await recordsWorkspace(
+      chunks.map((chunk) => (typeof chunk === 'string' ? encodeText(chunk) : chunk)),
+      { calls, fail: fail === true },
+    )
+    try {
+      const result = await ws.shell(`grep -i needle ${operands}`)
+      expect([result.exitCode, result.stdout, result.stderrText]).toEqual(expected)
+      expect(calls).toEqual(operands.split(' ').filter((path) => path.startsWith('/custom')))
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+// Twin of test_a_separated_record_reaches_pipes_and_redirects.
+it('passes a separated record to pipes and redirects', async () => {
+  const ws = await recordsWorkspace([encodeText(CUSTOM_RECORD)])
+  try {
+    const counted = await ws.shell(`grep -i needle ${TWO_RUNS} | wc -l`)
+    expect(counted.stdoutText).toBe('2\n')
+    const written = await ws.shell(`grep -i needle ${TWO_RUNS} > /ram/out; cat /ram/out`)
+    expect(written.stdoutText).toBe(`${CUSTOM_RECORD}\n${RAM_RECORD}`)
+  } finally {
+    await ws.close()
+  }
+})
+
+// Twin of test_the_output_cap_counts_the_separating_newline.
+it.each([29, 30, 31])('counts the separating newline under a %i byte cap', async (cap) => {
+  const ws = await recordsWorkspace([encodeText(CUSTOM_RECORD)], {
+    limit: new Limit({ maxBytes: cap }),
+  })
+  try {
+    const result = await ws.shell(`grep -i needle ${TWO_RUNS}`)
+    expect(result.stdoutText).toBe(`${CUSTOM_RECORD}\n${RAM_RECORD}`.slice(0, cap))
+  } finally {
+    await ws.close()
+  }
+})
+
+// Twin of test_a_reader_that_stops_after_the_separator_closes_the_next_run.
+it('closes the next run when its reader stops after the separator', async () => {
+  const closed: string[] = []
+  const unterminated: RunSingle = (_cmd, operands) => {
+    const virtual = operands[0]?.virtual ?? ''
+    async function* out(): AsyncGenerator<Uint8Array> {
+      try {
+        await Promise.resolve()
+        yield encodeText(`${virtual}:x`)
+      } finally {
+        closed.push(virtual)
+      }
+    }
+    return Promise.resolve([out(), new IOResult()])
+  }
+  const paths = [PathSpec.fromStrPath('/m1/a'), PathSpec.fromStrPath('/m2/b')]
+  const [stream, io] = await runSearch(
+    { name: 'grep', paths, texts: ['x'], flags: { line_number: true } },
+    {
+      dispatch: file,
+      runNative: unterminated,
+      files: undefined,
+      cwd: '/',
+      utf8: false,
+      signal: undefined,
+    },
+  )
+  const output = (stream as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+  expect(new TextDecoder().decode((await output.next()).value as Uint8Array)).toBe('/m1/a:x')
+  expect(new TextDecoder().decode((await output.next()).value as Uint8Array)).toBe('\n')
+  await output.return?.()
+  expect(closed).toEqual(['/m1/a', '/m2/b'])
+  expect(io.exitCode).toBe(0)
 })

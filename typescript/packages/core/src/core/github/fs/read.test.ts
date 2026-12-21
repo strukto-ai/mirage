@@ -146,21 +146,31 @@ describe('a read against the wire', () => {
     await repo.create({
       'a.txt': 'alpha\n',
       'b.txt': 'beta\r\n',
+      'copy.txt': 'alpha\n',
       'latin.txt': new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x0a]),
     })
     const accessor = repo.accessor()
-    const paths = ['a.txt', 'b.txt', 'latin.txt'].map((rel) => at(rel, '/gh'))
+    const paths = ['a.txt', 'b.txt', 'copy.txt', 'latin.txt'].map((rel) => at(rel, '/gh'))
     const handed: Handed[] = []
     for (const path of paths) handed.push({ entry: await entryAt(readdir, accessor, path) })
     const [got, records] = await recordingScope(() => batchRead(accessor, paths, 1 << 20, handed))
     expect([...got].map(([path, data]) => [path, DEC.decode(data)])).toEqual([
       ['/gh/a.txt', 'alpha\n'],
       ['/gh/b.txt', 'beta\r\n'],
+      ['/gh/copy.txt', 'alpha\n'],
     ])
+    expect(got.get('/gh/copy.txt')).not.toBe(got.get('/gh/a.txt'))
+    const oids = [
+      blobSha('alpha\n'),
+      blobSha('beta\r\n'),
+      blobSha(new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x0a])),
+    ]
+    expect(await repo.log()).toContainEqual(['graphql', oids.join(',')])
     expect([await repo.count('graphql'), await repo.count('blob')]).toEqual([1, 0])
     expect(records.map((r) => [r.op, r.path, r.fingerprint])).toEqual([
       ['read', '/gh/a.txt', blobSha('alpha\n')],
       ['read', '/gh/b.txt', blobSha('beta\r\n')],
+      ['read', '/gh/copy.txt', blobSha('alpha\n')],
     ])
   })
 

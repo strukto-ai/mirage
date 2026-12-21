@@ -103,7 +103,7 @@ from mirage.errors.fs import (
 )
 from mirage.errors.types import FsCondition
 from mirage.io import IOResult, OpReport
-from mirage.io.errors import MemoryExhausted
+from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.gateway import run_with_egress
 from mirage.io.memory import run_with_memory
 from mirage.io.stream import close_quietly, ensure_stream
@@ -1180,6 +1180,7 @@ class _Call:
             name, or the effect the mount's VFS declares for it.
         stream (bool): whether a read is answered as it is pulled.
         consume_all (bool): the reader intends to drain this stream.
+        check_remaining (Callable | None): check bytes left in a direct copy.
         direct (bool): whether a read skips the file cache, neither
             served from it nor kept in it.
         warm (bool): whether a read only asks whether the file cache
@@ -1228,6 +1229,7 @@ class _Call:
     write: bool
     stream: bool = False
     consume_all: bool = False
+    check_remaining: Callable[[int], None] | None = None
     direct: bool = False
     warm: bool = False
     fresh: bool = False
@@ -1345,8 +1347,11 @@ def _probed(call: _Call, mount: MountEntry) -> FileStat | None:
     ):
         return None
     row = manager.probed_stat(call.path)
-    if call.fresh and row is not None and not row.fingerprint:
-        return None
+    if call.fresh and row is not None:
+        if not row.fingerprint or (
+            row.size == 0 and not mount.vfs._read_proves_file
+        ):
+            return None
     return row
 
 
@@ -1841,6 +1846,8 @@ class Dispatcher:
             async for chunk in source:
                 empty = empty and not chunk
                 yield chunk
+        except PipeClosed:
+            raise
         except Exception as exc:
             if await self._read_hit_a_dir(path, caller, exc):
                 raise eisdir(path) from None
@@ -1887,7 +1894,13 @@ class Dispatcher:
         except CycleError:
             return False
         return await read_hit_a_dir(
-            functools.partial(self._lstat, prober),
+            functools.partial(
+                self._lstat,
+                prober,
+                recheck_empty=isinstance(
+                    exc, (FileNotFoundError, PermissionError)
+                ),
+            ),
             (
                 path
                 if followed == path.virtual
@@ -1896,16 +1909,31 @@ class Dispatcher:
             exc,
         )
 
-    async def _lstat(self, caller: Caller, path: PathSpec) -> FileStat:
+    async def _lstat(
+        self, caller: Caller, path: PathSpec, *, recheck_empty: bool
+    ) -> FileStat:
         """The entry at ``path`` itself, as lstat answers; raises when
         nothing is there.
 
         Args:
             caller (Caller): who asks.
             path (PathSpec): the path.
+            recheck_empty (bool): a missing or denied key may now be a
+                prefix, even when the seek probe saw an empty file.
         """
+        fresh = False
+        if recheck_empty:
+            mount = self._namespace.try_mount_for(path.virtual)
+            if mount is not None and mount.cache_manager is not None:
+                probe = mount.cache_manager.probed_stat(path)
+                fresh = (
+                    probe is not None
+                    and probe.type is FileType.FILE
+                    and probe.size == 0
+                    and mount.vfs._read_proves_file
+                )
         row, _ = await self.dispatch(
-            "stat", path, caller=caller, nofollow=True
+            "stat", path, caller=caller, nofollow=True, fresh=fresh
         )
         if not isinstance(row, FileStat):
             raise enoent(path)
@@ -1948,6 +1976,9 @@ class Dispatcher:
         seat: WriteSeat | None = kwargs.pop("batch", None)
         stream = name == "read" and bool(kwargs.pop("stream", False))
         consume_all = stream and kwargs.pop("consume_all", False) is True
+        check_remaining = (
+            kwargs.pop("check_remaining", None) if stream else None
+        )
         direct = name == "read" and bool(kwargs.pop("direct", False))
         warm = name == "read" and bool(kwargs.pop("warm", False))
         fresh = name == "stat" and bool(kwargs.pop("fresh", False))
@@ -2011,6 +2042,7 @@ class Dispatcher:
         )
         call.stream = stream
         call.consume_all = consume_all
+        call.check_remaining = check_remaining
         call.direct = direct
         call.warm = warm
         call.fresh = fresh
@@ -4635,7 +4667,12 @@ class Dispatcher:
         def opener() -> tuple[AsyncIterator[bytes], list[OpRecord]]:
             with command_records() as records:
                 source = mount.read_stream(
-                    call.path.virtual, consume_all=call.consume_all
+                    call.path.virtual,
+                    consume_all=call.consume_all
+                    and (filler is None or call.check_remaining is None),
+                    check_remaining=call.check_remaining
+                    if filler is None
+                    else None,
                 )
                 return source, records
 

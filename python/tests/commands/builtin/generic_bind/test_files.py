@@ -43,6 +43,7 @@ from mirage.io.types import OpReport, materialize
 from mirage.mount.changes import RecentChanges
 from mirage.policy import Action, Deny, Policy
 from mirage.policy.types import VfsContext
+from mirage.shell.console.types import Channel
 from mirage.types import FileStat, FileType, Limit, MountMode, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.disk import DiskVFS
@@ -283,11 +284,12 @@ class ResizedRAM(RAMVFS):
 @pytest.mark.parametrize(
     ("command", "expected"), [("tail -c 2", "fg"), ("wc -c", "7 /m/f\n")]
 )
+@pytest.mark.parametrize("initial", [b"abcde", b""])
 async def test_a_fingerprint_alone_cannot_pin_the_opened_size(
-    command, expected
+    command, expected, initial
 ):
     vfs = ResizedRAM()
-    vfs._store.files["/f"] = b"abcde"
+    vfs._store.files["/f"] = initial
     with Workspace({"/m": vfs}) as ws:
         result = await ws.shell(f"{command} /m/f")
         assert result.exit_code == 0
@@ -330,6 +332,74 @@ async def test_size_checks_reuse_only_this_commands_versioned_stat(
         result = await ws.shell("wc -c /m/f")
         assert await result.stdout_str() == "5 /m/f\n"
         assert vfs.probes == requests + 2
+
+
+class EmptyReadRAM(ProbedRAM):
+    def __init__(self, replace_with_directory: bool):
+        super().__init__("v1")
+        self._store.files["/f"] = b""
+        self.replace_with_directory = replace_with_directory
+
+    @property
+    def _read_proves_file(self) -> bool:
+        return not self.replace_with_directory
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        row = await super().stat(path)
+        if self.probes == 1 and self.replace_with_directory:
+            del self._store.files["/f"]
+            self._store.dirs.add("/f")
+        return row
+
+    async def read(self, path, offset=0, size=None, version=None):
+        self.windows.append((offset, size, version))
+        return b""
+
+
+@pytest.mark.asyncio
+async def test_tail_reads_an_empty_file_without_rechecking_its_seek_size():
+    vfs = EmptyReadRAM(False)
+    with Workspace({"/m": vfs}) as ws:
+        result = await ws.shell("tail -c 2 /m/f")
+        assert result.exit_code == 0
+        assert await result.stdout_str() == ""
+        assert vfs.windows == [(0, None, None)]
+        assert vfs.probes == 2
+
+
+@pytest.mark.asyncio
+async def test_tail_rechecks_when_a_directory_also_reads_as_empty():
+    with Workspace({"/m": EmptyReadRAM(True)}) as ws:
+        result = await ws.shell("tail -c 2 /m/f")
+        assert result.exit_code == 1
+        assert "Is a directory" in await result.stderr_str()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+@pytest.mark.parametrize("current", ["file", "directory", "gone"])
+async def test_a_failed_read_rechecks_a_probed_empty_file(error, current):
+    class FailedReadRAM(EmptyReadRAM):
+        def read(self, path, offset=0, size=None, version=None):
+            raise error(path.virtual)
+
+    vfs = FailedReadRAM(False)
+    path = _path("/m/f")
+    with Workspace({"/m": vfs}) as ws:
+        async with command_scope():
+            await ws.dispatch("stat", path)
+            if current != "file":
+                del vfs._store.files["/f"]
+            if current == "directory":
+                vfs._store.dirs.add("/f")
+            with pytest.raises(
+                IsADirectoryError if current == "directory" else error
+            ):
+                await ws.dispatch("read", path)
+            assert vfs.probes == 2
+            if current == "directory":
+                row, _ = await ws.dispatch("stat", path)
+                assert row.type == FileType.DIRECTORY
 
 
 @pytest.mark.asyncio
@@ -401,8 +471,24 @@ class ReadIntentRAM(RAMVFS):
     def __init__(self) -> None:
         super().__init__()
         self.intent: list[bool] = []
+        self.reader_ready = False
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        # Hold the copy until the reader has asked for stdin. Production
+        # dispatch never waits and may legitimately win this race.
+        if path.virtual == "/r/ready":
+            session = caller.current_caller().session
+            assert session is not None and session.job_waits is not None
+            pipe = session.job_waits.output.target.pipe_for(Channel.STDOUT)
+            assert pipe is not None
+            await asyncio.wait_for(pipe.asked(), timeout=5)
+            self.reader_ready = True
+        return await super().stat(path)
 
     async def read(self, path, offset=0, size=None, *, consume_all=False):
+        if path.virtual == "/r/ready":
+            assert self.reader_ready
+            self.reader_ready = False
         self.intent.append(consume_all)
         return await super().read(path, offset, size)
 
@@ -410,6 +496,7 @@ class ReadIntentRAM(RAMVFS):
 @pytest.mark.asyncio
 async def test_only_readers_that_need_eof_request_the_whole_stream():
     vfs = ReadIntentRAM()
+    vfs._store.files["/ready"] = b"one\ntwo\n"
     vfs._store.files["/f.gz"] = gzip.compress(b"one\ntwo\n")
     vfs._store.files["/f"] = b"one\ntwo\n"
     with Workspace({"/r/": vfs}, cache=None) as ws:
@@ -418,12 +505,84 @@ async def test_only_readers_that_need_eof_request_the_whole_stream():
             "sha256sum /r/f",
             "gzip -l /r/f.gz",
             "cat /r/f | head -c 1",
+            "cat /r/ready | wc -c",
+            "tail -n +1 /r/ready | wc -c",
+            "cat /r/f | head -c 1 | wc -c",
+            "cat /r/f | wc -c /r/f",
             "grep -m1 one /r/f",
             "wc -c /r/f",
         ):
             out = await ws.shell(line)
             assert out.exit_code == 0 and not await out.stderr_str()
-    assert vfs.intent == [True, True, True, False, False]
+    assert vfs.intent == [
+        True,
+        True,
+        True,
+        False,
+        True,
+        False,
+        False,
+        False,
+        False,
+    ]
+
+
+class WindowedRAM(RAMVFS):
+    def __init__(self):
+        super().__init__()
+        self.fetched = 0
+        self.pipe_copies: list[str] = []
+
+    async def read(self, path, offset=0, size=None, *, check_remaining=None):
+        if check_remaining is not None:
+            self.pipe_copies.append(path.virtual)
+        data = self._store.files["/f"]
+        self.fetched += 1
+        yield data[:65536]
+        if check_remaining is not None:
+            check_remaining(len(data) - 65536)
+        self.fetched += 1
+        yield data[65536:]
+
+
+@pytest.mark.asyncio
+async def test_redirected_copy_does_not_share_the_stage_pipe():
+    vfs = WindowedRAM()
+    vfs._store.files["/f"] = vfs._store.files["/g"] = b"x" * 65537
+    with Workspace(
+        {"/r/": vfs, "/out/": (RAMVFS(), MountMode.WRITE)}, cache=None
+    ) as ws:
+        out = await ws.shell(
+            "{ cat /r/g > /out/saved & wait; cat /r/f; } | head -c1; "
+            "wc -c < /out/saved"
+        )
+        assert (await out.stdout_str(), await out.stderr_str()) == (
+            "x65537\n",
+            "",
+        )
+        redirected = await ws.shell("{ exec > /out/other; cat /r/g; } | wc -c")
+        assert not await redirected.stderr_str()
+        assert vfs.pipe_copies == ["/r/f"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("writer", ["cat", "cat -u", "tail -n +1"])
+async def test_a_direct_copy_stops_before_fetching_bytes_that_cannot_fit(
+    writer,
+):
+    vfs = WindowedRAM()
+    vfs._store.files["/f"] = b"x" * 65537
+    with Workspace({"/r/": vfs}, cache=None) as ws:
+        out = await ws.shell(f"set -o pipefail; {writer} /r/f | head -c1")
+        assert (
+            await out.stdout_str(),
+            await out.stderr_str(),
+            out.exit_code,
+        ) == ("x", "", 141)
+        assert vfs.fetched == 1
+        full = await ws.shell(f"{writer} /r/f | wc -c")
+        assert (await full.stdout_str(), full.exit_code) == ("65537\n", 0)
+        assert vfs.fetched == 3
 
 
 @pytest.mark.asyncio

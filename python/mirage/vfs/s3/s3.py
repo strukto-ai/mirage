@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import os
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 from urllib.parse import urlparse
 
@@ -42,6 +42,7 @@ from mirage.core.s3.fs.rename import rename as _rename
 from mirage.core.s3.fs.rm import rm_r as _rm_r
 from mirage.core.s3.fs.rmdir import rmdir as _rmdir
 from mirage.core.s3.fs.stat import stat as _stat
+from mirage.core.s3.fs.stream import DEFAULT_CHUNK_SIZE
 from mirage.core.s3.fs.stream import read_stream as _read_stream
 from mirage.core.s3.fs.truncate import truncate as _truncate
 from mirage.core.s3.fs.unlink import unlink as _unlink
@@ -102,6 +103,10 @@ class S3VFS(BaseVFS):
         return getattr(self.read, "__func__", None) is S3VFS.read
 
     @property
+    def _read_proves_file(self) -> bool:
+        return getattr(self.read, "__func__", None) is S3VFS.read
+
+    @property
     def _windowed_batches_only(self) -> bool:
         return getattr(self.read_many, "__func__", None) is S3VFS.read_many
 
@@ -157,13 +162,22 @@ class S3VFS(BaseVFS):
         version: str | None = None,
         *,
         consume_all: bool = False,
+        check_remaining: Callable[[int], None] | None = None,
     ) -> ByteSource:
         # The root names no object: a GET of the bare bucket answers its
         # listing.
         if not path.mount_path.strip("/"):
             raise eisdir(path)
         if not offset and size is None:
-            return _read_stream(self.accessor, path, consume_all=consume_all)
+            # A pipe copy keeps ranged chunk boundaries even on a whole GET.
+            pipe_copy = check_remaining is not None
+            return _read_stream(
+                self.accessor,
+                path,
+                chunk_size=DEFAULT_CHUNK_SIZE if pipe_copy else None,
+                consume_all=consume_all,
+                check_remaining=None if consume_all else check_remaining,
+            )
         return await _read(self.accessor, path, offset, size, version)
 
     async def stat(self, path: PathSpec) -> FileStat:

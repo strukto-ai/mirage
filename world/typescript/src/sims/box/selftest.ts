@@ -210,6 +210,359 @@ async function download(endpoint: string, id: string, range?: string): Promise<R
   })
 }
 
+async function checkFieldsAndPagination(endpoint: string): Promise<void> {
+  const projRes = await fetch(`${endpoint}/2.0/folders`, {
+    method: 'POST',
+    headers: { ...AUTH, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'proj', parent: { id: '0' } }),
+  })
+  const projId = String((await json(projRes)).id)
+  check('proj fixture folder created', projRes.status === 201, String(projRes.status))
+
+  const dirIds: Record<string, string> = {}
+  for (const name of ['z-dir', 'a-dir']) {
+    const r = await fetch(`${endpoint}/2.0/folders`, {
+      method: 'POST',
+      headers: { ...AUTH, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, parent: { id: projId } }),
+    })
+    dirIds[name] = String((await json(r)).id)
+  }
+  const fileIds: Record<string, string> = {}
+  for (const [name, content] of [
+    ['gamma.txt', 'other'],
+    ['alpha.txt', 'needle one'],
+    ['beta.txt', 'needle two'],
+  ] as const) {
+    const r = await fetch(`${endpoint}/2.0/files/content`, {
+      method: 'POST',
+      headers: AUTH,
+      body: form({ name, parent: { id: projId } }, content),
+    })
+    const entries = (await json(r)).entries as Record<string, unknown>[]
+    fileIds[name] = String(entries[0]?.id)
+  }
+
+  const listFields = 'id,name,type,size,modified_at,etag,sha1,parent'
+  const omittedExtra = ['size', 'modified_at', 'parent', 'path_collection', 'item_status', 'sha1']
+
+  // 1. /folders/:id/items field projection & default fields
+  const fullItemsRes = await fetch(`${endpoint}/2.0/folders/${projId}/items?fields=${listFields}`, {
+    headers: AUTH,
+  })
+  const fullItemsText = await fullItemsRes.text()
+  const fullItems = JSON.parse(fullItemsText) as { entries: Record<string, unknown>[] }
+  const narrowItemsRes = await fetch(
+    `${endpoint}/2.0/folders/${projId}/items?fields=id,name,type`,
+    { headers: AUTH },
+  )
+  const narrowItemsText = await narrowItemsRes.text()
+  const narrowItems = JSON.parse(narrowItemsText) as { entries: Record<string, unknown>[] }
+  check(
+    'items narrow fields shrinks bytes vs 8-field request',
+    narrowItemsRes.status === 200 && narrowItemsText.length < fullItemsText.length,
+    `${String(narrowItemsText.length)} vs ${String(fullItemsText.length)}`,
+  )
+  check(
+    'items narrow fields omits unrequested metadata',
+    narrowItems.entries.length === 5 &&
+      narrowItems.entries.every(
+        (e) =>
+          typeof e.id === 'string' &&
+          typeof e.name === 'string' &&
+          typeof e.type === 'string' &&
+          omittedExtra.every((k) => !(k in e)),
+      ),
+  )
+  const fullFile = fullItems.entries.find((e) => e.name === 'alpha.txt') ?? {}
+  check(
+    'items 8-field request omits unrequested path_collection and item_status',
+    fullFile.size === 10 &&
+      typeof fullFile.sha1 === 'string' &&
+      !('path_collection' in fullFile) &&
+      !('item_status' in fullFile),
+  )
+
+  const defaultItems = (await json(
+    await fetch(`${endpoint}/2.0/folders/${projId}/items`, { headers: AUTH }),
+  )) as { entries: Record<string, unknown>[] }
+  const defaultFile = defaultItems.entries.find((e) => e.name === 'alpha.txt') ?? {}
+  const defaultFolder = defaultItems.entries.find((e) => e.name === 'a-dir') ?? {}
+  check(
+    'items omitted fields returns default file shape without size/parent/path_collection',
+    typeof defaultFile.etag === 'string' &&
+      typeof defaultFile.modified_at === 'string' &&
+      typeof defaultFile.sha1 === 'string' &&
+      !('size' in defaultFile) &&
+      !('parent' in defaultFile) &&
+      !('path_collection' in defaultFile) &&
+      !('item_status' in defaultFile),
+  )
+  check(
+    'items omitted fields returns default folder shape without size/sha1/parent/path_collection',
+    typeof defaultFolder.etag === 'string' &&
+      typeof defaultFolder.modified_at === 'string' &&
+      !('size' in defaultFolder) &&
+      !('sha1' in defaultFolder) &&
+      !('parent' in defaultFolder) &&
+      !('path_collection' in defaultFolder) &&
+      !('item_status' in defaultFolder),
+  )
+  const emptyFieldsItems = (await json(
+    await fetch(`${endpoint}/2.0/folders/${projId}/items?fields=,,,`, { headers: AUTH }),
+  )) as { entries: Record<string, unknown>[] }
+  deepStrictEqual(emptyFieldsItems, defaultItems)
+  check('items empty fields falls back to default', true)
+
+  const itemsRep = (await json(
+    await fetch(`${endpoint}/2.0/folders/${projId}/items?fields=id,representations`, {
+      headers: AUTH,
+    }),
+  )) as { entries: Record<string, unknown>[] }
+  check(
+    'items never emits representations',
+    itemsRep.entries.every((e) => !('representations' in e)),
+  )
+
+  // 2. /folders/:id field projection & root defaults
+  const fullFolderRes = await fetch(`${endpoint}/2.0/folders/${projId}`, { headers: AUTH })
+  const fullFolderText = await fullFolderRes.text()
+  const fullFolder = JSON.parse(fullFolderText) as Record<string, unknown>
+  const narrowFolderRes = await fetch(`${endpoint}/2.0/folders/${projId}?fields=id,name,type`, {
+    headers: AUTH,
+  })
+  const narrowFolderText = await narrowFolderRes.text()
+  const narrowFolder = JSON.parse(narrowFolderText) as Record<string, unknown>
+  check(
+    'folderInfo omitted fields keeps full defaults',
+    fullFolder.item_status === 'active' &&
+      'path_collection' in fullFolder &&
+      'parent' in fullFolder &&
+      'modified_at' in fullFolder,
+  )
+  check(
+    'folderInfo narrow fields shrinks bytes and omits unrequested metadata',
+    narrowFolderText.length < fullFolderText.length &&
+      narrowFolder.id === projId &&
+      narrowFolder.name === 'proj' &&
+      narrowFolder.type === 'folder' &&
+      omittedExtra.every((k) => !(k in narrowFolder)),
+  )
+  const rootProjected = await json(
+    await fetch(`${endpoint}/2.0/folders/0?fields=parent,path_collection`, { headers: AUTH }),
+  )
+  deepStrictEqual(rootProjected, {
+    type: 'folder',
+    id: '0',
+    parent: null,
+    path_collection: { total_count: 0, entries: [] },
+  })
+  check('root folder projects parent:null and empty path_collection', true)
+
+  // 3. /files/:id field projection & exact representations token matching
+  const alphaId = fileIds['alpha.txt'] ?? ''
+  const fullFileRes = await fetch(`${endpoint}/2.0/files/${alphaId}`, { headers: AUTH })
+  const fullFileText = await fullFileRes.text()
+  const fullFileBody = JSON.parse(fullFileText) as Record<string, unknown>
+  const narrowFileRes = await fetch(`${endpoint}/2.0/files/${alphaId}?fields=id,name,type`, {
+    headers: AUTH,
+  })
+  const narrowFileText = await narrowFileRes.text()
+  const narrowFileBody = JSON.parse(narrowFileText) as Record<string, unknown>
+  check(
+    'fileInfo omitted fields keeps full defaults without representations',
+    fullFileBody.size === 10 &&
+      fullFileBody.item_status === 'active' &&
+      'path_collection' in fullFileBody &&
+      !('representations' in fullFileBody),
+  )
+  check(
+    'fileInfo narrow fields shrinks bytes and omits unrequested metadata',
+    narrowFileText.length < fullFileText.length &&
+      narrowFileBody.id === alphaId &&
+      narrowFileBody.name === 'alpha.txt' &&
+      omittedExtra.every((k) => !(k in narrowFileBody)),
+  )
+  const fakeRep = await json(
+    await fetch(`${endpoint}/2.0/files/${alphaId}?fields=id,x_representations`, { headers: AUTH }),
+  )
+  check('fileInfo ignores substring match for representations', !('representations' in fakeRep))
+  const exactRep = await json(
+    await fetch(`${endpoint}/2.0/files/${alphaId}?fields=id,representations`, { headers: AUTH }),
+  )
+  check(
+    'fileInfo exact representations includes only baseline and representations',
+    'representations' in exactRep &&
+      exactRep.id === alphaId &&
+      omittedExtra.every((k) => !(k in exactRep)),
+  )
+
+  // 4. /search field projection
+  const defaultSearchRes = await fetch(
+    `${endpoint}/2.0/search?query=needle&ancestor_folder_ids=${projId}`,
+    { headers: AUTH },
+  )
+  const defaultSearchText = await defaultSearchRes.text()
+  const defaultSearch = JSON.parse(defaultSearchText) as { entries: Record<string, unknown>[] }
+  const pathSearchRes = await fetch(
+    `${endpoint}/2.0/search?query=needle&ancestor_folder_ids=${projId}&fields=id,name,type,path_collection`,
+    { headers: AUTH },
+  )
+  const pathSearchText = await pathSearchRes.text()
+  const pathSearch = JSON.parse(pathSearchText) as { entries: Record<string, unknown>[] }
+  const narrowSearchRes = await fetch(
+    `${endpoint}/2.0/search?query=needle&ancestor_folder_ids=${projId}&fields=id,name,type`,
+    { headers: AUTH },
+  )
+  const narrowSearchText = await narrowSearchRes.text()
+  const narrowSearch = JSON.parse(narrowSearchText) as { entries: Record<string, unknown>[] }
+  check(
+    'search omitted fields returns full defaults and narrows cleanly with fields',
+    defaultSearch.entries.length === 2 &&
+      'size' in (defaultSearch.entries[0] ?? {}) &&
+      pathSearchText.length < defaultSearchText.length &&
+      'path_collection' in (pathSearch.entries[0] ?? {}) &&
+      !('size' in (pathSearch.entries[0] ?? {})) &&
+      narrowSearchText.length < pathSearchText.length &&
+      narrowSearch.entries.every((e) => omittedExtra.every((k) => !(k in e))),
+  )
+
+  // 5. web_link url projection
+  const wlRes = await fetch(`${endpoint}/2.0/web_links`, {
+    method: 'POST',
+    headers: { ...AUTH, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      url: 'https://example.com/docs',
+      name: 'docs-link',
+      parent: { id: dirIds['a-dir'] },
+    }),
+  })
+  check('web_link created in a-dir', wlRes.status === 201, String(wlRes.status))
+  const wlList = (await json(
+    await fetch(`${endpoint}/2.0/folders/${String(dirIds['a-dir'])}/items?fields=id,name,url`, {
+      headers: AUTH,
+    }),
+  )) as { entries: Record<string, unknown>[] }
+  const wlEntry = wlList.entries[0] ?? {}
+  check(
+    'web_link projects url only when requested and never size/sha1',
+    wlEntry.url === 'https://example.com/docs' && !('size' in wlEntry) && !('sha1' in wlEntry),
+  )
+
+  // 6. Marker pagination (usemarker=true, limit=2) across 5 items
+  const collected: string[] = []
+  let marker: string | null = null
+  let firstMarker = ''
+  for (let pageNo = 1; pageNo <= 3; pageNo += 1) {
+    const qs = new URLSearchParams({ usemarker: 'true', limit: '2', fields: 'id,name,type' })
+    if (marker !== null) qs.set('marker', marker)
+    const r = await fetch(`${endpoint}/2.0/folders/${projId}/items?${qs.toString()}`, {
+      headers: AUTH,
+    })
+    const body = await json(r)
+    const entries = body.entries as { name: string }[]
+    check(
+      `marker page ${String(pageNo)} omits offset/total_count and has expected shape`,
+      r.status === 200 &&
+        body.limit === 2 &&
+        !('offset' in body) &&
+        !('total_count' in body) &&
+        entries.length === (pageNo < 3 ? 2 : 1),
+    )
+    for (const e of entries) collected.push(e.name)
+    if (pageNo < 3) {
+      check(
+        `marker page ${String(pageNo)} returns non-empty next_marker`,
+        typeof body.next_marker === 'string' && body.next_marker !== '',
+      )
+      marker = String(body.next_marker)
+      if (pageNo === 1) firstMarker = marker
+    } else {
+      check('marker final page returns next_marker: null', body.next_marker === null)
+    }
+  }
+  deepStrictEqual(collected, ['a-dir', 'z-dir', 'alpha.txt', 'beta.txt', 'gamma.txt'])
+  check('marker pagination preserves listOrder across all 5 items', true)
+
+  const emptyMarker = await json(
+    await fetch(`${endpoint}/2.0/folders/${String(dirIds['z-dir'])}/items?usemarker=true&limit=2`, {
+      headers: AUTH,
+    }),
+  )
+  check(
+    'empty folder marker page returns next_marker: null without offset/total_count',
+    Array.isArray(emptyMarker.entries) &&
+      emptyMarker.entries.length === 0 &&
+      emptyMarker.next_marker === null &&
+      !('offset' in emptyMarker) &&
+      !('total_count' in emptyMarker),
+  )
+
+  // 7. Invalid marker, wrong-folder marker, invalid usemarker, and offset/limit bounds
+  const arrayMarker = Buffer.from('[]').toString('base64url')
+  const badUtf8Marker = Buffer.concat([
+    Buffer.from(`{"v":1,"f":${JSON.stringify(projId)},"k":[0,"`, 'utf8'),
+    Buffer.from([0xff]),
+    Buffer.from('","123"]}', 'utf8'),
+  ]).toString('base64url')
+  for (const [label, path] of [
+    ['malformed marker', `/2.0/folders/${projId}/items?usemarker=true&marker=not-valid`],
+    ['non-object JSON marker', `/2.0/folders/${projId}/items?usemarker=true&marker=${arrayMarker}`],
+    [
+      'malformed UTF-8 marker',
+      `/2.0/folders/${projId}/items?usemarker=true&marker=${badUtf8Marker}`,
+    ],
+    [
+      'wrong-folder marker',
+      `/2.0/folders/0/items?usemarker=true&marker=${encodeURIComponent(firstMarker)}`,
+    ],
+    ['invalid usemarker', `/2.0/folders/${projId}/items?usemarker=yes`],
+    ['negative offset in marker mode', `/2.0/folders/${projId}/items?usemarker=true&offset=-1`],
+    ['negative offset', `/2.0/folders/${projId}/items?offset=-1`],
+    ['fractional offset', `/2.0/folders/${projId}/items?offset=1.5`],
+    ['non-numeric offset', `/2.0/folders/${projId}/items?offset=abc`],
+    ['zero items limit', `/2.0/folders/${projId}/items?limit=0`],
+    ['over-max items limit', `/2.0/folders/${projId}/items?limit=1001`],
+    ['negative search offset', `/2.0/search?query=needle&offset=-1`],
+    ['zero search limit', `/2.0/search?query=needle&limit=0`],
+    ['over-max search limit', `/2.0/search?query=needle&limit=201`],
+  ] as const) {
+    const r = await fetch(`${endpoint}${path}`, { headers: AUTH })
+    const err = await json(r)
+    check(
+      `${label} returns 400 bad_request`,
+      r.status === 400 && err.code === 'bad_request',
+      `${String(r.status)} ${String(err.code)}`,
+    )
+  }
+
+  for (const [label, path] of [
+    ['inclusive max items limit=1000', `/2.0/folders/${projId}/items?limit=1000`],
+    ['inclusive max search limit=200', `/2.0/search?query=needle&limit=200`],
+  ] as const) {
+    const r = await fetch(`${endpoint}${path}`, { headers: AUTH })
+    await r.arrayBuffer()
+    check(`${label} returns 200`, r.status === 200, String(r.status))
+  }
+
+  const badMarkerRun = `${endpoint}/_run/bad-marker`
+  const badMarkerRes = await fetch(
+    `${badMarkerRun}/2.0/folders/0/items?usemarker=true&marker=not-valid`,
+    { headers: AUTH },
+  )
+  await badMarkerRes.arrayBuffer()
+  const badMarkerRows = await json(
+    await fetch(`${badMarkerRun}/_world/rows/items`, { headers: AUTH }),
+  )
+  check(
+    'rejected marker does not materialize root row',
+    badMarkerRes.status === 400 &&
+      Array.isArray(badMarkerRows.rows) &&
+      badMarkerRows.rows.length === 0,
+    `${String(badMarkerRes.status)} ${JSON.stringify(badMarkerRows)}`,
+  )
+}
+
 async function main(): Promise<void> {
   await checkFailedLaunches()
   const sim = await launch()
@@ -390,6 +743,8 @@ async function main(): Promise<void> {
         (await info(sim.endpoint, id)).sha1 === null,
       `${String(load.status)} ${String(unhashed.status)}`,
     )
+
+    await checkFieldsAndPagination(sim.endpoint)
 
     process.stdout.write(`box selftest: ${String(checks)} checks passed\n`)
   } finally {

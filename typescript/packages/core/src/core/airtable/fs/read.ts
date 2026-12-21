@@ -18,10 +18,10 @@ import type { FileStat, PathSpec } from '../../../types.ts'
 import { efbig, enoent, isEnoent } from '../../../errors/fs.ts'
 import { makeRead, perKind, type ReadWindow } from '../../hierarchy/fs/read.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
-import { collectRecords, listBases, listTables, recordPages } from '../client.ts'
+import { collectRecords, recordPages } from '../client.ts'
 import { AirtableApiError } from '../errors.ts'
 import { normalizeBase, normalizeTable, recordsJsonl } from '../normalize.ts'
-import { schemaTable } from './readdir.ts'
+import { baseRow, baseSchema, schemaTable } from './readdir.ts'
 import { detectScope } from '../scope.ts'
 
 /**
@@ -39,14 +39,17 @@ async function readBaseJson(
   accessor: AirtableAccessor,
   match: ScopeMatch,
   path: PathSpec,
+  _entry: FileStat | null,
+  parent: FileStat | null,
 ): Promise<Uint8Array> {
   const baseId = match.slots.base_id ?? ''
-  for (const base of await listBases(accessor)) {
-    if (base.id === baseId) {
-      return jsonBytes(normalizeBase(base, await listTables(accessor, baseId)))
-    }
+  const ids = accessor.baseIds
+  if (parent?.extra.base_id !== baseId || (ids !== null && !ids.includes(baseId))) {
+    throw enoent(path)
   }
-  throw enoent(path)
+  const tables = await baseSchema(accessor, baseId)
+  if (tables === null) throw enoent(path)
+  return jsonBytes(normalizeBase(baseRow(parent), tables))
 }
 
 async function readTableJson(

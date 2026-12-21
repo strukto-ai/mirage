@@ -115,7 +115,9 @@ async def _list_traces(
 ) -> DirListing:
     traces = await fetch_traces(
         accessor.api,
+        session_id=match.slots.get("session_id"),
         limit=accessor.config.default_trace_limit,
+        max_names=match.limit,
         from_timestamp=accessor.config.default_from_timestamp,
     )
     # The listing carries root observations while a read renders the
@@ -133,21 +135,14 @@ async def _list_sessions(
     sessions = await fetch_sessions(
         accessor.api,
         limit=accessor.config.default_trace_limit,
+        max_names=match.limit,
         from_timestamp=accessor.config.default_from_timestamp,
     )
-    return DirListing(entries=_dirs(sessions), window=True)
-
-
-async def _list_session_traces(
-    accessor: LangfuseAccessor, match: ScopeMatch
-) -> DirListing:
-    traces = await fetch_traces(
-        accessor.api,
-        session_id=match.slots["session_id"],
-        limit=accessor.config.default_trace_limit,
-        from_timestamp=accessor.config.default_from_timestamp,
+    return DirListing(
+        entries=_dirs(sessions),
+        partial=match.limit is not None and len(sessions) >= match.limit,
+        window=True,
     )
-    return DirListing(entries=_trace_rows(traces), partial=True)
 
 
 async def _list_prompts(
@@ -241,7 +236,7 @@ readdir = make_readdir(
     listers={
         "traces": _list_traces,
         "sessions": _list_sessions,
-        "session": _list_session_traces,
+        "session": _list_traces,
         "prompts": _list_prompts,
         "prompt": _list_prompt_versions,
         "datasets": _list_datasets,

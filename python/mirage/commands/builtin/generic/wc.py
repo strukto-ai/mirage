@@ -34,6 +34,7 @@ from mirage.shell.bytes import (
     encode_text,
     utf8_locale,
 )
+from mirage.shell.console.pipe import mark_pipe_reader_draining
 from mirage.types import FileType, JsonValue, PathSpec, PolymorphicReadFn
 from mirage.utils.quote import shell_quote, shell_quote_always
 from mirage.view.types import MountView
@@ -791,6 +792,7 @@ async def wc_generic(
         if parsed.bytes_ and shown_counts(parsed) == 1
         else None
     )
+    release = mark_pipe_reader_draining(ctx.stdin) if left is None else None
     try:
         counts = (
             WCCounts(bytes_=left)
@@ -807,6 +809,9 @@ async def wc_generic(
             exit_code=1,
             stderr=encode_text(fs_error_line("wc", _STDIN_NAME, exc)),
         )
+    finally:
+        if release is not None:
+            release()
     if parsed.total == "only":
         values = _selected_values(
             counts,

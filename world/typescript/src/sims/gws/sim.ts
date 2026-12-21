@@ -34,6 +34,7 @@ import { saveState } from './store/save.ts'
 import { googleError, header, ok, unknownRoute } from './wire/reply.ts'
 import { route } from './wire/route.ts'
 import type { RouteOpts } from './wire/route.ts'
+import { refreshToken, refreshTokenReadsBody } from './wire/token.ts'
 
 export const GWS_DEFAULT_PORT = 19999
 
@@ -81,15 +82,6 @@ function catchAllRoutes(): Route[] {
       REST,
     ),
   )
-}
-
-function refreshToken(
-  _headers: Record<string, string | string[] | undefined>,
-  url: URL,
-  body: Buffer,
-): string | undefined {
-  if (url.pathname !== '/token') return undefined
-  return new URLSearchParams(body.toString('utf8')).get('refresh_token') ?? undefined
 }
 
 // The fixture's credential. It is a bearer as it is, and outside credential
@@ -235,6 +227,7 @@ export const gwsSim: Sim = {
   config: gwsConfig,
   routes: gwsRoutes,
   requestToken: refreshToken,
+  requestTokenReadsBody: refreshTokenReadsBody,
   afterRows: async (sql, tenant, written) => {
     // Rows a rows call wrote leave the cached world stale, as a reset does.
     if (!written.reset) {

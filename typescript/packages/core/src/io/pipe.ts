@@ -22,6 +22,15 @@ export class BytePipe {
   readonly feeders: BytePipe[] = []
   /** The writer reads an input that is no pipe of a shell line, which may wait on anything. */
   fedUnsteadily = false
+  /** The active reader committed to consuming stdin. */
+  drainsToEof = false
+  /** Space left while accounting for writes after reader exit, otherwise null. */
+  runOnRoom: number | null = null
+
+  /** Stop a copy that cannot fit after its reader has left. Mirrors Python's check_remaining. */
+  checkRemaining(remaining: number): void {
+    if (this.runOnRoom !== null && remaining > this.runOnRoom) throw new PipeClosed()
+  }
 
   /**
    * @param capacity The most bytes held before a write waits.

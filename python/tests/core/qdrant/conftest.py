@@ -1,4 +1,7 @@
 import base64
+import copy
+import uuid
+from collections.abc import Sequence
 from difflib import SequenceMatcher
 from types import SimpleNamespace
 
@@ -63,6 +66,186 @@ def filter_holds(point: SimpleNamespace, condition) -> bool:
     return type(value) is type(want) and value == want
 
 
+def _point_id_key(point_id: int | str | uuid.UUID) -> tuple[int, int | bytes]:
+    if isinstance(point_id, int) and not isinstance(point_id, bool):
+        return (0, point_id)
+    if isinstance(point_id, uuid.UUID):
+        return (1, point_id.bytes)
+    if isinstance(point_id, str):
+        return (1, uuid.UUID(point_id).bytes)
+    raise TypeError(f"unsupported Qdrant point id: {type(point_id).__name__}")
+
+
+_ARRAY_STEP = object()
+
+
+def _parse_payload_path(key: str) -> list:
+    steps: list = []
+    for segment in key.split("."):
+        wildcards = 0
+        while segment.endswith("[]"):
+            segment = segment[:-2]
+            wildcards += 1
+        if segment or wildcards == 0:
+            steps.append(segment)
+        steps.extend([_ARRAY_STEP] * wildcards)
+    return steps
+
+
+def _include_value(value, paths: list[list]):
+    if any(not path for path in paths):
+        return copy.deepcopy(value)
+    if isinstance(value, dict):
+        selected: dict = {}
+        for key, item in value.items():
+            tails = [
+                path[1:]
+                for path in paths
+                if path[0] is not _ARRAY_STEP and path[0] == key
+            ]
+            if tails:
+                selected[key] = _include_value(item, tails)
+        return selected
+    if isinstance(value, list):
+        tails = [path[1:] for path in paths if path[0] is _ARRAY_STEP]
+        if not tails:
+            return []
+        return [_include_value(item, tails) for item in value]
+    return copy.deepcopy(value)
+
+
+def _include_payload(payload: dict, keys: Sequence[str]) -> dict:
+    paths = [_parse_payload_path(key) for key in keys]
+    if not paths:
+        return {}
+    return _include_value(payload, paths)
+
+
+def _exclude_path(target, steps: list) -> None:
+    if not steps:
+        return
+    step, rest = steps[0], steps[1:]
+    if step is _ARRAY_STEP:
+        if not isinstance(target, list):
+            return
+        if not rest:
+            target.clear()
+            return
+        for item in target:
+            _exclude_path(item, rest)
+        return
+    if not isinstance(target, dict) or step not in target:
+        return
+    if not rest:
+        target.pop(step, None)
+        return
+    _exclude_path(target[step], rest)
+
+
+def _exclude_payload(payload: dict, keys: Sequence[str]) -> dict:
+    projected = copy.deepcopy(payload)
+    for key in keys:
+        _exclude_path(projected, _parse_payload_path(key))
+    return projected
+
+
+def _project_payload(payload: dict | None, with_payload):
+    if with_payload is False or with_payload is None:
+        return None
+    if with_payload is True:
+        return copy.deepcopy(payload) if payload is not None else None
+    if isinstance(with_payload, models.PayloadSelectorInclude):
+        return (
+            _include_payload(payload, with_payload.include)
+            if payload is not None
+            else None
+        )
+    if isinstance(with_payload, models.PayloadSelectorExclude):
+        return (
+            _exclude_payload(payload, with_payload.exclude)
+            if payload is not None
+            else None
+        )
+    if isinstance(with_payload, Sequence) and not isinstance(
+        with_payload, (str, bytes)
+    ):
+        return (
+            _include_payload(payload, with_payload)
+            if payload is not None
+            else None
+        )
+    raise TypeError(
+        f"unsupported with_payload selector: {type(with_payload).__name__}"
+    )
+
+
+def _project_vectors(vector, with_vectors):
+    if with_vectors is False or with_vectors is None:
+        return None
+    if with_vectors is True:
+        return copy.deepcopy(vector)
+    if isinstance(with_vectors, Sequence) and not isinstance(
+        with_vectors, (str, bytes)
+    ):
+        if not isinstance(vector, dict):
+            return None
+        names = set(with_vectors)
+        return {
+            name: copy.deepcopy(value)
+            for name, value in vector.items()
+            if name in names
+        }
+    raise TypeError(
+        f"unsupported with_vectors selector: {type(with_vectors).__name__}"
+    )
+
+
+def project_point(
+    point: SimpleNamespace,
+    *,
+    with_payload=True,
+    with_vectors=False,
+    score: float | None = None,
+) -> SimpleNamespace:
+    projected_payload = _project_payload(point.payload, with_payload)
+    projected_vector = _project_vectors(
+        getattr(point, "vector", None), with_vectors
+    )
+    fields = {
+        "id": point.id,
+        "payload": projected_payload,
+        "vector": projected_vector,
+    }
+    if score is not None:
+        fields["score"] = score
+    return SimpleNamespace(**fields)
+
+
+def scroll_points(
+    points: Sequence[SimpleNamespace],
+    *,
+    scroll_filter=None,
+    limit: int = 10,
+    offset=None,
+    with_payload=True,
+    with_vectors=False,
+    holds_fn=filter_holds,
+) -> tuple[list[SimpleNamespace], int | str | uuid.UUID | None]:
+    matched = sorted(
+        (p for p in points if holds_fn(p, scroll_filter)),
+        key=lambda p: _point_id_key(p.id),
+    )
+    if offset is not None:
+        floor = _point_id_key(offset)
+        matched = [p for p in matched if _point_id_key(p.id) >= floor]
+    window = [
+        project_point(p, with_payload=with_payload, with_vectors=with_vectors)
+        for p in matched[:limit]
+    ]
+    nxt = matched[limit].id if len(matched) > limit else None
+    return window, nxt
+
+
 class FakeQdrantClient:
     def __init__(self) -> None:
         self.points = _points()
@@ -82,16 +265,26 @@ class FakeQdrantClient:
         with_payload=True,
         with_vectors=False,
     ):
-        matched = [p for p in self.points if filter_holds(p, scroll_filter)]
-        start = offset or 0
-        window = matched[start : start + limit]
-        nxt = start + limit if start + limit < len(matched) else None
-        return window, nxt
+        return scroll_points(
+            self.points,
+            scroll_filter=scroll_filter,
+            limit=limit,
+            offset=offset,
+            with_payload=with_payload,
+            with_vectors=with_vectors,
+        )
 
     async def retrieve(
         self, collection_name, ids, with_payload=True, with_vectors=False
     ):
-        return [p for p in self.points if p.id in ids]
+        wanted = {_point_id_key(point_id) for point_id in ids}
+        return [
+            project_point(
+                p, with_payload=with_payload, with_vectors=with_vectors
+            )
+            for p in self.points
+            if _point_id_key(p.id) in wanted
+        ]
 
     async def create_payload_index(
         self, collection_name, field_name, field_schema=None
@@ -99,15 +292,36 @@ class FakeQdrantClient:
         pass
 
     async def query_points(
-        self, collection_name, query=None, limit=10, with_payload=True
+        self,
+        collection_name,
+        query=None,
+        limit=10,
+        with_payload=True,
+        with_vectors=False,
+        query_filter=None,
     ):
-        text = query.text if query is not None else ""
+        candidates = [p for p in self.points if filter_holds(p, query_filter)]
+        if query is None:
+            ordered = sorted(candidates, key=lambda p: _point_id_key(p.id))
+            scored = [
+                project_point(
+                    point,
+                    with_payload=with_payload,
+                    with_vectors=with_vectors,
+                    score=0.0,
+                )
+                for point in ordered[:limit]
+            ]
+            return SimpleNamespace(points=scored)
+        text = query.text
         ranked = sorted(
-            self.points,
-            key=lambda p: SequenceMatcher(
-                None, text, str((p.payload or {}).get("name", ""))
-            ).ratio(),
-            reverse=True,
+            candidates,
+            key=lambda p: (
+                -SequenceMatcher(
+                    None, text, str((p.payload or {}).get("name", ""))
+                ).ratio(),
+                _point_id_key(p.id),
+            ),
         )
         scored = []
         for point in ranked[:limit]:
@@ -115,8 +329,11 @@ class FakeQdrantClient:
                 None, text, str((point.payload or {}).get("name", ""))
             ).ratio()
             scored.append(
-                SimpleNamespace(
-                    id=point.id, payload=point.payload, score=ratio
+                project_point(
+                    point,
+                    with_payload=with_payload,
+                    with_vectors=with_vectors,
+                    score=ratio,
                 )
             )
         return SimpleNamespace(points=scored)

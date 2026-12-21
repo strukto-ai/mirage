@@ -13,16 +13,19 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { concatAggregate } from '../../aggregators.ts'
-import { catGeneric } from '../../generic/cat.ts'
+import { catGeneric, parseFlags, wantsDisplay } from '../../generic/cat.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, resolveOrEmpty } from '../files.ts'
 
 const cat: CommandFn = async (_accessor, paths, texts, ctx) => {
-  const files = commandFiles(ctx, paths)
+  const parsed = parseFlags(ctx.flags)
+  const files = commandFiles(ctx, paths, {
+    pipeCopy: wantsDisplay(parsed) ? null : 'followReader',
+  })
   const resolved = await resolveOrEmpty(files, paths)
   await files.readMany(resolved)
-  return catGeneric(resolved, texts, ctx, dirAwareStat(files, ctx), files.read)
+  return catGeneric(resolved, texts, ctx, dirAwareStat(files, ctx), files.read, parsed)
 }
 
 export const BUILDER: GenericCommand = {

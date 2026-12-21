@@ -364,6 +364,45 @@
         "stdout": "2026-01-01_Revenue__sheet000000000000000000000000000000000000001.gsheet.json\nRevenue\nrc=1\n",
         "stderr": "mv: cannot move '/sheets/owned/2026-01-01_Revenue__sheet000000000000000000000000000000000000001.gsheet.json' to '/sheets/owned/Revenue.gsheet.json': Operation not permitted\n"
       }
+    },
+    {
+      "id": "gapp_docs_owned_by_second_owner",
+      "seq": 520037,
+      "targets": [
+        "gapps"
+      ],
+      "clear_cache": true,
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/drive/v3/files",
+          "status": 200,
+          "body": {
+            "files": [
+              {
+                "id": "doc00000000000000000000000000000000000000001",
+                "name": "Joint Plan",
+                "mimeType": "application/vnd.google-apps.document",
+                "modifiedTime": "2026-01-01T00:00:00Z",
+                "owners": [
+                  {
+                    "me": false
+                  },
+                  {
+                    "me": true
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "command": "ls /docs/owned",
+      "expect": {
+        "exit": 0,
+        "stdout": "2026-01-01_Joint_Plan__doc00000000000000000000000000000000000000001.gdoc.json\n",
+        "stderr": ""
+      }
     }
   ]
 }

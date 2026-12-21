@@ -16,6 +16,7 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import replace
 
 from mirage.events.base import EventMount, EventRegistry
+from mirage.events.delta import lost_at
 from mirage.events.errors import QueueClosed
 from mirage.events.queue.base import QueueFactory
 from mirage.events.queue.ram import RAMEventQueue
@@ -24,6 +25,24 @@ from mirage.types import FileChangeKind, FileEvent, PathSpec
 from mirage.utils.glob_walk import has_glob
 from mirage.utils.key_prefix import mount_key, under_path
 from mirage.utils.path import glob_prefix_match
+
+
+def _scope_below(root: str, virtual: str) -> bool:
+    """Whether a scope can start inside a subtree that lost precision.
+
+    Args:
+        root (str): Literal or glob subscription.
+        virtual (str): Framed path of the unknown change.
+    """
+    if under_path(root, virtual):
+        return True
+    if not has_glob(root):
+        return False
+    parts = root.strip("/").split("/")
+    depth = virtual.count("/")
+    return depth <= len(parts) and glob_prefix_match(
+        virtual, "/".join(parts[:depth])
+    )
 
 
 class EventHub:
@@ -172,7 +191,8 @@ class EventHub:
         receiver, queue bridge, or poll loop maps its signal to a
         ``FileEvent`` and calls this. The change's cache entries
         are invalidated first, then it is delivered to every subscription
-        whose scope matches.
+        whose scope matches. An UNKNOWN above a narrower subscription
+        marks its affected roots for re-inventory, as queue overflow does.
 
         Args:
             change (FileEvent): Observed change; its path is
@@ -186,6 +206,14 @@ class EventHub:
         for sub in self._subscribers:
             if self._matches(sub, framed):
                 await sub.queue.push(framed)
+            elif framed.kind is FileChangeKind.UNKNOWN:
+                for root in dict.fromkeys(sub.roots):
+                    if _scope_below(root, framed.path.virtual) and (
+                        self._registry.mount_for(root).prefix == entry.prefix
+                    ):
+                        await sub.queue.push(
+                            lost_at(self._frame(entry, root), framed.timestamp)
+                        )
 
     async def events(
         self, path: PathSpec | Sequence[PathSpec]

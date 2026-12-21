@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from itertools import takewhile
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from mirage.commands.builtin.generic_bind.dispatch import caller_stream
 from mirage.commands.builtin.grep_select import excluded_by
@@ -57,6 +57,7 @@ from mirage.errors.types import (
     WalkDeclinedError,
 )
 from mirage.io.cooperative import chunks
+from mirage.io.pipe import BytePipe
 from mirage.io.stream import close_quietly, ensure_stream
 from mirage.io.types import ByteSource, IOResult
 from mirage.observe.context import revision_for
@@ -382,7 +383,8 @@ class ReadAhead:
             lists below a folder, -1 for any number; None caps nothing.
         excluded (Callable[[str], bool] | None): whether the mount's
             ``exclude`` names a listed file; None names none.
-        consume_all (bool): each opened operand is read through EOF.
+        consume_all (bool): request EOF, subject to the copy reader still draining.
+        copy_pipe (BytePipe | None): the pipe receiving a direct copy.
     """
 
     def __init__(
@@ -393,9 +395,11 @@ class ReadAhead:
         excluded: Callable[[str], bool] | None = None,
         *,
         consume_all: bool = False,
+        copy_pipe: BytePipe | None = None,
     ):
         self.inner = dispatch
         self.consume_all = consume_all
+        self.copy_pipe = copy_pipe
         self.walk_limit = walk_limit
         self.excluded = excluded
         self.operands = _Run([], sent=1, order={})
@@ -504,8 +508,15 @@ class ReadAhead:
             self.stats.pop(path.virtual, None)
             if held is not None:
                 return held, IOResult()
-            if self.consume_all and options.get("stream"):
-                options["consume_all"] = True
+            if options.get("stream"):
+                pipe = self.copy_pipe
+                if pipe is not None:
+                    options["check_remaining"] = pipe.check_remaining
+                if self.consume_all and (
+                    pipe is None
+                    or (pipe.drains_to_eof and not pipe.closed_reader)
+                ):
+                    options["consume_all"] = True
         result, io = await self.inner(name, path, **options)
         if not self.kept:
             return result, io
@@ -1149,7 +1160,9 @@ def file_size(
         ctx (Context): the invocation's context.
         opened (bool): the caller has opened the input, so permission bits
             do not preclude using a nonzero regular-file size.
-        seeking (bool): a nonzero size leads to a ranged read.
+        seeking (bool): a positive size leads to a pinned range. A
+            zero-size probe can only identify a file. Read it to
+            find out whether it is still empty.
     """
 
     reading = _READINGS.get()
@@ -1176,8 +1189,10 @@ def file_size(
             if ctx.vfs is None:
                 return size
             now, _ = await ctx.vfs.dispatch(
-                "stat", path, fresh=True, reuse_probe=seeking and size > 0
+                "stat", path, fresh=True, reuse_probe=seeking
             )
+            if seeking and size == 0:
+                return None
             if not isinstance(now, FileStat) or now.size != size:
                 return None
             held = now
@@ -1269,7 +1284,11 @@ def feeds_pipe() -> bool:
 
 
 def command_files(
-    ctx: Context, paths: Sequence[PathSpec] = (), *, consume_all: bool = False
+    ctx: Context,
+    paths: Sequence[PathSpec] = (),
+    *,
+    consume_all: bool = False,
+    pipe_copy: Literal["early_stop", "follow_reader"] | None = None,
 ) -> CommandFiles:
     """The files of the command ``ctx`` runs, its operands ``paths``.
 
@@ -1288,7 +1307,10 @@ def command_files(
         paths (Sequence[PathSpec]): the command's path operands.
         consume_all (bool): each opened operand is read through EOF
             before its result is emitted, as for counts or digests.
-            Pipeline producers keep the ordinary streamed read.
+            A pipe reader can close before that point.
+        pipe_copy (str | None): a byte-for-byte copy can stop early
+            once the pipe is broken. With ``follow_reader`` it can also
+            request a whole read when the reader commits to draining it.
 
     Raises:
         TypeError: the command ran outside a workspace, with no files to
@@ -1299,15 +1321,39 @@ def command_files(
         name = ctx.spec.name if ctx.spec is not None else ""
         raise TypeError(f"{name}: no workspace files")
     mounts = mounts_of(ctx)
+    crossing = crosses_mounts(ctx)
+    session = current_caller().session
+    waits = session.job_waits if session is not None else None
+    pipe = (
+        waits.output.target.pipe_for(Channel.STDOUT)
+        if waits is not None
+        else None
+    )
+    # Redirects and background jobs inherit the stage's waits but replace its output.
+    copy_pipe = (
+        pipe
+        if pipe_copy is not None
+        and session is not None
+        and waits is not None
+        and session.job_output is waits.output
+        and session.exec_stdout is None
+        and session.exec_stderr is None
+        and len(paths) == 1
+        and paths[0].pattern is None
+        and not crossing
+        else None
+    )
     ahead = ReadAhead(
         vfs.dispatch,
         paths,
         None if mounts is None else mounts.walk_limit,
         excluded_by(mounts),
-        consume_all=consume_all and not feeds_pipe(),
+        consume_all=consume_all
+        if pipe is None
+        else copy_pipe is not None and pipe_copy == "follow_reader",
+        copy_pipe=copy_pipe,
     )
     dispatch = ahead.dispatch
-    crossing = crosses_mounts(ctx)
     reading = None if crossing else _READINGS.get()
     search_answered = False
     offered: FileBatch | None = None

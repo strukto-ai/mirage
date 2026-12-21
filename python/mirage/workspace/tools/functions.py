@@ -20,6 +20,7 @@ import re
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Literal, TypeGuard
+from weakref import WeakKeyDictionary
 
 import jsonschema
 from referencing import Registry
@@ -78,8 +79,13 @@ from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.node.admission import resolved
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.constants import MCP_TOOL_NAMES, TOOL_NAMES
-from mirage.workspace.tools.registry import source_of, tool_name
-from mirage.workspace.tools.search import (
+from mirage.workspace.tools.registry import (
+    ToolRegistry,
+    ToolRevision,
+    source_of,
+    tool_name,
+)
+from mirage.workspace.tools.search.code_mode import (
     catalog,
     definitions,
     listing,
@@ -938,48 +944,72 @@ def _parents_of(root: CommandSpec, path: tuple[str, ...]) -> list[CommandSpec]:
     return chain
 
 
-def installed_functions(
-    installs: Mapping[str, ToolInstall],
-    target: Literal["code", "mcp", "codex"] = "code",
-) -> dict[str, ToolFunction]:
-    """The operations available to programs or individual MCP clients.
+_Target = Literal["code", "mcp", "codex"]
 
-    Resolve name collisions before filtering. An alias must never call
-    different operations in a program and over MCP.
+
+class CompiledTools:
+    """Registration metadata only. Resolve aliases before applying session policy."""
+
+    def __init__(self, installs: Mapping[str, ToolInstall]) -> None:
+        self.operations = _operations_of(installs)
+        self._mcp = {i.name for i in installs.values() if i.mcp}
+        self._code = {i.name for i in installs.values() if i.code_mode}
+        self._tables: dict[_Target, dict[str, ToolFunction]] = {}
+
+    def resolve(self, target: _Target = "code") -> Mapping[str, ToolFunction]:
+        if target not in self._tables:
+            enabled = self._mcp if target == "mcp" else self._code
+            self._tables[target] = _resolve_functions(
+                self.operations, target, enabled
+            )
+        return self._tables[target]
+
+
+_COMPILED: WeakKeyDictionary[ToolRevision, CompiledTools] = WeakKeyDictionary()
+
+
+def compiled_tools(registry: ToolRegistry) -> CompiledTools:
+    """Share definitions across sessions until this set of registrations changes.
 
     Args:
-        installs (Mapping[str, ToolInstall]): workspace registrations.
-        target (Literal["code", "mcp", "codex"]): the interface to expose.
+        registry (ToolRegistry): live registrations, never retained by the cache.
     """
-    return resolve_functions(operations_of(installs), target)
+    revision = registry.revision
+    compiled = _COMPILED.get(revision)
+    if compiled is None:
+        compiled = _COMPILED[revision] = CompiledTools(
+            registry.registrations()
+        )
+    return compiled
 
 
-def operations_of(
+def _operations_of(
     installs: Mapping[str, ToolInstall],
-) -> list[tuple[ToolInstall, ToolFunction]]:
+) -> list[ToolFunction]:
     operations = [
-        (install, fn)
+        fn
         for _, install in sorted(installs.items())
         for fn in functions_of(install)
     ]
-    reserved = {fn.name for _, fn in operations}
+    reserved = {fn.name for fn in operations}
     if len(reserved) == len(operations):
         return operations
     generated: set[str] = set()
-    for index, (install, fn) in enumerate(operations):
+    for index, fn in enumerate(operations):
         if fn.mcp_tool is not None:
             continue
         if fn.name in generated:
             fn = _qualified(fn, reserved)
             reserved.add(fn.name)
-            operations[index] = (install, fn)
+            operations[index] = fn
         generated.add(fn.name)
     return operations
 
 
-def resolve_functions(
-    operations: Sequence[tuple[ToolInstall, ToolFunction]],
-    target: Literal["code", "mcp", "codex"],
+def _resolve_functions(
+    operations: Sequence[ToolFunction],
+    target: _Target,
+    enabled: set[str],
 ) -> dict[str, ToolFunction]:
     table: dict[str, ToolFunction] = {}
     taken = {
@@ -995,7 +1025,7 @@ def resolve_functions(
     if target == "mcp":
         taken.update(MCP_TOOL_NAMES)
     seen: set[str] = set()
-    for _, fn in operations:
+    for fn in operations:
         if target == "codex" and fn.mcp_tool is not None:
             continue
         if fn.name in seen or (
@@ -1004,12 +1034,11 @@ def resolve_functions(
         ):
             taken.add(fn.name)
         seen.add(fn.name)
-    for install, fn in operations:
+    for fn in operations:
         if fn.mcp_tool is not None and (target == "codex" or fn.name in taken):
             fn = _qualified(fn, seen)
             seen.add(fn.name)
-        enabled = install.mcp if target == "mcp" else install.code_mode
-        if enabled:
+        if fn.words[0] in enabled:
             table[fn.name] = fn
     return table
 
@@ -1635,12 +1664,24 @@ async def call_structured(
         release()
 
 
+def function_visible(
+    registry: MountRegistry, session: SessionState, fn: ToolFunction
+) -> bool:
+    """Check the current registration and command policy at lookup time."""
+    install = registry.tools.registration(fn.words[0])
+    return (
+        install is not None
+        and install.activity is fn.owner
+        and allowed(session, registry, session.cwd, fn.words, node=True)
+    )
+
+
 def visible_functions(
     registry: MountRegistry,
     session: SessionState,
     functions: Mapping[str, ToolFunction],
 ) -> dict[str, ToolFunction]:
-    """Filter the catalog by the same command paths as SKILL.md.
+    """Keep live registrations on the same permitted paths as SKILL.md.
 
     Args:
         registry (MountRegistry): the workspace's live mounts and CLIs.
@@ -1650,7 +1691,7 @@ def visible_functions(
     return {
         name: fn
         for name, fn in functions.items()
-        if allowed(session, registry, session.cwd, fn.words, node=True)
+        if function_visible(registry, session, fn)
     }
 
 
@@ -1675,9 +1716,7 @@ def bound_functions(
     functions = visible_functions(
         registry,
         session,
-        installed_functions(
-            registry.tools.registrations(), "codex" if codex else "code"
-        ),
+        compiled_tools(registry.tools).resolve("codex" if codex else "code"),
     )
     if python:
         functions = python_functions(functions)

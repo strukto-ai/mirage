@@ -313,8 +313,9 @@ from mirage.workspace.tools.catalog import ToolEntry, tool_catalog
 from mirage.workspace.tools.errors import ToolNotFoundError
 from mirage.workspace.tools.functions import (
     ToolFunction,
+    compiled_tools,
     direct_structured,
-    installed_functions,
+    function_visible,
     visible_functions,
 )
 from mirage.workspace.tools.registry import (
@@ -5092,19 +5093,31 @@ class Session:
             for name, fn in self._bound_tools(target).items()
         }
 
+    def _tool_state(self) -> SessionState | None:
+        return (
+            self.state if self._ws._session_mgr.has(self.session_id) else None
+        )
+
+    def _bound_mcp(self, name: str) -> ToolFunction | None:
+        session = self._tool_state()
+        if session is None:
+            return None
+        registry = self._ws.registry
+        fn = compiled_tools(registry.tools).resolve("mcp").get(name)
+        if fn is not None and function_visible(registry, session, fn):
+            return fn
+        return None
+
     def _bound_tools(
         self, target: Literal["code", "mcp", "codex"]
     ) -> dict[str, ToolFunction]:
-        try:
-            session = self.state
-        except KeyError:
+        session = self._tool_state()
+        if session is None:
             return {}
         return visible_functions(
             self._ws.registry,
             session,
-            installed_functions(
-                self._ws.registry.tools.registrations(), target
-            ),
+            compiled_tools(self._ws.registry.tools).resolve(target),
         )
 
     def code_runtimes(self) -> tuple[CodeRuntime, ...]:
@@ -5117,9 +5130,8 @@ class Session:
         bound = self._ws.code_runtimes()
         if not bound:
             return ()
-        try:
-            session = self.state
-        except KeyError:
+        session = self._tool_state()
+        if session is None:
             return bound
         registry = self._ws.registry
         if not registry.is_exec_allowed(session_access(session)):

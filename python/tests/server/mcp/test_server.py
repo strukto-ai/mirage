@@ -370,12 +370,10 @@ async def test_code_execute_is_offered_once_a_sandbox_runs_programs(server):
     coding = MirageMcpServer(ws)
     tools = {t.name: t for t in await list_tools(coding)}
     assert "code_execute" in tools
-    said = (tools["code_execute"].description or "").split("\n")
-    assert "Python" in said[1]
-    assert "JavaScript" not in tools["code_execute"].description
-    assert (
-        "- mcp__orders__quote({weight, service?}): Price a shipment." in said
-    )
+    said = tools["code_execute"].description or ""
+    assert "Python" in said and "JavaScript" not in said
+    assert "await tool_search(" in said and "- orders — " in said
+    assert "mcp__orders__quote" not in said
     schema = tools["code_execute"].input_schema
     assert schema["required"] == ["code"]
     assert set(schema["properties"]) == {"code"}

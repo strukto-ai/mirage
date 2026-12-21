@@ -76,7 +76,7 @@ describe('codeExecuteDescription', () => {
     expect(codeExecuteDescription(new Map(), ['quickjs'], 'claude_code')).toContain('log(...)')
   })
 
-  it('defers Codex JavaScript declarations to the live catalog', () => {
+  it('defers Codex declarations to the live catalog', () => {
     const quote = functionOf('quote', 'A long description. '.repeat(100))
     const makeTool = (name: string) =>
       new ToolFunction(
@@ -127,11 +127,18 @@ describe('codeExecuteDescription', () => {
       'load(key)',
       'ALL_TOOLS lists',
       '{name, description, inputSchema}',
+      'await tool_search(query="...", limit=8)',
+      'await NAME(key=value)',
+      'asyncio.gather',
+      'isError',
+      'structuredContent',
     ])
       expect(python).toContain(part)
     const both = codeExecuteDescription(table, ['monty', 'quickjs'], 'codex')
     const hints = 'Searchable sources\n- orders — Shipping'
-    expect(both).toContain(python)
+    expect(python).toBe(codeExecuteDescription(new Map(), ['monty'], 'codex') + '\n\n' + hints)
+    expect(both).toContain(python.replace(hints, ''))
+    expect(both).toContain(js)
     expect(both.split(hints)).toHaveLength(2)
     for (const runtimes of [['monty'], ['monty', 'quickjs']] as const) {
       const said = codeExecuteDescription(table, runtimes, 'claude_code')
@@ -149,8 +156,15 @@ describe('codeExecuteDescription', () => {
       const name = 'q' + String(i)
       many.set(name, makeTool(name))
     }
-    const long = codeExecuteDescription(many, ['quickjs'], 'codex')
-    expect(long).toBe(js)
+    for (const [targets, expected] of [
+      [['quickjs'], js],
+      [['monty'], python],
+      [['monty', 'quickjs'], both],
+    ] as const) {
+      expect(codeExecuteDescription(many, targets, 'codex')).toBe(expected)
+      for (const part of ['quote', 'weight', 'Functions (', 'A long description'])
+        expect(expected).not.toContain(part)
+    }
     expect(js).toBe(codeExecuteDescription(new Map(), ['quickjs'], 'codex') + '\n\n' + hints)
     const mixed = codeExecuteDescription(
       new Map([['ship', functionOf('ship').withRegistration({ sourceName: 'mail' })], ...table]),

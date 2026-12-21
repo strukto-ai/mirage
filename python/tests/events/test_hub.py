@@ -430,6 +430,50 @@ def test_matches_any_of_multiple_roots():
 
 
 @pytest.mark.asyncio
+async def test_unknown_reaches_child_scopes_on_the_same_mount():
+    outer = FakeMountEntry(prefix="/nc/", vfs=PlainVFS())
+    inner = FakeMountEntry(prefix="/nc/docs/other/", vfs=PlainVFS())
+    registry = FakeRegistry(outer)
+    ready = asyncio.Event()
+
+    def subscribe(roots):
+        ready.set()
+        return RAMEventQueue(roots)
+
+    def owner(path):
+        return inner if path.startswith(inner.prefix) else outer
+
+    hub = EventHub(registry, queue_factory=subscribe)
+    paths = [
+        PathSpec.from_str_path(root)
+        for root in (
+            "/nc/docs/owned",
+            "/nc/d*/shared/*.txt",
+            "/nc/docs/other/sub",
+            "/nc/sibling",
+            "/nc/*.csv",
+        )
+    ]
+    with patch.object(registry, "mount_for", side_effect=owner):
+        stream = hub.events(paths)
+        first = asyncio.create_task(anext(stream))
+        await asyncio.wait_for(ready.wait(), timeout=2)
+        await hub.notify(_change(FileChangeKind.UPDATE, "/nc/docs"))
+        await hub.notify(_change(FileChangeKind.UNKNOWN, "/nc/docs"))
+        await hub.notify(_change(FileChangeKind.CREATE, "/nc/sibling/done"))
+        changes = [await asyncio.wait_for(first, timeout=2)]
+        while changes[-1].kind is not FileChangeKind.CREATE:
+            changes.append(await asyncio.wait_for(anext(stream), timeout=2))
+        await stream.aclose()
+        await hub.close()
+    assert [(c.kind, c.path.vfs_path) for c in changes] == [
+        (FileChangeKind.UNKNOWN, "docs/owned"),
+        (FileChangeKind.UNKNOWN, "d*/shared/*.txt"),
+        (FileChangeKind.CREATE, "sibling/done"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_events_accepts_path_list():
     hub = _hub()
     paths = [

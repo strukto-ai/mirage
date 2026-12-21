@@ -28,6 +28,49 @@ _READERS: WeakKeyDictionary[AsyncIterator[bytes], BytePipe] = (
 )
 
 
+def _pipe_reader_of(stdin: ByteSource | None) -> BytePipe | None:
+    given = stdin.lines.input if isinstance(stdin, SharedInput) else stdin
+    return (
+        _READERS.get(given) if isinstance(given, AsyncGeneratorType) else None
+    )
+
+
+def inherit_pipe_reader(
+    stdin: ByteSource, reader: AsyncIterator[bytes]
+) -> None:
+    """Carry the input pipe through a transparent rechunking reader.
+
+    Args:
+        stdin (ByteSource): the original input, possibly shared.
+        reader (AsyncIterator[bytes]): the wrapper yielding the same bytes.
+    """
+    pipe = _pipe_reader_of(stdin)
+    if pipe is not None:
+        _READERS[reader] = pipe
+
+
+def mark_pipe_reader_draining(
+    stdin: ByteSource | None,
+) -> Callable[[], None] | None:
+    """Mark a live EOF consumer until it exits, even on shared stdin.
+
+    Args:
+        stdin (ByteSource | None): input selected for the full scan.
+
+    Returns:
+        A callback to release the mark on exit, or None without a live pipe.
+    """
+    pipe = _pipe_reader_of(stdin)
+    if pipe is None or pipe.closed_reader:
+        return None
+    pipe.drains_to_eof = True
+
+    def release() -> None:
+        pipe.drains_to_eof = False
+
+    return release
+
+
 class PipeConsole(JobConsole):
     """Route a shell's piped channels through the shared bounded byte pipe.
 
@@ -145,11 +188,7 @@ class PipeConsole(JobConsole):
         given = stdin.lines.input if isinstance(stdin, SharedInput) else stdin
         if given is None or isinstance(given, bytes):
             return
-        feeder = (
-            _READERS.get(given)
-            if isinstance(given, AsyncGeneratorType)
-            else None
-        )
+        feeder = _pipe_reader_of(stdin)
         if feeder is None:
             self._pipe.fed_unsteadily = True
         else:

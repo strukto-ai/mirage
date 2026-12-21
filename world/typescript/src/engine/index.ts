@@ -31,12 +31,15 @@ export type { PoolOptions } from './db.ts'
 export {
   FaultError,
   FixtureError,
+  ProfileError,
   SimworldError,
   ResetBodyError,
   RouteError,
   TenantError,
   SeedError,
 } from './errors.ts'
+export { matchesTarget } from './fault.ts'
+export type { RequestTarget } from './fault.ts'
 export {
   DEFAULT_FIXTURE,
   SCHEMA_PIN,
@@ -60,8 +63,30 @@ export {
 } from './http.ts'
 export { Minter } from './mint.ts'
 export { checkArgv, parseFixture, parseFixtureRoot, parseFlagPort, parsePort } from './port.ts'
+export { DEFAULT_CHUNK_BYTES, PROFILE_PATH, Profile, parseProfileBody } from './profile.ts'
+export type {
+  DeliverySpec,
+  ProfileDocument,
+  ReservedOrdinal,
+  ResolvedDelivery,
+  RouteProfileSpec,
+} from './profile.ts'
 export { parseRange, rangeHeaderOf, rangeReply } from './range.ts'
 export type { ByteRange } from './range.ts'
+export {
+  REQUESTS_PATH,
+  RequestHandle,
+  Requests,
+  RequestsBodyError,
+  parseRequestsBody,
+} from './request.ts'
+export type {
+  RequestOutcome,
+  RequestReport,
+  RequestSource,
+  RequestSummary,
+  RequestsResponse,
+} from './request.ts'
 export { Router, compilePath, route } from './route.ts'
 export type { Ctx, Handler, Route, Matched } from './route.ts'
 export { applyReset, defaultTenantsOf, parseResetBody, withPathRun } from './reset.ts'

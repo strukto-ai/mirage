@@ -219,6 +219,12 @@ export async function applyReset(
       throw err
     }
     const st = state(req.run)
+    // An unscoped reset recreates the whole run database, while HTTP requests
+    // on `tenantKind: 'none'` always resolve to `DEFAULT_TENANT`; reset its
+    // control state even when the caller named a different tenant list.
+    if (!scoped && !req.tenants.includes(DEFAULT_TENANT)) {
+      st.reset(DEFAULT_TENANT, req.epoch)
+    }
     for (const tenant of req.tenants) {
       st.reset(tenant, req.epoch)
       st.markSeeded(tenant)

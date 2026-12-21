@@ -12,9 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
+
 import pytest
 
 from mirage.core.gdocs.constants import MIME
+from mirage.core.google.events import feed_state
 from mirage.types import FileChangeKind, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.gdocs import GDocsConfig, GDocsVFS
@@ -96,4 +99,46 @@ async def test_changes_place_each_doc_where_the_app_lists_it(google_account):
             f"/gdocs/owned/{make_filename('Plan', old, SECOND)}",
         ),
         (FileChangeKind.DELETE, notes),
+        (FileChangeKind.UNKNOWN, ROOT.virtual),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_app_feed_discards_paths_from_an_unscoped_checkpoint(
+    google_account,
+):
+    doc = await google_account.create("Plan", MIME)
+    other = await google_account.create("Notes", MIME)
+    hook = GDocsVFS(google_account.config(GDocsConfig)).delta_hook()
+    state = {
+        "token": await _page_token(google_account),
+        "seen": {doc: "/gdocs/shared/Plan"},
+    }
+    reset = await hook.pull(ROOT, json.dumps({"drive": state}))
+    assert [(c.kind, c.path) for c in reset.changes] == [
+        (FileChangeKind.UNKNOWN, ROOT)
+    ]
+    quiet = await hook.pull(ROOT, reset.checkpoint)
+    assert quiet.changes == ()
+
+    await google_account.delete(doc)
+    await google_account.delete(other)
+    gone = await hook.pull(ROOT, quiet.checkpoint)
+    assert [(c.kind, c.path) for c in gone.changes] == [
+        (FileChangeKind.UNKNOWN, ROOT)
+    ]
+    assert (await hook.pull(ROOT, gone.checkpoint)).changes == ()
+
+    fresh = await google_account.create("New", MIME)
+    made = (await google_account.item(fresh))["modifiedTime"]
+    seen = await hook.pull(ROOT, gone.checkpoint)
+    assert feed_state(seen.checkpoint) is None
+    assert feed_state(seen.checkpoint, SHEET) is None
+    await google_account.delete(fresh)
+    known = await hook.pull(ROOT, seen.checkpoint)
+    assert [(c.kind, c.path.virtual) for c in known.changes] == [
+        (
+            FileChangeKind.DELETE,
+            f"/gdocs/owned/{make_filename('New', fresh, made)}",
+        )
     ]

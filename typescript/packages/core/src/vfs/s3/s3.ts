@@ -102,6 +102,11 @@ export class S3VFS extends BaseVFS<S3Accessor> {
     return !this.presigned && this.read === S3VFS.prototype.read
   }
 
+  /** @internal A successful object GET distinguishes an empty key from a prefix. */
+  override readProvesFile(): boolean {
+    return !this.presigned && this.read === S3VFS.prototype.read
+  }
+
   /** @internal An override may serve whole files, too. */
   override windowedBatchesOnly(): boolean {
     return this.readMany === S3VFS.prototype.readMany
@@ -142,7 +147,13 @@ export class S3VFS extends BaseVFS<S3Accessor> {
     // The root names no object: a GET of the bare bucket answers its listing.
     if (stripSlash(path.mountPath) === '') throw eisdir(path)
     if (offset === 0 && size === null)
-      return s3Stream(this.accessor, path, undefined, handed?.consumeAll)
+      return s3Stream(
+        this.accessor,
+        path,
+        undefined,
+        handed?.consumeAll,
+        handed?.consumeAll ? undefined : handed?.checkRemaining,
+      )
     return s3ReadRange(this.accessor, path, offset, size, handed?.version ?? null)
   }
 

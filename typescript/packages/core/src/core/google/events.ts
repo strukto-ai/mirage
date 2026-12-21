@@ -17,8 +17,9 @@ import { Delta, type FileChangeKind, type PathSpec } from '../../types.ts'
 import { mountPrefixOf } from '../../utils/key_prefix.ts'
 import { sortedJson } from '../../utils/sort.ts'
 import type { DeltaHook } from '../../events/base.ts'
-import { changesUnder, justMade, settle } from '../../events/delta.ts'
+import { changesUnder, justMade, lostAt, settle } from '../../events/delta.ts'
 import type { DriveFile } from './drive.ts'
+import { appCorpus } from './entry.ts'
 
 /** What a Drive change-feed checkpoint holds. */
 export interface FeedState {
@@ -29,17 +30,17 @@ export interface FeedState {
 }
 
 /** What a Drive change-feed checkpoint holds, null for a baseline. Mirrors Python `feed_state`. */
-export function feedState(checkpoint: string | null): FeedState | null {
+export function feedState(checkpoint: string | null, scope = 'drive'): FeedState | null {
   if (checkpoint === null) return null
-  const data = JSON.parse(checkpoint) as { drive?: Partial<FeedState> } | null
-  const state = data?.drive
-  if (state === undefined || typeof state.token !== 'string') return null
+  const data = JSON.parse(checkpoint) as Record<string, Partial<FeedState>> | null
+  const state = data?.[scope]
+  if (typeof state?.token !== 'string') return null
   return state as FeedState
 }
 
 /** Encode a Drive change-feed checkpoint. Mirrors Python `feed_checkpoint`. */
-export function feedCheckpoint(state: FeedState): string {
-  return sortedJson({ drive: state })
+export function feedCheckpoint(state: FeedState, scope = 'drive'): string {
+  return sortedJson({ [scope]: state })
 }
 
 /**
@@ -47,13 +48,15 @@ export function feedCheckpoint(state: FeedState): string {
  *
  * Drive pings a channel with no body, so a ping reads `changes.list` from the
  * page token the last read handed out, keeping the changes to the app's files.
- * Each is placed as the app lists it: in `owned` or `shared` by its first
- * owner, named by its title, id and modified day. The checkpoint keeps the
+ * Each goes under `owned` if the account is among its owners and `shared`
+ * otherwise, named by title, id and modified day. The checkpoint keeps the
  * path of each file a read placed, so an edit on another day or a new title
  * moves it from the name it had, and a file deleted, trashed or no longer
  * shared leaves it. A file seen for the first time is created when it is as
  * Drive made it (its created and modified times agree) and updated otherwise;
  * the name it had before is left to the corpus listing the update evicts.
+ * A checkpoint without this app's ownership rules or a removal with
+ * neither a known path nor a file type calls for a fresh inventory.
  *
  * Mirrors Python `AppDeltaHook` (`core/google/events.py`).
  */
@@ -75,24 +78,28 @@ export class AppDeltaHook implements DeltaHook {
   async pull(root: PathSpec, checkpoint: string | null): Promise<Delta> {
     const drive = this.accessor.drive
     const observed = new Date()
-    const state = feedState(checkpoint)
+    const state = feedState(checkpoint, this.mime)
     if (state === null) {
       const token = await drive.startPageToken()
       return new Delta({
-        changes: [],
-        checkpoint: feedCheckpoint({ token, seen: {} }),
+        changes: checkpoint === null ? [] : [lostAt(root, observed)],
+        checkpoint: feedCheckpoint({ token, seen: {} }, this.mime),
       })
     }
     const [found, token] = await drive.listChanges(state.token)
     const prefix = mountPrefixOf(root.virtual, root.vfsPath)
     const seen: Record<string, string> = { ...(state.seen ?? {}) }
     const changes: [FileChangeKind, string][] = []
+    let unknown = false
     for (const change of found) {
       const itemId = change.fileId
       if (typeof itemId !== 'string') continue
       const item = change.file
       if (item?.mimeType !== this.mime) {
-        if (change.removed === true) settle(changes, seen, itemId, null, false)
+        if (change.removed === true) {
+          const was = settle(changes, seen, itemId, null, false)
+          if (was === null && !item?.mimeType) unknown = true
+        }
         continue
       }
       const path = this.path(prefix, item)
@@ -103,15 +110,17 @@ export class AppDeltaHook implements DeltaHook {
       }
       settle(changes, seen, itemId, path, justMade(item.createdTime, item.modifiedTime))
     }
+    const events = changesUnder(root, changes, observed)
+    if (unknown) events.push(lostAt(root, observed))
     return new Delta({
-      changes: changesUnder(root, changes, observed),
-      checkpoint: feedCheckpoint({ token, seen }),
+      changes: events,
+      checkpoint: feedCheckpoint({ token, seen }, this.mime),
     })
   }
 
   /** Where the app lists `item`. */
   private path(prefix: string, item: DriveFile): string {
-    const corpus = item.owners?.[0]?.me === true ? 'owned' : 'shared'
+    const corpus = appCorpus(item)
     const name = this.makeFilename(item.name, item.id, item.modifiedTime ?? '')
     return `${prefix}/${corpus}/${name}`
   }

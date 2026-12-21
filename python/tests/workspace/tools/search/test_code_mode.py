@@ -21,15 +21,16 @@ from mirage.commands.cli.mcp.types import MCPTool
 from mirage.runtime.errors import FunctionError
 from mirage.types import JsonValue
 from mirage.utils.activity import Activity
-from mirage.workspace.tools.declarations import Operation, declaration
+from mirage.workspace.tools.declarations import declaration
 from mirage.workspace.tools.functions import ToolFunction, json_words
-from mirage.workspace.tools.search import (
+from mirage.workspace.tools.search.code_mode import (
     catalog,
     definitions,
     listing,
-    rank,
     search,
 )
+from mirage.workspace.tools.search.query import rank
+from mirage.workspace.tools.search.types import Operation
 
 _QUERY = "query must contain 1 to 256 characters"
 _LIMIT = "limit must be an integer from 1 to 100"
