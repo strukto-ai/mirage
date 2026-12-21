@@ -38,12 +38,14 @@ def _pipe_reader_of(stdin: ByteSource | None) -> BytePipe | None:
 def inherit_pipe_reader(
     stdin: ByteSource, reader: AsyncIterator[bytes]
 ) -> None:
+    """Carry the input pipe through a transparent rechunking reader."""
     pipe = _pipe_reader_of(stdin)
     if pipe is not None:
         _READERS[reader] = pipe
 
 
 def mark_pipe_reader_draining(stdin: ByteSource | None) -> None:
+    """Record EOF intent only once the consumer has selected stdin."""
     pipe = _pipe_reader_of(stdin)
     if pipe is not None and not pipe.closed_reader:
         pipe.drains_to_eof = True

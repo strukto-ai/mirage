@@ -1247,17 +1247,6 @@ def refuse_reveal(
         raise eacces(src.virtual)
 
 
-def _output_pipe() -> BytePipe | None:
-    """The pipe receiving this stage's stdout, if any."""
-    session = current_caller().session
-    waits = session.job_waits if session is not None else None
-    return (
-        waits.output.target.pipe_for(Channel.STDOUT)
-        if waits is not None
-        else None
-    )
-
-
 def command_files(
     ctx: Context,
     paths: Sequence[PathSpec] = (),
@@ -1297,10 +1286,20 @@ def command_files(
         raise TypeError(f"{name}: no workspace files")
     mounts = mounts_of(ctx)
     crossing = crosses_mounts(ctx)
-    pipe = _output_pipe()
+    session = current_caller().session
+    waits = session.job_waits if session is not None else None
+    pipe = (
+        waits.output.target.pipe_for(Channel.STDOUT)
+        if waits is not None
+        else None
+    )
+    # Redirects and background jobs inherit the stage's waits but replace its output.
     copy_pipe = (
         pipe
         if pipe_copy is not None
+        and session is not None
+        and waits is not None
+        and session.job_output is waits.output
         and len(paths) == 1
         and paths[0].pattern is None
         and not crossing

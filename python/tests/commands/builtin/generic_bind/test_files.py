@@ -513,8 +513,11 @@ class WindowedRAM(RAMVFS):
     def __init__(self):
         super().__init__()
         self.fetched = 0
+        self.pipe_copies: list[str] = []
 
     async def read(self, path, offset=0, size=None, *, check_remaining=None):
+        if check_remaining is not None:
+            self.pipe_copies.append(path.virtual)
         data = self._store.files["/f"]
         self.fetched += 1
         yield data[:65536]
@@ -522,6 +525,24 @@ class WindowedRAM(RAMVFS):
             check_remaining(len(data) - 65536)
         self.fetched += 1
         yield data[65536:]
+
+
+@pytest.mark.asyncio
+async def test_redirected_copy_does_not_share_the_stage_pipe():
+    vfs = WindowedRAM()
+    vfs._store.files["/f"] = vfs._store.files["/g"] = b"x" * 65537
+    with Workspace(
+        {"/r/": vfs, "/out/": (RAMVFS(), MountMode.WRITE)}, cache=None
+    ) as ws:
+        out = await ws.shell(
+            "{ cat /r/g > /out/saved & wait; cat /r/f; } | head -c1; "
+            "wc -c < /out/saved"
+        )
+        assert (await out.stdout_str(), await out.stderr_str()) == (
+            "x65537\n",
+            "",
+        )
+        assert vfs.pipe_copies == ["/r/f"]
 
 
 @pytest.mark.asyncio

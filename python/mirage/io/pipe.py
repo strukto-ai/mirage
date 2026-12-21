@@ -24,6 +24,9 @@ class BytePipe:
             (``runs_on``), as a writer process fills a kernel pipe.
 
     Attributes:
+        drains_to_eof (bool): the active reader committed to consuming stdin.
+        run_on_room (int | None): space left while the executor accounts
+            for writes after reader exit, otherwise None.
         feeders (list[BytePipe]): the pipes the writer may read: its
             stdin, the ``<( )`` files of the command writing now and those
             open where the pipe was made.

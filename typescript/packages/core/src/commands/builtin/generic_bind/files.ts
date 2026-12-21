@@ -1091,11 +1091,6 @@ export function refuseReveal(src: PathSpec, dst: PathSpec, access?: SessionAcces
   if (moveReveals(sessionVisibility(access), src.virtual, dst.virtual)) throw eacces(src.virtual)
 }
 
-/** The pipe receiving this stage's stdout, if any. Mirrors Python's _output_pipe. */
-function outputPipe(): BytePipe | null {
-  return currentCaller().session?.jobWaits?.output.target.pipeFor(Channel.STDOUT) ?? null
-}
-
 /**
  * The files of the command `ctx` runs, its operands `paths`.
  *
@@ -1128,9 +1123,18 @@ export function commandFiles(
   if (vfs === undefined) throw new TypeError(`${ctx.spec?.name ?? ''}: no workspace files`)
   const mounts = mountsOf(ctx)
   const crossing = crossesMounts(ctx)
-  const pipe = outputPipe()
+  const session = currentCaller().session
+  const waits = session?.jobWaits
+  const pipe = waits?.output.target.pipeFor(Channel.STDOUT) ?? null
+  // Redirects and background jobs inherit the stage's waits but replace its output.
   const copyPipe =
-    pipeCopy !== null && paths.length === 1 && paths[0]?.pattern === null && !crossing ? pipe : null
+    pipeCopy !== null &&
+    session?.jobOutput === waits?.output &&
+    paths.length === 1 &&
+    paths[0]?.pattern === null &&
+    !crossing
+      ? pipe
+      : null
   const ahead = new ReadAhead(
     vfs.dispatch,
     paths,

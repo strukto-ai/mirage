@@ -615,9 +615,11 @@ it('requests the whole stream only for readers that need EOF', async () => {
 })
 
 class WindowedRAM extends RAMVFS {
+  pipeCopies: string[] = []
   fetched = 0
 
   override async *read(path: PathSpec, handed?: Handed): AsyncIterable<Uint8Array> {
+    if (handed?.checkRemaining !== undefined) this.pipeCopies.push(path.virtual)
     const data = await materialize(await super.read(path, handed))
     this.fetched++
     yield data.subarray(0, 65536)
@@ -626,6 +628,18 @@ class WindowedRAM extends RAMVFS {
     yield data.subarray(65536)
   }
 }
+
+it('keeps a redirected copy independent of the stage pipe', async () => {
+  const vfs = new WindowedRAM()
+  for (const path of ['/f', '/g']) vfs.store.files.set(path, ENC.encode('x'.repeat(65537)))
+  const ws = new Workspace({ '/r': vfs, '/out': [new RAMVFS(), MountMode.WRITE] })
+  open.push(ws)
+  const out = await ws.shell(
+    '{ cat /r/g > /out/saved & wait; cat /r/f; } | head -c1; wc -c < /out/saved',
+  )
+  expect([DEC.decode(out.stdout), DEC.decode(out.stderr)]).toEqual(['x65537\n', ''])
+  expect(vfs.pipeCopies).toEqual(['/r/f'])
+})
 
 it.each(['cat', 'tail -n +1'])('stops %s before fetching bytes that cannot fit', async (writer) => {
   const vfs = new WindowedRAM()

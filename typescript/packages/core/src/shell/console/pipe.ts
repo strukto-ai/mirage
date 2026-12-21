@@ -29,11 +29,13 @@ function pipeReaderOf(stdin: ByteSource | null): BytePipe | null {
   return given === null || given instanceof Uint8Array ? null : (READERS.get(given) ?? null)
 }
 
+/** Carry the input pipe through a transparent rechunking reader. */
 export function inheritPipeReader(stdin: ByteSource, reader: AsyncIterable<Uint8Array>): void {
   const pipe = pipeReaderOf(stdin)
   if (pipe !== null) READERS.set(reader, pipe)
 }
 
+/** Record EOF intent only once the consumer has selected stdin. */
 export function markPipeReaderDraining(stdin: ByteSource | null): void {
   const pipe = pipeReaderOf(stdin)
   if (pipe !== null && !pipe.closedReader) pipe.drainsToEof = true
