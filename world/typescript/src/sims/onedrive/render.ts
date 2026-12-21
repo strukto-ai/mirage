@@ -13,9 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue } from '../../engine/index.ts'
+import { compareIsoTime, type Json, type Order } from './odata.ts'
 import { baseName, dirName, joinPath, norm } from './paths.ts'
 import {
   childNames,
+  createdAt,
+  createdAtFor,
   dirAt,
   dirStamps,
   driveIndex,
@@ -31,6 +34,17 @@ import type { Db, DirStamps, FileRow } from './store.ts'
 // A type rather than an interface: it goes into a JsonValue, whose index
 // signature an interface does not satisfy.
 type Version = { id: string; lastModifiedDateTime: string }
+
+export interface RenderOptions {
+  expandVersions?: boolean
+  needCreated?: boolean
+}
+
+export interface ChildrenOptions extends RenderOptions {
+  order?: Order | null
+  offset?: number
+  top?: number | null
+}
 
 // A file row without its body: everything an item renders, `size` standing in
 // for the content length it is written beside.
@@ -48,16 +62,27 @@ function parentOf(drive: string, path: string): JsonValue {
   return { id: folderId(drive, dirName(norm(path))), driveId: drive }
 }
 
+function encodePath(path: string): string {
+  return path.split('/').map(encodeURIComponent).join('/')
+}
+
 // The download URL is absolute and points back at the host the caller actually
 // reached, which is why the origin is a parameter rather than a field the
 // server recorded at listen time: behind a port mapping the two differ, and
 // the caller can only follow the one it can route to.
-function fileJson(tenant: string, origin: string, row: FileMeta, versions: Version[]): JsonValue {
+function fileJson(
+  tenant: string,
+  origin: string,
+  row: FileMeta,
+  created: string,
+  versions?: Version[],
+): Json {
+  const encodedTenant = encodeURIComponent(tenant)
   return {
     id: fileId(row.drive, row.seq),
     name: baseName(row.path),
     parentReference: parentOf(row.drive, row.path),
-    createdDateTime: versions.at(-1)?.lastModifiedDateTime ?? row.modified,
+    createdDateTime: created,
     size: row.size,
     lastModifiedDateTime: row.modified,
     cTag: row.ctag,
@@ -68,8 +93,8 @@ function fileJson(tenant: string, origin: string, row: FileMeta, versions: Versi
     // the other end can read off a header. The engine's `_tenant` names it too,
     // so a test's request list, holds and answers see the download under the
     // account that minted it.
-    '@microsoft.graph.downloadUrl': `${origin}/download/${encodeURIComponent(tenant)}/${row.drive}/${row.path}?_tenant=${encodeURIComponent(tenant)}`,
-    versions,
+    '@microsoft.graph.downloadUrl': `${origin}/download/${encodedTenant}/${encodeURIComponent(row.drive)}/${encodePath(row.path)}?_tenant=${encodedTenant}`,
+    ...(versions === undefined ? {} : { versions }),
   }
 }
 
@@ -82,7 +107,7 @@ function folderJson(
   stamps: DirStamps,
   size: number,
   childCount: number,
-): JsonValue {
+): Json {
   return {
     id: folderId(drive, p),
     name: p === '' ? 'root' : baseName(p),
@@ -99,9 +124,19 @@ export async function fileItem(
   tenant: string,
   origin: string,
   row: FileRow,
-): Promise<JsonValue> {
-  const versions = await versionsOf(db, tenant, row.drive, row.path)
-  return fileJson(tenant, origin, { ...row, size: row.content.length }, versions)
+  opts: RenderOptions = {},
+): Promise<Json> {
+  const meta: FileMeta = { ...row, size: row.content.length }
+  if (opts.expandVersions === true) {
+    const versions = await versionsOf(db, tenant, row.drive, row.path)
+    const created = versions.at(-1)?.lastModifiedDateTime ?? row.modified
+    return fileJson(tenant, origin, meta, created, versions)
+  }
+  const created =
+    opts.needCreated === false
+      ? row.modified
+      : ((await createdAt(db, tenant, row.drive, row.path)) ?? row.modified)
+  return fileJson(tenant, origin, meta, created)
 }
 
 // The drive root has no folder row; it is older than anything a run
@@ -116,7 +151,7 @@ export async function folderItem(
   drive: string,
   path: string,
   root: string,
-): Promise<JsonValue> {
+): Promise<Json> {
   const p = norm(path)
   const stamps = p === '' ? rootStamps(root) : await dirStamps(db, tenant, drive, p)
   if (stamps === null) throw new Error(`no folder at ${drive}:${p}`)
@@ -131,10 +166,11 @@ export async function itemAt(
   drive: string,
   path: string,
   root: string,
-): Promise<JsonValue | null> {
+  opts: RenderOptions = {},
+): Promise<Json | null> {
   const p = norm(path)
   const file = await fileAt(db, tenant, drive, p)
-  if (file !== null) return fileItem(db, tenant, origin, file)
+  if (file !== null) return fileItem(db, tenant, origin, file, opts)
   if (await dirAt(db, tenant, drive, p)) return folderItem(db, tenant, drive, p, root)
   return null
 }
@@ -184,13 +220,36 @@ function namesIn(d: Drive, dir: string): string[] {
   return [...(d.names.get(dir) ?? [])].sort()
 }
 
-function folderIn(d: Drive, drive: string, p: string, root: string): JsonValue {
+function folderIn(d: Drive, drive: string, p: string, root: string): Json {
   const stamps = p === '' ? rootStamps(root) : d.dirs.get(p)
   if (stamps === undefined) throw new Error(`no folder at ${drive}:${p}`)
   return folderJson(drive, p, stamps, d.sizes.get(p) ?? 0, namesIn(d, p).length)
 }
 
-// The children of `dir` as itemAt renders each of them, in name order.
+interface ChildEntry {
+  path: string
+  name: string
+  size: number
+  modified: string
+  file: FileMeta | null
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+function compareEntries(a: ChildEntry, b: ChildEntry, order: Order): number {
+  if (order.field === 'lastModifiedDateTime') {
+    const cmp = compareIsoTime(a.modified, b.modified, order.desc)
+    return cmp !== 0 ? cmp : compareText(a.name, b.name)
+  }
+  const cmp = order.field === 'name' ? compareText(a.name, b.name) : a.size - b.size
+  if (cmp !== 0) return order.desc ? -cmp : cmp
+  return compareText(a.name, b.name)
+}
+
+// The children of `dir` as itemAt renders each of them, ordered and sliced
+// before fetching per-file version metadata so `$top=1&$select=id` stays cheap.
 export async function childItems(
   db: Db,
   tenant: string,
@@ -198,23 +257,56 @@ export async function childItems(
   drive: string,
   dir: string,
   root: string,
-): Promise<JsonValue[]> {
+  opts: ChildrenOptions = {},
+): Promise<{ items: Json[]; total: number }> {
   const p = norm(dir)
   const d = await readDrive(db, tenant, drive)
-  const paths = namesIn(d, p).map((n) => joinPath(p, n))
-  const versions = await versionsFor(
-    db,
-    tenant,
-    drive,
-    paths.filter((path) => d.files.has(path)),
-  )
-  const value: JsonValue[] = []
-  for (const path of paths) {
+  const entries: ChildEntry[] = []
+  for (const childName of namesIn(d, p)) {
+    const path = joinPath(p, childName)
     const file = d.files.get(path)
-    if (file !== undefined) value.push(fileJson(tenant, origin, file, versions.get(path) ?? []))
-    else if (d.dirs.has(path)) value.push(folderIn(d, drive, path, root))
+    if (file !== undefined) {
+      entries.push({ path, name: childName, size: file.size, modified: file.modified, file })
+      continue
+    }
+    const stamps = d.dirs.get(path)
+    if (stamps !== undefined) {
+      entries.push({
+        path,
+        name: childName,
+        size: d.sizes.get(path) ?? 0,
+        modified: stamps.modified,
+        file: null,
+      })
+    }
   }
-  return value
+  const order = opts.order ?? null
+  if (order !== null) entries.sort((a, b) => compareEntries(a, b, order))
+  const total = entries.length
+  const offset = opts.offset ?? 0
+  const top = opts.top ?? null
+  const slice = top === null ? entries.slice(offset) : entries.slice(offset, offset + top)
+  const filePaths = slice.filter((entry) => entry.file !== null).map((entry) => entry.path)
+  const expand = opts.expandVersions === true
+  const versions = expand ? await versionsFor(db, tenant, drive, filePaths) : null
+  const createdMap =
+    !expand && opts.needCreated !== false ? await createdAtFor(db, tenant, drive, filePaths) : null
+  const items: Json[] = []
+  for (const entry of slice) {
+    if (entry.file !== null) {
+      if (versions !== null) {
+        const list = versions.get(entry.path) ?? []
+        const created = list.at(-1)?.lastModifiedDateTime ?? entry.file.modified
+        items.push(fileJson(tenant, origin, entry.file, created, list))
+      } else {
+        const created = createdMap?.get(entry.path) ?? entry.file.modified
+        items.push(fileJson(tenant, origin, entry.file, created))
+      }
+    } else {
+      items.push(folderIn(d, drive, entry.path, root))
+    }
+  }
+  return { items, total }
 }
 
 // Every item at or under `scope`, folders first and each before its children,
@@ -226,22 +318,31 @@ export async function scopeItems(
   drive: string,
   scope: string,
   root: string,
-): Promise<JsonValue[]> {
+  opts: RenderOptions = {},
+): Promise<Json[]> {
   const inside = (path: string): boolean =>
     scope === '' || path === scope || path.startsWith(`${scope}/`)
   const d = await readDrive(db, tenant, drive)
   const folders = new Set([scope, ...[...d.dirs.keys()].filter(inside)])
-  const value: JsonValue[] = []
+  const value: Json[] = []
   for (const path of [...folders].sort()) value.push(folderIn(d, drive, path, root))
   const files = [...d.files.values()]
     .sort((a, b) => (a.path < b.path ? -1 : 1))
     .filter((row) => inside(row.path))
-  const versions = await versionsFor(
-    db,
-    tenant,
-    drive,
-    files.map((row) => row.path),
-  )
-  for (const row of files) value.push(fileJson(tenant, origin, row, versions.get(row.path) ?? []))
+  const filePaths = files.map((row) => row.path)
+  const expand = opts.expandVersions === true
+  const versions = expand ? await versionsFor(db, tenant, drive, filePaths) : null
+  const createdMap =
+    !expand && opts.needCreated !== false ? await createdAtFor(db, tenant, drive, filePaths) : null
+  for (const row of files) {
+    if (versions !== null) {
+      const list = versions.get(row.path) ?? []
+      const created = list.at(-1)?.lastModifiedDateTime ?? row.modified
+      value.push(fileJson(tenant, origin, row, created, list))
+    } else {
+      const created = createdMap?.get(row.path) ?? row.modified
+      value.push(fileJson(tenant, origin, row, created))
+    }
+  }
   return value
 }

@@ -14,11 +14,12 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `a01644d3c5f32a48da7799a4ce8efafbb189d17c7c3f2d773e01196f996290cf`. A world that holds another digest in a
+Schema sha256: `d11ec972cdb03f4aeb9dd296736a56bdf15589a4f5eea13b5acbbc63ac894811`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
 | --- | --- | --- |
+| `sites.jsonl` | `GraphSite` | `id` |
 | `drives.jsonl` | `GraphDrive` | `key` |
 | `graphFiles.jsonl` | `GraphFile` | `drive`, `path` |
 | `graphDirs.jsonl` | `GraphDir` | `drive`, `path` |
@@ -26,6 +27,19 @@ Schema sha256: `a01644d3c5f32a48da7799a4ce8efafbb189d17c7c3f2d773e01196f996290cf
 | `graphUploads.jsonl` | `GraphUpload` | `token` |
 | `graphMonitors.jsonl` | `GraphMonitor` | `token` |
 | `graphChanges.jsonl` | `GraphChange` | `drive`, `seq` |
+| `graphSeqs.jsonl` | `GraphSeq` | `name` |
+
+## `sites.jsonl`
+
+Table `GraphSite`; key `id`.
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | string | yes |  |  |
+| `name` | string | yes |  |  |
+| `displayName` | string | yes |  |  |
+| `webUrl` | string | no | `""` |  |
+| `seq` | int64 | no |  | its line number unless stated |
 
 ## `drives.jsonl`
 
@@ -34,6 +48,9 @@ Table `GraphDrive`; key `key`.
 | Column | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `key` | string | yes |  |  |
+| `siteId` | string | no | `"site-main"` |  |
+| `name` | string | no | `""` |  |
+| `driveType` | string | no | `"documentLibrary"` |  |
 | `isDefault` | bool | no | `false` |  |
 | `seq` | int64 | no |  | its line number unless stated |
 
@@ -111,6 +128,15 @@ Table `GraphChange`; key `drive`, `seq`.
 | `path` | string | yes |  |  |
 | `seq` | int64 | no |  | its line number unless stated |
 
+## `graphSeqs.jsonl`
+
+Table `GraphSeq`; key `name`.
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `name` | string | yes |  |  |
+| `high` | int64 | yes |  |  |
+
 ## Dataset card
 
 To publish a world on the Hugging Face Hub, put this at the top of the world's `README.md`,
@@ -118,6 +144,8 @@ between `---` lines, and drop the tables it has no file for.
 
 ```yaml
 configs:
+  - config_name: sites
+    data_files: sites.jsonl
   - config_name: drives
     data_files: drives.jsonl
   - config_name: graphFiles
@@ -132,10 +160,30 @@ configs:
     data_files: graphMonitors.jsonl
   - config_name: graphChanges
     data_files: graphChanges.jsonl
+  - config_name: graphSeqs
+    data_files: graphSeqs.jsonl
 dataset_info:
+  - config_name: sites
+    features:
+      - name: id
+        dtype: string
+      - name: name
+        dtype: string
+      - name: displayName
+        dtype: string
+      - name: webUrl
+        dtype: string
+      - name: seq
+        dtype: int64
   - config_name: drives
     features:
       - name: key
+        dtype: string
+      - name: siteId
+        dtype: string
+      - name: name
+        dtype: string
+      - name: driveType
         dtype: string
       - name: isDefault
         dtype: bool
@@ -216,5 +264,11 @@ dataset_info:
       - name: path
         dtype: string
       - name: seq
+        dtype: int64
+  - config_name: graphSeqs
+    features:
+      - name: name
+        dtype: string
+      - name: high
         dtype: int64
 ```
