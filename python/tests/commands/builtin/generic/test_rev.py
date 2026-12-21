@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import errno
 from contextlib import aclosing
 from unittest.mock import AsyncMock, Mock
 
@@ -20,6 +21,13 @@ import pytest
 from mirage.commands.builtin.generic.rev import rev_generic
 from mirage.commands.config import Context
 from mirage.io.cooperative import chunks
+from mirage.io.types import materialize
+from mirage.types import FileStat, FileType, PathSpec
+
+INVALID_INPUT = (
+    b"rev: fgetwc() failed: "
+    b"Invalid or incomplete multibyte or wide character\n"
+)
 
 
 def test_rev_stdin(env):
@@ -45,6 +53,27 @@ async def test_rev_keeps_input_failure_when_the_reader_closes():
         assert await anext(reader) == b"ba\n"
         assert io.exit_code == 1
     assert io.exit_code == 1
-    assert await io.materialize_stderr() == (
-        b"rev: fgetwc() failed: Invalid or incomplete multibyte or wide character\n"
+    assert await io.materialize_stderr() == INVALID_INPUT
+
+
+@pytest.mark.asyncio
+async def test_rev_stops_before_reading_later_metadata():
+    bad = PathSpec.from_str_path("/data/bad")
+    unavailable = PathSpec.from_str_path("/data/unavailable")
+    stat = AsyncMock(
+        side_effect=[
+            FileStat(name="bad", type=FileType.FILE),
+            OSError(errno.EIO, "metadata unavailable"),
+        ]
     )
+    output, io = await rev_generic(
+        [bad, unavailable],
+        [],
+        Context(env={"LC_ALL": "C"}),
+        stat,
+        Mock(return_value=b"ab\nA\xff"),
+    )
+    assert await materialize(output) == b"ba\n"
+    assert io.exit_code == 1
+    assert await io.materialize_stderr() == INVALID_INPUT
+    stat.assert_awaited_once_with(bad)

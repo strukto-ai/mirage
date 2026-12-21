@@ -57,7 +57,7 @@ import { MountCommandAmbiguous } from '../../mount/errors.ts'
 import type { MountEntry } from '../../mount/mount.ts'
 import type { Namespace } from '../../mount/namespace/namespace.ts'
 import { MountCommandUnsupported, type MountRegistry } from '../../mount/registry.ts'
-import type { SessionState } from '../../session/session.ts'
+import { ownRecord, type SessionState } from '../../session/session.ts'
 import { envSnapshot, sessionView } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { parseFlags } from './flags.ts'
@@ -368,7 +368,7 @@ export async function runOnMount(
         registry.diff,
         registry.ids,
         undefined,
-        opts.env === undefined ? envSnapshot(session) : { ...opts.env },
+        opts.env === undefined ? envSnapshot(session) : ownRecord(opts.env),
         ctx.executeFn === undefined ? undefined : nestedShell(ctx.executeFn, session, signal),
       )
     }
@@ -398,7 +398,7 @@ export async function runOnMount(
         stdin: opts.stdin ?? null,
         cwd: PathSpec.fromStrPath(session.cwd),
         vfs,
-        env: opts.env === undefined ? envSnapshot(session) : { ...opts.env },
+        env: opts.env === undefined ? envSnapshot(session) : ownRecord(opts.env),
         session: sessionView(session, context.frame.diagnostics),
         ...(registry.sessionProcesses === undefined
           ? {}

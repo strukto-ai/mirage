@@ -35,6 +35,21 @@ export class RevResult extends IOResult {
   fatalInput = false
 }
 
+async function* checkedRead(
+  path: PathSpec,
+  stat: (p: PathSpec) => Promise<FileStat>,
+  read: (p: PathSpec) => AsyncIterable<Uint8Array>,
+  io: RevResult,
+): AsyncIterable<Uint8Array> {
+  const [operand] = await splitInOrder([path], stat, 'rev')
+  if (typeof operand === 'string') {
+    io.exitCode = 1
+    await say(io, operand)
+    return
+  }
+  yield* read(path)
+}
+
 async function* revOutput(
   output: AsyncIterable<Uint8Array>,
   io: RevResult,
@@ -59,17 +74,18 @@ export async function revGeneric(
   // util-linux rev opens `-` as a file; only /dev/stdin is stdin.
   const inputStat = stdinStat(stat, false)
   const asciiOnly = !utf8Locale(ctx.env, true)
-  const [order, err]: [(PathSpec | string)[], string] = asciiOnly
-    ? [await splitInOrder(paths, inputStat, 'rev'), '']
+  const [readable, err] = asciiOnly
+    ? ([paths, ''] as const)
     : await splitReadable(paths, inputStat, 'rev')
-  const failed = order.filter((p) => typeof p === 'string')
-  if (failed.length === order.length && (err !== '' || failed.length > 0))
-    return [null, operandsIo(err + failed.join(''))]
-  stream = stdinStream(stream, ctx.stdin, false, false)
-  const io = new RevResult({ exitCode: Number(failed.length > 0) })
+  if (err !== '' && readable.length === 0) return [null, operandsIo(err)]
+  const io = new RevResult()
+  const inputRead = stdinStream(stream, ctx.stdin, false, false)
+  const read = asciiOnly
+    ? (path: PathSpec) => checkedRead(path, inputStat, inputRead, io)
+    : inputRead
   const zero = new FlagView(ctx.flags, specOf('rev')).asBool('zero')
   const config = { zero, ascii_only: asciiOnly }
   const each = (source: ByteSource) => runStream('rev', config, source, ctx.signal)
-  const output = perOperand(order, stream, ctx.stdin, io, 'rev', each)
+  const output = perOperand(readable, read, ctx.stdin, io, 'rev', each)
   return errorsFirst([revOutput(output, io), io], err)
 }

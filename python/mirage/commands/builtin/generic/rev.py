@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from functools import partial
 
 from mirage.commands.builtin.utils.operands import (
@@ -23,6 +23,25 @@ from mirage.types import PathSpec, PolymorphicReadFn, StatFn
 
 class RevResult(IOResult):
     fatal_input: bool = False
+
+
+async def _checked_read(
+    path: PathSpec,
+    stat: StatFn,
+    read: Callable[[PathSpec], AsyncIterator[bytes]],
+    io: RevResult,
+) -> AsyncIterator[bytes]:
+    (operand,) = await split_in_order([path], stat, "rev")
+    if isinstance(operand, bytes):
+        io.exit_code = 1
+        await say(io, operand)
+        return
+    source = read(operand)
+    try:
+        async for chunk in source:
+            yield chunk
+    finally:
+        await close_quietly(source)
 
 
 async def _rev_output(
@@ -61,21 +80,19 @@ async def rev_generic(
     # util-linux rev opens `-` as a file; only /dev/stdin is stdin.
     stat = stdin_stat(stat, dash=False)
     ascii_only = not utf8_locale(ctx.env, unset=True)
-    order: list[PathSpec] | list[PathSpec | bytes]
-    if ascii_only:
-        order = await split_in_order(paths, stat, "rev")
-        err = b""
-    else:
-        order, err = await split_readable(paths, stat, "rev")
-    failed = [p for p in order if isinstance(p, bytes)]
-    if len(failed) == len(order) and (err or failed):
-        err += b"".join(failed)
-        return None, IOResult(exit_code=1, stderr=err)
-    io = RevResult(exit_code=int(bool(failed)))
+    io = RevResult()
     read = stdin_stream(stream, ctx.stdin, dash=False)
+    if ascii_only:
+        readable = paths
+        err = b""
+        read = partial(_checked_read, stat=stat, read=read, io=io)
+    else:
+        readable, err = await split_readable(paths, stat, "rev")
+    if err and not readable:
+        return None, IOResult(exit_code=1, stderr=err)
     zero = FlagView(ctx.flags, spec=SPECS["rev"]).as_bool("zero")
     each = partial(run_stream, "rev", {"zero": zero, "ascii_only": ascii_only})
-    output = per_operand(order, read, ctx.stdin, io, "rev", each)
+    output = per_operand(readable, read, ctx.stdin, io, "rev", each)
     return await errors_first((_rev_output(output, io), io), err)
 
 
