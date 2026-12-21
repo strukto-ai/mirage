@@ -869,10 +869,26 @@ def _child(
     return _expand(document, value, stack, budget, depth + 1)
 
 
+def decoded_part(part: str) -> str:
+    """A pointer part percent-decoded (RFC 6901 in a URI fragment); one that
+    is not valid UTF-8, or holds a stray ``%``, stays as written.
+
+    Args:
+        part (str): the part as the ``$ref`` spells it.
+    """
+    if re.search(r"%(?![0-9A-Fa-f]{2})", part):
+        return part
+    try:
+        return unquote(part, errors="strict")
+    except UnicodeDecodeError as error:
+        logger.debug("keeping $ref part %s as written: %s", part, error)
+        return part
+
+
 def _pointer(document: Mapping[str, Any], ref: str) -> Any:
     current: Any = document
     for part in ref[2:].split("/"):
-        key = unquote(part).replace("~1", "/").replace("~0", "~")
+        key = decoded_part(part).replace("~1", "/").replace("~0", "~")
         if isinstance(current, dict) and key in current:
             current = current[key]
         elif (

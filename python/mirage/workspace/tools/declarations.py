@@ -15,8 +15,8 @@
 import math
 import re
 from collections.abc import Mapping
-from urllib.parse import unquote
 
+from mirage.core.openapi.spec import decoded_part
 from mirage.core.render.json import ecma_json_text
 from mirage.types import JsonValue
 from mirage.workspace.tools.search.types import Operation
@@ -74,8 +74,8 @@ def local_target(
     if not isinstance(ref, str) or not (ref + "/").startswith("#/"):
         return None
     node: JsonValue | Mapping[str, JsonValue] = root
-    for part in ref.split("/")[1:]:
-        key = unquote(part).replace("~1", "/").replace("~0", "~")
+    for part in decoded_part(ref).split("/")[1:]:
+        key = part.replace("~1", "/").replace("~0", "~")
         if isinstance(node, Mapping):
             node = node.get(key)
         elif isinstance(node, list) and re.fullmatch(
