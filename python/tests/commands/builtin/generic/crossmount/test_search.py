@@ -932,7 +932,8 @@ async def _records_workspace(
         )
     setup = await ws.shell(
         "printf 'Alpha\\nNEEDLE custom\\n' > /custom/note.md; "
-        "printf 'Gamma\\nNEEDLE ram\\n' > /ram/note.md; touch /ram/empty"
+        "printf 'Gamma\\nNEEDLE ram\\n' > /ram/note.md; touch /ram/empty; "
+        "printf 'quiet\\n' > /ram/rules"
     )
     assert setup.exit_code == 0
     return ws
@@ -993,8 +994,25 @@ async def test_other_grep_forms_keep_the_runs_bytes(line):
     ws = await _records_workspace([CUSTOM_RECORD])
     try:
         result = await ws.shell(line)
-        assert result.stdout.startswith(CUSTOM_RECORD)
-        assert not result.stdout[len(CUSTOM_RECORD) :].startswith(b"\n")
+        rest = result.stdout.removeprefix(CUSTOM_RECORD)
+        assert rest != result.stdout and rest and not rest.startswith(b"\n")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rules", ["/ram/empty", "/ram/rules"])
+async def test_an_exclusion_file_keeps_the_runs_bytes_even_when_empty(rules):
+    ws = await _records_workspace([CUSTOM_RECORD])
+    try:
+        result = await ws.shell(
+            f"grep -i --exclude-from={rules} needle {TWO_RUNS}"
+        )
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            0,
+            CUSTOM_RECORD + RAM_RECORD,
+            None,
+        )
     finally:
         await ws.close()
 

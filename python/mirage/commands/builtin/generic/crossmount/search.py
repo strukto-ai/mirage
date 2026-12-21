@@ -143,11 +143,7 @@ def _separates_grep_records(request: SearchRequest) -> bool:
         return False
     if any(is_stdin(path) for path in request.paths):
         return False
-    return all(
-        name in _RECORD_SWITCHES
-        for name, value in request.flags.items()
-        if value is not None and value is not False and value != []
-    )
+    return all(name in _RECORD_SWITCHES for name in request.flags)
 
 
 def _admit_grep(

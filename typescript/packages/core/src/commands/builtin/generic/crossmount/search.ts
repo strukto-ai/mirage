@@ -93,10 +93,7 @@ function separatesGrepRecords(request: SearchRequest): boolean {
   if (request.name !== 'grep' || request.texts.length === 0 || request.paths.length < 2)
     return false
   if (request.paths.some((path) => isStdin(path))) return false
-  return Object.entries(request.flags).every(
-    ([name, value]) =>
-      value === false || (Array.isArray(value) && value.length === 0) || RECORD_SWITCHES.has(name),
-  )
+  return Object.keys(request.flags).every((name) => RECORD_SWITCHES.has(name))
 }
 
 function admitGrep(

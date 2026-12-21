@@ -858,7 +858,8 @@ async function recordsWorkspace(
   }
   const setup = await ws.shell(
     "printf 'Alpha\\nNEEDLE custom\\n' > /custom/note.md; " +
-      "printf 'Gamma\\nNEEDLE ram\\n' > /ram/note.md; touch /ram/empty",
+      "printf 'Gamma\\nNEEDLE ram\\n' > /ram/note.md; touch /ram/empty; " +
+      "printf 'quiet\\n' > /ram/rules",
   )
   expect(setup.exitCode).toBe(0)
   return ws
@@ -911,11 +912,31 @@ it.each([
   try {
     const result = await ws.shell(line)
     expect(result.stdoutText.startsWith(CUSTOM_RECORD)).toBe(true)
-    expect(result.stdoutText.slice(CUSTOM_RECORD.length).startsWith('\n')).toBe(false)
+    const rest = result.stdoutText.slice(CUSTOM_RECORD.length)
+    expect(rest).not.toBe('')
+    expect(rest.startsWith('\n')).toBe(false)
   } finally {
     await ws.close()
   }
 })
+
+// Twin of test_an_exclusion_file_keeps_the_runs_bytes_even_when_empty.
+it.each(['/ram/empty', '/ram/rules'])(
+  'keeps the runs’ bytes under an exclusion file %s',
+  async (rules) => {
+    const ws = await recordsWorkspace([encodeText(CUSTOM_RECORD)])
+    try {
+      const result = await ws.shell(`grep -i --exclude-from=${rules} needle ${TWO_RUNS}`)
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        0,
+        `${CUSTOM_RECORD}${RAM_RECORD}`,
+        '',
+      ])
+    } finally {
+      await ws.close()
+    }
+  },
+)
 
 // Twin of test_plain_grep_separates_only_records_a_later_run_follows.
 it.each([
