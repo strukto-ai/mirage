@@ -53,17 +53,81 @@ def _union(parts: list[str]) -> str:
     return " | ".join(dict.fromkeys(parts))
 
 
+def _intersection(parts: list[str]) -> str:
+    known = [part for part in dict.fromkeys(parts) if part != "unknown"]
+    if len(known) > 1:
+        known = [f"({part})" if " | " in part else part for part in known]
+    return " & ".join(known) or "unknown"
+
+
+def local_target(
+    root: Mapping[str, JsonValue], ref: JsonValue
+) -> "JsonValue | Mapping[str, JsonValue]":
+    """What a local ``$ref`` such as ``#/$defs/Page`` names in ``root``,
+    array indices included; None when it names nothing.
+
+    Args:
+        root (Mapping[str, JsonValue]): the schema the ref points into.
+        ref (JsonValue): the value of a schema's ``$ref``.
+    """
+    if not isinstance(ref, str) or not (ref + "/").startswith("#/"):
+        return None
+    node: JsonValue | Mapping[str, JsonValue] = root
+    for part in ref.split("/")[1:]:
+        if isinstance(node, Mapping):
+            node = node.get(part.replace("~1", "/").replace("~0", "~"))
+        elif isinstance(node, list) and re.fullmatch(
+            r"0|[1-9][0-9]{0,8}", part
+        ):
+            node = node[int(part)] if int(part) < len(node) else None
+        else:
+            return None
+    return node
+
+
 class _Types:
     """Bound traversal separately from output, even for recursive schemas."""
 
-    def __init__(self) -> None:
+    def __init__(self, root: Mapping[str, JsonValue], refs: int) -> None:
+        self.root = root
         self.left = _NODES
+        # The idle budget: refs and allOf never crowd out plain arguments.
+        self.spare = refs
+        self.open: list[JsonValue] = []
+
+    def composed(self, schema: Mapping[str, JsonValue], depth: int) -> str:
+        """A schema with a ``$ref`` or ``allOf``: everything it must match.
+
+        Args:
+            schema (Mapping[str, JsonValue]): the schema.
+            depth (int): how deep the schema sits.
+        """
+        ref, every = schema.get("$ref"), schema.get("allOf")
+        branches: list[JsonValue | Mapping[str, JsonValue]] = (
+            list(every) if isinstance(every, list) else []
+        )
+        if ref is not None and ref not in self.open:
+            branches.insert(0, local_target(self.root, ref))
+        outermost = not self.open
+        if outermost:
+            self.left, self.spare = self.spare, self.left
+        self.open.append(ref)
+        parts = [
+            self.render(branch, depth + 1) for branch in branches[: self.left]
+        ]
+        self.open.pop()
+        if outermost:
+            self.left, self.spare = self.spare, self.left
+        own = {k: v for k, v in schema.items() if k not in ("$ref", "allOf")}
+        return _intersection([*parts, self.render(own, depth)])
 
     def render(
         self, schema: "JsonValue | Mapping[str, JsonValue]", depth: int = 0
     ) -> str:
         if not isinstance(schema, Mapping) or depth >= 12 or not self.left:
             return "unknown"
+        if "$ref" in schema or "allOf" in schema:
+            return self.composed(schema, depth)
         self.left -= 1
         if "const" in schema:
             return _literal(schema["const"])
@@ -126,8 +190,11 @@ class _Types:
 
 
 def _type_of(schema: Mapping[str, JsonValue]) -> str:
-    text = _Types().render(schema)
-    return text if len(text.encode()) <= _LIMIT else "unknown"
+    for refs in (_NODES, 0):
+        text = _Types(schema, refs).render(schema)
+        if len(text.encode()) <= _LIMIT:
+            return text
+    return "unknown"
 
 
 def declaration(function: Operation) -> str:

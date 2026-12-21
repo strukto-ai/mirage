@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import pytest
+
 from mirage.commands.cli.mcp.types import MCPTool
 from mirage.types import JsonValue
 from mirage.workspace.tools.declarations import declaration
@@ -156,9 +158,156 @@ def test_unknown_and_oversized_schemas() -> None:
             "properties": {"very_long": {"description": "猫" * 6000}},
         },
         {"type": "object", "properties": {str(n): {} for n in range(1000)}},
+        {
+            "$ref": "#/$defs/0",
+            "$defs": {
+                **{str(n): {"$ref": f"#/$defs/{n + 1}"} for n in range(20)},
+                "20": {"type": "string"},
+            },
+        },
     ]
     for schema in invalid:
         assert "(args: unknown)" in _cli(schema)
     recursive: dict[str, JsonValue] = {"type": "array"}
     recursive["items"] = recursive
     assert len(_cli(recursive)) < 300
+
+
+DATE: dict[str, JsonValue] = {
+    "type": "object",
+    "properties": {"year": {"type": "integer"}},
+    "required": ["year"],
+}
+DEFS: dict[str, JsonValue] = {
+    "Date": DATE,
+    "a/b~1c": {"type": "string"},
+    "Alias": {"$ref": "#/$defs/Date"},
+    "Node": {
+        "type": "object",
+        "properties": {
+            "kids": {"type": "array", "items": {"$ref": "#/$defs/Node"}},
+            "name": {"type": "string"},
+        },
+    },
+    "Choice": {"anyOf": [{"type": "number"}, {"type": "string"}]},
+}
+
+
+@pytest.mark.parametrize(
+    ("schema", "expected"),
+    [
+        ({"$ref": "#/$defs/Date"}, "{ year: number; }"),
+        (
+            {"anyOf": [{"$ref": "#/$defs/Date"}, {"type": "null"}]},
+            "{ year: number; } | null",
+        ),
+        ({"$ref": "#/$defs/a~1b~01c"}, "string"),
+        ({"$ref": "#/$defs/Alias"}, "{ year: number; }"),
+        ({"$ref": "#/$defs/Choice/anyOf/1"}, "string"),
+        ({"$ref": "#/$defs/Choice/anyOf/2"}, "unknown"),
+        ({"$ref": "#/$defs/Choice/anyOf/" + "9" * 5000}, "unknown"),
+        ({"$ref": "#/$defs/Choice/anyOf/length"}, "unknown"),
+        (
+            {"$ref": "#/$defs/Node"},
+            "{ kids?: Array<unknown>; name?: string; }",
+        ),
+        ({"$ref": "#"}, "{ v?: unknown; }"),
+        ({"$ref": "#Date"}, "unknown"),
+        ({"$ref": 7, "allOf": 7, "type": "string"}, "string"),
+        ({"$ref": "#/$defs/Gone", "type": "string"}, "string"),
+        (
+            {
+                "$ref": "#/$defs/Date",
+                "properties": {"zone": {"$ref": "#/$defs/Date"}},
+            },
+            "{ year: number; } & { zone?: { year: number; }; }",
+        ),
+        (
+            {"allOf": [{"$ref": "#/$defs/Date"}], "type": "object"},
+            "{ year: number; } & { [key: string]: unknown; }",
+        ),
+        (
+            {
+                "allOf": [{"type": "string"}, {"enum": ["cash", None]}],
+                "type": "string",
+            },
+            'string & ("cash" | null)',
+        ),
+        (
+            {
+                "allOf": [{"$ref": "#/$defs/Date"}],
+                "oneOf": [{"type": "string"}, {"type": "null"}],
+            },
+            "{ year: number; } & (string | null)",
+        ),
+        (
+            {"allOf": [{"$ref": "#/$defs/Choice"}, {"minLength": 1}]},
+            "number | string",
+        ),
+        ({"allOf": [{"minLength": 1}]}, "unknown"),
+    ],
+)
+def test_references_and_all_of(
+    schema: dict[str, JsonValue], expected: str
+) -> None:
+    text = _cli({"properties": {"v": schema}, "$defs": DEFS})
+    assert f"(args: {{ v?: {expected}; }})" in text
+
+
+def test_output_schema_follows_references() -> None:
+    schema: dict[str, JsonValue] = {"type": "object"}
+    output: dict[str, JsonValue] = {
+        "type": "object",
+        "properties": {"start": {"$ref": "#/$defs/Date"}},
+        "$defs": DEFS,
+    }
+    tool = MCPTool("next", "", schema, {}, {"outputSchema": output})
+    text = declaration(
+        ToolFunction(
+            "mcp__cal__next",
+            ("cal", "next"),
+            "",
+            schema,
+            json_words,
+            operation=tool,
+        )
+    )
+    assert "CallToolResult<{ start?: { year: number; }; }>" in text
+
+
+def test_references_never_crowd_out_plain_arguments() -> None:
+    wide: JsonValue = {
+        "type": "object",
+        "properties": {f"k{n}": {"type": "string"} for n in range(300)},
+    }
+    text = _cli(
+        {
+            "properties": {
+                "a": {"$ref": "#/$defs/Alias"},
+                "b": {"$ref": "#/$defs/Wide"},
+                "z": {"enum": list(range(400))},
+            },
+            "$defs": {"Alias": {"$ref": "#/$defs/Wide"}, "Wide": wide},
+        }
+    )
+    assert "a?: { k0?: string;" in text
+    assert "b?: unknown;" in text
+    assert "398 | 399;" in text
+
+
+def test_oversized_references_keep_the_plain_type() -> None:
+    long: JsonValue = {
+        "type": "object",
+        "properties": {"x": {"description": "y" * 9000, "type": "string"}},
+    }
+    text = _cli(
+        {
+            "properties": {
+                "a": {"$ref": "#/$defs/Long"},
+                "b": {"$ref": "#/$defs/Long"},
+                "id": {"type": "string"},
+            },
+            "$defs": {"Long": long},
+        }
+    )
+    assert "(args: { a?: unknown; b?: unknown; id?: string; })" in text

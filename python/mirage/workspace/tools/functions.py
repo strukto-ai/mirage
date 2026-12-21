@@ -79,6 +79,7 @@ from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.node.admission import resolved
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.tools.constants import MCP_TOOL_NAMES, TOOL_NAMES
+from mirage.workspace.tools.declarations import local_target
 from mirage.workspace.tools.registry import (
     ToolRegistry,
     ToolRevision,
@@ -1256,7 +1257,7 @@ def _composing(root: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
         part, through = stack.pop()
         found.append(part)
         ref = part.get("$ref")
-        target = _local(root, ref) if isinstance(ref, str) else None
+        target = local_target(root, ref)
         if (
             isinstance(ref, str)
             and ref not in through
@@ -1273,28 +1274,6 @@ def _composing(root: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
         if isinstance(members, list):
             stack.extend((m, through) for m in members if isinstance(m, dict))
     return found
-
-
-def _local(root: JsonValue, ref: str) -> JsonValue:
-    """The node a local JSON pointer such as ``#/$defs/Page`` names in
-    ``root``, array indices included; None when it names none."""
-    if not ref.startswith("#"):
-        return None
-    node = root
-    for raw in ref[1:].split("/")[1:]:
-        step = raw.replace("~1", "/").replace("~0", "~")
-        if isinstance(node, dict) and step in node:
-            node = node[step]
-        elif (
-            isinstance(node, list)
-            and step.isascii()
-            and step.isdigit()
-            and int(step) < len(node)
-        ):
-            node = node[int(step)]
-        else:
-            return None
-    return node
 
 
 def _validate_arguments(
