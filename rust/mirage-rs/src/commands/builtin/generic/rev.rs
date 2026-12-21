@@ -10,6 +10,8 @@ struct Config {
     /// -0: NUL ends a line instead of a newline.
     #[serde(default)]
     zero: bool,
+    #[serde(default)]
+    ascii_only: bool,
 }
 
 pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
@@ -18,32 +20,42 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         records: Records::default(),
         remaining: None,
         busy: false,
+        ascii_only: config.ascii_only,
+        invalid_input: false,
         terminator: if config.zero { 0 } else { b'\n' },
     }))
 }
 
 /// util-linux rev: each line's characters in reverse order, its newline
-/// kept where it was. A byte that is no part of a UTF-8 character reads
-/// as U+FFFD, one per maximal invalid run, as the hosts always decoded it.
+/// kept where it was. In the C locale a non-ASCII byte ends the run.
 struct Rev {
     /// The start of a line the input has not ended yet.
     records: Records,
     remaining: Option<usize>,
     busy: bool,
+    ascii_only: bool,
+    invalid_input: bool,
     terminator: u8,
 }
 
 impl Rev {
-    fn pump(&mut self, out: &mut Vec<u8>) {
+    fn pump(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         let limit = out.len().saturating_add(WORK);
         while out.len() < limit {
             let Take::Record((line, terminated)) = self.records.peek_span(self.terminator) else {
                 self.busy = false;
-                return;
+                return if self.invalid_input {
+                    Err(StreamError::refusal(
+                        b"rev: fgetwc() failed: Invalid or incomplete multibyte or wide character",
+                        1,
+                    ))
+                } else {
+                    Ok(())
+                };
             };
             let remaining = self.remaining.get_or_insert(line.len());
             let start = remaining.saturating_sub(limit - out.len());
-            if line[start..*remaining].is_ascii() {
+            if self.ascii_only || line[start..*remaining].is_ascii() {
                 out.extend(line[start..*remaining].iter().rev());
                 *remaining = start;
             } else {
@@ -55,7 +67,7 @@ impl Rev {
             }
             if *remaining != 0 || out.len() == limit {
                 self.busy = true;
-                return;
+                return Ok(());
             }
             if terminated {
                 out.push(self.terminator);
@@ -64,21 +76,28 @@ impl Rev {
             self.records.advance();
         }
         self.busy = true;
+        Ok(())
     }
 }
 
 impl Stream for Rev {
     fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
-        self.records.push(input).map_err(|_| {
+        let mut valid = input;
+        if self.ascii_only && !input.is_ascii() {
+            let invalid = input.iter().position(|byte| !byte.is_ascii()).unwrap();
+            valid = &input[..invalid];
+            self.invalid_input = true;
+        }
+        self.records.push(valid).map_err(|_| {
             StreamError::refusal(b"rev: cannot allocate 4 bytes: Cannot allocate memory", 1)
         })?;
-        self.pump(out);
-        Ok(())
+        self.pump(out)
     }
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        self.records.end();
-        self.pump(out);
-        Ok(())
+        if !self.invalid_input {
+            self.records.end();
+        }
+        self.pump(out)
     }
 
     fn busy(&self) -> bool {
@@ -86,8 +105,7 @@ impl Stream for Rev {
     }
 
     fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
-        self.pump(out);
-        Ok(())
+        self.pump(out)
     }
 }
 
@@ -113,6 +131,20 @@ mod tests {
     fn zero_ends_a_line_at_nul() {
         let chunks: [&[u8]; 2] = [b"ab\ncd\0e", b"f\0g"];
         assert_eq!(run("rev", r#"{"zero": true}"#, &chunks).0, b"dc\nba\0fe\0g");
+    }
+
+    #[test]
+    fn c_locale_reports_invalid_input_after_draining_complete_records() {
+        let mut stream = open(br#"{"ascii_only": true}"#).unwrap();
+        let record_count = WORK / 3 + 1;
+        let mut input = b"xy\n".repeat(record_count);
+        input.extend_from_slice(b"partial\xff");
+        let mut out = Vec::new();
+        stream.feed(&input, &mut out).unwrap();
+        assert!(stream.busy());
+        let error = stream.drain(&mut out).unwrap_err();
+        assert_eq!(error.status, 1);
+        assert_eq!(out, b"yx\n".repeat(record_count));
     }
 
     #[test]

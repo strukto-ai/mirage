@@ -34,6 +34,7 @@ import { readFailExitCode } from '../../../spec/usage.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { parseFlags as parseGrepFlags } from '../grep.ts'
+import { RevResult } from '../rev.ts'
 import { groupLine } from '../../grep_binary.ts'
 import { betweenFiles as rgBetweenFiles, parseFlags as parseRgFlags } from '../rg.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
@@ -307,6 +308,7 @@ export function streamOperands(
           if (branch.decision !== null) io.decision = branch.decision
           records.push(branch.records)
         }
+        if (branch instanceof RevResult && branch.fatalInput) break
         start()
       }
       io.records = records.every((found) => found !== null)

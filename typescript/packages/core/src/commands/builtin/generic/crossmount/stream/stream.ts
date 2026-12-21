@@ -21,6 +21,9 @@ import { revoiceFsErrorLine } from '../../../../../errors/render.ts'
 import { LINE_STREAM_COMMANDS } from '../constants.ts'
 import { Cmd, type CrossResult, type RunSingle } from '../types.ts'
 import type { FlagValue } from '../../../../spec/types.ts'
+import { specOf } from '../../../../spec/builtins.ts'
+import { FlagView } from '../../../../spec/flag_view.ts'
+import { recordSeparator } from '../../../utils/lines.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -29,17 +32,13 @@ function hasActiveFlags(flagKwargs: Record<string, FlagValue>): boolean {
   return Object.values(flagKwargs).some((v) => v !== false)
 }
 
-// One operand's bytes, its last line ended where the file ends: what a line
-// reader sees at a file boundary, so `ab` followed by the next file's `cd` is
-// two lines, the way the single-mount commands join their operands. Mirrors
-// Python's _line_ended.
-async function* lineEnded(source: ByteSource): AsyncIterable<Uint8Array> {
-  let last = 0x0a
+async function* recordEnded(source: ByteSource, separator: number): AsyncIterable<Uint8Array> {
+  let last = separator
   for await (const chunk of asyncChain([source])) {
-    if (chunk.byteLength > 0) last = chunk[chunk.byteLength - 1] ?? 0x0a
+    if (chunk.byteLength > 0) last = chunk[chunk.byteLength - 1] ?? separator
     yield chunk
   }
-  if (last !== 0x0a) yield Uint8Array.of(0x0a)
+  if (last !== separator) yield Uint8Array.of(separator)
 }
 
 // The per-operand fetch is a native Cmd.CAT sub-run, so its error lines
@@ -112,8 +111,15 @@ export async function runStream(
       await finish()
       return [null, result]
     }
-    if (LINE_STREAM_COMMANDS.has(cmdName) && sources.length > 0)
-      sources = [...sources.slice(0, -1).map(lineEnded), ...sources.slice(-1)]
+    if (LINE_STREAM_COMMANDS.has(cmdName) && sources.length > 1) {
+      const separator = recordSeparator(
+        cmdName === Cmd.CUT && new FlagView(flagKwargs, specOf('cut')).asBool('zero_terminated'),
+      )
+      sources = [
+        ...sources.slice(0, -1).map((source) => recordEnded(source, separator)),
+        ...sources.slice(-1),
+      ]
+    }
     const body: ByteSource = asyncChain(sources)
     if (cmdName === Cmd.CAT && !hasActiveFlags(flagKwargs)) out = body
     else
