@@ -2569,15 +2569,30 @@ export class Dispatcher {
       throw e
     }
     return readHitADir(
-      (p) => this.lstat(prober, p),
+      (p) => this.lstat(prober, p, isEnoent(err)),
       followed === path.virtual ? path : PathSpec.fromStrPath(followed),
       err,
     )
   }
 
   /** The entry at `path` itself, as lstat answers; throws when nothing is there. */
-  private async lstat(caller: Caller | undefined, path: PathSpec): Promise<FileStat> {
-    const [row] = await this.dispatch('stat', path, [], { nofollow: true }, undefined, caller)
+  private async lstat(
+    caller: Caller | undefined,
+    path: PathSpec,
+    missing: boolean,
+  ): Promise<FileStat> {
+    const probe = missing
+      ? this.namespace.tryMountFor(path.virtual)?.cacheManager?.probedStat(path)
+      : null
+    const fresh = probe?.type === FileType.FILE
+    const [row] = await this.dispatch(
+      'stat',
+      path,
+      [],
+      { nofollow: true, fresh },
+      undefined,
+      caller,
+    )
     if (!(row instanceof FileStat)) throw enoent(path)
     return row
   }

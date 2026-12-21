@@ -290,15 +290,19 @@ describe('the abort guard', () => {
 })
 
 describe('fileSize', () => {
-  it.each([false, true])('does not refresh unknown sizes, opened=%s', async (opened) => {
-    const row = stat()
+  it.each([
+    [null, false, false],
+    [null, true, false],
+    [0, true, true],
+  ] as const)('skips refresh for size=%s, opened=%s, seeking=%s', async (size, opened, seeking) => {
+    const row = stat({ size })
     const dispatch: DispatchFn = (name, _path, _args, kwargs = {}) => {
       expect(kwargs.fresh).not.toBe(true)
       return Promise.resolve([name === 'read' ? null : row, new IOResult()])
     }
     const ctx = contextFor(dispatch)
     await setMountGate('/', MountMode.WRITE, async () => {
-      expect(await fileSize(commandFiles(ctx), ctx, opened)(at('/f'))).toBeNull()
+      expect(await fileSize(commandFiles(ctx), ctx, opened, seeking)(at('/f'))).toBeNull()
     })
   })
 
@@ -364,11 +368,13 @@ class ResizedRAM extends RAMVFS {
 }
 
 it.each([
-  ['tail -c 2', 'fg'],
-  ['wc -c', '7 /m/f\n'],
-])('a fingerprint alone cannot pin the opened size for %s', async (command, expected) => {
+  ['tail -c 2', 'abcde', 'fg'],
+  ['tail -c 2', '', 'fg'],
+  ['wc -c', 'abcde', '7 /m/f\n'],
+  ['wc -c', '', '7 /m/f\n'],
+])('%s sees growth from "%s" despite a fingerprint', async (command, initial, expected) => {
   const vfs = new ResizedRAM()
-  vfs.store.files.set('/f', ENC.encode('abcde'))
+  vfs.store.files.set('/f', ENC.encode(initial))
   const ws = new Workspace({ '/m': vfs })
   open.push(ws)
   const result = await ws.shell(`${command} /m/f`)
@@ -421,6 +427,46 @@ it.each([
   expect(DEC.decode((await ws.shell('wc -c /m/f')).stdout)).toBe('5 /m/f\n')
   expect(vfs.probes).toBe(requests + 2)
 })
+
+it('tail reads an empty file without rechecking its seek size', async () => {
+  const vfs = new ProbedRAM(null)
+  vfs.store.files.set('/f', new Uint8Array())
+  const ws = new Workspace({ '/m': vfs })
+  open.push(ws)
+  const result = await ws.shell('tail -c 2 /m/f')
+  expect([result.exitCode, DEC.decode(result.stdout)]).toEqual([0, ''])
+  expect(vfs.windows).toEqual([[0, null, undefined]])
+  expect(vfs.probes).toBeLessThanOrEqual(2)
+})
+
+class MissingReadRAM extends ProbedRAM {
+  override read(path: PathSpec): never {
+    throw enoent(path)
+  }
+}
+
+it.each([true, false])(
+  'rechecks a probed file after a missing read (directory=%s)',
+  async (directory) => {
+    const vfs = new MissingReadRAM(null)
+    vfs.store.files.set('/f', new Uint8Array())
+    const ws = new Workspace({ '/m': vfs })
+    open.push(ws)
+    await commandScope(async () => {
+      await ws.dispatch('stat', '/m/f')
+      if (directory) {
+        vfs.store.files.delete('/f')
+        vfs.store.dirs.add('/f')
+      }
+      await expect(ws.dispatch('read', '/m/f')).rejects.toMatchObject({
+        code: directory ? 'EISDIR' : 'ENOENT',
+      })
+      expect(vfs.probes).toBe(2)
+      const current = (await ws.dispatch('stat', '/m/f')) as FileStat
+      expect(current.type).toBe(directory ? FileType.DIRECTORY : FileType.FILE)
+    })
+  },
+)
 
 it.each([true, false])('refreshes after a drop or explicit poll (drop=%s)', async (drop) => {
   const vfs = new ProbedRAM('v1')

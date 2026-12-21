@@ -283,11 +283,12 @@ class ResizedRAM(RAMVFS):
 @pytest.mark.parametrize(
     ("command", "expected"), [("tail -c 2", "fg"), ("wc -c", "7 /m/f\n")]
 )
+@pytest.mark.parametrize("initial", [b"abcde", b""])
 async def test_a_fingerprint_alone_cannot_pin_the_opened_size(
-    command, expected
+    command, expected, initial
 ):
     vfs = ResizedRAM()
-    vfs._store.files["/f"] = b"abcde"
+    vfs._store.files["/f"] = initial
     with Workspace({"/m": vfs}) as ws:
         result = await ws.shell(f"{command} /m/f")
         assert result.exit_code == 0
@@ -330,6 +331,46 @@ async def test_size_checks_reuse_only_this_commands_versioned_stat(
         result = await ws.shell("wc -c /m/f")
         assert await result.stdout_str() == "5 /m/f\n"
         assert vfs.probes == requests + 2
+
+
+@pytest.mark.asyncio
+async def test_tail_reads_an_empty_file_without_rechecking_its_seek_size():
+    vfs = ProbedRAM(None)
+    vfs._store.files["/f"] = b""
+    with Workspace({"/m": vfs}) as ws:
+        result = await ws.shell("tail -c 2 /m/f")
+        assert result.exit_code == 0
+        assert await result.stdout_str() == ""
+        assert vfs.windows == [(0, None, None)]
+        assert vfs.probes <= 2
+
+
+class MissingReadRAM(ProbedRAM):
+    def read(self, path, offset=0, size=None, version=None):
+        raise FileNotFoundError(path.virtual)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("directory", [True, False])
+async def test_a_missing_read_rechecks_a_probed_file(directory):
+    vfs = MissingReadRAM(None)
+    vfs._store.files["/f"] = b""
+    path = _path("/m/f")
+    with Workspace({"/m": vfs}) as ws:
+        async with command_scope():
+            await ws.dispatch("stat", path)
+            if directory:
+                del vfs._store.files["/f"]
+                vfs._store.dirs.add("/f")
+            with pytest.raises(
+                IsADirectoryError if directory else FileNotFoundError
+            ):
+                await ws.dispatch("read", path)
+            assert vfs.probes == 2
+            current, _ = await ws.dispatch("stat", path)
+            assert current.type == (
+                FileType.DIRECTORY if directory else FileType.FILE
+            )
 
 
 @pytest.mark.asyncio
@@ -955,9 +996,14 @@ async def test_opened_file_sizes_still_refuse_changed_and_pipe_sizes(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("opened", [False, True])
-async def test_unknown_sizes_do_not_refresh_backend_metadata(opened):
-    row = _st()
+@pytest.mark.parametrize(
+    ("size", "opened", "seeking"),
+    [(None, False, False), (None, True, False), (0, True, True)],
+)
+async def test_unused_sizes_do_not_refresh_backend_metadata(
+    size, opened, seeking
+):
+    row = _st(size=size)
 
     async def dispatch(name, path, /, **kwargs):
         assert not kwargs.get("fresh")
@@ -965,12 +1011,10 @@ async def test_unknown_sizes_do_not_refresh_backend_metadata(opened):
 
     ctx = _ctx(dispatch)
     with _on_mount():
-        assert (
-            await file_size(command_files(ctx), ctx, opened=opened)(
-                _path("/f")
-            )
-            is None
+        bound = file_size(
+            command_files(ctx), ctx, opened=opened, seeking=seeking
         )
+        assert await bound(_path("/f")) is None
 
 
 class TreeRAM(RAMVFS):

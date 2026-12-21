@@ -1887,7 +1887,9 @@ class Dispatcher:
         except CycleError:
             return False
         return await read_hit_a_dir(
-            functools.partial(self._lstat, prober),
+            functools.partial(
+                self._lstat, prober, missing=isinstance(exc, FileNotFoundError)
+            ),
             (
                 path
                 if followed == path.virtual
@@ -1896,16 +1898,26 @@ class Dispatcher:
             exc,
         )
 
-    async def _lstat(self, caller: Caller, path: PathSpec) -> FileStat:
+    async def _lstat(
+        self, caller: Caller, path: PathSpec, *, missing: bool
+    ) -> FileStat:
         """The entry at ``path`` itself, as lstat answers; raises when
         nothing is there.
 
         Args:
             caller (Caller): who asks.
             path (PathSpec): the path.
+            missing (bool): the read reported a missing file, so a live
+                file probe cannot rule out a replacement directory.
         """
+        fresh = False
+        if missing:
+            mount = self._namespace.try_mount_for(path.virtual)
+            manager = None if mount is None else mount.cache_manager
+            probe = None if manager is None else manager.probed_stat(path)
+            fresh = probe is not None and probe.type is FileType.FILE
         row, _ = await self.dispatch(
-            "stat", path, caller=caller, nofollow=True
+            "stat", path, caller=caller, nofollow=True, fresh=fresh
         )
         if not isinstance(row, FileStat):
             raise enoent(path)
