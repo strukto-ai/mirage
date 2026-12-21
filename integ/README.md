@@ -959,10 +959,10 @@ registered `grep`/`rg` handlers, including filters, depth, sorting and links.
 The target combines nested service mounts, a regular RAM mount, a child that
 serves metadata without search commands, and hidden descendants.
 `crossmount/service/native.json` also covers repeated operands, quiet stopping,
-errors, an existing custom aggregate registration, and one CLI invocation
-through dispatcher calls. A barrier proves native read preparation is bounded to
-four invocations; stream cases check partial failures, timeout cleanup and early
-pipe closure. Mutation commands and shared stdin retain serial execution.
+a grep run that ends without a newline, errors, an existing custom aggregate
+registration, and one CLI invocation through dispatcher calls. A barrier proves
+native read preparation is bounded to four invocations; stream cases check
+partial failures, timeout cleanup and early pipe closure. Mutation commands and shared stdin retain serial execution.
 The program cases cover program files read across mounts (`grep -f`, `sed -f`,
 `awk -f`, `jq --rawfile`). Both core shards discover this target from the
 manifest; the shared parity job also compares it and `ram-nested`. The existing `python/**`, `typescript/**`, and `integ/**`

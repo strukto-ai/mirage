@@ -120,6 +120,11 @@ export class CommandService extends RAMVFS {
             }
             return [slow(), new IOResult()]
           }
+          const operand = paths[0]
+          if (original.name === 'grep' && operand?.virtual.endsWith('.unterminated') === true) {
+            const out = new TextEncoder().encode(operand.rawPath + ':unterminated')
+            return [out, new IOResult()]
+          }
           if (original.name === 'rev' && paths[0]!.virtual.endsWith('.broken')) {
             async function* stream(): AsyncGenerator<Uint8Array> {
               yield new TextEncoder().encode('partial\n')

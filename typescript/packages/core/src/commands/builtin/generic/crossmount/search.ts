@@ -80,6 +80,25 @@ export interface SearchContext {
   readonly operandOrigin?: OperandOrigin | undefined
 }
 
+const RECORD_SWITCHES: ReadonlySet<string> = new Set(['ignore_case', 'line_number'])
+
+/**
+ * Whether the runs of this grep print plain records that a run's missing final
+ * newline must not join to the next run's first record. Only a plain grep
+ * qualifies: a pattern operand, two or more path operands, none of them
+ * standard input, and no option but -i and -n. Any other option keeps the
+ * runs' bytes as they are. Mirrors Python's `_separates_grep_records`.
+ */
+function separatesGrepRecords(request: SearchRequest): boolean {
+  if (request.name !== 'grep' || request.texts.length === 0 || request.paths.length < 2)
+    return false
+  if (request.paths.some((path) => isStdin(path))) return false
+  return Object.entries(request.flags).every(
+    ([name, value]) =>
+      value === false || (Array.isArray(value) && value.length === 0) || RECORD_SWITCHES.has(name),
+  )
+}
+
 function admitGrep(
   flags: GrepFlags,
   path: PathSpec,
@@ -386,6 +405,7 @@ export async function runSearch(
   }
   const footed = rg !== null && (rg.stats === true || rg.json === true)
   const separator = runSeparator(name, flags)
+  const separatesRecords = separatesGrepRecords(request)
   // Keep one copy of the startup diagnostics each native run repeats.
   // Planned discovery adds its directory ignore notes to the same list.
   const showIgnoreNotes = rg !== null && !rg.noMessages && rg.noIgnoreMessages !== true
@@ -405,6 +425,7 @@ export async function runSearch(
     const totals = new Totals()
     let footers = false
     let printed = false
+    let openRecord = false
     let refusal = false
     try {
       for await (const scope of scopes()) {
@@ -465,8 +486,10 @@ export async function runSearch(
           for await (const data of pieces) {
             if (data.byteLength === 0) continue
             if (first && printed && separator !== '') yield encodeText(separator)
+            if (first && openRecord) yield encodeText('\n')
             first = false
             printed = true
+            openRecord = separatesRecords && data[data.byteLength - 1] !== 0x0a
             yield data
           }
         } finally {

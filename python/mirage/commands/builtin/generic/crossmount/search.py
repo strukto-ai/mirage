@@ -125,6 +125,31 @@ class SearchContext:
     operand_origin: OperandOrigin | None = None
 
 
+_RECORD_SWITCHES = frozenset({"ignore_case", "line_number"})
+
+
+def _separates_grep_records(request: SearchRequest) -> bool:
+    """Whether the runs of this grep print plain records that a run's
+    missing final newline must not join to the next run's first record.
+
+    Only a plain grep qualifies: a pattern operand, two or more path
+    operands, none of them standard input, and no option but -i and -n.
+    Any other option keeps the runs' bytes as they are.
+
+    Args:
+        request (SearchRequest): the search as the line asked for it.
+    """
+    if request.name != "grep" or not request.texts or len(request.paths) < 2:
+        return False
+    if any(is_stdin(path) for path in request.paths):
+        return False
+    return all(
+        name in _RECORD_SWITCHES
+        for name, value in request.flags.items()
+        if value is not None and value is not False and value != []
+    )
+
+
 def _admit_grep(
     flags: GrepFlags,
     path: PathSpec,
@@ -486,6 +511,7 @@ async def run_search(
 
     footed = rg is not None and (rg.stats or rg.json)
     separator = run_separator(name, flags)
+    separates_records = _separates_grep_records(request)
     # Keep one copy of the startup diagnostics each native run repeats.
     # Planned discovery adds its directory ignore notes to the same list.
     show_ignore_notes = rg is not None and not (
@@ -509,6 +535,7 @@ async def run_search(
         totals = Totals()
         footers = False
         printed = False
+        open_record = False
         refused = False
         silent = bool(grep and grep.no_messages or rg and rg.no_messages)
         discovered = scopes()
@@ -595,8 +622,13 @@ async def run_search(
                                 continue
                             if first and printed and separator:
                                 yield separator
+                            if first and open_record:
+                                yield b"\n"
                             first = False
                             printed = True
+                            open_record = (
+                                separates_records and not data.endswith(b"\n")
+                            )
                             yield data
                 finally:
                     # Recorded even when the reader stops inside this run,
