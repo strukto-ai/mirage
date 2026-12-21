@@ -34,6 +34,111 @@
         "stdout": "1\n2\n3\nrc=1\n1\n2\n3\nrc=1\n",
         "stderr": "rev: cannot open /data/nope.txt: No such file or directory\nrev: cannot open /data/sub/nope: No such file or directory\n"
       }
+    },
+    {
+      "id": "rev_c_locale_rejects_non_ascii",
+      "seq": 15000551,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'ab\\0cd\\0A\\377B\\0' > /data/rev_bad; printf 'never\\0' > /data/rev_after; LC_ALL=C rev -0 /data/rev_missing_before /data/rev_bad /data/rev_after /data/rev_missing_after",
+      "expect": {
+        "exit": 1,
+        "stdout": "ba\u0000dc\u0000",
+        "stderr": "rev: cannot open /data/rev_missing_before: No such file or directory\nrev: fgetwc() failed: Invalid or incomplete multibyte or wide character\n"
+      }
+    },
+    {
+      "id": "rev_c_locale_rejects_utf8_characters",
+      "seq": 15000552,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'ab\\nh\\303\\251\\n' | LANG=C.UTF-8 LC_ALL=C rev",
+      "expect": {
+        "exit": 1,
+        "stdout": "ba\n",
+        "stderr": "rev: fgetwc() failed: Invalid or incomplete multibyte or wide character\n"
+      }
+    },
+    {
+      "id": "rev_utf8_locale_reverses_nul_terminated_characters",
+      "seq": 15000553,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'h\\303\\251\\0ab' | LC_ALL=C.UTF-8 rev -0",
+      "expect": {
+        "exit": 0,
+        "stdout": "éh\u0000ba",
+        "stderr": ""
+      }
     }
   ]
 }

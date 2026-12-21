@@ -20,7 +20,11 @@ import { exists as sqlExists } from '../../core/sql/fs/exists.ts'
 import { mkdir as sqlMkdir } from '../../core/sql/fs/mkdir.ts'
 import { walk, type Walk } from '../../core/sql/path.ts'
 import { pwrite as sqlPwrite } from '../../core/sql/fs/pwrite.ts'
-import { read as sqlRead, batchRead as sqlBatchRead } from '../../core/sql/fs/read.ts'
+import {
+  read as sqlRead,
+  batchRead as sqlBatchRead,
+  readMany as sqlReadMany,
+} from '../../core/sql/fs/read.ts'
 import { readdir as sqlReaddir, readTree as sqlReadTree } from '../../core/sql/fs/readdir.ts'
 import { rename as sqlRename } from '../../core/sql/fs/rename.ts'
 import { rmR as sqlRmR } from '../../core/sql/fs/rm.ts'
@@ -42,7 +46,9 @@ import {
   PathSpec,
   VFSName,
   type CapacityResult,
+  type DirListing,
   type FileEntry,
+  type FileRead,
   type FileSearchQuery,
   type FileStat,
   type SetAttrFields,
@@ -51,7 +57,7 @@ import { stripSlash } from '../../utils/slash.ts'
 import { BaseVFS } from '../base.ts'
 import { charge, chargeBatch, type Charge, type StorageUsage } from '../capacity.ts'
 import { LOCAL_WALK_LIMIT } from '../constants.ts'
-import type { FileSearchControls, Handed, VFSStateBase } from '../types.ts'
+import type { FileSearchControls, Handed, ReadDirOptions, VFSStateBase } from '../types.ts'
 import type { SqlDriver } from './types.ts'
 
 export interface SqlVFSOptions {
@@ -164,8 +170,10 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     return sqlReadTree(this.accessor, path, handed?.limit)
   }
 
-  override readdir(path: PathSpec): Promise<FileStat[]> {
-    return sqlReaddir(this.accessor, path)
+  override readdir(path: PathSpec): Promise<FileStat[]>
+  override readdir(path: PathSpec, handed?: ReadDirOptions): Promise<FileStat[] | DirListing>
+  override readdir(path: PathSpec, handed?: ReadDirOptions): Promise<FileStat[] | DirListing> {
+    return sqlReaddir(this.accessor, path, handed)
   }
 
   override read(
@@ -185,6 +193,26 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     room: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
     return sqlBatchRead(this.accessor, paths, limit, room)
+  }
+
+  override windowedBatchesOnly(): boolean {
+    return this.readMany === SqlVFS.prototype.readMany
+  }
+
+  override batchesStats(): boolean {
+    return !this.windowedBatchesOnly()
+  }
+
+  override readMany(
+    paths: readonly PathSpec[],
+    options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+  ): AsyncIterable<FileRead> | null {
+    if (
+      options.firstLines === 0 ||
+      (options.firstLines === undefined && (!options.lastLines || paths.length < 2))
+    )
+      return null
+    return sqlReadMany(this.accessor, paths, options)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {

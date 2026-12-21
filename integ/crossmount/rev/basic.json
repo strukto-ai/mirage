@@ -34,6 +34,41 @@
         "stdout": "1\n2\n3\nssorc\nenilwen gniliart onssorc\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "xm_rev_c_locale_stops_after_invalid_input",
+      "seq": 963173,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'ok\\nA\\377B\\n' > /data2/rev_bad; printf 'never\\n' > /data/rev_after; LC_ALL=C rev /data/rev_missing_before /data2/rev_bad /data/rev_after /data2/rev_missing_after",
+      "expect": {
+        "exit": 1,
+        "stdout": "ko\n",
+        "stderr": "rev: cannot open /data/rev_missing_before: No such file or directory\nrev: fgetwc() failed: Invalid or incomplete multibyte or wide character\n"
+      }
     }
   ]
 }

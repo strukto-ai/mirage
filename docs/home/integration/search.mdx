@@ -247,6 +247,85 @@ metadata by naming the keyword parameters.
   reads each hit on demand.
 </Accordion>
 
+<Accordion title="Why does rg list parent folders on a remote mount?">
+  By default, [ripgrep checks parent folders for ignore rules](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md#automatic-filtering).
+  For example, `rg invoice /notes/2026` checks `/notes` because a rule in
+  `/notes/.ignore` could exclude drafts. On a remote mount, listing
+  `/notes` can take extra requests even if you have a search index.
+
+  If you want to include ignored files, use `-u` (`--no-ignore`). It skips
+  the parent checks and turns off automatic ignore rules inside the folder too.
+
+  ```bash
+  rg -u invoice /notes/2026
+  ```
+
+  If an agent writes the commands, choose where to set the default.
+
+  **One session, all mounts**
+
+  Define a shell function once, then run the agent's commands through
+  `agent.shell(...)`. The function adds `--no-ignore` when the agent runs `rg`.
+
+  <CodeGroup>
+  ```python Python
+  agent = await ws.session("agent")
+  await agent.shell('rg() { command rg --no-ignore "$@"; }')
+  ```
+
+  ```typescript TypeScript
+  const agent = await ws.session('agent')
+  await agent.shell('rg() { command rg --no-ignore "$@"; }')
+  ```
+  </CodeGroup>
+
+  **One mount, all sessions**
+
+  To include ignored files only on `/notes`, register a wrapper on that
+  mount. It adds `--no-ignore` before calling the built-in `rg`. Other
+  mounts keep their usual ignore rules.
+
+  <CodeGroup>
+  ```python Python
+  from copy import copy
+  from dataclasses import replace
+
+  from mirage import command, generic
+
+  rg = generic("rg")
+
+
+  @command("rg", vfs=None, spec=rg.spec)
+  async def notes_rg(accessor, paths, texts, ctx):
+      if "ignore" not in ctx.flags:
+          flags = copy(ctx.flags)
+          flags["no_ignore"] = True
+          ctx = replace(ctx, flags=flags)
+      return await rg.fn(accessor, paths, texts, ctx)
+
+
+  ws.mount("/notes").register_commands([notes_rg])
+  ```
+
+  ```typescript TypeScript
+  import { command, generic } from '@struktoai/mirage-node'
+
+  const rg = generic('rg')
+  const notesRg = command({
+    name: 'rg',
+    vfs: null,
+    spec: rg.spec,
+    fn(accessor, paths, texts, ctx) {
+      if (!('ignore' in ctx.flags)) ctx.flags.no_ignore = true
+      return rg.fn(accessor, paths, texts, ctx)
+    },
+  })
+
+  ws.mount('/notes').registerCommands(notesRg)
+  ```
+  </CodeGroup>
+</Accordion>
+
 ## Other ways to search
 
 ### `files_containing`

@@ -23,6 +23,9 @@ from mirage.commands.builtin.generic.crossmount.types import (
     CrossResult,
     RunSingle,
 )
+from mirage.commands.builtin.utils.lines import record_separator
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import read_fail_exit_code_from_line
 from mirage.concurrency.limiter import settle
@@ -43,23 +46,16 @@ def _has_active_flags(flag_kwargs: dict[str, FlagValue]) -> bool:
     return any(v not in (None, False) for v in flag_kwargs.values())
 
 
-async def _line_ended(source: ByteSource) -> AsyncIterator[bytes]:
-    """One operand's bytes, its last line ended where the file ends.
-
-    What a line reader sees at a file boundary: ``ab`` followed by the
-    next file's ``cd`` is two lines, the way the single-mount commands
-    join their operands.
-
-    Args:
-        source (ByteSource): the operand's bytes.
-    """
-    last = b"\n"
+async def _record_ended(
+    source: ByteSource, separator: bytes
+) -> AsyncIterator[bytes]:
+    last = separator
     async for chunk in async_chain([source]):
         if chunk:
             last = chunk[-1:]
         yield chunk
-    if last != b"\n":
-        yield b"\n"
+    if last != separator:
+        yield separator
 
 
 def _respell_fetch_stderr(
@@ -152,8 +148,16 @@ async def run_stream(
             await finish()
             return None, result
 
-        if cmd_name in LINE_STREAM_COMMANDS and sources:
-            ended: list[ByteSource] = [_line_ended(s) for s in sources[:-1]]
+        if cmd_name in LINE_STREAM_COMMANDS and len(sources) > 1:
+            separator = record_separator(
+                cmd_name == Cmd.CUT
+                and FlagView(flag_kwargs, spec=SPECS["cut"]).as_bool(
+                    "zero_terminated"
+                )
+            )
+            ended: list[ByteSource] = [
+                _record_ended(source, separator) for source in sources[:-1]
+            ]
             sources = ended + sources[-1:]
         body: ByteSource = async_chain(sources)
         final: IOResult | None = None

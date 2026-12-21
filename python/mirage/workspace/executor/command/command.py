@@ -698,13 +698,14 @@ async def _run_cross_mount(
         if find_expr is not None
         else cross_parsed.texts
     )
+    env = env_snapshot(session)
     cross_refusal = await loop_option_error(
         cmd_name,
         cross_parsed,
         Context(
             stdin=stdin,
             cwd=PathSpec.from_str_path(session.cwd),
-            env=env_snapshot(session),
+            env=env,
             vfs=files,
         ),
         functools.partial(_expand_operand, registry, namespace, session),
@@ -746,6 +747,7 @@ async def _run_cross_mount(
         execute_fn=execute_fn,
         follow=follow,
         find=find_expr,
+        env=env,
     )
     # A per-operand native run is single-mount by construction, so a
     # traversal operand holding nested mounts has to fan out inside

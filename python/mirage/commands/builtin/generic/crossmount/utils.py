@@ -32,6 +32,7 @@ from mirage.commands.builtin.generic.crossmount.types import (
 from mirage.commands.builtin.generic.grep import (
     parse_flags as parse_grep_flags,
 )
+from mirage.commands.builtin.generic.rev import RevResult
 from mirage.commands.builtin.generic.rg import (
     between_files as rg_between_files,
 )
@@ -386,6 +387,8 @@ async def stream_operands(
                     if branch.decision is not None:
                         io.decision = branch.decision
                     records.append(branch.records)
+                if isinstance(branch, RevResult) and branch.fatal_input:
+                    break
                 start()
             io.records = (
                 [

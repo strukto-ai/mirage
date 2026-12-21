@@ -528,6 +528,7 @@ async function runCrossMount(
     )
   let csFlags = csParsed.flagKwargs
   const csTexts = findExpr !== null ? rawArgv.slice(findExpr.start) : csParsed.texts
+  const env = envSnapshot(session)
   const csRefusal = await loopOptionError(
     cmdName,
     csParsed,
@@ -535,7 +536,7 @@ async function runCrossMount(
       stdin,
       flags: {},
       cwd: PathSpec.fromStrPath(session.cwd),
-      env: envSnapshot(session),
+      env,
       vfs: files,
     } satisfies Context,
     (path) => expandOperand(registry, namespace, session, path),
@@ -569,6 +570,7 @@ async function runCrossMount(
       ...(findExpr !== null ? { find: findExpr } : {}),
       ...opts,
       builtinSearch,
+      env,
     })
   // A per-operand native run is single-mount by construction, so a
   // traversal operand holding nested mounts has to fan out inside it,

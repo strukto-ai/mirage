@@ -55,6 +55,8 @@ export const FLUSH_BYTES = 1024 * 1024
  * driver lets them go, so a batch fetches its rows a run at a time.
  */
 export const READ_RUN_BYTES = 256 * 1024
+export const LINE_WINDOW_BYTES = 4096
+export const LISTING_SEED_ROWS = 1024
 
 /** The columns of `fs_inode` the ops read. */
 export const INODE_COLUMNS = ['ino', 'mode', 'size', 'mtime', 'mtime_nsec'] as const
@@ -237,6 +239,18 @@ export function rowsOf(count: number): string {
   return `SELECT ino, chunk_index, data,
     (SELECT i.size FROM fs_inode i WHERE i.ino = fs_data.ino) AS size
     FROM fs_data WHERE ${files} ORDER BY ino, chunk_index`
+}
+
+/** Use a SELECT prefix so the driver recognizes these windows as reads. */
+export function lineRowsOf(count: number): string {
+  const window =
+    'SELECT CAST(? AS BIGINT) AS ino, CAST(? AS BIGINT) AS first_chunk,' +
+    ' CAST(? AS BIGINT) AS last_chunk'
+  const windows = Array<string>(count).fill(window).join(' UNION ALL ')
+  return `SELECT ${columns('i')}, d.chunk_index, d.data
+    FROM (${windows}) w JOIN fs_inode i ON i.ino = w.ino
+    LEFT JOIN fs_data d ON d.ino = w.ino
+      AND d.chunk_index BETWEEN w.first_chunk AND w.last_chunk`
 }
 
 /** How many entries a batch of folders holds directly, counted no further

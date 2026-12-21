@@ -2263,6 +2263,12 @@ class Dispatcher:
             mount is None
             or mount.retiring
             or not mount.vfs.supports("read_many")
+            or (first_lines == 0 and not mount.vfs._batches_stats)
+            or (
+                first_lines is None
+                and last_lines is None
+                and mount.vfs._windowed_batches_only
+            )
             or not mount.vfs.supports("read")
             or mount.caches_reads
             or keeps_versions(mount.write)
@@ -2560,6 +2566,7 @@ class Dispatcher:
         if (
             not explicit
             and mount.vfs.supports("read_many")
+            and not mount.vfs._windowed_batches_only
             and mount.vfs.supports("read")
             and not mount.caches_reads
             and not keeps_versions(mount.write)

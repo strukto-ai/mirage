@@ -69,6 +69,76 @@
         "stdout": "h\nw\nf\nb\nb\nrc=1\n",
         "stderr": "cut: /data2/xpr_nope.txt: No such file or directory\n"
       }
+    },
+    {
+      "id": "xm_cut_zero_terminated_file_boundaries",
+      "seq": 963171,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'A\\0B\\0' > /data/cut_z_left; : > /data/cut_z_empty; printf 'C\\nD' > /data2/cut_z_right; printf 'E\\0' > /data/cut_z_last; LC_ALL=C cut -z -b1,3 /data/cut_z_left /data/cut_z_empty /data2/cut_z_right /data/cut_z_last",
+      "expect": {
+        "exit": 0,
+        "stdout": "A\u0000B\u0000CD\u0000E\u0000",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_cut_zero_terminated_utf8_field_boundaries",
+      "seq": 963172,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'h\\303\\251:1' > /data/cut_z_left; printf 'x\\ny:2\\0' > /data2/cut_z_right; LC_ALL=C.UTF-8 cut --zero-terminated -d : -f1 /data/cut_z_left /data2/cut_z_right",
+      "expect": {
+        "exit": 0,
+        "stdout": "hé\u0000x\ny\u0000",
+        "stderr": ""
+      }
     }
   ]
 }

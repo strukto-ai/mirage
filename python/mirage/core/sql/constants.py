@@ -55,6 +55,8 @@ FLUSH_BYTES = 1024 * 1024
 # rows a query answers stay alive beside the files built from them until
 # the driver lets them go, so a batch fetches its rows a run at a time.
 READ_RUN_BYTES = 256 * 1024
+LINE_WINDOW_BYTES = 4096
+LISTING_SEED_ROWS = 1024
 
 # The columns of ``fs_inode`` the ops read.
 INODE_COLUMNS: tuple[str, ...] = ("ino", "mode", "size", "mtime", "mtime_nsec")
@@ -245,6 +247,19 @@ def rows_of(count: int) -> str:
     return f"""SELECT ino, chunk_index, data,
     (SELECT i.size FROM fs_inode i WHERE i.ino = fs_data.ino) AS size
     FROM fs_data WHERE {files} ORDER BY ino, chunk_index"""
+
+
+def line_rows_of(count: int) -> str:
+    """Use a SELECT prefix so the driver recognizes these windows as reads."""
+    window = (
+        "SELECT CAST(? AS BIGINT) AS ino, CAST(? AS BIGINT) AS first_chunk,"
+        " CAST(? AS BIGINT) AS last_chunk"
+    )
+    windows = " UNION ALL ".join([window] * count)
+    return f"""SELECT {columns("i")}, d.chunk_index, d.data
+    FROM ({windows}) w JOIN fs_inode i ON i.ino = w.ino
+    LEFT JOIN fs_data d ON d.ino = w.ino
+      AND d.chunk_index BETWEEN w.first_chunk AND w.last_chunk"""
 
 
 def child_count_of(count: int) -> str:

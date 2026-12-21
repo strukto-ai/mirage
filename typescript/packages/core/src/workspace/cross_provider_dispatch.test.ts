@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it } from 'vitest'
 import { Command } from '../commands/config.ts'
+import { specOf } from '../commands/spec/builtins.ts'
 import { CommandSpec, Argument } from '../commands/spec/types.ts'
 import { IOResult } from '../io/types.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
@@ -45,6 +46,38 @@ function registerOnAll(ws: Workspace, prefixes: string[], rc: Command): void {
 }
 
 describe('cross-VFS dispatch (port of test_cross_provider_dispatch.py)', () => {
+  it('gives each native rev run its own copy of the inline environment', async () => {
+    const m1 = new RAMVFS()
+    const m2 = new RAMVFS()
+    seed(m1, '/a.txt', 'a')
+    seed(m2, '/b.txt', 'b')
+    const ws = makeWs({ '/m1': m1, '/m2': m2 })
+    try {
+      registerOnAll(
+        ws,
+        ['/m1', '/m2'],
+        new Command({
+          name: 'rev',
+          spec: specOf('rev'),
+          vfs: VFSName.RAM,
+          fn: (_accessor, _paths, _texts, ctx) => {
+            const env = ctx.env
+            if (env === undefined) throw new Error('expected command environment')
+            expect(Object.getPrototypeOf(env)).toBeNull()
+            expect(env.LC_ALL).toBe('C')
+            env.LC_ALL = 'changed'
+            return [ENC.encode('ok\n'), new IOResult()]
+          },
+        }),
+      )
+      const result = await ws.shell('LC_ALL=C rev /m1/a.txt /m2/b.txt')
+      expect(result.exitCode, result.stderrText).toBe(0)
+      expect(result.stdoutText).toBe('ok\nok\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('no-aggregate cross-mount returns exit 1 with "cross-mount not supported"', async () => {
     const m1 = new RAMVFS()
     const m2 = new RAMVFS()

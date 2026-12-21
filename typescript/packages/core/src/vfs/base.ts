@@ -270,6 +270,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return false
   }
 
+  /** @internal Whether readMany can answer metadata-only requests. */
+  batchesStats(): boolean {
+    return true
+  }
+
   /** Allow read-ahead without listing sizes. Bound readMany by inlineBytes
    * before downloading files, or, on a read-only hook, serve only small
    * files that fit the parallel window. See docs/home/integration/lines.mdx. */

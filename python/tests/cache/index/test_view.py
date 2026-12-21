@@ -998,6 +998,31 @@ async def test_failed_observation_recovery_cannot_touch_a_replacement_mount(
 
 
 @pytest.mark.asyncio
+async def test_guarded_refill_drops_a_listing_if_the_fetch_loses_its_generation(
+    monkeypatch,
+):
+    index = RAMIndexCacheStore()
+    view = IndexView(index, RAMFileCacheStore(), "/data", lambda p: True)
+    current = True
+    refill = index.refill_dir
+
+    async def after_write(*args, **kwargs):
+        nonlocal current
+        current = False
+        return await refill(*args, **kwargs)
+
+    token = await view.refill_token()
+    monkeypatch.setattr(index, "refill_dir", after_write)
+    assert (
+        await view.refill_dir(
+            "/data/a", [("old", _row())], token, current=lambda: current
+        )
+        is None
+    )
+    assert (await view.list_dir("/data/a")).entries is None
+
+
+@pytest.mark.asyncio
 async def test_listing_refill_recovers_a_failed_observation_scope(monkeypatch):
     index = RAMIndexCacheStore()
     view = IndexView(

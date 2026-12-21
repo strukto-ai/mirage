@@ -204,6 +204,11 @@ class BaseVFS:
         """Whether read_many always declines whole-file batches."""
         return False
 
+    @property
+    def _batches_stats(self) -> bool:
+        """Whether read_many can answer metadata-only requests."""
+        return True
+
     # Allow read-ahead without listing sizes. Bound read_many by inline_bytes
     # before downloading files, or, on a read-only hook, serve only small
     # files that fit the parallel window. See docs/home/integration/lines.mdx.

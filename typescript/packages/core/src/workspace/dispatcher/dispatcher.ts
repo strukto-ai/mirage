@@ -1787,6 +1787,10 @@ export class Dispatcher {
       mount === null ||
       mount.retiring ||
       !mount.vfs.supports('readMany') ||
+      (options.firstLines === 0 && !mount.vfs.batchesStats()) ||
+      (options.firstLines === undefined &&
+        options.lastLines === undefined &&
+        mount.vfs.windowedBatchesOnly()) ||
       !mount.vfs.supports('read') ||
       mount.cachesReads ||
       keepsVersions(mount.write) ||
@@ -2060,6 +2064,7 @@ export class Dispatcher {
     if (
       !explicit &&
       mount.vfs.supports('readMany') &&
+      !mount.vfs.windowedBatchesOnly() &&
       mount.vfs.supports('read') &&
       !mount.cachesReads &&
       !keepsVersions(mount.write) &&

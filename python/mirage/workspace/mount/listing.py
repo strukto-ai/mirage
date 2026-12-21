@@ -13,8 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from functools import partial
 
 from mirage.cache.index.store import IndexCacheStore
+from mirage.cache.index.view import IndexView
 from mirage.cache.index.warm import entry_or_warm
 from mirage.core.object_store.fs.readdir import walk_boundary, walk_key
 from mirage.errors.types import WalkDeclinedError
@@ -71,6 +73,7 @@ async def keep_listing(
     listed: list[FileStat] | DirListing,
     refill: str | None = None,
     fetched: dict[str, FileStat | None] | None = None,
+    seeds_current: Callable[[], bool] | None = None,
 ) -> list[str]:
     """Keep what a backend listed, and answer the children's paths.
 
@@ -89,6 +92,8 @@ async def keep_listing(
         fetched (dict[str, FileStat | None] | None): keys a lookup asks
             about; a rejected listing fills the rows it names and, when
             complete, drops the keys it proves absent.
+        seeds_current (Callable[[], bool] | None): whether the mount's
+            mutation generation still agrees with the seed fetch.
     """
     listing = listed if isinstance(listed, DirListing) else DirListing(listed)
     rows: list[tuple[str, FileStat]] = [
@@ -121,13 +126,20 @@ async def keep_listing(
             key, rows, window=listing.window, version=listing.version
         )
     stem = "" if key == "/" else key
+    refill_seed = (
+        partial(index.refill_dir, current=seeds_current)
+        if isinstance(index, IndexView)
+        else index.refill_dir
+    )
     for relative, children in listing.seeds.items():
+        if seeds_current is not None and not seeds_current():
+            break
         seeded: list[tuple[str, FileStat]] = [
             (row.name, row) for row in children
         ]
         folder = f"{stem}/{relative.strip('/')}"
         if refill is not None:
-            await index.refill_dir(
+            await refill_seed(
                 folder,
                 seeded,
                 refill,
