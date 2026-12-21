@@ -381,7 +381,7 @@ async fn joined(
         error,
         ..
     } = pass;
-    let error = error.map(|fail| {
+    let error = if let Some(fail) = error {
         let to_source = |at: usize| offsets.at(at.min(text.len()));
         let at = to_source(fail.at);
         let placed = fail.placed.as_deref().map(|placed| {
@@ -404,8 +404,10 @@ async fn joined(
         if let Some(from) = resumed(source, &heredocs, at) {
             first.echo_from(from);
         }
-        refusals(source, options, ended, kept, first)
-    });
+        Some(refusals(source, options, ended, kept, first, batch).await)
+    } else {
+        None
+    };
     place_comments(&mut root, &comments);
     root.start = root
         .children
@@ -461,15 +463,29 @@ struct Pass {
     error: Option<Fail>,
 }
 
-/// Keep the defensive budget for the whole pass. The parser's shared
-/// borrow of its cells must end before giving control back to the host.
 async fn parse_pass(source: &[u8], options: &Options, ended: bool, batch: usize) -> Pass {
+    let mut left = batch;
+    scan_statements(source, options, ended, batch, &mut left, None).await
+}
+
+/// A recovery scan starts on the next physical line and keeps only the
+/// error. Its scheduling allowance spans successive failures, while the
+/// defensive budget belongs to one scan and survives every pause.
+async fn scan_statements(
+    source: &[u8],
+    options: &Options,
+    ended: bool,
+    batch: usize,
+    left: &mut usize,
+    recover_from: Option<usize>,
+) -> Pass {
     let budget = Budget::default();
     let mut children = Vec::new();
     let mut saved = None;
     std::future::poll_fn(move |cx| {
         let mut parser = Parser::new(source, &budget, options);
         parser.ended = ended;
+        parser.i = recover_from.unwrap_or(0);
         if let Some((i, comments, pending, taken, bodies, closes, line_break, ended)) = saved.take()
         {
             parser.i = i;
@@ -481,23 +497,9 @@ async fn parse_pass(source: &[u8], options: &Options, ended: bool, batch: usize)
             parser.line_break = line_break;
             parser.ended = ended;
         }
-        let mut left = batch;
         let error = loop {
-            match parser.next_statement(Close::Eof, None) {
-                Ok(Some(mut items)) => children.append(&mut items),
-                Ok(None) => break None,
-                Err(fail) => {
-                    let start = children.last().map_or(0, |child: &Syn| child.end);
-                    let start = parser.skip_from(start).min(source.len());
-                    let mut node = Syn::empty("ERROR", start);
-                    node.end = source.len();
-                    children.push(node);
-                    parser.comments.retain(|&(at, _)| at < start);
-                    break Some(fail);
-                }
-            }
-            left -= 1;
-            if left == 0 {
+            if *left == 0 {
+                *left = batch;
                 saved = Some((
                     parser.i,
                     parser.comments,
@@ -510,6 +512,27 @@ async fn parse_pass(source: &[u8], options: &Options, ended: bool, batch: usize)
                 ));
                 cx.waker().wake_by_ref();
                 return std::task::Poll::Pending;
+            }
+            *left -= 1;
+            let before = budget.work.get();
+            match parser.next_statement(Close::Eof, None) {
+                Ok(Some(_)) if recover_from.is_some() => {}
+                Ok(Some(mut items)) => children.append(&mut items),
+                Ok(None) => break None,
+                Err(fail) if recover_from.is_some() => {
+                    // Also charge nested constructs in a failed attempt.
+                    *left = left.saturating_sub(budget.work.get() - before);
+                    break Some(fail);
+                }
+                Err(fail) => {
+                    let start = children.last().map_or(0, |child: &Syn| child.end);
+                    let start = parser.skip_from(start).min(source.len());
+                    let mut node = Syn::empty("ERROR", start);
+                    node.end = source.len();
+                    children.push(node);
+                    parser.comments.retain(|&(at, _)| at < start);
+                    break Some(fail);
+                }
             }
         };
         std::task::Poll::Ready(Pass {
@@ -528,27 +551,30 @@ async fn parse_pass(source: &[u8], options: &Options, ended: bool, batch: usize)
 /// line, and bash reads on from the next, where a later refusal's status
 /// wins, but for one that ends inside a quote or pair after an earlier
 /// one.
-fn refusals(source: &[u8], options: &Options, ended: bool, kept: bool, first: Fail) -> Refusal {
+async fn refusals(
+    source: &[u8],
+    options: &Options,
+    ended: bool,
+    kept: bool,
+    first: Fail,
+    batch: usize,
+) -> Refusal {
+    let mut left = batch;
+    let mut matching = first.matching;
     let mut found = vec![first];
     while let Some(last) = found.last().filter(|last| last.status == 1 && !last.eof) {
         let Some(newline) = memchr::memchr(b'\n', &source[last.end.min(source.len())..]) else {
             break;
         };
-        let budget = Budget::default();
-        let mut parser = Parser::new(source, &budget, options);
-        parser.ended = ended;
-        parser.i = last.end + newline + 1;
-        let mut fail = loop {
-            match parser.next_statement(Close::Eof, None) {
-                Ok(Some(_)) => {}
-                Ok(None) => break None,
-                Err(fail) => break Some(fail),
-            }
-        };
-        let Some(mut fail) = fail.take() else {
+        let from = last.end + newline + 1;
+        let Some(mut fail) = scan_statements(source, options, ended, batch, &mut left, Some(from))
+            .await
+            .error
+        else {
             break;
         };
-        if fail.matching || found.iter().any(|earlier| earlier.matching) {
+        matching |= fail.matching;
+        if matching {
             fail.status = last.status;
         }
         found.push(fail);

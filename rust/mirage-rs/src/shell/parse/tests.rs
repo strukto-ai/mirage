@@ -1281,6 +1281,8 @@ fn cooperative_parse_preserves_every_pass() {
         "echo $(echo hi)\nif true; then echo hi; fi\n",
         "echo one\necho two\n) invalid\n",
         "echo one; echo 'unfinished",
+        "x=(1 ;)\necho hi\ny=(1 ;)\necho ${a",
+        "x=(1 ;)\ncat <<END\nbody\nEND\necho $(fi)",
     ] {
         let expected = parse_with(source.as_bytes(), &options);
         for batch in [1, 2, 3, 4096] {
@@ -1321,4 +1323,47 @@ fn cooperative_parse_moves_between_threads_and_can_be_dropped() {
     assert!(cancelled.advance().is_pending());
     drop(cancelled);
     assert_eq!(tree.nodes[0].child_count, 10_000);
+}
+
+#[test]
+fn recovery_pauses_without_changing_later_diagnostics() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct Woken(AtomicBool);
+    impl Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let options = Options::default();
+    for tail in [
+        "echo ok\n".repeat(10_000),
+        "x=(1 ;)\n".repeat(5_000),
+        "echo 'open\n".repeat(10_000),
+    ] {
+        let source = format!("x=(1 ;)\n{tail}echo ${{a");
+        let expected = refused(&source);
+        let wake = Arc::new(Woken(AtomicBool::new(false)));
+        let waker = Waker::from(wake.clone());
+        let mut cx = Context::from_waker(&waker);
+        let mut work = std::pin::pin!(super::parser::read(source.as_bytes(), &options, 4096));
+        let mut pauses = 0;
+        loop {
+            match work.as_mut().poll(&mut cx) {
+                Poll::Pending => {
+                    assert!(wake.0.swap(false, Ordering::Relaxed));
+                    pauses += 1;
+                    assert!(pauses < 100);
+                }
+                Poll::Ready(tree) => {
+                    assert!(pauses > 0, "recovery never paused");
+                    assert_eq!(tree.error, Some(expected));
+                    break;
+                }
+            }
+        }
+    }
 }
