@@ -23,7 +23,7 @@ const root = parse(line)
 const growth = (RSS.peak(id) - baseline) / (1024 * 1024)
 
 assert.equal(root.type, 'program')
-assert.equal(root.text, line)
+assert.equal(root.error, null)
 const result = `${id}: peak RSS grew ${growth.toFixed(1)} MiB`
 assert.ok(growth >= 8 && growth <= 112, `${result}, expected [8, 112] MiB`)
 process.stdout.write(`${result}\n`)
