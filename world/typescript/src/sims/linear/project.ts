@@ -82,6 +82,7 @@ import {
 import { pyDictOr, pyKey } from './pyval.ts'
 
 const MAX_DEPTH = 32
+const MAX_PREFLIGHT_VISITS = 4_096
 const ABSENT = Symbol('absent')
 const TEAM_REF_ID = Symbol('teamRefId')
 const HYDRATED = Symbol('hydrated')
@@ -842,7 +843,8 @@ function shouldInclude(
 
 // Preflight every directive, disallow introspection on active root selections,
 // and validate/bind field arguments for active selections before any root
-// resolver or mutation executes, caching checked arguments per FieldNode.
+// resolver or mutation executes, enforcing a total visit budget so repeated
+// fragment fan-out across nested fields cannot cause exponential work.
 function preflightSelections(
   parentType: GraphQLCompositeType,
   selections: readonly SelectionNode[],
@@ -854,10 +856,15 @@ function preflightSelections(
   checkArgs: boolean,
   active: boolean,
   boundArgs: Map<FieldNode, Record<string, JsonValue>>,
+  budget: { visits: number },
 ): Result<void> {
   const fields =
     isObjectType(parentType) || isInterfaceType(parentType) ? parentType.getFields() : null
   for (const sel of selections) {
+    budget.visits += 1
+    if (budget.visits > MAX_PREFLIGHT_VISITS) {
+      return fail('Selection complexity exceeds limit.')
+    }
     const included = shouldInclude(sel.directives, coercedVars)
     if (!included.ok) return included
     const selActive = active && included.value
@@ -890,6 +897,7 @@ function preflightSelections(
               checkArgs,
               selActive,
               boundArgs,
+              budget,
             )
             if (!inner.ok) return inner
           }
@@ -912,6 +920,7 @@ function preflightSelections(
         checkArgs,
         selActive,
         boundArgs,
+        budget,
       )
       if (!inner.ok) return inner
       continue
@@ -935,6 +944,7 @@ function preflightSelections(
       checkArgs,
       selActive,
       boundArgs,
+      budget,
     )
     if (!inner.ok) return inner
   }
@@ -1344,6 +1354,7 @@ export async function executeGraphql(
     coerced.value.legacyRawVars === undefined,
     true,
     boundArgs,
+    { visits: 0 },
   )
   if (!preflight.ok) return errorsReply(preflight.message)
 

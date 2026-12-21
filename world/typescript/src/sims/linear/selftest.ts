@@ -947,6 +947,29 @@ async function projection(at: string): Promise<void> {
     'unfiltered documents returns fixture documents',
     arr(obj(data(unfilteredDocs.body).documents).nodes).length >= 1,
   )
+  const issueLabelPageInfo = await rawGraphql(at, {
+    query:
+      '{ issue(id: "iss_plat_1") { labels { nodes { id } pageInfo { hasNextPage endCursor } } } }',
+  })
+  check(
+    'issue labels connection returns populated pageInfo',
+    obj(obj(obj(data(issueLabelPageInfo.body).issue).labels).pageInfo).hasNextPage === false,
+  )
+
+  // Exponential fragment fan-out across nested fields hits preflight work budget promptly.
+  const fanoutFrags = Array.from({ length: 14 }, (_, i) =>
+    i === 13
+      ? 'fragment B13 on Issue { id }'
+      : `fragment B${String(i)} on Issue { a: parent { ...B${String(i + 1)} } b: parent { ...B${String(i + 1)} } c: parent { ...B${String(i + 1)} } d: parent { ...B${String(i + 1)} } e: parent { ...B${String(i + 1)} } }`,
+  ).join(' ')
+  const fanoutRes = await rawGraphql(at, {
+    query: `${fanoutFrags} query Fanout { issue(id: "missing") { ...B0 } }`,
+  })
+  check(
+    'exponential fragment fan-out is rejected by preflight visit budget',
+    fanoutRes.status === 400 && errorOf(fanoutRes.body).includes('complexity'),
+    `${String(fanoutRes.status)} ${errorOf(fanoutRes.body)}`,
+  )
 
   // Deep fragment-only chain exceeding MAX_DEPTH fails cleanly.
   const deepFrags = Array.from({ length: 34 }, (_, i) =>

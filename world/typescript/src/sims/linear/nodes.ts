@@ -150,6 +150,7 @@ export function issueNode(
   labelIds: string[],
 ): JsonValue {
   const map = readRaw(issue.raw)
+  const labels = labelRefs(refs, labelList(map, labelIds))
   return {
     id: issue.id,
     identifier: issue.identifier,
@@ -168,7 +169,10 @@ export function issueNode(
     cycle: cycleRef(refs, refValue(map, 'cycleId', issue.cycleId)),
     assignee: userRef(refs, refValue(map, 'assigneeId', issue.assigneeId)),
     creator: userRef(refs, refValue(map, 'creatorId', issue.creatorId)),
-    labels: { nodes: labelRefs(refs, labelList(map, labelIds)) },
+    labels: {
+      nodes: labels,
+      pageInfo: { hasNextPage: false, endCursor: nodeId(labels.at(-1)) },
+    },
   }
 }
 
