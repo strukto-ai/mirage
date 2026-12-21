@@ -268,5 +268,13 @@ export const selftestSim: Sim = {
     route('POST', '/boards/:board/cards', createCard, { write: true }),
     route('PUT', '/cards/:card', retitleCard, { write: true }),
     route('POST', '/boards/:board/two-phase', twoPhaseCard, { write: true }),
+    route('GET', '/blob/:bytes', (ctx) => ({
+      status: 200,
+      body: Buffer.alloc(Math.max(0, Number(ctx.params.bytes ?? '0')), 0x61),
+    })),
+    route('DELETE', '/noop', () => ({ status: 204 })),
+    route('GET', '/boom', () => {
+      throw new Error('selftest boom')
+    }),
   ],
 }

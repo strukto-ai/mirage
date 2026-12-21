@@ -16,6 +16,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { Clock } from './clock.ts'
 import { Faults } from './fault.ts'
 import { Holds } from './hold.ts'
+import { Profile } from './profile.ts'
 import { Requests } from './request.ts'
 import { Minter } from './mint.ts'
 import { RunPool } from './db.ts'
@@ -96,6 +97,13 @@ export interface Sim {
     url: URL,
     body: Buffer,
   ) => string | undefined
+  // Optional hint paired with `requestToken`: returns false when the body
+  // cannot supply a token for this request (so arrival-ordered delivery
+  // profiles can reserve at HTTP header ingress without waiting for the body).
+  requestTokenReadsBody?: (
+    headers: Record<string, string | string[] | undefined>,
+    url: URL,
+  ) => boolean
   // How this sim refuses a tenant it was never seeded with, and by being
   // present, THAT it refuses one at all. Declaring it is opt-in for the same
   // reason tenantFromBearer is: what an unseeded tenant means is the vendor's
@@ -134,6 +142,7 @@ export interface TenantState {
   faults: Faults
   holds: Holds
   requests: Requests
+  profile: Profile
 }
 
 // Per-run mutable state: the tenants living in one SQLite file. A run is still
@@ -148,10 +157,19 @@ export class RunState {
   private readonly seeded = new Set<string>()
   private readonly sharing: MintSharing
   private readonly format: string
+  private readonly onProfileChange?: (active: boolean) => void
+  private readonly onRequestsChange?: (active: boolean) => void
 
-  constructor(sharing: MintSharing, format: string) {
+  constructor(
+    sharing: MintSharing,
+    format: string,
+    onProfileChange?: (active: boolean) => void,
+    onRequestsChange?: (active: boolean) => void,
+  ) {
     this.sharing = sharing
     this.format = format
+    if (onProfileChange !== undefined) this.onProfileChange = onProfileChange
+    if (onRequestsChange !== undefined) this.onRequestsChange = onRequestsChange
   }
 
   of(tenant: string): TenantState {
@@ -162,7 +180,8 @@ export class RunState {
       minter: new Minter(this.sharing, this.format),
       faults: new Faults(),
       holds: new Holds(),
-      requests: new Requests(),
+      requests: new Requests(this.onRequestsChange),
+      profile: new Profile(this.onProfileChange),
     }
     this.tenants.set(tenant, made)
     return made
@@ -172,6 +191,14 @@ export class RunState {
   // holding is let go unanswered rather than left open forever.
   clearHolds(): void {
     for (const st of this.tenants.values()) st.holds.clear()
+  }
+
+  clearProfiles(): void {
+    for (const st of this.tenants.values()) st.profile.clear()
+  }
+
+  clearRequests(): void {
+    for (const st of this.tenants.values()) st.requests.stop()
   }
 
   // Starting a reset UNMARKS the tenant, and only markSeeded re-marks it. The
@@ -186,6 +213,7 @@ export class RunState {
     st.faults.clear()
     st.holds.clear()
     st.requests.stop()
+    st.profile.clear()
     this.seeded.delete(tenant)
   }
 
@@ -221,6 +249,9 @@ export interface Runtime {
   router: Router
   fixtureRoot: string
   state: (run: string) => RunState
+  peekState: (run: string) => RunState | undefined
+  hasActiveProfile: () => boolean
+  hasActiveRequests: () => boolean
   reset: (body: JsonValue) => Promise<ResetResponse>
   drop: (run: string) => Promise<void>
   // A run's world as one document, a run made from one (replacing it), and a
@@ -231,8 +262,17 @@ export interface Runtime {
   dispose: () => Promise<void>
 }
 
-export function makeState(sim: Sim): RunState {
-  return new RunState(sim.config.mintSharing, sim.config.mintFormat)
+export function makeState(
+  sim: Sim,
+  onProfileChange?: (active: boolean) => void,
+  onRequestsChange?: (active: boolean) => void,
+): RunState {
+  return new RunState(
+    sim.config.mintSharing,
+    sim.config.mintFormat,
+    onProfileChange,
+    onRequestsChange,
+  )
 }
 
 export function makePool(sim: Sim): RunPool {

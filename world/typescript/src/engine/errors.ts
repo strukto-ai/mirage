@@ -19,6 +19,7 @@ export class SeedError extends SimworldError {}
 export class FixtureError extends SimworldError {}
 export class RouteError extends SimworldError {}
 export class FaultError extends SimworldError {}
+export class ProfileError extends SimworldError {}
 export class SnapshotError extends SimworldError {}
 export class NoRunError extends SimworldError {}
 export class RunExistsError extends SimworldError {}

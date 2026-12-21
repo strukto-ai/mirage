@@ -12,6 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+export type { DeliverySpec, ProfileDocument, RouteProfileSpec } from '../engine/profile.ts'
+export type {
+  RequestOutcome,
+  RequestReport,
+  RequestSource,
+  RequestSummary,
+  RequestsResponse,
+} from '../engine/request.ts'
 export type { JsonValue, RunSnapshot } from '../engine/types.ts'
 export { PACKAGE } from '../paths.ts'
 export { RUN_TOKENS, RUN_TOKEN_ENV, Sim, command, start } from './process.ts'

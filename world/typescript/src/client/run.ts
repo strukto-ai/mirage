@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
+import type { ProfileDocument } from '../engine/profile.ts'
+import type { RequestsResponse } from '../engine/request.ts'
 import { checkName, TENANT_HEADER, TENANT_QUERY } from '../engine/tenant.ts'
 import type { JsonValue, RunSnapshot } from '../engine/types.ts'
 import { serviceDocument } from './world.ts'
@@ -195,6 +197,36 @@ export class Account {
   /** Start listing the tenant's requests, emptying an earlier list, keeping `headers`. */
   async recordRequests(...headers: string[]): Promise<void> {
     await this.call('POST', '/_world/requests', { json: { headers } })
+  }
+
+  /** Full accounting report for recorded requests since the last `recordRequests`. */
+  async requestReport(): Promise<RequestsResponse> {
+    return await this.call<RequestsResponse>('GET', '/_world/requests')
+  }
+
+  /** Stop recording, clear the buffer, and return the current accounting snapshot. */
+  async stopRequests(): Promise<RequestsResponse> {
+    return await this.call<RequestsResponse>('DELETE', '/_world/requests')
+  }
+
+  /** Replace the tenant's pass-through delivery profile. */
+  async setProfile(profile: ProfileDocument): Promise<ProfileDocument> {
+    const res = await this.call<{ profile: ProfileDocument }>('POST', '/_world/profile', {
+      json: profile,
+    })
+    return res.profile
+  }
+
+  /** The tenant's active pass-through delivery profile, or null when unset. */
+  async profile(): Promise<ProfileDocument | null> {
+    const res = await this.call<{ profile: ProfileDocument | null }>('GET', '/_world/profile')
+    return res.profile
+  }
+
+  /** Clear the tenant's pass-through delivery profile and return the previous one. */
+  async clearProfile(): Promise<ProfileDocument | null> {
+    const res = await this.call<{ profile: ProfileDocument | null }>('DELETE', '/_world/profile')
+    return res.profile
   }
 
   /**
