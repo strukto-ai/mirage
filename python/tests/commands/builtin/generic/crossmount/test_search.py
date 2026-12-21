@@ -28,7 +28,7 @@ from mirage.commands.builtin.generic.crossmount.search import (
 from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec
-from mirage.errors.fs import enotdir
+from mirage.errors.fs import enoent, enotdir
 from mirage.io.types import ByteSource, IOResult
 from mirage.policy.base import Policy
 from mirage.policy.types import VfsContext
@@ -879,3 +879,282 @@ async def test_a_reader_that_stops_waits_on_no_later_operand_stat():
             assert await anext(output) == b"/m1/a:x\n"
     finally:
         stalled.set()
+
+
+CUSTOM_RECORD = b"/custom/note.md:NEEDLE custom"
+RAM_RECORD = b"/ram/note.md:NEEDLE ram\n"
+RAM_NUMBERED = b"/ram/note.md:2:NEEDLE ram\n"
+TWO_RUNS = "/custom/note.md /ram/note.md"
+
+
+async def _records_workspace(
+    chunks: list[bytes],
+    calls: list[str] | None = None,
+    fail: bool = False,
+    limit: Limit | None = None,
+) -> Workspace:
+    """/custom with a grep and rg under the builtin grammars that print ``chunks``
+    and no final newline, beside /ram, both holding a note.
+
+    Args:
+        chunks (list[bytes]): what each custom run prints.
+        calls (list[str] | None): where each custom run's operand goes.
+        fail (bool): fail the custom run's read after its output.
+        limit (Limit | None): the grep limit of the workspace.
+    """
+    ws = Workspace(
+        {"/custom": RAMVFS(), "/ram": RAMVFS()},
+        mode=MountMode.WRITE,
+        command_limits={"grep": limit} if limit is not None else None,
+    )
+
+    async def unterminated(_accessor, paths, _texts, _ctx):
+        if calls is not None:
+            calls.extend(path.virtual for path in paths)
+
+        async def out() -> AsyncIterator[bytes]:
+            for chunk in chunks:
+                yield chunk
+            if fail:
+                raise enoent(paths[0])
+
+        return out(), IOResult()
+
+    for name in ("grep", "rg"):
+        ws.mount("/custom").register(
+            Command(
+                name,
+                spec=generic(name).spec,
+                vfs=None,
+                filetype=None,
+                fn=unterminated,
+            )
+        )
+    setup = await ws.shell(
+        "printf 'Alpha\\nNEEDLE custom\\n' > /custom/note.md; "
+        "printf 'Gamma\\nNEEDLE ram\\n' > /ram/note.md; touch /ram/empty; "
+        "printf 'quiet\\n' > /ram/rules"
+    )
+    assert setup.exit_code == 0
+    return ws
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "options, ram",
+    [
+        ("-i needle", RAM_RECORD),
+        ("-y needle", RAM_RECORD),
+        ("--ignore-case needle", RAM_RECORD),
+        ("-i -i needle", RAM_RECORD),
+        ("-i -- needle", RAM_RECORD),
+        ("NEEDLE", RAM_RECORD),
+        ("-n NEEDLE", RAM_NUMBERED),
+        ("--line-number NEEDLE", RAM_NUMBERED),
+        ("-in needle", RAM_NUMBERED),
+        ("-ni needle", RAM_NUMBERED),
+    ],
+)
+async def test_plain_grep_ends_an_unterminated_run_before_the_next_record(
+    options, ram
+):
+    ws = await _records_workspace([CUSTOM_RECORD])
+    try:
+        result = await ws.shell(f"grep {options} {TWO_RUNS}")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            0,
+            CUSTOM_RECORD + b"\n" + ram,
+            None,
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"grep -H -i needle {TWO_RUNS}",
+        f"grep -h -i needle {TWO_RUNS}",
+        f"grep -c -i needle {TWO_RUNS}",
+        f"grep -l -i needle {TWO_RUNS}",
+        f"grep -o -i needle {TWO_RUNS}",
+        f"grep -Z -i needle {TWO_RUNS}",
+        f"grep -z -i needle {TWO_RUNS}",
+        f"grep -A0 -i needle {TWO_RUNS}",
+        f"grep -s -i needle {TWO_RUNS}",
+        f"grep -i -e needle {TWO_RUNS}",
+        f"grep -r -i needle {TWO_RUNS}",
+        f"grep --color -i needle {TWO_RUNS}",
+        "printf 'needle\\n' | grep -i needle /custom/note.md - /ram/note.md",
+        f"rg -i needle {TWO_RUNS}",
+    ],
+)
+async def test_other_grep_forms_keep_the_runs_bytes(line):
+    ws = await _records_workspace([CUSTOM_RECORD])
+    try:
+        result = await ws.shell(line)
+        rest = result.stdout.removeprefix(CUSTOM_RECORD)
+        assert rest != result.stdout and rest and not rest.startswith(b"\n")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rules", ["/ram/empty", "/ram/rules"])
+async def test_an_exclusion_file_keeps_the_runs_bytes_even_when_empty(rules):
+    ws = await _records_workspace([CUSTOM_RECORD])
+    try:
+        result = await ws.shell(
+            f"grep -i --exclude-from={rules} needle {TWO_RUNS}"
+        )
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            0,
+            CUSTOM_RECORD + RAM_RECORD,
+            None,
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "chunks, operands, fail, expected",
+    [
+        (
+            [CUSTOM_RECORD],
+            "/custom/note.md /ram/note.md /custom/note.md",
+            False,
+            (0, CUSTOM_RECORD + b"\n" + RAM_RECORD + CUSTOM_RECORD, None),
+        ),
+        (
+            [b"/custom/note.md:NEE", b"", b"DLE custom"],
+            TWO_RUNS,
+            False,
+            (0, CUSTOM_RECORD + b"\n" + RAM_RECORD, None),
+        ),
+        (
+            [CUSTOM_RECORD],
+            "/custom/note.md /ram/empty /custom/note.md",
+            False,
+            (0, CUSTOM_RECORD + b"\n" + CUSTOM_RECORD, None),
+        ),
+        (
+            [CUSTOM_RECORD],
+            "/custom/note.md /ram/missing /custom/note.md",
+            False,
+            (
+                2,
+                CUSTOM_RECORD + b"\n" + CUSTOM_RECORD,
+                b"grep: /ram/missing: No such file or directory\n",
+            ),
+        ),
+        (
+            [CUSTOM_RECORD],
+            "/ram/note.md /custom/note.md",
+            False,
+            (0, RAM_RECORD + CUSTOM_RECORD, None),
+        ),
+        (
+            [CUSTOM_RECORD + b"\r\n"],
+            TWO_RUNS,
+            False,
+            (0, CUSTOM_RECORD + b"\r\n" + RAM_RECORD, None),
+        ),
+        (
+            [b"/custom/note.md:\xff\xfe"],
+            TWO_RUNS,
+            False,
+            (0, b"/custom/note.md:\xff\xfe\n" + RAM_RECORD, None),
+        ),
+        (
+            [],
+            TWO_RUNS,
+            True,
+            (
+                2,
+                RAM_RECORD,
+                b"grep: /custom/note.md: No such file or directory\n",
+            ),
+        ),
+        (
+            [CUSTOM_RECORD],
+            TWO_RUNS,
+            True,
+            (
+                2,
+                CUSTOM_RECORD + b"\n" + RAM_RECORD,
+                b"grep: /custom/note.md: No such file or directory\n",
+            ),
+        ),
+    ],
+)
+async def test_plain_grep_separates_only_records_a_later_run_follows(
+    chunks, operands, fail, expected
+):
+    calls: list[str] = []
+    ws = await _records_workspace(chunks, calls, fail)
+    try:
+        result = await ws.shell(f"grep -i needle {operands}")
+        assert (result.exit_code, result.stdout, result.stderr) == expected
+        assert calls == [
+            path for path in operands.split() if path.startswith("/custom")
+        ]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_separated_record_reaches_pipes_and_redirects():
+    ws = await _records_workspace([CUSTOM_RECORD])
+    try:
+        counted = await ws.shell(f"grep -i needle {TWO_RUNS} | wc -l")
+        assert counted.stdout == b"2\n"
+        written = await ws.shell(
+            f"grep -i needle {TWO_RUNS} > /ram/out; cat /ram/out"
+        )
+        assert written.stdout == CUSTOM_RECORD + b"\n" + RAM_RECORD
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cap", [29, 30, 31])
+async def test_the_output_cap_counts_the_separating_newline(cap):
+    ws = await _records_workspace([CUSTOM_RECORD], limit=Limit(max_bytes=cap))
+    try:
+        result = await ws.shell(f"grep -i needle {TWO_RUNS}")
+        assert result.stdout == (CUSTOM_RECORD + b"\n" + RAM_RECORD)[:cap]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_reader_that_stops_after_the_separator_closes_the_next_run():
+    paths = (PathSpec.from_str_path("/m1/a"), PathSpec.from_str_path("/m2/b"))
+    closed = []
+
+    async def run(cmd, operands, words, bag, **_):
+        target = operands[0].virtual
+
+        async def out():
+            try:
+                yield f"{target}:x".encode()
+            finally:
+                closed.append(target)
+
+        return out(), IOResult()
+
+    stream, io = await run_search(
+        SearchRequest(
+            name="grep", paths=paths, texts=("x",), flags={"line_number": True}
+        ),
+        SearchContext(
+            dispatch=_file, run_native=run, files=None, cwd="/", utf8=False
+        ),
+    )
+    async with aclosing(stream) as output:
+        assert await anext(output) == b"/m1/a:x"
+        assert await anext(output) == b"\n"
+    assert closed == ["/m1/a", "/m2/b"]
+    assert io.exit_code == 0

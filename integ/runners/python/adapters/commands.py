@@ -154,6 +154,14 @@ class CommandService(RAMVFS):
                         calls.append("closed " + paths[0].virtual)
 
                 return slow(), IOResult()
+            if (
+                original.name == "grep"
+                and paths
+                and paths[0].virtual.endswith(".unterminated")
+            ):
+                return (
+                    paths[0].raw_path + ":unterminated"
+                ).encode(), IOResult()
             if original.name == "rev" and paths[0].virtual.endswith(".broken"):
 
                 async def stream():
