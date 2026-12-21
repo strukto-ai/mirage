@@ -585,9 +585,7 @@ export class SiblingReads {
       }
       const width = Math.floor(this.width(virtual))
       const held = Math.min(width * LISTINGS_HELD, (this.limit ?? Infinity) - 2)
-      if (passed.length > held) {
-        this.drop(passed.splice(0))
-      }
+      if (passed.length > 0 && waiting + passed.length >= held) this.drop(passed.splice(0))
       if (this.running.size >= width || waiting >= held) return
       waiting++
       this.met.pop()

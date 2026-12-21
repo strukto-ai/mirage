@@ -694,7 +694,7 @@ class SiblingReads:
             held = width * LISTINGS_HELD
             if self._limit is not None:
                 held = min(held, self._limit - 2)
-            if len(passed) > held:
+            if passed and waiting + len(passed) >= held:
                 self._drop(passed)
                 passed = []
             if running >= width or waiting >= held:

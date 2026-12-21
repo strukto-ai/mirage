@@ -155,14 +155,12 @@ export interface CommandFiles {
     options?: { firstLines?: number; lastLines?: number; once?: boolean },
   ) => Promise<void>
   /**
-   * Say the command reads each of these files whole, in order, so the first is
-   * fetched with the ones after it. Set `stops` for one that writes as it
-   * reads, whose pipe's reader can close before the later files open.
+   * Say the command reads each of these files whole, in order, so they are
+   * fetched together once it looks at one: a line refused before that reads
+   * nothing. Set `stops` for one that writes as it reads, whose pipe's reader
+   * can close before the later files open.
    */
-  readonly readOperands: (
-    paths: readonly PathSpec[],
-    options?: { stops?: boolean },
-  ) => Promise<void>
+  readonly readOperands: (paths: readonly PathSpec[], options?: { stops?: boolean }) => void
   /**
    * Say the command reads every file its walks list, or every listed file
    * `reads` names, so they are read ahead from the first.
@@ -1239,6 +1237,24 @@ export function commandFiles(
   const reading = crossing ? undefined : READINGS.get(ctx)
   let searchAnswered = false
   let offered: FileBatch | null = null
+  let operandsDue: readonly PathSpec[] | null = null
+  let fetching: Promise<void> | null = null
+  // Ask for the operands `readOperands` named, at the first look at one; a
+  // look beside it waits for the same answer, which the first reports failing.
+  const fetchOperands = async (): Promise<void> => {
+    if (operandsDue === null) {
+      await fetching
+      return
+    }
+    const named = operandsDue
+    operandsDue = null
+    const asked = readMany(named)
+    const settled = (): void => {
+      fetching = null
+    }
+    fetching = asked.then(settled, settled)
+    await asked
+  }
   let takeOnce = false
   let prefix: number | undefined
   let suffix: number | undefined
@@ -1287,7 +1303,10 @@ export function commandFiles(
     )
     rawStream = (path, signal) => callerStream(dispatch, caller, path, signal)
   } else {
-    rawStat = async (path) => (await offered?.stat(path)) ?? dispatchedStat(dispatch, path)
+    rawStat = async (path) => {
+      if (operandsDue !== null || fetching !== null) await fetchOperands()
+      return (await offered?.stat(path)) ?? dispatchedStat(dispatch, path)
+    }
     rawReaddir = async (path, nofollow, limit, remainingDepth) =>
       (await call('readdir', path, [], {
         ...(nofollow === true ? { nofollow } : {}),
@@ -1299,7 +1318,12 @@ export function commandFiles(
       if (data !== null) yield data
       else yield* dispatchedStream(dispatch, path)
     }
-    rawStream = (path) => {
+    const fetchedStream = async function* (path: PathSpec, signal?: AbortSignal) {
+      await fetchOperands()
+      yield* rawStream(path, signal)
+    }
+    rawStream = (path, signal) => {
+      if (operandsDue !== null || fetching !== null) return fetchedStream(path, signal)
       if (offered !== null && prefix === undefined && suffix === undefined)
         return heldStream(path, offered)
       // A miss must not prefetch files the request already answered.
@@ -1324,6 +1348,7 @@ export function commandFiles(
   // size from its stat, warm or not.
   const isWarm = async (path: PathSpec): Promise<boolean> => {
     if (crossing) return false
+    await fetchOperands()
     if (
       offered !== null &&
       prefix === undefined &&
@@ -1334,8 +1359,10 @@ export function commandFiles(
       return true
     return (await call('read', path, [], { filetype: null, warm: true })) === true
   }
-  const batchStat = async (path: PathSpec): Promise<FileStat | null> =>
-    offered === null ? null : offered.stat(path)
+  const batchStat = async (path: PathSpec): Promise<FileStat | null> => {
+    await fetchOperands()
+    return offered === null ? null : offered.stat(path)
+  }
   const answers = (name: string): boolean =>
     (name === 'read_range' || name === 'search_files' || name === 'read_many') &&
     reading?.stream != null
@@ -1455,10 +1482,10 @@ export function commandFiles(
         (await call('setattr', path, [], { ...fields })) as Record<string, number | string>,
     ),
     readMany,
-    readOperands: async (resolved, options) => {
+    readOperands: (resolved, options) => {
       if (resolved.length < 2 || (options?.stops === true && feedsPipe())) return
       ahead.everyOperand = true
-      await readMany(resolved)
+      if (!crossing) operandsDue = resolved
     },
     readsEvery: (reads?: ((path: string) => boolean) | null) => {
       ahead.readsEvery(reads ?? null)

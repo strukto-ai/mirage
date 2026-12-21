@@ -33,6 +33,8 @@ import { rstripSlash } from '../../../utils/slash.ts'
 const ENC = new TextEncoder()
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+// What a program that may leave an operand unread says.
+const LEAVES_UNREAD = /exit|BEGIN|ARG[CV]/
 
 function parseFlags(ctx: Context): AwkFlags {
   const fl = new FlagView(ctx.flags, specOf('awk'))
@@ -109,14 +111,15 @@ async function* awkStream(
 /**
  * Run an awk program over the operands or stdin. `readOperands` fetches the
  * data files together, for a program that reads them all: one that never says
- * `exit`, nor `BEGIN`, which alone reads none. Mirrors Python's awk_generic.
+ * `exit`, nor `BEGIN`, which alone reads none, nor names the operands it is
+ * still to read. Mirrors Python's awk_generic.
  */
 export async function awkGeneric(
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
   stream: ReadStreamFn,
-  readOperands?: (paths: readonly PathSpec[], options: { stops: boolean }) => Promise<void>,
+  readOperands?: (paths: readonly PathSpec[], options: { stops: boolean }) => void,
 ): Promise<CommandFnResult> {
   const f = parseFlags(ctx)
   const host = new StreamHost(
@@ -169,14 +172,11 @@ export async function awkGeneric(
     engine.close()
     return [null, new IOResult({ exitCode: 2, stderr })]
   }
-  if (readOperands !== undefined && !/exit|BEGIN/.test(program)) {
-    const files = paths.filter((p) => !isAssignment(p.rawPath) && servedHere(ctx, p))
-    try {
-      await readOperands(files, { stops: true })
-    } catch (error) {
-      engine.close()
-      throw error
-    }
+  if (readOperands !== undefined && !LEAVES_UNREAD.test(program)) {
+    readOperands(
+      paths.filter((p) => !isAssignment(p.rawPath) && servedHere(ctx, p)),
+      { stops: true },
+    )
   }
   const io = new IOResult()
   return [awkStream(engine, host, io, ctx.signal), io]

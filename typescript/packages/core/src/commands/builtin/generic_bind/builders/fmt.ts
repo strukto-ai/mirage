@@ -23,7 +23,7 @@ const fmt: CommandFn = async (_accessor, paths, _texts, ctx) => {
   if (parsed instanceof IOResult) return [null, parsed]
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
-  await files.readOperands(resolved, { stops: true })
+  files.readOperands(resolved, { stops: true })
   return fmtGeneric(parsed, resolved, ctx, dirAwareStream(files, ctx))
 }
 

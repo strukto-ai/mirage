@@ -1239,6 +1239,30 @@ describe('SiblingReads', () => {
     expect(logged.filter((message) => message.includes('went past'))).toHaveLength(1)
   })
 
+  it('counts the listings the walk went past toward what it holds', async () => {
+    const levels = new Levels(folders('/m', 20, 1))
+    const mount = new Mount()
+    const reads = new SiblingReads(() => 2, '/m')
+    const [listing] = treeWalk(
+      levels.readTree,
+      mount.readdir,
+      mount.stat,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      reads,
+    )
+    await listing(at('/m'))
+    for (const name of 'afk') {
+      await listing(at(`/m/${name}`))
+      for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve))
+      expect(reads.pending.size).toBe(2 * LISTINGS_HELD)
+    }
+    await reads.close()
+    expect(levels.open).toBe(0)
+  })
+
   it('holds a few listings of an abandoned walk and ends them', async () => {
     const levels = new Levels(folders('/m', 26, 2))
     const mount = new Mount()

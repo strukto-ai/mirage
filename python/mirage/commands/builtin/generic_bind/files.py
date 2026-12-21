@@ -148,9 +148,10 @@ class CommandFiles:
             each file's stat alone (``first_lines=0``). Set ``once`` when
             the command reads each operand at most once.
         read_operands (Callable): say the command reads each of these
-            files whole, in order, so the first is fetched with the ones
-            after it. Set ``stops`` for one that writes as it reads, whose
-            pipe's reader can close before the later files open.
+            files whole, in order, so they are fetched together once it
+            looks at one: a line refused before that reads nothing. Set
+            ``stops`` for one that writes as it reads, whose pipe's reader
+            can close before the later files open.
         reads_every (Callable): say the command reads every file its
             walks list, or every listed file a test names, so they are
             read ahead from the first.
@@ -212,7 +213,7 @@ class CommandFiles:
         [PathSpec, SetAttrFields], Awaitable[dict[str, int | str]]
     ]
     read_many: Callable[..., Awaitable[None]]
-    read_operands: Callable[..., Awaitable[None]]
+    read_operands: Callable[..., None]
     reads_every: Callable[[Callable[[str], bool] | None], None]
     reads_tree: Callable[[str, Iterable[str]], None]
     first_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
@@ -1423,6 +1424,8 @@ def command_files(
     reading = None if crossing else _READINGS.get()
     search_answered = False
     offered: FileBatch | None = None
+    operands_due: Sequence[PathSpec] | None = None
+    fetching = asyncio.Lock()
     take_once = False
     prefix: int | None = None
     suffix: int | None = None
@@ -1472,6 +1475,7 @@ def command_files(
     else:
 
         async def stat_at(path: PathSpec) -> FileStat:
+            await fetch_operands()
             if offered is not None:
                 row = await offered.stat(path)
                 if row is not None:
@@ -1506,7 +1510,18 @@ def command_files(
             finally:
                 await close_quietly(source)
 
+        async def fetched_stream(path: PathSpec) -> AsyncIterator[bytes]:
+            await fetch_operands()
+            source = stream_at(path)
+            try:
+                async for chunk in source:
+                    yield chunk
+            finally:
+                await close_quietly(source)
+
         def stream_at(path: PathSpec) -> AsyncIterator[bytes]:
+            if operands_due is not None or fetching.locked():
+                return fetched_stream(path)
             if offered is not None and prefix is None and suffix is None:
                 return held_stream(path, offered)
             if replaced is not None:
@@ -1527,6 +1542,7 @@ def command_files(
         # operand's size from its stat, warm or not.
         if crossing:
             return False
+        await fetch_operands()
         if (
             offered is not None
             and prefix is None
@@ -1539,6 +1555,7 @@ def command_files(
         return held is True
 
     async def batch_stat(path: PathSpec) -> FileStat | None:
+        await fetch_operands()
         return None if offered is None else await offered.stat(path)
 
     versions: dict[str, str] = {}
@@ -1652,13 +1669,26 @@ def command_files(
             if first_lines is None and last_lines is None:
                 ahead.answered(batch.paths)
 
-    async def read_operands(
+    def read_operands(
         resolved: Sequence[PathSpec], *, stops: bool = False
     ) -> None:
+        nonlocal operands_due
         if len(resolved) < 2 or (stops and feeds_pipe()):
             return
         ahead.every_operand = True
-        await read_many(resolved)
+        if not crossing:
+            operands_due = resolved
+
+    async def fetch_operands() -> None:
+        """Ask for the operands ``read_operands`` named, at the first look
+        at one; a look beside it waits for the same answer."""
+        nonlocal operands_due
+        if operands_due is None and not fetching.locked():
+            return
+        async with fetching:
+            if operands_due is not None:
+                named, operands_due = operands_due, None
+                await read_many(named)
 
     async def window(
         path: PathSpec, n: int, name: str, requested: int | None

@@ -414,21 +414,24 @@ async def _sizes_differ(
     return sizes[0] != sizes[1]
 
 
-def _same_file(walk: _Walk, path1: PathSpec, path2: PathSpec) -> bool:
+def same_file(
+    real: Callable[[str], str] | None, path1: PathSpec, path2: PathSpec
+) -> bool:
     """Whether two operands name one file, which GNU never reads.
 
     It is equal to itself whatever it holds, a directory's listing too.
 
     Args:
-        walk (_Walk): the comparison, for how a link resolves.
+        real (Callable[[str], str] | None): what a link leads to; None
+            where there are none.
         path1 (PathSpec): one operand.
         path2 (PathSpec): the other.
     """
     if is_stdin(path1) or is_stdin(path2):
         return False
     one, two = path1.virtual, path2.virtual
-    if walk.real is not None:
-        one, two = walk.real(one), walk.real(two)
+    if real is not None:
+        one, two = real(one), real(two)
     return (one.rstrip("/") or "/") == (two.rstrip("/") or "/")
 
 
@@ -465,7 +468,7 @@ async def _diff_pair(
     )
     if (
         not any(absent)
-        and _same_file(walk, path1, path2)
+        and same_file(walk.real, path1, path2)
         and not _shows_common(flags.options)
     ):
         # Two names for one file are one file, which GNU never reads.
@@ -1125,8 +1128,10 @@ async def _compare(
                 if (
                     kinds[other] == FileType.DIRECTORY
                     and stdin.path is not None
-                    and _same_file(
-                        walk, PathSpec.from_str_path(stdin.path), paths[other]
+                    and same_file(
+                        walk.real,
+                        PathSpec.from_str_path(stdin.path),
+                        paths[other],
                     )
                 ):
                     return None, IOResult()
@@ -1204,7 +1209,7 @@ async def _compare(
         if (
             all(dirs)
             and not any(absent)
-            and _same_file(walk, paths[0], paths[1])
+            and same_file(walk.real, paths[0], paths[1])
             and not _shows_common(flags.options)
         ):
             # One directory under two names holds what it holds: GNU

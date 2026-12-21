@@ -1,7 +1,6 @@
 import re
 from collections.abc import (
     AsyncIterator,
-    Awaitable,
     Callable,
     Mapping,
     Sequence,
@@ -34,6 +33,8 @@ from mirage.types import PathSpec, ReadStreamFn
 from mirage.workspace.files import Files
 
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# What a program that may leave an operand unread says.
+_LEAVES_UNREAD = re.compile("exit|BEGIN|ARG[CV]")
 
 
 def parse_flags(fl: FlagView) -> AwkFlags:
@@ -143,7 +144,7 @@ async def awk_generic(
     vfs: Files | None = None,
     mount_prefix: str = "",
     env: Mapping[str, str] | None = None,
-    read_operands: Callable[..., Awaitable[None]] | None = None,
+    read_operands: Callable[..., None] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run an awk program over backend paths or stdin.
 
@@ -173,7 +174,8 @@ async def awk_generic(
             ENVIRON holds.
         read_operands (Callable | None): fetches the data files together,
             for a program that reads them all: one that never says
-            ``exit``, nor ``BEGIN``, which alone reads none.
+            ``exit``, nor ``BEGIN``, which alone reads none, nor names
+            the operands it is still to read.
 
     Returns:
         tuple[ByteSource | None, IOResult]: Output stream and exit metadata.
@@ -219,12 +221,8 @@ async def awk_generic(
     if not engine.busy():
         return None, IOResult(exit_code=2, stderr=engine.take_stderr())
     local = partial(served_here, vfs, mount_prefix)
-    if (
-        read_operands is not None
-        and "exit" not in source
-        and "BEGIN" not in source
-    ):
-        await read_operands(
+    if read_operands is not None and _LEAVES_UNREAD.search(source) is None:
+        read_operands(
             [p for p in paths if not is_assignment(p.raw_path) and local(p)],
             stops=True,
         )

@@ -212,7 +212,7 @@ export async function sedGeneric(
   texts: string[],
   ctx: Context,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
-  readOperands?: (paths: readonly PathSpec[], options: { stops: boolean }) => Promise<void>,
+  readOperands?: (paths: readonly PathSpec[], options: { stops: boolean }) => void,
 ): Promise<CommandFnResult> {
   const parsed = parseFlags(new FlagView(ctx.flags, specOf('sed')))
   const scriptStream = parsed.inPlace ? stream : stdinStream(stream, ctx.stdin)
@@ -243,7 +243,7 @@ export async function sedGeneric(
     !parsed.inPlace &&
     !JSON.stringify(pieces).toLowerCase().includes('q')
   )
-    await readOperands(paths, { stops: true })
+    readOperands(paths, { stops: true })
   // -i edits `-` as a file; otherwise an operand naming stdin is `-` to F
   // and to sed's messages.
   const names = paths.map((p) => (!parsed.inPlace && isStdin(p) ? '-' : p.rawPath))

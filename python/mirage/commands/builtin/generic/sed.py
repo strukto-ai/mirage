@@ -342,7 +342,7 @@ async def sed_generic(
     resolve_glob: Callable[..., Awaitable[list[PathSpec]]] | None,
     read_stream: PolymorphicReadFn,
     writable: bool,
-    read_operands: Callable[..., Awaitable[None]] | None = None,
+    read_operands: Callable[..., None] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run sed over the given operands, as GNU sed 4.9; mirrors
     sedGeneric.
@@ -409,7 +409,7 @@ async def sed_generic(
         and not parsed.in_place
         and not any("q" in str(piece).lower() for piece in pieces)
     ):
-        await read_operands(operands, stops=True)
+        read_operands(operands, stops=True)
     # -i edits `-` as a file; otherwise an operand naming stdin is `-`
     # to F and to sed's messages.
     names = [

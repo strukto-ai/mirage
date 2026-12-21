@@ -16,6 +16,7 @@ import { expect, it } from 'vitest'
 import type { ByteSource } from '../io/types.ts'
 import {
   type FileEntry,
+  type FileRead,
   type FileSearchQuery,
   FileStat,
   FileType,
@@ -290,4 +291,53 @@ it.each([
   } finally {
     await ws.close()
   }
+})
+
+/** The same mount, reading the files a line names in one call. */
+class Batched extends Rounds {
+  override readMany(paths: readonly PathSpec[]): AsyncIterable<FileRead> {
+    return this.together(paths)
+  }
+
+  private async *together(paths: readonly PathSpec[]): AsyncIterable<FileRead> {
+    const [first] = paths
+    if (first !== undefined) await this.trip('readMany', first)
+    for (const path of paths) {
+      const data = this.store.files.get(`/${stripSlash(path.vfsPath)}`) ?? new Uint8Array()
+      const name = path.virtual.slice(path.virtual.lastIndexOf('/') + 1)
+      const stat = new FileStat({ name, type: FileType.FILE, size: data.byteLength })
+      yield { path, data, stat }
+    }
+  }
+}
+
+// How many batches and single reads each line makes: none before its options
+// hold, nor of a file it may leave alone. Into a pipe its reader may close, the
+// first file is read on its own and the next ahead of it.
+it.each<[line: string, batches: number, reads: number]>([
+  ['expand -t 0 A B', 0, 0],
+  ['unexpand --tabs=0 A B', 0, 0],
+  ['nl -w abc A B', 0, 0],
+  ['sort --files0-from=/m/list A B', 0, 0],
+  ["sed 'k;;(' A B", 0, 0],
+  ['comm A B C', 0, 0],
+  ["awk '{' A B", 0, 0],
+  ['diff A A', 0, 0],
+  [`awk 'NR==1 {ARGV[2]=""} {print}' A B`, 0, 1],
+  ['comm A B | head -n 1', 1, 1],
+  ['paste -s A B | head -n 1', 1, 1],
+  ['comm A B', 1, 0],
+  ['diff A B', 1, 0],
+  ['nl A B', 1, 0],
+  ['sort A B', 1, 0],
+])('%s reads its files together once it looks at one', async (typed, batches, reads) => {
+  const line = typed.replace(
+    /\b[ABC]\b/g,
+    (name) => `/m/${AGENTS['ABC'.indexOf(name)] ?? ''}/AGENT.md`,
+  )
+  const vfs = new Batched()
+  expect(await ran(vfs, line)).toEqual(await plain(line, '/'))
+  const kinds = vfs.calls.map((call) => call.split(' ')[0])
+  const made = (kind: string): number => kinds.filter((name) => name === kind).length
+  expect([made('readMany'), made('read')]).toEqual([batches, reads])
 })

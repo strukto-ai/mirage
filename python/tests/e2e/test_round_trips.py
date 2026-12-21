@@ -13,13 +13,15 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import AsyncIterator
+import re
+from collections.abc import AsyncIterator, Sequence
 
 import pytest
 
 from mirage import MountMode, Workspace
 from mirage.types import (
     FileEntry,
+    FileRead,
     FileSearchQuery,
     FileStat,
     FileType,
@@ -314,3 +316,59 @@ async def test_a_mount_that_breaks_leaves_no_listing_running(line, stderr):
         out = await ws.shell(line)
         assert (out.exit_code, await out.stderr_str()) == (1, stderr)
         assert vfs.open == 0
+
+
+class Batched(Rounds):
+    """The same mount, reading the files a line names in one call."""
+
+    async def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> AsyncIterator[FileRead]:
+        await self._trip("read_many", *paths)
+        for path in paths:
+            data = self._store.files[f"/{path.vfs_path.strip('/')}"]
+            row = FileStat(
+                name=path.virtual.rpartition("/")[2],
+                type=FileType.FILE,
+                size=len(data),
+            )
+            yield FileRead(path, data, row)
+
+
+# How many batches and single reads each line makes: none before its options
+# hold, nor of a file it may leave alone. Into a pipe its reader may close,
+# the first file is read on its own and the next ahead of it.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "batches", "reads"),
+    [
+        ("expand -t 0 A B", 0, 0),
+        ("unexpand --tabs=0 A B", 0, 0),
+        ("nl -w abc A B", 0, 0),
+        ("sort --files0-from=/m/list A B", 0, 0),
+        ("sed 'k;;(' A B", 0, 0),
+        ("comm A B C", 0, 0),
+        ("awk '{' A B", 0, 0),
+        ("diff A A", 0, 0),
+        ("awk 'NR==1 {ARGV[2]=\"\"} {print}' A B", 0, 1),
+        ("comm A B | head -n 1", 1, 1),
+        ("paste -s A B | head -n 1", 1, 1),
+        ("comm A B", 1, 0),
+        ("diff A B", 1, 0),
+        ("nl A B", 1, 0),
+        ("sort A B", 1, 0),
+    ],
+)
+async def test_a_line_reads_its_files_together_once_it_looks_at_one(
+    line, batches, reads
+):
+    for name, agent in zip("ABC", AGENTS, strict=False):
+        line = re.sub(rf"\b{name}\b", f"/m/{agent}/AGENT.md", line)
+    vfs = Batched()
+    assert await ran(vfs, line) == await plain(line)
+    kinds = [call.split()[0] for call in vfs.calls]
+    assert (kinds.count("read_many"), kinds.count("read")) == (batches, reads)

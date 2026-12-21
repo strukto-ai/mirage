@@ -12,9 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { diffGeneric, facts, readFlags } from '../../generic/diff.ts'
+import { diffGeneric, facts, readFlags, sameFile } from '../../generic/diff.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { ensureStream } from '../../../../io/stream.ts'
+import { linksOf } from '../../utils/links.ts'
 import { stdinStream } from '../../utils/stream.ts'
 import { utf8Locale } from '../../../../shell/bytes.ts'
 import type { CommandFn } from '../../../config.ts'
@@ -30,7 +31,14 @@ const diff: CommandFn = async (_accessor, paths, _texts, given) => {
   const parsed = await readFlags(ctx.flags, utf8Locale(ctx.env), stdinStream(files.read, ctx.stdin))
   if (parsed instanceof IOResult) return [null, parsed]
   const resolved = await resolveOrEmpty(files, paths)
-  if (!(parsed.recursive || parsed.brief)) await files.readOperands(resolved)
+  const links = linksOf(ctx)
+  const real = links === undefined ? null : (virtual: string) => links.resolve(virtual)
+  const [one, two] = resolved
+  if (
+    !(parsed.recursive || parsed.brief) &&
+    !(one !== undefined && two !== undefined && sameFile(real, one, two))
+  )
+    files.readOperands(resolved)
   return diffGeneric(
     parsed,
     resolved,

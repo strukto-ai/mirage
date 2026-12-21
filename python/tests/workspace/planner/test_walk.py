@@ -1263,6 +1263,24 @@ async def test_a_walk_lets_go_of_the_listings_it_went_past(caplog):
 
 
 @pytest.mark.asyncio
+async def test_listings_the_walk_went_past_count_toward_what_it_holds():
+    levels = _Levels(_folders("/m", 20, 1))
+    mount = _Mount()
+    held = 2 * LISTINGS_HELD
+    async with aclosing(SiblingReads(lambda _: 2, "/m")) as reads:
+        listing, _ = tree_walk(
+            levels.read_tree, mount.readdir, mount.stat, False, reads=reads
+        )
+        await listing(PathSpec.from_str_path("/m"))
+        for name in "afk":
+            await listing(PathSpec.from_str_path(f"/m/{name}"))
+            for _ in range(50):
+                await asyncio.sleep(0)
+            assert len(reads.pending) == held
+    assert levels.open == 0
+
+
+@pytest.mark.asyncio
 async def test_an_abandoned_walk_holds_a_few_listings_and_ends_them():
     levels = _Levels(_folders("/m", 26, 2))
     mount = _Mount()

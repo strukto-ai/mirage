@@ -19,12 +19,14 @@ from mirage.commands.builtin.generic.diff import (
     diff_generic,
     facts,
     read_flags,
+    same_file,
 )
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
     command_files,
     file_size,
 )
+from mirage.commands.builtin.utils.links import links_of
 from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.config import Context
 from mirage.io.stream import ensure_stream
@@ -51,8 +53,12 @@ async def diff(
     if isinstance(parsed, IOResult):
         return None, parsed
     resolved = await files.resolve_glob(paths)
-    if not (parsed.recursive or parsed.options.brief):
-        await files.read_operands(resolved)
+    links = links_of(ctx)
+    if not (parsed.recursive or parsed.options.brief) and not (
+        len(resolved) == 2
+        and same_file(links.resolve if links is not None else None, *resolved)
+    ):
+        files.read_operands(resolved)
     return await diff_generic(
         parsed,
         resolved,

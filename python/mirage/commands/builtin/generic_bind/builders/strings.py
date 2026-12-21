@@ -188,7 +188,7 @@ async def strings(
         return None, IOResult(exit_code=1, stderr=_usage_block().encode())
     files = command_files(ctx, operands)
     resolved = await resolve_or_empty(files, operands)
-    await files.read_operands(resolved, stops=True)
+    files.read_operands(resolved, stops=True)
     # binutils strings never reads `-` as stdin; only /dev/stdin is.
     stat = stdin_stat(dir_aware_stat(files, ctx), dash=False)
     readable, err = await _readable(resolved, stat)

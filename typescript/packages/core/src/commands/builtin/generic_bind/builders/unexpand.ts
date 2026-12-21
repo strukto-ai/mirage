@@ -20,7 +20,7 @@ import { commandFiles, dirAwareStream, resolveOrEmpty } from '../files.ts'
 const unexpand: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
-  await files.readOperands(resolved, { stops: true })
+  files.readOperands(resolved, { stops: true })
   return unexpandGeneric(resolved, ctx, dirAwareStream(files, ctx))
 }
 

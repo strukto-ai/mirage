@@ -36,7 +36,7 @@ async def fmt(
         return None, parsed
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
-    await files.read_operands(resolved, stops=True)
+    files.read_operands(resolved, stops=True)
     return await fmt_generic(
         parsed,
         resolved,
