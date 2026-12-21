@@ -38,7 +38,12 @@ def _pipe_reader_of(stdin: ByteSource | None) -> BytePipe | None:
 def inherit_pipe_reader(
     stdin: ByteSource, reader: AsyncIterator[bytes]
 ) -> None:
-    """Carry the input pipe through a transparent rechunking reader."""
+    """Carry the input pipe through a transparent rechunking reader.
+
+    Args:
+        stdin (ByteSource): the original input, possibly shared.
+        reader (AsyncIterator[bytes]): the wrapper yielding the same bytes.
+    """
     pipe = _pipe_reader_of(stdin)
     if pipe is not None:
         _READERS[reader] = pipe
@@ -47,7 +52,14 @@ def inherit_pipe_reader(
 def mark_pipe_reader_draining(
     stdin: ByteSource | None,
 ) -> Callable[[], None] | None:
-    """Mark a live EOF consumer until it exits, even on shared stdin."""
+    """Mark a live EOF consumer until it exits, even on shared stdin.
+
+    Args:
+        stdin (ByteSource | None): input selected for the full scan.
+
+    Returns:
+        A callback to release the mark on exit, or None without a live pipe.
+    """
     pipe = _pipe_reader_of(stdin)
     if pipe is None or pipe.closed_reader:
         return None

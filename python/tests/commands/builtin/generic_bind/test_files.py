@@ -43,6 +43,7 @@ from mirage.io.types import OpReport, materialize
 from mirage.mount.changes import RecentChanges
 from mirage.policy import Action, Deny, Policy
 from mirage.policy.types import VfsContext
+from mirage.shell.console.types import Channel
 from mirage.types import FileStat, FileType, Limit, MountMode, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.disk import DiskVFS
@@ -470,8 +471,24 @@ class ReadIntentRAM(RAMVFS):
     def __init__(self) -> None:
         super().__init__()
         self.intent: list[bool] = []
+        self.reader_ready = False
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        # Hold the copy until the reader has asked for stdin. Production
+        # dispatch never waits and may legitimately win this race.
+        if path.virtual == "/r/ready":
+            session = caller.current_caller().session
+            assert session is not None and session.job_waits is not None
+            pipe = session.job_waits.output.target.pipe_for(Channel.STDOUT)
+            assert pipe is not None
+            await asyncio.wait_for(pipe.asked(), timeout=5)
+            self.reader_ready = True
+        return await super().stat(path)
 
     async def read(self, path, offset=0, size=None, *, consume_all=False):
+        if path.virtual == "/r/ready":
+            assert self.reader_ready
+            self.reader_ready = False
         self.intent.append(consume_all)
         return await super().read(path, offset, size)
 
@@ -479,6 +496,7 @@ class ReadIntentRAM(RAMVFS):
 @pytest.mark.asyncio
 async def test_only_readers_that_need_eof_request_the_whole_stream():
     vfs = ReadIntentRAM()
+    vfs._store.files["/ready"] = b"one\ntwo\n"
     vfs._store.files["/f.gz"] = gzip.compress(b"one\ntwo\n")
     vfs._store.files["/f"] = b"one\ntwo\n"
     with Workspace({"/r/": vfs}, cache=None) as ws:
@@ -487,8 +505,8 @@ async def test_only_readers_that_need_eof_request_the_whole_stream():
             "sha256sum /r/f",
             "gzip -l /r/f.gz",
             "cat /r/f | head -c 1",
-            "cat /r/f | wc -c",
-            "tail -n +1 /r/f | wc -c",
+            "cat /r/ready | wc -c",
+            "tail -n +1 /r/ready | wc -c",
             "cat /r/f | head -c 1 | wc -c",
             "cat /r/f | wc -c /r/f",
             "grep -m1 one /r/f",

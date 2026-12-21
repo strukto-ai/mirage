@@ -64,7 +64,11 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> CatFlags:
 
 
 def wants_display(parsed: CatFlags) -> bool:
-    """Whether cat rewrites bytes for display."""
+    """Whether cat rewrites bytes for display.
+
+    Args:
+        parsed (CatFlags): the invocation's resolved display options.
+    """
     return any(
         (
             parsed.number_lines,
