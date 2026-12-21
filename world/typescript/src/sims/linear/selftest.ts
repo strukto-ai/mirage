@@ -637,8 +637,109 @@ async function projection(at: string): Promise<void> {
     afterSkipNodes.length >= 2 && afterSkipNodes.every((n) => obj(n).title !== 'should not exist'),
   )
 
+  // Omitted variable inside input object preserves stored value; explicit null clears it.
+  const beforeInputVar = await rawGraphql(at, {
+    query: 'query Issue($id: String!) { issue(id: $id) { title description } }',
+    variables: { id: 'iss_plat_1' },
+  })
+  const origPlat1Title = obj(data(beforeInputVar.body).issue).title ?? null
+  const origPlat1Desc = obj(data(beforeInputVar.body).issue).description ?? null
+  const omittedVarUpdate = await rawGraphql(at, {
+    query:
+      'mutation IssueUpdate($title: String) { issueUpdate(id: "iss_plat_1", input: { title: $title, description: "review desc" }) { success issue { id title description } } }',
+    variables: {},
+  })
+  eq('omitted input variable does not clear existing field', omittedVarUpdate.status, 200)
+  eq(
+    'omitted input variable preserves title and updates description',
+    obj(obj(data(omittedVarUpdate.body).issueUpdate).issue),
+    { id: 'iss_plat_1', title: origPlat1Title, description: 'review desc' },
+  )
+  const explicitNullUpdate = await rawGraphql(at, {
+    query:
+      'mutation IssueUpdate($title: String) { issueUpdate(id: "iss_plat_1", input: { title: $title }) { success issue { id title } } }',
+    variables: { title: null },
+  })
+  eq(
+    'explicit null input variable clears existing field',
+    obj(obj(data(explicitNullUpdate.body).issueUpdate).issue),
+    { id: 'iss_plat_1', title: null },
+  )
+  await rawGraphql(at, {
+    query:
+      'mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }',
+    variables: { id: 'iss_plat_1', input: { title: origPlat1Title, description: origPlat1Desc } },
+  })
+
+  // Distinct connection aliases paginate independently, mixed roots execute, and fragments narrow from Node / Query.
+  const aliasedConnections = await rawGraphql(at, {
+    query:
+      'query TeamIssues { team(id: "team_plat") { a: issues(first: 1) { nodes { id } } b: issues(first: 2) { nodes { id } } } }',
+  })
+  eq(
+    'distinct connection aliases paginate independently (a length)',
+    arr(obj(obj(data(aliasedConnections.body).team).a).nodes).length,
+    1,
+  )
+  eq(
+    'distinct connection aliases paginate independently (b length)',
+    arr(obj(obj(data(aliasedConnections.body).team).b).nodes).length,
+    2,
+  )
+
+  const mixedRoots = await rawGraphql(at, {
+    query: 'query Teams { teams(first: 1) { nodes { key } } viewer { email } }',
+  })
+  eq('named query executes multiple distinct root fields', mixedRoots.status, 200)
+  check(
+    'mixed root query returns both teams and viewer',
+    arr(obj(data(mixedRoots.body).teams).nodes).length === 1 &&
+      typeof obj(data(mixedRoots.body).viewer).email === 'string',
+  )
+
+  const nodeNarrow = await rawGraphql(at, {
+    query:
+      'fragment N on Node { id ... on Team { name } } query Teams { teams(first: 1) { nodes { ...N } } }',
+  })
+  eq('concrete inline fragment inside Node fragment succeeds', data(nodeNarrow.body), {
+    teams: { nodes: [{ id: 'team_plat', name: 'Platform' }] },
+  })
+
+  const queryFrag = await rawGraphql(at, {
+    query:
+      'fragment Q on Query { team(id: "team_plat") { issues(first: 1) { nodes { id } } } } query { ...Q }',
+  })
+  eq('Query fragment wrapping team.issues succeeds', queryFrag.status, 200)
+  eq(
+    'Query fragment resolves team.issues',
+    arr(obj(obj(data(queryFrag.body).team).issues).nodes).length,
+    1,
+  )
+
+  const issueWithComments = await rawGraphql(at, {
+    query:
+      'query Issue($issueId: String!) { issue(id: $issueId) { id comments(first: 10) { nodes { id } } } }',
+    variables: { issueId: 'iss_plat_1' },
+  })
+  eq(
+    'issue root can select both scalar fields and comments connection',
+    issueWithComments.status,
+    200,
+  )
+  check(
+    'issue comments connection returns nodes array',
+    Array.isArray(obj(obj(data(issueWithComments.body).issue).comments).nodes),
+  )
+
+  // Deep fragment-only chain exceeding MAX_DEPTH fails cleanly.
+  const deepFrags = Array.from({ length: 34 }, (_, i) =>
+    i === 33
+      ? 'fragment F33 on Team { id }'
+      : `fragment F${String(i)} on Team { ...F${String(i + 1)} }`,
+  ).join(' ')
+
   // Error cases: syntax error, unknown field, wrong op kind, missing sub-selection, scalar sub-selection,
-  // cross-op child field, cyclic fragment, directives, variable validation, conflicting args, invalid mutation.
+  // cyclic fragment, directives, variable validation, argument validation, unselected op validation, depth.
   const errorCases: Array<[string, Obj]> = [
     ['syntax error returns GraphQL errors', { query: 'query Teams { ' }],
     [
@@ -662,14 +763,6 @@ async function projection(at: string): Promise<void> {
       { query: 'query Teams { teams { nodes { id { nope } } } }' },
     ],
     [
-      'unpopulated child on op root returns GraphQL errors',
-      {
-        query:
-          'query Issue($issueId: String!) { issue(id: $issueId) { comments { nodes { id } } } }',
-        variables: { issueId: 'iss_plat_1' },
-      },
-    ],
-    [
       'cyclic fragment returns GraphQL errors',
       {
         query:
@@ -683,6 +776,12 @@ async function projection(at: string): Promise<void> {
       },
     ],
     [
+      'invalid field inside Node inline fragment returns GraphQL errors even when concrete sibling selects it',
+      {
+        query: 'query Teams { teams(first: 1) { nodes { name ... on Node { name } } } }',
+      },
+    ],
+    [
       'conflicting alias with skipped selection returns GraphQL errors',
       {
         query: 'query Teams { teams { nodes { a: id a: name @skip(if: true) } } }',
@@ -693,6 +792,46 @@ async function projection(at: string): Promise<void> {
       {
         query:
           'query Teams { teams(first: 1) { nodes { id } } teams(first: 2) { nodes { name } } }',
+      },
+    ],
+    [
+      'unknown argument on mutation fails before writing',
+      {
+        query:
+          'mutation IssueUpdate { issueUpdate(id: "iss_plat_1", input: { title: "bogus arg" }, bogus: 1) { success } }',
+      },
+    ],
+    [
+      'missing required argument on mutation returns GraphQL errors',
+      {
+        query: 'mutation IssueUpdate { issueUpdate(id: "iss_plat_1") { success } }',
+      },
+    ],
+    [
+      'duplicate argument on field returns GraphQL errors',
+      {
+        query: 'query Teams { teams(first: 1, first: 2) { nodes { id } } }',
+      },
+    ],
+    [
+      'null default on non-null variable returns GraphQL errors',
+      {
+        query: 'query Teams($first: Int! = null) { teams(first: $first) { nodes { id } } }',
+      },
+    ],
+    [
+      'nullable Boolean variable on @include(if:) returns GraphQL errors',
+      {
+        query: 'query Teams($flag: Boolean) { teams { nodes { id @include(if: $flag) } } }',
+        variables: { flag: true },
+      },
+    ],
+    [
+      'invalid unselected operation body returns GraphQL errors',
+      {
+        query:
+          'query Teams { teams(first: 1) { nodes { id } } } query Issue { issue(id: $missing) { noSuchField } }',
+        operationName: 'Teams',
       },
     ],
     [
@@ -739,6 +878,10 @@ async function projection(at: string): Promise<void> {
     [
       'missing required non-null variable returns GraphQL errors',
       { query: 'query Teams($first: Int!) { teams(first: $first) { nodes { id } } }' },
+    ],
+    [
+      'deep fragment-only spread chain exceeds depth limit',
+      { query: `${deepFrags} query Teams { teams(first: 1) { nodes { ...F0 } } }` },
     ],
     ['multiple operations without operationName returns GraphQL errors', { query: multiDoc }],
     [

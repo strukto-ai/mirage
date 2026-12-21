@@ -34,7 +34,6 @@ import {
   teamNode,
   userNode,
 } from './nodes.ts'
-import type { ShapeName } from './project.ts'
 import { pyDictOr, pyGe, pyInt, pyJoinPart, pyKey, pyList, pyStrOr, pyTruthy } from './pyval.ts'
 import { isNaturalInt, isNaturalString, readRaw, stage, writeRaw } from './raw.ts'
 import type { RawMap } from './raw.ts'
@@ -436,7 +435,7 @@ export const userLookup: Op = async (ctx, vars) => {
   const nodes: JsonValue[] = []
   for (const user of rows) {
     if ((user.email ?? null) === email) {
-      nodes.push({ id: user.id, email: user.email, name: user.name })
+      nodes.push(userNode(user))
       break
     }
   }
@@ -834,24 +833,62 @@ export const incomingRelations: Op = async (ctx, vars) => {
   return dataReply({ issue: page === null ? null : { inverseRelations: page } })
 }
 
-export const listRelations: Op = async (ctx, vars) => {
-  const v = pyDictOr(vars)
-  const parent = await issueById(ctx, idOf(v.issueId ?? v.id))
-  if (parent === null) return dataReply({ issue: null })
-  const outVars = v.relationsVars !== undefined && v.relationsVars !== null ? v.relationsVars : vars
-  const inVars =
-    v.inverseRelationsVars !== undefined && v.inverseRelationsVars !== null
-      ? v.inverseRelationsVars
-      : vars
-  return dataReply({
-    issue: {
-      id: parent.id,
-      identifier: parent.identifier,
-      title: parent.title,
-      relations: await relationPage(ctx, outVars, false),
-      inverseRelations: await relationPage(ctx, inVars, true),
-    },
-  })
+export async function loadTeamNode(
+  ctx: Ctx,
+  id: string | null,
+): Promise<Record<string, JsonValue> | null> {
+  if (id === null || id === '') return null
+  const team = one<Team>(ctx.sql, `${TEAM} WHERE tenant = ? AND id = ? LIMIT 1`, ctx.tenant, id)
+  if (team === null) return null
+  const states = all<WorkflowState>(
+    ctx.sql,
+    `${STATE} WHERE tenant = ? AND teamId = ? ORDER BY seq ASC`,
+    ctx.tenant,
+    team.id,
+  )
+  return teamNode(team, states) as Record<string, JsonValue>
+}
+
+export async function resolveIssueSummary(
+  ctx: Ctx,
+  id: string | null,
+): Promise<{ id: string; identifier: string | null; title: JsonValue } | null> {
+  const row = await issueById(ctx, id)
+  if (row === null) return null
+  return { id: row.id, identifier: row.identifier, title: issueTitle(row) }
+}
+
+export async function loadUserNode(
+  ctx: Ctx,
+  id: string | null,
+): Promise<Record<string, JsonValue> | null> {
+  if (id === null || id === '') return null
+  const user = (await everyone(ctx)).find((u) => u.id === id)
+  return user === undefined ? null : (userNode(user) as Record<string, JsonValue>)
+}
+
+export async function loadCommentNode(
+  ctx: Ctx,
+  id: string | null,
+): Promise<Record<string, JsonValue> | null> {
+  if (id === null || id === '') return null
+  const reply = await commentById(ctx, { id })
+  const body = reply.body
+  if (
+    body !== null &&
+    typeof body === 'object' &&
+    !Array.isArray(body) &&
+    !Buffer.isBuffer(body) &&
+    body.data !== null &&
+    typeof body.data === 'object' &&
+    !Array.isArray(body.data) &&
+    body.data.comment !== null &&
+    typeof body.data.comment === 'object' &&
+    !Array.isArray(body.data.comment)
+  ) {
+    return body.data.comment
+  }
+  return null
 }
 
 export const createRelation: Op = async (ctx, vars) => {
@@ -958,54 +995,3 @@ export const deleteRelation: Op = async (ctx, vars) => {
   changeOne(ctx.sql, 'DELETE FROM IssueRelation WHERE tenant = ? AND id = ?', ctx.tenant, row.id)
   return dataReply({ issueRelationDelete: { success: true } })
 }
-
-export interface OpSpec {
-  readonly kind: 'query' | 'mutation'
-  readonly rootField: string
-  readonly rootShape: ShapeName
-  readonly run: Op
-}
-
-function queryOp(rootField: string, rootShape: ShapeName, run: Op): OpSpec {
-  return { kind: 'query', rootField, rootShape, run }
-}
-
-function mutationOp(rootField: string, rootShape: ShapeName, run: Op): OpSpec {
-  return { kind: 'mutation', rootField, rootShape, run }
-}
-
-// A Map, not an object literal. `OPS[name.toLowerCase()]` reached
-// Object.prototype for two names the operation pattern accepts:
-// `query constructor` found the Object constructor and `query __proto__`
-// found the prototype, so both answered 500 where the old sim answered
-// `unknown operation`.
-export const OPS = new Map<string, OpSpec>(
-  Object.entries({
-    getissueid: queryOp('issue', 'IssueNode', issue),
-    listissuerelations: queryOp('issue', 'IssueRelationsRoot', listRelations),
-    getoutgoingrelationspage: queryOp('issue', 'IssueOutgoingRelationsRoot', outgoingRelations),
-    getincomingrelationspage: queryOp('issue', 'IssueIncomingRelationsRoot', incomingRelations),
-    findissuerelation: queryOp('issue', 'IssueOutgoingRelationsRoot', outgoingRelations),
-    createissuerelation: mutationOp('issueRelationCreate', 'IssueRelationPayload', createRelation),
-    deleteissuerelation: mutationOp('issueRelationDelete', 'DeletePayload', deleteRelation),
-    teams: queryOp('teams', 'TeamConnection', teams),
-    teammembers: queryOp('team', 'TeamMembersRoot', teamMembers),
-    teamissues: queryOp('team', 'TeamIssuesRoot', teamIssues),
-    teamprojects: queryOp('team', 'TeamProjectsRoot', teamProjects),
-    teamcycles: queryOp('team', 'TeamCyclesRoot', teamCycles),
-    teamlabels: queryOp('team', 'TeamLabelsRoot', teamLabels),
-    teamdocuments: queryOp('documents', 'DocumentConnection', teamDocuments),
-    issue: queryOp('issue', 'IssueNode', issue),
-    issuecomments: queryOp('issue', 'IssueCommentsRoot', issueComments),
-    issuehistory: queryOp('issue', 'IssueHistoryRoot', issueHistory),
-    comment: queryOp('comment', 'CommentById', commentById),
-    issuelookup: queryOp('issues', 'IssueLookupConnection', issueLookup),
-    userlookup: queryOp('users', 'UserLookupConnection', userLookup),
-    viewer: queryOp('viewer', 'UserNode', viewer),
-    issuesearch: queryOp('searchIssues', 'IssueSearchConnection', issueSearch),
-    issuecreate: mutationOp('issueCreate', 'IssuePayload', issueCreate),
-    issueupdate: mutationOp('issueUpdate', 'IssuePayload', issueUpdate),
-    commentcreate: mutationOp('commentCreate', 'CommentPayload', commentCreate),
-    commentupdate: mutationOp('commentUpdate', 'CommentPayload', commentUpdate),
-  }),
-)

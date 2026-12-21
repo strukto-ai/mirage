@@ -17,23 +17,13 @@ import type { Ctx, Route } from '../../engine/route.ts'
 import type { Sim } from '../../engine/base.ts'
 import type { Reply } from '../../engine/types.ts'
 import { config } from './config.ts'
-import { OPS, dataReply, errorsReply } from './ops.ts'
-import {
-  coerceVariables,
-  compileOperation,
-  createNullRecord,
-  isDataReply,
-  parseOperation,
-  projectRootValue,
-} from './project.ts'
-import type { RootTarget } from './project.ts'
+import { executeGraphql } from './project.ts'
 import { PyError, pyDict, pyStrOr } from './pyval.ts'
 import { afterRows } from './seed.ts'
 
-// The whole surface is one POST. The document is parsed with graphql-js,
-// validated against the sim's static shape table before any handler runs,
-// arguments are bound from the AST, and each active root field is projected
-// strictly through its active selection set.
+// The whole surface is one POST. The document is parsed and validated against
+// the Linear GraphQL schema via graphql-js before any handler runs, and each
+// active selection is resolved and projected strictly through its selection set.
 const graphql = async (ctx: Ctx): Promise<Reply> => {
   // A body the old sim could not read was a crash, not a refusal: it called
   // request.json() and then .get() on the result, so an empty body, a
@@ -43,43 +33,7 @@ const graphql = async (ctx: Ctx): Promise<Reply> => {
   if (ctx.body.length === 0) throw new PyError('request body is not JSON')
   const body = pyDict(ctx.json())
   const query = pyStrOr(body.query)
-  const parsed = parseOperation(query, body.operationName)
-  if (!parsed.ok) return errorsReply(parsed.message)
-  let namedTarget: RootTarget | null = null
-  if (parsed.value.name !== null) {
-    const opKey = parsed.value.name.toLowerCase()
-    const spec = OPS.get(opKey)
-    if (spec === undefined) return errorsReply(`unknown operation: ${parsed.value.name}`)
-    if (parsed.value.kind !== spec.kind) {
-      return errorsReply(`operation ${parsed.value.name} must be a ${spec.kind}`)
-    }
-    namedTarget = {
-      opKey,
-      kind: spec.kind,
-      rootField: spec.rootField,
-      rootShape: spec.rootShape,
-    }
-  }
-  const coerced = coerceVariables(parsed.value.varDefs, body.variables)
-  if (!coerced.ok) return errorsReply(coerced.message)
-  const plan = compileOperation(parsed.value, namedTarget, coerced.value)
-  if (!plan.ok) return errorsReply(plan.message)
-  const out = createNullRecord()
-  for (const entry of plan.value) {
-    if (entry.kind === 'typename') {
-      out[entry.responseKey] = entry.value
-      continue
-    }
-    const spec = OPS.get(entry.opKey)
-    if (spec === undefined) return errorsReply(`unknown operation: ${entry.opKey}`)
-    const reply = await spec.run(ctx, entry.vars)
-    if (!isDataReply(reply)) return reply
-    const raw = Object.hasOwn(reply.body.data, entry.rootField)
-      ? reply.body.data[entry.rootField]
-      : null
-    out[entry.responseKey] = projectRootValue(raw, entry.children)
-  }
-  return dataReply(out)
+  return executeGraphql(ctx, query, body.operationName, body.variables)
 }
 
 // Marked as a write although most operations only read: one path carries both,
