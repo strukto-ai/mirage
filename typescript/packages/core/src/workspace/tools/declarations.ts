@@ -12,7 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { MCPTool } from '../../commands/cli/mcp/types.ts'
 import type { JsonObject, JsonValue } from '../../types.ts'
+import type { Activity } from '../../utils/activity.ts'
 import { isRecord } from '../../utils/records.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 
@@ -21,6 +23,10 @@ const NODES = 512
 const ENC = new TextEncoder()
 
 export interface Operation {
+  readonly sourceName?: string
+  readonly mcpTool?: MCPTool | undefined
+  readonly shellEnabled?: boolean
+  readonly owner?: Activity | undefined
   readonly name: string
   readonly description: string
   readonly inputSchema: Readonly<Record<string, JsonValue>>

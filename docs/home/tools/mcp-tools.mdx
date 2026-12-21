@@ -52,26 +52,37 @@ an explicit null value.
 
 ## Load tools on demand
 
-Many MCP clients search their tools themselves, and Mirage's server
-always lists the full set. For an agent loop in an application, a
-`deferred()` view starts with only `tools_search`: a search adds the
-schemas of what it finds to the next turn, so the model reads only the
-definitions it asked for. Create one per conversation, send the model
-the definitions from `list()` before each turn and dispatch its calls
-through `call()`. Only operations with `interfaces.mcp` on are eligible.
+Mirage's MCP server lists every operation the session can use over MCP.
+If your client already searches the catalog, let it handle discovery.
+
+For a custom agent loop, create a `DeferredTools` instance per conversation.
+The first `list()` offers only `tools_search`. Its description includes a short
+overview of the permitted sources. Send the definitions from `list()` before
+each model turn and dispatch calls through `call()`. Each search adds matching
+schemas to the next turn. A profile change or source removal can revoke them.
+The selection stays local to that conversation, even when two conversations
+share a session.
+
+Use `session.tools.search()` to inspect the catalog without changing the
+conversation's selection. Only operations with `interfaces.mcp` enabled
+are available through `DeferredTools`.
 
 <CodeGroup>
 ```python Python
-tools = session.tools.deferred()
-await tools.call("tools_search", {"query": "vcs version", "limit": 1})
+from mirage.agents import DeferredTools
+
+tools = DeferredTools(session)
+await tools.call("tools_search", {"query": "orders quote", "limit": 1})
 print([tool.name for tool in await tools.list()])
-# ['tools_search', 'mcp__repo__version']
+# ['tools_search', 'mcp__orders__quote']
 ```
 ```ts TypeScript
-const tools = session.tools.deferred()
-await tools.call('tools_search', { query: 'vcs version', limit: 1 })
+import { DeferredTools } from '@struktoai/mirage-node'
+
+const tools = new DeferredTools(session)
+await tools.call('tools_search', { query: 'orders quote', limit: 1 })
 console.log((await tools.list()).map(tool => tool.name))
-// ['tools_search', 'mcp__repo__version']
+// ['tools_search', 'mcp__orders__quote']
 ```
 </CodeGroup>
 

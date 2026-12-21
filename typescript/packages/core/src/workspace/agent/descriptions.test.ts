@@ -13,12 +13,19 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import '../../clis/git.ts'
+import { SessionProfile } from '../../policy/profile.ts'
+import { MontyRuntime } from '../../runtime/python/monty/index.ts'
+import { MountMode } from '../../types.ts'
 import { ToolFunction } from '../tools/functions.ts'
+import { Workspace } from '../workspace/workspace.ts'
 import {
   CODE_EXECUTE_DESCRIPTION,
   FUNCTION_LIST_LIMIT,
+  SOURCE_HINTS_LIMIT,
   codeExecuteDescription,
   signature,
+  sourceHints,
 } from './descriptions.ts'
 
 function functionOf(name: string, description = ''): ToolFunction {
@@ -85,6 +92,7 @@ describe('codeExecuteDescription', () => {
           inputSchema: quote.inputSchema,
           annotations: {},
         },
+        { sourceName: 'orders', sourceDescription: 'Shipping' },
       )
     const table = new Map([[quote.name, makeTool(quote.name)]])
     const js = codeExecuteDescription(table, ['quickjs'], 'codex')
@@ -121,13 +129,18 @@ describe('codeExecuteDescription', () => {
       '{name, description, inputSchema}',
     ])
       expect(python).toContain(part)
-    expect(codeExecuteDescription(table, ['monty', 'quickjs'], 'codex')).toContain(python)
+    const both = codeExecuteDescription(table, ['monty', 'quickjs'], 'codex')
+    const hints = 'Searchable sources\n- orders — Shipping'
+    expect(both).toContain(python)
+    expect(both.split(hints)).toHaveLength(2)
     for (const runtimes of [['monty'], ['monty', 'quickjs']] as const) {
       const said = codeExecuteDescription(table, runtimes, 'claude_code')
+      expect(said).toContain(hints)
       expect(said).not.toContain('fresh interpreter')
       expect(said).not.toContain('ALL_TOOLS')
     }
     const claude = codeExecuteDescription(table, ['quickjs'], 'claude_code')
+    expect(claude).toContain(hints)
     expect(claude).toContain('log(...)')
     expect(claude).not.toContain('isError')
 
@@ -138,13 +151,13 @@ describe('codeExecuteDescription', () => {
     }
     const long = codeExecuteDescription(many, ['quickjs'], 'codex')
     expect(long).toBe(js)
-    expect(codeExecuteDescription(new Map(), ['quickjs'], 'codex')).toBe(js)
+    expect(js).toBe(codeExecuteDescription(new Map(), ['quickjs'], 'codex') + '\n\n' + hints)
     const mixed = codeExecuteDescription(
-      new Map([['ship', functionOf('ship', 'Ship now.')], ...table]),
+      new Map([['ship', functionOf('ship').withRegistration({ sourceName: 'mail' })], ...table]),
       ['quickjs'],
       'codex',
     )
-    expect(mixed).toBe(js)
+    expect(mixed).toContain('Searchable sources\n- mail — cli\n- orders — Shipping')
   })
 
   it('ends a long function list with a count of the rest', () => {
@@ -163,4 +176,49 @@ describe('codeExecuteDescription', () => {
       FUNCTION_LIST_LIMIT,
     )
   })
+})
+
+it('keeps only short public titles in source hints', () => {
+  const fn = functionOf('quote', 'Operation description').withRegistration({
+    sourceName: 'orders',
+    sourceDescription: 'Shipping\r\nDetails',
+  })
+  const mail = fn.withRegistration({
+    sourceName: 'mail',
+    sourceDescription: 'https://private.example',
+  })
+  expect(sourceHints([fn, mail, fn])).toBe('Searchable sources\n- mail — cli\n- orders — Shipping')
+  const many = sourceHints(
+    Array.from({ length: 100 }, (_, i) =>
+      fn.withRegistration({ sourceName: `shop${String(i)}`, sourceDescription: '📦'.repeat(200) }),
+    ),
+  )
+  expect(many.startsWith('Searchable sources\n- shop0 — ' + '📦'.repeat(79) + '…')).toBe(true)
+  expect(many.endsWith('\n…')).toBe(true)
+  expect(Array.from(many).length).toBeLessThanOrEqual(SOURCE_HINTS_LIMIT)
+})
+
+it('uses the active profile and enabled interfaces for code hints', async () => {
+  const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+  try {
+    await ws.addTools({
+      repo: { source: { cli: 'git' }, interfaces: { cli: 'vcs' } },
+      personal: { source: { cli: 'git' } },
+      shellonly: { source: { cli: 'git' }, interfaces: { code_mode: false } },
+    })
+    const agent = await ws.session('agent', {
+      profile: SessionProfile({ commands: { personal: 'deny' } }),
+    })
+    const tool = agent.tools.codeTool()
+    expect(tool?.description.split('- repo — git (Content tracker)')).toHaveLength(2)
+    expect(tool?.description).not.toContain('personal')
+    expect(tool?.description).not.toContain('shellonly')
+    await ws.setSessionProfile(
+      'agent',
+      SessionProfile({ commands: { personal: 'deny', vcs: 'deny' } }),
+    )
+    expect(agent.tools.codeTool()?.description).not.toContain('Searchable sources')
+  } finally {
+    await ws.close()
+  }
 })

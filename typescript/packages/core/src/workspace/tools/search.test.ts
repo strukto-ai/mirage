@@ -15,6 +15,7 @@
 import { expect, it } from 'vitest'
 import { FunctionError } from '../../runtime/errors.ts'
 import type { JsonValue } from '../../types.ts'
+import { Activity } from '../../utils/activity.ts'
 import { declaration } from './declarations.ts'
 import { catalog, definitions, listing, rank, search } from './search.ts'
 import { ToolFunction, jsonWords } from './functions.ts'
@@ -80,6 +81,14 @@ it('resolves an exact name without returning siblings from the same server', () 
   })
   expect(search(functions, { query: 'mcp__orders__missing' })).toEqual({ tools: [] })
   expect(search(new Map(), { query: 'shipment' })).toEqual({ tools: [] })
+})
+
+it('updates a generated name after a collision', () => {
+  const quote = order('quote').withRegistration({ owner: new Activity() })
+  const renamed = quote.withRegistration({ name: quote.name + '__2' })
+  expect(rank(new Map([[quote.name, quote]]), '2')).toEqual([])
+  expect(rank(new Map([[renamed.name, renamed]]), '2')).toEqual([renamed])
+  expect(rank(new Map([[quote.name, quote]]), '2')).toEqual([])
 })
 
 it('defaults to eight matches and can return more than twenty', () => {

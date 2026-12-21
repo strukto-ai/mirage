@@ -30,7 +30,7 @@ import { stderr, stdout } from 'node:process'
 import { describe, expect, it, vi } from 'vitest'
 import * as ioSerde from '../io_serde.ts'
 import { VFS_CALLS } from '../vfs_calls.ts'
-import { createMirageMcpServer } from './server.ts'
+import { createMirageMcpServer, listedTools } from './server.ts'
 
 function mkWs(): Workspace {
   const ram = new RAMVFS()
@@ -599,6 +599,40 @@ def cancel():
       protocolOutput.mockRestore()
       await client.close()
       await server.close()
+      await workspace.close()
+    }
+  })
+
+  it('preserves native tools with the same names as allCalls tools', async () => {
+    const workspace = mkWs()
+    try {
+      const normal = new Set((await listedTools(workspace.tools)).map((tool) => tool.name))
+      const full = await listedTools(workspace.tools, true)
+      const names = full.map((tool) => tool.name).filter((name) => !normal.has(name))
+      const tools = names.map((name) => ({
+        name,
+        description: 'Vendor',
+        inputSchema: { type: 'object' },
+        annotations: {},
+      }))
+      workspace.registry.tools.installSource(
+        'vendor',
+        { title: 'Vendor', tools },
+        { url: 'https://example.invalid' },
+      )
+      for (const allCalls of [false, true]) {
+        const listed = new Map(
+          (await listedTools(workspace.tools, allCalls)).map((tool) => [
+            tool.name,
+            tool.description,
+          ]),
+        )
+        for (const name of names) {
+          expect(listed.get(`mcp__vendor__${name}`)).toBe('Vendor')
+          expect(listed.has(name)).toBe(allCalls)
+        }
+      }
+    } finally {
       await workspace.close()
     }
   })

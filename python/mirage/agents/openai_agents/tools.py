@@ -32,6 +32,7 @@ from mcp.types import (
     Tool,
 )
 
+from mirage.agents.deferred import DeferredTools
 from mirage.runtime.types import CodeRuntime
 from mirage.workspace.agent.operations import code_mode as bind_code_mode
 from mirage.workspace.workspace import Session, Workspace
@@ -42,7 +43,7 @@ class _DeferredServer(MCPServer):
 
     def __init__(self, session: Session | Workspace) -> None:
         super().__init__(use_structured_content=True)
-        self._tools = session.tools.deferred()
+        self._tools = DeferredTools(session)
 
     @property
     def name(self) -> str:

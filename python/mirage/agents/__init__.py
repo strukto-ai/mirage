@@ -11,3 +11,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+from typing import TYPE_CHECKING
+
+from mirage.utils.loader import lazy_exports
+
+if TYPE_CHECKING:
+    from mirage.agents.deferred import DeferredTools
+
+_EXPORTS = {"mirage.agents.deferred": ("DeferredTools",)}
+
+__all__ = ["DeferredTools"]
+
+__getattr__ = lazy_exports(__name__, _EXPORTS)

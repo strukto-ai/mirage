@@ -379,6 +379,11 @@ With them enabled, `shell` and every `vfs_<call>` also
 take `explain: true`, which reports what the call would do without running it; see
 [Explain](/home/policy/explain).
 
+Mirage reserves `doctor` and the `vfs_` prefix for its own MCP tools, even
+when VFS calls are disabled. A source named `vendor` that provides `vfs_read`
+appears as `mcp__vendor__vfs_read` in both modes. Use `tools_search` to find
+the callable name.
+
 ## Sessions
 
 Calls run in the workspace's default session. To use another, add

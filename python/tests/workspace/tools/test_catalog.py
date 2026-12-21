@@ -16,7 +16,11 @@ import pytest
 from mcp import types
 
 from mirage import MountMode, Workspace, functions_cli
+from mirage.agents import DeferredTools
+from mirage.commands.cli.types import CLI
+from mirage.commands.spec.types import CommandSpec
 from mirage.runtime.python.monty import MontyRuntime
+from mirage.runtime.types import ScriptSource
 from tests.fixtures.mcp_server import served_mcp
 
 
@@ -98,7 +102,7 @@ async def test_search_returns_callable_names_and_schemas() -> None:
         assert await ws.tools.search("vcs version", mcp=True, limit=1) == [
             expected
         ]
-        assert (await ws.tools.search("vcs version", limit=1)) == [
+        assert (await ws.tools.search("vcs version")) == [
             {**expected, "cli": "vcs version"}
         ]
         assert "git version" in (await ws.tools.call(name, {})).text
@@ -142,53 +146,30 @@ async def test_search_returns_callable_names_and_schemas() -> None:
 
 
 @pytest.mark.asyncio
-async def test_deferred_tools_are_local_to_a_conversation() -> None:
-    ws = Workspace({})
-    try:
-        agent = await ws.session("agent")
-        tools = agent.tools.deferred()
-        other = agent.tools.deferred()
-        search = "tools_search"
-        (find,) = await tools.list()
-        assert find.name == search
-        repo = {
-            "repo": {"source": {"cli": "git"}, "interfaces": {"mcp": True}}
-        }
-        await ws.add_tools(repo)
-        name = "mcp__repo__version"
-        query = {"query": name, "limit": 1}
-        for bad in (
-            {"query": " "},
-            {"query": name, "cli": True},
-            {"query": name, "limit": 0},
-            {"query": name, "limit": None},
-        ):
-            assert (await tools.call(search, bad)).is_error
-        assert (await tools.call(name, {})).is_error
-        assert (
-            await find.execute(query)
-        ).text == '{"items":[{"mcp":"mcp__repo__version"}]}'
-        await tools.call(search, query)
-        await tools.call(search, {"query": "mcp__repo__status", "limit": 1})
-        assert [tool.name for tool in await tools.list()] == [
-            search,
-            name,
-            "mcp__repo__status",
-        ]
-        assert [tool.name for tool in await other.list()] == [search]
-        assert (await other.call(name, {})).is_error
-        await ws.remove_tool("repo")
-        await ws.add_tools(repo)
-        assert (await tools.call(name, {})).is_error
-        assert [tool.name for tool in await tools.list()] == [search]
-        await tools.call(search, query)
-        assert "git version" in (await tools.call(name, {})).text
-        await ws.set_session_profile("agent", {"commands": {"repo": "deny"}})
-        assert (await tools.call(name, {})).is_error
-        assert (await tools.call(search, query)).text == '{"items":[]}'
-        assert [tool.name for tool in await tools.list()] == [search]
-    finally:
-        await ws.close()
+async def test_callable_name_wins_over_an_unrequested_cli_alias() -> None:
+    ping = types.Tool(name="ping", input_schema={"type": "object"})
+    async with served_mcp([ping]) as server:
+        ws = Workspace(
+            {},
+            mode=MountMode.EXEC,
+            machines=[MontyRuntime()],
+            code_mode="claude_code",
+        )
+        try:
+            script = CLI(
+                spec=CommandSpec(name="ping"),
+                script=ScriptSource("print('local')", language="python"),
+            )
+            ws.register_cli("ping", script, mcp=True)
+            await ws.register_mcp("vendor", server.bearer_config())
+            (cli,) = await ws.tools.search("ping", cli=True)
+            (mcp,) = await ws.tools.search("ping", mcp=True, limit=1)
+            (code,) = await ws.tools.search("ping", code_mode=True)
+            assert cli["source"] == "ping"
+            assert mcp["mcp"] == "ping"
+            assert code["code_mode"] == {"monty": "ping"}
+        finally:
+            await ws.close()
 
 
 @pytest.mark.asyncio
@@ -341,3 +322,106 @@ async def test_search_validates_bounds(query: str, limit: int) -> None:
             await ws.tools.search(query, limit=limit)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_discovery_returns_private_schemas_for_each_profile() -> None:
+    schema = {"type": "object", "properties": {"unit": {"type": "string"}}}
+    quote = types.Tool(name="quote", input_schema=schema, output_schema=schema)
+    cancel = types.Tool(name="cancel", input_schema=schema)
+    async with served_mcp([quote, cancel]) as server:
+        ws = Workspace({})
+        try:
+            await ws.register_mcp("orders", server.bearer_config())
+            reader = await ws.session(
+                "reader", profile={"commands": {"orders": {"cancel": "deny"}}}
+            )
+            editor = await ws.session("editor")
+            assert len(await editor.tools.search("unit")) == 2
+            (hit,) = await reader.tools.search("unit", limit=1)
+            assert hit["mcp"] == "quote"
+            assert await reader.tools.search("cancel") == []
+            for field in (hit["inputSchema"], hit["outputSchema"]):
+                props = field["properties"]
+                assert isinstance(props, dict)
+                props.clear()
+            fn = reader.tool_functions("mcp")["quote"]
+            props = fn.input_schema["properties"]
+            assert isinstance(props, dict)
+            props.clear()
+            assert fn.mcp_tool is not None
+            original = fn.mcp_tool.input_schema["properties"]
+            assert isinstance(original, dict)
+            original.clear()
+            direct = reader.tools.mcp["quote"]
+            deferred = DeferredTools(reader)
+            await deferred.call("tools_search", {"query": "quote"})
+            search, selected = await deferred.list()
+            for tool in (search, direct, selected):
+                props = tool.input_schema["properties"]
+                assert isinstance(props, dict) and props
+                props.clear()
+                if tool.definition:
+                    output = tool.definition["outputSchema"]
+                    assert isinstance(output, dict)
+                    output.clear()
+            search, selected = await deferred.list()
+            assert search.input_schema["properties"]
+            assert selected.input_schema == schema
+            for agent in (reader, editor):
+                (fresh,) = await agent.tools.search("quote")
+                assert fresh["inputSchema"] == fresh["outputSchema"] == schema
+                assert agent.tools.mcp["quote"].input_schema == schema
+            await ws.set_session_profile(
+                "reader", {"commands": {"orders": "deny"}}
+            )
+            assert (await direct.execute({})).is_error
+            assert await reader.tools.search("unit") == []
+            assert [tool.name for tool in await deferred.list()] == [
+                "tools_search"
+            ]
+            assert len(await editor.tools.search("unit")) == 2
+            assert not server.started
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_an_old_mcp_handle_cannot_call_a_sibling_under_a_reused_alias() -> (
+    None
+):
+    dash = types.Tool(
+        name="a-b", description="dash", input_schema={"type": "object"}
+    )
+    underscore = types.Tool(
+        name="a_b", description="underscore", input_schema={"type": "object"}
+    )
+    async with (
+        served_mcp([dash, underscore]) as vendor,
+        served_mcp([underscore]) as other,
+        served_mcp([dash]) as third,
+    ):
+        ws = Workspace({})
+        try:
+            await ws.register_mcp("vendor", vendor.bearer_config())
+            await ws.register_mcp("other", other.bearer_config())
+            alias = "mcp__vendor__a_b"
+            old = ws.tools.mcp[alias]
+            assert old.description == "underscore"
+            tools = DeferredTools(ws)
+            await tools.call("tools_search", {"query": alias})
+            assert [t.name for t in await tools.list()] == [
+                "tools_search",
+                alias,
+            ]
+            await ws.register_mcp("third", third.bearer_config())
+            assert ws.tools.mcp[alias].description == "dash"
+            assert (await old.execute({})).is_error
+            assert (await tools.call(alias, {})).is_error
+            assert [t.name for t in await tools.list()] == ["tools_search"]
+            assert vendor.started == []
+            await tools.call("tools_search", {"query": alias})
+            await tools.call(alias, {})
+            assert vendor.started == ["a-b"]
+        finally:
+            await ws.close()

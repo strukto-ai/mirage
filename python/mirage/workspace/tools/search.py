@@ -12,13 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import copy
 import math
 import re
 from collections import Counter
 from collections.abc import Mapping
+from weakref import WeakKeyDictionary
 
 from mirage.runtime.errors import FunctionError
+from mirage.shell.join import shell_join
 from mirage.types import JsonValue
+from mirage.utils.activity import Activity
 from mirage.workspace.tools.constants import SEARCH_LIMIT
 from mirage.workspace.tools.declarations import Operation, declaration
 
@@ -116,51 +120,84 @@ def _schema_terms(
     return terms
 
 
-def _document_terms(fn: Operation) -> Counter[str]:
-    name = fn.name.removeprefix("mcp__")
+# An installed operation has one search document across all interfaces.
+# Runtime aliases, profile decisions, queries and scores stay out of the cache.
+_DOCUMENTS: WeakKeyDictionary[
+    Activity, dict[tuple[str, ...], tuple[str, Counter[str], int]]
+] = WeakKeyDictionary()
+
+
+def _document(fn: Operation) -> tuple[str, Counter[str], int]:
+    native = fn.mcp_tool
+    name = native.name if native is not None else fn.name.removeprefix("mcp__")
+    key = "\n".join((fn.source_name, *fn.words, name))
+    documents = None
+    if fn.owner is not None:
+        documents = _DOCUMENTS.setdefault(fn.owner, {})
+        cached = documents.get(fn.words)
+        if cached is not None and cached[0] == key:
+            return cached
     terms = _terms(name.replace("__", " ") + " " + name.replace("_", " "))
-    source = _terms(fn.words[0]) if fn.words else []
-    if not set(source) <= set(terms):
-        terms.extend(source)
+    for word in (fn.source_name, *fn.words):
+        parts = _terms(word)
+        if not set(parts) <= set(terms):
+            terms.extend(parts)
     terms.extend(_terms(fn.description))
     terms.extend(_schema_terms(fn.input_schema))
-    return Counter(terms)
+    document = (key, Counter(terms), len(terms))
+    if documents is not None:
+        documents[fn.words] = document
+    return document
 
 
-def rank(functions: Mapping[str, Operation], query: str) -> list[Operation]:
-    """Rank session-visible tools with BM25 over the text Codex's tool
-    search reads (each name, the name with spaces, the source it belongs to,
-    its description and its schema's property names and descriptions),
-    plurals folded, an exact name first.
+def rank_keys[K](functions: Mapping[K, Operation], query: str) -> list[K]:
+    """Rank session-visible tools by BM25, breaking ties by source and path.
 
     Args:
-        functions (Mapping[str, Operation]): tools by name.
+        functions (Mapping[K, Operation]): operations on the selected interface.
         query (str): the trimmed query.
     """
-    if query in functions:
-        return [functions[query]]
+    native = [
+        key
+        for key, fn in functions.items()
+        if fn.mcp_tool is not None and fn.mcp_tool.name == query
+    ]
+    if native:
+        return native
     terms = dict.fromkeys(_terms(query))
     if not terms or not functions:
         return []
-    docs = {key: _document_terms(fn) for key, fn in functions.items()}
-    average = sum(sum(doc.values()) for doc in docs.values()) / len(docs) or 1
+    docs = {key: _document(fn) for key, fn in functions.items()}
+    average = sum(size for _, _, size in docs.values()) / len(docs) or 1
     weights = {
         term: math.log(
-            (len(docs) + 1) / (sum(term in doc for doc in docs.values()) + 0.5)
+            (len(docs) + 1)
+            / (sum(term in doc for _, doc, _ in docs.values()) + 0.5)
         )
         for term in terms
     }
     scores = {}
-    for key, doc in docs.items():
-        length = 1.2 * (0.25 + 0.75 * sum(doc.values()) / average)
+    for key, (_, doc, size) in docs.items():
+        length = 1.2 * (0.25 + 0.75 * size / average)
         score = sum(
             weights[t] * doc[t] / (doc[t] + length) for t in terms if t in doc
         )
         if score:
             scores[key] = score
-    return [
-        functions[k] for k in sorted(scores, key=lambda k: (-scores[k], k))
-    ]
+    return sorted(scores, key=lambda k: (-scores[k], docs[k][0]))
+
+
+def rank(functions: Mapping[str, Operation], query: str) -> list[Operation]:
+    if query in functions:
+        return [functions[query]]
+    for fn in functions.values():
+        if (
+            fn.shell_enabled
+            and (query.startswith("'") or query.startswith(fn.words[0]))
+            and shell_join(fn.words) == query
+        ):
+            return [fn]
+    return [functions[key] for key in rank_keys(functions, query)]
 
 
 def checked(query: JsonValue, limit: JsonValue) -> tuple[str, int]:
@@ -213,15 +250,16 @@ def search(
 
 
 def _definition(fn: Operation) -> dict[str, JsonValue]:
-    if fn.definition is not None:
-        entry = dict(fn.definition)
+    definition = fn.definition
+    if definition is not None:
+        entry = copy.deepcopy(dict(definition))
         if entry.get("description") is None:
             entry["description"] = fn.description
         return entry
     return {
         "name": fn.name,
         "description": fn.description,
-        "inputSchema": dict(fn.input_schema),
+        "inputSchema": copy.deepcopy(dict(fn.input_schema)),
     }
 
 

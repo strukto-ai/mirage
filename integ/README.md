@@ -856,6 +856,9 @@ CLI helpers in `commands/cli/builtin/` and shared directory traversal in
 Agent actions in `workspace/agent/` and tool registration in `workspace/tools/`
 use the whole-host `battery` and `ts` filters and the `runtime` filters.
 The shared `integ/access/cases.json` checks file previews and overwrites.
+The `agents/deferred` adapter falls under both `runtime` filters. The
+TypeScript core exports it, so it also selects the TypeScript whole-host
+jobs. The Python battery excludes `mirage/agents/`.
 
 The `cut` and `tr` Rust engines and their shared stream adapters use the
 whole-host `battery` and `ts` filters. The paired cut corpus also pins

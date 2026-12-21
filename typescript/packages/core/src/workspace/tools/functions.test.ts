@@ -163,6 +163,28 @@ function sample(schema: Readonly<Record<string, JsonValue>>): JsonValue {
 }
 
 describe('functionsOf', () => {
+  it('reserves the full server namespace only for MCP', () => {
+    const names = ['doctor', 'vfs_read', 'vfs_custom', 'explain', 'vfs']
+    const cli = buildCli({
+      title: 'Vendor',
+      tools: names.map((name) => ({
+        name,
+        description: name,
+        inputSchema: { type: 'object' },
+        annotations: {},
+      })),
+    })
+    const installs = new Map([['vendor', { ...installOf('vendor', cli), mcp: true }]])
+    expect([...installedFunctions(installs, 'mcp').keys()]).toEqual([
+      'mcp__vendor__doctor',
+      'mcp__vendor__vfs_read',
+      'mcp__vendor__vfs_custom',
+      'explain',
+      'vfs',
+    ])
+    expect([...installedFunctions(installs, 'code').keys()]).toEqual(names)
+  })
+
   it('binds the source independently of the command name', () => {
     for (const cli of [PAGER, ITEMS, openapiCliOf(buildSource(OPENAPI_SPEC))]) {
       const first = { ...installOf('one', cli), sourceName: 'catalog' }
@@ -1231,6 +1253,50 @@ except NameError:
     } finally {
       await ws.close()
       await mcp.close()
+    }
+  }, 30_000)
+
+  it('ranks visible operations consistently across discovery interfaces', async () => {
+    const server = await servedMcp(
+      ['show_item', 'list_items', 'add_item'].map((name) => ({
+        name,
+        inputSchema: { type: 'object' },
+      })),
+    )
+    const ws = new Workspace({}, { mode: MountMode.EXEC, machines: [new MontyRuntime()] })
+    try {
+      await ws.registerMcp('fruit', bearerConfig(server), { cli: 'market' })
+      const agent = await ws.session('reader', {
+        profile: SessionProfile({ commands: { market: { 'add-item': 'deny' } } }),
+      })
+      for (const [query, names] of [
+        ['item', ['list_items', 'show_item']],
+        ['fruit', ['list_items', 'show_item']],
+        ['market list-items', ['list_items']],
+        ['list_items', ['list_items']],
+      ] as const) {
+        const cli = await agent.tools.search(query, { cli: true })
+        const mcp = await agent.tools.search(query, { mcp: true })
+        const code = await agent.tools.search(query, { code_mode: true })
+        expect(cli.map((row) => row.cli)).toEqual(
+          names.map((name) => 'market ' + name.replace('_', '-')),
+        )
+        expect(mcp.map((row) => row.mcp)).toEqual(names)
+        const expected = names.map((name) => 'mcp__fruit__' + name)
+        expect(code.map((row) => row.code_mode?.monty)).toEqual(expected)
+        const result = await agent.tools.codeExecute(
+          'monty',
+          'hits = await tool_search(query=' +
+            JSON.stringify(query) +
+            ')\n' +
+            'print([hit["name"] for hit in hits["tools"]])',
+        )
+        expect(result.content[0]?.text).toBe("['" + expected.join("', '") + "']\n")
+      }
+      expect(server.started).toEqual([])
+    } finally {
+      await ws.close()
+      await server.close()
     }
   }, 30_000)
 

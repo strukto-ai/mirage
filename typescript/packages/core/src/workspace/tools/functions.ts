@@ -126,6 +126,9 @@ export class ToolFunction {
   readonly owner: Activity | undefined
   /** Stable registration key, independent of the command name in words. */
   readonly sourceName: string
+  /** Public title or root command description. */
+  readonly sourceDescription: string
+  readonly shellEnabled: boolean
   readonly pythonContainers: boolean
   readonly kind: string
   readonly outputSchema: Readonly<Record<string, JsonValue>> | null
@@ -159,35 +162,64 @@ export class ToolFunction {
     options: Partial<
       Pick<
         ToolFunction,
-        'owner' | 'sourceName' | 'pythonContainers' | 'kind' | 'outputSchema' | 'readOnly'
+        | 'owner'
+        | 'sourceName'
+        | 'sourceDescription'
+        | 'shellEnabled'
+        | 'pythonContainers'
+        | 'kind'
+        | 'outputSchema'
+        | 'readOnly'
       >
     > = {},
   ) {
     this.owner = options.owner
     this.sourceName = options.sourceName ?? ''
+    this.sourceDescription = options.sourceDescription ?? ''
+    this.shellEnabled = options.shellEnabled ?? false
     this.pythonContainers = options.pythonContainers ?? false
     this.kind = options.kind ?? 'cli'
     this.outputSchema = options.outputSchema ?? null
     this.readOnly = options.readOnly ?? false
   }
 
+  /** Detach schema data while keeping the registration and handlers. */
+  snapshot(): ToolFunction {
+    const { inputSchema, outputSchema, operation } = this
+    return this.withRegistration(structuredClone({ inputSchema, outputSchema, operation }))
+  }
+
   /** Preserve the original operation through aliasing and registration. */
   withRegistration(
     changes: Partial<
-      Pick<ToolFunction, 'name' | 'owner' | 'sourceName' | 'kind' | 'outputSchema' | 'readOnly'>
+      Pick<
+        ToolFunction,
+        | 'name'
+        | 'owner'
+        | 'sourceName'
+        | 'sourceDescription'
+        | 'shellEnabled'
+        | 'kind'
+        | 'outputSchema'
+        | 'readOnly'
+        | 'inputSchema'
+        | 'operation'
+      >
     >,
   ): ToolFunction {
     return new ToolFunction(
       changes.name ?? this.name,
       this.words,
       this.description,
-      this.inputSchema,
+      changes.inputSchema ?? this.inputSchema,
       this.lower,
       this.opening,
-      this.operation,
+      changes.operation ?? this.operation,
       {
         owner: this.owner,
         sourceName: this.sourceName,
+        sourceDescription: this.sourceDescription,
+        shellEnabled: this.shellEnabled,
         pythonContainers: this.pythonContainers,
         kind: this.kind,
         outputSchema: this.outputSchema,
@@ -661,10 +693,22 @@ function sourceKind(install: ToolInstall): string {
   return 'cli'
 }
 
+function sourceDescription(install: ToolInstall): string {
+  const source = sourceOf(install)
+  if (source) return 'title' in source ? source.title : 'GraphQL queries'
+  if (!('cli' in install)) throw new Error('Missing tool source')
+  return install.cli.spec.description ?? ''
+}
+
 /** The native tools or generated functions of one registration. */
 export function functionsOf(install: ToolInstall): ToolFunction[] {
   const sourceName = toolName(install)
   const kind = sourceKind(install)
+  let description = sourceDescription(install)
+  if (kind === 'cli' && 'cli' in install) {
+    const name = install.cli.spec.name
+    if (name && name !== sourceName) description = description ? `${name} (${description})` : name
+  }
   return Array.from(leavesOf(install, sourceName), (fn) => {
     let outputSchema: ToolFunction['outputSchema']
     let readOnly: boolean
@@ -688,6 +732,8 @@ export function functionsOf(install: ToolInstall): ToolFunction[] {
     return fn.withRegistration({
       owner: install.activity,
       sourceName,
+      sourceDescription: description,
+      shellEnabled: 'cli' in install && install.shellEnabled !== false,
       kind,
       outputSchema,
       readOnly,
@@ -823,7 +869,11 @@ export function resolveFunctions(
   const seen = new Set<string>()
   for (const { fn } of operations) {
     if (target === 'codex' && fn.mcpTool) continue
-    if (seen.has(fn.name)) taken.add(fn.name)
+    if (
+      seen.has(fn.name) ||
+      (target === 'mcp' && (fn.name === 'doctor' || fn.name.startsWith('vfs_')))
+    )
+      taken.add(fn.name)
     seen.add(fn.name)
   }
   for (const { install, fn } of operations) {

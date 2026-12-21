@@ -12,6 +12,8 @@
     {"id": "lists_tool_sources", "input": {"step": "list_tools", "id": "w1"}, "expect": {"items": [{"name": "repo", "kind": "cli", "cli": "vcs", "mcp": true, "code_mode": false}]}},
     {"id": "uses_the_new_alias", "input": {"step": "shell", "id": "w1", "command": "vcs --help >/dev/null && echo ready"}, "expect": {"text": "ready\n", "is_error": false}},
     {"id": "finds_the_mcp_name", "input": {"step": "search_tools", "id": "w1", "query": "version"}, "expect": {"items": [{"source": "repo", "mcp": "mcp__repo__version", "input_type": "object", "read_only": true, "output_type": null}]}},
+    {"id": "exact_cli_alias_resolves_to_mcp", "input": {"step": "search_tools", "id": "w1", "query": "vcs version"}, "expect": {"items": [{"source": "repo", "mcp": "mcp__repo__version", "input_type": "object", "read_only": true, "output_type": null}]}},
+    {"id": "ranks_by_description_through_alias", "input": {"step": "search_tools", "id": "w1", "query": "working tree status"}, "expect": {"items": [{"source": "repo", "mcp": "mcp__repo__status", "input_type": "object", "read_only": true, "output_type": null}]}},
     {"id": "calls_the_tool", "input": {"step": "call_tool", "id": "w1", "name": "mcp__repo__version", "prefix": "git version "}, "expect": {"starts_with": true, "is_error": false}},
     {"id": "removes_the_source", "input": {"step": "remove_tool", "id": "w1", "name": "repo"}, "expect": {"text": "removed"}},
     {"id": "alias_is_gone", "input": {"step": "shell", "id": "w1", "command": "vcs version 2>/dev/null || echo $?"}, "expect": {"text": "127\n", "is_error": false}},

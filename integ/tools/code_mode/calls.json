@@ -81,6 +81,57 @@
       ]
     },
     {
+      "id": "tool_search_respects_command_names_and_permissions",
+      "note": "Both runtimes resolve a complete command to one function, rank other matches by the same metadata and omit denied commands.",
+      "world": {
+        "machines": {
+          "monty": {
+            "provider": "in_process",
+            "runtime": "monty"
+          },
+          "quickjs": {
+            "provider": "in_process",
+            "runtime": "quickjs"
+          }
+        },
+        "clis": {
+          "orders": {
+            "functions": "def quote():\n    \"\"\"Quote the cost of a shipment.\"\"\"\n    return 5\n\ndef history():\n    \"\"\"Show earlier quotes for a shipment.\"\"\"\n    return []\n\ndef cancel():\n    \"\"\"Cancel a shipment.\"\"\"\n    return True\n",
+            "machine": "in_process",
+            "code_mode": true
+          }
+        },
+        "profiles": {
+          "guest": {
+            "commands": {
+              "orders": {
+                "cancel": "deny"
+              }
+            }
+          }
+        },
+        "profile": "guest"
+      },
+      "steps": [
+        {
+          "command": "python3 -c 'for q in (\"orders quote\", \"shipment\", \"cancel\"):\n    hits = await tool_search(query=q)\n    print([t[\"name\"] for t in hits[\"tools\"]])'",
+          "expect": {
+            "exit": 0,
+            "stdout": "['mcp__orders__quote']\n['mcp__orders__history', 'mcp__orders__quote']\n[]\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "node -m -e 'for (const query of [\"orders quote\", \"shipment\", \"cancel\"]) { const hits = await tools.tool_search({query}); text(hits.tools.map(t => t.name)) }'",
+          "expect": {
+            "exit": 0,
+            "stdout": "[\"mcp__orders__quote\"]\n[\"mcp__orders__history\",\"mcp__orders__quote\"]\n[]\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "an_installed_cli_is_a_function_in_python",
       "note": "Under code_mode: claude_code. A CLI with no subcommands is the function mcp__<name>__<name>, and a script CLI takes its words as typed, under args. The call runs the CLI's own line, so it answers what the line prints and a line that fails raises its error text.",
       "world": {

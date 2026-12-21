@@ -332,6 +332,8 @@ export function codeExecuteInput(runtimes: readonly CodeRuntime[]) {
 // The characters of a workspace's function list a description shows; past
 // it the list is cut and says how many it left out.
 export const FUNCTION_LIST_LIMIT = 1500
+export const SOURCE_HINTS_LIMIT = 512
+const SOURCE_TITLE_LIMIT = 80
 
 const CODEX_JS = `Run JavaScript code to orchestrate/compose tool calls
 - Each call evaluates an async module in a fresh QuickJS context.
@@ -364,6 +366,34 @@ const ANSWERS: Readonly<Record<CodeMode, string>> = {
   codex:
     "Calls return {content: [{type: 'text', text}], isError}. " +
     'Check isError before parsing the text.',
+}
+
+/** List sources of session-visible operations on the selected interface. */
+export function sourceHints(functions: Iterable<ToolFunction>): string {
+  const sources = new Map<string, ToolFunction>()
+  for (const fn of functions) {
+    if (fn.sourceName) sources.set(fn.sourceName, fn)
+  }
+  if (!sources.size) return ''
+  let hints = 'Searchable sources'
+  for (const [name, fn] of [...sources].sort(([a], [b]) => compareCodePoints(a, b))) {
+    let title = Array.from(fn.sourceDescription.slice(0, 4 * SOURCE_TITLE_LIMIT))
+      .slice(0, 2 * SOURCE_TITLE_LIMIT)
+      .join('')
+      .split(/[\r\n]/, 1)[0]
+      ?.trim()
+    if (!title || title === name || title.includes('://')) title = fn.kind
+    if (Array.from(title).length > SOURCE_TITLE_LIMIT)
+      title =
+        Array.from(title)
+          .slice(0, SOURCE_TITLE_LIMIT - 1)
+          .join('') + '…'
+    const line = `\n- ${name} — ${title}`
+    if (Array.from(hints).length + Array.from(line).length + 2 > SOURCE_HINTS_LIMIT)
+      return hints + '\n…'
+    hints += line
+  }
+  return hints
 }
 
 /**
@@ -404,7 +434,10 @@ export function codeExecuteDescription(
   mode: CodeMode,
 ): string {
   if (mode === 'codex' && runtimes.includes('quickjs')) {
-    if (!runtimes.includes('monty')) return CODEX_JS
+    if (!runtimes.includes('monty')) {
+      const hints = sourceHints(functions.values())
+      return hints ? `${CODEX_JS}\n\n${hints}` : CODEX_JS
+    }
     const python = codeExecuteDescription(functions, ['monty'], mode)
     return 'monty runs Python\n' + python + '\n\nquickjs runs JavaScript\n' + CODEX_JS
   }
@@ -452,19 +485,15 @@ export function codeExecuteDescription(
     javascript += ' You can also call NAME directly.'
     lines.push(javascript)
   }
+  const hints = sourceHints(functions.values())
+  if (hints) lines.push(hints)
   lines.push('Functions (? marks an optional key):')
   let shown = 0
   let count = 0
   for (const one of functions.values()) {
     const line = `- ${signature(one, !mcpOnly)}`
-    shown += line.length + 1
+    shown += line.length > 2 * FUNCTION_LIST_LIMIT ? line.length : Array.from(line).length + 1
     if (shown > FUNCTION_LIST_LIMIT) {
-      const sources = [...new Set([...functions.values()].map((fn) => fn.words[0] ?? ''))].sort(
-        compareCodePoints,
-      )
-      const names = sources.slice(0, 20).join(', ')
-      const subject = mcpOnly ? 'server' : 'CLI'
-      lines.splice(-count - 1, 0, `Search by keyword or ${subject} name, including ${names}.`)
       lines.push(`- and ${String(functions.size - count)} more`)
       break
     }
@@ -473,7 +502,7 @@ export function codeExecuteDescription(
   }
   let search =
     'Search returns {tools: [{name, description, inputSchema}]}. ' +
-    `Search a ${mcpOnly ? 'server' : 'CLI'} name to list its tools.`
+    'Search by source name or keyword.'
   if (!mcpOnly) search += ' If shell is available, use `COMMAND --help` for full arguments.'
   lines.push(search)
   return lines.join('\n')

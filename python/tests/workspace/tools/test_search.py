@@ -12,12 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Callable, Mapping
+from dataclasses import replace
+
 import pytest
 
 from mirage.commands.cli.mcp.types import MCPTool
 from mirage.runtime.errors import FunctionError
 from mirage.types import JsonValue
-from mirage.workspace.tools.declarations import declaration
+from mirage.utils.activity import Activity
+from mirage.workspace.tools.declarations import Operation, declaration
 from mirage.workspace.tools.functions import ToolFunction, json_words
 from mirage.workspace.tools.search import (
     catalog,
@@ -106,6 +110,14 @@ def test_exact_name_does_not_return_siblings_from_the_same_server() -> None:
     assert search({}, {"query": "shipment"}) == {"tools": []}
 
 
+def test_rank_updates_a_generated_name_after_a_collision() -> None:
+    quote = replace(_order("quote"), owner=Activity())
+    renamed = replace(quote, name=quote.name + "__2")
+    assert rank({quote.name: quote}, "2") == []
+    assert rank({renamed.name: renamed}, "2") == [renamed]
+    assert rank({quote.name: quote}, "2") == []
+
+
 def test_search_defaults_to_eight_and_can_return_more_than_twenty() -> None:
     tools = [_order(f"op{i:02}") for i in reversed(range(25))]
     functions = {fn.name: fn for fn in tools}
@@ -134,7 +146,11 @@ def test_search_defaults_to_eight_and_can_return_more_than_twenty() -> None:
 )
 @pytest.mark.parametrize("find", [search, definitions])
 def test_search_rejects_invalid_arguments(
-    args: dict[str, JsonValue], message: str, find
+    args: dict[str, JsonValue],
+    message: str,
+    find: Callable[
+        [Mapping[str, Operation], Mapping[str, JsonValue]], JsonValue
+    ],
 ) -> None:
     with pytest.raises(FunctionError) as error:
         find({}, args)

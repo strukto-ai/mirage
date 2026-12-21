@@ -177,6 +177,24 @@ def test_a_cli_function_follows_its_install_and_an_mcp_tool_keeps_its_name() -> 
     ]
 
 
+def test_only_mcp_reserves_the_full_server_namespace() -> None:
+    names = ("doctor", "vfs_read", "vfs_custom", "explain", "vfs")
+    source = MCPSource(
+        "Vendor",
+        tuple(MCPTool(name, name, {"type": "object"}, {}) for name in names),
+    )
+    installs = {"vendor": CLIInstall("vendor", build_cli(source), mcp=True)}
+    direct = installed_functions(installs, "mcp")
+    assert set(direct) == {
+        "mcp__vendor__doctor",
+        "mcp__vendor__vfs_read",
+        "mcp__vendor__vfs_custom",
+        "explain",
+        "vfs",
+    }
+    assert set(installed_functions(installs, "code")) == set(names)
+
+
 def test_discovery_binds_the_source_independently_of_the_command() -> None:
     for cli in (PAGER, ITEMS, openapi_cli_of(build_source(OPENAPI_SPEC))):
         first = CLIInstall("one", cli, source_name="catalog")
@@ -496,7 +514,7 @@ def test_an_mcp_tool_takes_its_own_arguments_as_options_or_one_json_object() -> 
     None
 ):
     add, composed = functions_of(CLIInstall("items", ITEMS))
-    assert ITEMS.source is not None
+    assert isinstance(ITEMS.source, MCPSource)
     assert add.input_schema is ITEMS.source.tools[0].input_schema
     assert (
         add.line(
@@ -1388,6 +1406,48 @@ async def test_a_denied_native_server_cannot_be_searched_or_called() -> None:
             )
             assert denied.is_error and "NameError" in denied.text
             assert mcp.started == []
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_discovery_ranks_visible_operations_across_interfaces() -> None:
+    tools = [
+        types.Tool(name=name, input_schema={"type": "object"})
+        for name in ("show_item", "list_items", "add_item")
+    ]
+    async with served_mcp(tools) as server:
+        ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+        try:
+            await ws.register_mcp(
+                "fruit", server.bearer_config(), cli="market"
+            )
+            agent = await ws.session(
+                "reader",
+                profile={"commands": {"market": {"add-item": "deny"}}},
+            )
+            for query, names in (
+                ("item", ["list_items", "show_item"]),
+                ("fruit", ["list_items", "show_item"]),
+                ("market list-items", ["list_items"]),
+                ("list_items", ["list_items"]),
+            ):
+                cli = await agent.tools.search(query, cli=True)
+                mcp = await agent.tools.search(query, mcp=True)
+                code = await agent.tools.search(query, code_mode=True)
+                assert [row["cli"] for row in cli] == [
+                    "market " + name.replace("_", "-") for name in names
+                ]
+                assert [row["mcp"] for row in mcp] == names
+                expected = ["mcp__fruit__" + name for name in names]
+                assert [row["code_mode"]["monty"] for row in code] == expected
+                result = await agent.tools.code_execute(
+                    "monty",
+                    f"hits = await tool_search(query={query!r})\n"
+                    'print([hit["name"] for hit in hits["tools"]])',
+                )
+                assert result.text == f"{expected}\n"
+            assert server.started == []
         finally:
             await ws.close()
 

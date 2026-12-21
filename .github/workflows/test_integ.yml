@@ -104,6 +104,9 @@ jobs:
             # whole-host filters in both languages.
             # workspace/agent actions and workspace/tools registrations use
             # these whole-host filters and the runtime filters below.
+            # agents/deferred is a conversation adapter. Python's agents
+            # exclusion applies to battery. Both hosts include it in runtime,
+            # and the TypeScript core barrel loads it in the whole-host jobs.
             # Shared S3 types and VFS find options use these filters too;
             # the extracted Pyodide config also remains in runtime's TS glob.
             # Shared utils/abort primitives stay in both whole-host filters

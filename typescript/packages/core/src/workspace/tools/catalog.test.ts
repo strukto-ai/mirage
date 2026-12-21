@@ -14,11 +14,15 @@
 
 import { expect, it } from 'vitest'
 import '../../clis/git.ts'
+import { DeferredTools } from '../../agents/deferred.ts'
 import { bearerConfig, servedMcp } from '../../../tests/fixtures/mcp_server.ts'
 import { functionsCli } from '../../commands/cli/functions/index.ts'
+import { CLI } from '../../commands/cli/types.ts'
+import { CommandSpec } from '../../commands/spec/types.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { QuickJsRuntime } from '../../runtime/js/quickjs/runtime.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
+import { ScriptSource } from '../../runtime/types.ts'
 import { MountMode } from '../../types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 
@@ -29,51 +33,6 @@ it('rejects an invalid source before MCP discovery', async () => {
       await expect(ws.registerMcp('a/b', {}, options)).rejects.toThrow('invalid tool source name')
     }
     expect(await ws.tools.list()).toEqual([])
-  } finally {
-    await ws.close()
-  }
-})
-
-it('keeps deferred tools local to one conversation and revokes stale handlers', async () => {
-  const ws = new Workspace({})
-  try {
-    const agent = await ws.session('agent')
-    const tools = agent.tools.deferred()
-    const other = agent.tools.deferred()
-    const search = 'tools_search'
-    const [find] = await tools.list()
-    expect(find?.name).toBe(search)
-    const repo = { repo: { source: { cli: 'git' }, interfaces: { mcp: true } } }
-    await ws.addTools(repo)
-    const name = 'mcp__repo__version'
-    const query = { query: name, limit: 1 }
-    for (const bad of [
-      { query: ' ' },
-      { query: name, cli: true },
-      { query: name, limit: 0 },
-      { query: name, limit: null },
-    ]) {
-      expect((await tools.call(search, bad)).isError).toBe(true)
-    }
-    expect((await tools.call(name, {})).isError).toBe(true)
-    expect((await find?.execute(query))?.content[0]?.text).toBe(
-      '{"items":[{"mcp":"mcp__repo__version"}]}',
-    )
-    await tools.call(search, query)
-    await tools.call(search, { query: 'mcp__repo__status', limit: 1 })
-    expect((await tools.list()).map((t) => t.name)).toEqual([search, name, 'mcp__repo__status'])
-    expect((await other.list()).map((t) => t.name)).toEqual([search])
-    expect((await other.call(name, {})).isError).toBe(true)
-    await ws.removeTool('repo')
-    await ws.addTools(repo)
-    expect((await tools.call(name, {})).isError).toBe(true)
-    expect((await tools.list()).map((t) => t.name)).toEqual([search])
-    await tools.call(search, query)
-    expect((await tools.call(name, {})).content[0]?.text).toContain('git version')
-    await ws.setSessionProfile('agent', SessionProfile({ commands: { repo: 'deny' } }))
-    expect((await tools.call(name, {})).isError).toBe(true)
-    expect((await tools.call(search, query)).content[0]?.text).toBe('{"items":[]}')
-    expect((await tools.list()).map((t) => t.name)).toEqual([search])
   } finally {
     await ws.close()
   }
@@ -125,9 +84,7 @@ it('returns callable names and schemas from search', async () => {
     }
     expect(await ws.tools.search(name, { mcp: true, limit: 1 })).toEqual([expected])
     expect(await ws.tools.search('vcs version', { mcp: true, limit: 1 })).toEqual([expected])
-    expect(await ws.tools.search('vcs version', { limit: 1 })).toEqual([
-      { ...expected, cli: 'vcs version' },
-    ])
+    expect(await ws.tools.search('vcs version')).toEqual([{ ...expected, cli: 'vcs version' }])
     expect((await ws.tools.call(name, {})).content[0]?.text).toContain('git version')
     expect(await ws.tools.search('vcs', { code_mode: true })).toEqual([])
     expect(await ws.tools.search('vcs')).toHaveLength(8)
@@ -152,6 +109,31 @@ it('returns callable names and schemas from search', async () => {
     expect((await tool?.execute({}))?.isError).toBe(true)
   } finally {
     await ws.close()
+  }
+})
+
+it('prefers a callable name over an unrequested CLI alias', async () => {
+  const server = await servedMcp([{ name: 'ping', inputSchema: { type: 'object' } }])
+  const ws = new Workspace(
+    {},
+    { mode: MountMode.EXEC, machines: [new MontyRuntime()], codeMode: 'claude_code' },
+  )
+  try {
+    const script = new CLI({
+      spec: new CommandSpec({ name: 'ping' }),
+      script: new ScriptSource("print('local')", 'python'),
+    })
+    ws.registerCli('ping', script, null, { mcp: true })
+    await ws.registerMcp('vendor', bearerConfig(server))
+    const [cli] = await ws.tools.search('ping', { cli: true })
+    const [mcp] = await ws.tools.search('ping', { mcp: true, limit: 1 })
+    const code = await ws.tools.search('ping', { code_mode: true })
+    expect(cli?.source).toBe('ping')
+    expect(mcp?.mcp).toBe('ping')
+    expect(code.map((hit) => hit.code_mode)).toEqual([{ monty: 'ping' }])
+  } finally {
+    await ws.close()
+    await server.close()
   }
 })
 
@@ -286,5 +268,97 @@ it.each([
     await expect(ws.tools.search(query, { limit })).rejects.toThrow()
   } finally {
     await ws.close()
+  }
+})
+
+it('isolates discovery schemas across profiles and repeated listings', async () => {
+  const schema = { type: 'object' as const, properties: { unit: { type: 'string' } } }
+  const server = await servedMcp([
+    { name: 'quote', inputSchema: schema, outputSchema: schema },
+    { name: 'cancel', inputSchema: schema },
+  ])
+  const ws = new Workspace({})
+  try {
+    await ws.registerMcp('orders', bearerConfig(server))
+    const reader = await ws.session('reader', {
+      profile: SessionProfile({ commands: { orders: { cancel: 'deny' } } }),
+    })
+    const editor = await ws.session('editor')
+    expect(await editor.tools.search('unit')).toHaveLength(2)
+    const [hit] = await reader.tools.search('unit', { limit: 1 })
+    expect(hit?.mcp).toBe('quote')
+    expect(await reader.tools.search('cancel')).toEqual([])
+    for (const field of [hit?.inputSchema, hit?.outputSchema]) {
+      Reflect.deleteProperty(field?.properties as Record<string, unknown>, 'unit')
+    }
+    const fn = reader.toolFunctions('mcp').get('quote')
+    Reflect.deleteProperty(fn?.inputSchema.properties as Record<string, unknown>, 'unit')
+    Reflect.deleteProperty(fn?.mcpTool?.inputSchema.properties as Record<string, unknown>, 'unit')
+    const direct = reader.tools.mcp.get('quote')
+    const deferred = new DeferredTools(reader)
+    await deferred.call('tools_search', { query: 'quote' })
+    for (const tool of [direct, ...(await deferred.list())]) {
+      const properties = tool?.inputSchema.properties as Record<string, unknown>
+      expect(Object.keys(properties).length).toBeGreaterThan(0)
+      for (const key of Object.keys(properties)) Reflect.deleteProperty(properties, key)
+      if (tool?.definition)
+        Reflect.deleteProperty(
+          tool.definition.outputSchema as Record<string, unknown>,
+          'properties',
+        )
+    }
+    const [search, selected] = await deferred.list()
+    expect(search?.inputSchema.properties).toHaveProperty('query')
+    expect(selected?.inputSchema).toEqual(schema)
+    for (const agent of [reader, editor]) {
+      const [fresh] = await agent.tools.search('quote')
+      expect(fresh?.inputSchema).toEqual(schema)
+      expect(fresh?.outputSchema).toEqual(schema)
+      expect(agent.tools.mcp.get('quote')?.inputSchema).toEqual(schema)
+    }
+    await ws.setSessionProfile('reader', SessionProfile({ commands: { orders: 'deny' } }))
+    expect((await direct?.execute({}))?.isError).toBe(true)
+    expect(await reader.tools.search('unit')).toEqual([])
+    expect((await deferred.list()).map((t) => t.name)).toEqual(['tools_search'])
+    expect(await editor.tools.search('unit')).toHaveLength(2)
+    expect(server.started).toEqual([])
+  } finally {
+    await ws.close()
+    await server.close()
+  }
+})
+
+it('prevents an old MCP handle from calling a sibling under a reused alias', async () => {
+  const dash = { name: 'a-b', description: 'dash', inputSchema: { type: 'object' as const } }
+  const underscore = {
+    name: 'a_b',
+    description: 'underscore',
+    inputSchema: { type: 'object' as const },
+  }
+  const vendor = await servedMcp([dash, underscore])
+  const other = await servedMcp([underscore])
+  const third = await servedMcp([dash])
+  const ws = new Workspace({})
+  try {
+    await ws.registerMcp('vendor', bearerConfig(vendor))
+    await ws.registerMcp('other', bearerConfig(other))
+    const alias = 'mcp__vendor__a_b'
+    const old = ws.tools.mcp.get(alias)
+    expect(old?.description).toBe('underscore')
+    const tools = new DeferredTools(ws)
+    await tools.call('tools_search', { query: alias })
+    expect((await tools.list()).map((t) => t.name)).toEqual(['tools_search', alias])
+    await ws.registerMcp('third', bearerConfig(third))
+    expect(ws.tools.mcp.get(alias)?.description).toBe('dash')
+    expect((await old?.execute({}))?.isError).toBe(true)
+    expect((await tools.call(alias, {})).isError).toBe(true)
+    expect((await tools.list()).map((t) => t.name)).toEqual(['tools_search'])
+    expect(vendor.started).toEqual([])
+    await tools.call('tools_search', { query: alias })
+    await tools.call(alias, {})
+    expect(vendor.started).toEqual(['a-b'])
+  } finally {
+    await ws.close()
+    await Promise.all([vendor.close(), other.close(), third.close()])
   }
 })

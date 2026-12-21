@@ -53,6 +53,8 @@ async def test_deferred_tools_load_matches_on_the_next_model_turn(
         await ws.add_tools(
             {"repo": {"source": {"cli": "git"}, "interfaces": {"mcp": True}}}
         )
+        (search,) = await provider.list_tools()
+        assert "- repo — git (Content tracker)" in (search.description or "")
         name = "mcp__repo__version"
         model = scripted_model(
             [
