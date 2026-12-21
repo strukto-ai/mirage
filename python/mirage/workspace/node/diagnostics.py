@@ -35,17 +35,27 @@ def diagnostic_stderr(
     """
     if not context.frame.diagnostics:
         return b""
+    prefix = None
+    parts: list[bytes] = []
+    for message in context.frame.diagnostics:
+        if isinstance(message, str):
+            if prefix is None:
+                prefix = _diagnostic_prefix(node)
+            message = encode_text(prefix + message + "\n")
+        parts.append(message)
+    return b"".join(parts)
+
+
+def _diagnostic_prefix(node: TSNodeLike | None) -> str:
     head = get_text(node).split(None, 1)[0] if node is not None else ""
-    builtin = (
-        head
-        if head
-        in {"export", "declare", "local", "readonly", "read", "printf", "let"}
-        else ""
-    )
-    prefix = f"{shell_voice()}{builtin}: " if builtin else f"{shell_voice()}"
-    return b"".join(
-        message
-        if isinstance(message, bytes)
-        else encode_text(prefix + message + "\n")
-        for message in context.frame.diagnostics
-    )
+    if head in {
+        "export",
+        "declare",
+        "local",
+        "readonly",
+        "read",
+        "printf",
+        "let",
+    }:
+        return f"{shell_voice()}{head}: "
+    return shell_voice()

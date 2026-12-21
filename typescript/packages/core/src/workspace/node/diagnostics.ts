@@ -26,14 +26,20 @@ import type { EvaluationContext } from '../evaluation.ts'
  * Python's diagnostic_stderr. */
 export function diagnosticStderr(node: TSNodeLike | null, context: EvaluationContext): Uint8Array {
   if (context.frame.diagnostics.length === 0) return new Uint8Array()
-  const head = node === null ? '' : (getText(node).trimStart().split(/\s+/, 1)[0] ?? '')
-  const builtin = ['export', 'declare', 'local', 'readonly', 'read', 'printf', 'let'].includes(head)
-    ? head
-    : ''
-  const prefix = builtin === '' ? shellVoice() : `${shellVoice()}${builtin}: `
+  let prefix: string | undefined
   return concat(
-    context.frame.diagnostics.map((message) =>
-      typeof message === 'string' ? encodeText(prefix + message + '\n') : message,
-    ),
+    context.frame.diagnostics.map((message) => {
+      if (typeof message !== 'string') return message
+      prefix ??= diagnosticPrefix(node)
+      return encodeText(prefix + message + '\n')
+    }),
   )
+}
+
+function diagnosticPrefix(node: TSNodeLike | null): string {
+  const head = node === null ? '' : (getText(node).trimStart().split(/\s+/, 1)[0] ?? '')
+  if (['export', 'declare', 'local', 'readonly', 'read', 'printf', 'let'].includes(head)) {
+    return `${shellVoice()}${head}: `
+  }
+  return shellVoice()
 }
