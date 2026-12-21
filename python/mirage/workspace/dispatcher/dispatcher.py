@@ -1891,7 +1891,11 @@ class Dispatcher:
             return False
         return await read_hit_a_dir(
             functools.partial(
-                self._lstat, prober, missing=isinstance(exc, FileNotFoundError)
+                self._lstat,
+                prober,
+                recheck_empty=isinstance(
+                    exc, (FileNotFoundError, PermissionError)
+                ),
             ),
             (
                 path
@@ -1902,7 +1906,7 @@ class Dispatcher:
         )
 
     async def _lstat(
-        self, caller: Caller, path: PathSpec, *, missing: bool
+        self, caller: Caller, path: PathSpec, *, recheck_empty: bool
     ) -> FileStat:
         """The entry at ``path`` itself, as lstat answers; raises when
         nothing is there.
@@ -1910,15 +1914,20 @@ class Dispatcher:
         Args:
             caller (Caller): who asks.
             path (PathSpec): the path.
-            missing (bool): the read reported a missing file, so a live
-                file probe cannot rule out a replacement directory.
+            recheck_empty (bool): a missing or denied key may now be a
+                prefix, even when the seek probe saw an empty file.
         """
         fresh = False
-        if missing:
+        if recheck_empty:
             mount = self._namespace.try_mount_for(path.virtual)
-            manager = None if mount is None else mount.cache_manager
-            probe = None if manager is None else manager.probed_stat(path)
-            fresh = probe is not None and probe.type is FileType.FILE
+            if mount is not None and mount.cache_manager is not None:
+                probe = mount.cache_manager.probed_stat(path)
+                fresh = (
+                    probe is not None
+                    and probe.type is FileType.FILE
+                    and probe.size == 0
+                    and mount.vfs._read_proves_file
+                )
         row, _ = await self.dispatch(
             "stat", path, caller=caller, nofollow=True, fresh=fresh
         )

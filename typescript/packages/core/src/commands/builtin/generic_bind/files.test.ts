@@ -475,34 +475,35 @@ it('tail rechecks when a directory also reads as empty', async () => {
   expect(DEC.decode(result.stderr)).toContain('Is a directory')
 })
 
-class MissingReadRAM extends ProbedRAM {
-  override read(path: PathSpec): never {
-    throw enoent(path)
+describe.each([
+  ['ENOENT', enoent],
+  ['EACCES', eacces],
+] as const)('a probed empty file whose read reports %s', (code, error) => {
+  class FailedReadRAM extends EmptyReadRAM {
+    override read(path: PathSpec): never {
+      throw error(path)
+    }
   }
-}
 
-it.each([true, false])(
-  'rechecks a probed file after a missing read (directory=%s)',
-  async (directory) => {
-    const vfs = new MissingReadRAM(null)
-    vfs.store.files.set('/f', new Uint8Array())
+  it.each(['file', 'directory', 'gone'])('rechecks the current type (%s)', async (current) => {
+    const vfs = new FailedReadRAM(false)
     const ws = new Workspace({ '/m': vfs })
     open.push(ws)
     await commandScope(async () => {
       await ws.dispatch('stat', '/m/f')
-      if (directory) {
-        vfs.store.files.delete('/f')
-        vfs.store.dirs.add('/f')
-      }
+      if (current !== 'file') vfs.store.files.delete('/f')
+      if (current === 'directory') vfs.store.dirs.add('/f')
       await expect(ws.dispatch('read', '/m/f')).rejects.toMatchObject({
-        code: directory ? 'EISDIR' : 'ENOENT',
+        code: current === 'directory' ? 'EISDIR' : code,
       })
       expect(vfs.probes).toBe(2)
-      const current = (await ws.dispatch('stat', '/m/f')) as FileStat
-      expect(current.type).toBe(directory ? FileType.DIRECTORY : FileType.FILE)
+      if (current === 'directory') {
+        const row = (await ws.dispatch('stat', '/m/f')) as FileStat
+        expect(row.type).toBe(FileType.DIRECTORY)
+      }
     })
-  },
-)
+  })
+})
 
 it.each([true, false])('refreshes after a drop or explicit poll (drop=%s)', async (drop) => {
   const vfs = new ProbedRAM('v1')

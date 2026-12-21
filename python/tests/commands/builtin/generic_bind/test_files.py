@@ -374,32 +374,31 @@ async def test_tail_rechecks_when_a_directory_also_reads_as_empty():
         assert "Is a directory" in await result.stderr_str()
 
 
-class MissingReadRAM(ProbedRAM):
-    def read(self, path, offset=0, size=None, version=None):
-        raise FileNotFoundError(path.virtual)
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("directory", [True, False])
-async def test_a_missing_read_rechecks_a_probed_file(directory):
-    vfs = MissingReadRAM(None)
-    vfs._store.files["/f"] = b""
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+@pytest.mark.parametrize("current", ["file", "directory", "gone"])
+async def test_a_failed_read_rechecks_a_probed_empty_file(error, current):
+    class FailedReadRAM(EmptyReadRAM):
+        def read(self, path, offset=0, size=None, version=None):
+            raise error(path.virtual)
+
+    vfs = FailedReadRAM(False)
     path = _path("/m/f")
     with Workspace({"/m": vfs}) as ws:
         async with command_scope():
             await ws.dispatch("stat", path)
-            if directory:
+            if current != "file":
                 del vfs._store.files["/f"]
+            if current == "directory":
                 vfs._store.dirs.add("/f")
             with pytest.raises(
-                IsADirectoryError if directory else FileNotFoundError
+                IsADirectoryError if current == "directory" else error
             ):
                 await ws.dispatch("read", path)
             assert vfs.probes == 2
-            current, _ = await ws.dispatch("stat", path)
-            assert current.type == (
-                FileType.DIRECTORY if directory else FileType.FILE
-            )
+            if current == "directory":
+                row, _ = await ws.dispatch("stat", path)
+                assert row.type == FileType.DIRECTORY
 
 
 @pytest.mark.asyncio

@@ -70,6 +70,7 @@ import {
   exdev,
   staleWrite,
   isConfirmedMissing,
+  isEacces,
   isEnoent,
   isEnotdir,
   isFsError,
@@ -2570,7 +2571,7 @@ export class Dispatcher {
       throw e
     }
     return readHitADir(
-      (p) => this.lstat(prober, p, isEnoent(err)),
+      (p) => this.lstat(prober, p, isEnoent(err) || isEacces(err)),
       followed === path.virtual ? path : PathSpec.fromStrPath(followed),
       err,
     )
@@ -2580,12 +2581,13 @@ export class Dispatcher {
   private async lstat(
     caller: Caller | undefined,
     path: PathSpec,
-    missing: boolean,
+    recheckEmpty: boolean,
   ): Promise<FileStat> {
-    const probe = missing
-      ? this.namespace.tryMountFor(path.virtual)?.cacheManager?.probedStat(path)
-      : null
-    const fresh = probe?.type === FileType.FILE
+    // A missing or denied key may now be a prefix despite an empty file probe.
+    const mount = recheckEmpty ? this.namespace.tryMountFor(path.virtual) : null
+    const probe = mount?.cacheManager?.probedStat(path)
+    const fresh =
+      probe?.type === FileType.FILE && probe.size === 0 && mount?.vfs.readProvesFile() === true
     const [row] = await this.dispatch(
       'stat',
       path,
