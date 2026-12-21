@@ -1,18 +1,44 @@
+from collections.abc import AsyncIterator
 from functools import partial
 
 from mirage.commands.builtin.utils.operands import (
     errors_first,
     per_operand,
+    say,
+    split_in_order,
     split_readable,
 )
 from mirage.commands.builtin.utils.stream import stdin_stat, stdin_stream
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.errors.render import format_fs_error
+from mirage.io.stream import close_quietly
 from mirage.io.types import ByteSource, IOResult
+from mirage.rs.errors import StreamRefusal
 from mirage.rs.stream import run_stream
 from mirage.shell.bytes import utf8_locale
 from mirage.types import PathSpec, PolymorphicReadFn, StatFn
+
+
+class RevResult(IOResult):
+    fatal_input: bool = False
+
+
+async def _rev_output(
+    output: AsyncIterator[bytes], io: RevResult
+) -> AsyncIterator[bytes]:
+    try:
+        async for chunk in output:
+            yield chunk
+    except StreamRefusal as exc:
+        io.fatal_input = True
+        io.exit_code = exc.status
+        await say(io, format_fs_error("rev", exc))
+        if exc.output:
+            yield exc.output
+    finally:
+        await close_quietly(output)
 
 
 async def rev_generic(
@@ -34,16 +60,23 @@ async def rev_generic(
     """
     # util-linux rev opens `-` as a file; only /dev/stdin is stdin.
     stat = stdin_stat(stat, dash=False)
-    readable, err = await split_readable(paths, stat, "rev")
-    if err and not readable:
+    ascii_only = not utf8_locale(ctx.env, unset=True)
+    order: list[PathSpec] | list[PathSpec | bytes]
+    if ascii_only:
+        order = await split_in_order(paths, stat, "rev")
+        err = b""
+    else:
+        order, err = await split_readable(paths, stat, "rev")
+    failed = [p for p in order if isinstance(p, bytes)]
+    if len(failed) == len(order) and (err or failed):
+        err += b"".join(failed)
         return None, IOResult(exit_code=1, stderr=err)
-    io = IOResult()
+    io = RevResult(exit_code=int(bool(failed)))
     read = stdin_stream(stream, ctx.stdin, dash=False)
     zero = FlagView(ctx.flags, spec=SPECS["rev"]).as_bool("zero")
-    ascii_only = not utf8_locale(ctx.env, unset=True)
     each = partial(run_stream, "rev", {"zero": zero, "ascii_only": ascii_only})
-    output = per_operand(readable, read, ctx.stdin, io, "rev", each)
-    return await errors_first((output, io), err)
+    output = per_operand(order, read, ctx.stdin, io, "rev", each)
+    return await errors_first((_rev_output(output, io), io), err)
 
 
-__all__ = ["rev_generic"]
+__all__ = ["RevResult", "rev_generic"]

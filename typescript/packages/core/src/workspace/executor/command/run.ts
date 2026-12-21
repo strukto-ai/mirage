@@ -273,6 +273,7 @@ export async function runOnMount(
     chargeWalkRead?: WalkScopeCharge
     chargeWalkFile?: WalkFileCharge
     builtinSearch?: boolean
+    env?: Record<string, string>
   } = {},
 ): Promise<[ByteSource | null, IOResult]> {
   const { registry, context, dispatch, namespace } = ctx
@@ -367,7 +368,7 @@ export async function runOnMount(
         registry.diff,
         registry.ids,
         undefined,
-        envSnapshot(session),
+        opts.env === undefined ? envSnapshot(session) : { ...opts.env },
         ctx.executeFn === undefined ? undefined : nestedShell(ctx.executeFn, session, signal),
       )
     }
@@ -397,7 +398,7 @@ export async function runOnMount(
         stdin: opts.stdin ?? null,
         cwd: PathSpec.fromStrPath(session.cwd),
         vfs,
-        env: envSnapshot(session),
+        env: opts.env === undefined ? envSnapshot(session) : { ...opts.env },
         session: sessionView(session, context.frame.diagnostics),
         ...(registry.sessionProcesses === undefined
           ? {}

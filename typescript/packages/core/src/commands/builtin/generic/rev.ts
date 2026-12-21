@@ -16,11 +16,39 @@ import { IOResult, type ByteSource } from '../../../io/types.ts'
 import type { FileStat, PathSpec } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { stdinStat, stdinStream } from '../utils/stream.ts'
-import { errorsFirst, operandsIo, perOperand, splitReadable } from '../utils/operands.ts'
+import {
+  errorsFirst,
+  operandsIo,
+  perOperand,
+  say,
+  splitInOrder,
+  splitReadable,
+} from '../utils/operands.ts'
 import { runStream } from '../../../rs/stream.ts'
+import { StreamRefusal } from '../../../rs/errors.ts'
+import { formatFsError } from '../../../errors/render.ts'
 import { utf8Locale } from '../../../shell/bytes.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
+
+export class RevResult extends IOResult {
+  fatalInput = false
+}
+
+async function* revOutput(
+  output: AsyncIterable<Uint8Array>,
+  io: RevResult,
+): AsyncIterable<Uint8Array> {
+  try {
+    yield* output
+  } catch (error) {
+    if (!(error instanceof StreamRefusal)) throw error
+    io.fatalInput = true
+    io.exitCode = error.status
+    await say(io, formatFsError('rev', error))
+    if (error.output.byteLength > 0) yield error.output
+  }
+}
 
 export async function revGeneric(
   paths: PathSpec[],
@@ -29,12 +57,19 @@ export async function revGeneric(
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
 ): Promise<CommandFnResult> {
   // util-linux rev opens `-` as a file; only /dev/stdin is stdin.
-  const [readable, err] = await splitReadable(paths, stdinStat(stat, false), 'rev')
-  if (err !== '' && readable.length === 0) return [null, operandsIo(err)]
+  const inputStat = stdinStat(stat, false)
+  const asciiOnly = !utf8Locale(ctx.env, true)
+  const [order, err]: [(PathSpec | string)[], string] = asciiOnly
+    ? [await splitInOrder(paths, inputStat, 'rev'), '']
+    : await splitReadable(paths, inputStat, 'rev')
+  const failed = order.filter((p) => typeof p === 'string')
+  if (failed.length === order.length && (err !== '' || failed.length > 0))
+    return [null, operandsIo(err + failed.join(''))]
   stream = stdinStream(stream, ctx.stdin, false, false)
-  const io = new IOResult()
+  const io = new RevResult({ exitCode: Number(failed.length > 0) })
   const zero = new FlagView(ctx.flags, specOf('rev')).asBool('zero')
-  const config = { zero, ascii_only: !utf8Locale(ctx.env, true) }
+  const config = { zero, ascii_only: asciiOnly }
   const each = (source: ByteSource) => runStream('rev', config, source, ctx.signal)
-  return errorsFirst([perOperand(readable, stream, ctx.stdin, io, 'rev', each), io], err)
+  const output = perOperand(order, stream, ctx.stdin, io, 'rev', each)
+  return errorsFirst([revOutput(output, io), io], err)
 }

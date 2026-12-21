@@ -287,6 +287,7 @@ async def run_on_mount(
     charge_walk_read: WalkScopeCharge | None = None,
     charge_walk_file: WalkFileCharge | None = None,
     builtin_search: bool = False,
+    env: dict[str, str] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run one already-parsed command on the mount that owns its paths.
 
@@ -329,6 +330,8 @@ async def run_on_mount(
         charge_walk_file (WalkFileCharge | None): account for a walked file
             once its native handler is known.
         builtin_search (bool): the compositor prepared the builtin grammar.
+        env (dict[str, str] | None): the environment captured before a
+            cross-mount command starts its deferred operand runs.
     """
     session = context.session
     stdin_search = builtin_search and bool(paths) and is_stdin(paths[0])
@@ -408,7 +411,7 @@ async def run_on_mount(
                 session.cwd,
                 vfs,
                 stdin=stdin,
-                env=env_snapshot(session),
+                env=env.copy() if env is not None else env_snapshot(session),
                 shell=shell,
             )
         assert mount is not None
@@ -481,7 +484,7 @@ async def run_on_mount(
                 stdin=stdin,
                 cwd=PathSpec.from_str_path(session.cwd),
                 vfs=vfs,
-                env=env_snapshot(session),
+                env=env.copy() if env is not None else env_snapshot(session),
                 session=session_view(
                     session,
                     diagnostics=context.frame.diagnostics,

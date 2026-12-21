@@ -63,11 +63,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'ab\\0cd\\0A\\377B\\0' > /data/rev_bad; printf 'never\\0' > /data/rev_after; LC_ALL=C rev -0 /data/rev_bad /data/rev_after",
+      "command": "printf 'ab\\0cd\\0A\\377B\\0' > /data/rev_bad; printf 'never\\0' > /data/rev_after; LC_ALL=C rev -0 /data/rev_missing_before /data/rev_bad /data/rev_after /data/rev_missing_after",
       "expect": {
         "exit": 1,
         "stdout": "ba\u0000dc\u0000",
-        "stderr": "rev: fgetwc() failed: Invalid or incomplete multibyte or wide character\n"
+        "stderr": "rev: cannot open /data/rev_missing_before: No such file or directory\nrev: fgetwc() failed: Invalid or incomplete multibyte or wide character\n"
       }
     },
     {
