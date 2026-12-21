@@ -205,7 +205,7 @@ import {
   XATTR_OPS,
 } from './constants.ts'
 import { type HeldFile, READ_AHEAD_BYTES, READ_AHEAD_HELD, ReadBatch } from './read_batch.ts'
-import { FileBatch } from './search_batch.ts'
+import { BatchCollector, FileBatch } from './search_batch.ts'
 import { sees } from './reader.ts'
 import { LentPayload, memoryAnswered, primed, served, withMemory } from './stream.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -1950,6 +1950,24 @@ export class Dispatcher {
     let count = changes.count
     let links = this.namespace.symlinkTargets()
     const searcher = (call.caller ?? currentCaller()).session
+    const covering = (): boolean =>
+      prune &&
+      mount.vfs.searchCoversTree &&
+      mount.vfs.searchable === null &&
+      !mount.cachesReads &&
+      mount.revisions.size === 0 &&
+      (currentCaller().revisions?.map?.size ?? 0) === 0 &&
+      !mount.holdsLivePipe(scope, this.access) &&
+      call.typed.virtual === scope &&
+      this.namespace.registry.descendantMounts(scope).length === 0 &&
+      this.namespace.linkStatsBelow(scope).length === 0 &&
+      !hiddenUnder(call.vis, scope) &&
+      !this.batchRedirected(scope, currentCaller())
+
+    const collector = call.kwargs?.search_budget
+    if (collector instanceof BatchCollector && collector.stop !== undefined && !covering()) {
+      collector.stop = undefined
+    }
     let result = (await collect()) as (FileEntry | MissingPathError)[] | null
     if (
       result !== null &&
@@ -2037,20 +2055,7 @@ export class Dispatcher {
       )
     }
 
-    const canPrune = (): boolean =>
-      prune &&
-      mount.vfs.searchCoversTree &&
-      mount.vfs.searchable === null &&
-      !mount.cachesReads &&
-      mount.revisions.size === 0 &&
-      (currentCaller().revisions?.map?.size ?? 0) === 0 &&
-      !mount.holdsLivePipe(scope, this.access) &&
-      call.typed.virtual === scope &&
-      this.namespace.registry.descendantMounts(scope).length === 0 &&
-      this.namespace.linkStatsBelow(scope).length === 0 &&
-      !hiddenUnder(call.vis, scope) &&
-      !this.batchRedirected(scope, currentCaller()) &&
-      candidatesCurrent()
+    const canPrune = (): boolean => covering() && candidatesCurrent()
 
     // File hits a search named without their bytes, read together when the
     // command reaches the first of them: the hit it asks for, then the ones
@@ -2205,6 +2210,7 @@ export class Dispatcher {
     const read = async (
       path: PathSpec,
       ahead: number | null = null,
+      take = false,
     ): Promise<Uint8Array | null> => {
       if (unread.has(path.virtual)) {
         const turn = fetching.then(() =>
@@ -2216,12 +2222,26 @@ export class Dispatcher {
       const entry = held.get(path.virtual)
       if (entry == null || (!(entry instanceof MissingPathError) && entry.content === undefined))
         return null
-      const answer = await this.batchHit('read', path, entry, mount, candidatesCurrent)
+      // Detach before yielding. Only this read can own the collector's copy.
+      const move = take && !(entry instanceof MissingPathError)
+      if (move) held.set(path.virtual, withoutContent(entry))
+      const answer = await this.batchHit('read', path, entry, mount, candidatesCurrent, move)
       const at = fetched.indexOf(path.virtual)
       if (at >= 0 && !(entry instanceof MissingPathError)) {
         fetched.splice(at, 1)
-        held.set(path.virtual, withoutContent(entry))
+        if (!move) held.set(path.virtual, withoutContent(entry))
       }
+      return answer instanceof Uint8Array ? answer : null
+    }
+
+    const retainedRead = async (path: PathSpec): Promise<Uint8Array | null> => {
+      const entry = held.get(path.virtual)
+      if (entry == null || entry instanceof MissingPathError || entry.content === undefined)
+        return null
+      const extension = getExtension(path.virtual)
+      const current = (check?: PathSpec): boolean =>
+        !mount.renders(extension) && candidatesCurrent(check)
+      const answer = await this.batchHit('read', path, entry, mount, current)
       return answer instanceof Uint8Array ? answer : null
     }
 
@@ -2238,7 +2258,7 @@ export class Dispatcher {
     for (const [virtual, entry] of held) {
       if (!(entry instanceof MissingPathError)) paths.add(virtual)
     }
-    return new FileBatch(paths, candidatesCurrent, read, stat, canPrune)
+    return new FileBatch(paths, candidatesCurrent, read, stat, retainedRead, canPrune)
   }
 
   /** Whether a search hit names the backend path its read reaches. */
@@ -2254,9 +2274,10 @@ export class Dispatcher {
 
   /** Whether an output descriptor can replace a search answer. */
   private batchRedirected(virtual: string, caller: Caller): boolean {
-    const outputs = caller.streamed.map(([file]) => this.followed(file.where.virtual))
-    if (caller.outputFile !== null) outputs.push(this.followed(caller.outputFile))
-    return outputs.some((output) => underPath(output, virtual))
+    for (const [file] of caller.streamed) {
+      if (underPath(this.followed(file.where.virtual), virtual)) return true
+    }
+    return caller.outputFile !== null && underPath(this.followed(caller.outputFile), virtual)
   }
 
   /** Use a retained value through the ordinary per-file boundary. */
@@ -2266,6 +2287,7 @@ export class Dispatcher {
     entry: FileEntry | MissingPathError,
     mount: MountEntry,
     current: (path?: PathSpec) => boolean,
+    move = false,
   ): Promise<unknown> {
     if (!current(path)) return null
     const caller = currentCaller()
@@ -2310,7 +2332,10 @@ export class Dispatcher {
       answer,
       (followed) => followed.virtual === path.virtual && current(path),
       async (held) => {
-        if (held instanceof Uint8Array) return (await this.held(call, mount)) ? null : held.slice()
+        if (held instanceof Uint8Array) {
+          if (await this.held(call, mount)) return null
+          return move ? held : held.slice()
+        }
         const row = await this.statRow(call, mount, await sized(mount, call.path, held))
         return row instanceof FileStat ? row : null
       },

@@ -216,7 +216,7 @@ def utc_date_folder(ts: float) -> str:
     Args:
         ts (float): seconds since the unix epoch.
     """
-    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d")
+    return datetime.fromtimestamp(ts, timezone.utc).date().isoformat()
 
 
 def iso_timestamp(value: str | None) -> float | None:

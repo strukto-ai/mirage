@@ -837,11 +837,20 @@ class MountEntry:
             calls.add("read_range")
             if vfs._pins_ranges:
                 calls.add("read_versioned_range")
+        if vfs.search_covers_tree and vfs.search_in_walk_order:
+            calls.add("search_in_walk_order")
         if vfs.individual_stat_requests:
             calls.add("individual_stat_requests")
-        if vfs.supports("batch_read") or (
-            "read_many" in calls and not vfs._windowed_batches_only
-        ):
+        whole = "read_many" in calls and not vfs._windowed_batches_only
+        batch = vfs.supports("batch_read")
+        if vfs.bounded_read_ahead:
+            if whole:
+                calls.add("bounded_read_many")
+            # Read-ahead prefers batch_read, whose per-file limit alone
+            # does not bound the sum of unknown-size files.
+            if not batch:
+                calls.add("bounded_read_ahead")
+        if whole or batch:
             calls.add("batches_whole_files")
         return frozenset(calls)
 
@@ -3394,8 +3403,8 @@ class MountEntry:
 
         A request for no lines asks for each file's stat alone, so it
         leaves out a path whose stat the stored listings answer, and is
-        not sent when they answer every one. A whole read skips files
-        the stored listings size past the remaining budget; the VFS gets
+        not sent when they answer every one. A whole read skips listed
+        folders and files sized past the remaining budget. The VFS gets
         that budget as ``inline_bytes`` if its ``read_many`` accepts it.
         An explicit request for bytes names a command's own operands,
         which it opens one by one: each one the VFS was asked for and left
@@ -3434,10 +3443,11 @@ class MountEntry:
             elif whole:
                 left = inline_bytes
                 for path, scope in list(scopes.items()):
-                    size = await self._listed_size(scope)
-                    if size is None:
+                    row = await self._listed_entry(scope)
+                    if row is None:
                         continue
-                    if size > left:
+                    size = row.size or 0
+                    if row.type == FileType.DIRECTORY or size > left:
                         del scopes[path]
                     else:
                         left -= size
@@ -3494,6 +3504,7 @@ class MountEntry:
             first_lines is None and last_lines is None,
             first_lines == 0,
             each=each,
+            oversize_stats=explicit and self.vfs.bounded_read_ahead,
         )
 
     async def _with_misses(
@@ -3543,8 +3554,8 @@ class MountEntry:
             if gone:
                 yield MissingPathError(scope)
 
-    async def _listed_size(self, scope: PathSpec) -> int | None:
-        """The file's size from the stored listings, or None.
+    async def _listed_entry(self, scope: PathSpec) -> FileStat | None:
+        """The entry from the stored listings, or None.
 
         Args:
             scope (PathSpec): the path, keyed below the mount.
@@ -3552,10 +3563,9 @@ class MountEntry:
         if not self._lists:
             return None
         try:
-            row = await self._stored("stat", scope, self.index)
+            return await self._stored("stat", scope, self.index)
         except FileNotFoundError:
             return None
-        return None if row is None else row.size
 
     async def _indexed(self, scope: PathSpec) -> bool:
         """Whether the stored listings answer a stat of ``scope``: with a

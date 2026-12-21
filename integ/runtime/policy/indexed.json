@@ -486,6 +486,188 @@
       ]
     },
     {
+      "id": "ordered_candidates_keep_search_limit_under_looser_walk_limits",
+      "world": {
+        "track_reads": true,
+        "command_limits": {"@all": {"walk_limit": -1}, "grep": {"walk_limit": 1000}},
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "files": {"a": "needlework\n", "b": "needle\n", "c": "needle\n", "d": "needle\n"},
+            "search_in_walk_order": true,
+            "search_limit": 2
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg -l needle /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a\n/db/b\n",
+            "stderr": "rg: /db: stopped after 2 files (search_limit); narrow the path\n",
+            "backend_counts": {"search_files": 1, "search_hits": 3, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rl needle /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a\n/db/b\n",
+            "stderr": "grep: /db: stopped after 2 files (search_limit); narrow the path\n",
+            "backend_counts": {"search_files": 1, "search_hits": 3, "read": 0}
+          }
+        },
+        {
+          "command": "rg -q '^needle$' /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rq needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet_search_recovers_a_later_hit_when_the_first_changes",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "files": {"a": "alpha\n", "b": "alpha\n", "c": "bravo\n", "d": "bravo\n"},
+            "search_in_walk_order": true,
+            "write_on_batch_hit": {"a": "absent\n", "c": "absent\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg -q alpha /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_counts": {"search_files": 2, "search_hits": 2}
+          }
+        },
+        {
+          "command": "grep -rq bravo /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_counts": {"search_files": 2, "search_hits": 2}
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet_search_reports_a_deleted_hit_even_when_a_later_file_matches",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "files": {
+              "a": "alpha\n",
+              "b": "alpha\n",
+              "c": "bravo\n",
+              "d": "bravo\n",
+              "e": "charlie\n",
+              "f": "delta\n"
+            },
+            "search_in_walk_order": true,
+            "write_on_batch_hit": {"a": null, "c": null, "e": null, "f": null}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg -q alpha /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "rg: /db/a: No such file or directory (os error 2)\n",
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rq bravo /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "grep: /db/c: No such file or directory\n",
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "rg -q charlie /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: /db/e: No such file or directory (os error 2)\n",
+            "backend_counts": {"search_files": 2, "search_hits": 1, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rq delta /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: /db/f: No such file or directory\n",
+            "backend_counts": {"search_files": 2, "search_hits": 1, "read": 0}
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet_search_preserves_the_walk_limit_across_retries",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "files": {"a": "alpha\n", "b": "alpha\n", "c": "bravo\n", "d": "bravo\n"},
+            "walk_limit": 1,
+            "search_limit": 1,
+            "search_in_walk_order": true,
+            "write_on_batch_hit": {"a": "absent\n", "c": "absent\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg -q alpha /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "rg: /db: stopped after 1 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 1}
+          }
+        },
+        {
+          "command": "grep -rq bravo /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "",
+            "stderr": "grep: /db: stopped after 1 files (walk_limit); narrow the path\n",
+            "backend_counts": {"search_files": 2, "search_hits": 2, "read": 1}
+          }
+        }
+      ]
+    },
+    {
       "id": "indexed_search_can_run_when_an_unfiltered_walk_is_disabled",
       "world": {
         "track_reads": true,

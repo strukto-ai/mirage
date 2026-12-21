@@ -425,12 +425,17 @@ class NamespaceReader:
             row = owner(virtual)
             if row is None or row.search_limit is None:
                 return None
-            return walk_bound(
+            bound = walk_bound(
                 replace(row, walk_limit=row.search_limit),
                 command,
                 declared,
                 row.workspace_limits,
                 profile,
+            )
+            if row.search_limit < 0:
+                return bound
+            return (
+                row.search_limit if bound < 0 else min(bound, row.search_limit)
             )
 
         def exclude(virtual: str) -> tuple[str, ...]:

@@ -460,7 +460,9 @@ async def run_search(
                     else None
                 )
                 top = None if vfs is None else vfs.mount_of(path)
-                budget = WalkBudget(path, mounts)
+                budget = (
+                    None if rg and rg.list_files else WalkBudget(path, mounts)
+                )
                 original = origins[at]
                 async with aclosing(
                     owned_scopes(
@@ -472,7 +474,7 @@ async def run_search(
                         split_directory=requires_files
                         if grep is not None
                         else None,
-                        budget=None if rg and rg.list_files else budget,
+                        budget=budget,
                         link_names=link_names,
                         followed_root=path.virtual
                         if original is not None
@@ -496,12 +498,19 @@ async def run_search(
                                 async for file in discovered:
                                     yield replace(file, scope_root=top)
                             continue
+                        # Siblings on the same mount share the operand's limit.
+                        # An unsplit rg mount root has its own full allowance.
                         charge = (
                             partial(budget.charge_read, target.virtual)
-                            if grep is not None
+                            if budget is not None
                             and scope.walked
                             and info is not None
                             and info.type == FileType.DIRECTORY
+                            and (
+                                grep is not None
+                                or mounts is None
+                                or not mounts.is_root(target.virtual)
+                            )
                             else None
                         )
                         yield replace(

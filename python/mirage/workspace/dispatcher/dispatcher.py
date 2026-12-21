@@ -232,7 +232,7 @@ from mirage.workspace.dispatcher.read_batch import (
     ReadBatch,
 )
 from mirage.workspace.dispatcher.reader import sees
-from mirage.workspace.dispatcher.search_batch import FileBatch
+from mirage.workspace.dispatcher.search_batch import BatchCollector, FileBatch
 from mirage.workspace.dispatcher.stream import (
     _LentPayload,
     _memory_answered,
@@ -1382,7 +1382,7 @@ def _without_content(entry: FileEntry) -> FileEntry:
     Args:
         entry (FileEntry): the hit.
     """
-    return replace(entry, content=None)
+    return FileEntry(entry.path, entry.stat)
 
 
 class Dispatcher:
@@ -2454,6 +2454,30 @@ class Dispatcher:
         count = changes.count
         links = self._namespace.symlink_targets()
         policies = self._namespace.registry.policies
+
+        def covering() -> bool:
+            return (
+                prune
+                and mount.vfs.search_covers_tree
+                and mount.vfs.searchable is None
+                and not mount.caches_reads
+                and not mount.revisions
+                and not current_caller().revisions
+                and not mount.holds_live_pipe(scope)
+                and call.typed.virtual == scope
+                and not self._namespace.registry.descendant_mounts(scope)
+                and not self._namespace.link_stats_below(scope)
+                and not hidden_under(call.vis, scope)
+                and not self._batch_redirected(scope, current_caller())
+            )
+
+        collector = call.kwargs.get("search_budget")
+        if (
+            isinstance(collector, BatchCollector)
+            and collector.stop is not None
+            and not covering()
+        ):
+            collector.stop = None
         result = await collect()
         if (
             result is not None
@@ -2558,21 +2582,7 @@ class Dispatcher:
             )
 
         def can_prune() -> bool:
-            return (
-                prune
-                and mount.vfs.search_covers_tree
-                and mount.vfs.searchable is None
-                and not mount.caches_reads
-                and not mount.revisions
-                and not current_caller().revisions
-                and not mount.holds_live_pipe(scope)
-                and call.typed.virtual == scope
-                and not self._namespace.registry.descendant_mounts(scope)
-                and not self._namespace.link_stats_below(scope)
-                and not hidden_under(call.vis, scope)
-                and not self._batch_redirected(scope, current_caller())
-                and candidates_current()
-            )
+            return covering() and candidates_current()
 
         # File hits a search named without their bytes, read together when
         # the command reaches the first of them: the hit it asks for, then
@@ -2743,7 +2753,7 @@ class Dispatcher:
                 unread.clear()
 
         async def read(
-            path: PathSpec, ahead: int | None = None
+            path: PathSpec, ahead: int | None = None, *, take: bool = False
         ) -> bytes | None:
             if path.virtual in unread:
                 async with fetching:
@@ -2754,12 +2764,27 @@ class Dispatcher:
                 isinstance(entry, FileEntry) and entry.content is None
             ):
                 return None
+            if take and isinstance(entry, FileEntry):
+                held[path.virtual] = _without_content(entry)
             answer = await self._batch_hit(
                 "read", path, entry, mount, candidates_current
             )
             if path.virtual in fetched and isinstance(entry, FileEntry):
                 fetched.remove(path.virtual)
-                held[path.virtual] = _without_content(entry)
+                if not take:
+                    held[path.virtual] = _without_content(entry)
+            return answer if isinstance(answer, bytes) else None
+
+        async def retained_read(path: PathSpec) -> bytes | None:
+            entry = held.get(path.virtual)
+            if not isinstance(entry, FileEntry) or entry.content is None:
+                return None
+            extension = get_extension(path.virtual)
+
+            def current(p: PathSpec | None) -> bool:
+                return not mount.renders(extension) and candidates_current(p)
+
+            answer = await self._batch_hit("read", path, entry, mount, current)
             return answer if isinstance(answer, bytes) else None
 
         async def stat(path: PathSpec) -> FileStat | None:
@@ -2780,7 +2805,9 @@ class Dispatcher:
             for name, entry in held.items()
             if not isinstance(entry, MissingPathError)
         )
-        return FileBatch(paths, candidates_current, read, stat, can_prune)
+        return FileBatch(
+            paths, candidates_current, read, stat, retained_read, can_prune
+        )
 
     def _stored_batch_path(self, virtual: str) -> bool:
         """Whether a search hit names the backend path its read reaches."""
@@ -2794,12 +2821,12 @@ class Dispatcher:
 
     def _batch_redirected(self, virtual: str, caller: Caller) -> bool:
         """Whether an output descriptor can replace a search answer."""
-        outputs = [
-            self._followed(file.where.virtual) for file, _ in caller.streamed
-        ]
-        if caller.output_file is not None:
-            outputs.append(self._followed(caller.output_file))
-        return any(under_path(output, virtual) for output in outputs)
+        for file, _ in caller.streamed:
+            if under_path(self._followed(file.where.virtual), virtual):
+                return True
+        return caller.output_file is not None and under_path(
+            self._followed(caller.output_file), virtual
+        )
 
     async def _batch_hit(
         self,

@@ -22,6 +22,7 @@ from mirage.utils.dates import (
     stamp_iso,
     timestamp_iso,
     to_iso_z,
+    utc_date_folder,
 )
 from mirage.utils.timezone import resolve_tz
 
@@ -33,6 +34,12 @@ NEW_YORK = ZoneInfo("America/New_York")
 
 def _utc(*fields: int) -> datetime:
     return datetime(*fields, tzinfo=timezone.utc)
+
+
+def test_utc_date_folder_changes_at_midnight():
+    midnight = _utc(2024, 3, 1).timestamp()
+    assert utc_date_folder(midnight - 0.001) == "2024-02-29"
+    assert utc_date_folder(midnight) == "2024-03-01"
 
 
 def test_relative_hours_ago():

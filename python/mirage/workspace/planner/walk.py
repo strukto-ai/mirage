@@ -355,15 +355,18 @@ class WalkBudget:
         counts = self._indexed_spent if separate else self.spent
         used = counts.get(owner, 0)
         if 0 <= local_limit <= used:
-            if not stops_owner and used == read:
-                raise WalkLimitError(scope, local_limit, indexed=separate)
+            if not separate and not stops_owner and used == read:
+                raise WalkLimitError(scope, local_limit)
             error = self._stop(
                 owner, local_limit, stops_owner, indexed=separate
             )
             if error is not None:
                 raise error
             raise WalkLimitError(
-                self._limit_scope(owner), local_limit, indexed=separate
+                self._limit_scope(owner),
+                local_limit,
+                indexed=separate,
+                already_reported=True,
             )
         counts[owner] = used + 1
 

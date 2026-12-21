@@ -280,6 +280,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return true
   }
 
+  /** Allow read-ahead without listing sizes. Bound readMany by inlineBytes
+   * before downloading files, or, on a read-only hook, serve only small
+   * files that fit the parallel window. See docs/home/integration/lines.mdx. */
+  readonly boundedReadAhead: boolean = false
+
   /** A stat-only readMany sends one request per operand. Names-only
    * listings can then avoid speculative stats. */
   readonly individualStatRequests: boolean = false
@@ -315,10 +320,16 @@ export class BaseVFS<A extends Accessor = Accessor> {
   /**
    * Search covers every file and omitted entries have no access failures.
    * With searchFiles, skipping other entries must also preserve traversal
-   * order and diagnostics. No ignore files or repository markers may alter
-   * which files rg searches.
+   * order and diagnostics. Include ignore files and repository markers
+   * that may change which files rg searches.
    */
   readonly searchCoversTree: boolean = false
+  /**
+   * A covering search can end at any complete prefix. Yield unique paths
+   * in traversal order, with no ignore rules or late errors that could
+   * change an earlier result. See docs/home/integration/search.mdx.
+   */
+  readonly searchInWalkOrder: boolean = false
   /** Word indexes can narrow literal grep and rg searches with -w or -x. */
   readonly wholeWordSearch: boolean = false
   /** `filesContaining` asks the service only under a walk limit; with none
@@ -336,8 +347,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    */
   walkLimit: number = WALK_LIMIT
   /**
-   * Backend default for searchFiles candidates. Null shares walkLimit.
-   * Explicit command limits, being more specific, replace either default.
+   * A finite candidate cap can be tightened by a command limit.
+   * Null shares walkLimit.
    */
   searchLimit: number | null = null
   /**
@@ -584,7 +595,7 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   /**
-   * Stream all possible hits for grep or rg in any order. Return null to
+   * Stream possible hits in any order unless searchInWalkOrder is set. Return null to
    * decline before streaming. An empty stream means no candidates. Include
    * every possible match, even when the byte allowance runs out. Extra
    * candidates are checked by the command. Throw on failure.
@@ -626,7 +637,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * line endings and counting a final unterminated line. `firstLines: 0`
    * asks for each file's stat alone: a row without a stat answers nothing.
    * `inlineBytes` is the batch's byte budget; rows past it are dropped and
-   * read again.
+   * read again. Set `boundedReadAhead` only if the hook can enforce that
+   * limit before fetching bytes. A bounded hook can answer a whole file
+   * larger than the remaining allowance with `{ path, data: new Uint8Array(),
+   * stat }` and `stat.size` set to the full length so the caller can stream
+   * its bytes separately.
    */
   readMany(
     _paths: readonly PathSpec[],
@@ -877,7 +892,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * and read files outside `searchable` as usual. With `searchCoversTree`, a
    * search can replace the walk. Return the exact virtual spelling of every
    * candidate in that case. Use `mountedPath(path, '/' + key)` for a
-   * mount-relative key.
+   * mount-relative key. With `searchInWalkOrder` or `boundedReadAhead`,
+   * every hit must name a regular file under real directories, never a symlink.
    *
    * Extra candidates cost reads. Missing candidates change results.
    * Include files that may match after decoding, such as UTF-16 files with a

@@ -16,6 +16,7 @@ import * as z from 'zod'
 
 import type { OpenStream } from '../../rs/stream.ts'
 import {
+  type PathSpec,
   type ReaddirFn,
   type ReadStreamFn,
   SearchMode,
@@ -121,9 +122,11 @@ export interface SearchInputs {
   readonly stat: StatFn
   readonly refusedOperands: ReadonlySet<string>
   readonly refusals: ReadonlyMap<string, string>
+  /** Whole bytes for a read outside the pattern matcher, admitted again. */
+  readonly retainedRead?: ((path: PathSpec) => Promise<Uint8Array | null>) | undefined
 }
 
-/** Select readers from the compiled query without sharing its stream. */
+/** Select readers and lend the matcher while checking an ordered prefix. */
 export interface SearchBinding {
   readonly lookup: SearchLookup
   readonly inputs: (
@@ -131,6 +134,7 @@ export interface SearchBinding {
     hints: CompiledHints | null,
     fixedPattern: string | null,
     originals: SearchOriginals | null,
+    stream: OpenStream | null,
   ) => Promise<SearchInputs>
 }
 

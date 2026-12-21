@@ -586,10 +586,18 @@ export class MountEntry {
       calls.add('read_range')
       if (vfs.pinsRanges()) calls.add('read_versioned_range')
     }
+    if (vfs.searchCoversTree && vfs.searchInWalkOrder) calls.add('search_in_walk_order')
     if (vfs.individualStatRequests) calls.add('individual_stat_requests')
     if (vfs.supports('readMany')) calls.add('read_many')
-    if (vfs.supports('batchRead') || (calls.has('read_many') && !vfs.windowedBatchesOnly()))
-      calls.add('batches_whole_files')
+    const whole = calls.has('read_many') && !vfs.windowedBatchesOnly()
+    const batch = vfs.supports('batchRead')
+    if (vfs.boundedReadAhead) {
+      if (whole) calls.add('bounded_read_many')
+      // Read-ahead prefers batchRead, whose per-file limit alone
+      // does not bound the sum of unknown-size files.
+      if (!batch) calls.add('bounded_read_ahead')
+    }
+    if (whole || batch) calls.add('batches_whole_files')
     return calls
   }
 
@@ -2797,8 +2805,8 @@ export class MountEntry {
    * Collect only requested answers while the mount is held. A request for no
    * lines asks for each file's stat alone, so it leaves out a path whose stat
    * the stored listings answer, and is not sent when they answer every one. A
-   * whole read skips files the stored listings size past the remaining budget;
-   * the VFS gets that budget as `inlineBytes`. An explicit request for bytes
+   * whole read skips listed folders and files sized past the remaining budget.
+   * The VFS gets that budget as `inlineBytes`. An explicit request for bytes
    * names a command's own operands, which it opens one by one: each one the
    * VFS was asked for and left out is stat'ed (`withMisses`). A request for
    * stats alone leaves them to the command, which may list a folder rather
@@ -2823,9 +2831,10 @@ export class MountEntry {
       } else if (whole) {
         let left = inlineBytes
         for (const [path, scope] of [...scopes]) {
-          const size = await this.listedSize(scope)
-          if (size === null) continue
-          if (size > left) scopes.delete(path)
+          const row = await this.listedEntry(scope)
+          if (row === null) continue
+          const size = row.size ?? 0
+          if (row.type === FileType.DIRECTORY || size > left) scopes.delete(path)
           else left -= size
         }
       }
@@ -2839,6 +2848,8 @@ export class MountEntry {
           limit,
           whole,
           rowsOnly,
+          null,
+          explicit && this.vfs.boundedReadAhead,
         )
       })
     })
@@ -2882,12 +2893,11 @@ export class MountEntry {
     }
   }
 
-  /** The file's size from the stored listings, or null. Mirrors Python's `_listed_size`. */
-  private async listedSize(scope: PathSpec): Promise<number | null> {
+  /** The entry from the stored listings, or null. Mirrors Python's `_listed_entry`. */
+  private async listedEntry(scope: PathSpec): Promise<FileStat | null> {
     if (!this.lists) return null
     try {
-      const row = (await this.stored('stat', scope, this.index)) as FileStat | null
-      return row?.size ?? null
+      return (await this.stored('stat', scope, this.index)) as FileStat | null
     } catch (err) {
       if ((err as { code?: string } | null)?.code !== 'ENOENT') throw err
       return null

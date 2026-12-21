@@ -265,10 +265,10 @@ export class WalkBudget {
     const counts = separate ? this.indexedSpent : this.spent
     const used = counts.get(owner) ?? 0
     if (localLimit >= 0 && localLimit <= used) {
-      if (!stopsOwner && used === read) throw new WalkLimitError(scope, localLimit, separate)
+      if (!separate && !stopsOwner && used === read) throw new WalkLimitError(scope, localLimit)
       throw (
         this.stop(owner, localLimit, stopsOwner, separate) ??
-        new WalkLimitError(this.limitScope(owner), localLimit, separate)
+        new WalkLimitError(this.limitScope(owner), localLimit, separate, true)
       )
     }
     counts.set(owner, used + 1)

@@ -922,6 +922,18 @@ def test_a_native_owner_stop_applies_across_its_uncapped_directories(mounts):
     assert budget.stopped_at(scope.virtual)
 
 
+def test_zero_search_limit_reports_the_owner_once_even_at_the_first_read():
+    root = PathSpec.from_str_path("/db")
+    budget = WalkBudget(root, _limits({"/db/": -1}))
+    for name, reported in (("one", False), ("two", True)):
+        scope = PathSpec.from_str_path(f"/db/{name}")
+        with pytest.raises(WalkLimitError) as error:
+            budget.charge_read(scope.virtual, scope, 0, 0, separate=True)
+        assert error.value.directory == root
+        assert error.value.already_reported is reported
+    assert not budget.stopped_at(root.virtual)
+
+
 def test_indexed_scopes_share_only_their_owners_candidate_limit():
     root = PathSpec.from_str_path("/db")
     one = PathSpec.from_str_path("/db/one")
@@ -931,10 +943,11 @@ def test_indexed_scopes_share_only_their_owners_candidate_limit():
     budget.charge_read(one.virtual, one, 2, 0, separate=True)
     budget.charge_read(two.virtual, two, 2, 0, separate=True)
     message = "/db: stopped after 2 files (search_limit); narrow the path"
-    for _ in range(2):
+    for reported in (False, True):
         with pytest.raises(WalkLimitError) as shared:
             budget.charge_read(two.virtual, two, 2, 1, separate=True)
         assert str(shared.value) == message
+        assert shared.value.already_reported is reported
     assert budget.stopped == [message]
     assert not budget.stopped_at(root.virtual)
     assert budget.file_charge("/db/file").charge_handler(1)

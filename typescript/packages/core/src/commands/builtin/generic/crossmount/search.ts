@@ -359,7 +359,8 @@ export async function runSearch(
         const next = ahead !== null && asked.has(at) ? await ahead.next() : undefined
         const known = next === undefined || next.done === true ? undefined : next.value
         const top = files?.mountOf(path) ?? undefined
-        const budget = new WalkBudget(path, mountView(files) ?? null)
+        const mounts = mountView(files)
+        const budget = rg?.listFiles === true ? undefined : new WalkBudget(path, mounts ?? null)
         const original = origins[at]
         for await (const scope of ownedScopes(
           original ?? path,
@@ -370,7 +371,7 @@ export async function runSearch(
           grep?.dereference === true,
           [],
           grep === null ? undefined : requiresFiles,
-          rg?.listFiles === true ? undefined : budget,
+          budget,
           linkNames,
           original === undefined ? undefined : path.virtual,
           known,
@@ -386,8 +387,13 @@ export async function runSearch(
             }
             continue
           }
+          // Siblings on the same mount share the operand's limit.
+          // An unsplit rg mount root has its own full allowance.
           const chargeWalkRead =
-            grep !== null && scope.walked && scope.stat?.type === FileType.DIRECTORY
+            budget !== undefined &&
+            scope.walked &&
+            scope.stat?.type === FileType.DIRECTORY &&
+            (grep !== null || !mounts?.isRoot(target.virtual))
               ? budget.chargeRead.bind(budget, target.virtual)
               : undefined
           yield {

@@ -42,13 +42,24 @@ function candidate(entry: FileEntry, left: number): FileEntry {
   return entry
 }
 
+/** True ends the cursor, false keeps probing, null drains without probing. */
+export type SearchStop = (entry: FileEntry) => boolean | null | Promise<boolean>
+
 /** Validate and collect file rows within the command’s memory budget. */
 export class BatchCollector {
   private held = 0
 
-  /** Collect a search cursor without dropping any candidate paths. */
+  stopped = false
+
+  constructor(public stop?: SearchStop | undefined) {}
+
+  /** Collect a search cursor or an explicitly allowed ordered prefix. */
   candidates(stream: AsyncIterable<FileEntry>, allowance: number): Promise<FileEntry[]> {
-    return this.collect(stream, allowance, candidate) as Promise<FileEntry[]>
+    // A retry after invalidation must never reuse a prefix counter.
+    const stop = this.stop
+    this.stop = undefined
+    this.stopped = false
+    return this.collect(stream, allowance, candidate, stop) as Promise<FileEntry[]>
   }
 
   /**
@@ -56,7 +67,8 @@ export class BatchCollector {
    * answer must cover the whole file; `rowsOnly` says the request asked for no
    * lines, so a file answers with the stat the backend gave and no bytes;
    * `each` is the most bytes one file may answer with, null for no bound, and
-   * a longer one is left out before it counts toward `limit`.
+   * a longer one is left out before it counts toward `limit`. A bounded
+   * request can supply just the stat of a file past its byte allowance.
    */
   async reads(
     stream: AsyncIterable<FileRead | MissingPathError>,
@@ -65,6 +77,7 @@ export class BatchCollector {
     whole: boolean,
     rowsOnly: boolean,
     each: number | null = null,
+    oversizeStats = false,
   ): Promise<(FileEntry | MissingPathError)[]> {
     const seen = new Set<string>()
     const duplicates = new Set<string>()
@@ -89,7 +102,10 @@ export class BatchCollector {
         return answer.name === 'MissingPathError' ? new MissingPathError(path) : null
       }
       const { data, stat: row } = answer
-      if (rowsOnly) {
+      if (
+        rowsOnly ||
+        (oversizeStats && whole && data.byteLength === 0 && row?.size != null && row.size > left)
+      ) {
         return row?.type !== FileType.FILE ? null : { path, stat: row }
       }
       const size = data.byteLength
@@ -130,6 +146,7 @@ export class BatchCollector {
     stream: AsyncIterable<T>,
     allowance: number,
     prepare: (row: T, left: number) => FileEntry | MissingPathError | null,
+    stop?: SearchStop,
   ): Promise<(FileEntry | MissingPathError)[]> {
     const entries: (FileEntry | MissingPathError)[] = []
     const budget = new YieldBudget(callerSignal())
@@ -146,7 +163,16 @@ export class BatchCollector {
           allowance -= entry.content.byteLength
           entry = { ...entry, content: new Uint8Array(entry.content) }
         }
-        entries.push(this.retain(entry))
+        entry = this.retain(entry)
+        entries.push(entry)
+        if (stop !== undefined && !(entry instanceof MissingPathError)) {
+          const decision = stop(entry)
+          if (decision === null) stop = undefined
+          else if (decision !== false && (await decision)) {
+            this.stopped = true
+            break
+          }
+        }
       }
     } catch (error) {
       this.held = held
@@ -195,8 +221,15 @@ export class FileBatch {
   constructor(
     readonly paths: ReadonlySet<string>,
     readonly candidatesCurrent: (path: PathSpec) => boolean,
-    readonly read: (path: PathSpec, ahead?: number | null) => Promise<Uint8Array | null>,
+    /** Set take to consume a file's bytes on its only read. */
+    readonly read: (
+      path: PathSpec,
+      ahead?: number | null,
+      take?: boolean,
+    ) => Promise<Uint8Array | null>,
     readonly stat: (path: PathSpec) => Promise<FileStat | null>,
+    /** Ordinary read from held bytes only, without starting read-ahead. */
+    readonly retainedRead: (path: PathSpec) => Promise<Uint8Array | null>,
     private readonly canPrune: () => boolean,
   ) {}
 

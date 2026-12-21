@@ -41,7 +41,12 @@ import type { FlagValue } from '../../spec/types.ts'
 import { byteView, decodeText, encodeText, textView } from '../../../shell/bytes.ts'
 import { scanned } from '../../../rs/scan.ts'
 import { inlinePatterns, resolvePattern } from '../grep_pattern.ts'
-import { compiledHints, rgOriginals, type SearchBinding } from '../grep_pushdown.ts'
+import {
+  compiledHints,
+  rgOriginals,
+  type SearchBinding,
+  type SearchInputs,
+} from '../grep_pushdown.ts'
 import { exitCodeFor } from '../grep_scan.ts'
 import { FileTypes, typeListing, type TypeChange, type TypeSelection } from '../rg_filetypes.ts'
 import {
@@ -432,6 +437,7 @@ class DispatchReader implements IgnoreReader {
   constructor(
     private readonly vfs: Files,
     private readonly top: string | undefined,
+    private readonly retainedRead: SearchInputs['retainedRead'],
   ) {}
 
   scopeRoot(path: string): string {
@@ -440,7 +446,12 @@ class DispatchReader implements IgnoreReader {
 
   async read(path: string): Promise<Uint8Array | null> {
     try {
-      const [data] = await this.vfs.dispatch('read', toPathspec(path))
+      const target = toPathspec(path)
+      if (this.retainedRead !== undefined) {
+        const held = await this.retainedRead(target)
+        if (held !== null) return held
+      }
+      const [data] = await this.vfs.dispatch('read', target)
       return await materialize(data as ByteSource)
     } catch (err) {
       if (!isFsError(err)) throw err
@@ -465,8 +476,12 @@ class DispatchReader implements IgnoreReader {
  * How a walk reads the ignore files it meets, null without the session's files.
  * Mirrors Python's ignore_reader.
  */
-export function ignoreReader(vfs: Files | undefined, top?: string): IgnoreReader | null {
-  return vfs === undefined ? null : new DispatchReader(vfs, top)
+export function ignoreReader(
+  vfs: Files | undefined,
+  top?: string,
+  retainedRead?: SearchInputs['retainedRead'],
+): IgnoreReader | null {
+  return vfs === undefined ? null : new DispatchReader(vfs, top, retainedRead)
 }
 
 // Whether -g, --iglob, -t or -T filter the files a walk searches.
@@ -593,6 +608,7 @@ export async function rgGeneric(
   try {
     let refusedOperands: ReadonlySet<string> = new Set()
     let refusals: ReadonlyMap<string, string> = new Map()
+    let retainedRead: SearchInputs['retainedRead']
     if (binding !== undefined) {
       const hints =
         pat !== null &&
@@ -602,12 +618,19 @@ export async function rgGeneric(
           ? compiledHints(pat.stream)
           : null
       const originals = rgOriginals(inline, f, hints?.outer_ignore_case ?? null)
-      const inputs = await binding.inputs(f, hints, null, originals)
+      const inputs = await binding.inputs(
+        f,
+        hints,
+        null,
+        originals,
+        pat !== null && fl.asPaths('ignore_file').length === 0 ? pat.stream : null,
+      )
       read = inputs.read
       readdir = inputs.readdir
       stat = inputs.stat
       refusedOperands = inputs.refusedOperands
       refusals = inputs.refusals
+      retainedRead = inputs.retainedRead
     }
     // A line that names no path searches a piped stdin as an implicit `-`
     // operand, so -l, -H, -c and context answer as they do for a typed one
@@ -662,7 +685,7 @@ export async function rgGeneric(
       boundary,
       linkResolver(ctx),
       stopped,
-      ignoreReader(ctx.vfs, ctx.scopeRoot),
+      ignoreReader(ctx.vfs, ctx.scopeRoot, retainedRead),
       notes,
       { operandReaddir, refusedOperands, refusals },
     )
@@ -1298,7 +1321,7 @@ async function* searchAll(
         } else if (err instanceof WalkLimitError) {
           if (!stopped.has(err.directory.virtual)) {
             stopped.add(err.directory.virtual)
-            warnings.push(`rg: ${err.message}`)
+            if (!err.alreadyReported) warnings.push(`rg: ${err.message}`)
           }
           continue
         } else {
@@ -1374,7 +1397,7 @@ async function* searchAll(
     // (14.1.1; GNU grep keeps the match status). A walked binary file it
     // skipped counts as one without a match, though no listing names it.
     if (f.filesWithoutMatch && !f.quiet) selected = printed || skipped
-    let code = exitCodeFor(selected, warnings.length > 0, f.quiet)
+    let code = exitCodeFor(selected, warnings.length > 0 || stopped.size > 0, f.quiet)
     const shown = stderrLines(f, notes, warnings)
     if (implicit && searched === 0) {
       // An error whatever --no-messages says, which only silences it.

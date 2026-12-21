@@ -561,11 +561,19 @@ class _DispatchReader:
         vfs (Files): the session's files.
         top (str | None): the root of the mount the search's operand is
             on, for a run over a mount nested in it.
+        retained_read (Callable | None): whole bytes already held by the
+            search, subject to the usual read checks.
     """
 
-    def __init__(self, vfs: Files, top: str | None) -> None:
+    def __init__(
+        self,
+        vfs: Files,
+        top: str | None,
+        retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None,
+    ) -> None:
         self._vfs = vfs
         self._top = top
+        self._retained_read = retained_read
 
     def scope_root(self, path: str) -> str:
         """The root of the mount the search started on.
@@ -582,7 +590,12 @@ class _DispatchReader:
             path (str): the file's virtual path.
         """
         try:
-            data, _ = await self._vfs.dispatch("read", to_pathspec(path))
+            target = to_pathspec(path)
+            if self._retained_read is not None:
+                held = await self._retained_read(target)
+                if held is not None:
+                    return held
+            data, _ = await self._vfs.dispatch("read", target)
             return await materialize(data)
         except FS_ERRORS as exc:
             logger.debug("no ignore file at %s: %s", path, exc)
@@ -605,7 +618,9 @@ class _DispatchReader:
 
 
 def ignore_reader(
-    vfs: Files | None, top: str | None = None
+    vfs: Files | None,
+    top: str | None = None,
+    retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None = None,
 ) -> IgnoreReader | None:
     """How a walk reads ignore files, None without the session's files.
 
@@ -613,8 +628,9 @@ def ignore_reader(
         vfs (Files | None): the session's files.
         top (str | None): the root of the mount the search's operand is
             on, for a run over a mount nested in it.
+        retained_read (Callable | None): a search's retained whole files.
     """
-    return None if vfs is None else _DispatchReader(vfs, top)
+    return None if vfs is None else _DispatchReader(vfs, top, retained_read)
 
 
 def filters_files(f: RgFlags) -> bool:
@@ -782,6 +798,7 @@ async def rg_generic(
     try:
         refused_operands: frozenset[str] = frozenset()
         refusals: Mapping[str, str] | None = None
+        retained_read = None
         if binding is not None:
             hints = (
                 compiled_hints(pat.stream)
@@ -796,10 +813,17 @@ async def rg_generic(
                 f,
                 hints.outer_ignore_case if hints is not None else None,
             )
-            inputs = await binding.inputs(f, hints, None, originals)
+            inputs = await binding.inputs(
+                f,
+                hints,
+                None,
+                originals,
+                pat.stream if pat and not fl.as_paths("ignore_file") else None,
+            )
             read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
             refused_operands = inputs.refused_operands
             refusals = inputs.refusals
+            retained_read = inputs.retained_read
         if not paths:
             # A line that names no path searches a piped stdin as an
             # implicit `-` operand, so -l, -H, -c and context answer as they
@@ -858,7 +882,7 @@ async def rg_generic(
             boundary,
             link_resolver(ctx),
             stopped,
-            ignore_reader(ctx.vfs, ctx.scope_root),
+            ignore_reader(ctx.vfs, ctx.scope_root, retained_read),
             notes,
             operand_readdir=operand_readdir,
             refused_operands=refused_operands,
@@ -1597,7 +1621,8 @@ async def _search_all(
             except WalkLimitError as exc:
                 if exc.directory.virtual not in stopped:
                     stopped.add(exc.directory.virtual)
-                    warnings.append(f"rg: {exc}")
+                    if not exc.already_reported:
+                        warnings.append(f"rg: {exc}")
                 continue
             except FS_ERRORS as exc:
                 # ripgrep reports the failed input and keeps searching the
@@ -1706,7 +1731,7 @@ async def _search_all(
             # status). A walked binary file it skipped counts as one
             # without a match, though no listing names it.
             selected = printed or skipped
-        code = exit_code_for(selected, bool(warnings), f.quiet)
+        code = exit_code_for(selected, bool(warnings or stopped), f.quiet)
         shown = _stderr_lines(f, notes, warnings)
         if implicit and searched == 0:
             # An error whatever --no-messages says, which only silences it.

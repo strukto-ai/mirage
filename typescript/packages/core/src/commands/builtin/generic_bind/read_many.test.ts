@@ -27,10 +27,12 @@ const FILES = new Map([
 const encoder = new TextEncoder()
 
 class GroupedVFS extends BaseVFS {
+  readonly files = new Map(FILES)
   readonly reads: string[] = []
   readonly stats: string[] = []
   readonly listings: string[] = []
   readonly groups: [string[], number | undefined, number | undefined][] = []
+  readonly budgets: (number | undefined)[] = []
   closed = 0
 
   constructor(private readonly issue = '') {
@@ -41,7 +43,7 @@ class GroupedVFS extends BaseVFS {
     const key = path.vfsPath
     this.stats.push(key)
     if (key === '') return Promise.resolve(new FileStat({ name: '/', type: FileType.DIRECTORY }))
-    const data = FILES.get(key)
+    const data = this.files.get(key)
     if (data === undefined) return Promise.reject(enoent(path))
     return Promise.resolve(new FileStat({ name: key, type: FileType.FILE, size: data.length }))
   }
@@ -50,7 +52,7 @@ class GroupedVFS extends BaseVFS {
     this.listings.push(path.vfsPath)
     if (path.vfsPath !== '') return Promise.reject(enoent(path))
     return Promise.resolve(
-      [...FILES].map(
+      [...this.files].map(
         ([name, data]) => new FileStat({ name, type: FileType.FILE, size: data.length }),
       ),
     )
@@ -65,30 +67,37 @@ class GroupedVFS extends BaseVFS {
     this.reads.push(path.vfsPath)
     return Promise.resolve(
       encoder
-        .encode(FILES.get(path.vfsPath))
+        .encode(this.files.get(path.vfsPath))
         .slice(offset, size === null ? undefined : offset + size),
     )
   }
 
   override readMany(
     paths: readonly PathSpec[],
-    { firstLines, lastLines }: { firstLines?: number; lastLines?: number },
+    {
+      firstLines,
+      lastLines,
+      inlineBytes,
+    }: { firstLines?: number; lastLines?: number; inlineBytes?: number },
   ): Promise<AsyncIterable<FileRead | MissingPathError> | null> {
+    this.budgets.push(inlineBytes)
     this.groups.push([paths.map((p) => p.vfsPath), firstLines, lastLines])
     if (this.issue === 'decline') return Promise.resolve(null)
-    return Promise.resolve(this.rows(paths, firstLines, lastLines))
+    return Promise.resolve(this.rows(paths, firstLines, lastLines, inlineBytes))
   }
 
   private async *rows(
     paths: readonly PathSpec[],
     first?: number,
     last?: number,
+    inlineBytes?: number,
   ): AsyncIterable<FileRead | MissingPathError> {
     try {
+      let left = inlineBytes
       for (const path of [...paths].reverse()) {
         await Promise.resolve()
         const key = path.vfsPath
-        const body = FILES.get(key)
+        const body = this.files.get(key)
         if (body === undefined) {
           if (this.issue === 'missing') yield new MissingPathError(path)
           if (this.issue === 'duplicate_missing') {
@@ -104,8 +113,21 @@ class GroupedVFS extends BaseVFS {
           }
           continue
         }
+        if (this.boundedReadAhead && left !== undefined) {
+          if (body.length > left) {
+            const stat = new FileStat({ name: key, type: FileType.FILE, size: body.length })
+            yield { path, data: new Uint8Array(), stat }
+            continue
+          }
+          left -= body.length
+        }
         const lines = body.split(/(?<=\n)/)
         const data = encoder.encode(lines.slice(last === undefined ? 0 : -last, first).join(''))
+        if (this.issue === 'reuse') {
+          yield { path, data }
+          data.fill(0)
+          continue
+        }
         if (this.issue === 'bulky') {
           const fingerprint = 'f'.repeat(64 * 1024)
           const stat = new FileStat({
@@ -133,16 +155,24 @@ class GroupedVFS extends BaseVFS {
   }
 }
 
+class BoundedVFS extends GroupedVFS {
+  override readonly boundedReadAhead = true
+}
+
 class CountingVFS extends GroupedVFS {
   override lineCount(path: PathSpec): Promise<number> {
-    return Promise.resolve((FILES.get(path.vfsPath)?.split('\n').length ?? 1) - 1)
+    return Promise.resolve((this.files.get(path.vfsPath)?.split('\n').length ?? 1) - 1)
   }
 }
 
 class ListedPastBudgetVFS extends GroupedVFS {
   override async readdir(path: PathSpec): Promise<FileStat[]> {
     const rows = await super.readdir(path)
-    return [...rows, new FileStat({ name: 'big', type: FileType.FILE, size: 2 << 20 })]
+    return [
+      ...rows,
+      new FileStat({ name: 'big', type: FileType.FILE, size: 2 << 20 }),
+      new FileStat({ name: 'dir', type: FileType.DIRECTORY }),
+    ]
   }
 
   override read(
@@ -175,13 +205,75 @@ describe('grouped reads through Workspace.shell', () => {
     ['head -qn 1', 1, undefined, 'one\nthree\none\n'],
     ['tail -qn 1', undefined, 1, 'two\nfourtwo\n'],
     ['wc -l', undefined, undefined, ' 2 /db/a\n 1 /db/b\n 2 /db/a\n 5 total\n'],
+    ['grep -c one', undefined, undefined, '/db/a:1\n/db/b:0\n/db/a:1\n'],
+    ['rg -c one', undefined, undefined, '/db/a:1\n/db/a:1\n'],
+    ['rg --count-matches e', undefined, undefined, '/db/a:1\n/db/b:2\n/db/a:1\n'],
   ] as const)('%s opens in order without per-file stats', async (command, first, last, output) => {
-    const vfs = new GroupedVFS()
+    const vfs = new BoundedVFS()
     expect(await run(vfs, command + ' /db/a /db/b /db/a')).toEqual([output, '', 0])
     expect(vfs.groups).toEqual([[['a', 'b'], first, last]])
     expect(vfs.reads).toEqual([])
     expect(vfs.stats).toEqual([])
     expect(vfs.closed).toBe(1)
+    expect(vfs.budgets).toEqual([1 << 20])
+  })
+
+  it.each([
+    'rg -c -q one /db/a /db/b',
+    'rg -c -m0 one /db/a /db/b',
+    'rg --files /db/a /db/b',
+    "rg -c '[' /db/a /db/b",
+  ])('skips unneeded batches for %s', async (line) => {
+    const vfs = new BoundedVFS()
+    await run(vfs, line)
+    expect(vfs.groups).toEqual([])
+  })
+
+  it('keeps streaming counts into a pipe', async () => {
+    const vfs = new BoundedVFS()
+    expect(await run(vfs, 'rg -c e /db/a /db/b | head -n1')).toEqual(['/db/a:1\n', '', 0])
+    expect(vfs.reads[0]).toBe('a')
+    for (const [keys] of vfs.groups) expect(keys).not.toContain('a')
+  })
+
+  it('still stats before reading count operands without opt-in', async () => {
+    const vfs = new GroupedVFS()
+    expect(await run(vfs, 'rg -c e /db/a /db/b')).toEqual(['/db/a:1\n/db/b:1\n', '', 0])
+    expect(vfs.stats).toEqual(['a', 'b'])
+    expect(vfs.reads[0]).toBe('a')
+    for (const [keys] of vfs.groups) expect(keys).not.toContain('a')
+  })
+
+  it('streams oversized files using their batched stats', async () => {
+    const vfs = new BoundedVFS()
+    const large = 'one\n'.repeat((1 << 18) + 1)
+    vfs.files.set('a', large).set('b', large)
+    expect(await run(vfs, 'rg -c one /db/a /db/b')).toEqual(['/db/a:262145\n/db/b:262145\n', '', 0])
+    expect(vfs.groups).toEqual([[['a', 'b'], undefined, undefined]])
+    expect(vfs.stats).toEqual([])
+    expect(vfs.reads).toEqual(['a', 'b'])
+  })
+
+  it('owns the bytes before a cursor can reuse its buffer', async () => {
+    const vfs = new BoundedVFS('reuse')
+    expect(await run(vfs, 'rg -c e /db/a /db/b')).toEqual(['/db/a:1\n/db/b:1\n', '', 0])
+    expect(vfs.groups).toHaveLength(1)
+    expect(vfs.reads).toEqual([])
+  })
+
+  it('preserves aliases of a named file', async () => {
+    const vfs = new BoundedVFS()
+    const ws = new Workspace({ '/db': [vfs, MountMode.WRITE] })
+    try {
+      await ws.vfs.symlink('/db/link', '/db/a')
+      const result = await ws.shell('rg -c one /db/a /db/link')
+      expect(result.stdoutText).toBe('/db/a:1\n/db/link:1\n')
+      expect(result.exitCode).toBe(0)
+      expect(vfs.groups).toEqual([[['a'], undefined, undefined]])
+      expect(vfs.reads).toEqual([])
+    } finally {
+      await ws.close()
+    }
   })
 
   it.each(['omit', 'duplicate', 'oversize', 'decline', 'fail'])(
@@ -203,8 +295,9 @@ describe('grouped reads through Workspace.shell', () => {
   it.each([
     ['cat /db/a /db/b', 'one\ntwo\nthree\nfour', 2],
     ['wc -c /db/a /db/b', ' 8 /db/a\n10 /db/b\n18 total\n', 1],
+    ['rg -c e /db/a /db/b', '/db/a:1\n/db/b:1\n', 2],
   ] as const)('falls back when a batch passes max_memory (%s)', async (command, output, groups) => {
-    const vfs = new GroupedVFS('bulky')
+    const vfs = new BoundedVFS('bulky')
     const workspace = new Workspace({ '/db': vfs }, { maxMemory: 32 * 1024 })
     try {
       const result = await workspace.shell(command)
@@ -218,6 +311,7 @@ describe('grouped reads through Workspace.shell', () => {
       await workspace.close()
     }
     expect(vfs.groups).toHaveLength(groups)
+    expect(vfs.budgets[0]).toBeLessThanOrEqual(32 * 1024)
   })
 
   it('reports a missing path and reads a declined window', async () => {
@@ -271,12 +365,12 @@ class UnlistedVFS extends GroupedVFS {
 
 describe('MountEntry.readMany and the stored listings', () => {
   // Called outside a command, so no memory budget lowers the limit.
-  it('leaves out of a whole batch only files listed past the limit', async () => {
+  it('skips listed folders and large files in a whole batch', async () => {
     const vfs = new ProvenListingVFS()
     const workspace = new Workspace({ '/db': vfs })
     try {
       await workspace.shell('ls /db >/dev/null')
-      const paths = ['/db/a', '/db/gone', '/db/big']
+      const paths = ['/db/a', '/db/gone', '/db/big', '/db/dir']
       expect(await workspace.mount('/db/').readMany(paths, 1 << 20, {})).not.toBeNull()
       expect(vfs.groups).toEqual([[['a', 'gone'], undefined, undefined]])
     } finally {
@@ -356,7 +450,7 @@ class FlakyStatVFS extends GroupedVFS {
 
 // A mount whose root listing also names a folder `dir`, and whose file `a`
 // grows to 20 bytes once `grown` is set.
-class GrownVFS extends GroupedVFS {
+class GrownVFS extends BoundedVFS {
   grown = false
 
   override async stat(path: PathSpec): Promise<FileStat> {
@@ -392,6 +486,47 @@ class GrownVFS extends GroupedVFS {
 }
 
 describe('confirmed absence through Workspace.shell', () => {
+  it('reports a failed listing beside the counts of batched files', async () => {
+    const vfs = new GrownVFS()
+    expect(await run(vfs, 'rg -c one /db/dir /db/a /db/b')).toEqual([
+      '/db/a:1\n',
+      'rg: /db/dir: No such file or directory (os error 2)\n',
+      2,
+    ])
+    expect(vfs.stats).toEqual(['dir'])
+    expect(vfs.listings).toContain('dir')
+    expect(vfs.reads).toEqual([])
+  })
+
+  it.each(['rg -l one /db/dir /db/dir', 'rg -c one /db/dir/ /db/dir/'])(
+    'skips the operand batch for %s',
+    async (line) => {
+      const vfs = new GrownVFS()
+      await run(vfs, line)
+      expect(vfs.listings).toContain('dir')
+      expect(vfs.groups).toEqual([])
+    },
+  )
+
+  it.each(['missing', 'omit', 'oversize', 'fail'])(
+    'keeps missing errors and reads omitted files for rg counts (%s)',
+    async (issue) => {
+      const vfs = new ConfirmedVFS(issue)
+      expect(await run(vfs, 'rg -c e /db/a /db/nope /db/b')).toEqual([
+        '/db/a:1\n/db/b:1\n',
+        'rg: /db/nope: No such file or directory (os error 2)\n',
+        2,
+      ])
+      expect(vfs.groups[0]).toEqual([['a', 'nope', 'b'], undefined, undefined])
+      if (issue === 'missing') {
+        expect(vfs.stats).toEqual([])
+        expect(vfs.reads).toEqual([])
+      } else {
+        expect(vfs.reads).toContain('b')
+      }
+    },
+  )
+
   it.each([true, false])('uses one batch with or without a file (%s)', async (withFile) => {
     const vfs = new GroupedVFS('missing')
     const operands = withFile ? '/db/a /db/missing /db/missing' : '/db/missing'
@@ -689,7 +824,7 @@ describe('confirmed absence through Workspace.shell', () => {
   })
 })
 
-class ConfirmedVFS extends GroupedVFS {
+class ConfirmedVFS extends BoundedVFS {
   override async stat(path: PathSpec): Promise<FileStat> {
     try {
       return await super.stat(path)
@@ -705,7 +840,7 @@ class ConfirmedVFS extends GroupedVFS {
     offset = 0,
     size: number | null = null,
   ): Promise<Uint8Array> {
-    if (FILES.has(path.vfsPath)) return super.read(path, handed, offset, size)
+    if (this.files.has(path.vfsPath)) return super.read(path, handed, offset, size)
     this.reads.push(path.vfsPath)
     return path.vfsPath === 'value'
       ? Promise.resolve(encoder.encode('1\n'))

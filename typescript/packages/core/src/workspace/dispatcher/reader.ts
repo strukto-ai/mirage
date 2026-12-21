@@ -337,7 +337,10 @@ export class NamespaceReader implements NamespaceLinks {
       },
       searchLimit: (path: string) => {
         const row = owner(path)
-        return row?.searchLimit == null ? null : bound(row, row.searchLimit)
+        if (row?.searchLimit == null) return null
+        const limit = bound(row, row.searchLimit)
+        if (row.searchLimit < 0) return limit
+        return limit < 0 ? row.searchLimit : Math.min(limit, row.searchLimit)
       },
       exclude: (path: string) => {
         const row = owner(path)

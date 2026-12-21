@@ -85,7 +85,7 @@ import {
 } from '@struktoai/mirage-core'
 import type { Language } from '@struktoai/mirage-core/runtime/types'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
-import { FileType, type FileStat } from '@struktoai/mirage-core/types'
+import { FileStat, FileType, LINK_TARGET_KEY } from '@struktoai/mirage-core/types'
 
 const BACKEND_READS = new WeakMap<BaseVFS, string[]>()
 
@@ -197,9 +197,13 @@ interface MountSpecJson {
   scoped?: boolean
   files?: Record<string, string>
   pinned_files?: Record<string, string>
+  write_on_batch_hit?: Record<string, string | null>
   search_covers_tree?: boolean
+  path_only?: boolean
+  native_link?: string
   walk_limit?: number
   search_limit?: number
+  search_in_walk_order?: boolean
   decline_search?: string
   inline_cap?: number
   // An index written for literals alone: with no texts it answers from them,
@@ -755,12 +759,28 @@ async function ensureMongo(): Promise<void> {
 class ShortcutRAMVFS extends RAMVFS {
   override readonly cachesReads: boolean
   override readonly searchCoversTree: boolean
+  override readonly searchLimit: number | null
   readonly asked: string[] = []
 
-  constructor(searchCoversTree: boolean) {
+  private readonly nativeLink: string | undefined
+
+  constructor(spec: MountSpecJson) {
     super()
-    this.searchCoversTree = searchCoversTree
-    this.cachesReads = !searchCoversTree
+    this.searchCoversTree = spec.search_covers_tree ?? false
+    this.searchLimit = spec.search_limit ?? null
+    this.cachesReads = !this.searchCoversTree
+    this.nativeLink = spec.native_link
+  }
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    const row = await super.stat(path)
+    return path.vfsPath === this.nativeLink
+      ? new FileStat({
+          name: row.name,
+          type: FileType.SYMLINK,
+          extra: { [LINK_TARGET_KEY]: 'target' },
+        })
+      : row
   }
 
   override read(
@@ -826,9 +846,11 @@ class ShortcutRAMVFS extends RAMVFS {
   ): Promise<PathSpec[]> {
     this.asked.push('files_containing')
     const needle = opts.ignoreCase ? text.toLowerCase() : text
+    const prefix = rstripSlash(path.mountPath) + '/'
     return Promise.resolve(
       [...this.store.files]
-        .filter(([, data]) => {
+        .filter(([key, data]) => {
+          if (!key.startsWith(prefix)) return false
           const body = DEC.decode(data)
           return (opts.ignoreCase ? body.toLowerCase() : body).includes(needle)
         })
@@ -860,10 +882,22 @@ class ShortcutRAMVFS extends RAMVFS {
   }
 }
 
+/** A remote index that returns paths in walk order and no matching lines. */
+class PathOnlyRAMVFS extends ShortcutRAMVFS {
+  override readonly local = false
+  override readonly boundedReadAhead = true
+  override readonly searchInWalkOrder = true
+
+  override supports(name: string): boolean {
+    return name !== 'lines_containing' && super.supports(name)
+  }
+}
+
 /** A complete index with no legacy file or line search shortcuts. */
 class IndexedRAMVFS extends RAMVFS {
   override readonly searchCoversTree = true
   override readonly searchLimit: number | null
+  override readonly searchInWalkOrder: boolean
   private readonly declineSearch: string | undefined
   private readonly inlineCap: number
   private readonly answersEmptyTexts: boolean
@@ -875,6 +909,7 @@ class IndexedRAMVFS extends RAMVFS {
     super()
     this.walkLimit = spec.walk_limit ?? this.walkLimit
     this.searchLimit = spec.search_limit ?? null
+    this.searchInWalkOrder = spec.search_in_walk_order ?? false
     this.declineSearch = spec.decline_search
     this.inlineCap = spec.inline_cap ?? Infinity
     this.answersEmptyTexts = spec.answers_empty_texts ?? false
@@ -976,6 +1011,26 @@ function nativeLogs(ws: Workspace): string[][] {
     )
 }
 
+function writeOnBatchHit(
+  ws: Workspace,
+  prefix: string,
+  files: Record<string, string | null>,
+): void {
+  const mount = ws.mount(prefix)
+  const observe = mount.observeBatchHit.bind(mount)
+  const pending = new Map(
+    Object.entries(files).map(([key, text]) => [norm(`${prefix}/${key}`), text]),
+  )
+  mount.observeBatchHit = async (path) => {
+    await observe(path)
+    const text = pending.get(path.virtual)
+    if (text === undefined) return
+    pending.delete(path.virtual)
+    if (text === null) await ws.dispatch('unlink', path.virtual)
+    else await ws.dispatch('write', path.virtual, [ENC.encode(text)])
+  }
+}
+
 /**
  * A RAM mount whose named records fail their stat and read.
  *
@@ -1070,7 +1125,9 @@ class FailingRAMVFS extends RAMVFS {
 }
 
 async function buildVfs(spec: MountSpecJson, runId: string): Promise<BaseVFS> {
-  if (spec.vfs === 'shortcuts') return new ShortcutRAMVFS(spec.search_covers_tree ?? false)
+  if (spec.vfs === 'shortcuts') {
+    return spec.path_only ? new PathOnlyRAMVFS(spec) : new ShortcutRAMVFS(spec)
+  }
   if (spec.vfs === 'indexed') return new IndexedRAMVFS(spec)
   if (spec.vfs === 'sizeless') return new SizelessRAMVFS()
   if (spec.vfs === 'ram') {
@@ -1299,6 +1356,7 @@ async function buildWorkspace(world: World, runId: string): Promise<Workspace> {
   // A seed is a file the backend already holds, not one the case wrote.
   await ws.cache.clear()
   for (const [prefix, spec] of Object.entries(mountSpecs)) {
+    if (spec.write_on_batch_hit) writeOnBatchHit(ws, prefix, spec.write_on_batch_hit)
     for (const [name, content] of Object.entries(spec.pinned_files ?? {})) {
       ws.mount(prefix).revisions.set(norm(`${prefix}/${name}`), content)
     }

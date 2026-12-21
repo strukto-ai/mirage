@@ -23,6 +23,7 @@ from mirage.commands.builtin.rg_search import RgFlags
 from mirage.commands.builtin.types import RegexSyntax
 from mirage.rs.stream import OpenStream
 from mirage.types import (
+    PathSpec,
     ReaddirFn,
     ReadStreamFn,
     SearchMode,
@@ -138,6 +139,8 @@ class SearchInputs:
         refusals (Mapping[str, str]): directory operands whose mount
             refused the search, by virtual path, each with the mount's
             message.
+        retained_read (Callable | None): a whole file held by the search,
+            admitted again for a read outside the pattern matcher.
     """
 
     read: ReadStreamFn
@@ -145,11 +148,12 @@ class SearchInputs:
     stat: StatFn
     refused_operands: frozenset[str]
     refusals: Mapping[str, str]
+    retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class SearchBinding:
-    """Select readers from the compiled query without sharing its stream."""
+    """Select readers and lend the matcher while checking an ordered prefix."""
 
     lookup: SearchLookup
     inputs: Callable[
@@ -158,6 +162,7 @@ class SearchBinding:
             CompiledHints | None,
             str | None,
             SearchOriginals | None,
+            OpenStream | None,
         ],
         Awaitable[SearchInputs],
     ]

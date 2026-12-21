@@ -1570,8 +1570,12 @@ describe('overlapping file tool calls on the fallback storage', () => {
   })
 })
 
-describe('a statement that said nothing on the fallback storage', () => {
-  it('reads no voice, so a bound session whose parse is released cannot fail it', async () => {
+describe('statements without text diagnostics on the fallback storage', () => {
+  it.each([
+    ['for i in 1; do echo hi; done', ''],
+    ['echo $(echo hi)', ''],
+    ['echo $(echo hi; echo err >&2)', 'err\n'],
+  ])('%s does not read the voice of a released session', async (line, stderr) => {
     const ws = new Workspace({})
     const program = parseProgram('true')
     const ended = new SessionState({ sessionId: 'ended', cwd: '/' })
@@ -1595,8 +1599,8 @@ describe('a statement that said nothing on the fallback storage', () => {
     )
     try {
       expect(() => ended.lineNumber).toThrow('parsed program is released')
-      const io = await ws.shell('beside; for i in 1; do echo hi; done')
-      expect([io.exitCode, io.stdoutText, io.stderrText]).toEqual([0, 'hi\n', ''])
+      const io = await ws.shell(`beside; ${line}`)
+      expect([io.exitCode, io.stdoutText, io.stderrText]).toEqual([0, 'hi\n', stderr])
     } finally {
       release()
       await beside
