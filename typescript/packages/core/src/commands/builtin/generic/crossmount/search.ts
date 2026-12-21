@@ -42,7 +42,7 @@ import { OPERAND_CONCURRENCY } from '../../constants.ts'
 import { boundedMapStream } from '../../../../concurrency/limiter.ts'
 import { IncompatibleSearchGrammar } from '../../../errors.ts'
 import { specOf, type SearchName } from '../../../spec/builtins.ts'
-import { FlagView, flagOccurrences } from '../../../spec/flag_view.ts'
+import { FlagView, flagOccurrences, specFlagNames } from '../../../spec/flag_view.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
@@ -89,11 +89,12 @@ const RECORD_SWITCHES: ReadonlySet<string> = new Set(['ignore_case', 'line_numbe
  * standard input, and no option but -i and -n. Any other option keeps the
  * runs' bytes as they are. Mirrors Python's `_separates_grep_records`.
  */
-function separatesGrepRecords(request: SearchRequest): boolean {
+function separatesGrepRecords(request: SearchRequest, view: FlagView): boolean {
   if (request.name !== 'grep' || request.texts.length === 0 || request.paths.length < 2)
     return false
   if (request.paths.some((path) => isStdin(path))) return false
-  return Object.keys(request.flags).every((name) => RECORD_SWITCHES.has(name))
+  const typed = view.typedOrder(...specFlagNames(specOf('grep')))
+  return typed.every((name) => RECORD_SWITCHES.has(name))
 }
 
 function admitGrep(
@@ -402,7 +403,7 @@ export async function runSearch(
   }
   const footed = rg !== null && (rg.stats === true || rg.json === true)
   const separator = runSeparator(name, flags)
-  const separatesRecords = separatesGrepRecords(request)
+  const separatesRecords = separatesGrepRecords(request, view)
   // Keep one copy of the startup diagnostics each native run repeats.
   // Planned discovery adds its directory ignore notes to the same list.
   const showIgnoreNotes = rg !== null && !rg.noMessages && rg.noIgnoreMessages !== true
