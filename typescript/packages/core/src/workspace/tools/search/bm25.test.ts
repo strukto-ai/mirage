@@ -96,6 +96,43 @@ it('prevents hidden terms from influencing visible ranking', () => {
   expect(rank(all, query, 1)).toEqual([second])
 })
 
+it('reindexes a changed name without rebuilding other operations', () => {
+  const initial = new ToolFunction(
+    'mcp__old',
+    ['repo', 'show'],
+    '',
+    {},
+    jsonWords,
+    null,
+    undefined,
+    {
+      owner: new Activity(),
+    },
+  )
+  const hidden = initial.withRegistration({ name: 'secret', words: ['repo', 'private'] })
+  const renamed = initial.withRegistration({ name: 'mcp__new' })
+  expect(
+    rank(
+      new Map([
+        ['old_alias', initial],
+        ['hidden', hidden],
+      ]),
+      'old',
+    ),
+  ).toEqual([initial])
+  const build = vi.spyOn(metadata, 'documentTerms')
+  try {
+    const visible = new Map([['new_alias', renamed]])
+    expect(rank(visible, 'old')).toEqual([])
+    expect(rank(visible, 'new')).toEqual([renamed])
+    expect(rank(new Map([['hidden', hidden]]), 'private')).toEqual([hidden])
+    expect(build).toHaveBeenCalledTimes(1)
+    expect(build).toHaveBeenCalledWith(renamed, 'new')
+  } finally {
+    build.mockRestore()
+  }
+})
+
 it('searches large nested parameter descriptions without spreading tokens onto the call stack', () => {
   const fn = new ToolFunction(
     'quote',

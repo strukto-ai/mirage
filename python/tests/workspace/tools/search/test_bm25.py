@@ -61,6 +61,22 @@ def test_hidden_terms_cannot_influence_visible_ranking() -> None:
     assert rank({**visible, "c": hidden}, query, 1) == [second]
 
 
+def test_reindexing_one_name_leaves_other_operations_cached() -> None:
+    initial = ToolFunction(
+        "mcp__old", ("repo", "show"), "", {}, json_words, owner=Activity()
+    )
+    hidden = replace(initial, name="secret", words=("repo", "private"))
+    renamed = replace(initial, name="mcp__new")
+    assert rank({"old_alias": initial, "hidden": hidden}, "old") == [initial]
+    with patch.object(
+        bm25, "document_terms", wraps=bm25.document_terms
+    ) as build:
+        assert rank({"new_alias": renamed}, "old") == []
+        assert rank({"new_alias": renamed}, "new") == [renamed]
+        assert rank({"hidden": hidden}, "private") == [hidden]
+        build.assert_called_once_with(renamed, "new")
+
+
 def test_large_nested_parameter_description_is_searchable() -> None:
     fn = ToolFunction(
         "quote",

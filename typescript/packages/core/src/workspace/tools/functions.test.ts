@@ -219,6 +219,24 @@ describe('functionsOf', () => {
     }
   })
 
+  it('reports a retained MCP handle as unavailable after its session closes', async () => {
+    const ws = new Workspace({})
+    try {
+      ws.registerCli('pager', PAGER, null, { mcp: true })
+      const session = await ws.session('reader')
+      const name = 'mcp__pager__list'
+      const handle = session.tools.mcp.get(name)
+      await ws.closeSession('reader')
+      const result = await handle?.execute({})
+      expect(result?.isError).toBe(true)
+      expect(result?.content[0]?.text).toBe(name + ': tool unavailable')
+      expect(session.toolFunctions('mcp').size).toBe(0)
+      expect((await ws.tools.call(name, {})).content[0]?.text).toContain('INC-1')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('reserves the full server namespace only for MCP', () => {
     const names = ['doctor', 'vfs_read', 'vfs_custom', 'explain', 'vfs']
     const cli = buildCli({

@@ -235,6 +235,25 @@ async def test_named_calls_only_check_the_selected_registration() -> None:
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_retained_mcp_handle_after_session_close_is_unavailable() -> (
+    None
+):
+    ws = Workspace({})
+    try:
+        ws.register_cli("pager", PAGER, mcp=True)
+        session = await ws.session("reader")
+        name = "mcp__pager__list"
+        handle = session.tools.mcp[name]
+        await ws.close_session("reader")
+        result = await handle.execute({})
+        assert result.is_error and result.text == f"{name}: tool unavailable"
+        assert not session.tool_functions("mcp")
+        assert "INC-1" in (await ws.tools.call(name, {})).text
+    finally:
+        await ws.close()
+
+
 def test_only_mcp_reserves_the_full_server_namespace() -> None:
     names = ("doctor", "vfs_read", "vfs_custom", "explain", "vfs")
     source = MCPSource(

@@ -21,53 +21,37 @@ interface Document {
   name: string
   key: string
   size: number
+  counts: ReadonlyMap<string, number>
 }
 
-/** One registration's inverted index. No operations, schemas or permissions are retained. */
-class Index {
-  readonly documents = new Map<string, Document>()
-  readonly postings = new Map<string, [Document, number][]>()
+const INDEXES = new WeakMap<Activity, Map<string, Document>>()
 
-  document(fn: Operation): Document {
-    const native = fn.mcpTool
-    const name = native?.name ?? fn.name
-    const path = JSON.stringify(fn.words)
-    const cached = this.documents.get(path)
-    if (cached) {
-      if (cached.name === name) return cached
-      // A generated name changed after a collision with another install.
-      for (const [word, posting] of this.postings) {
-        const position = posting.findIndex(([doc]) => doc === cached)
-        if (position >= 0) posting.splice(position, 1)
-        if (!posting.length) this.postings.delete(word)
-      }
+/** Cache term frequencies per operation so queries never scan hidden tools. */
+function documentOf(fn: Operation): Document {
+  const native = fn.mcpTool
+  const name = native?.name ?? fn.name
+  const path = JSON.stringify(fn.words)
+  let index: Map<string, Document> | undefined
+  if (fn.owner) {
+    index = INDEXES.get(fn.owner)
+    if (!index) {
+      index = new Map()
+      INDEXES.set(fn.owner, index)
     }
-    const label = native ? name : name.replace(/^mcp__/, '')
-    const words = documentTerms(fn, label)
-    const key = [fn.sourceName, ...fn.words, label].join('\n')
-    const doc = { name, key, size: words.length }
-    const counts = new Map<string, number>()
-    for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1)
-    // Terms with the same frequency share a single posting for this document.
-    const hits = new Map<number, [Document, number]>()
-    for (const [word, count] of counts) {
-      let hit = hits.get(count)
-      if (!hit) {
-        hit = [doc, count]
-        hits.set(count, hit)
-      }
-      const posting = this.postings.get(word)
-      if (posting) posting.push(hit)
-      else this.postings.set(word, [hit])
-    }
-    if (fn.owner) this.documents.set(path, doc)
-    return doc
+    const cached = index.get(path)
+    if (cached?.name === name) return cached
   }
+  const label = native ? name : name.replace(/^mcp__/, '')
+  const words = documentTerms(fn, label)
+  const key = [fn.sourceName, ...fn.words, label].join('\n')
+  const counts = new Map<string, number>()
+  for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1)
+  const doc = { name, key, size: words.length, counts }
+  index?.set(path, doc)
+  return doc
 }
 
-const INDEXES = new WeakMap<Activity, Index>()
-
-/** Score only the visible intersection of each posting with this call. */
+/** Compute frequencies and scores from visible documents only. */
 export function rankMatches<T>(
   candidates: readonly Candidate<T>[],
   query: string,
@@ -75,32 +59,20 @@ export function rankMatches<T>(
 ): T[] {
   const words = new Set(terms(query))
   if (!words.size || !candidates.length) return []
-  const indexes = new Set<Index>()
   const visible = new Map<Document, Candidate<T>>()
-  const unbound = new Index()
   let size = 0
   for (const candidate of candidates) {
-    const fn = candidate.operation
-    const owner = fn.owner
-    let index = owner ? INDEXES.get(owner) : unbound
-    if (!index) {
-      index = new Index()
-      if (owner) INDEXES.set(owner, index)
-    }
-    indexes.add(index)
-    const doc = index.document(fn)
+    const doc = documentOf(candidate.operation)
+    if (!visible.has(doc)) size += doc.size
     visible.set(doc, candidate)
-    size += doc.size
   }
   const average = size / visible.size || 1
   const scores = new Map<Document, number>()
   for (const word of words) {
     const matches: [Document, number][] = []
-    for (const index of indexes) {
-      const posting = index.postings.get(word)
-      if (posting) {
-        for (const pair of posting) if (visible.has(pair[0])) matches.push(pair)
-      }
+    for (const doc of visible.keys()) {
+      const count = doc.counts.get(word)
+      if (count !== undefined) matches.push([doc, count])
     }
     const weight = Math.log((visible.size + 1) / (matches.length + 0.5))
     for (const [doc, count] of matches) {

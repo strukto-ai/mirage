@@ -28,51 +28,39 @@ class _Document:
     name: str
     key: str
     size: int
+    counts: dict[str, int]
 
 
-class _Index:
-    """Inverted index for one registration, independent of its permissions."""
-
-    def __init__(self) -> None:
-        self.documents: dict[tuple[str, ...], _Document] = {}
-        self.postings: dict[str, list[tuple[_Document, int]]] = {}
-
-    def document(self, fn: Operation) -> _Document:
-        native = fn.mcp_tool
-        name = native.name if native is not None else fn.name
-        cached = self.documents.get(fn.words)
-        if cached is not None:
-            if cached.name == name:
-                return cached
-            # A generated name changed after a collision with another install.
-            for word, posting in tuple(self.postings.items()):
-                for pos, (doc, _) in enumerate(posting):
-                    if doc is cached:
-                        posting.pop(pos)
-                        if not posting:
-                            del self.postings[word]
-                        break
-        label = name if native is not None else name.removeprefix("mcp__")
-        words = document_terms(fn, label)
-        key = "\n".join((fn.source_name, *fn.words, label))
-        doc = _Document(name, key, len(words))
-        # Terms with the same frequency share a single posting for this document.
-        hits: dict[int, tuple[_Document, int]] = {}
-        for word, count in Counter(words).items():
-            hit = hits.setdefault(count, (doc, count))
-            self.postings.setdefault(word, []).append(hit)
-        if fn.owner is not None:
-            self.documents[fn.words] = doc
-        return doc
+_INDEXES: WeakKeyDictionary[Activity, dict[tuple[str, ...], _Document]] = (
+    WeakKeyDictionary()
+)
 
 
-_INDEXES: WeakKeyDictionary[Activity, _Index] = WeakKeyDictionary()
+def _document_of(fn: Operation) -> _Document:
+    """Cache term frequencies per operation so queries never scan hidden tools."""
+    native = fn.mcp_tool
+    name = native.name if native is not None else fn.name
+    index = None
+    if fn.owner is not None:
+        index = _INDEXES.get(fn.owner)
+        if index is None:
+            index = _INDEXES[fn.owner] = {}
+        cached = index.get(fn.words)
+        if cached is not None and cached.name == name:
+            return cached
+    label = name if native is not None else name.removeprefix("mcp__")
+    words = document_terms(fn, label)
+    key = "\n".join((fn.source_name, *fn.words, label))
+    doc = _Document(name, key, len(words), Counter(words))
+    if index is not None:
+        index[fn.words] = doc
+    return doc
 
 
 def rank_matches[T](
     candidates: Sequence[Candidate[T]], query: str, limit: int
 ) -> list[T]:
-    """Score only the visible intersection of each posting with this call.
+    """Compute frequencies and scores from visible documents only.
 
     Args:
         candidates (Sequence[Candidate[T]]): Profile-visible operations.
@@ -82,28 +70,14 @@ def rank_matches[T](
     words = dict.fromkeys(terms(query))
     if not words or not candidates:
         return []
-    indexes: set[_Index] = set()
-    visible: dict[_Document, Candidate[T]] = {}
-    unbound = _Index()
-    for candidate in candidates:
-        fn = candidate.operation
-        owner = fn.owner
-        index = unbound
-        if owner is not None:
-            cached = _INDEXES.get(owner)
-            if cached is None:
-                cached = _INDEXES[owner] = _Index()
-            index = cached
-        indexes.add(index)
-        visible[index.document(fn)] = candidate
+    visible = {_document_of(c.operation): c for c in candidates}
     average = sum(doc.size for doc in visible) / len(visible) or 1
     scores: dict[_Document, float] = {}
     for word in words:
         matches = [
-            pair
-            for index in indexes
-            for pair in index.postings.get(word, ())
-            if pair[0] in visible
+            (doc, count)
+            for doc in visible
+            if (count := doc.counts.get(word)) is not None
         ]
         weight = math.log((len(visible) + 1) / (len(matches) + 0.5))
         for doc, count in matches:
