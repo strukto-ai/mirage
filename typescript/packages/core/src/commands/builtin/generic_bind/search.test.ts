@@ -30,6 +30,7 @@ import { compareCodePoints } from '../../../utils/sort.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import type { BatchStream, FileSearchControls, Handed } from '../../../vfs/types.ts'
 import type { MountView } from '../../../view/types.ts'
+import { WALK_ROWS } from '../../../workspace/planner/constants.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { GIT } from '../../cli/builtin/git/index.ts'
 import { OPERAND_CONCURRENCY } from '../constants.ts'
@@ -184,6 +185,29 @@ class PagedRAM extends RAMVFS {
     }
   }
 }
+
+class RefusedPageRAM extends PagedRAM {
+  override read(...args: Parameters<RAMVFS['read']>): ReturnType<RAMVFS['read']> {
+    if (args[0].virtual === '/tree/z/locked') throw eacces(args[0])
+    return super.read(...args)
+  }
+}
+
+it('keeps unread pages available while rg settles a closed pipe', async () => {
+  const vfs = new RefusedPageRAM()
+  vfs.store.dirs.add('/tree')
+  vfs.store.dirs.add('/tree/z')
+  vfs.store.files.set('/tree/a', ENC.encode('ada' + 'x'.repeat(65536) + '\n'))
+  // Hidden entries fill lookahead without producing a second write.
+  for (let i = 0; i < WALK_ROWS; i++) vfs.store.files.set(`/tree/z/.${String(i)}`, new Uint8Array())
+  vfs.store.files.set('/tree/z/locked', ENC.encode('ada\n'))
+  expect(await run(vfs, 'rg -j1 ada /tree | head -c 1; echo "${PIPESTATUS[*]}"')).toEqual([
+    '/2 0\n',
+    'rg: /tree/z/locked: Permission denied (os error 13)\n',
+    0,
+  ])
+  expect(vfs.closed).toBe(1)
+})
 
 class BatchedPagedRAM extends PagedRAM {
   batches: number[] = []

@@ -852,7 +852,17 @@ export async function searchBinding(
   if (result !== null) {
     const [output, io] = result
     if (output !== null && !(output instanceof Uint8Array)) {
-      return [new OutputStream(output[Symbol.asyncIterator](), () => walk.close()), io]
+      const source = output[Symbol.asyncIterator]()
+      // rg can still visit another page while settling a closed pipe.
+      // Own return here so it runs once, before the walk is released.
+      const stream = new OutputStream({ next: () => source.next() }, async () => {
+        try {
+          await source.return?.()
+        } finally {
+          await walk.close()
+        }
+      })
+      return [stream, io]
     }
   }
   await walk.close()

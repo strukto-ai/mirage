@@ -36,6 +36,7 @@ from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
 from mirage.workspace import Workspace
+from mirage.workspace.planner.constants import WALK_ROWS
 
 TREE = {
     "/d/a.txt": b"ada here\nnothing\n",
@@ -195,6 +196,30 @@ class PagedRAM(RAMVFS):
                     raise eacces(path)
         finally:
             self.closed += 1
+
+
+class RefusedPageRAM(PagedRAM):
+    def read(self, path, offset=0, size=None):
+        if path.virtual == "/tree/z/locked":
+            raise eacces(path)
+        return super().read(path, offset, size)
+
+
+def test_rg_keeps_unread_pages_until_a_closed_pipe_settles():
+    vfs = RefusedPageRAM()
+    vfs._store.dirs.update({"/tree", "/tree/z"})
+    vfs._store.files["/tree/a"] = b"ada" + b"x" * 65536 + b"\n"
+    # Hidden entries fill lookahead without producing a second write.
+    vfs._store.files.update({f"/tree/z/.{i}": b"" for i in range(WALK_ROWS)})
+    vfs._store.files["/tree/z/locked"] = b"ada\n"
+    assert _run(
+        vfs, 'rg -j1 ada /tree | head -c 1; echo "${PIPESTATUS[*]}"'
+    ) == (
+        b"/2 0\n",
+        b"rg: /tree/z/locked: Permission denied (os error 13)\n",
+        0,
+    )
+    assert vfs.closed == 1
 
 
 class BatchedPagedRAM(PagedRAM):

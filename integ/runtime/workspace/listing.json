@@ -103,6 +103,45 @@
       ]
     },
     {
+      "id": "rg_reports_an_unreadable_file_after_a_pipe_closes",
+      "world": {
+        "machines": {},
+        "mounts": {
+          "/tree": {
+            "vfs": "ram",
+            "files": {
+              "z/locked": "ada\n"
+            }
+          }
+        },
+        "policies": [
+          {
+            "name": "seal_reads",
+            "suffix": "/locked",
+            "allow_metadata": true
+          }
+        ]
+      },
+      "steps": [
+        {
+          "command": "printf 'ada%065536d\\n' 0 > /tree/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg -j1 ada /tree | head -c 1; echo \"${PIPESTATUS[*]}\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "/2 0\n",
+            "stderr": "rg: /tree/z/locked: Permission denied (os error 13)\n"
+          }
+        }
+      ]
+    },
+    {
       "id": "tail_reports_a_failed_read_after_a_successful_stat",
       "world": {
         "machines": {},
@@ -110,7 +149,8 @@
           "/api": {
             "vfs": "ram",
             "files": {
-              "note": "abcde"
+              "note": "abcde",
+              "good": "first\nsecond\n"
             },
             "read_errors": [
               "note"
@@ -132,6 +172,22 @@
           "expect": {
             "exit": 1,
             "stdout": "",
+            "stderr": "tail: error reading '/api/note': Input/output error\n"
+          }
+        },
+        {
+          "command": "tail -n +2 /api/note /api/good",
+          "expect": {
+            "exit": 1,
+            "stdout": "==> /api/note <==\n\n==> /api/good <==\nsecond\n",
+            "stderr": "tail: error reading '/api/note': Input/output error\n"
+          }
+        },
+        {
+          "command": "tail -n +1 /api/note /api/good",
+          "expect": {
+            "exit": 1,
+            "stdout": "==> /api/note <==\n",
             "stderr": "tail: error reading '/api/note': Input/output error\n"
           }
         }
