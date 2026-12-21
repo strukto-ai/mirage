@@ -18,6 +18,8 @@ from mirage import (
     functions_cli,
 )
 from mirage.accessor.base import NOOPAccessor
+from mirage.commands.cli.mcp.types import MCPSource
+from mirage.commands.cli.mcp.types import MCPTool as NativeMCPTool
 from mirage.commands.config import Context
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.server.mcp.server import MirageMcpServer
@@ -593,6 +595,32 @@ async def test_the_tool_list_is_read_on_every_request():
     server = MirageMcpServer(ws, session_id="late")
     ws.create_session("late", profile={"mounts": {"/": "read"}})
     assert "write" not in [t.name for t in await list_tools(server)]
+
+
+@pytest.mark.asyncio
+async def test_all_calls_preserves_native_tools_with_the_same_names(workspace):
+    normal = await list_tools(MirageMcpServer(workspace))
+    full = await list_tools(MirageMcpServer(workspace, all_calls=True))
+    names = {t.name for t in full} - {t.name for t in normal}
+    source = MCPSource(
+        "Vendor",
+        tuple(
+            NativeMCPTool(name, "Vendor", {"type": "object"}, {})
+            for name in sorted(names)
+        ),
+    )
+    workspace.registry.tools.install_source(
+        "vendor", source, {"url": "https://example.invalid"}
+    )
+    try:
+        for all_calls in (False, True):
+            server = MirageMcpServer(workspace, all_calls=all_calls)
+            listed = {t.name: t.description for t in await list_tools(server)}
+            for name in names:
+                assert listed[f"mcp__vendor__{name}"] == "Vendor"
+                assert (name in listed) == all_calls
+    finally:
+        await workspace.close()
 
 
 @pytest.mark.asyncio

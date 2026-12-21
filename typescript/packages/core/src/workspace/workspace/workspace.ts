@@ -3909,12 +3909,18 @@ export class Session {
     })
   }
 
+  /** @internal */
   toolCatalog(): ToolEntry[] {
     return toolCatalog(this.ws.registry, this.state, this.codeRuntimes())
   }
 
   /** The functions this session can discover, as in SKILL.md, for programs, MCP or Codex programs. */
   toolFunctions(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction> {
+    return new Map([...this.boundTools(target)].map(([name, fn]) => [name, fn.snapshot()]))
+  }
+
+  /** @internal */
+  boundTools(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction> {
     let session: SessionState
     try {
       session = this.state

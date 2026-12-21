@@ -17,8 +17,10 @@ import re
 from collections.abc import Mapping
 from typing import Protocol
 
+from mirage.commands.cli.mcp.types import MCPTool
 from mirage.core.render.json import ecma_json_text
 from mirage.types import JsonValue
+from mirage.utils.activity import Activity
 
 _LIMIT = 16_384
 _NODES = 512
@@ -28,7 +30,19 @@ class Operation(Protocol):
     """Metadata shared by MCP tools and generated CLI functions."""
 
     @property
+    def owner(self) -> Activity | None: ...
+
+    @property
     def name(self) -> str: ...
+
+    @property
+    def source_name(self) -> str: ...
+
+    @property
+    def mcp_tool(self) -> MCPTool | None: ...
+
+    @property
+    def shell_enabled(self) -> bool: ...
 
     @property
     def description(self) -> str: ...

@@ -178,6 +178,8 @@ class ToolFunction:
             retaining its accessor or credentials in the catalog.
         source_name (str): stable registration key, independent of the
             command name in ``words``. Empty on unbound functions.
+        shell_enabled (bool): the command path is available in the shell.
+        source_description (str): public title or root command description.
         python_containers (bool): the Python function restores containers
             from their JSON arrays before running.
         kind (str): the installed source's kind, shared by discovery surfaces.
@@ -195,10 +197,24 @@ class ToolFunction:
     operation: MCPTool | GraphQLOperation | OpenAPIOperation | None = None
     owner: Activity | None = None
     source_name: str = ""
+    source_description: str = ""
+    shell_enabled: bool = False
     python_containers: bool = False
     kind: str = "cli"
     output_schema: Mapping[str, JsonValue] | None = None
     read_only: bool = False
+
+    def snapshot(self) -> "ToolFunction":
+        """Detach schema data while keeping the registration and handlers."""
+        inputs, output, operation = copy.deepcopy(
+            (self.input_schema, self.output_schema, self.operation)
+        )
+        return replace(
+            self,
+            input_schema=inputs,
+            output_schema=output,
+            operation=operation,
+        )
 
     @property
     def mcp_tool(self) -> MCPTool | None:
@@ -784,6 +800,16 @@ def _source_kind(install: ToolInstall) -> str:
     return "cli"
 
 
+def _source_description(install: ToolInstall) -> str:
+    source = source_of(install)
+    if isinstance(source, (mcp.MCPSource, OpenAPISource)):
+        return source.title
+    if isinstance(source, GraphQLSource):
+        return "GraphQL queries"
+    assert isinstance(install, CLIInstall)
+    return install.cli.spec.description or ""
+
+
 def functions_of(install: ToolInstall) -> list[ToolFunction]:
     """The native tools or generated functions of one registration.
 
@@ -792,6 +818,12 @@ def functions_of(install: ToolInstall) -> list[ToolFunction]:
     """
     key = tool_name(install)
     kind = _source_kind(install)
+    description = _source_description(install)
+    if kind == "cli" and isinstance(install, CLIInstall):
+        name = install.cli.spec.name
+        if name and name != key:
+            description = f"{name} ({description})" if description else name
+    shell = isinstance(install, CLIInstall) and install.shell_enabled
     result = []
     for fn in _leaves_of(install, key):
         output: Mapping[str, JsonValue] | None
@@ -822,6 +854,8 @@ def functions_of(install: ToolInstall) -> list[ToolFunction]:
                 fn,
                 owner=install.activity,
                 source_name=key,
+                source_description=description,
+                shell_enabled=shell,
                 kind=kind,
                 output_schema=output,
                 read_only=read_only,
@@ -964,7 +998,10 @@ def resolve_functions(
     for _, fn in operations:
         if target == "codex" and fn.mcp_tool is not None:
             continue
-        if fn.name in seen:
+        if fn.name in seen or (
+            target == "mcp"
+            and (fn.name == "doctor" or fn.name.startswith("vfs_"))
+        ):
             taken.add(fn.name)
         seen.add(fn.name)
     for install, fn in operations:

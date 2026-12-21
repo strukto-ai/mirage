@@ -14,9 +14,8 @@
 
 import type { CodeRuntime } from '../../runtime/types.ts'
 import { shellJoin } from '../../shell/join.ts'
-import type { Operation } from './declarations.ts'
 import { SEARCH_LIMIT } from './constants.ts'
-import { checked, rank } from './search.ts'
+import { checked, rankKeys } from './search.ts'
 import { type ToolFunction, operationsOf, pythonFunctions, resolveFunctions } from './functions.ts'
 import type { ToolMatch, ToolSourceSummary } from './types.ts'
 import { allowed } from '../documentation/render.ts'
@@ -40,10 +39,10 @@ export function toolCatalog(
 ): ToolEntry[] {
   const operations = operationsOf(registry.tools.registrations())
   const entries = new Map<readonly string[], ToolEntry>()
-  for (const { install, fn } of operations) {
+  for (const { fn } of operations) {
     if (allowed(session, registry, session.cwd, fn.words, false, true)) {
       const entry: ToolEntry = { source: fn.sourceName, kind: fn.kind, fn, codeMode: {} }
-      if ('cli' in install && install.shellEnabled !== false) entry.cli = shellJoin(fn.words)
+      if (fn.shellEnabled) entry.cli = shellJoin(fn.words)
       entries.set(fn.words, entry)
     }
   }
@@ -97,60 +96,65 @@ export function sources(entries: ToolEntry[]): ToolSourceSummary[] {
   return [...rows.values()]
 }
 
-export function searchTools(
+interface SearchToolsOptions {
+  cli?: boolean
+  mcp?: boolean
+  code_mode?: boolean
+  limit?: number | null
+}
+
+export function selectTools(
   entries: ToolEntry[],
   query: string,
-  options: { cli?: boolean; mcp?: boolean; code_mode?: boolean; limit?: number | null },
-): ToolMatch[] {
+  options: SearchToolsOptions,
+): ToolEntry[] {
   const { cli = false, mcp = false, code_mode: codeMode = false } = options
   const [term, limit] = checked(query, options.limit === undefined ? SEARCH_LIMIT : options.limit)
   if (![cli, mcp, codeMode].every((flag) => typeof flag === 'boolean'))
     throw new Error('cli, mcp and code_mode must be booleans')
   const all = !cli && !mcp && !codeMode
-  const rows = new Map<string, ToolMatch>()
-  const documents = new Map<string, Operation>()
-  const exact: ToolMatch[] = []
+  const candidates = new Map<readonly string[], ToolEntry>()
+  const exact: ToolEntry[] = []
+  let fallback: ToolEntry | undefined
   for (const entry of entries) {
+    const command = cli || all ? entry.cli : undefined
+    const direct = mcp || all ? entry.mcp : undefined
+    const aliases = codeMode || all ? Object.values(entry.codeMode) : []
+    if (!command && !direct && !aliases.length) continue
+    if (term === command || term === direct || aliases.includes(term)) {
+      exact.push(entry)
+      if (exact.length === limit) return exact
+    } else if (term === entry.cli) {
+      fallback = entry
+    } else {
+      candidates.set(entry.fn.words, entry)
+    }
+  }
+  if (exact.length) return exact
+  if (fallback) return [fallback]
+  const ranked = rankKeys(new Map([...candidates].map(([key, entry]) => [key, entry.fn])), term)
+  return ranked.slice(0, limit).flatMap((key) => candidates.get(key) ?? [])
+}
+
+export function searchTools(
+  entries: ToolEntry[],
+  query: string,
+  options: SearchToolsOptions,
+): ToolMatch[] {
+  const all = !options.cli && !options.mcp && !options.code_mode
+  return selectTools(entries, query, options).map((entry) => {
     const { description, inputSchema, readOnly, outputSchema } = entry.fn
     const row: ToolMatch = {
       source: entry.source,
       description,
-      inputSchema,
+      inputSchema: structuredClone(inputSchema),
       readOnlyHint: readOnly,
     }
-    if (outputSchema !== null) row.outputSchema = outputSchema
-    const names: string[] = []
-    if ((cli || all) && entry.cli) {
-      row.cli = entry.cli
-      names.push(entry.cli)
-    }
-    if ((mcp || all) && entry.mcp) {
-      row.mcp = entry.mcp
-      names.push(entry.mcp)
-    }
-    if ((codeMode || all) && Object.keys(entry.codeMode).length) {
-      row.code_mode = entry.codeMode
-      names.push(...Object.values(entry.codeMode))
-    }
-    if (!names.length) continue
-    if (entry.cli && !all && !cli) names.push(entry.cli)
-    const key = [entry.source, ...new Set(names)].join('\n')
-    rows.set(key, row)
-    if (names.includes(term)) exact.push(row)
-    else
-      documents.set(key, {
-        name: key,
-        description,
-        inputSchema,
-        definition: undefined,
-        words: entry.fn.words,
-      })
-  }
-  const ranked = rank(documents, term)
-  for (const fn of ranked) {
-    if (exact.length >= limit) break
-    const row = rows.get(fn.name)
-    if (row) exact.push(row)
-  }
-  return exact.slice(0, limit)
+    if (outputSchema !== null) row.outputSchema = structuredClone(outputSchema)
+    if ((all || options.cli) && entry.cli) row.cli = entry.cli
+    if ((all || options.mcp) && entry.mcp) row.mcp = entry.mcp
+    if ((all || options.code_mode) && Object.keys(entry.codeMode).length)
+      row.code_mode = { ...entry.codeMode }
+    return row
+  })
 }

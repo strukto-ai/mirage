@@ -166,6 +166,13 @@ descriptions and parameters, folds plurals (`item` finds `list_items`),
 and returns 8 matches unless asked for 1 to 100. A query that is an
 operation's exact name returns that operation alone.
 
+Mirage checks the current session's profile before ranking results. Two agents
+can share a registration while seeing different operations. Each search and
+MCP listing returns its own copy of the schemas. Editing a copy leaves the
+registered operation and other agents' views unchanged. If two agents need
+different argument contracts, register the variants under distinct names and
+use their profiles to select which one each agent can call.
+
 | Where | Search |
 | --- | --- |
 | Code Mode | `await tool_search(query="wiki")` in Python, `await tools.tool_search({query: "wiki"})` in JavaScript |

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from mirage.runtime.types import CodeMode, CodeRuntime
 from mirage.types import JsonValue
@@ -335,6 +335,8 @@ GLOB_INPUT: dict[str, JsonValue] = {
 # The characters of a workspace's function list a description shows; past
 # it the list is cut and says how many it left out.
 FUNCTION_LIST_LIMIT = 1500
+SOURCE_HINTS_LIMIT = 512
+_SOURCE_TITLE_LIMIT = 80
 
 _CODEX_JS = (
     """Run JavaScript code to orchestrate/compose tool calls
@@ -381,6 +383,31 @@ _ANSWERS: dict[CodeMode, str] = {
 }
 
 
+def source_hints(functions: Iterable[ToolFunction]) -> str:
+    """List searchable sources without disclosing operation schemas.
+
+    Args:
+        functions (Iterable[ToolFunction]): operations visible to this
+            session on the selected interface.
+    """
+    sources = {fn.source_name: fn for fn in functions if fn.source_name}
+    if not sources:
+        return ""
+    hints = "Searchable sources"
+    for name, fn in sorted(sources.items()):
+        title = fn.source_description[: 2 * _SOURCE_TITLE_LIMIT]
+        title = title.replace("\r", "\n").partition("\n")[0].strip()
+        if not title or title == name or "://" in title:
+            title = fn.kind
+        if len(title) > _SOURCE_TITLE_LIMIT:
+            title = title[: _SOURCE_TITLE_LIMIT - 1] + "…"
+        line = f"\n- {name} — {title}"
+        if len(hints) + len(line) + 2 > SOURCE_HINTS_LIMIT:
+            return hints + "\n…"
+        hints += line
+    return hints
+
+
 def signature(function: ToolFunction, *, describe: bool = True) -> str:
     """A function as one line of a list: its name, the keys of the object
     it takes, each optional one marked ``?``, and its description's first
@@ -424,7 +451,8 @@ def code_execute_description(
     """
     if mode == "codex" and "quickjs" in runtimes:
         if "monty" not in runtimes:
-            return _CODEX_JS
+            hints = source_hints(functions.values())
+            return f"{_CODEX_JS}\n\n{hints}" if hints else _CODEX_JS
         python = code_execute_description(functions, ("monty",), mode)
         return f"monty runs Python\n{python}\n\nquickjs runs JavaScript\n{_CODEX_JS}"
     mcp_only = bool(functions) and all(
@@ -484,25 +512,21 @@ def code_execute_description(
         )
         javascript += " You can also call NAME directly."
         lines.append(javascript)
+    hints = source_hints(functions.values())
+    if hints:
+        lines.append(hints)
     lines.append("Functions (? marks an optional key):")
     shown = 0
     for count, function in enumerate(functions.values()):
         line = f"- {signature(function, describe=not mcp_only)}"
         shown += len(line) + 1
         if shown > FUNCTION_LIST_LIMIT:
-            sources = sorted({fn.words[0] for fn in functions.values()})
-            names = ", ".join(sources[:20])
-            subject = "server" if mcp_only else "CLI"
-            lines.insert(
-                -count - 1,
-                f"Search by keyword or {subject} name, including {names}.",
-            )
             lines.append(f"- and {len(functions) - count} more")
             break
         lines.append(line)
     search = (
         "Search returns {tools: [{name, description, inputSchema}]}. "
-        f"Search a {'server' if mcp_only else 'CLI'} name to list its tools."
+        "Search by source name or keyword."
     )
     if not mcp_only:
         search += (

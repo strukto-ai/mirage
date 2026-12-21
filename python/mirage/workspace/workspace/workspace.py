@@ -5087,6 +5087,14 @@ class Session:
             target (Literal["code", "mcp", "codex"]): programs, individual
                 MCP tools, or programs under Codex's code mode.
         """
+        return {
+            name: fn.snapshot()
+            for name, fn in self._bound_tools(target).items()
+        }
+
+    def _bound_tools(
+        self, target: Literal["code", "mcp", "codex"]
+    ) -> dict[str, ToolFunction]:
         try:
             session = self.state
         except KeyError:

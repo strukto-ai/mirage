@@ -13,7 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { FunctionError } from '../../runtime/errors.ts'
+import { shellJoin } from '../../shell/join.ts'
 import type { JsonValue } from '../../types.ts'
+import type { Activity } from '../../utils/activity.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { SEARCH_LIMIT } from './constants.ts'
 import { declaration, type Operation } from './declarations.ts'
@@ -105,36 +107,48 @@ function schemaTerms(schema: Readonly<Record<string, JsonValue>>, depth = 0): st
   return words
 }
 
-function documentTerms(fn: Operation): Map<string, number> {
-  const name = fn.name.replace(/^mcp__/, '')
-  const named = terms(name.replaceAll('__', ' ') + ' ' + name.replaceAll('_', ' '))
-  const head = fn.words[0]
-  const source = head === undefined ? [] : terms(head)
-  const words = [
-    ...named,
-    ...(source.every((word) => named.includes(word)) ? [] : source),
-    ...terms(fn.description),
-    ...schemaTerms(fn.inputSchema),
-  ]
+// An installed operation has one search document across all interfaces.
+// Runtime aliases, profile decisions, queries and scores stay out of the cache.
+const DOCUMENTS = new WeakMap<
+  Activity,
+  Map<string, { key: string; counts: Map<string, number>; size: number }>
+>()
+
+function document(fn: Operation) {
+  const name = fn.mcpTool?.name ?? fn.name.replace(/^mcp__/, '')
+  const source = fn.sourceName ?? ''
+  const key = [source, ...fn.words, name].join('\n')
+  const path = JSON.stringify(fn.words)
+  let documents = fn.owner && DOCUMENTS.get(fn.owner)
+  if (fn.owner && !documents) {
+    documents = new Map()
+    DOCUMENTS.set(fn.owner, documents)
+  }
+  const cached = documents?.get(path)
+  if (cached?.key === key) return cached
+  const words = terms(name.replaceAll('__', ' ') + ' ' + name.replaceAll('_', ' '))
+  for (const word of [source, ...fn.words]) {
+    const parts = terms(word)
+    if (!parts.every((part) => words.includes(part))) words.push(...parts)
+  }
+  words.push(...terms(fn.description), ...schemaTerms(fn.inputSchema))
   const counts = new Map<string, number>()
   for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1)
-  return counts
+  const doc = { key, counts, size: words.length }
+  documents?.set(path, doc)
+  return doc
 }
 
-/**
- * BM25 over the text Codex's tool search reads (each name, the name with
- * spaces, the source it belongs to, its description and its schema's property
- * names and descriptions), plurals folded, an exact name first.
- */
-export function rank(functions: ReadonlyMap<string, Operation>, query: string): Operation[] {
-  const exact = functions.get(query)
-  if (exact) return [exact]
+/** Rank session-visible tools by BM25, breaking ties by source and path. */
+export function rankKeys<K>(functions: ReadonlyMap<K, Operation>, query: string): K[] {
+  const native: K[] = []
+  for (const [key, fn] of functions) {
+    if (fn.mcpTool?.name === query) native.push(key)
+  }
+  if (native.length) return native
   const words = new Set(terms(query))
   if (!words.size || !functions.size) return []
-  const docs = [...functions.values()].map((fn) => {
-    const counts = documentTerms(fn)
-    return { fn, counts, size: [...counts.values()].reduce((a, b) => a + b, 0) }
-  })
+  const docs = [...functions].map(([id, fn]) => ({ id, ...document(fn) }))
   const average = docs.reduce((n, doc) => n + doc.size, 0) / docs.length || 1
   const weights = new Map<string, number>()
   for (const word of words) {
@@ -142,18 +156,32 @@ export function rank(functions: ReadonlyMap<string, Operation>, query: string): 
     weights.set(word, Math.log((docs.length + 1) / (count + 0.5)))
   }
   return docs
-    .map(({ fn, counts, size }) => {
+    .map(({ id, key, counts, size }) => {
       const length = 1.2 * (0.25 + (0.75 * size) / average)
       let score = 0
       for (const [word, weight] of weights) {
         const count = counts.get(word) ?? 0
         score += (weight * count) / (count + length)
       }
-      return { fn, score }
+      return { id, key, score }
     })
     .filter((hit) => hit.score > 0)
-    .sort((a, b) => b.score - a.score || compareCodePoints(a.fn.name, b.fn.name))
-    .map((hit) => hit.fn)
+    .sort((a, b) => b.score - a.score || compareCodePoints(a.key, b.key))
+    .map((hit) => hit.id)
+}
+
+export function rank(functions: ReadonlyMap<string, Operation>, query: string): Operation[] {
+  const exact = functions.get(query)
+  if (exact) return [exact]
+  for (const fn of functions.values()) {
+    if (
+      fn.shellEnabled &&
+      (query.startsWith("'") || query.startsWith(fn.words[0] ?? '')) &&
+      shellJoin(fn.words) === query
+    )
+      return [fn]
+  }
+  return rankKeys(functions, query).flatMap((key) => functions.get(key) ?? [])
 }
 
 /**
@@ -194,10 +222,15 @@ export function search(
 }
 
 function definition(fn: Operation): JsonValue {
-  if (fn.definition === undefined) {
-    return { name: fn.name, description: fn.description, inputSchema: fn.inputSchema }
+  const original = fn.definition
+  if (original === undefined) {
+    return {
+      name: fn.name,
+      description: fn.description,
+      inputSchema: structuredClone(fn.inputSchema),
+    }
   }
-  return { ...fn.definition, description: fn.definition.description ?? fn.description }
+  return { ...structuredClone(original), description: original.description ?? fn.description }
 }
 
 /** Find tools for a program, each answered as its MCP definition. */

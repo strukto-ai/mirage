@@ -65,6 +65,19 @@ export interface MCPTool {
   ) => Promise<ToolResult>
 }
 
+export function sameOperation(
+  fn: ToolFunction | undefined,
+  owner: ToolFunction['owner'],
+  words: readonly string[],
+): fn is ToolFunction {
+  return (
+    !!fn &&
+    fn.owner === owner &&
+    fn.words.length === words.length &&
+    fn.words.every((word, i) => word === words[i])
+  )
+}
+
 /** A session's code tool for SDKs that accept JSON Schema and a handler. */
 export interface CodeTool extends MCPTool {
   readonly name: 'code_execute'
@@ -87,7 +100,7 @@ export interface SessionLike {
     args: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
   ): Promise<Record<string, JsonValue>>
-  toolFunctions(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction>
+  boundTools(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction>
   codeMachine(runtime: CodeRuntime): string
   shell(command: string, options?: SessionExecuteOptions): Promise<ExecuteResult>
   glob(pattern: string): Promise<string[]>
@@ -119,11 +132,11 @@ function numberLines(text: string, offset: number, limit: number, skipped = 0): 
     .join('')
 }
 
-function textResult(text: string): ToolResult {
+export function textResult(text: string): ToolResult {
   return { content: [{ type: 'text', text }] }
 }
 
-function errorResult(text: string): ToolResult {
+export function errorResult(text: string): ToolResult {
   return { content: [{ type: 'text', text }], isError: true }
 }
 
@@ -332,29 +345,34 @@ export class MirageToolOperations {
    * session await offered() first. */
   get mcp(): ReadonlyMap<string, MCPTool> {
     const tools = new Map<string, MCPTool>()
-    for (const [name, fn] of this.session.toolFunctions('mcp')) tools.set(name, this.mcpTool(fn))
+    for (const [name, fn] of this.session.boundTools('mcp')) tools.set(name, this.mcpTool(fn))
     return tools
   }
 
-  private mcpTool(fn: ToolFunction): MCPTool {
-    const { name, owner, description, inputSchema, definition } = fn
+  /** @internal Bind a visible operation without sharing its schemas. */
+  mcpTool(fn: ToolFunction): MCPTool {
+    const { name, owner, words, description, inputSchema, definition } = fn
     return {
       name,
       description,
-      inputSchema,
-      ...(definition ? { definition } : {}),
-      execute: async (args, signal) => {
-        await this.session.loaded()
-        const current = this.session.toolFunctions('mcp').get(name)
-        if (!current || current.owner !== owner) return errorResult(`${name}: tool unavailable`)
-        return this.executeMcp(current, args, signal)
-      },
+      inputSchema: structuredClone(inputSchema),
+      ...(definition ? { definition: structuredClone(definition) } : {}),
+      execute: (args, signal) => this.invokeMcp(name, owner, words, args, signal),
     }
   }
 
-  /** Start an independent set of tools for one agent conversation. */
-  deferred(): DeferredTools {
-    return new DeferredTools(this.session, (fn) => this.mcpTool(fn))
+  /** @internal Recheck both the live profile and the identity behind the name. */
+  async invokeMcp(
+    name: string,
+    owner: ToolFunction['owner'],
+    words: readonly string[],
+    args: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
+    await this.session.loaded()
+    const current = this.session.boundTools('mcp').get(name)
+    if (!sameOperation(current, owner, words)) return errorResult(`${name}: tool unavailable`)
+    return this.executeMcp(current, args, signal)
   }
 
   private async executeMcp(
@@ -417,7 +435,7 @@ export class MirageToolOperations {
     return {
       name: 'code_execute',
       description: codeExecuteDescription(
-        this.session.toolFunctions(this.session.codeMode === 'codex' ? 'codex' : 'code'),
+        this.session.boundTools(this.session.codeMode === 'codex' ? 'codex' : 'code'),
         runtimes,
         this.session.codeMode,
       ),
@@ -907,87 +925,11 @@ export class MirageToolOperations {
         )
       default: {
         await this.session.loaded()
-        const fn = this.session.toolFunctions('mcp').get(name)
+        const fn = this.session.boundTools('mcp').get(name)
         if (!fn) throw new Error(`unknown tool: ${name}`)
         return this.executeMcp(fn, args, signal)
       }
     }
-  }
-}
-
-/** Tools for one conversation. Read the list before each model turn. */
-export class DeferredTools {
-  private readonly selected = new Map<string, { owner: ToolFunction['owner']; tool: MCPTool }>()
-  private readonly search: MCPTool = {
-    name: 'tools_search',
-    description:
-      'Find tools by name or keyword. Matching tools become available on your next turn.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', pattern: '\\S', maxLength: 256 },
-        limit: { type: 'integer', minimum: 1, maximum: 100, default: 8 },
-      },
-      required: ['query'],
-      additionalProperties: false,
-    },
-    execute: (args) => this.load(args),
-  }
-
-  constructor(
-    private readonly session: SessionLike,
-    private readonly bind: (fn: ToolFunction) => MCPTool,
-  ) {}
-
-  private async load(args: Readonly<Record<string, unknown>>): Promise<ToolResult> {
-    if (!isRecord(args) || Object.keys(args).some((key) => key !== 'query' && key !== 'limit'))
-      return errorResult('Expected query and optional limit')
-    await this.session.loaded()
-    const entries = this.session.toolCatalog()
-    let matches: ToolMatch[]
-    try {
-      matches = searchTools(entries, args.query as string, {
-        mcp: true,
-        limit: args.limit as number,
-      })
-    } catch (err) {
-      if (!(err instanceof Error)) throw err
-      return errorResult(err.message)
-    }
-    const visible = new Map(entries.map((entry) => [entry.mcp, entry.fn]))
-    const items: { mcp: string }[] = []
-    for (const { mcp } of matches) {
-      if (!mcp) continue
-      const fn = visible.get(mcp)
-      if (!fn) continue
-      this.selected.set(mcp, { owner: fn.owner, tool: this.bind(fn) })
-      items.push({ mcp })
-    }
-    return textResult(JSON.stringify({ items }))
-  }
-
-  /** Search and matching tools that are still available. */
-  async list(): Promise<MCPTool[]> {
-    const tools = [this.search]
-    if (!this.selected.size) return tools
-    await this.session.loaded()
-    const visible = this.session.toolFunctions('mcp')
-    for (const [name, { owner, tool }] of this.selected) {
-      const current = visible.get(name)
-      if (!current || current.owner !== owner) this.selected.delete(name)
-      else tools.push(tool)
-    }
-    return tools
-  }
-
-  /** Only operations loaded in this conversation are callable. */
-  async call(
-    name: string,
-    args: Readonly<Record<string, unknown>>,
-    signal?: AbortSignal,
-  ): Promise<ToolResult> {
-    const tool = name === this.search.name ? this.search : this.selected.get(name)?.tool
-    return tool ? tool.execute(args, signal) : errorResult(`${name}: tool unavailable`)
   }
 }
 

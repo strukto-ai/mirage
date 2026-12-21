@@ -14,6 +14,7 @@
 
 import { tool } from '@openai/agents'
 import type { CallToolResult, MCPCallToolOptions, MCPServer } from '@openai/agents-core'
+import { DeferredTools } from '@struktoai/mirage-core/agents/deferred'
 import type { CodeRuntime } from '@struktoai/mirage-core/runtime/types'
 import {
   EDIT_DESCRIPTION,
@@ -33,7 +34,6 @@ import {
 } from '@struktoai/mirage-core/workspace/agent/descriptions'
 import {
   codeMode as bindCodeMode,
-  type DeferredTools,
   MirageToolOperations,
   type MirageToolOperationsOptions,
 } from '@struktoai/mirage-core/workspace/agent/operations'
@@ -46,7 +46,7 @@ class DeferredServer implements MCPServer {
   private readonly tools: DeferredTools
 
   constructor(session: Session | Workspace) {
-    this.tools = session.tools.deferred()
+    this.tools = new DeferredTools(session)
   }
 
   connect(): Promise<void> {

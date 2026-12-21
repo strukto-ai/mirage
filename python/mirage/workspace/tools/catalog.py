@@ -12,8 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import copy
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Literal
 
 from mirage.runtime.types import CodeRuntime
@@ -27,9 +28,8 @@ from mirage.workspace.tools.functions import (
     python_functions,
     resolve_functions,
 )
-from mirage.workspace.tools.search import checked, rank
+from mirage.workspace.tools.search import checked, rank_keys
 from mirage.workspace.tools.types import (
-    CLIInstall,
     ToolMatch,
     ToolSourceSummary,
 )
@@ -59,10 +59,10 @@ def tool_catalog(
     """
     operations = operations_of(registry.tools.registrations())
     entries = {}
-    for install, fn in operations:
+    for _, fn in operations:
         if allowed(session, registry, session.cwd, fn.words, node=True):
             entry = ToolEntry(fn.source_name, fn.kind, fn)
-            if isinstance(install, CLIInstall) and install.shell_enabled:
+            if fn.shell_enabled:
                 entry.cli = shell_join(fn.words)
             entries[fn.words] = entry
 
@@ -112,6 +112,52 @@ def sources(entries: Sequence[ToolEntry]) -> list[ToolSourceSummary]:
     return list(rows.values())
 
 
+def select_tools(
+    entries: Sequence[ToolEntry],
+    query: str,
+    *,
+    cli: bool,
+    mcp: bool,
+    code_mode: bool,
+    limit: int,
+) -> list[ToolEntry]:
+    query, limit = checked(query, limit)
+    if not all(isinstance(flag, bool) for flag in (cli, mcp, code_mode)):
+        raise ValueError("cli, mcp and code_mode must be booleans")
+    if not (cli or mcp or code_mode):
+        cli = mcp = code_mode = True
+    candidates = {}
+    exact = []
+    fallback = None
+    for entry in entries:
+        if not (
+            (cli and entry.cli)
+            or (mcp and entry.mcp)
+            or (code_mode and entry.code_mode)
+        ):
+            continue
+        if (
+            (cli and query == entry.cli)
+            or (mcp and query == entry.mcp)
+            or (code_mode and query in entry.code_mode.values())
+        ):
+            exact.append(entry)
+            if len(exact) == limit:
+                return exact
+        elif query == entry.cli:
+            fallback = entry
+        else:
+            candidates[entry.fn.words] = entry
+    if exact:
+        return exact
+    if fallback is not None:
+        return [fallback]
+    ranked = rank_keys(
+        {key: entry.fn for key, entry in candidates.items()}, query
+    )
+    return [candidates[key] for key in ranked[:limit]]
+
+
 def search_tools(
     entries: Sequence[ToolEntry],
     query: str,
@@ -121,42 +167,26 @@ def search_tools(
     code_mode: bool,
     limit: int,
 ) -> list[ToolMatch]:
-    query, limit = checked(query, limit)
-    if not all(isinstance(flag, bool) for flag in (cli, mcp, code_mode)):
-        raise ValueError("cli, mcp and code_mode must be booleans")
+    selected = select_tools(
+        entries, query, cli=cli, mcp=mcp, code_mode=code_mode, limit=limit
+    )
     if not (cli or mcp or code_mode):
         cli = mcp = code_mode = True
-    rows: dict[str, ToolMatch] = {}
-    documents = {}
-    exact = []
-    for entry in entries:
+    rows = []
+    for entry in selected:
         row: ToolMatch = {
             "source": entry.source,
             "description": entry.fn.description,
-            "inputSchema": dict(entry.fn.input_schema),
+            "inputSchema": copy.deepcopy(dict(entry.fn.input_schema)),
             "readOnlyHint": entry.fn.read_only,
         }
         if entry.fn.output_schema is not None:
-            row["outputSchema"] = dict(entry.fn.output_schema)
-        names = []
+            row["outputSchema"] = copy.deepcopy(dict(entry.fn.output_schema))
         if cli and entry.cli:
             row["cli"] = entry.cli
-            names.append(entry.cli)
         if mcp and entry.mcp:
             row["mcp"] = entry.mcp
-            names.append(entry.mcp)
         if code_mode and entry.code_mode:
-            row["code_mode"] = entry.code_mode
-            names.extend(entry.code_mode.values())
-        if not names:
-            continue
-        if entry.cli and not cli:
-            names.append(entry.cli)
-        key = "\n".join([entry.source, *dict.fromkeys(names)])
-        rows[key] = row
-        if query in names:
-            exact.append(row)
-        else:
-            documents[key] = replace(entry.fn, name=key)
-    ranked = rank(documents, query)
-    return (exact + [rows[fn.name] for fn in ranked])[:limit]
+            row["code_mode"] = dict(entry.code_mode)
+        rows.append(row)
+    return rows

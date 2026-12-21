@@ -1,6 +1,10 @@
 from dataclasses import replace
 
+import pytest
+
+from mirage import MountMode, Workspace
 from mirage.commands.cli.mcp.types import MCPTool
+from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import JsonValue
 from mirage.workspace.agent import descriptions as shared
 from mirage.workspace.tools.functions import ToolFunction
@@ -95,7 +99,13 @@ def test_code_execute_names_no_function_where_none_is_installed() -> None:
 def test_codex_js_defers_declarations_to_the_live_catalog() -> None:
     fn = _function("quote", "A long description. " * 100)
     tool = MCPTool(fn.name, fn.description, fn.input_schema, {})
-    quote = replace(fn, words=("orders", fn.name), operation=tool)
+    quote = replace(
+        fn,
+        words=("orders", fn.name),
+        operation=tool,
+        source_name="orders",
+        source_description="Shipping",
+    )
     table = {quote.name: quote}
     js = shared.code_execute_description(table, ("quickjs",), "codex")
     for part in (
@@ -120,7 +130,13 @@ def test_codex_js_defers_declarations_to_the_live_catalog() -> None:
         "Functions (",
     ):
         assert part not in js
-    assert js == shared.code_execute_description({}, ("quickjs",), "codex")
+    hints = "Searchable sources\n- orders — Shipping"
+    assert (
+        js
+        == shared.code_execute_description({}, ("quickjs",), "codex")
+        + "\n\n"
+        + hints
+    )
     python = shared.code_execute_description(table, ("monty",), "codex")
     assert "result['content']" in python
     assert "result.content" not in python
@@ -136,13 +152,16 @@ def test_codex_js_defers_declarations_to_the_live_catalog() -> None:
         table, ("monty", "quickjs"), "codex"
     )
     assert python in both
+    assert both.count(hints) == 1
     for runtimes in (("monty",), ("monty", "quickjs")):
         said = shared.code_execute_description(table, runtimes, "claude_code")
+        assert hints in said
         assert "fresh interpreter" not in said
         assert "ALL_TOOLS" not in said
     claude = shared.code_execute_description(
         table, ("quickjs",), "claude_code"
     )
+    assert hints in claude
     assert "log(...)" in claude
     assert "isError" not in claude
 
@@ -150,11 +169,11 @@ def test_codex_js_defers_declarations_to_the_live_catalog() -> None:
     long = shared.code_execute_description(many, ("quickjs",), "codex")
     assert long == js
     mixed = shared.code_execute_description(
-        {"ship": _function("ship", "Ship now."), **table},
+        {"ship": replace(_function("ship"), source_name="mail"), **table},
         ("quickjs",),
         "codex",
     )
-    assert mixed == js
+    assert "Searchable sources\n- mail — cli\n- orders — Shipping" in mixed
 
 
 def test_a_long_function_list_ends_with_a_count_of_the_rest() -> None:
@@ -168,3 +187,59 @@ def test_a_long_function_list_ends_with_a_count_of_the_rest() -> None:
     assert 0 < len(listed) < 100
     assert said[-2] == f"- and {100 - len(listed)} more"
     assert sum(len(line) + 1 for line in listed) <= shared.FUNCTION_LIST_LIMIT
+
+
+def test_source_hints_keep_only_short_public_titles() -> None:
+    fn = replace(
+        _function("quote", "Operation description"),
+        source_name="orders",
+        source_description="Shipping\r\nDetails",
+    )
+    private = replace(
+        fn, source_name="mail", source_description="https://private.example"
+    )
+    assert shared.source_hints([fn, private, fn]) == (
+        "Searchable sources\n- mail — cli\n- orders — Shipping"
+    )
+    many = shared.source_hints(
+        replace(fn, source_name=f"shop{i}", source_description="📦" * 200)
+        for i in range(100)
+    )
+    assert many.startswith("Searchable sources\n- shop0 — " + "📦" * 79 + "…")
+    assert many.endswith("\n…")
+    assert len(many) <= shared.SOURCE_HINTS_LIMIT
+
+
+@pytest.mark.asyncio
+async def test_code_hints_follow_the_profile_and_enabled_interfaces() -> None:
+    ws = Workspace({}, mode=MountMode.EXEC, machines=[MontyRuntime()])
+    try:
+        await ws.add_tools(
+            {
+                "repo": {
+                    "source": {"cli": "git"},
+                    "interfaces": {"cli": "vcs"},
+                },
+                "personal": {"source": {"cli": "git"}},
+                "shellonly": {
+                    "source": {"cli": "git"},
+                    "interfaces": {"code_mode": False},
+                },
+            }
+        )
+        agent = await ws.session(
+            "agent", profile={"commands": {"personal": "deny"}}
+        )
+        tool = agent.tools.code_tool()
+        assert tool is not None
+        assert tool.description.count("- repo — git (Content tracker)") == 1
+        assert "personal" not in tool.description
+        assert "shellonly" not in tool.description
+        await ws.set_session_profile(
+            "agent", {"commands": {"personal": "deny", "vcs": "deny"}}
+        )
+        tool = agent.tools.code_tool()
+        assert tool is not None
+        assert "Searchable sources" not in tool.description
+    finally:
+        await ws.close()
