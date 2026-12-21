@@ -61,11 +61,13 @@ import {
   WORDS_KEY,
   boundFunctions,
   callFunction,
+  compiledTools,
   functionsOf,
-  installedFunctions,
+  CompiledTools,
   mcpText,
 } from './functions.ts'
-import { definitions, listing } from './search.ts'
+import { ToolRegistry } from './registry.ts'
+import { definitions, listing } from './search/code_mode.ts'
 import type { CLIInstall, CLIShell } from './types.ts'
 
 const ENC = new TextEncoder()
@@ -163,6 +165,60 @@ function sample(schema: Readonly<Record<string, JsonValue>>): JsonValue {
 }
 
 describe('functionsOf', () => {
+  it('tracks live registrations including rollback when reusing compiled definitions', async () => {
+    const registry = new ToolRegistry()
+    const pager = registry.install('a_b', PAGER, null, { mcp: true })
+    const view = registry.forCall(pager)
+    const name = 'mcp__a_b__ack'
+    const initial = compiledTools(registry)
+    expect(compiledTools(view)).toBe(initial)
+    expect(initial.resolve('mcp')).toBe(compiledTools(registry).resolve('mcp'))
+    expect(initial.resolve('mcp').get(name)).toBe(initial.resolve('code').get(name))
+    try {
+      await expect(
+        registry.extend({ 'a-b': { spec: PAGER } }, () => {
+          expect(compiledTools(view).resolve().get(name)?.words[0]).toBe('a-b')
+          throw new Error('rejected')
+        }),
+      ).rejects.toThrow('rejected')
+      expect(compiledTools(view).resolve().get(name)?.owner).toBe(pager.activity)
+      const second = registry.install('a-b', PAGER, null, { mcp: true })
+      const both = compiledTools(registry).resolve('mcp')
+      expect(both.get(name)?.owner).toBe(second.activity)
+      expect(both.get(name + '__2')?.owner).toBe(pager.activity)
+      await registry.uninstall('a-b')
+      expect(compiledTools(view).resolve('mcp').get(name)?.owner).toBe(pager.activity)
+      expect(
+        compiledTools(registry)
+          .resolve('mcp')
+          .has(name + '__2'),
+      ).toBe(false)
+    } finally {
+      await registry.close()
+    }
+    expect(compiledTools(view).operations).toEqual([])
+  })
+
+  it('checks only the selected registration for named calls', async () => {
+    const ws = new Workspace({})
+    try {
+      ws.registerCli('pager', PAGER, null, { mcp: true })
+      ws.registerCli('other', PAGER, null, { mcp: true })
+      const name = 'mcp__pager__list'
+      const selected = ws.tools.mcp.get(name)
+      const lookup = vi.spyOn(ws.registry.tools, 'registration')
+      try {
+        expect((await selected?.execute({}))?.content[0]?.text).toContain('INC-1')
+        expect((await ws.tools.call(name, {})).content[0]?.text).toContain('INC-1')
+        expect(new Set(lookup.mock.calls.map(([key]) => key))).toEqual(new Set(['pager']))
+      } finally {
+        lookup.mockRestore()
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('reserves the full server namespace only for MCP', () => {
     const names = ['doctor', 'vfs_read', 'vfs_custom', 'explain', 'vfs']
     const cli = buildCli({
@@ -175,14 +231,15 @@ describe('functionsOf', () => {
       })),
     })
     const installs = new Map([['vendor', { ...installOf('vendor', cli), mcp: true }]])
-    expect([...installedFunctions(installs, 'mcp').keys()]).toEqual([
+    const compiled = new CompiledTools(installs)
+    expect([...compiled.resolve('mcp').keys()]).toEqual([
       'mcp__vendor__doctor',
       'mcp__vendor__vfs_read',
       'mcp__vendor__vfs_custom',
       'explain',
       'vfs',
     ])
-    expect([...installedFunctions(installs, 'code').keys()]).toEqual(names)
+    expect([...compiled.resolve('code').keys()]).toEqual(names)
   })
 
   it('binds the source independently of the command name', () => {
@@ -231,12 +288,12 @@ describe('functionsOf', () => {
       definition: { outputSchema, annotations },
     }))
     const remote = installOf('server', buildCli({ title: 'Items', tools }))
-    const table = installedFunctions(
+    const table = new CompiledTools(
       new Map([
         ['pager', pager],
         ['server', remote],
       ]),
-    )
+    ).resolve()
     for (const fn of table.values()) expect(fn.outputSchema).toEqual(outputSchema)
     expect([...table.values()].filter((fn) => fn.readOnly).map((fn) => fn.name)).toEqual([
       'mcp__pager__list',
@@ -743,7 +800,9 @@ except RuntimeError as error:
       const agent = await ws.session('agent', {
         profile: SessionProfile({ commands: { fruit: { add_item: 'deny' } } }),
       })
-      expect(agent.tools.codeTool()?.description).toContain('- mcp__fruit__list_items(')
+      const description = agent.tools.codeTool()?.description
+      expect(description).toContain('- fruit — ')
+      expect(description).not.toContain('mcp__fruit__list_items')
       const result = await agent.tools.codeExecute(
         'monty',
         `
@@ -927,17 +986,23 @@ except NameError:
       const pager = ws.registerCli('pager', PAGER)
       const view = ws.registry.tools.forCall(pager)
       const session = await ws.session('agent')
-      const { functions } = boundFunctions(
+      const { functions, catalog } = boundFunctions(
         ws.registry,
         session.state,
         async (line, cliCall) =>
           new IOResult(await session.shell(line, cliCall ? { cliCall } : {})),
         true,
       )
+      expect(catalog?.()).not.toEqual([])
+      const find = functions.tool_search
+      expect(await find?.({ query: 'items' })).not.toEqual({ tools: [] })
       await ws.unregisterCli('market')
+      expect(await find?.({ query: 'items' })).toEqual({ tools: [] })
       await ws.unregisterCli('pager')
       ws.registerCli('market', fruit, config, { codeMode: false })
       ws.registerCli('pager', PAGER, null, { codeMode: false })
+      expect(catalog?.()).toEqual([])
+      expect(await find?.({ query: 'pager' })).toEqual({ tools: [] })
       expect(view.get('pager')).toBeNull()
       expect(view.get('market')).not.toBeNull()
       for (const name of ['mcp__market__list_items', 'mcp__pager__list'])
@@ -1428,12 +1493,13 @@ print((await mcp__west__list_items())["content"][0]["text"])
         ['first', { ...installOf('first', cli), sourceName: 'a-b', codeMode: false, mcp: true }],
       ])
       const name = `mcp__a_b__${verb}`
-      const direct = installedFunctions(aliases, 'mcp')
+      const compiled = new CompiledTools(aliases)
+      const direct = compiled.resolve('mcp')
       expect(direct.get(name)?.words[0]).toBe('first')
       expect(direct.get(name)?.sourceName).toBe('a-b')
       expect(direct.has(`${name}__2`)).toBe(false)
       for (const target of ['code', 'codex'] as const) {
-        const code = installedFunctions(aliases, target)
+        const code = compiled.resolve(target)
         expect(code.has(name)).toBe(false)
         expect(code.get(`${name}__2`)?.words[0]).toBe('second')
         expect(code.get(`${name}__2`)?.sourceName).toBe('a_b')
@@ -1571,7 +1637,7 @@ describe('callFunction', () => {
       })
     }
     const cli = openapiCliOf(buildSource(spec))
-    const table = installedFunctions(new Map([['items', installOf('items', cli)]]))
+    const table = new CompiledTools(new Map([['items', installOf('items', cli)]])).resolve()
     const items = table.get('mcp__items__list_items')
     const pages = table.get('mcp__items__list_pages')
     if (!items || !pages) throw new Error('missing OpenAPI operation')

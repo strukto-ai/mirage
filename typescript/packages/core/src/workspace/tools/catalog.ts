@@ -15,8 +15,9 @@
 import type { CodeRuntime } from '../../runtime/types.ts'
 import { shellJoin } from '../../shell/join.ts'
 import { SEARCH_LIMIT } from './constants.ts'
-import { checked, rankKeys } from './search.ts'
-import { type ToolFunction, operationsOf, pythonFunctions, resolveFunctions } from './functions.ts'
+import { checked, select } from './search/query.ts'
+import type { Candidate } from './search/types.ts'
+import { type ToolFunction, compiledTools, pythonFunctions } from './functions.ts'
 import type { ToolMatch, ToolSourceSummary } from './types.ts'
 import { allowed } from '../documentation/render.ts'
 import type { MountRegistry } from '../mount/registry.ts'
@@ -37,9 +38,9 @@ export function toolCatalog(
   session: SessionState,
   runtimes: readonly CodeRuntime[],
 ): ToolEntry[] {
-  const operations = operationsOf(registry.tools.registrations())
+  const compiled = compiledTools(registry.tools)
   const entries = new Map<readonly string[], ToolEntry>()
-  for (const { fn } of operations) {
+  for (const fn of compiled.operations) {
     if (allowed(session, registry, session.cwd, fn.words, false, true)) {
       const entry: ToolEntry = { source: fn.sourceName, kind: fn.kind, fn, codeMode: {} }
       if (fn.shellEnabled) entry.cli = shellJoin(fn.words)
@@ -48,9 +49,7 @@ export function toolCatalog(
   }
 
   function visible(target: 'mcp' | 'code' | 'codex') {
-    return new Map(
-      [...resolveFunctions(operations, target)].filter(([, fn]) => entries.has(fn.words)),
-    )
+    return new Map([...compiled.resolve(target)].filter(([, fn]) => entries.has(fn.words)))
   }
 
   for (const [name, fn] of visible('mcp')) {
@@ -113,27 +112,15 @@ export function selectTools(
   if (![cli, mcp, codeMode].every((flag) => typeof flag === 'boolean'))
     throw new Error('cli, mcp and code_mode must be booleans')
   const all = !cli && !mcp && !codeMode
-  const candidates = new Map<readonly string[], ToolEntry>()
-  const exact: ToolEntry[] = []
-  let fallback: ToolEntry | undefined
+  const candidates: Candidate<ToolEntry>[] = []
   for (const entry of entries) {
-    const command = cli || all ? entry.cli : undefined
-    const direct = mcp || all ? entry.mcp : undefined
-    const aliases = codeMode || all ? Object.values(entry.codeMode) : []
-    if (!command && !direct && !aliases.length) continue
-    if (term === command || term === direct || aliases.includes(term)) {
-      exact.push(entry)
-      if (exact.length === limit) return exact
-    } else if (term === entry.cli) {
-      fallback = entry
-    } else {
-      candidates.set(entry.fn.words, entry)
-    }
+    const names = []
+    if ((cli || all) && entry.cli) names.push(entry.cli)
+    if ((mcp || all) && entry.mcp) names.push(entry.mcp)
+    if (codeMode || all) names.push(...Object.values(entry.codeMode))
+    if (names.length) candidates.push({ value: entry, operation: entry.fn, names })
   }
-  if (exact.length) return exact
-  if (fallback) return [fallback]
-  const ranked = rankKeys(new Map([...candidates].map(([key, entry]) => [key, entry.fn])), term)
-  return ranked.slice(0, limit).flatMap((key) => candidates.get(key) ?? [])
+  return select(candidates, term, limit)
 }
 
 export function searchTools(

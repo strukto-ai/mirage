@@ -182,7 +182,8 @@ import { runWithLineAbort } from '../abort.ts'
 import {
   type ToolFunction,
   directStructured,
-  installedFunctions,
+  compiledTools,
+  functionVisible,
   visibleFunctions,
 } from '../tools/functions.ts'
 import { checkInterfaces, checkSourceName, sourceOf } from '../tools/registry.ts'
@@ -3919,6 +3920,13 @@ export class Session {
     return new Map([...this.boundTools(target)].map(([name, fn]) => [name, fn.snapshot()]))
   }
 
+  /** @internal Resolve one call without filtering the entire catalog. */
+  boundMcp(name: string): ToolFunction | undefined {
+    const registry = this.ws.registry
+    const fn = compiledTools(registry.tools).resolve('mcp').get(name)
+    return fn && functionVisible(registry, this.state, fn) ? fn : undefined
+  }
+
   /** @internal */
   boundTools(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction> {
     let session: SessionState
@@ -3931,7 +3939,7 @@ export class Session {
     return visibleFunctions(
       this.ws.registry,
       session,
-      installedFunctions(this.ws.registry.tools.registrations(), target),
+      compiledTools(this.ws.registry.tools).resolve(target),
     )
   }
 

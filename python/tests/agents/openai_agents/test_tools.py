@@ -197,7 +197,8 @@ def quote(weight: int):
         assert tool.strict_json_schema
         assert tool.params_json_schema["required"] == ["code"]
         assert tool.params_json_schema["additionalProperties"] is False
-        assert "mcp__orders__quote" in tool.description
+        assert "- orders — " in tool.description
+        assert "mcp__orders__quote" not in tool.description
 
         quote = """
 found = await tool_search(query="quote")

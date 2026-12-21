@@ -77,6 +77,13 @@ export function checkInterfaces(
     )
 }
 
+/** Identity of one set of registrations, shared by bound call views. */
+export type ToolRevision = Readonly<Record<string, never>>
+
+class Installs extends Map<string, ToolInstall> {
+  revision: ToolRevision = {}
+}
+
 /**
  * Installed tools sharing one namespace and lifecycle.
  *
@@ -102,7 +109,7 @@ export function checkInterfaces(
 export class ToolRegistry {
   machines: ReadonlyMap<string, MachineHandle> = new Map()
   private invoked?: CLIInstall
-  private readonly installs = new Map<string, ToolInstall>()
+  private readonly installs = new Installs()
   private readonly retiring = new Map<ToolInstall, Promise<void>>()
   private shutdown = new AbortController()
   private clocksBound = false
@@ -168,6 +175,7 @@ export class ToolRegistry {
         failed.installs.set(name, install)
         this.installs.delete(name)
       }
+      this.installs.revision = {}
       await failed.close()
       throw error
     }
@@ -299,6 +307,7 @@ export class ToolRegistry {
     accessor.join?.([...this.peers(), ...[...this.installs.values()].map((i) => i.accessor)])
     if (this.clocksBound) accessor.bindClock?.(this.clock, install)
     this.installs.set(install.name, install)
+    this.installs.revision = {}
   }
 
   private validateConfig(name: string, spec: CLI, config: Record<string, unknown> | null): unknown {
@@ -427,6 +436,7 @@ export class ToolRegistry {
       throw new Error(`CLI name '${name}' is not installed`)
     }
     this.installs.delete(name)
+    this.installs.revision = {}
     const closing = this.track(install, retire(install, this.shutdown.signal))
     changed?.()
     await closing
@@ -449,6 +459,7 @@ export class ToolRegistry {
     shutdown.abort()
     const installs = [...this.installs.values()]
     this.installs.clear()
+    this.installs.revision = {}
     for (const install of installs) void this.track(install, closeAfterGrace(install))
     const results = await Promise.allSettled([...this.retiring.values()])
     const failures = results.flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []))
@@ -489,6 +500,10 @@ export class ToolRegistry {
   /** Look up a command or a native server without copying the catalog. */
   registration(name: string): ToolInstall | undefined {
     return this.installs.get(name)
+  }
+
+  get revision(): ToolRevision {
+    return this.installs.revision
   }
 
   /** Snapshot of every tool registration. */

@@ -57,10 +57,11 @@ under `tools.deepwiki`.
 
 ## Find tools inside a program
 
-The code tool includes a short overview of the sources available to the
-session. Search inside a program to inspect matching operations, or call a
-known function directly. Searches in a program leave the tools offered to
-the model unchanged.
+In the default Codex mode, both Python and JavaScript start with a short
+overview of the sources available to the session. Search by source title,
+operation or parameter to inspect matching tools inside a program, or call
+a known function directly. Searches in a program leave the tools offered
+to the model unchanged.
 
 <CodeGroup>
 ```python Python · Monty
@@ -69,7 +70,8 @@ for tool in matches["tools"]:
     print(tool["name"], tool["inputSchema"])
 ```
 ```typescript TypeScript · QuickJS
-text(ALL_TOOLS.filter(t => t.name.includes("wiki")))
+const matches = await tools.tool_search({query: "wiki"})
+text(matches.tools)
 ```
 </CodeGroup>
 
@@ -139,7 +141,7 @@ await ws.addTools(tools)
 const session = await ws.session('research')
 const tool = codeMode(session)
 
-const result = await tool.execute({ code: 'text(ALL_TOOLS.filter(t => t.name.includes("wiki")))' })
+const result = await tool.execute({ code: 'text(await tools.tool_search({query: "wiki"}))' })
 console.log(result.content[0]?.text)
 ```
 </CodeGroup>

@@ -60,13 +60,15 @@ from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.tools.functions import (
     WORDS_KEY,
+    CompiledTools,
     bound_functions,
     call_function,
+    compiled_tools,
     functions_of,
-    installed_functions,
     mcp_text,
 )
-from mirage.workspace.tools.search import definitions, listing
+from mirage.workspace.tools.registry import ToolRegistry
+from mirage.workspace.tools.search.code_mode import definitions, listing
 from mirage.workspace.tools.types import CLIInstall, CLIInvocation, CLIShell
 from tests.fixtures.mcp_server import TOOLS, served_mcp
 from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
@@ -177,6 +179,62 @@ def test_a_cli_function_follows_its_install_and_an_mcp_tool_keeps_its_name() -> 
     ]
 
 
+@pytest.mark.asyncio
+async def test_compilation_tracks_live_registrations_including_rollback() -> (
+    None
+):
+    registry = ToolRegistry()
+    pager = registry.install("a_b", PAGER, mcp=True)
+    view = registry.for_call(pager)
+    name = "mcp__a_b__ack"
+    initial = compiled_tools(registry)
+    assert compiled_tools(view) is initial
+    assert initial.resolve("mcp") is compiled_tools(registry).resolve("mcp")
+    assert initial.resolve("mcp")[name] is initial.resolve("code")[name]
+
+    def reject() -> None:
+        assert compiled_tools(view).resolve()[name].words[0] == "a-b"
+        raise ValueError("rejected")
+
+    try:
+        with pytest.raises(ValueError, match="rejected"):
+            await registry.extend({"a-b": {"spec": PAGER}}, reject)
+        assert compiled_tools(view).resolve()[name].owner is pager.activity
+        second = registry.install("a-b", PAGER, mcp=True)
+        both = compiled_tools(registry).resolve("mcp")
+        assert both[name].owner is second.activity
+        assert both[f"{name}__2"].owner is pager.activity
+        await registry.uninstall("a-b")
+        assert (
+            compiled_tools(view).resolve("mcp")[name].owner is pager.activity
+        )
+        assert f"{name}__2" not in compiled_tools(registry).resolve("mcp")
+    finally:
+        await registry.close()
+    assert not compiled_tools(view).operations
+
+
+@pytest.mark.asyncio
+async def test_named_calls_only_check_the_selected_registration() -> None:
+    ws = Workspace({})
+    try:
+        ws.register_cli("pager", PAGER, mcp=True)
+        ws.register_cli("other", PAGER, mcp=True)
+        name = "mcp__pager__list"
+        selected = ws.tools.mcp[name]
+        registry = ws.registry.tools
+        with patch.object(
+            registry, "registration", wraps=registry.registration
+        ) as lookup:
+            assert "INC-1" in (await selected.execute({})).text
+            assert "INC-1" in (await ws.tools.call(name, {})).text
+            assert {call.args[0] for call in lookup.call_args_list} == {
+                "pager"
+            }
+    finally:
+        await ws.close()
+
+
 def test_only_mcp_reserves_the_full_server_namespace() -> None:
     names = ("doctor", "vfs_read", "vfs_custom", "explain", "vfs")
     source = MCPSource(
@@ -184,7 +242,8 @@ def test_only_mcp_reserves_the_full_server_namespace() -> None:
         tuple(MCPTool(name, name, {"type": "object"}, {}) for name in names),
     )
     installs = {"vendor": CLIInstall("vendor", build_cli(source), mcp=True)}
-    direct = installed_functions(installs, "mcp")
+    compiled = CompiledTools(installs)
+    direct = compiled.resolve("mcp")
     assert set(direct) == {
         "mcp__vendor__doctor",
         "mcp__vendor__vfs_read",
@@ -192,7 +251,7 @@ def test_only_mcp_reserves_the_full_server_namespace() -> None:
         "explain",
         "vfs",
     }
-    assert set(installed_functions(installs, "code")) == set(names)
+    assert set(compiled.resolve("code")) == set(names)
 
 
 def test_discovery_binds_the_source_independently_of_the_command() -> None:
@@ -249,7 +308,7 @@ async def test_registered_result_schemas_keep_static_effects_and_identity() -> (
         )
     )
     remote = CLIInstall("server", build_cli(MCPSource("Items", tools)))
-    table = installed_functions({"pager": pager, "server": remote})
+    table = CompiledTools({"pager": pager, "server": remote}).resolve()
     assert all(fn.output_schema == schema for fn in table.values())
     assert {name for name, fn in table.items() if fn.read_only} == {
         "mcp__pager__list",
@@ -782,7 +841,8 @@ async def test_codex_monty_takes_codex_names_and_lists_all_tools() -> None:
             )
             code = agent.tools.code_tool()
             assert code is not None
-            assert "- mcp__fruit__list_items(" in code.description
+            assert "- fruit — " in code.description
+            assert "mcp__fruit__list_items" not in code.description
             result = await agent.tools.code_execute(
                 "monty",
                 """
@@ -1040,13 +1100,19 @@ async def test_code_callbacks_cannot_rebind_reused_specs() -> None:
             pager = ws.register_cli("pager", PAGER)
             view = ws.registry.tools.for_call(pager)
             session = await ws.session("agent")
-            calls, _ = bound_functions(
+            calls, catalog = bound_functions(
                 ws.registry, session.state, session._cli_shell, python=True
             )
+            assert catalog is not None and catalog()
+            find = calls["tool_search"]
+            assert await find({"query": "items"}) != {"tools": []}
             await ws.unregister_cli("market")
+            assert await find({"query": "items"}) == {"tools": []}
             await ws.unregister_cli("pager")
             ws.register_cli("market", fruit, config, code_mode=False)
             ws.register_cli("pager", PAGER, code_mode=False)
+            assert catalog() == []
+            assert await find({"query": "pager"}) == {"tools": []}
             assert view.get("pager") is None
             assert view.get("market") is not None
             for name in ("mcp__market__list_items", "mcp__pager__list"):
@@ -1597,13 +1663,14 @@ def test_generated_names_are_disambiguated_before_exposure_filtering() -> None:
             ),
         }
         name = f"mcp__a_b__{verb}"
-        direct = installed_functions(aliases, "mcp")
+        compiled = CompiledTools(aliases)
+        direct = compiled.resolve("mcp")
         assert direct[name].words[0] == "first"
         assert direct[name].source_name == "a-b"
         assert f"{name}__2" not in direct
         for code in (
-            installed_functions(aliases),
-            installed_functions(aliases, "codex"),
+            compiled.resolve(),
+            compiled.resolve("codex"),
         ):
             assert name not in code
             assert code[f"{name}__2"].words[0] == "second"
@@ -1750,7 +1817,7 @@ async def test_openapi_search_describes_the_structured_result() -> None:
             "200": {"content": {"application/json": {"schema": schema}}}
         }
     cli = openapi_cli_of(build_source(spec))
-    table = installed_functions({"items": CLIInstall("items", cli)})
+    table = CompiledTools({"items": CLIInstall("items", cli)}).resolve()
     items = table["mcp__items__list_items"]
     pages = table["mcp__items__list_pages"]
     ws = Workspace({})

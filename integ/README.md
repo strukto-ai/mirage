@@ -853,8 +853,10 @@ Backend file operations in `core/*/fs/`, pagination in `core/*/paginate`,
 CLI helpers in `commands/cli/builtin/` and shared directory traversal in
 `workspace/planner/` use the whole-host `battery` and `ts` filters.
 
-Agent actions in `workspace/agent/` and tool registration in `workspace/tools/`
-use the whole-host `battery` and `ts` filters and the `runtime` filters.
+Agent actions in `workspace/agent/`, tool registration in `workspace/tools/`
+and the search index in `workspace/tools/search/` use the whole-host
+`battery` and `ts` filters and the `runtime` filters. Search cases run
+through `integ/tools/code_mode/` and `integ/tools/sources/`.
 The shared `integ/access/cases.json` checks file previews and overwrites.
 The `agents/deferred` adapter falls under both `runtime` filters. The
 TypeScript core exports it, so it also selects the TypeScript whole-host

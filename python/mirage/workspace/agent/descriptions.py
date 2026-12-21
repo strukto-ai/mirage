@@ -17,7 +17,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from mirage.runtime.types import CodeMode, CodeRuntime
 from mirage.types import JsonValue
 from mirage.workspace.tools.functions import ToolFunction, python_functions
-from mirage.workspace.tools.search import SEARCH_DESCRIPTION
+from mirage.workspace.tools.search.code_mode import SEARCH_DESCRIPTION
+from mirage.workspace.tools.search.metadata import source_title
 
 SHELL_DESCRIPTION = (
     "Run a shell command line on the Mirage virtual filesystem, in the "
@@ -336,7 +337,6 @@ GLOB_INPUT: dict[str, JsonValue] = {
 # it the list is cut and says how many it left out.
 FUNCTION_LIST_LIMIT = 1500
 SOURCE_HINTS_LIMIT = 512
-_SOURCE_TITLE_LIMIT = 80
 
 _CODEX_JS = (
     """Run JavaScript code to orchestrate/compose tool calls
@@ -359,27 +359,20 @@ Filter `ALL_TOOLS` by name or description to find deferred tools.
 )
 
 
-_CODEX_PYTHON = (
-    "Each call runs in a fresh interpreter, so import asyncio and json in "
-    "every program and read earlier values with load(key). ALL_TOOLS lists "
-    "the enabled tools as {name, description, inputSchema} entries; filter "
-    "it by name or description to find deferred tools."
-)
+_CODEX_PYTHON = """Run Python code in Monty to combine tool calls.
+- Each call runs in a fresh interpreter, so import asyncio and json as needed.
+- Use print(value) for output.
+- Use store(key, value) and load(key) to share JSON across calls.
+- Find tools by source name or keyword with await tool_search(query="...", limit=8).
+- Inspect the returned ["tools"] entries for Python names and input schemas.
+- ALL_TOOLS lists the enabled tools as {name, description, inputSchema} entries.
+- Call await NAME(key=value). Use asyncio.gather for independent calls.
+- Check result['isError'] before reading result.get('structuredContent').
+- Parse JSON text with json.loads(result['content'][0]['text'])."""
 
 _RUNS: dict[CodeRuntime, str] = {
     "monty": "Python (Monty subset). Use print(value) for output.",
     "quickjs": "JavaScript (QuickJS).",
-}
-
-_ANSWERS: dict[CodeMode, str] = {
-    "claude_code": (
-        "Calls return text or parsed JSON objects and arrays. "
-        "A failed call raises an exception."
-    ),
-    "codex": (
-        "Calls return {content: [{type: 'text', text}], isError}. "
-        "Check isError before parsing the text."
-    ),
 }
 
 
@@ -395,12 +388,7 @@ def source_hints(functions: Iterable[ToolFunction]) -> str:
         return ""
     hints = "Searchable sources"
     for name, fn in sorted(sources.items()):
-        title = fn.source_description[: 2 * _SOURCE_TITLE_LIMIT]
-        title = title.replace("\r", "\n").partition("\n")[0].strip()
-        if not title or title == name or "://" in title:
-            title = fn.kind
-        if len(title) > _SOURCE_TITLE_LIMIT:
-            title = title[: _SOURCE_TITLE_LIMIT - 1] + "…"
+        title = source_title(fn)
         line = f"\n- {name} — {title}"
         if len(hints) + len(line) + 2 > SOURCE_HINTS_LIMIT:
             return hints + "\n…"
@@ -436,11 +424,10 @@ def code_execute_description(
     runtimes: Sequence[CodeRuntime],
     mode: CodeMode,
 ) -> str:
-    """The ``code_execute`` tool's description for one workspace: what the
-    tool does, the sandboxes it runs a program on and the language of
-    each, how a program calls an installed command as a function and what
-    the call answers under the workspace's code mode, then each function
-    on a line, cut past ``FUNCTION_LIST_LIMIT`` characters.
+    """Describe the available runtimes and how to discover and call tools.
+
+    Codex looks up signatures in the live catalog. Claude Code also
+    receives a list of signatures up to ``FUNCTION_LIST_LIMIT`` characters.
 
     Args:
         functions (Mapping[str, ToolFunction]): the workspace's functions,
@@ -449,12 +436,16 @@ def code_execute_description(
             run on.
         mode (CodeMode): whose code mode the functions answer as.
     """
-    if mode == "codex" and "quickjs" in runtimes:
-        if "monty" not in runtimes:
-            hints = source_hints(functions.values())
-            return f"{_CODEX_JS}\n\n{hints}" if hints else _CODEX_JS
-        python = code_execute_description(functions, ("monty",), mode)
-        return f"monty runs Python\n{python}\n\nquickjs runs JavaScript\n{_CODEX_JS}"
+    if mode == "codex":
+        if len(runtimes) > 1:
+            prompt = (
+                f"monty runs Python\n{_CODEX_PYTHON}\n\n"
+                f"quickjs runs JavaScript\n{_CODEX_JS}"
+            )
+        else:
+            prompt = _CODEX_JS if "quickjs" in runtimes else _CODEX_PYTHON
+        hints = source_hints(functions.values())
+        return f"{prompt}\n\n{hints}" if hints else prompt
     mcp_only = bool(functions) and all(
         fn.mcp_tool is not None for fn in functions.values()
     )
@@ -467,20 +458,17 @@ def code_execute_description(
     for runtime in runtimes:
         prefix = f"{runtime} runs " if len(runtimes) > 1 else ""
         lines.append(prefix + _RUNS[runtime])
-        if runtime == "monty" and mode == "codex":
-            lines.append(_CODEX_PYTHON)
         if runtime == "quickjs":
             lines.append(
                 "Return the last expression. Use log(...) for more output."
             )
     if not functions:
         return "\n".join(lines)
-    lines.append(_ANSWERS[mode])
+    lines.append(
+        "Calls return text or parsed JSON objects and arrays. "
+        "A failed call raises an exception."
+    )
     if any(fn.mcp_tool is not None for fn in functions.values()):
-        if mode == "codex":
-            lines.append(
-                "MCP results can include structuredContent and multiple content blocks."
-            )
         if "quickjs" in runtimes:
             lines.append("For names with punctuation use tools[name](args).")
         if "monty" in runtimes:
@@ -497,12 +485,6 @@ def code_execute_description(
             "Python: await NAME(key=value). "
             "Use asyncio.gather for independent calls after import asyncio. "
             'Find tools with await tool_search(query="...", limit=8).'
-            + (
-                " Read JSON with json.loads(result['content'][0]['text']) "
-                "after import json."
-                if mode == "codex"
-                else ""
-            )
         )
     if "quickjs" in runtimes:
         javascript = (

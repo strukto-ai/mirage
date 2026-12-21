@@ -98,8 +98,8 @@ and `orders cheapest --weights 3 --weights 1.5` prints `cheapest is 7.5`.
   explains them. It runs to its end with `asyncio.run`, which works on
   Monty and the host's own Python but not on
   [Pyodide](/home/setup/runtime/pyodide#notes).
-- Each function needs a docstring: its first line is the description an
-  agent reads in `--help` and in `code_execute`'s list of functions.
+- Each function needs a docstring. Its first line describes the function
+  in `--help` and [Code Mode search results](/home/tools/code-mode#find-tools-inside-a-program).
 - A function takes named parameters only. `*args`, `**kwargs`, a
   positional-only parameter and one whose name starts with `_` are refused
   when the workspace is built, and so is an `Args:` line for a parameter

@@ -96,7 +96,7 @@ def test_code_execute_names_no_function_where_none_is_installed() -> None:
     )
 
 
-def test_codex_js_defers_declarations_to_the_live_catalog() -> None:
+def test_codex_defers_declarations_to_the_live_catalog() -> None:
     fn = _function("quote", "A long description. " * 100)
     tool = MCPTool(fn.name, fn.description, fn.input_schema, {})
     quote = replace(
@@ -146,12 +146,23 @@ def test_codex_js_defers_declarations_to_the_live_catalog() -> None:
         "load(key)",
         "ALL_TOOLS lists",
         "{name, description, inputSchema}",
+        'await tool_search(query="...", limit=8)',
+        "await NAME(key=value)",
+        "asyncio.gather",
+        "isError",
+        "structuredContent",
     ):
         assert part in python
+    assert python == (
+        shared.code_execute_description({}, ("monty",), "codex")
+        + "\n\n"
+        + hints
+    )
     both = shared.code_execute_description(
         table, ("monty", "quickjs"), "codex"
     )
-    assert python in both
+    assert python.removesuffix(hints) in both
+    assert js in both
     assert both.count(hints) == 1
     for runtimes in (("monty",), ("monty", "quickjs")):
         said = shared.code_execute_description(table, runtimes, "claude_code")
@@ -166,8 +177,16 @@ def test_codex_js_defers_declarations_to_the_live_catalog() -> None:
     assert "isError" not in claude
 
     many = {f"q{i}": replace(quote, name=f"q{i}") for i in range(100)}
-    long = shared.code_execute_description(many, ("quickjs",), "codex")
-    assert long == js
+    for targets, expected in (
+        (("quickjs",), js),
+        (("monty",), python),
+        (("monty", "quickjs"), both),
+    ):
+        assert (
+            shared.code_execute_description(many, targets, "codex") == expected
+        )
+        for part in ("quote", "weight", "Functions (", "A long description"):
+            assert part not in expected
     mixed = shared.code_execute_description(
         {"ship": replace(_function("ship"), source_name="mail"), **table},
         ("quickjs",),

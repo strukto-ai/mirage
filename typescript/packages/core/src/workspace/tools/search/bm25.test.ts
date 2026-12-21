@@ -1,0 +1,110 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { expect, it, vi } from 'vitest'
+import { Activity } from '../../../utils/activity.ts'
+import { ToolFunction, jsonWords } from '../functions.ts'
+import * as metadata from './metadata.ts'
+import { rank } from './query.ts'
+
+it('indexes lazily and reuses one document across runtime aliases', () => {
+  const tool = {
+    name: 'quote',
+    description: 'Calculate a price.',
+    inputSchema: { type: 'object' },
+    annotations: {},
+  }
+  const direct = new ToolFunction(
+    tool.name,
+    ['orders', tool.name],
+    tool.description,
+    tool.inputSchema,
+    jsonWords,
+    null,
+    tool,
+    {
+      owner: new Activity(),
+      sourceName: 'orders',
+      sourceDescription: 'Shipping',
+    },
+  )
+  const alias = direct.withRegistration({ name: 'mcp__orders__quote' })
+  const build = vi.spyOn(metadata, 'documentTerms')
+  try {
+    expect(rank(new Map([[direct.name, direct]]), 'quote')).toEqual([direct])
+    expect(rank(new Map([[alias.name, alias]]), 'quote')).toEqual([alias])
+    expect(build).not.toHaveBeenCalled()
+    expect(rank(new Map([[direct.name, direct]]), 'shipping')).toEqual([direct])
+    expect(rank(new Map([[alias.name, alias]]), 'price')).toEqual([alias])
+    expect(build).toHaveBeenCalledTimes(1)
+  } finally {
+    build.mockRestore()
+  }
+})
+
+it('prevents hidden terms from influencing visible ranking', () => {
+  const owner = new Activity()
+  const first = new ToolFunction(
+    'a',
+    ['a'],
+    'crimson',
+    { type: 'object' },
+    jsonWords,
+    null,
+    undefined,
+    { owner },
+  )
+  const second = new ToolFunction(
+    'b',
+    ['b'],
+    'orange',
+    { type: 'object' },
+    jsonWords,
+    null,
+    undefined,
+    { owner },
+  )
+  const hidden = new ToolFunction(
+    'c',
+    ['c'],
+    'crimson',
+    { type: 'object' },
+    jsonWords,
+    null,
+    undefined,
+    { owner },
+  )
+  const query = 'crimson orange'
+  const visible = new Map([
+    ['a', first],
+    ['b', second],
+  ])
+  const all = new Map(visible).set('c', hidden)
+  expect(rank(all, query, 1)).toEqual([second])
+  expect(rank(visible, query, 1)).toEqual([first])
+  expect(rank(all, query, 1)).toEqual([second])
+})
+
+it('searches large nested parameter descriptions without spreading tokens onto the call stack', () => {
+  const fn = new ToolFunction(
+    'quote',
+    ['orders', 'quote'],
+    'Calculate a price.',
+    {
+      properties: { item: { description: 'x '.repeat(150_000) + 'freight' } },
+    },
+    jsonWords,
+  )
+  expect(rank(new Map([[fn.name, fn]]), 'freight')).toEqual([fn])
+})
