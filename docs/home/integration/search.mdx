@@ -259,6 +259,7 @@ metadata by naming the keyword parameters.
 
   <CodeGroup>
   ```python Python
+  from copy import copy
   from dataclasses import replace
 
   from mirage import command, generic
@@ -269,7 +270,9 @@ metadata by naming the keyword parameters.
   @command("rg", vfs=None, spec=rg.spec)
   async def notes_rg(accessor, paths, texts, ctx):
       if "ignore" not in ctx.flags:
-          ctx = replace(ctx, flags={**ctx.flags, "no_ignore": True})
+          flags = copy(ctx.flags)
+          flags["no_ignore"] = True
+          ctx = replace(ctx, flags=flags)
       return await rg.fn(accessor, paths, texts, ctx)
 
 
@@ -285,10 +288,8 @@ metadata by naming the keyword parameters.
     vfs: null,
     spec: rg.spec,
     fn(accessor, paths, texts, ctx) {
-      const flags = 'ignore' in ctx.flags
-        ? ctx.flags
-        : { ...ctx.flags, no_ignore: true }
-      return rg.fn(accessor, paths, texts, { ...ctx, flags })
+      if (!('ignore' in ctx.flags)) ctx.flags.no_ignore = true
+      return rg.fn(accessor, paths, texts, ctx)
     },
   })
 
