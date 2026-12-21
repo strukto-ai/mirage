@@ -36,6 +36,9 @@ export const ROOT_ID = '0'
 export const ID_BASE = 1000000000
 
 export const DEFAULT_LIMIT = 100
+export const MAX_ITEMS_LIMIT = 1000
+export const DEFAULT_SEARCH_LIMIT = 30
+export const MAX_SEARCH_LIMIT = 200
 
 // A Personal account's storage, which users/me reports as space_amount.
 export const SPACE_BYTES = 10 * 1024 * 1024 * 1024
