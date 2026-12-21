@@ -867,6 +867,24 @@ async function projection(at: string): Promise<void> {
     nullDefaultRequiredArg.status === 400 && errorOf(nullDefaultRequiredArg.body) !== '',
     `${String(nullDefaultRequiredArg.status)} ${errorOf(nullDefaultRequiredArg.body)}`,
   )
+  const skippedNullRequiredArg = await rawGraphql(at, {
+    query: 'query Q($id: String = "x") { __typename issue(id: $id) @skip(if: true) { id } }',
+    variables: { id: null },
+  })
+  eq(
+    'skipped field with null at required argument succeeds and returns active selections',
+    data(skippedNullRequiredArg.body),
+    { __typename: 'Query' },
+  )
+  const skippedThenActiveFrag = await rawGraphql(at, {
+    query:
+      'fragment F on Query { teams(first: 1) { nodes { key } } } query Q { ...F @skip(if: true) ...F }',
+  })
+  eq(
+    'skipped fragment spread does not prevent binding when same fragment is spread actively',
+    data(skippedThenActiveFrag.body),
+    { teams: { nodes: [{ key: 'PLAT' }] } },
+  )
   const misspelledFilterVar = await rawGraphql(at, {
     query:
       'query TeamIssues($teamId: String!, $filter: IssueFilter!) { team(id: $teamId) { issues(filter: $filter) { nodes { id } } } }',

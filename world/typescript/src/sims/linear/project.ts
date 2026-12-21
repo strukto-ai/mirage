@@ -840,17 +840,19 @@ function shouldInclude(
   return ok(included)
 }
 
-// Preflight every directive, disallow introspection, and validate/bind all field
-// arguments across the selected operation before any root resolver or mutation
-// executes, caching checked arguments per FieldNode for execution.
+// Preflight every directive, disallow introspection on active root selections,
+// and validate/bind field arguments for active selections before any root
+// resolver or mutation executes, caching checked arguments per FieldNode.
 function preflightSelections(
   parentType: GraphQLCompositeType,
   selections: readonly SelectionNode[],
   fragments: ReadonlyMap<string, FragmentDefinitionNode>,
   coercedVars: Readonly<Record<string, JsonValue>>,
-  visitedFragments: Set<string>,
+  visitedActiveFragments: Set<string>,
+  visitedInactiveFragments: Set<string>,
   atQueryRoot: boolean,
   checkArgs: boolean,
+  active: boolean,
   boundArgs: Map<FieldNode, Record<string, JsonValue>>,
 ): Result<void> {
   const fields =
@@ -858,13 +860,18 @@ function preflightSelections(
   for (const sel of selections) {
     const included = shouldInclude(sel.directives, coercedVars)
     if (!included.ok) return included
+    const selActive = active && included.value
     if (sel.kind === Kind.FIELD) {
-      if (atQueryRoot && (sel.name.value === '__schema' || sel.name.value === '__type')) {
+      if (
+        selActive &&
+        atQueryRoot &&
+        (sel.name.value === '__schema' || sel.name.value === '__type')
+      ) {
         return fail('Introspection is not supported by the Linear simulator.')
       }
       const schemaField = fields?.[sel.name.value]
       if (schemaField !== undefined) {
-        if (checkArgs) {
+        if (checkArgs && selActive) {
           const checked = evalArgumentsChecked(sel, schemaField.args, coercedVars)
           if (!checked.ok) return checked
           boundArgs.set(sel, checked.value)
@@ -878,8 +885,10 @@ function preflightSelections(
               fragments,
               coercedVars,
               new Set<string>(),
+              new Set<string>(),
               false,
               checkArgs,
+              selActive,
               boundArgs,
             )
             if (!inner.ok) return inner
@@ -897,17 +906,20 @@ function preflightSelections(
         sel.selectionSet.selections,
         fragments,
         coercedVars,
-        visitedFragments,
+        visitedActiveFragments,
+        visitedInactiveFragments,
         atQueryRoot,
         checkArgs,
+        selActive,
         boundArgs,
       )
       if (!inner.ok) return inner
       continue
     }
     const fragName = sel.name.value
-    if (visitedFragments.has(fragName)) continue
-    visitedFragments.add(fragName)
+    const visited = selActive ? visitedActiveFragments : visitedInactiveFragments
+    if (visited.has(fragName)) continue
+    visited.add(fragName)
     const frag = fragments.get(fragName)
     if (frag === undefined) continue
     const condType = SCHEMA.getType(frag.typeCondition.name.value)
@@ -917,9 +929,11 @@ function preflightSelections(
       frag.selectionSet.selections,
       fragments,
       coercedVars,
-      visitedFragments,
+      visitedActiveFragments,
+      visitedInactiveFragments,
       atQueryRoot,
       checkArgs,
+      selActive,
       boundArgs,
     )
     if (!inner.ok) return inner
@@ -1325,8 +1339,10 @@ export async function executeGraphql(
     fragments,
     coerced.value.coerced,
     new Set<string>(),
+    new Set<string>(),
     operation.operation === 'query',
     coerced.value.legacyRawVars === undefined,
+    true,
     boundArgs,
   )
   if (!preflight.ok) return errorsReply(preflight.message)
