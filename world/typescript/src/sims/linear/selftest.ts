@@ -837,13 +837,87 @@ async function projection(at: string): Promise<void> {
     nullNestedDir.status === 400 && errorOf(nullNestedDir.body) !== '',
     `${String(nullNestedDir.status)} ${errorOf(nullNestedDir.body)}`,
   )
+  const skippedThenBadDir = await rawGraphql(at, {
+    query:
+      'mutation M($flag: Boolean!) { issueUpdate(id: "iss_plat_1", input: { title: "should not write" }) { success @skip(if: true) @include(if: $flag) } }',
+    variables: { flag: 'true' },
+  })
+  check(
+    'earlier @skip(if: true) does not hide invalid Boolean on @include(if: $flag)',
+    skippedThenBadDir.status === 400 && errorOf(skippedThenBadDir.body) !== '',
+    `${String(skippedThenBadDir.status)} ${errorOf(skippedThenBadDir.body)}`,
+  )
+  const badSecondMutationVar = await rawGraphql(at, {
+    query:
+      'mutation M($id: String!) { first: issueUpdate(id: "iss_plat_1", input: { title: "should not write" }) { success } second: issueUpdate(id: $id, input: { title: "unused" }) { success } }',
+    variables: { id: 42 },
+  })
+  check(
+    'invalid String variable fails with 400 before first mutation writes',
+    badSecondMutationVar.status === 400 && errorOf(badSecondMutationVar.body) !== '',
+    `${String(badSecondMutationVar.status)} ${errorOf(badSecondMutationVar.body)}`,
+  )
+  const misspelledFilterVar = await rawGraphql(at, {
+    query:
+      'query TeamIssues($teamId: String!, $filter: IssueFilter!) { team(id: $teamId) { issues(filter: $filter) { nodes { id } } } }',
+    variables: { teamId: 'team_plat', filter: { bogus: 1 } },
+  })
+  check(
+    'misspelled field inside IssueFilter variable fails with 400',
+    misspelledFilterVar.status === 400 && errorOf(misspelledFilterVar.body) !== '',
+    `${String(misspelledFilterVar.status)} ${errorOf(misspelledFilterVar.body)}`,
+  )
   const afterPreflightFail = await rawGraphql(at, {
     query: '{ issue(id: "iss_plat_1") { title } }',
   })
   eq(
-    'preflight directive failure leaves issue row unchanged',
+    'preflight directive and variable failures leave issue row unchanged',
     obj(data(afterPreflightFail.body).issue).title,
     origPlat1Title,
+  )
+
+  // Numeric ID coercion, non-truncating Float number.eq, root issues filter + first:0, and unfiltered documents.
+  const intIdFilter = await rawGraphql(at, {
+    query:
+      '{ team(id: "team_plat") { issues(filter: { project: { id: { eq: 123 } } }) { nodes { id } } } }',
+  })
+  eq(
+    'integer ID comparator coerces to string instead of broadening',
+    arr(obj(obj(data(intIdFilter.body).team).issues).nodes),
+    [],
+  )
+  const fracNumberFilter = await rawGraphql(at, {
+    query: '{ team(id: "team_plat") { issues(filter: { number: { eq: 1.5 } }) { nodes { id } } } }',
+  })
+  eq(
+    'fractional number.eq does not truncate to integer',
+    arr(obj(obj(data(fracNumberFilter.body).team).issues).nodes),
+    [],
+  )
+  const rootIssuesProjectFilter = await rawGraphql(at, {
+    query:
+      '{ issues(filter: { team: { key: { eq: "PLAT" } }, number: { eq: 1 }, project: { id: { eq: "absent" } } }) { nodes { id } } }',
+  })
+  eq(
+    'root issues enforces project filter predicate',
+    arr(obj(data(rootIssuesProjectFilter.body).issues).nodes),
+    [],
+  )
+  const rootIssuesFirstZero = await rawGraphql(at, {
+    query:
+      '{ issues(filter: { team: { key: { eq: "PLAT" } }, number: { eq: 1 } }, first: 0) { nodes { id } } }',
+  })
+  eq(
+    'root issues honors first: 0 pagination',
+    arr(obj(data(rootIssuesFirstZero.body).issues).nodes),
+    [],
+  )
+  const unfilteredDocs = await rawGraphql(at, {
+    query: '{ documents { nodes { id } } }',
+  })
+  check(
+    'unfiltered documents returns fixture documents',
+    arr(obj(data(unfilteredDocs.body).documents).nodes).length >= 1,
   )
 
   // Deep fragment-only chain exceeding MAX_DEPTH fails cleanly.

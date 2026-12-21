@@ -174,15 +174,38 @@ export const teamMembers: Op = async (ctx, vars) => {
   return dataReply({ team: { members: connection(rows.map(userNode), vars) } })
 }
 
+function integerFilter(value: JsonValue | undefined): { valid: boolean; value: number | null } {
+  if (value === undefined || value === null) return { valid: true, value: null }
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? { valid: true, value } : { valid: false, value: null }
+  }
+  return { valid: true, value: pyInt(value) }
+}
+
 function idFilterValues(comparator: Record<string, JsonValue>): string[] | null {
   const rawIn = comparator.in
   const inList =
     typeof rawIn === 'string'
       ? [rawIn]
-      : Array.isArray(rawIn)
-        ? rawIn.filter((id): id is string => typeof id === 'string')
+      : typeof rawIn === 'number' && Number.isInteger(rawIn)
+        ? [String(rawIn)]
+        : Array.isArray(rawIn)
+          ? rawIn
+              .map((id) =>
+                typeof id === 'string'
+                  ? id
+                  : typeof id === 'number' && Number.isInteger(id)
+                    ? String(id)
+                    : null,
+              )
+              .filter((id): id is string => id !== null)
+          : null
+  const eqVal =
+    typeof comparator.eq === 'string'
+      ? comparator.eq
+      : typeof comparator.eq === 'number' && Number.isInteger(comparator.eq)
+        ? String(comparator.eq)
         : null
-  const eqVal = typeof comparator.eq === 'string' ? comparator.eq : null
   if (inList !== null && eqVal !== null) return inList.includes(eqVal) ? [eqVal] : []
   if (inList !== null) return inList
   if (eqVal !== null) return [eqVal]
@@ -196,9 +219,9 @@ export const teamIssues: Op = async (ctx, vars) => {
   const teamFilter = pyDictOr(filter.team)
   const teamIdFilter = idFilterValues(pyDictOr(teamFilter.id))
   const teamKeyEq = pyDictOr(teamFilter.key).eq
-  const numberEq = pyDictOr(filter.number).eq
+  const num = integerFilter(pyDictOr(filter.number).eq)
 
-  let empty = teamIdFilter !== null && !teamIdFilter.includes(tid)
+  let empty = !num.valid || (teamIdFilter !== null && !teamIdFilter.includes(tid))
   if (!empty && typeof teamKeyEq === 'string') {
     const team = one<Team>(ctx.sql, `${TEAM} WHERE tenant = ? AND id = ? LIMIT 1`, ctx.tenant, tid)
     if (team === null || team.key !== teamKeyEq) empty = true
@@ -212,9 +235,9 @@ export const teamIssues: Op = async (ctx, vars) => {
       clauses.push('projectId IN (SELECT value FROM json_each(?))')
       params.push(JSON.stringify(projects))
     }
-    if (numberEq !== undefined && numberEq !== null) {
+    if (num.value !== null) {
       clauses.push('number = ?')
-      params.push(pyInt(numberEq))
+      params.push(num.value)
     }
     rows = issuesWhere(ctx, `${clauses.join(' AND ')} ORDER BY seq ASC`, ...params)
   }
@@ -278,6 +301,7 @@ export const teamDocuments: Op = async (ctx, vars) => {
     const keyIds = team === null ? [] : [team.id]
     allowedIds = allowedIds === null ? keyIds : allowedIds.filter((id) => keyIds.includes(id))
   }
+  const hasExplicitTeamId = Object.hasOwn(v, 'teamId')
   const rows =
     allowedIds !== null
       ? all<Document>(
@@ -286,12 +310,14 @@ export const teamDocuments: Op = async (ctx, vars) => {
           ctx.tenant,
           JSON.stringify(allowedIds),
         )
-      : all<Document>(
-          ctx.sql,
-          `${DOCUMENT} WHERE tenant = ? AND teamId = ? ORDER BY seq ASC`,
-          ctx.tenant,
-          teamIdOf(vars),
-        )
+      : hasExplicitTeamId
+        ? all<Document>(
+            ctx.sql,
+            `${DOCUMENT} WHERE tenant = ? AND teamId = ? ORDER BY seq ASC`,
+            ctx.tenant,
+            teamIdOf(vars),
+          )
+        : all<Document>(ctx.sql, `${DOCUMENT} WHERE tenant = ? ORDER BY seq ASC`, ctx.tenant)
   const refs = await loadRefs(ctx.sql, ctx.tenant)
   return dataReply({
     documents: connection(
@@ -375,36 +401,51 @@ export const issueComments: Op = async (ctx, vars) => {
   })
 }
 
-// The identifier lookup answers a bare {nodes} with no pageInfo, and at most
-// one node: the old sim broke out of the loop on the first match.
 export const issueLookup: Op = async (ctx, vars) => {
   const v = pyDictOr(vars)
-  const teamKey = idOf(v.teamKey)
-  const wanted = v.number
-  const nodes: JsonValue[] = []
-  let lastId: string | null = null
-  if (teamKey !== null && wanted !== undefined && wanted !== null) {
+  const filter = pyDictOr(v.filter)
+  const teamFilter = pyDictOr(filter.team)
+  const teamIds = idFilterValues(pyDictOr(teamFilter.id))
+  const teamKeyRaw = pyDictOr(teamFilter.key).eq ?? v.teamKey
+  const teamKey = idOf(teamKeyRaw)
+  const projects = idFilterValues(pyDictOr(pyDictOr(filter.project).id))
+  const num = integerFilter(pyDictOr(filter.number).eq ?? v.number)
+
+  let allowedTeams: string[] | null = teamIds
+  if (teamKey !== null) {
     const team = one<Team>(
       ctx.sql,
       `${TEAM} WHERE tenant = ? AND "key" = ? LIMIT 1`,
       ctx.tenant,
       teamKey,
     )
-    if (team !== null) {
-      const row =
-        issuesWhere(
-          ctx,
-          'teamId = ? AND number = ? ORDER BY seq ASC LIMIT 1',
-          team.id,
-          pyInt(wanted),
-        )[0] ?? null
-      if (row !== null) {
-        nodes.push({ id: row.id, identifier: row.identifier })
-        lastId = row.id
-      }
-    }
+    const keyIds = team === null ? [] : [team.id]
+    allowedTeams = allowedTeams === null ? keyIds : allowedTeams.filter((id) => keyIds.includes(id))
   }
-  return dataReply({ issues: { nodes, pageInfo: { hasNextPage: false, endCursor: lastId } } })
+
+  let rows: Issue[] = []
+  if (num.valid) {
+    const clauses: string[] = []
+    const params: SQLInputValue[] = []
+    if (allowedTeams !== null) {
+      clauses.push('teamId IN (SELECT value FROM json_each(?))')
+      params.push(JSON.stringify(allowedTeams))
+    }
+    if (projects !== null) {
+      clauses.push('projectId IN (SELECT value FROM json_each(?))')
+      params.push(JSON.stringify(projects))
+    }
+    if (num.value !== null) {
+      clauses.push('number = ?')
+      params.push(num.value)
+    }
+    rows =
+      clauses.length === 0
+        ? all<Issue>(ctx.sql, `${ISSUE} WHERE tenant = ? ORDER BY seq ASC`, ctx.tenant)
+        : issuesWhere(ctx, `${clauses.join(' AND ')} ORDER BY seq ASC`, ...params)
+  }
+  const nodes: JsonValue[] = rows.map((row) => ({ id: row.id, identifier: row.identifier }))
+  return dataReply({ issues: connection(nodes, vars) })
 }
 
 async function everyone(ctx: Parameters<Op>[0]): Promise<User[]> {
@@ -483,18 +524,13 @@ async function strangeAssignee(
 }
 
 export const userLookup: Op = async (ctx, vars) => {
-  const email = pyDictOr(vars).email ?? null
+  const v = pyDictOr(vars)
+  const emailFilter = pyDictOr(pyDictOr(v.filter).email)
+  const hasEmailFilter = Object.hasOwn(emailFilter, 'eq') || Object.hasOwn(v, 'email')
+  const email = (Object.hasOwn(emailFilter, 'eq') ? emailFilter.eq : v.email) ?? null
   const rows = await everyone(ctx)
-  const nodes: JsonValue[] = []
-  let lastId: string | null = null
-  for (const user of rows) {
-    if ((user.email ?? null) === email) {
-      nodes.push(userNode(user))
-      lastId = user.id
-      break
-    }
-  }
-  return dataReply({ users: { nodes, pageInfo: { hasNextPage: false, endCursor: lastId } } })
+  const matched = hasEmailFilter ? rows.filter((user) => (user.email ?? null) === email) : rows
+  return dataReply({ users: connection(matched.map(userNode), vars) })
 }
 
 const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []

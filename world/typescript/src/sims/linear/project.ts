@@ -17,13 +17,17 @@ import {
   Kind,
   buildSchema,
   getNamedType,
+  isEnumType,
   isInputObjectType,
+  isInputType,
   isLeafType,
   isListType,
   isNonNullType,
   isObjectType,
+  isScalarType,
   parse,
   print,
+  typeFromAST,
   validate,
 } from 'graphql'
 import type {
@@ -456,18 +460,9 @@ function idOf(value: JsonValue | undefined): string | null {
   return typeof key === 'string' ? key : null
 }
 
-function nestedPath(root: JsonValue | undefined, path: readonly string[]): JsonValue | undefined {
-  let cur: JsonValue | undefined = root
-  for (const key of path) {
-    if (!isPlainObject(cur) || !Object.hasOwn(cur, key)) return undefined
-    cur = cur[key]
-  }
-  return cur
-}
-
-// Memoized O(V + E) depth check covering both field nesting and fragment-spread chains
-// across every operation in the document. Runs before validate() with cycle protection
-// so deeply nested or cyclic documents cannot exhaust recursion inside schema validation.
+// Bounded O(V + E) depth check covering both field nesting and fragment-spread chains
+// across every operation in the document. Aborts as soon as MAX_DEPTH is exceeded and
+// runs before validate() with cycle protection.
 function checkDocumentDepth(
   document: DocumentNode,
   fragments: ReadonlyMap<string, FragmentDefinitionNode>,
@@ -475,14 +470,19 @@ function checkDocumentDepth(
   const fragDepth = new Map<string, number>()
   const visiting = new Set<string>()
 
-  const selectionDepth = (selections: readonly SelectionNode[]): number => {
+  const selectionDepth = (selections: readonly SelectionNode[], currentDepth: number): number => {
+    if (currentDepth > MAX_DEPTH) return currentDepth
     let best = 0
     for (const sel of selections) {
       let d = 1
       if (sel.kind === Kind.FIELD) {
-        d = 1 + (sel.selectionSet !== undefined ? selectionDepth(sel.selectionSet.selections) : 0)
+        d =
+          1 +
+          (sel.selectionSet !== undefined
+            ? selectionDepth(sel.selectionSet.selections, currentDepth + 1)
+            : 0)
       } else if (sel.kind === Kind.INLINE_FRAGMENT) {
-        d = 1 + selectionDepth(sel.selectionSet.selections)
+        d = 1 + selectionDepth(sel.selectionSet.selections, currentDepth + 1)
       } else {
         const name = sel.name.value
         let cached = fragDepth.get(name)
@@ -492,21 +492,23 @@ function checkDocumentDepth(
           } else {
             visiting.add(name)
             const def = fragments.get(name)
-            cached = def !== undefined ? selectionDepth(def.selectionSet.selections) : 0
+            cached =
+              def !== undefined ? selectionDepth(def.selectionSet.selections, currentDepth + 1) : 0
             visiting.delete(name)
-            fragDepth.set(name, cached)
+            if (currentDepth + 1 + cached <= MAX_DEPTH) fragDepth.set(name, cached)
           }
         }
         d = 1 + cached
       }
       if (d > best) best = d
+      if (currentDepth + best > MAX_DEPTH) return best
     }
     return best
   }
 
   for (const def of document.definitions) {
     if (def.kind === Kind.OPERATION_DEFINITION) {
-      if (selectionDepth(def.selectionSet.selections) > MAX_DEPTH) {
+      if (selectionDepth(def.selectionSet.selections, 0) > MAX_DEPTH) {
         return fail('Selection depth exceeds limit.')
       }
     }
@@ -541,11 +543,109 @@ const RAW_VERBATIM_INPUTS = new Set([
   'CommentUpdateInput',
 ])
 
-// GraphQL §3.11 singleton-to-list coercion for runtime input values while leaving
-// scalar fields and raw.ts verbatim mutation inputs untouched.
+// Schema-driven runtime variable coercion (GraphQL §6.1.2 / §3.5.5 / §3.11) with
+// an explicit exemption for RAW_VERBATIM_INPUTS so raw.ts verbatim mutation overlays
+// (e.g. non-scalar title or non-list labelIds) pass through unchanged.
+function coerceRuntimeValue(
+  value: JsonValue,
+  expectedType: GraphQLInputType,
+  path: string,
+): Result<JsonValue> {
+  if (isNonNullType(expectedType)) {
+    if (value === null) {
+      return fail(`Variable "${path}" of non-null type "${String(expectedType)}" must not be null.`)
+    }
+    return coerceRuntimeValue(value, expectedType.ofType, path)
+  }
+  if (value === null) return ok(null)
+
+  if (isListType(expectedType)) {
+    const items = Array.isArray(value) ? value : [value]
+    const out: JsonValue[] = []
+    for (let i = 0; i < items.length; i++) {
+      const coerced = coerceRuntimeValue(items[i]!, expectedType.ofType, `${path}[${String(i)}]`)
+      if (!coerced.ok) return coerced
+      out.push(coerced.value)
+    }
+    return ok(out)
+  }
+
+  if (isInputObjectType(expectedType)) {
+    if (!isPlainObject(value)) {
+      return fail(`Variable "${path}" expected value of type "${expectedType.name}".`)
+    }
+    if (RAW_VERBATIM_INPUTS.has(expectedType.name)) return ok(value)
+    const fields = expectedType.getFields()
+    const out = nullRecord<JsonValue>()
+    for (const key of Object.keys(value)) {
+      const fieldDef = fields[key]
+      if (fieldDef === undefined) {
+        return fail(`Field "${key}" is not defined by type "${expectedType.name}".`)
+      }
+      const coerced = coerceRuntimeValue(value[key]!, fieldDef.type, `${path}.${key}`)
+      if (!coerced.ok) return coerced
+      out[key] = coerced.value
+    }
+    for (const [fieldName, fieldDef] of Object.entries(fields)) {
+      if (isNonNullType(fieldDef.type) && !Object.hasOwn(out, fieldName)) {
+        return fail(
+          `Field "${expectedType.name}.${fieldName}" of required type "${String(fieldDef.type)}" was not provided.`,
+        )
+      }
+    }
+    return ok(out)
+  }
+
+  if (isEnumType(expectedType)) {
+    if (typeof value !== 'string' || expectedType.getValue(value) === undefined) {
+      return fail(`Variable "${path}" got invalid value for enum "${expectedType.name}".`)
+    }
+    return ok(value)
+  }
+
+  if (isScalarType(expectedType)) {
+    switch (expectedType.name) {
+      case 'Boolean':
+        return typeof value === 'boolean'
+          ? ok(value)
+          : fail(
+              `Variable "${path}" got invalid value; Boolean cannot represent a non-boolean value.`,
+            )
+      case 'Int':
+        return typeof value === 'number' &&
+          Number.isInteger(value) &&
+          value >= -2_147_483_648 &&
+          value <= 2_147_483_647
+          ? ok(value)
+          : fail(`Variable "${path}" got invalid value; Int cannot represent non-integer value.`)
+      case 'Float':
+        return typeof value === 'number' && Number.isFinite(value)
+          ? ok(value)
+          : fail(`Variable "${path}" got invalid value; Float cannot represent non-numeric value.`)
+      case 'String':
+        return typeof value === 'string'
+          ? ok(value)
+          : fail(
+              `Variable "${path}" got invalid value; String cannot represent a non-string value.`,
+            )
+      case 'ID':
+        if (typeof value === 'string') return ok(value)
+        if (typeof value === 'number' && Number.isInteger(value)) return ok(String(value))
+        return fail(`Variable "${path}" got invalid value; ID cannot represent value.`)
+    }
+  }
+
+  return ok(value)
+}
+
+// GraphQL §3.5.5 ID coercion & §3.11 singleton-to-list coercion for variable values
+// at argument binding, leaving RAW_VERBATIM_INPUTS untouched.
 function coerceInputValue(value: JsonValue, expectedType: GraphQLInputType | undefined): JsonValue {
   if (expectedType === undefined || value === null) return value
   const nullable = isNonNullType(expectedType) ? expectedType.ofType : expectedType
+  if (isScalarType(nullable) && nullable.name === 'ID') {
+    return typeof value === 'number' && Number.isInteger(value) ? String(value) : value
+  }
   if (isListType(nullable)) {
     const items = Array.isArray(value) ? value : [value]
     return items.map((item) => coerceInputValue(item, nullable.ofType))
@@ -591,6 +691,9 @@ function evalValueNode(
 
   switch (node.kind) {
     case Kind.INT:
+      return nullable !== undefined && isScalarType(nullable) && nullable.name === 'ID'
+        ? node.value
+        : Number(node.value)
     case Kind.FLOAT:
       return Number(node.value)
     case Kind.STRING:
@@ -652,11 +755,14 @@ function coerceVariables(
   const emptyVars = nullRecord<JsonValue>()
   for (const def of varDefs) {
     const name = def.variable.name.value
+    const resolvedType = typeFromAST(SCHEMA, def.type)
+    const varType =
+      resolvedType !== undefined && isInputType(resolvedType) ? resolvedType : undefined
     const hasValue =
       provided !== null && Object.hasOwn(provided, name) && provided[name] !== undefined
     if (!hasValue) {
       if (def.defaultValue !== undefined) {
-        const value = evalValueNode(def.defaultValue, emptyVars)
+        const value = evalValueNode(def.defaultValue, emptyVars, varType)
         if (value !== ABSENT) coerced[name] = value
       } else if (def.type.kind === Kind.NON_NULL_TYPE) {
         return fail(`Variable "$${name}" of required type "${print(def.type)}" was not provided.`)
@@ -664,10 +770,16 @@ function coerceVariables(
       continue
     }
     const value = provided[name]!
-    if (value === null && def.type.kind === Kind.NON_NULL_TYPE) {
-      return fail(`Variable "$${name}" of non-null type "${print(def.type)}" must not be null.`)
+    if (varType !== undefined) {
+      const checked = coerceRuntimeValue(value, varType, `$${name}`)
+      if (!checked.ok) return checked
+      coerced[name] = checked.value
+    } else {
+      if (value === null && def.type.kind === Kind.NON_NULL_TYPE) {
+        return fail(`Variable "$${name}" of non-null type "${print(def.type)}" must not be null.`)
+      }
+      coerced[name] = value
     }
-    coerced[name] = value
   }
   return ok({ coerced, legacyRawVars: undefined })
 }
@@ -677,6 +789,7 @@ function shouldInclude(
   coercedVars: Readonly<Record<string, JsonValue>>,
 ): Result<boolean> {
   if (directives === undefined || directives.length === 0) return ok(true)
+  let included = true
   for (const dir of directives) {
     const name = dir.name.value
     if (name !== 'include' && name !== 'skip') continue
@@ -686,10 +799,10 @@ function shouldInclude(
     if (typeof value !== 'boolean') {
       return fail(`Directive "@${name}" argument "if" must be a Boolean.`)
     }
-    if (name === 'include' && !value) return ok(false)
-    if (name === 'skip' && value) return ok(false)
+    if (name === 'include' && !value) included = false
+    if (name === 'skip' && value) included = false
   }
-  return ok(true)
+  return ok(included)
 }
 
 // Preflight every directive and disallow introspection fields across the entire
@@ -842,14 +955,8 @@ async function resolveRootField(
         })
         return { ok: true, value: source }
       }
-      case 'documents': {
-        if (legacyRawVars !== undefined) {
-          return unwrapDataField(await teamDocuments(ctx, legacyRawVars), 'documents')
-        }
-        const teamId = nestedPath(args.filter, ['team', 'id', 'eq'])
-        const opVars = teamId !== undefined ? { ...args, teamId } : args
-        return unwrapDataField(await teamDocuments(ctx, opVars), 'documents')
-      }
+      case 'documents':
+        return unwrapDataField(await teamDocuments(ctx, vars), 'documents')
       case 'issue': {
         const lookupId =
           legacyRawVars !== undefined
@@ -866,25 +973,10 @@ async function resolveRootField(
       }
       case 'comment':
         return unwrapDataField(await commentById(ctx, vars), 'comment')
-      case 'issues': {
-        if (legacyRawVars !== undefined) {
-          return unwrapDataField(await issueLookup(ctx, legacyRawVars), 'issues')
-        }
-        const teamKey = nestedPath(args.filter, ['team', 'key', 'eq'])
-        const number = nestedPath(args.filter, ['number', 'eq'])
-        const opVars: Record<string, JsonValue> = { ...args }
-        if (teamKey !== undefined) opVars.teamKey = teamKey
-        if (number !== undefined) opVars.number = number
-        return unwrapDataField(await issueLookup(ctx, opVars), 'issues')
-      }
-      case 'users': {
-        if (legacyRawVars !== undefined) {
-          return unwrapDataField(await userLookup(ctx, legacyRawVars), 'users')
-        }
-        const email = nestedPath(args.filter, ['email', 'eq'])
-        const opVars = email !== undefined ? { ...args, email } : args
-        return unwrapDataField(await userLookup(ctx, opVars), 'users')
-      }
+      case 'issues':
+        return unwrapDataField(await issueLookup(ctx, vars), 'issues')
+      case 'users':
+        return unwrapDataField(await userLookup(ctx, vars), 'users')
       case 'viewer':
         return unwrapDataField(await viewer(ctx, vars), 'viewer')
       case 'searchIssues':
