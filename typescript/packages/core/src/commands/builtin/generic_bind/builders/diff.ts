@@ -30,6 +30,7 @@ const diff: CommandFn = async (_accessor, paths, _texts, given) => {
   const parsed = await readFlags(ctx.flags, utf8Locale(ctx.env), stdinStream(files.read, ctx.stdin))
   if (parsed instanceof IOResult) return [null, parsed]
   const resolved = await resolveOrEmpty(files, paths)
+  if (!(parsed.recursive || parsed.brief)) await files.readOperands(resolved)
   return diffGeneric(
     parsed,
     resolved,

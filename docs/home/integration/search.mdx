@@ -215,8 +215,9 @@ metadata by naming the keyword parameters.
   index covers every regular file and preserves ordering, ignore rules
   and access errors. You can supply parent directories with `stat` only.
 
-  Mirage may then skip listing a single explicit directory. Filters,
-  policies or nested mounts can still require a walk.
+  Mirage may then skip listing each folder a command searches, whether the
+  line names it or it is the current folder. Filters, policies or nested
+  mounts can still require a walk.
 
   If your covering index can safely stop at any prefix, set
   `search_in_walk_order = True` (`searchInWalkOrder = true`). Return unique

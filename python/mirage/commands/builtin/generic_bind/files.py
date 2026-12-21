@@ -86,7 +86,7 @@ from mirage.workspace.dispatcher.search_batch import (
     FileBatch,
     SearchStop,
 )
-from mirage.workspace.planner.constants import WALK_ROWS
+from mirage.workspace.planner.constants import LISTINGS_HELD, WALK_ROWS
 from mirage.workspace.planner.walk import (
     ReadTree,
     WalkTree,
@@ -147,6 +147,10 @@ class CommandFiles:
             individual opens, optionally for a line window alone, or for
             each file's stat alone (``first_lines=0``). Set ``once`` when
             the command reads each operand at most once.
+        read_operands (Callable): say the command reads each of these
+            files whole, in order, so the first is fetched with the ones
+            after it. Set ``stops`` for one that writes as it reads, whose
+            pipe's reader can close before the later files open.
         reads_every (Callable): say the command reads every file its
             walks list, or every listed file a test names, so they are
             read ahead from the first.
@@ -208,6 +212,7 @@ class CommandFiles:
         [PathSpec, SetAttrFields], Awaitable[dict[str, int | str]]
     ]
     read_many: Callable[..., Awaitable[None]]
+    read_operands: Callable[..., Awaitable[None]]
     reads_every: Callable[[Callable[[str], bool] | None], None]
     reads_tree: Callable[[str, Iterable[str]], None]
     first_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
@@ -280,7 +285,8 @@ READ_AHEAD = 8
 # dispatcher, which stamps it.
 _HELD_OPTIONS = frozenset({"stream", "filetype", "offset", "size"})
 
-# How many of a command's latest listings its reads are matched against.
+# How many of a command's latest listings its reads are matched against, past
+# the ones its walk holds ahead of them.
 LISTINGS = 16
 
 
@@ -292,7 +298,8 @@ class _Run:
     before it took, ``last`` where the latest read was, ``rows`` what
     a subtree answer holds at each name and ``reach`` how many of its
     files a walk of it can read, -1 for all of them, looked up for the
-    directory listed (``folder``) once a batch goes from the run."""
+    directory listed (``folder``) once a batch goes from the run, less
+    the files a streamed walk handed on ahead of them (``before``)."""
 
     names: list[str]
     sent: int = 0
@@ -304,6 +311,7 @@ class _Run:
     warming: dict[str, asyncio.Future[ReadBatch]] = field(default_factory=dict)
     rows: Mapping[str, FileStat] | None = None
     folder: str | None = None
+    before: int = 0
     reach: int = -1
 
     def at(self, virtual: str) -> int | None:
@@ -314,12 +322,15 @@ class _Run:
 
 @dataclass(slots=True)
 class _Tree:
-    """A subtree answer and, once a read lands below it, its files as one
-    run in the order a walk reads them (``walk_order``)."""
+    """A subtree answer, or the part of a streamed walk that came in
+    together, and, once a read lands below it, its files as one run in the
+    order a walk reads them (``walk_order``). ``before`` counts the files
+    the walk handed on ahead of the part."""
 
     root: str
     rows: Mapping[str, FileStat]
     run: _Run | None = None
+    before: int = 0
 
 
 class ReadAhead:
@@ -332,7 +343,8 @@ class ReadAhead:
     them in the read cache (one request where the store reads a batch),
     and the batch after goes once half of that one is read. Operands warm
     ``READ_AHEAD`` at a time, or once a batch has answered as many as its
-    mount reads at once (``concurrent_reads``). A walk warms as it shows
+    mount reads at once (``concurrent_reads``), the first among them when
+    the command says it reads them all (``every_operand``). A walk warms as it shows
     it reads what it lists: one file once it reads two in a row, twice as
     many each time a read lands on a warmed file, up to that, and none once
     it passes over files it warmed, so a walk that reads few of the
@@ -383,6 +395,9 @@ class ReadAhead:
             lists below a folder, -1 for any number; None caps nothing.
         excluded (Callable[[str], bool] | None): whether the mount's
             ``exclude`` names a listed file; None names none.
+        concurrent_reads (Callable[[str], int] | None): how many listings
+            the mount serving a path reads at once, which is how far ahead
+            of its reads a walk lists; None for a walk that lists none.
         consume_all (bool): request EOF, subject to the copy reader still draining.
         copy_pipe (BytePipe | None): the pipe receiving a direct copy.
     """
@@ -393,6 +408,7 @@ class ReadAhead:
         paths: Sequence[PathSpec],
         walk_limit: Callable[[str], int] | None = None,
         excluded: Callable[[str], bool] | None = None,
+        concurrent_reads: Callable[[str], int] | None = None,
         *,
         consume_all: bool = False,
         copy_pipe: BytePipe | None = None,
@@ -402,6 +418,7 @@ class ReadAhead:
         self.copy_pipe = copy_pipe
         self.walk_limit = walk_limit
         self.excluded = excluded
+        self.concurrent_reads = concurrent_reads
         self.operands = _Run([], sent=1, order={})
         self.specs: dict[str, PathSpec] = {}
         self.stats: dict[str, FileStat] = {}
@@ -413,6 +430,7 @@ class ReadAhead:
         self.kept = True
         self.holding = False
         self.every = False
+        self.every_operand = False
         self.reads: Callable[[str], bool] | None = None
         self.unheld: weakref.WeakSet[asyncio.Future[ReadBatch]] = (
             weakref.WeakSet()
@@ -528,16 +546,49 @@ class ReadAhead:
             files = [n for n in result if not n.endswith("/")]
             self._keep(folder, _Run(files, folder=folder))
         elif name == "read_tree" and isinstance(result, Mapping):
-            limit = options.get("limit")
             if options.get("level"):
                 self._keep(folder, _listed(folder, result))
-            elif limit is None or limit < 0 or len(result) <= limit:
-                # A store may answer a bounded subtree read whole (a cached
-                # index does); the walk declines an answer past its bound,
-                # so holding one would keep rows nothing reads.
+            else:
                 self.trees.append(_Tree(folder, result))
                 self._shed()
+        elif name == "walk_tree" and result is not None:
+            return self._streamed(folder, result), io
         return result, io
+
+    async def _streamed(
+        self, folder: str, batches: AsyncIterator[list[tuple[str, FileStat]]]
+    ) -> AsyncIterator[list[tuple[str, FileStat]]]:
+        """A streamed walk handed on, each batch learned as it comes as
+        part of the subtree's answer, so its files are read ahead across
+        the directories it names. Batches join one part until a read lands
+        in it or it holds ``WALK_ROWS`` rows.
+
+        Args:
+            folder (str): the walked directory.
+            batches (AsyncIterator[list[tuple[str, FileStat]]]): the walk.
+        """
+        rows: dict[str, FileStat] = {}
+        part = _Tree(folder, rows)
+        files = 0
+        try:
+            async for batch in batches:
+                if (
+                    part.run is not None
+                    or len(rows) + len(batch) > WALK_ROWS
+                    or not self.trees
+                    or self.trees[-1] is not part
+                ):
+                    rows = {}
+                    part = _Tree(folder, rows, before=files)
+                    self.trees.append(part)
+                rows.update(batch)
+                files += sum(
+                    row.type is not FileType.DIRECTORY for _, row in batch
+                )
+                self._shed()
+                yield batch
+        finally:
+            await close_quietly(batches)
 
     def _shed(self) -> None:
         """Past WALK_ROWS rows, let go of the subtree answers the reads
@@ -582,7 +633,9 @@ class ReadAhead:
             if run is self.operands
             else self._paced(run, at, pending is not None)
         )
-        held = self.holding or (self.every and run is not self.operands)
+        held = self.holding or (
+            self.every_operand if run is self.operands else self.every
+        )
         # The file being read joins its own batch only when the batch may
         # answer its read; a read with options of its own reads it anyway.
         start = max(
@@ -655,7 +708,7 @@ class ReadAhead:
                 self.held_width = min(READ_AHEAD_HELD, batch.concurrent_reads)
         # A mount that keeps a read cache warms it instead of holding bytes.
         if not batch.holds:
-            self.every = False
+            self.every = self.every_operand = False
         if not batch.kept and not batch.holds:
             self.kept = False
             self.trees.clear()
@@ -742,13 +795,18 @@ class ReadAhead:
             self.width = 0
 
     def _keep(self, folder: str, run: _Run) -> _Run:
-        """Keep ``run`` as the latest of the ``LISTINGS`` runs, dropping
-        the oldest one no batch is reading ahead for: a walk that went
-        down into a directory comes back to its parent's files, which a
-        batch may hold already."""
+        """Keep ``run`` as the latest of the ``LISTINGS`` runs, and of as
+        many more as a walk lists ahead of its reads, dropping the oldest
+        one no batch is reading ahead for: a walk that went down into a
+        directory comes back to its parent's files, which a batch may hold
+        already."""
         self.runs[folder] = run
         self.runs.move_to_end(folder)
-        if len(self.runs) > LISTINGS:
+        if len(self.runs) > LISTINGS and len(self.runs) > LISTINGS + (
+            0
+            if self.concurrent_reads is None
+            else self.concurrent_reads(folder) * LISTINGS_HELD
+        ):
             older = list(self.runs.items())[:-1]
             idle = next((f for f, r in older if not r.warming), older[0][0])
             del self.runs[idle]
@@ -769,7 +827,12 @@ class ReadAhead:
             base = tree.root.rstrip("/") + "/"
             if folder != tree.root and not folder.startswith(base):
                 continue
-            if tree.run is None:
+            if tree.run is not None:
+                if tree.run.at(virtual) is None:
+                    continue
+            elif virtual[len(base) :] not in tree.rows:
+                continue
+            else:
                 below = walk_order(
                     key
                     for key, row in tree.rows.items()
@@ -779,6 +842,7 @@ class ReadAhead:
                     [base + key for key in below],
                     rows={base + key: tree.rows[key] for key in below},
                     folder=tree.root,
+                    before=tree.before,
                 )
             return tree.run
         return None
@@ -795,7 +859,8 @@ class ReadAhead:
         if run.folder is not None:
             folder, run.folder = run.folder, None
             if self.walk_limit is not None:
-                run.reach = self.walk_limit(folder)
+                limit = self.walk_limit(folder)
+                run.reach = limit if limit < 0 else max(limit - run.before, 0)
         if run.reach < 0:
             return len(run.names)
         return min(len(run.names), run.reach)
@@ -1348,6 +1413,7 @@ def command_files(
         paths,
         None if mounts is None else mounts.walk_limit,
         excluded_by(mounts),
+        None if mounts is None else mounts.concurrent_reads,
         consume_all=consume_all
         if pipe is None
         else copy_pipe is not None and pipe_copy == "follow_reader",
@@ -1586,6 +1652,14 @@ def command_files(
             if first_lines is None and last_lines is None:
                 ahead.answered(batch.paths)
 
+    async def read_operands(
+        resolved: Sequence[PathSpec], *, stops: bool = False
+    ) -> None:
+        if len(resolved) < 2 or (stops and feeds_pipe()):
+            return
+        ahead.every_operand = True
+        await read_many(resolved)
+
     async def window(
         path: PathSpec, n: int, name: str, requested: int | None
     ) -> bytes | None:
@@ -1761,6 +1835,7 @@ def command_files(
         truncate=truncate,
         set_attrs=set_attrs,
         read_many=read_many,
+        read_operands=read_operands,
         reads_every=ahead.reads_every,
         reads_tree=lambda root, names: ahead.reads_tree(
             root,

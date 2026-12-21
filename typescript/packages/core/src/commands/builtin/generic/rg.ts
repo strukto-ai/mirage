@@ -51,7 +51,9 @@ import { exitCodeFor } from '../grep_scan.ts'
 import { FileTypes, typeListing, type TypeChange, type TypeSelection } from '../rg_filetypes.ts'
 import {
   type IgnoreSources,
+  type DirRules,
   IgnoreRules,
+  type IgnoreStack,
   Overrides,
   Verdict,
   ignoreLines,
@@ -66,6 +68,7 @@ import {
   WalkFilter,
   onOtherMount,
   openErrorLine,
+  rootStack,
   walkErrorLine,
   walkHaystacks,
 } from '../rg_scan.ts'
@@ -78,13 +81,14 @@ import {
   streamHaystack,
   totalsConfig,
 } from '../rg_stream.ts'
-import { OutputStream, ensureStream } from '../../../io/stream.ts'
+import { OutputStream, closeQuietly, ensureStream } from '../../../io/stream.ts'
 import { STDIN_OPERAND } from '../utils/constants.ts'
 import { type LinkResolver, linkResolver, mountsOf, dispatchOf, mountRoot } from '../utils/links.ts'
 import { excludedBy } from '../grep_select.ts'
 import { formatRecords } from '../utils/output.ts'
 import { isStdin, stdinStream } from '../utils/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
+import { globLevel } from '../../../utils/glob_walk.ts'
 import { gnuBasename } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
@@ -609,6 +613,7 @@ export async function rgGeneric(
     let refusedOperands: ReadonlySet<string> = new Set()
     let refusals: ReadonlyMap<string, string> = new Map()
     let retainedRead: SearchInputs['retainedRead']
+    let unpruned: SearchInputs['unpruned']
     if (binding !== undefined) {
       const hints =
         pat !== null &&
@@ -631,6 +636,7 @@ export async function rgGeneric(
       refusedOperands = inputs.refusedOperands
       refusals = inputs.refusals
       retainedRead = inputs.retainedRead
+      unpruned = inputs.unpruned
     }
     // A line that names no path searches a piped stdin as an implicit `-`
     // operand, so -l, -H, -c and context answer as they do for a typed one
@@ -647,7 +653,6 @@ export async function rgGeneric(
     // Named operands use the dispatcher's listing errors. Only the walk
     // wrapper can answer empty for a separately searched mount.
     const operandReaddir = (p: string): Promise<string[]> => readdir(toPathspec(p))
-    const rd = mountParentReaddir(operandReaddir, mounts, mountRoot(ctx))
     const st = mountParentStat((p: string) => stat(toPathspec(p)), mounts)
     if (
       pat !== null &&
@@ -674,21 +679,53 @@ export async function rgGeneric(
     // fan-out that would search the mount itself is off too.
     const boundary = f.oneFileSystem ? (mounts ?? null) : null
     const stopped = new Set<string>()
-    let found = haystacks(
-      paths,
-      rd,
-      st,
-      ctx.cwd.virtual,
-      walk,
-      f,
-      warnings,
-      boundary,
-      linkResolver(ctx),
-      stopped,
-      ignoreReader(ctx.vfs, ctx.scopeRoot, retainedRead),
-      notes,
-      { operandReaddir, refusedOperands, refusals },
-    )
+    const concurrentReads = mounts?.concurrentReads
+    const filesFound = (
+      readdirFn: (path: string) => Promise<string[]>,
+      statFn: (path: string) => Promise<FileStat>,
+      warnings: string[],
+      notes: string[],
+    ): AsyncGenerator<Haystack> =>
+      haystacks(
+        paths,
+        mountParentReaddir(readdirFn, mounts, mountRoot(ctx)),
+        statFn,
+        ctx.cwd.virtual,
+        walk,
+        f,
+        warnings,
+        boundary,
+        linkResolver(ctx),
+        stopped,
+        ignoreReader(ctx.vfs, ctx.scopeRoot, retainedRead),
+        notes,
+        {
+          operandReaddir: readdirFn,
+          refusedOperands,
+          refusals,
+          ...(concurrentReads === undefined
+            ? {}
+            : { width: (path: PathSpec) => concurrentReads(path.virtual) }),
+        },
+      )
+    // Whether the walk has a file to search, asked where an index answer that
+    // named none stood in for the listing.
+    const holdsFiles = async (): Promise<boolean> => {
+      if (unpruned === undefined) return false
+      const [listAll, statAll] = unpruned
+      const every = filesFound(
+        (path) => listAll(toPathspec(path)),
+        mountParentStat((path: string) => statAll(toPathspec(path)), mounts),
+        [],
+        [],
+      )
+      try {
+        return (await every.next()).done !== true
+      } finally {
+        await closeQuietly(every)
+      }
+    }
+    let found = filesFound(operandReaddir, st, warnings, notes)
     if (f.sort !== null && f.sort !== 'none' && !(f.sort === 'path' && !f.sortReverse)) {
       const listed: Haystack[] = []
       for await (const h of found) listed.push(h)
@@ -713,6 +750,7 @@ export async function rgGeneric(
               ctx.signal,
               ctx.shell,
               notes,
+              holdsFiles,
             ),
           )
     return owned(pat, [out, io])
@@ -989,7 +1027,9 @@ function lead(
 // entry if it resolves to a directory. `refusals` are directory operands whose
 // mount refused the search, each with the mount's message, reported as
 // ripgrep reports a directory it cannot read. `notes` collects a walked
-// directory's ignore-file lines that do not compile (null logs them).
+// directory's ignore-file lines that do not compile (null logs them). `width`
+// is how many operands the mount serving one is asked about together, one at a
+// time when absent.
 export async function* haystacks(
   paths: readonly PathSpec[],
   rd: (path: string) => Promise<string[]>,
@@ -1009,6 +1049,7 @@ export async function* haystacks(
     operandOrigin?: (path: PathSpec) => PathSpec | undefined
     refusedOperands?: ReadonlySet<string>
     refusals?: ReadonlyMap<string, string>
+    width?: (path: PathSpec) => number
   } = {},
 ): AsyncGenerator<Haystack> {
   const {
@@ -1017,6 +1058,7 @@ export async function* haystacks(
     operandOrigin,
     refusedOperands = new Set<string>(),
     refusals = new Map<string, string>(),
+    width,
   } = options
   // ripgrep holds one path that is not a directory to one thread, as it
   // does -j1 and a sort; every other line runs its parallel walker.
@@ -1028,7 +1070,26 @@ export async function* haystacks(
   // before the rest (14.1.1).
   const ahead: ([FileStat | null, boolean] | null)[] | null = parallel ? [] : null
   if (ahead !== null) {
-    for (const p of paths) ahead.push(await lookedUp(p, st, operandReaddir, warnings, several))
+    const step = async (p: PathSpec): Promise<[[FileStat | null, boolean] | null, string[]]> => {
+      const said: string[] = []
+      return [await lookedUp(p, st, operandReaddir, said, several), said]
+    }
+    for await (const [entry, said] of globLevel(paths, step, width)) {
+      ahead.push(entry)
+      warnings.push(...said)
+    }
+  }
+  let stacks: AsyncGenerator<IgnoreStack> | null = null
+  if (ahead !== null && reader !== null && visit === undefined) {
+    const held = new Map<string, Promise<DirRules | null>>()
+    stacks = globLevel(
+      paths.filter(
+        (p, i) =>
+          ahead[i]?.[1] === true && !refusals.has(p.virtual) && !refusedOperands.has(p.virtual),
+      ),
+      (p) => rootStack(p.virtual, f.ignoreSources, reader, held),
+      f.quiet ? undefined : width,
+    )
   }
   for (const [index, p] of paths.entries()) {
     const entry =
@@ -1069,6 +1130,7 @@ export async function* haystacks(
       crosses = (path) => onOtherMount((q) => boundary.rootOf(q), home, path)
     }
     const original = operandOrigin?.(p)
+    const stack = await stacks?.next()
     for await (const hit of walkHaystacks(
       rd,
       st,
@@ -1087,6 +1149,7 @@ export async function* haystacks(
       index,
       visit === undefined ? undefined : (path) => visit(index, path),
       original?.dotted ?? original?.virtual,
+      stack?.done === false ? stack.value : null,
     )) {
       yield hit
       if (stopped.has(p.virtual)) break
@@ -1222,6 +1285,8 @@ async function* searchAll(
   // The ignore files' word, printed ahead of the warnings with the exit
   // status untouched.
   notes: readonly string[] = [],
+  // Whether the walk has a file to search after all, when `found` gave none.
+  holdsFiles?: () => Promise<boolean>,
 ): AsyncGenerator<Uint8Array> {
   const multi = paths.length > 1
   let lone = !multi
@@ -1376,6 +1441,7 @@ async function* searchAll(
       // --stats and --json count every file, -q or not (14.1.1).
       if (f.quiet && tally.selected && f.stats !== true && f.json !== true) break
     }
+    if (implicit && searched === 0 && holdsFiles !== undefined) implicit = !(await holdsFiles())
     before = selected
     const total = (performance.now() - started) / 1000
     if (records) yield formatOutput(pat, { kind: 'summary', totals: totalsConfig(totals), total })

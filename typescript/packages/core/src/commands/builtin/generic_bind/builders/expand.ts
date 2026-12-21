@@ -20,6 +20,7 @@ import { commandFiles, dirAwareStream, resolveOrEmpty } from '../files.ts'
 const expand: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
+  await files.readOperands(resolved, { stops: true })
   return expandGeneric(resolved, ctx, dirAwareStream(files, ctx))
 }
 

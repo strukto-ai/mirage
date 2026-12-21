@@ -121,6 +121,9 @@ export interface MountView {
   exclude?(path: string): readonly string[]
   // How many reads the mount serving a directory admits at once.
   readonly concurrentReads?: (path: string) => number
+  // Whether the mount serving a path lists from its own store, so a walk that
+  // asks for a folder at a time costs no request.
+  local?(path: string): boolean
   // Whether the mount serving a path keeps listings past the command that
   // fetched them, so a stat it answers may be as old as one.
   keepsListings?(path: string): boolean

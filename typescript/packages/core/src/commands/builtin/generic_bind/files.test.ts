@@ -1106,10 +1106,9 @@ it('tests each file a filtered walk passes over once', async () => {
   expect(tested).toHaveLength(100)
 })
 
-// A cached index answers a bounded subtree read whole, which the walk declines,
-// so the read-ahead holds no more of it than the walk does; an unbounded read
-// (tar's) is held whatever its size.
-it('holds no subtree answer past the limit it was asked with', async () => {
+// The walk keeps an answer that came past its limit, so the read-ahead batches
+// the files below it too.
+it('holds a subtree answer past the limit it was asked with', async () => {
   const row = new FileStat({ name: 'f', type: FileType.FILE, size: 1 })
   const inner: DispatchFn = () =>
     Promise.resolve([
@@ -1121,7 +1120,7 @@ it('holds no subtree answer past the limit it was asked with', async () => {
   await ahead.dispatch('read_tree', at('/r/b'), [], { limit: 3 })
   await ahead.dispatch('read_tree', at('/r/c'))
   const roots = (ahead as unknown as { trees: { root: string }[] }).trees.map((tree) => tree.root)
-  expect(roots).toEqual(['/r/b', '/r/c'])
+  expect(roots).toEqual(['/r/a', '/r/b', '/r/c'])
 })
 
 // A batch sizes the files ahead of a read by their stats, so a command naming
@@ -1221,7 +1220,6 @@ it('bounds concurrent listings and keeps output order on a nested glob', async (
   const stats: string[] = []
   let stdout = ''
   for (const agent of agents) {
-    stats.push(`/m/${agent}/automations`)
     listed.push(`/m/${agent}/automations`)
     for (const automation of automations) {
       const parent = `/${agent}/automations/${automation}`

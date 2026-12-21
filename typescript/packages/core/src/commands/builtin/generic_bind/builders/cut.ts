@@ -25,6 +25,7 @@ const cut: CommandFn = async (_accessor, paths, _texts, ctx) => {
   if (config instanceof IOResult) return [null, config]
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
+  await files.readOperands(resolved, { stops: true })
   return cutGeneric(config, resolved, ctx, dirAwareStream(files, ctx), dirAwareStat(files, ctx))
 }
 

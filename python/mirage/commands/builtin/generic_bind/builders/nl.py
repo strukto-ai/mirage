@@ -33,6 +33,7 @@ async def nl(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
+    await files.read_operands(resolved, stops=True)
     return await nl_generic(
         resolved,
         list(texts),

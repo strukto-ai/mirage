@@ -156,6 +156,7 @@ const strings: CommandFn = async (_accessor, paths, _texts, ctx: Context) => {
   }
   const files = commandFiles(ctx, operands)
   const resolved = await resolveOrEmpty(files, operands)
+  await files.readOperands(resolved, { stops: true })
   // binutils strings never reads `-` as stdin; only /dev/stdin is.
   const [found, err] = await readable(resolved, stdinStat(dirAwareStat(files, ctx), false))
   if (err !== '' && found.length === 0) {

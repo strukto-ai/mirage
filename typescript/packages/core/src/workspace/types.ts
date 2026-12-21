@@ -35,6 +35,8 @@ export interface MountRow {
   readonly walkLimit?: number
   readonly searchLimit?: number | null
   readonly concurrentReads?: number
+  /** Mirrors `BaseVFS.local`: the mount lists from its own store, so a listing costs no request. */
+  readonly local?: boolean
   /** Mirrors `BaseVFS.soleWriter`: mirage-fuse's client may keep the mount's answers until a change is pushed. */
   readonly soleWriter?: boolean
   /** Mirrors `Mount.renders`: whether a read of a filetype returns a rendering rather than the stored bytes. */

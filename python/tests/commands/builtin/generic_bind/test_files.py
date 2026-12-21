@@ -1027,10 +1027,9 @@ async def test_a_filtered_walk_tests_each_file_it_passes_over_once():
 
 
 @pytest.mark.asyncio
-async def test_a_subtree_answer_past_its_limit_is_not_held():
-    # A cached index answers a bounded subtree read whole, which the walk
-    # declines, so the read-ahead holds no more of it than the walk does;
-    # an unbounded read (tar's) is held whatever its size.
+async def test_a_subtree_answer_past_its_limit_is_held():
+    # The walk keeps an answer that came past its limit, so the read-ahead
+    # batches the files below it too.
     row = FileStat(name="f", type=FileType.FILE, size=1)
 
     async def inner(
@@ -1042,7 +1041,7 @@ async def test_a_subtree_answer_past_its_limit_is_not_held():
     await ahead.dispatch("read_tree", _path("/r/a"), limit=2)
     await ahead.dispatch("read_tree", _path("/r/b"), limit=3)
     await ahead.dispatch("read_tree", _path("/r/c"))
-    assert [tree.root for tree in ahead.trees] == ["/r/b", "/r/c"]
+    assert [tree.root for tree in ahead.trees] == ["/r/a", "/r/b", "/r/c"]
 
 
 @pytest.mark.asyncio
@@ -1205,7 +1204,6 @@ async def test_a_nested_glob_bounds_concurrent_listings_and_keeps_output_order()
     stdout = ""
     for agent in agents:
         listed.append(f"/m/{agent}/automations")
-        stats.append(f"/m/{agent}/automations")
         for automation in automations:
             parent = f"/{agent}/automations/{automation}"
             stats.append(f"/m{parent}/config.json")

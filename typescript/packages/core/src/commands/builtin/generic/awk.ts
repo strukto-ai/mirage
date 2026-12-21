@@ -106,11 +106,17 @@ async function* awkStream(
   }
 }
 
+/**
+ * Run an awk program over the operands or stdin. `readOperands` fetches the
+ * data files together, for a program that reads them all: one that never says
+ * `exit`, nor `BEGIN`, which alone reads none. Mirrors Python's awk_generic.
+ */
 export async function awkGeneric(
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
   stream: ReadStreamFn,
+  readOperands?: (paths: readonly PathSpec[], options: { stops: boolean }) => Promise<void>,
 ): Promise<CommandFnResult> {
   const f = parseFlags(ctx)
   const host = new StreamHost(
@@ -162,6 +168,15 @@ export async function awkGeneric(
     const stderr = engine.takeStderr()
     engine.close()
     return [null, new IOResult({ exitCode: 2, stderr })]
+  }
+  if (readOperands !== undefined && !/exit|BEGIN/.test(program)) {
+    const files = paths.filter((p) => !isAssignment(p.rawPath) && servedHere(ctx, p))
+    try {
+      await readOperands(files, { stops: true })
+    } catch (error) {
+      engine.close()
+      throw error
+    }
   }
   const io = new IOResult()
   return [awkStream(engine, host, io, ctx.signal), io]

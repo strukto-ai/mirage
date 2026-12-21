@@ -19,7 +19,13 @@ import { IOResult } from '../../../../io/types.ts'
 import { respellOne } from '../../../../utils/path.ts'
 import { timeOf } from '../../utils/formatting.ts'
 import { stdinStream } from '../../utils/stream.ts'
-import { WalkBudget, treeWalk, type WalkCall } from '../../../../workspace/planner/walk.ts'
+import {
+  listsLocally,
+  SiblingReads,
+  treeWalk,
+  WalkBudget,
+  type WalkCall,
+} from '../../../../workspace/planner/walk.ts'
 import {
   type ComputeEntries,
   type ComputeSize,
@@ -138,13 +144,20 @@ interface Walk {
   stat: WalkCall<FileStat>
 }
 
-function treeOf(files: CommandFiles, listing: (path: PathSpec) => Promise<string[]>): Walk {
+function treeOf(
+  files: CommandFiles,
+  listing: (path: PathSpec) => Promise<string[]>,
+  reads: SiblingReads,
+): Walk {
   const [readdir, stat] = treeWalk<string[], FileStat>(
     files.readTree,
     listing,
     files.stat,
     files.answers('read_tree'),
     files.signal,
+    undefined,
+    undefined,
+    reads,
   )
   return { readdir, stat }
 }
@@ -422,9 +435,41 @@ const du: CommandFn = async (_accessor, paths, _texts, ctx) => {
         )
       : null
   if (follow === null && !flags.asBool('count_links')) tally.counted = new Set()
-  const computeSize: ComputeSize = (p) => walkSize(treeOf(files, listing), tally, follow, p)
-  const computeEntries: ComputeEntries = (p) =>
-    walkEntries(treeOf(files, listing), tally, follow, p)
+  const mounts = mountsOf(ctx)
+  const ahead = (path: PathSpec): SiblingReads => {
+    // A walk that may pass over a folder, or enters one through a link, asks
+    // for each as it opens it.
+    const opensAll = !(
+      files.answers('read_tree') ||
+      follow !== null ||
+      tally.excludes.length > 0 ||
+      bound !== undefined ||
+      listsLocally(mounts, path)
+    )
+    return new SiblingReads(
+      opensAll ? mounts?.concurrentReads : undefined,
+      path.virtual,
+      null,
+      null,
+      files.signal,
+    )
+  }
+  const computeSize: ComputeSize = async (p) => {
+    const reads = ahead(p)
+    try {
+      return await walkSize(treeOf(files, listing, reads), tally, follow, p)
+    } finally {
+      await reads.close()
+    }
+  }
+  const computeEntries: ComputeEntries = async (p) => {
+    const reads = ahead(p)
+    try {
+      return await walkEntries(treeOf(files, listing, reads), tally, follow, p)
+    } finally {
+      await reads.close()
+    }
+  }
 
   return duGeneric(
     parsed,

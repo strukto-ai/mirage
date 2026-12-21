@@ -51,6 +51,8 @@ async def diff(
     if isinstance(parsed, IOResult):
         return None, parsed
     resolved = await files.resolve_glob(paths)
+    if not (parsed.recursive or parsed.options.brief):
+        await files.read_operands(resolved)
     return await diff_generic(
         parsed,
         resolved,

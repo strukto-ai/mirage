@@ -545,7 +545,9 @@ async function statsTogether(
  * a mid-path pattern (a `Demo_*` directory segment followed by `page.md`)
  * never reaches the backend as a literal `*` path segment. An intermediate
  * match that cannot be listed (a file, or a vanished entry) is skipped,
- * matching bash's directories-only descent for non-final components.
+ * matching bash's directories-only descent for non-final components. Fixed
+ * names in a row are one path: a last one is checked whole, by one stat in
+ * place of a listing per folder, and one a pattern follows is only listed.
  * `statMany` asks the stats of several files together: a fixed last name is
  * checked under every folder of its level in one such call, and a file it
  * leaves out by its own stat.
@@ -575,18 +577,28 @@ export async function expandPattern<A, I>(
   // character quoted inside it is part of the name to list.
   const base = unmarkGlobs(rstripSlash(prefix + segments.slice(0, first).join('/')) || '/')
   let level = [base]
+  let names: string[] = []
   for (const [offset, seg] of segments.slice(first).entries()) {
     const nextLevel: string[] = []
     const hasPattern = hasGlob(seg, access)
-    const literal = unmarkGlobs(seg)
+    let literal = unmarkGlobs(seg)
     const fixed =
       exactStat !== undefined &&
       !hasPattern &&
       literal !== '' &&
       literal !== '.' &&
       literal !== '..'
+    if (fixed) {
+      names.push(literal)
+      if (first + offset < segments.length - 1) continue
+      literal = names.join('/')
+    } else if (names.length > 0) {
+      const run = names.join('/')
+      level = level.map((parent) => `${rstripSlash(parent)}/${run}`)
+      names = []
+    }
     const known =
-      fixed && statMany !== undefined && first + offset === segments.length - 1 && level.length > 1
+      fixed && statMany !== undefined && level.length > 1
         ? // A fixed last name names files: their stats are asked together.
           await statsTogether(
             statMany,
@@ -619,6 +631,7 @@ export async function expandPattern<A, I>(
             if (!isRefusal(error)) throw error
             logger.debug?.(`glob: stat denied for ${child}, listing parent`)
             signal?.throwIfAborted()
+            parent = child.slice(0, child.lastIndexOf('/')) || '/'
           }
         }
         // Directory-shaped, carrying the segment as the pattern: a backend

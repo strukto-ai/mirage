@@ -162,7 +162,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * How many of its files a read-ahead fetches at once, which is the most one
    * batch warming the file cache names: a few for a service that limits its
    * callers' rate, more for an object store, which serves many reads in
-   * parallel.
+   * parallel. A walk lists as many folders at once, beside the files a search
+   * reads.
    */
   readonly concurrentReads: number = 8
   /**

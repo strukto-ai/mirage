@@ -77,7 +77,7 @@ from mirage.utils.timezone import zone_from_env
 from mirage.utils.width import text_width
 from mirage.view.namespace_view import followed_stat
 from mirage.view.types import ChildMounts, LinkView, MountView, StatPath
-from mirage.workspace.planner.walk import WalkBudget
+from mirage.workspace.planner.walk import SiblingReads, WalkBudget
 
 logger = logging.getLogger(__name__)
 
@@ -781,6 +781,34 @@ def sort_by_version(names: Sequence[str]) -> list[int]:
     while stream.busy():
         out += stream.drain()
     return [places[raw].popleft() for raw in bytes(out).split(b"\0")[:-1]]
+
+
+def listing_reads(
+    flags: LsFlags, mounts: MountView | None
+) -> SiblingReads | None:
+    """The listings an ``-R`` walk reads ahead; None for a listing with no
+    walk, or a walk that opens its folders in another order than their
+    names', or through a link.
+
+    Args:
+        flags (LsFlags): the options.
+        mounts (MountView | None): the mount boundaries.
+    """
+    if (
+        mounts is None
+        or not flags.recursive
+        or flags.sort_by is not LsSortBy.NAME
+        or flags.reverse
+        or flags.deref
+    ):
+        return None
+    return SiblingReads(
+        mounts.concurrent_reads,
+        enters=lambda name: (
+            (flags.all_files or not name.startswith("."))
+            and not ignored(flags.ignore, name)
+        ),
+    )
 
 
 def ignored(patterns: Sequence[str], name: str) -> bool:

@@ -181,7 +181,7 @@ class BatchCollector:
         """
         entries: list[FileEntry | MissingPathError] = []
         budget = YieldBudget()
-        held = self._held
+        kept = 0
         try:
             async for row in stream:
                 await budget.run()
@@ -192,7 +192,11 @@ class BatchCollector:
                         and entry.content is not None
                     ):
                         allowance -= len(entry.content)
-                    entry = self._retain(entry)
+                    held = self._held
+                    try:
+                        entry = self._retain(entry)
+                    finally:
+                        kept += self._held - held
                     entries.append(entry)
                     if stop is not None and isinstance(entry, FileEntry):
                         decision = await stop(entry)
@@ -202,7 +206,8 @@ class BatchCollector:
                             self.stopped = True
                             break
         except BaseException:
-            self._held = held
+            # Another folder's answer can be coming in beside this one.
+            self._held -= kept
             raise
         finally:
             await close_quietly(stream)

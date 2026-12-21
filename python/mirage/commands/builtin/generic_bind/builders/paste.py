@@ -37,6 +37,7 @@ async def paste(
     files = command_files(ctx, paths)
     fl = FlagView(ctx.flags, spec=SPECS["paste"])
     paths = await resolve_or_empty(files, paths)
+    await files.read_operands(paths)
     return await generic_paste(
         paths,
         read_stream=files.read,

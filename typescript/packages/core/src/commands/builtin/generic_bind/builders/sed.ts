@@ -47,7 +47,7 @@ const sed: CommandFn = async (_accessor, paths, texts, ctx) => {
   const usingF = fl.asPaths('file').length > 0
   const operands = usingE || usingF ? [...positionalAsPaths(texts, ctx), ...paths] : paths
   const resolved = operands.length > 0 ? await files.resolveGlob(operands) : operands
-  return sedGeneric(resolved, texts, ctx, files.read)
+  return sedGeneric(resolved, texts, ctx, files.read, files.readOperands)
 }
 
 export const BUILDER: GenericCommand = {

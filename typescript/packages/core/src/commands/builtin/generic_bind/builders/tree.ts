@@ -12,13 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { facts, parseFlags, treeGeneric } from '../../generic/tree.ts'
+import { facts, listingReads, parseFlags, treeGeneric } from '../../generic/tree.ts'
 import { IOResult } from '../../../../io/types.ts'
-import { treeWalk } from '../../../../workspace/planner/walk.ts'
+import { listsLocally, treeWalk } from '../../../../workspace/planner/walk.ts'
 import type { FileStat, PathSpec } from '../../../../types.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
+import { mountsOf } from '../../utils/links.ts'
 
 const tree: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const parsed = parseFlags(ctx.flags)
@@ -27,12 +28,20 @@ const tree: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const resolved = await resolveOrEmpty(files, paths)
   const readdir = files.readdir
   const stat = (p: PathSpec): Promise<FileStat> => files.stat(p)
+  const mounts = mountsOf(ctx)
+  const whole = files.answers('read_tree')
+  const reads = resolved.some((path) => listsLocally(mounts, path))
+    ? null
+    : listingReads(parsed, mounts, files.signal)
   const [levelReaddir, levelStat] = treeWalk<string[], FileStat>(
     files.readTree,
     readdir,
     stat,
     false,
     files.signal,
+    undefined,
+    undefined,
+    reads ?? undefined,
   )
   return treeGeneric(
     parsed,
@@ -44,10 +53,14 @@ const tree: CommandFn = async (_accessor, paths, _texts, ctx) => {
       files.readTree,
       readdir,
       stat,
-      files.answers('read_tree'),
+      whole,
       files.signal,
+      undefined,
+      undefined,
+      whole ? undefined : (reads ?? undefined),
     ),
     files.read,
+    reads,
   )
 }
 

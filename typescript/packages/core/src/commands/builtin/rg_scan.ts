@@ -221,16 +221,37 @@ export async function dirRules(
 }
 
 /**
+ * The rules of one directory above a walk's root, null when it holds none or
+ * cannot be listed. With parents off only a repository counts. Mirrors
+ * Python's _parent_rules.
+ */
+async function parentRules(
+  dir: string,
+  sources: IgnoreSources,
+  reader: IgnoreReader,
+): Promise<DirRules | null> {
+  const names = await reader.names(dir)
+  if (names === null) return null
+  if (sources.parents) return dirRules(dir, names, sources, reader)
+  return names.has(GIT_DIR)
+    ? { dir, hasGit: true, custom: null, dot: null, git: null, exclude: null }
+    : null
+}
+
+/**
  * The parent ignore stack for `root`, up to its mount root. With
  * parents off a repository above still counts, so a `.gitignore` below it
  * applies, as the ignore crate keeps its parents' `.git` while it drops
  * their rules. Each is listed once, all of them together, so a file no
- * listing names costs no read. Mirrors Python's root_stack.
+ * listing names costs no read. `held` keeps the directories read for the
+ * line's other operands, so one above several of them is read once. Mirrors
+ * Python's root_stack.
  */
 export async function rootStack(
   root: string,
   sources: IgnoreSources,
   reader: IgnoreReader,
+  held = new Map<string, Promise<DirRules | null>>(),
 ): Promise<IgnoreStack> {
   let stack = new IgnoreStack(sources)
   const repos = sources.vcs && sources.requireGit
@@ -242,23 +263,12 @@ export async function rootStack(
     above.push(dir)
   }
   above.reverse()
-  const listed = await Promise.all(above.map((dir) => reader.names(dir)))
-  for (const [i, dir] of above.entries()) {
-    const names = listed[i] ?? null
-    if (names === null) continue
-    if (!sources.parents) {
-      if (names.has(GIT_DIR))
-        stack = stack.within({
-          dir,
-          hasGit: true,
-          custom: null,
-          dot: null,
-          git: null,
-          exclude: null,
-        })
-      continue
-    }
-    const rules = await dirRules(dir, names, sources, reader)
+  const found = above.map((dir) => {
+    const rules = held.get(dir) ?? parentRules(dir, sources, reader)
+    held.set(dir, rules)
+    return rules
+  })
+  for (const rules of await Promise.all(found)) {
     if (rules !== null) stack = stack.within(rules)
   }
   if (!sources.parentsByName) return stack
@@ -317,7 +327,8 @@ export function onOtherMount(rootOf: MountRoot, home: string, path: string): boo
  * in ripgrep's words and skipped. `notes` collects ripgrep's word on a
  * walked directory's ignore-file line that does not compile, which leaves the
  * exit status alone (null logs it); a directory above the operand reports its
- * own into `warnings`, an error. Mirrors Python's walk_haystacks.
+ * own into `warnings`, an error. `stack` holds the ignore files above the root,
+ * when they are read already. Mirrors Python's walk_haystacks.
  */
 export async function* walkHaystacks(
   readdirFn: AsyncReaddirFn,
@@ -337,6 +348,7 @@ export async function* walkHaystacks(
   operandIndex?: number,
   visit?: (path: string) => boolean,
   logicalRoot?: string,
+  stack: IgnoreStack | null = null,
 ): AsyncGenerator<Haystack> {
   if (visit?.(root) === false) return
   const walker = new Walker(
@@ -356,7 +368,8 @@ export async function* walkHaystacks(
     operandIndex,
     visit,
   )
-  const stack = ignore === null ? null : await rootStack(root, ignore.sources, ignore.reader)
+  if (stack === null && ignore !== null)
+    stack = await rootStack(root, ignore.sources, ignore.reader)
   if (stack !== null) {
     for (const layer of [...stack.layers].reverse()) {
       const said = ignoreErrors(layer, layer.dir, stack.sources.custom)

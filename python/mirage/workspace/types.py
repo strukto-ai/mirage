@@ -59,6 +59,8 @@ class MountRow:
         calls (frozenset[str]): the functions the mount's VFS answers
             itself: each dispatcher call it defines, and ``read_range``
             when the backend accepts byte windows.
+        local (bool): the mount lists from its own store (its VFS's
+            ``local``), so listing a folder costs no request.
         keeps_listings (bool): the mount keeps listings past the command
             that fetched them (an index ttl above zero), so a stat it
             answers may come from one as it was then.
@@ -86,6 +88,7 @@ class MountRow:
     command_limits: Mapping[str, Limit] = field(default_factory=dict)
     workspace_limits: Mapping[str, Limit] = field(default_factory=dict)
     calls: frozenset[str] = frozenset()
+    local: bool = False
     keeps_listings: bool = False
     keeps_bodies: bool = False
     concurrent_reads: int = 1

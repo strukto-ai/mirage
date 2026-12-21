@@ -14,21 +14,26 @@
 
 import { currentCaller } from '../../context/session_context.ts'
 import { describe, expect, it } from 'vitest'
+import { ROW_BYTES } from '../../cache/index/constants.ts'
 import { eacces, enotdir, enotsup, walkDeclined } from '../../errors/fs.ts'
+import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import { IOResult } from '../../io/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
+import { onLog } from '../../test-utils.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { CycleError } from '../../utils/path.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import type { MountView } from '../../view/types.ts'
-import { WALK_ROWS } from './constants.ts'
+import { LISTINGS_HELD, WALK_ROWS } from './constants.ts'
 import {
   type ReadTree,
+  SiblingReads,
   type WalkTree,
   WalkBudget,
   deferSubtrees,
   dispatchedReadTree,
   dispatchedWalkTree,
+  listsLocally,
   treeWalk,
 } from './walk.ts'
 
@@ -143,7 +148,7 @@ describe('treeWalk', () => {
       undefined,
       undefined,
       undefined,
-      () => 4,
+      new SiblingReads(() => 4),
     )
     expect(await listing(at('/'))).toEqual(['/a', '/b'])
     expect(await listing(at('/a'))).toEqual(['/a/leaf'])
@@ -209,7 +214,7 @@ describe('treeWalk', () => {
       undefined,
       undefined,
       undefined,
-      () => 2,
+      new SiblingReads(() => 2, '/m'),
     )
     await listing(at('/m'))
     await listing(at('/m/a'), undefined, 3)
@@ -521,14 +526,15 @@ describe('treeWalk', () => {
     const readTree = (path: PathSpec, limit?: number, level = false) => {
       calls.push([path.virtual, limit, level])
       if (level) return Promise.resolve(new Map([['sub', sub]]))
-      if (path.virtual === '/m')
-        return Promise.resolve(
-          new Map([
-            ['sub', sub],
-            ['sub/leaf', leaf],
-          ]),
-        )
-      return Promise.resolve(new Map([['leaf', leaf]]))
+      const rows = new Map(
+        path.virtual === '/m'
+          ? [
+              ['sub', sub],
+              ['sub/leaf', leaf],
+            ]
+          : [['leaf', leaf]],
+      )
+      return Promise.resolve(limit !== undefined && rows.size > limit ? null : rows)
     }
     const [readdir, stat] = treeWalk(readTree, mount.readdir, mount.stat, true, undefined, 1)
     expect(await readdir(at('/m'))).toEqual(['/m/sub'])
@@ -541,32 +547,30 @@ describe('treeWalk', () => {
     ])
     expect(mount.calls).toEqual([])
   })
-  it('holds no subtree past WALK_ROWS', async () => {
+
+  it('keeps an answer past the bound rather than asking for it again', async () => {
     const calls: [string, number | undefined, boolean][] = []
-    const leaf = new FileStat({ name: 'f0', type: FILE, size: 1 })
     const rows = new Map(
-      Array.from({ length: WALK_ROWS + 1 }, (_, i) => [
-        `f${String(i)}`,
-        new FileStat({ name: `f${String(i)}`, type: FILE, size: 1 }),
-      ]),
+      [0, 1, 2].map((i) => [`d${String(i)}/f`, new FileStat({ name: 'f', type: FILE, size: i })]),
     )
     const mount = new Mount()
     const readTree = (path: PathSpec, limit?: number, level = false) => {
       calls.push([path.virtual, limit, level])
-      return Promise.resolve(level ? new Map([['f0', leaf]]) : rows)
+      return Promise.resolve(rows)
     }
-    const [readdir, stat] = treeWalk(readTree, mount.readdir, mount.stat)
-    expect(await readdir(at('/m'))).toEqual(['/m/f0'])
-    expect((await stat(at('/m/f0'))).size).toBe(1)
-    expect(calls).toEqual([
-      ['/m', WALK_ROWS, false],
-      ['/m', undefined, true],
-    ])
+    const [readdir, stat] = treeWalk(readTree, mount.readdir, mount.stat, true, undefined, 1)
+    expect(await readdir(at('/m'))).toEqual(['/m/d0', '/m/d1', '/m/d2'])
+    for (const i of [0, 1, 2]) {
+      const folder = `/m/d${String(i)}`
+      expect(await readdir(at(folder))).toEqual([`${folder}/f`])
+      expect((await stat(at(`${folder}/f`))).size).toBe(i)
+    }
+    expect(calls).toEqual([['/m', 1, false]])
     expect(mount.calls).toEqual([])
   })
 
   it('lists a folder wider than WALK_ROWS whole from its level', async () => {
-    // A listing is one list, so the level of a folder wider than the window
+    // A listing is one list, so the level of a folder wider than the bound
     // is read whole: every name is listed and each stat answered from it.
     const calls: [string, number | undefined, boolean][] = []
     const rows = new Map(
@@ -586,7 +590,7 @@ describe('treeWalk', () => {
     )
     expect((await stat(at(`/m/f${String(WALK_ROWS)}`))).size).toBe(WALK_ROWS)
     expect(calls).toEqual([
-      ['/m', WALK_ROWS, false],
+      ['/m', undefined, false],
       ['/m', undefined, true],
     ])
     expect(mount.calls).toEqual([])
@@ -609,7 +613,7 @@ describe('treeWalk', () => {
     }
     const [readdir] = treeWalk(readTree, mount.readdir, mount.stat, true, undefined, -1)
     expect(await readdir(at('/m'))).toHaveLength(WALK_ROWS + 1)
-    expect(calls).toEqual([['/m', undefined, false]])
+    expect(calls).toEqual([['/m', -1, false]])
   })
 
   // Released with no subtreeLimit too: what a walk holds grows with the
@@ -1044,7 +1048,7 @@ it('returns the first directory before a stalled sibling and aborts the wait for
     controller.signal,
     undefined,
     undefined,
-    () => 2,
+    new SiblingReads(() => 2, '/m', null, null, controller.signal),
   )
   await list(at('/m'))
   expect(await list(at('/m/a'))).toEqual(['/m/a/leaf'])
@@ -1055,3 +1059,236 @@ it('returns the first directory before a stalled sibling and aborts the wait for
   await expect(next).rejects.toThrow()
   expect(stopped).toBe(true)
 }, 1500)
+
+it.each<[boolean, number | null, number | undefined, number | undefined]>([
+  [true, null, undefined, WALK_ROWS],
+  [true, null, 10, 10],
+  [true, 10 ** 12, WALK_ROWS * 2, WALK_ROWS],
+  [false, null, undefined, undefined],
+  [false, null, WALK_ROWS * 2, WALK_ROWS * 2],
+  [false, 0, undefined, WALK_ROWS],
+  [false, ROW_BYTES * WALK_ROWS * 3, undefined, WALK_ROWS * 3],
+  [false, ROW_BYTES * WALK_ROWS * 3, 10, 10],
+  [true, 0, -1, undefined],
+  [false, 0, -1, undefined],
+])(
+  'bounds a subtree by its store or by memory (local %s, room %s, limit %s)',
+  async (local, room, limit, asked) => {
+    // A folder of a mount's own store costs no request, so a big one is read
+    // level by level; elsewhere each folder is one, so the subtree is read
+    // whole up to what memory holds.
+    const asks: (number | undefined)[] = []
+    const dispatch: DispatchFn = (_name, _path, _args, options) => {
+      asks.push(options?.limit as number | undefined)
+      return Promise.resolve([new Map(), new IOResult()])
+    }
+    const mounts = { ...limits({ '/': -1 }), answers: () => true, local: () => local }
+    const read = dispatchedReadTree(dispatch, mounts, null, false)
+    const memory = room === null ? null : new MemoryBudget(room, () => 0)
+    expect(await runWithMemory(memory, () => read(at('/m'), limit))).toEqual(new Map())
+    expect(asks).toEqual([asked])
+  },
+)
+
+/** Folders that list slowly, counting the listings open at once. */
+class Levels {
+  readonly asked: string[] = []
+  open = 0
+  peak = 0
+  constructor(readonly tree: Record<string, string[]>) {}
+  readTree: ReadTree = async (path, _limit, level = false) => {
+    expect(level).toBe(true)
+    this.asked.push(path.virtual)
+    this.open += 1
+    this.peak = Math.max(this.peak, this.open)
+    await new Promise((resolve) => setImmediate(resolve))
+    this.open -= 1
+    return new Map(
+      (this.tree[path.virtual] ?? []).map((entry) => {
+        const name = entry.replace(/\/$/, '')
+        return [name, new FileStat({ name, type: entry.endsWith('/') ? DIR : FILE })]
+      }),
+    )
+  }
+  /** The folders a walk in name order opens, in the order it does, passing over those named in `skips`. */
+  async walked(
+    reads: SiblingReads,
+    root: string,
+    maxDepth = Infinity,
+    skips: readonly string[] = [],
+  ): Promise<string[]> {
+    const mount = new Mount()
+    const [listing, stat] = treeWalk(
+      this.readTree,
+      mount.readdir,
+      mount.stat,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      reads,
+    )
+    const opened: string[] = []
+    const waiting: [string, number][] = [[root, 1]]
+    for (let next = waiting.pop(); next !== undefined; next = waiting.pop()) {
+      const [folder, depth] = next
+      opened.push(folder)
+      const below: [string, number][] = []
+      for (const child of await listing(at(folder))) {
+        const row = await stat(at(child))
+        const name = child.slice(child.lastIndexOf('/') + 1)
+        if (row.type === DIR && !skips.includes(name) && depth < maxDepth)
+          below.push([child, depth + 1])
+      }
+      waiting.push(...below.reverse())
+    }
+    expect(mount.calls).toEqual([])
+    return opened
+  }
+}
+
+function folders(root: string, width: number, depth: number): Record<string, string[]> {
+  if (depth === 0) return { [root]: ['leaf'] }
+  const names = Array.from({ length: width }, (_, i) => String.fromCharCode(97 + i))
+  return Object.assign(
+    { [root]: names.map((name) => `${name}/`) },
+    ...names.map((name) => folders(`${root}/${name}`, width, depth - 1)),
+  ) as Record<string, string[]>
+}
+
+// Twins of the listing window tests in test_walk.py.
+describe('SiblingReads', () => {
+  it.each([1, 3, 8])('lists each folder once and no wider than its mount (%i)', async (width) => {
+    const levels = new Levels(folders('/m', 5, 2))
+    const reads = new SiblingReads(() => width, '/m')
+    const opened = await levels.walked(reads, '/m')
+    await reads.close()
+    expect(opened).toEqual(Object.keys(levels.tree).sort())
+    expect([...levels.asked].sort()).toEqual(opened)
+    expect(levels.peak).toBe(width)
+  })
+
+  it('reads ahead only the folders the walk opens', async () => {
+    const tree = folders('/m', 3, 2)
+    tree['/m']?.push('.git/')
+    const levels = new Levels(tree)
+    const reads = new SiblingReads(
+      () => 8,
+      '/m',
+      2,
+      (name) => name !== '.git' && name !== 'b',
+    )
+    const opened = await levels.walked(reads, '/m', 2, ['.git', 'b'])
+    await reads.close()
+    expect(opened).toEqual(['/m', '/m/a', '/m/c'])
+    expect([...levels.asked].sort()).toEqual(opened)
+  })
+
+  it('keeps its window open past folders the walk passes over', async () => {
+    // An ignore file closes a folder only once its parent is listed, so the
+    // window has listings the walk never takes.
+    const tree = folders('/m', 20, 1)
+    const skips = Array.from('abdefhijlm')
+    for (const name of skips) Object.assign(tree, folders(`/m/${name}`, 20, 1))
+    const levels = new Levels(tree)
+    const reads = new SiblingReads(() => 2, '/m')
+    const opened = await levels.walked(reads, '/m', Infinity, skips)
+    expect(reads.pending.size).toBeLessThanOrEqual(2 * LISTINGS_HELD + 1)
+    await reads.close()
+    expect(opened).toEqual(['/m', ...Array.from('cgknopqrst', (name) => `/m/${name}`)])
+    expect(new Set(levels.asked).size).toBe(levels.asked.length)
+    // Two read ahead, and the one the walk waits for beside them.
+    expect(levels.peak).toBeLessThanOrEqual(3)
+    expect(levels.open).toBe(0)
+  })
+
+  it('lets go of the listings the walk went past', async () => {
+    const mount = new Mount()
+    const names = Array.from({ length: 40 }, (_, i) => `f${String(i).padStart(2, '0')}`)
+    const read: ReadTree = async (path) => {
+      await new Promise((resolve) => setImmediate(resolve))
+      if (path.virtual === '/m')
+        return new Map(names.map((name) => [name, new FileStat({ name, type: DIR })]))
+      if (path.virtual === '/m/f01') throw eacces('/m/f01')
+      return new Map([['leaf', new FileStat({ name: 'leaf', type: FILE })]])
+    }
+    const logged: string[] = []
+    const stop = onLog('mirage.workspace.planner.walk', 'debug', (message) => logged.push(message))
+    const reads = new SiblingReads(() => 4, '/m')
+    try {
+      const [listing] = treeWalk(
+        read,
+        mount.readdir,
+        mount.stat,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        reads,
+      )
+      await listing(at('/m'))
+      for (const name of ['f00', 'f20', 'f38']) {
+        expect(await listing(at(`/m/${name}`))).toEqual([`/m/${name}/leaf`])
+        for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve))
+      }
+      expect(reads.pending.has('/m/f01')).toBe(false)
+    } finally {
+      await reads.close()
+      stop()
+    }
+    expect(logged.filter((message) => message.includes('went past'))).toHaveLength(1)
+  })
+
+  it('holds a few listings of an abandoned walk and ends them', async () => {
+    const levels = new Levels(folders('/m', 26, 2))
+    const mount = new Mount()
+    const reads = new SiblingReads(() => 2, '/m')
+    const [listing] = treeWalk(
+      levels.readTree,
+      mount.readdir,
+      mount.stat,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      reads,
+    )
+    await listing(at('/m'))
+    await listing(at('/m/a'))
+    for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve))
+    // Those two, and what the walk may hold of the folders after them.
+    expect(levels.asked).toHaveLength(2 + 2 * LISTINGS_HELD)
+    expect(reads.pending.size).toBe(2 * LISTINGS_HELD)
+    await reads.close()
+    expect(reads.pending.size).toBe(0)
+    expect(levels.open).toBe(0)
+  })
+
+  it('starts its own window at the next operand', async () => {
+    const levels = new Levels({
+      ...folders('/m/a', 2, 1),
+      ...folders('/m/b', 2, 2),
+      '/m': [],
+    })
+    const reads = new SiblingReads(() => 4, '/', 2)
+    for (const root of ['/m/a', '/m/b']) {
+      await reads.begin(root)
+      expect(await levels.walked(reads, root, 2)).toEqual([root, `${root}/a`, `${root}/b`])
+    }
+    await reads.close()
+    expect(levels.asked).toHaveLength(6)
+  })
+})
+
+it('says a mount lists locally only where its own store answers', () => {
+  const view = limits({ '/': -1 })
+  const local = { ...view, local: (path: string) => path.startsWith('/disk') }
+  for (const [mounts, disk] of [
+    [undefined, false],
+    [view, false],
+    [local, true],
+  ] as const) {
+    expect(listsLocally(mounts, at('/disk/a'))).toBe(disk)
+    expect(listsLocally(mounts, at('/s3/a'))).toBe(false)
+  }
+})
