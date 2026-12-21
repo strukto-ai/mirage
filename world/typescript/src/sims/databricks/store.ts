@@ -28,7 +28,9 @@ export interface NodeRow {
 }
 
 export function bytesOf(row: NodeRow): Buffer {
-  return row.data === null ? Buffer.alloc(0) : Buffer.from(row.data)
+  return row.data === null
+    ? Buffer.alloc(0)
+    : Buffer.from(row.data.buffer, row.data.byteOffset, row.data.byteLength)
 }
 
 // posixpath.normpath("/" + path.strip("/")), which collapses "//" and resolves
@@ -156,21 +158,74 @@ export async function deleteNode(db: Db, tenant: string, path: string): Promise<
   deleteOne(db, tenant, norm(path))
 }
 
-// Children of one directory, files before directories and each in insertion
-// order, which is the order the two python dicts iterated in. Only rows under
-// the directory's own prefix are read; `parentOf` still decides.
-export async function childrenOf(db: Db, tenant: string, path: string): Promise<NodeRow[]> {
+export interface ChildMeta {
+  path: string
+  isDirectory: boolean
+  fileSize: number
+  lastModified: number
+  seq: number
+}
+
+export interface ChildCursor {
+  isDirectory: boolean
+  seq: number
+  path: string
+}
+
+interface ChildMetaRow {
+  path: string
+  isDirectory: number
+  fileSize: number
+  lastModified: number
+  seq: number
+}
+
+// Direct children of one directory, files before directories and each in
+// insertion order (with path as deterministic tie-breaker). Queries metadata
+// only (`length(data)`) and filters direct children + cursor + LIMIT in SQLite
+// so listing never loads file BLOBs or nested descendants.
+export async function listChildrenPage(
+  db: Db,
+  tenant: string,
+  path: string,
+  limit: number,
+  cursor: ChildCursor | null,
+): Promise<{ rows: ChildMeta[]; hasMore: boolean }> {
   const at = norm(path)
-  const rows =
-    at === '/'
-      ? all<Row>(db, `${NODE} WHERE tenant = ? ORDER BY seq`, tenant)
-      : all<Row>(
-          db,
-          `${NODE} WHERE tenant = ? AND substr(path, 1, length(?)) = ? ORDER BY seq`,
-          tenant,
-          `${at}/`,
-          `${at}/`,
-        )
-  const kids = rows.map(toNode).filter((r) => r.path !== '/' && parentOf(r.path) === at)
-  return [...kids.filter((r) => !r.isDirectory), ...kids.filter((r) => r.isDirectory)]
+  const params: Array<string | number> = [tenant]
+  let scopeSql: string
+  if (at === '/') {
+    scopeSql = "path != '/' AND instr(substr(path, 2), '/') = 0"
+  } else {
+    const prefix = `${at}/`
+    const upper = `${at}0`
+    scopeSql = "path >= ? AND path < ? AND instr(substr(path, length(?) + 1), '/') = 0"
+    params.push(prefix, upper, prefix)
+  }
+  let cursorSql = ''
+  if (cursor !== null) {
+    const dirFlag = cursor.isDirectory ? 1 : 0
+    cursorSql =
+      ' AND (isDirectory > ? OR (isDirectory = ? AND (seq > ? OR (seq = ? AND path > ?))))'
+    params.push(dirFlag, dirFlag, cursor.seq, cursor.seq, cursor.path)
+  }
+  params.push(limit + 1)
+  const rows = all<ChildMetaRow>(
+    db,
+    'SELECT path, isDirectory, COALESCE(length(data), 0) AS fileSize, lastModified, seq ' +
+      `FROM DatabricksNode WHERE tenant = ? AND ${scopeSql}${cursorSql} ` +
+      'ORDER BY isDirectory ASC, seq ASC, path ASC LIMIT ?',
+    ...params,
+  )
+  const hasMore = rows.length > limit
+  const page = (hasMore ? rows.slice(0, limit) : rows).map((r) => ({
+    ...r,
+    isDirectory: r.isDirectory === 1,
+  }))
+  return { rows: page, hasMore }
+}
+
+export async function hasChildren(db: Db, tenant: string, path: string): Promise<boolean> {
+  const { rows } = await listChildrenPage(db, tenant, path, 1, null)
+  return rows.length > 0
 }

@@ -12,6 +12,9 @@
 CREATE TABLE "DifyDocument" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,
+  -- Dataset this document belongs to. Null preserves legacy fixtures that
+  -- omit datasetId and are queried through the built-in legacy dataset IDs.
+  "datasetId" TEXT,
   "name" TEXT NOT NULL,
   -- The virtual path this document maps to. Null means the document has no
   -- slug metadata and falls back to its name, which CHANGELOG.md exercises.
@@ -31,6 +34,7 @@ CREATE TABLE "DifyDocument" (
   "seq" INTEGER NOT NULL,
   PRIMARY KEY ("tenant", "id")
 );
+CREATE INDEX "DifyDocument_tenant_datasetId_idx" ON "DifyDocument" ("tenant", "datasetId");
 
 -- A chunk of a document, in line order: reading a file rejoins the segments
 -- with newlines, so seq is what makes the rendered file deterministic.
@@ -39,6 +43,8 @@ CREATE TABLE "DifySegment" (
   "tenant" TEXT NOT NULL,
   "documentId" TEXT NOT NULL,
   "content" TEXT NOT NULL,
+  "status" TEXT NOT NULL DEFAULT 'completed',
+  "enabled" BOOLEAN NOT NULL DEFAULT true,
   "seq" INTEGER NOT NULL,
   CONSTRAINT "segments" FOREIGN KEY ("tenant", "documentId") REFERENCES "DifyDocument" ("tenant", "id")
 );
@@ -47,13 +53,18 @@ CREATE INDEX "DifySegment_tenant_documentId_idx" ON "DifySegment" ("tenant", "do
 CREATE TABLE "DifyRetrievalRule" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,
+  -- Dataset this rule belongs to; null matches legacy dataset IDs only.
+  "datasetId" TEXT,
   -- Space-separated lowercase substrings. The rule fires when the lowercased
   -- query contains any of them, and the lowest seq that fires wins, which is
   -- what the python if/elif chain did.
   "keywords" TEXT NOT NULL,
+  -- Optional retrieval search_method pin (null matches any valid method).
+  "searchMethod" TEXT,
   "seq" INTEGER NOT NULL,
   PRIMARY KEY ("tenant", "id")
 );
+CREATE INDEX "DifyRetrievalRule_tenant_datasetId_idx" ON "DifyRetrievalRule" ("tenant", "datasetId");
 
 CREATE TABLE "DifyRetrievalHit" (
   "pk" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,

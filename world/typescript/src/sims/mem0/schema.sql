@@ -6,7 +6,9 @@
 CREATE TABLE "Mem0Memory" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,
-  "userId" TEXT NOT NULL,
+  "userId" TEXT,
+  "agentId" TEXT,
+  "runId" TEXT,
   "memory" TEXT NOT NULL,
   "metadataJson" TEXT NOT NULL,
   "createdAt" TEXT NOT NULL,
@@ -18,3 +20,5 @@ CREATE TABLE "Mem0Memory" (
   PRIMARY KEY ("tenant", "id")
 );
 CREATE INDEX "Mem0Memory_tenant_userId_idx" ON "Mem0Memory" ("tenant", "userId");
+CREATE INDEX "Mem0Memory_tenant_agentId_idx" ON "Mem0Memory" ("tenant", "agentId");
+CREATE INDEX "Mem0Memory_tenant_runId_idx" ON "Mem0Memory" ("tenant", "runId");

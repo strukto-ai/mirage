@@ -16,7 +16,9 @@ import type { JsonValue } from '../../engine/index.ts'
 
 export interface MemoryRow {
   id: string
-  userId: string
+  userId: string | null
+  agentId: string | null
+  runId: string | null
   memory: string
   metadataJson: string
   createdAt: string
