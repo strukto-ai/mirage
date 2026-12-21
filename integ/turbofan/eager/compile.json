@@ -44,6 +44,20 @@
           "max": 112
         }
       }
+    },
+    {
+      "id": "turbofan_eager_gh",
+      "seq": 120000140,
+      "command": "version=$(gh version) && [[ $version == 'gh version '*' (Mirage)' ]]",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": "",
+        "rss": {
+          "min": 8,
+          "max": 112
+        }
+      }
     }
   ]
 }

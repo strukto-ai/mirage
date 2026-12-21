@@ -4764,7 +4764,8 @@
       ],
       "clis": [
         "ast-grep",
-        "pdftotext"
+        "pdftotext",
+        "gh"
       ],
       "mounts": [
         {

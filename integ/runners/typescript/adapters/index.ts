@@ -303,18 +303,14 @@ export function runId(): string {
 /**
  * Install the CLIs a mount-backed target declares.
  *
- * `git`, `search`, `office`, `pdftotext` and `pdfinfo` talk to no API: git
- * reads a repository out of a mount, search asks a mount's own search, office
- * edits workbooks on one and the PDF tools read files on one, which is what
- * makes them installable from a bare name with no config at all, where every other one needs its mock service
- * to hand over both the tree and the credentials pointing at itself.
+ * These CLIs can run without a service. The local gh account is only for
+ * offline commands such as `gh version`.
  */
-function installLocalClis(
-  ws: { registerCli: (name: string, spec: unknown) => void },
-  target: Target,
-): void {
+function installLocalClis(ws: Workspace, target: Target): void {
   if (target.clis?.includes('ast-grep') === true) ws.registerCli('ast-grep', AST_GREP)
   if (target.clis?.includes('git') === true) ws.registerCli('git', GIT)
+  if (target.clis?.includes('gh') === true)
+    ws.registerCli('gh', GH, { token: 'ghp-integ', base_url: 'https://github.invalid' })
   if (target.clis?.includes('search') === true) ws.registerCli('search', SEARCH)
   if (target.clis?.includes('officecli') === true) ws.registerCli('officecli', OFFICECLI)
   if (target.clis?.includes('pdftotext') === true) ws.registerCli('pdftotext', PDFTOTEXT)
