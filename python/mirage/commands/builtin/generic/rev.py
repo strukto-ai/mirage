@@ -11,6 +11,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
 from mirage.rs.stream import run_stream
+from mirage.shell.bytes import utf8_locale
 from mirage.types import PathSpec, PolymorphicReadFn, StatFn
 
 
@@ -39,7 +40,8 @@ async def rev_generic(
     io = IOResult()
     read = stdin_stream(stream, ctx.stdin, dash=False)
     zero = FlagView(ctx.flags, spec=SPECS["rev"]).as_bool("zero")
-    each = partial(run_stream, "rev", {"zero": True} if zero else {})
+    ascii_only = not utf8_locale(ctx.env, unset=True)
+    each = partial(run_stream, "rev", {"zero": zero, "ascii_only": ascii_only})
     output = per_operand(readable, read, ctx.stdin, io, "rev", each)
     return await errors_first((output, io), err)
 

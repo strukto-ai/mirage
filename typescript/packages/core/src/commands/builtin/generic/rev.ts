@@ -18,6 +18,7 @@ import type { CommandFnResult, Context } from '../../config.ts'
 import { stdinStat, stdinStream } from '../utils/stream.ts'
 import { errorsFirst, operandsIo, perOperand, splitReadable } from '../utils/operands.ts'
 import { runStream } from '../../../rs/stream.ts'
+import { utf8Locale } from '../../../shell/bytes.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 
@@ -33,7 +34,7 @@ export async function revGeneric(
   stream = stdinStream(stream, ctx.stdin, false, false)
   const io = new IOResult()
   const zero = new FlagView(ctx.flags, specOf('rev')).asBool('zero')
-  const config = zero ? { zero: true } : {}
+  const config = { zero, ascii_only: !utf8Locale(ctx.env, true) }
   const each = (source: ByteSource) => runStream('rev', config, source, ctx.signal)
   return errorsFirst([perOperand(readable, stream, ctx.stdin, io, 'rev', each), io], err)
 }

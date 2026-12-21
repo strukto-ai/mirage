@@ -33,30 +33,24 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     }))
 }
 
-/// The -d list, one delimiter per byte as GNU reads it: `\n`, `\t` and
-/// `\\` stand for those bytes and `\0` for no delimiter, and any other
-/// backslash is itself. An empty list is one empty delimiter.
 fn delimiters(raw: &[u8]) -> Vec<Option<u8>> {
     let mut list = Vec::new();
-    let mut at = 0;
-    while at < raw.len() {
-        let escaped = match (raw[at], raw.get(at + 1)) {
-            (b'\\', Some(b'n')) => Some(Some(b'\n')),
-            (b'\\', Some(b't')) => Some(Some(b'\t')),
-            (b'\\', Some(b'\\')) => Some(Some(b'\\')),
-            (b'\\', Some(b'0')) => Some(None),
-            _ => None,
+    let mut bytes = raw.iter().copied();
+    while let Some(byte) = bytes.next() {
+        let delimiter = match byte {
+            b'\\' => match bytes.next() {
+                Some(b'0') => None,
+                Some(b'b') => Some(0x08),
+                Some(b'f') => Some(0x0c),
+                Some(b'n') => Some(b'\n'),
+                Some(b'r') => Some(b'\r'),
+                Some(b't') => Some(b'\t'),
+                Some(b'v') => Some(0x0b),
+                escaped => Some(escaped.unwrap_or(b'\\')),
+            },
+            byte => Some(byte),
         };
-        match escaped {
-            Some(delimiter) => {
-                list.push(delimiter);
-                at += 2;
-            }
-            None => {
-                list.push(Some(raw[at]));
-                at += 1;
-            }
-        }
+        list.push(delimiter);
     }
     if list.is_empty() {
         list.push(None);
