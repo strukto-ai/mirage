@@ -44,11 +44,19 @@ def inherit_pipe_reader(
         _READERS[reader] = pipe
 
 
-def mark_pipe_reader_draining(stdin: ByteSource | None) -> None:
-    """Record EOF intent only once the consumer has selected stdin."""
+def mark_pipe_reader_draining(
+    stdin: ByteSource | None,
+) -> Callable[[], None] | None:
+    """Mark a live EOF consumer until it exits, even on shared stdin."""
     pipe = _pipe_reader_of(stdin)
-    if pipe is not None and not pipe.closed_reader:
-        pipe.drains_to_eof = True
+    if pipe is None or pipe.closed_reader:
+        return None
+    pipe.drains_to_eof = True
+
+    def release() -> None:
+        pipe.drains_to_eof = False
+
+    return release
 
 
 class PipeConsole(JobConsole):

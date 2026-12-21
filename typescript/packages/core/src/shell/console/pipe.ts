@@ -35,10 +35,14 @@ export function inheritPipeReader(stdin: ByteSource, reader: AsyncIterable<Uint8
   if (pipe !== null) READERS.set(reader, pipe)
 }
 
-/** Record EOF intent only once the consumer has selected stdin. */
-export function markPipeReaderDraining(stdin: ByteSource | null): void {
+/** Mark a live EOF consumer until it exits, even on shared stdin. */
+export function markPipeReaderDraining(stdin: ByteSource | null): (() => void) | undefined {
   const pipe = pipeReaderOf(stdin)
-  if (pipe !== null && !pipe.closedReader) pipe.drainsToEof = true
+  if (pipe === null || pipe.closedReader) return undefined
+  pipe.drainsToEof = true
+  return () => {
+    pipe.drainsToEof = false
+  }
 }
 
 /**

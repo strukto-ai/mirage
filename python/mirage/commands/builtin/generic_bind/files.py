@@ -1300,6 +1300,8 @@ def command_files(
         and session is not None
         and waits is not None
         and session.job_output is waits.output
+        and session.exec_stdout is None
+        and session.exec_stderr is None
         and len(paths) == 1
         and paths[0].pattern is None
         and not crossing

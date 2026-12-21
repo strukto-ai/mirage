@@ -63,12 +63,27 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> CatFlags:
     )
 
 
+def wants_display(parsed: CatFlags) -> bool:
+    """Whether cat rewrites bytes for display."""
+    return any(
+        (
+            parsed.number_lines,
+            parsed.number_nonblank,
+            parsed.show_ends,
+            parsed.squeeze_blank,
+            parsed.show_tabs,
+            parsed.show_nonprinting,
+        )
+    )
+
+
 async def cat_generic(
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
     stat: StatFn,
     stream: PolymorphicReadFn,
+    parsed: CatFlags | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run cat over resolved operands, GNU semantics; mirrors catGeneric.
 
@@ -86,20 +101,12 @@ async def cat_generic(
         stat (StatFn): Bound stat called as ``stat(path)``.
         stream (PolymorphicReadFn): Bound reader called as
             ``stream(path)``.
+        parsed (CatFlags | None): flags already parsed by the builder.
     """
     stat = stdin_stat(stat)
     stream = stdin_stream(stream, ctx.stdin)
-    parsed = parse_flags(ctx.flags)
-    wants_display = any(
-        (
-            parsed.number_lines,
-            parsed.number_nonblank,
-            parsed.show_ends,
-            parsed.squeeze_blank,
-            parsed.show_tabs,
-            parsed.show_nonprinting,
-        )
-    )
+    parsed = parsed if parsed is not None else parse_flags(ctx.flags)
+    display = wants_display(parsed)
     read = normalized_read(stream)
     if paths:
         devices: set[str] = set()
@@ -132,11 +139,11 @@ async def cat_generic(
             return reported_stream(source, io, p, "cat")
 
         source: ByteSource = in_order(order, io, output)
-        if wants_display:
+        if display:
             return display_lines(source, parsed), io
         return source, io
     source = resolve_source(ctx.stdin)
-    if wants_display:
+    if display:
         return display_lines(source, parsed), IOResult()
     return source, IOResult()
 

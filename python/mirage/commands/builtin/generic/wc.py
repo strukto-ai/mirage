@@ -792,9 +792,8 @@ async def wc_generic(
         if parsed.bytes_ and shown_counts(parsed) == 1
         else None
     )
+    release = mark_pipe_reader_draining(ctx.stdin) if left is None else None
     try:
-        if left is None:
-            mark_pipe_reader_draining(ctx.stdin)
         counts = (
             WCCounts(bytes_=left)
             if left is not None
@@ -810,6 +809,9 @@ async def wc_generic(
             exit_code=1,
             stderr=encode_text(fs_error_line("wc", _STDIN_NAME, exc)),
         )
+    finally:
+        if release is not None:
+            release()
     if parsed.total == "only":
         values = _selected_values(
             counts,

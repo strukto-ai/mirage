@@ -542,11 +542,13 @@ async def test_redirected_copy_does_not_share_the_stage_pipe():
             "x65537\n",
             "",
         )
+        redirected = await ws.shell("{ exec > /out/other; cat /r/g; } | wc -c")
+        assert not await redirected.stderr_str()
         assert vfs.pipe_copies == ["/r/f"]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("writer", ["cat", "tail -n +1"])
+@pytest.mark.parametrize("writer", ["cat", "cat -u", "tail -n +1"])
 async def test_a_direct_copy_stops_before_fetching_bytes_that_cannot_fit(
     writer,
 ):

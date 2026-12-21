@@ -1130,6 +1130,8 @@ export function commandFiles(
   const copyPipe =
     pipeCopy !== null &&
     session?.jobOutput === waits?.output &&
+    session?.execStdout === null &&
+    session.execStderr === null &&
     paths.length === 1 &&
     paths[0]?.pattern === null &&
     !crossing

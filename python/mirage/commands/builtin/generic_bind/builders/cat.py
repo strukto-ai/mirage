@@ -14,7 +14,11 @@
 
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.aggregators import concat_aggregate
-from mirage.commands.builtin.generic.cat import cat_generic
+from mirage.commands.builtin.generic.cat import (
+    cat_generic,
+    parse_flags,
+    wants_display,
+)
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
     command_files,
@@ -32,8 +36,11 @@ async def cat(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
+    parsed = parse_flags(ctx.flags)
     files = command_files(
-        ctx, paths, pipe_copy="follow_reader" if not ctx.flags else None
+        ctx,
+        paths,
+        pipe_copy=None if wants_display(parsed) else "follow_reader",
     )
     resolved = await resolve_or_empty(files, paths)
     await files.read_many(resolved)
@@ -43,6 +50,7 @@ async def cat(
         ctx,
         dir_aware_stat(files, ctx),
         files.read,
+        parsed,
     )
 
 

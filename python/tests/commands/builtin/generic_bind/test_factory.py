@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+
 import pytest
 
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
@@ -91,25 +93,38 @@ async def test_a_builder_with_no_workspace_files_is_refused():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("invalid", [False, True])
-async def test_wc_marks_its_pipe_only_when_it_counts_stdin(invalid):
+@pytest.mark.parametrize("outcome", ["complete", "invalid", "cancel"])
+async def test_wc_marks_its_pipe_only_when_it_counts_stdin(outcome):
+    invalid = outcome == "invalid"
     pipe = PipeConsole()
     writer = pipe.pipe_for(Channel.STDOUT)
     assert writer is not None
+    flags = {"bytes": True, "total": "bogus"} if invalid else {"bytes": True}
+    task = asyncio.ensure_future(
+        generic("wc").fn(
+            None,
+            [],
+            [],
+            Context(
+                stdin=SharedInput(pipe.stream()),
+                flags=flags,
+                vfs=Files(_nothing, log_ops=False),
+            ),
+        )
+    )
+    if not invalid:
+        await asyncio.wait_for(writer.asked(), timeout=5)
+        assert writer.drains_to_eof
+    if outcome == "cancel":
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not writer.drains_to_eof
+        return
     await pipe.emit(Channel.STDOUT, b"abc")
     pipe.end()
-    flags = {"bytes": True, "total": "bogus"} if invalid else {"bytes": True}
-    stdout, io = await generic("wc").fn(
-        None,
-        [],
-        [],
-        Context(
-            stdin=SharedInput(pipe.stream()),
-            flags=flags,
-            vfs=Files(_nothing, log_ops=False),
-        ),
-    )
-    assert writer.drains_to_eof is not invalid
+    stdout, io = await task
+    assert not writer.drains_to_eof
     assert io.exit_code == (1 if invalid else 0)
     assert await materialize(stdout) == (b"" if invalid else b"3\n")
 

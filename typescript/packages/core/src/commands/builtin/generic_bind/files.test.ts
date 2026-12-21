@@ -638,21 +638,26 @@ it('keeps a redirected copy independent of the stage pipe', async () => {
     '{ cat /r/g > /out/saved & wait; cat /r/f; } | head -c1; wc -c < /out/saved',
   )
   expect([DEC.decode(out.stdout), DEC.decode(out.stderr)]).toEqual(['x65537\n', ''])
+  const redirected = await ws.shell('{ exec > /out/other; cat /r/g; } | wc -c')
+  expect(DEC.decode(redirected.stderr)).toBe('')
   expect(vfs.pipeCopies).toEqual(['/r/f'])
 })
 
-it.each(['cat', 'tail -n +1'])('stops %s before fetching bytes that cannot fit', async (writer) => {
-  const vfs = new WindowedRAM()
-  vfs.store.files.set('/f', ENC.encode('x'.repeat(65537)))
-  const ws = new Workspace({ '/r': vfs })
-  open.push(ws)
-  const out = await ws.shell(`set -o pipefail; ${writer} /r/f | head -c1`)
-  expect([DEC.decode(out.stdout), DEC.decode(out.stderr), out.exitCode]).toEqual(['x', '', 141])
-  expect(vfs.fetched).toBe(1)
-  const full = await ws.shell(`${writer} /r/f | wc -c`)
-  expect([DEC.decode(full.stdout), full.exitCode]).toEqual(['65537\n', 0])
-  expect(vfs.fetched).toBe(3)
-})
+it.each(['cat', 'cat -u', 'tail -n +1'])(
+  'stops %s before fetching bytes that cannot fit',
+  async (writer) => {
+    const vfs = new WindowedRAM()
+    vfs.store.files.set('/f', ENC.encode('x'.repeat(65537)))
+    const ws = new Workspace({ '/r': vfs })
+    open.push(ws)
+    const out = await ws.shell(`set -o pipefail; ${writer} /r/f | head -c1`)
+    expect([DEC.decode(out.stdout), DEC.decode(out.stderr), out.exitCode]).toEqual(['x', '', 141])
+    expect(vfs.fetched).toBe(1)
+    const full = await ws.shell(`${writer} /r/f | wc -c`)
+    expect([DEC.decode(full.stdout), full.exitCode]).toEqual(['65537\n', 0])
+    expect(vfs.fetched).toBe(3)
+  },
+)
 
 it.each(['wc -l', 'sha256sum', 'md5'])(
   'keeps the ordinary read path when %s feeds a pipe',

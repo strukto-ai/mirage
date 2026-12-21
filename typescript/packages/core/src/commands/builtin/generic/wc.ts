@@ -499,8 +499,9 @@ export async function wcGeneric(
     parsed.bytes && !(parsed.lines || parsed.words || parsed.chars || parsed.maxLineLength)
       ? await countedBySeek(ctx.stdin, mountsOf(ctx))
       : null
+  const release =
+    left === null && ctx.signal?.aborted !== true ? markPipeReaderDraining(ctx.stdin) : undefined
   try {
-    if (left === null && ctx.signal?.aborted !== true) markPipeReaderDraining(ctx.stdin)
     counts =
       left !== null
         ? { lines: 0, words: 0, bytes: left, chars: 0, maxLineLength: 0 }
@@ -512,6 +513,8 @@ export async function wcGeneric(
     // and the error naming it as standard input.
     counts = { lines: 0, words: 0, bytes: 0, chars: 0, maxLineLength: 0 }
     io = new IOResult({ exitCode: 1, stderr: encodeText(fsErrorLine('wc', STDIN_NAME, e)) })
+  } finally {
+    release?.()
   }
   const values = selectedValues(counts, parsed)
   if (parsed.total === 'only') {
