@@ -791,6 +791,7 @@ class ShortcutRAMVFS(RAMVFS):
     def __init__(self, spec: dict[str, Any]) -> None:
         super().__init__()
         self.search_covers_tree = spec.get("search_covers_tree", False)
+        self.search_limit = spec.get("search_limit")
         self.caches_reads = not self.search_covers_tree
         self.native_link = spec.get("native_link")
         self.asked: list[str] = []
@@ -867,6 +868,17 @@ class ShortcutRAMVFS(RAMVFS):
                 self.asked.append("follow_closed")
 
         return stream()
+
+
+class PathOnlyRAMVFS(ShortcutRAMVFS):
+    """A remote index that returns paths in walk order and no matching lines."""
+
+    local = False
+    bounded_read_ahead = True
+    search_in_walk_order = True
+
+    def supports(self, name: str) -> bool:
+        return name != "lines_containing" and super().supports(name)
 
 
 class IndexedRAMVFS(RAMVFS):
@@ -1100,6 +1112,8 @@ class FailingRAMVFS(RAMVFS):
 async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
     kind = spec["vfs"]
     if kind == "shortcuts":
+        if spec.get("path_only"):
+            return PathOnlyRAMVFS(spec)
         return ShortcutRAMVFS(spec)
     if kind == "indexed":
         return IndexedRAMVFS(spec)

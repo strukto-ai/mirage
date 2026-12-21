@@ -279,7 +279,7 @@ function linked(links: LinkView | undefined, virtual: string): boolean {
 }
 
 /**
- * Reads that stop each walk at its mount's `walkLimit`. A file counts
+ * Readers for ordinary walks and for complete path-only index answers. A file counts
  * once against the deepest walked operand above it, so a file named as an
  * operand counts nothing; the one past the limit throws WalkLimitError in its
  * place, and grep or rg stops walking the directory. The charge is returned
@@ -287,6 +287,7 @@ function linked(links: LinkView | undefined, virtual: string): boolean {
  * of a read; a file the search rules out is never read, so it costs nothing.
  * It answers how many more files the walk may read under that operand, null
  * for no cap, so what the search hands over is never fetched past the limit.
+ * The last reader charges path-only hits like current indexed candidates.
  * Mirrors Python's `capped_reads`.
  */
 export function cappedReads(
@@ -295,7 +296,7 @@ export function cappedReads(
   mounts: MountView | undefined,
   links?: LinkView,
   chargeWalkRead?: WalkCharge,
-): [ReadStreamFn, (p: PathSpec, batch: FileBatch | null) => number | null] {
+): [ReadStreamFn, (p: PathSpec, batch: FileBatch | null) => number | null, ReadStreamFn] {
   const limits = new Map<string, number>()
   const indexedLimits = new Map<string, number>()
   if (mounts?.walkLimit !== undefined) {
@@ -324,11 +325,12 @@ export function cappedReads(
   const taken = new Map<string, number>()
   const indexedTaken = new Map<string, number>()
   const charged = new Set<string>()
-  const charge = (p: PathSpec, batch: FileBatch | null): number | null => {
+  const charge = (p: PathSpec, batch: FileBatch | null, indexed = false): number | null => {
     if (named.has(p.virtual)) return null
     for (const d of capped) {
       if (!p.virtual.startsWith(`${rstripSlash(d.virtual)}/`)) continue
-      const separate = indexedLimits.has(d.virtual) && batch?.candidatesCurrent(p) === true
+      const separate =
+        indexedLimits.has(d.virtual) && (indexed || batch?.candidatesCurrent(p) === true)
       const limit = (separate ? indexedLimits : limits).get(d.virtual) ?? -1
       const counts = separate ? indexedTaken : taken
       let count = counts.get(d.virtual) ?? 0
@@ -346,14 +348,12 @@ export function cappedReads(
     }
     return null
   }
-  if (capped.length === 0) return [stream, charge]
-  return [
-    async function* (p: PathSpec): AsyncIterable<Uint8Array> {
-      charge(p, null)
-      yield* stream(p)
-    },
-    charge,
-  ]
+  if (capped.length === 0) return [stream, charge, stream]
+  async function* read(p: PathSpec, indexed = false): AsyncIterable<Uint8Array> {
+    charge(p, null, indexed)
+    yield* stream(p)
+  }
+  return [read, charge, indexedLimits.size ? (p) => read(p, true) : read]
 }
 
 /**
@@ -1203,7 +1203,7 @@ async function searchInputs(
     grep?.dereference === true ? links : undefined,
     ctx.chargeWalkRead,
   )
-  const [stream, charge] = walk.capped
+  const [stream, charge, indexedRead] = walk.capped
   const grouped = lookup === 'grouped'
   const legacy = files.answers('files_containing')
   const narrows = legacy || crossesMounts(ctx)
@@ -1326,7 +1326,7 @@ async function searchInputs(
     if (tree !== null) {
       if (!files.answers('search_in_walk_order') && !files.answers('bounded_read_ahead')) {
         // A legacy index may include backend-native symlinks.
-        return inputs(stream, undefined, (path) => tree.get(path.virtual) ?? [])
+        return inputs(indexedRead, undefined, (path) => tree.get(path.virtual) ?? [])
       }
       const budget = new YieldBudget(files.signal)
       const candidateStat = async (path: PathSpec): Promise<FileStat | null> => {
@@ -1342,7 +1342,7 @@ async function searchInputs(
           type: directory ? FileType.DIRECTORY : FileType.FILE,
         })
       }
-      return inputs(stream, candidateStat, (path) => tree.get(path.virtual) ?? [])
+      return inputs(indexedRead, candidateStat, (path) => tree.get(path.virtual) ?? [])
     }
   }
 

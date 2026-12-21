@@ -458,6 +458,34 @@ it.each([
   },
 )
 
+it.each(['grep -rl', 'rg -l'])('caps path-only reads and prefetch: %s', async (command) => {
+  for (const walkLimit of [-1, 0, 1000]) {
+    const vfs = new LegacyBatchRAM(true)
+    vfs.searchLimit = 2
+    vfs.walkLimit = walkLimit
+    const listed = vi.spyOn(vfs, 'readTree')
+    const name = command.startsWith('grep') ? 'grep' : 'rg'
+    expect(await run(vfs, `${command} ada /d`)).toEqual([
+      '/d/a.txt\n/d/sub/d.txt\n',
+      `${name}: /d: stopped after 2 files (search_limit); narrow the path\n`,
+      2,
+    ])
+    expect(vfs.batches).toEqual([['/d/a.txt', '/d/sub/d.txt']])
+    expect(listed).not.toHaveBeenCalled()
+    expect(vfs.reads).toEqual([])
+  }
+})
+
+it.each(['grep -rl', 'rg -l'])('reads no hit at a zero path-only limit: %s', async (command) => {
+  const vfs = new LegacyBatchRAM(true)
+  vfs.searchLimit = 0
+  const [out, err, code] = await run(vfs, `${command} ada /d`)
+  expect([out, code]).toEqual(['', 2])
+  expect(err).toContain('search_limit')
+  expect(vfs.batches).toEqual([])
+  expect(vfs.reads).toEqual([])
+})
+
 it.each(['grep -rnT ada /d', 'grep -rb --initial-tab ada /d'])(
   'sizes legacy grep initial tabs to each file: %s',
   async (line) => {

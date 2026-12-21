@@ -199,6 +199,7 @@ interface MountSpecJson {
   pinned_files?: Record<string, string>
   write_on_batch_hit?: Record<string, string | null>
   search_covers_tree?: boolean
+  path_only?: boolean
   native_link?: string
   walk_limit?: number
   search_limit?: number
@@ -758,6 +759,7 @@ async function ensureMongo(): Promise<void> {
 class ShortcutRAMVFS extends RAMVFS {
   override readonly cachesReads: boolean
   override readonly searchCoversTree: boolean
+  override readonly searchLimit: number | null
   readonly asked: string[] = []
 
   private readonly nativeLink: string | undefined
@@ -765,6 +767,7 @@ class ShortcutRAMVFS extends RAMVFS {
   constructor(spec: MountSpecJson) {
     super()
     this.searchCoversTree = spec.search_covers_tree ?? false
+    this.searchLimit = spec.search_limit ?? null
     this.cachesReads = !this.searchCoversTree
     this.nativeLink = spec.native_link
   }
@@ -874,6 +877,17 @@ class ShortcutRAMVFS extends RAMVFS {
       }
     }
     return Promise.resolve(stream())
+  }
+}
+
+/** A remote index that returns paths in walk order and no matching lines. */
+class PathOnlyRAMVFS extends ShortcutRAMVFS {
+  override readonly local = false
+  override readonly boundedReadAhead = true
+  override readonly searchInWalkOrder = true
+
+  override supports(name: string): boolean {
+    return name !== 'lines_containing' && super.supports(name)
   }
 }
 
@@ -1109,7 +1123,9 @@ class FailingRAMVFS extends RAMVFS {
 }
 
 async function buildVfs(spec: MountSpecJson, runId: string): Promise<BaseVFS> {
-  if (spec.vfs === 'shortcuts') return new ShortcutRAMVFS(spec)
+  if (spec.vfs === 'shortcuts') {
+    return spec.path_only ? new PathOnlyRAMVFS(spec) : new ShortcutRAMVFS(spec)
+  }
   if (spec.vfs === 'indexed') return new IndexedRAMVFS(spec)
   if (spec.vfs === 'sizeless') return new SizelessRAMVFS()
   if (spec.vfs === 'ram') {

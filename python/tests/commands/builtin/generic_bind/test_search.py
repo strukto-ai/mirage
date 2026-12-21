@@ -472,6 +472,31 @@ def test_legacy_hits_batch_across_folders_without_child_probes(line, ordered):
     assert vfs.batches == [["/d/a.txt", "/d/sub/d.txt", "/d/w.bin"]]
 
 
+@pytest.mark.parametrize("command", ["grep -rl", "rg -l"])
+@pytest.mark.parametrize("walk_limit", [-1, 0, 1000])
+def test_legacy_search_caps_reads_and_prefetch(command, walk_limit):
+    vfs = LegacyBatchRAM(ordered=True)
+    vfs.search_limit = 2
+    vfs.walk_limit = walk_limit
+    name = command.split()[0]
+    assert _run(vfs, f"{command} ada /d") == (
+        b"/d/a.txt\n/d/sub/d.txt\n",
+        f"{name}: /d: stopped after 2 files (search_limit); narrow the path\n".encode(),
+        2,
+    )
+    assert vfs.batches == [["/d/a.txt", "/d/sub/d.txt"]]
+    assert not vfs.listed and not vfs.reads
+
+
+@pytest.mark.parametrize("command", ["grep -rl", "rg -l"])
+def test_zero_legacy_search_limit_reads_no_file(command):
+    vfs = LegacyBatchRAM(ordered=True)
+    vfs.search_limit = 0
+    out, err, code = _run(vfs, f"{command} ada /d")
+    assert not out and code == 2 and b"search_limit" in err
+    assert not vfs.batches and not vfs.reads
+
+
 @pytest.mark.parametrize(
     "line", ["grep -rnT ada /d", "grep -rb --initial-tab ada /d"]
 )
@@ -1210,12 +1235,12 @@ def test_capped_reads_answers_the_files_the_walk_may_still_read() -> None:
     )
     walked = PathSpec.from_str_path("/db")
     a, b = (PathSpec.from_str_path(f"/db/{key}") for key in "ab")
-    _, charge = capped_reads(_no_bytes, [walked], mounts)
+    _, charge, _ = capped_reads(_no_bytes, [walked], mounts)
     assert charge(a, None) == 2
     assert charge(a, None) == 2
     assert charge(b, None) == 1
     shared: list[tuple[PathSpec, int, int, bool]] = []
-    _, charge = capped_reads(
+    _, charge, _ = capped_reads(
         _no_bytes,
         [walked],
         mounts,

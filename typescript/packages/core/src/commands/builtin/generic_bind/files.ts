@@ -391,9 +391,11 @@ export class ReadAhead {
   }
 
   /** Read a path-only answer as a single run across directories. */
-  readsTree(root: string, names: Iterable<string>): void {
+  readsTree(root: string, names: Iterable<string>, limit: number | null): void {
     this.readsEvery()
-    this.trees.push({ root, rows: new Map(), run: new Run(walkOrder(names), null, root) })
+    const run = new Run(walkOrder(names), null, limit === null ? root : null)
+    run.reach = limit ?? -1
+    this.trees.push({ root, rows: new Map(), run })
     if (this.trees.length > LISTINGS) this.trees.shift()
   }
 
@@ -1357,7 +1359,7 @@ export function commandFiles(
       ahead.readsEvery(reads ?? null)
     },
     readsTree: (root, names) => {
-      ahead.readsTree(root, names)
+      ahead.readsTree(root, names, mounts?.searchLimit?.(root) ?? null)
     },
     firstLines: guard((path: PathSpec, n: number) => window(path, n, 'first_lines', prefix)),
     lastLines: guard((path: PathSpec, n: number) => window(path, n, 'last_lines', suffix)),

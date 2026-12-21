@@ -224,14 +224,21 @@ def candidate_reads(
     return read
 
 
+type CappedReads = tuple[
+    ReadStreamFn,
+    Callable[[PathSpec, FileBatch | None], int | None],
+    ReadStreamFn,
+]
+
+
 def capped_reads(
     stream: ReadStreamFn,
     operands: list[PathSpec],
     mounts: MountView | None,
     links: LinkView | None = None,
     charge_walk_read: WalkCharge | None = None,
-) -> tuple[ReadStreamFn, Callable[[PathSpec, FileBatch | None], int | None]]:
-    """A read that stops each walk at its mount's ``walk_limit``.
+) -> CappedReads:
+    """Readers for ordinary walks and for complete path-only index answers.
 
     A file counts once against the deepest walked operand above it, so a
     file named as an operand counts nothing; the one past the limit
@@ -241,6 +248,7 @@ def capped_reads(
     search rules out is never read, so it costs nothing. It answers how
     many more files the walk may read under that operand, None for no
     cap, so what the search hands over is never fetched past the limit.
+    The last reader charges path-only hits like current indexed candidates.
 
     Args:
         stream (ReadStreamFn): the bound read op.
@@ -280,15 +288,16 @@ def capped_reads(
     taken: dict[tuple[str, bool], int] = {}
     charged: set[str] = set()
 
-    def charge(path: PathSpec, batch: FileBatch | None) -> int | None:
+    def charge(
+        path: PathSpec, batch: FileBatch | None, *, indexed: bool = False
+    ) -> int | None:
         if path.virtual in named:
             return None
         for d in capped:
             if path.virtual.startswith(d.virtual.rstrip("/") + "/"):
-                separate = (
-                    d.virtual in indexed_limits
-                    and batch is not None
-                    and batch.candidates_current(path)
+                separate = d.virtual in indexed_limits and (
+                    indexed
+                    or (batch is not None and batch.candidates_current(path))
                 )
                 key = (d.virtual, separate)
                 count = taken.get(key, 0)
@@ -311,10 +320,12 @@ def capped_reads(
         return None
 
     if not capped:
-        return stream, charge
+        return stream, charge, stream
 
-    async def read(path: PathSpec) -> AsyncIterator[bytes]:
-        charge(path, None)
+    async def read(
+        path: PathSpec, *, indexed: bool = False
+    ) -> AsyncIterator[bytes]:
+        charge(path, None, indexed=indexed)
         chunks = stream(path)
         try:
             async for chunk in chunks:
@@ -322,7 +333,11 @@ def capped_reads(
         finally:
             await close_quietly(chunks)
 
-    return read, charge
+    return (
+        read,
+        charge,
+        partial(read, indexed=True) if indexed_limits else read,
+    )
 
 
 async def _candidate_lines(
@@ -1241,10 +1256,7 @@ class SearchWalk:
     cursor: TreeCursor | None = None
     enabled = False
     quiet_prefix = False
-    capped: (
-        tuple[ReadStreamFn, Callable[[PathSpec, FileBatch | None], int | None]]
-        | None
-    ) = None
+    capped: CappedReads | None = None
 
     async def close(self) -> None:
         if self.cursor is not None:
@@ -1483,7 +1495,7 @@ async def search_inputs(
             links if grep is not None and grep.dereference else None,
             ctx.charge_walk_read,
         )
-    read, charge = walk.capped
+    read, charge, indexed_read = walk.capped
     grouped = lookup == "grouped"
     legacy = files.answers("files_containing")
     narrows = legacy or crosses_mounts(ctx)
@@ -1671,7 +1683,8 @@ async def search_inputs(
             ):
                 # A legacy index may include backend-native symlinks.
                 return inputs(
-                    read, listing=lambda p: legacy_tree.get(p.virtual, [])
+                    indexed_read,
+                    listing=lambda p: legacy_tree.get(p.virtual, []),
                 )
             budget = YieldBudget()
 
@@ -1691,7 +1704,9 @@ async def search_inputs(
                 )
 
             return inputs(
-                read, candidate_stat, lambda p: legacy_tree.get(p.virtual, [])
+                indexed_read,
+                candidate_stat,
+                lambda p: legacy_tree.get(p.virtual, []),
             )
 
     if (

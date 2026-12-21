@@ -431,17 +431,23 @@ class ReadAhead:
         self.reads = reads
         self.width = max(self.width, self.warm_width)
 
-    def reads_tree(self, root: str, names: Iterable[str]) -> None:
+    def reads_tree(
+        self, root: str, names: Iterable[str], limit: int | None
+    ) -> None:
         """Read a path-only answer as a single run across directories.
 
         Args:
             root (str): the virtual directory the answer covers.
             names (Iterable[str]): the files this walk will read.
+            limit (int | None): the indexed allowance, defaulting to the walk limit.
         """
         self.reads_every()
-        self.trees.append(
-            _Tree(root, {}, _Run(walk_order(names), folder=root))
-        )
+        run = _Run(walk_order(names))
+        if limit is None:
+            run.folder = root
+        else:
+            run.reach = limit
+        self.trees.append(_Tree(root, {}, run))
 
     def noted(self, found: list[PathSpec]) -> None:
         """Learn the operands a glob resolved to, in order.
@@ -1710,7 +1716,13 @@ def command_files(
         set_attrs=set_attrs,
         read_many=read_many,
         reads_every=ahead.reads_every,
-        reads_tree=ahead.reads_tree,
+        reads_tree=lambda root, names: ahead.reads_tree(
+            root,
+            names,
+            mounts.search_limit(root)
+            if mounts and mounts.search_limit
+            else None,
+        ),
         first_lines=lambda path, n: window(path, n, "first_lines", prefix),
         last_lines=lambda path, n: window(path, n, "last_lines", suffix),
         line_count=line_count,
