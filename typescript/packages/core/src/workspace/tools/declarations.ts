@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonObject } from '../../types.ts'
+import { decodedPart } from '../../core/openapi/spec.ts'
 import type { Operation } from './search/types.ts'
 import { isRecord } from '../../utils/records.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
@@ -54,7 +55,7 @@ export function localTarget(root: JsonObject, ref: unknown): unknown {
   if (typeof ref !== 'string' || !(ref + '/').startsWith('#/')) return undefined
   let node: unknown = root
   for (const part of ref.split('/').slice(1)) {
-    const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
+    const key = decodedPart(part).replaceAll('~1', '/').replaceAll('~0', '~')
     if (isRecord(node) && Object.hasOwn(node, key)) node = node[key]
     else if (Array.isArray(node) && /^(0|[1-9][0-9]{0,8})$/.test(key))
       node = (node as unknown[])[Number(key)]

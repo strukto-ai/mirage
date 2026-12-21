@@ -786,7 +786,7 @@ function child(
 }
 
 /** A pointer part percent-decoded (RFC 6901 in a URI fragment); one that is not valid UTF-8 stays as written. */
-function decodedPart(part: string): string {
+export function decodedPart(part: string): string {
   try {
     return decodeURIComponent(part)
   } catch (error) {

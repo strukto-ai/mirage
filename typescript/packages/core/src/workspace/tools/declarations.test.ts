@@ -25,7 +25,7 @@ function cli(schema: Record<string, JsonValue>): string {
 
 const DEFS: Record<string, JsonValue> = {
   Date: { type: 'object', properties: { year: { type: 'integer' } }, required: ['year'] },
-  'a/b~1c': { type: 'string' },
+  'a/b~1c d': { type: 'string' },
   Alias: { $ref: '#/$defs/Date' },
   Node: {
     type: 'object',
@@ -176,7 +176,7 @@ describe('declaration', () => {
   it.each<[Record<string, JsonValue>, string]>([
     [{ $ref: '#/$defs/Date' }, '{ year: number; }'],
     [{ anyOf: [{ $ref: '#/$defs/Date' }, { type: 'null' }] }, '{ year: number; } | null'],
-    [{ $ref: '#/$defs/a~1b~01c' }, 'string'],
+    [{ $ref: '#/$defs/a~1b~01c%20d' }, 'string'],
     [{ $ref: '#/$defs/Alias' }, '{ year: number; }'],
     [{ $ref: '#/$defs/Choice/anyOf/1' }, 'string'],
     [{ $ref: '#/$defs/Choice/anyOf/2' }, 'unknown'],

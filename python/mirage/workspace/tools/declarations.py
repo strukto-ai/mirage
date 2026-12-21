@@ -15,6 +15,7 @@
 import math
 import re
 from collections.abc import Mapping
+from urllib.parse import unquote
 
 from mirage.core.render.json import ecma_json_text
 from mirage.types import JsonValue
@@ -74,12 +75,13 @@ def local_target(
         return None
     node: JsonValue | Mapping[str, JsonValue] = root
     for part in ref.split("/")[1:]:
+        key = unquote(part).replace("~1", "/").replace("~0", "~")
         if isinstance(node, Mapping):
-            node = node.get(part.replace("~1", "/").replace("~0", "~"))
+            node = node.get(key)
         elif isinstance(node, list) and re.fullmatch(
-            r"0|[1-9][0-9]{0,8}", part
+            r"0|[1-9][0-9]{0,8}", key
         ):
-            node = node[int(part)] if int(part) < len(node) else None
+            node = node[int(key)] if int(key) < len(node) else None
         else:
             return None
     return node
