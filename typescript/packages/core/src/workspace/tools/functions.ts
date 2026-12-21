@@ -63,8 +63,8 @@ import { contextWords, readLine } from '../executor/command/reading.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { MCP_TOOL_NAMES, TOOL_NAMES } from './constants.ts'
-import { catalog, definitions, listing, search } from './search.ts'
-import { sourceOf, toolName } from './registry.ts'
+import { catalog, definitions, listing, search } from './search/code_mode.ts'
+import { type ToolRegistry, type ToolRevision, sourceOf, toolName } from './registry.ts'
 import type { Activity } from '../../utils/activity.ts'
 import type { CLIInstall, CLIInvocation, CLIShell, ToolInstall } from './types.ts'
 
@@ -186,7 +186,9 @@ export class ToolFunction {
   /** Detach schema data while keeping the registration and handlers. */
   snapshot(): ToolFunction {
     const { inputSchema, outputSchema, operation } = this
-    return this.withRegistration(structuredClone({ inputSchema, outputSchema, operation }))
+    return this.withRegistration(
+      structuredClone({ words: this.words, inputSchema, outputSchema, operation }),
+    )
   }
 
   /** Preserve the original operation through aliasing and registration. */
@@ -195,6 +197,7 @@ export class ToolFunction {
       Pick<
         ToolFunction,
         | 'name'
+        | 'words'
         | 'owner'
         | 'sourceName'
         | 'sourceDescription'
@@ -209,7 +212,7 @@ export class ToolFunction {
   ): ToolFunction {
     return new ToolFunction(
       changes.name ?? this.name,
-      this.words,
+      changes.words ?? this.words,
       this.description,
       changes.inputSchema ?? this.inputSchema,
       this.lower,
@@ -820,39 +823,69 @@ function parentsOf(root: CommandSpec, path: readonly string[]): CommandSpec[] {
   return chain
 }
 
-/**
- * Resolve naming collisions before filtering. A name must never call
- * different operations in a program and over MCP.
- */
-export function installedFunctions(
-  installs: ReadonlyMap<string, ToolInstall>,
-  target: 'code' | 'mcp' | 'codex' = 'code',
-): Map<string, ToolFunction> {
-  return resolveFunctions(operationsOf(installs), target)
+type Target = 'code' | 'mcp' | 'codex'
+
+/** Registration metadata only. Resolve aliases before applying session policy. */
+export class CompiledTools {
+  readonly operations: readonly ToolFunction[]
+  private readonly mcp = new Set<string>()
+  private readonly code = new Set<string>()
+  private readonly tables = new Map<Target, ReadonlyMap<string, ToolFunction>>()
+
+  constructor(installs: ReadonlyMap<string, ToolInstall>) {
+    this.operations = operationsOf(installs)
+    for (const install of installs.values()) {
+      if (install.mcp) this.mcp.add(install.name)
+      if (install.codeMode !== false) this.code.add(install.name)
+    }
+  }
+
+  resolve(target: Target = 'code'): ReadonlyMap<string, ToolFunction> {
+    let table = this.tables.get(target)
+    if (!table) {
+      const enabled = target === 'mcp' ? this.mcp : this.code
+      table = resolveFunctions(this.operations, target, enabled)
+      this.tables.set(target, table)
+    }
+    return table
+  }
 }
 
-export function operationsOf(installs: ReadonlyMap<string, ToolInstall>) {
+const COMPILED = new WeakMap<ToolRevision, CompiledTools>()
+
+/** Share definitions across sessions until this set of registrations changes. */
+export function compiledTools(registry: ToolRegistry): CompiledTools {
+  const revision = registry.revision
+  let compiled = COMPILED.get(revision)
+  if (!compiled) {
+    compiled = new CompiledTools(registry.registrations())
+    COMPILED.set(revision, compiled)
+  }
+  return compiled
+}
+
+function operationsOf(installs: ReadonlyMap<string, ToolInstall>) {
   const operations = [...installs.keys()].sort(compareCodePoints).flatMap((name) => {
     const install = installs.get(name)
-    return install === undefined ? [] : functionsOf(install).map((fn) => ({ install, fn }))
+    return install === undefined ? [] : functionsOf(install)
   })
-  const reserved = new Set(operations.map(({ fn }) => fn.name))
+  const reserved = new Set(operations.map((fn) => fn.name))
   if (reserved.size === operations.length) return operations
   const generated = new Set<string>()
-  for (const op of operations) {
-    if (op.fn.mcpTool) continue
-    if (generated.has(op.fn.name)) {
-      op.fn = qualified(op.fn, reserved)
-      reserved.add(op.fn.name)
-    }
-    generated.add(op.fn.name)
+  for (const [index, fn] of operations.entries()) {
+    if (fn.mcpTool) continue
+    const one = generated.has(fn.name) ? qualified(fn, reserved) : fn
+    operations[index] = one
+    reserved.add(one.name)
+    generated.add(one.name)
   }
   return operations
 }
 
-export function resolveFunctions(
-  operations: ReturnType<typeof operationsOf>,
-  target: 'code' | 'mcp' | 'codex',
+function resolveFunctions(
+  operations: readonly ToolFunction[],
+  target: Target,
+  enabled: ReadonlySet<string>,
 ): Map<string, ToolFunction> {
   const table = new Map<string, ToolFunction>()
   const taken = new Set<string>([
@@ -867,7 +900,7 @@ export function resolveFunctions(
     'tools',
   ])
   const seen = new Set<string>()
-  for (const { fn } of operations) {
+  for (const fn of operations) {
     if (target === 'codex' && fn.mcpTool) continue
     if (
       seen.has(fn.name) ||
@@ -876,11 +909,10 @@ export function resolveFunctions(
       taken.add(fn.name)
     seen.add(fn.name)
   }
-  for (const { install, fn } of operations) {
+  for (const fn of operations) {
     const one = fn.mcpTool && (target === 'codex' || taken.has(fn.name)) ? qualified(fn, seen) : fn
     seen.add(one.name)
-    const enabled = target === 'mcp' ? install.mcp === true : install.codeMode !== false
-    if (enabled) table.set(one.name, one)
+    if (enabled.has(fn.words[0] ?? '')) table.set(one.name, one)
   }
   return table
 }
@@ -1417,17 +1449,31 @@ async function callStructured(
   }
 }
 
-/** The same command paths as SKILL.md, filtered for this session. */
+/** Check the current registration and command policy at lookup time. */
+export function functionVisible(
+  registry: MountRegistry,
+  session: SessionState,
+  fn: ToolFunction,
+): boolean {
+  const install = registry.tools.registration(fn.words[0] ?? '')
+  return (
+    install !== undefined &&
+    install.activity === fn.owner &&
+    allowed(session, registry, session.cwd, fn.words, false, true)
+  )
+}
+
+/** Keep live registrations on the same permitted paths as SKILL.md. */
 export function visibleFunctions(
   registry: MountRegistry,
   session: SessionState,
   functions: ReadonlyMap<string, ToolFunction>,
 ): Map<string, ToolFunction> {
-  return new Map(
-    [...functions].filter(([, fn]) =>
-      allowed(session, registry, session.cwd, fn.words, false, true),
-    ),
-  )
+  const visible = new Map<string, ToolFunction>()
+  for (const [name, fn] of functions) {
+    if (functionVisible(registry, session, fn)) visible.set(name, fn)
+  }
+  return visible
 }
 
 /** Bind calls to the shell and discovery to the session's visible catalog. */
@@ -1442,7 +1488,7 @@ export function boundFunctions(
   const entries = visibleFunctions(
     registry,
     session,
-    installedFunctions(registry.tools.registrations(), codex ? 'codex' : 'code'),
+    compiledTools(registry.tools).resolve(codex ? 'codex' : 'code'),
   )
   const functions = python ? pythonFunctions(entries) : entries
   for (const [name, one] of functions) calls[name] = bound(one, shell, registry, session)

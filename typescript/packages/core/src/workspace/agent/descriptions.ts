@@ -15,7 +15,8 @@
 import type { CodeMode, CodeRuntime } from '../../runtime/types.ts'
 import type { JsonValue } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { SEARCH_DESCRIPTION } from '../tools/search.ts'
+import { SEARCH_DESCRIPTION } from '../tools/search/code_mode.ts'
+import { sourceTitle } from '../tools/search/metadata.ts'
 import { type ToolFunction, pythonFunctions } from '../tools/functions.ts'
 
 /**
@@ -333,7 +334,6 @@ export function codeExecuteInput(runtimes: readonly CodeRuntime[]) {
 // it the list is cut and says how many it left out.
 export const FUNCTION_LIST_LIMIT = 1500
 export const SOURCE_HINTS_LIMIT = 512
-const SOURCE_TITLE_LIMIT = 80
 
 const CODEX_JS = `Run JavaScript code to orchestrate/compose tool calls
 - Each call evaluates an async module in a fresh QuickJS context.
@@ -352,20 +352,20 @@ Filter \`ALL_TOOLS\` by name or description to find deferred tools.
 ### \`tool_search\`
 ${SEARCH_DESCRIPTION}`
 
-const CODEX_PYTHON =
-  'Each call runs in a fresh interpreter, so import asyncio and json in every program and read earlier values with load(key). ALL_TOOLS lists the enabled tools as {name, description, inputSchema} entries; filter it by name or description to find deferred tools.'
+const CODEX_PYTHON = `Run Python code in Monty to combine tool calls.
+- Each call runs in a fresh interpreter, so import asyncio and json as needed.
+- Use print(value) for output.
+- Use store(key, value) and load(key) to share JSON across calls.
+- Find tools by source name or keyword with await tool_search(query="...", limit=8).
+- Inspect the returned ["tools"] entries for Python names and input schemas.
+- ALL_TOOLS lists the enabled tools as {name, description, inputSchema} entries.
+- Call await NAME(key=value). Use asyncio.gather for independent calls.
+- Check result['isError'] before reading result.get('structuredContent').
+- Parse JSON text with json.loads(result['content'][0]['text']).`
 
 const RUNS: Readonly<Record<CodeRuntime, string>> = {
   monty: 'Python (Monty subset). Use print(value) for output.',
   quickjs: 'JavaScript (QuickJS).',
-}
-
-const ANSWERS: Readonly<Record<CodeMode, string>> = {
-  claude_code:
-    'Calls return text or parsed JSON objects and arrays. ' + 'A failed call raises an exception.',
-  codex:
-    "Calls return {content: [{type: 'text', text}], isError}. " +
-    'Check isError before parsing the text.',
 }
 
 /** List sources of session-visible operations on the selected interface. */
@@ -377,17 +377,7 @@ export function sourceHints(functions: Iterable<ToolFunction>): string {
   if (!sources.size) return ''
   let hints = 'Searchable sources'
   for (const [name, fn] of [...sources].sort(([a], [b]) => compareCodePoints(a, b))) {
-    let title = Array.from(fn.sourceDescription.slice(0, 4 * SOURCE_TITLE_LIMIT))
-      .slice(0, 2 * SOURCE_TITLE_LIMIT)
-      .join('')
-      .split(/[\r\n]/, 1)[0]
-      ?.trim()
-    if (!title || title === name || title.includes('://')) title = fn.kind
-    if (Array.from(title).length > SOURCE_TITLE_LIMIT)
-      title =
-        Array.from(title)
-          .slice(0, SOURCE_TITLE_LIMIT - 1)
-          .join('') + '…'
+    const title = sourceTitle(fn)
     const line = `\n- ${name} — ${title}`
     if (Array.from(hints).length + Array.from(line).length + 2 > SOURCE_HINTS_LIMIT)
       return hints + '\n…'
@@ -417,12 +407,10 @@ export function signature(one: ToolFunction, describe = true): string {
 }
 
 /**
- * The `code_execute` tool's description for one workspace: what the tool
- * does, the sandboxes it runs a program on and the language of each, how a
- * program calls an installed command as a function and what the call
- * answers under the workspace's code mode, then each function on a line,
- * cut past `FUNCTION_LIST_LIMIT` characters. Mirrors Python's
- * `code_execute_description`.
+ * Describe the available runtimes and how to discover and call tools.
+ *
+ * Codex looks up signatures in the live catalog. Claude Code also
+ * receives a list of signatures up to `FUNCTION_LIST_LIMIT` characters.
  *
  * @param functions the workspace's functions, by name.
  * @param runtimes the sandboxes a program may run on.
@@ -433,13 +421,15 @@ export function codeExecuteDescription(
   runtimes: readonly CodeRuntime[],
   mode: CodeMode,
 ): string {
-  if (mode === 'codex' && runtimes.includes('quickjs')) {
-    if (!runtimes.includes('monty')) {
-      const hints = sourceHints(functions.values())
-      return hints ? `${CODEX_JS}\n\n${hints}` : CODEX_JS
-    }
-    const python = codeExecuteDescription(functions, ['monty'], mode)
-    return 'monty runs Python\n' + python + '\n\nquickjs runs JavaScript\n' + CODEX_JS
+  if (mode === 'codex') {
+    const prompt =
+      runtimes.length > 1
+        ? `monty runs Python\n${CODEX_PYTHON}\n\nquickjs runs JavaScript\n${CODEX_JS}`
+        : runtimes.includes('quickjs')
+          ? CODEX_JS
+          : CODEX_PYTHON
+    const hints = sourceHints(functions.values())
+    return hints ? `${prompt}\n\n${hints}` : prompt
   }
   const mcpOnly = functions.size > 0 && [...functions.values()].every((fn) => fn.mcpTool)
   const lines: string[] = [
@@ -450,16 +440,15 @@ export function codeExecuteDescription(
   for (const runtime of runtimes) {
     const prefix = runtimes.length > 1 ? runtime + ' runs ' : ''
     lines.push(prefix + RUNS[runtime])
-    if (runtime === 'monty' && mode === 'codex') lines.push(CODEX_PYTHON)
     if (runtime === 'quickjs') {
       lines.push('Return the last expression. Use log(...) for more output.')
     }
   }
   if (functions.size === 0) return lines.join('\n')
-  lines.push(ANSWERS[mode])
+  lines.push(
+    'Calls return text or parsed JSON objects and arrays. A failed call raises an exception.',
+  )
   if ([...functions.values()].some((fn) => fn.mcpTool)) {
-    if (mode === 'codex')
-      lines.push('MCP results can include structuredContent and multiple content blocks.')
     if (runtimes.includes('quickjs'))
       lines.push('For names with punctuation use tools[name](args).')
     if (runtimes.includes('monty')) {
@@ -473,10 +462,7 @@ export function codeExecuteDescription(
   }
   if (runtimes.includes('monty')) {
     lines.push(
-      'Python: await NAME(key=value). Use asyncio.gather for independent calls after import asyncio. Find tools with await tool_search(query="...", limit=8).' +
-        (mode === 'codex'
-          ? " Read JSON with json.loads(result['content'][0]['text']) after import json."
-          : ''),
+      'Python: await NAME(key=value). Use asyncio.gather for independent calls after import asyncio. Find tools with await tool_search(query="...", limit=8).',
     )
   }
   if (runtimes.includes('quickjs')) {

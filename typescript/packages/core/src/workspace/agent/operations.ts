@@ -100,6 +100,7 @@ export interface SessionLike {
     args: Readonly<Record<string, JsonValue>>,
     signal?: AbortSignal,
   ): Promise<Record<string, JsonValue>>
+  boundMcp(name: string): ToolFunction | undefined
   boundTools(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction>
   codeMachine(runtime: CodeRuntime): string
   shell(command: string, options?: SessionExecuteOptions): Promise<ExecuteResult>
@@ -370,7 +371,7 @@ export class MirageToolOperations {
     signal?: AbortSignal,
   ): Promise<ToolResult> {
     await this.session.loaded()
-    const current = this.session.boundTools('mcp').get(name)
+    const current = this.session.boundMcp(name)
     if (!sameOperation(current, owner, words)) return errorResult(`${name}: tool unavailable`)
     return this.executeMcp(current, args, signal)
   }
@@ -925,7 +926,7 @@ export class MirageToolOperations {
         )
       default: {
         await this.session.loaded()
-        const fn = this.session.boundTools('mcp').get(name)
+        const fn = this.session.boundMcp(name)
         if (!fn) throw new Error(`unknown tool: ${name}`)
         return this.executeMcp(fn, args, signal)
       }

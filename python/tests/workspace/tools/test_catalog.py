@@ -325,6 +325,75 @@ async def test_search_validates_bounds(query: str, limit: int) -> None:
 
 
 @pytest.mark.asyncio
+async def test_search_replaces_public_mcp_titles_on_reinstall() -> None:
+    quote = types.Tool(
+        name="quote",
+        title="Freight\nUnlisted",
+        annotations=types.ToolAnnotations(title="Legacy"),
+        meta={"example.org/tag": "restricted"},
+        input_schema={"type": "object"},
+    )
+    lookup = types.Tool(
+        name="lookup",
+        title="https://internal.invalid",
+        input_schema={"type": "object"},
+    )
+    async with served_mcp([quote, lookup]) as server:
+        ws = Workspace({})
+        try:
+            await ws.register_mcp("orders", server.bearer_config())
+            (hit,) = await ws.tools.search("freight")
+            assert hit["mcp"] == "quote"
+            for term in ("unlisted", "internal", "restricted", "legacy"):
+                assert await ws.tools.search(term) == []
+
+            await ws.remove_tool("orders")
+            assert await ws.tools.search("freight") == []
+            quote.title = "Postage"
+            await ws.register_mcp("orders", server.bearer_config())
+            assert await ws.tools.search("freight") == []
+            (hit,) = await ws.tools.search("postage")
+            assert hit["mcp"] == "quote"
+            assert not server.started
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_profile_filters_warm_title_matches_before_limit() -> None:
+    tools = [
+        types.Tool(
+            name=name,
+            annotations=types.ToolAnnotations(title=title),
+            input_schema={"type": "object"},
+        )
+        for name, title in (
+            ("cancel", "Refund shipment"),
+            ("quote", "Shipment"),
+        )
+    ]
+    async with served_mcp(tools) as server:
+        ws = Workspace({})
+        try:
+            await ws.register_mcp("orders", server.bearer_config())
+            agent = await ws.session("agent")
+            query = "refund shipment"
+            (hit,) = await agent.tools.search(query, limit=1)
+            assert hit["mcp"] == "cancel"
+            await ws.set_session_profile(
+                "agent", {"commands": {"orders": {"cancel": "deny"}}}
+            )
+            assert await agent.tools.search("refund") == []
+            (hit,) = await agent.tools.search(query, limit=1)
+            assert hit["mcp"] == "quote"
+            (hit,) = await ws.tools.search("refund")
+            assert hit["mcp"] == "cancel"
+            assert not server.started
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_discovery_returns_private_schemas_for_each_profile() -> None:
     schema = {"type": "object", "properties": {"unit": {"type": "string"}}}
     quote = types.Tool(name="quote", input_schema=schema, output_schema=schema)

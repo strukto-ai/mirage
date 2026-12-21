@@ -271,6 +271,65 @@ it.each([
   }
 })
 
+it('indexes only public MCP titles and drops them on replacement', async () => {
+  const quote = {
+    name: 'quote',
+    title: 'Freight\nUnlisted',
+    annotations: { title: 'Legacy' },
+    _meta: { 'example.org/tag': 'restricted' },
+    inputSchema: { type: 'object' as const },
+  }
+  const server = await servedMcp([
+    quote,
+    { name: 'lookup', title: 'https://internal.invalid', inputSchema: { type: 'object' } },
+  ])
+  const ws = new Workspace({})
+  try {
+    await ws.registerMcp('orders', bearerConfig(server))
+    expect((await ws.tools.search('freight')).map((hit) => hit.mcp)).toEqual(['quote'])
+    for (const term of ['unlisted', 'internal', 'restricted', 'legacy'])
+      expect(await ws.tools.search(term)).toEqual([])
+
+    await ws.removeTool('orders')
+    expect(await ws.tools.search('freight')).toEqual([])
+    quote.title = 'Postage'
+    await ws.registerMcp('orders', bearerConfig(server))
+    expect(await ws.tools.search('freight')).toEqual([])
+    expect((await ws.tools.search('postage')).map((hit) => hit.mcp)).toEqual(['quote'])
+    expect(server.started).toEqual([])
+  } finally {
+    await ws.close()
+    await server.close()
+  }
+})
+
+it('filters warm title matches before applying the limit after a profile change', async () => {
+  const server = await servedMcp([
+    { name: 'cancel', annotations: { title: 'Refund shipment' }, inputSchema: { type: 'object' } },
+    { name: 'quote', annotations: { title: 'Shipment' }, inputSchema: { type: 'object' } },
+  ])
+  const ws = new Workspace({})
+  try {
+    await ws.registerMcp('orders', bearerConfig(server))
+    const agent = await ws.session('agent')
+    const query = 'refund shipment'
+    const [first] = await agent.tools.search(query, { limit: 1 })
+    expect(first?.mcp).toBe('cancel')
+    await ws.setSessionProfile(
+      'agent',
+      SessionProfile({ commands: { orders: { cancel: 'deny' } } }),
+    )
+    expect(await agent.tools.search('refund')).toEqual([])
+    const [next] = await agent.tools.search(query, { limit: 1 })
+    expect(next?.mcp).toBe('quote')
+    expect((await ws.tools.search('refund')).map((hit) => hit.mcp)).toEqual(['cancel'])
+    expect(server.started).toEqual([])
+  } finally {
+    await ws.close()
+    await server.close()
+  }
+})
+
 it('isolates discovery schemas across profiles and repeated listings', async () => {
   const schema = { type: 'object' as const, properties: { unit: { type: 'string' } } }
   const server = await servedMcp([
@@ -292,6 +351,8 @@ it('isolates discovery schemas across profiles and repeated listings', async () 
       Reflect.deleteProperty(field?.properties as Record<string, unknown>, 'unit')
     }
     const fn = reader.toolFunctions('mcp').get('quote')
+    if (fn) Reflect.set(fn.words, 0, 'other')
+    expect(editor.toolFunctions('mcp').get('quote')?.words[0]).toBe('orders')
     Reflect.deleteProperty(fn?.inputSchema.properties as Record<string, unknown>, 'unit')
     Reflect.deleteProperty(fn?.mcpTool?.inputSchema.properties as Record<string, unknown>, 'unit')
     const direct = reader.tools.mcp.get('quote')

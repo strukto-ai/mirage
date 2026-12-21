@@ -102,8 +102,8 @@ jobs:
             # Backend core/*/fs operations, core/*/paginate, CLI helpers in
             # commands/cli/builtin and workspace/planner walks use these
             # whole-host filters in both languages.
-            # workspace/agent actions and workspace/tools registrations use
-            # these whole-host filters and the runtime filters below.
+            # workspace/agent actions, workspace/tools registrations and
+            # workspace/tools/search use the whole-host and runtime filters.
             # agents/deferred is a conversation adapter. Python's agents
             # exclusion applies to battery. Both hosts include it in runtime,
             # and the TypeScript core barrel loads it in the whole-host jobs.

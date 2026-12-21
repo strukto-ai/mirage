@@ -103,6 +103,16 @@ def check_interfaces(
         )
 
 
+class ToolRevision:
+    """Identity of one set of registrations, shared by bound call views."""
+
+
+class _Installs(dict[str, ToolInstall]):
+    def __init__(self) -> None:
+        super().__init__()
+        self.revision = ToolRevision()
+
+
 class ToolRegistry:
     """Installed tools sharing one namespace and lifecycle.
 
@@ -139,7 +149,7 @@ class ToolRegistry:
         peers: Callable[[], Iterable[Accessor]] = tuple,
         clock: Clock | None = None,
     ) -> None:
-        self._installs: dict[str, ToolInstall] = {}
+        self._installs = _Installs()
         self._invoked: CLIInstall | None = None
         self.machines: Mapping[str, MachineHandle] = {}
         self._peers = peers
@@ -237,6 +247,7 @@ class ToolRegistry:
             failed = ToolRegistry()
             for name in self._installs.keys() - before:
                 failed._installs[name] = self._installs.pop(name)
+            self._installs.revision = ToolRevision()
             await failed.close()
             raise
 
@@ -389,6 +400,7 @@ class ToolRegistry:
         if self._clocks_bound:
             install.accessor.bind_clock(self._clock, id(install))
         self._installs[install.name] = install
+        self._installs.revision = ToolRevision()
 
     def _validate_config(
         self,
@@ -510,6 +522,7 @@ class ToolRegistry:
         install = self._installs.pop(name, None)
         if install is None:
             raise KeyError(f"CLI name {name!r} is not installed")
+        self._installs.revision = ToolRevision()
         identity = id(install)
         closing = asyncio.create_task(_retire(install, self._shutdown))
         self._retiring[identity] = closing
@@ -541,6 +554,7 @@ class ToolRegistry:
         shutdown.set()
         installs = list(self._installs.values())
         self._installs.clear()
+        self._installs.revision = ToolRevision()
         for install in installs:
             self._retiring[id(install)] = asyncio.create_task(
                 _close_after_grace(install)
@@ -601,6 +615,10 @@ class ToolRegistry:
             name (str): registration name.
         """
         return self._installs.get(name)
+
+    @property
+    def revision(self) -> ToolRevision:
+        return self._installs.revision
 
     def registrations(self) -> dict[str, ToolInstall]:
         """Snapshot of every tool registration."""

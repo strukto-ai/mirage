@@ -182,7 +182,8 @@ import { runWithLineAbort } from '../abort.ts'
 import {
   type ToolFunction,
   directStructured,
-  installedFunctions,
+  compiledTools,
+  functionVisible,
   visibleFunctions,
 } from '../tools/functions.ts'
 import { checkInterfaces, checkSourceName, sourceOf } from '../tools/registry.ts'
@@ -3919,19 +3920,27 @@ export class Session {
     return new Map([...this.boundTools(target)].map(([name, fn]) => [name, fn.snapshot()]))
   }
 
+  private toolState(): SessionState | undefined {
+    return this.ws.sessionManager.has(this.sessionId) ? this.state : undefined
+  }
+
+  /** @internal Resolve one call without filtering the entire catalog. */
+  boundMcp(name: string): ToolFunction | undefined {
+    const session = this.toolState()
+    if (!session) return undefined
+    const registry = this.ws.registry
+    const fn = compiledTools(registry.tools).resolve('mcp').get(name)
+    return fn && functionVisible(registry, session, fn) ? fn : undefined
+  }
+
   /** @internal */
   boundTools(target: 'code' | 'mcp' | 'codex'): ReadonlyMap<string, ToolFunction> {
-    let session: SessionState
-    try {
-      session = this.state
-    } catch (err) {
-      if (err instanceof Error && err.message.startsWith('unknown session:')) return new Map()
-      throw err
-    }
+    const session = this.toolState()
+    if (!session) return new Map()
     return visibleFunctions(
       this.ws.registry,
       session,
-      installedFunctions(this.ws.registry.tools.registrations(), target),
+      compiledTools(this.ws.registry.tools).resolve(target),
     )
   }
 
@@ -3943,13 +3952,8 @@ export class Session {
   codeRuntimes(): readonly CodeRuntime[] {
     const bound = this.ws.codeRuntimes()
     if (bound.length === 0) return bound
-    let session: SessionState
-    try {
-      session = this.state
-    } catch (error) {
-      if (error instanceof Error && error.message.startsWith('unknown session:')) return bound
-      throw error
-    }
+    const session = this.toolState()
+    if (!session) return bound
     const registry = this.ws.registry
     if (!registry.isExecAllowed(sessionAccess(session))) return []
     const aliases = expandingAliases(session)

@@ -117,6 +117,8 @@ class SessionLike(Protocol):
         self, function: ToolFunction, arguments: Mapping[str, JsonValue]
     ) -> dict[str, JsonValue]: ...
 
+    def _bound_mcp(self, name: str) -> ToolFunction | None: ...
+
     def _bound_tools(
         self, target: Literal["code", "mcp", "codex"]
     ) -> Mapping[str, ToolFunction]: ...
@@ -741,7 +743,7 @@ class MirageToolOperations:
         arguments: Mapping[str, Any],
     ) -> ToolResult:
         await self._session._loaded()
-        fn = self._session._bound_tools("mcp").get(name)
+        fn = self._session._bound_mcp(name)
         if not same_operation(fn, owner, words):
             return ToolResult(f"{name}: tool unavailable", True)
         return await self._execute_mcp(fn, arguments)
@@ -1006,7 +1008,7 @@ class MirageToolOperations:
                 arguments.get("runtime"), arguments["code"]
             )
         await self._session._loaded()
-        fn = self._session._bound_tools("mcp").get(name)
+        fn = self._session._bound_mcp(name)
         if fn is None:
             raise KeyError(name)
         return await self._execute_mcp(fn, arguments)
