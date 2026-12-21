@@ -12,9 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from functools import partial
-
-from mirage.accessor.jaeger import JaegerAccessor
+from mirage.accessor.jaeger import JaegerAccessor, ServiceListing
 from mirage.cache.index.scope import sole_command_started
 from mirage.core.hierarchy.fs.readdir import make_readdir
 from mirage.core.hierarchy.scope import ScopeMatch
@@ -32,9 +30,12 @@ from mirage.core.render.json import json_bytes
 from mirage.errors.fs import enoent
 from mirage.types import DirListing, FileStat, FileType
 
+_MAX_OPERATION_FILES = 8
+_MAX_OPERATION_BYTES = 8 * 1024
 
-async def _service_names(accessor: JaegerAccessor) -> list[str]:
-    """Share a single service list between a command's listing and guards.
+
+async def _services(accessor: JaegerAccessor) -> ServiceListing:
+    """Share a service list and the small files sized while walking it.
 
     Keep only the latest command's list, for at most the listing trust
     window. A direct call or a fresh mount always asks Jaeger.
@@ -42,21 +43,23 @@ async def _service_names(accessor: JaegerAccessor) -> list[str]:
     Args:
         accessor (JaegerAccessor): the mount's client.
     """
+
+    async def fetch() -> ServiceListing:
+        return ServiceListing(await fetch_services(accessor))
+
     started = sole_command_started()
     if started is None:
-        return await fetch_services(accessor)
+        return await fetch()
     if accessor.services_started != started:
-        accessor.service_names.clear()
+        accessor.services.clear()
         accessor.services_started = started
-    return await accessor.service_names.get(
-        started, partial(fetch_services, accessor)
-    )
+    return await accessor.services.get(started, fetch)
 
 
 async def assert_service(
     accessor: JaegerAccessor, service: str, virtual: str
-) -> None:
-    """Raise ENOENT unless the service is known to Jaeger.
+) -> ServiceListing:
+    """Return the listing that proves this service exists, else raise ENOENT.
 
     The operations endpoint answers 200 with an empty list for a service
     that was never seen, so an unknown service would otherwise look like
@@ -70,9 +73,10 @@ async def assert_service(
     Raises:
         FileNotFoundError: the service is unknown.
     """
-    services = await _service_names(accessor)
-    if service not in services:
+    listing = await _services(accessor)
+    if service not in listing.names:
         raise enoent(virtual)
+    return listing
 
 
 async def service_guard(
@@ -99,25 +103,35 @@ EXTRAS = {
 async def _list_services(
     accessor: JaegerAccessor, match: ScopeMatch
 ) -> list[FileStat]:
-    services = await _service_names(accessor)
+    listing = await _services(accessor)
     return [
-        FileStat(name=service, type=FileType.DIRECTORY) for service in services
+        FileStat(name=service, type=FileType.DIRECTORY)
+        for service in listing.names
     ]
 
 
 async def _list_service(
     accessor: JaegerAccessor, match: ScopeMatch
-) -> list[FileStat]:
+) -> list[FileStat] | None:
     service = match.slots["service"]
-    # One operations call per service directory actually entered: nothing
-    # in the services listing carries operation names, so operations.json
-    # can only be sized here, and only for services the caller opens.
-    operations = await fetch_operations(accessor, service)
+    listing = await _services(accessor)
+    if service not in listing.names:
+        return None
+    # Sizing operations.json already fetched its contents. Keep small
+    # bodies with the listing that proved this service exists.
+    body = listing.operations.get(service)
+    if body is None:
+        body = json_bytes(await fetch_operations(accessor, service))
+        if (
+            len(body) <= _MAX_OPERATION_BYTES
+            and len(listing.operations) < _MAX_OPERATION_FILES
+        ):
+            listing.operations[service] = body
     return [
         FileStat(
             name=OPERATIONS_FILE,
             type=FileType.FILE,
-            size=len(json_bytes(operations)),
+            size=len(body),
         ),
         FileStat(name="traces", type=FileType.DIRECTORY),
     ]
@@ -166,9 +180,6 @@ readdir = make_readdir(
         "traces": _list_traces,
     },
     static_root=tuple(TOP_LEVEL_DIRS),
-    guards={
-        "service": service_guard,
-        "traces": service_guard,
-    },
+    guards={"traces": service_guard},
     extras=EXTRAS,
 )

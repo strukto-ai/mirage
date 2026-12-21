@@ -159,9 +159,11 @@ async def test_graphql_errors_do_not_become_empty_data(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("size", "last"), [(1, 0), (1, 3), (3, 3)])
+@pytest.mark.parametrize(
+    ("size", "last", "calls"), [(1, 0, 2), (1, 2, 3), (1, 3, 3), (3, 3, 3)]
+)
 async def test_single_step_windows_preserve_snapshot(
-    size: int, last: int
+    size: int, last: int, calls: int
 ) -> None:
     client = WandbClient(
         WandbConfig(entities=["lab"], page_size=size), SessionPool()
@@ -186,6 +188,7 @@ async def test_single_step_windows_preserve_snapshot(
         )
     ]
     assert result == rows[:-1]
+    assert client.request.await_count == calls
 
 
 @pytest.mark.asyncio

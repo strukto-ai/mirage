@@ -224,6 +224,7 @@ export async function listAllFiles(
     pageSize?: number
     modifiedAfter?: string | null
     modifiedBefore?: string | null
+    owned?: boolean | null
   } = {},
 ): Promise<{ files: DriveFile[]; complete: boolean }> {
   const mimeType = opts.mimeType ?? null
@@ -236,6 +237,9 @@ export async function listAllFiles(
   if (!trashed) parts.push('trashed=false')
   if (modifiedAfter !== null) parts.push(`modifiedTime >= '${modifiedAfter}'`)
   if (modifiedBefore !== null) parts.push(`modifiedTime < '${modifiedBefore}'`)
+  if (opts.owned !== undefined && opts.owned !== null) {
+    parts.push(opts.owned ? "'me' in owners" : "not ('me' in owners)")
+  }
   const q = parts.length > 0 ? parts.join(' and ') : null
   const files: DriveFile[] = []
   let complete = true

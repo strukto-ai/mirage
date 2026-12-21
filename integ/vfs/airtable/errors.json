@@ -168,6 +168,33 @@
         "stdout": "",
         "stderr": "jq: error: Could not open file /airtable/bases/Wrong__appRoadmapBase001/base.json: No such file or directory\n"
       }
+    },
+    {
+      "id": "at_revoked_base_schema_is_missing",
+      "seq": 720313,
+      "targets": [
+        "airtable"
+      ],
+      "clear_cache": true,
+      "note": "The base appeared in the listing before its schema access was revoked.",
+      "command": "cat /airtable/bases/Product_Roadmap__appRoadmapBase001/base.json",
+      "faults": [
+        {
+          "method": "GET",
+          "route": "/v0/meta/bases/:base/tables",
+          "status": 403,
+          "body": {
+            "error": {
+              "type": "INVALID_PERMISSIONS_OR_MODEL_NOT_FOUND"
+            }
+          }
+        }
+      ],
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: /airtable/bases/Product_Roadmap__appRoadmapBase001/base.json: No such file or directory\n"
+      }
     }
   ]
 }

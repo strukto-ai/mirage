@@ -177,8 +177,8 @@ class WandbClient:
         start = 0
         while start < end:
             preview = limit if start == 0 else None
-            width = size if preview is None else max(2, min(size, preview))
-            stop = min(start + width, end)
+            width = size if preview is None else min(size, preview)
+            stop = min(start + max(2, width), end)
             query_start = max(0, start - 1) if stop - start == 1 else start
             query_stop = max(stop, query_start + 2)
             data = await self.request(

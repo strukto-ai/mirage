@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JaegerAccessor } from '../../../accessor/jaeger.ts'
+import type { JaegerAccessor, ServiceListing } from '../../../accessor/jaeger.ts'
 import { soleCommandStarted } from '../../../cache/index/scope.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { DirListing, FileStat, FileType } from '../../../types.ts'
@@ -22,23 +22,30 @@ import { jsonBytes } from '../../render/json.ts'
 import { fetchOperations, fetchServices, fetchTraces } from '../client.ts'
 import { OPERATIONS_FILE, TOP_LEVEL_DIRS, detectScope } from '../scope.ts'
 
+const MAX_OPERATION_FILES = 8
+const MAX_OPERATION_BYTES = 8 * 1024
+
 /**
- * Share one service list between a command's listing and guards, only for
+ * Share a service list and the small files sized while walking it, only for
  * the latest command and for at most the listing trust window. Direct
  * calls and fresh mounts always ask Jaeger.
  */
-function serviceNames(accessor: JaegerAccessor): Promise<string[]> {
+function services(accessor: JaegerAccessor): Promise<ServiceListing> {
+  const fetch = async (): Promise<ServiceListing> => ({
+    names: await fetchServices(accessor.transport),
+    operations: new Map(),
+  })
   const started = soleCommandStarted()
-  if (started === null) return fetchServices(accessor.transport)
+  if (started === null) return fetch()
   if (accessor.servicesStarted !== started) {
-    accessor.serviceNames.clear()
+    accessor.services.clear()
     accessor.servicesStarted = started
   }
-  return accessor.serviceNames.get(started, () => fetchServices(accessor.transport))
+  return accessor.services.get(started, fetch)
 }
 
 /**
- * Throw ENOENT unless the service is known to Jaeger.
+ * Return the listing that proves this service exists, else throw ENOENT.
  *
  * The operations endpoint answers 200 with an empty list for a service that
  * was never seen, so an unknown service would otherwise look like an empty
@@ -48,9 +55,10 @@ export async function assertService(
   accessor: JaegerAccessor,
   service: string,
   virtual: string,
-): Promise<void> {
-  const services = await serviceNames(accessor)
-  if (!services.includes(service)) throw enoent(virtual)
+): Promise<ServiceListing> {
+  const listing = await services(accessor)
+  if (!listing.names.includes(service)) throw enoent(virtual)
+  return listing
 }
 
 export async function serviceGuard(
@@ -76,21 +84,31 @@ export const EXTRAS = {
 }
 
 async function listServices(accessor: JaegerAccessor, _match: ScopeMatch): Promise<FileStat[]> {
-  const services = await serviceNames(accessor)
-  return services.map((service) => new FileStat({ name: service, type: FileType.DIRECTORY }))
+  const listing = await services(accessor)
+  return listing.names.map((service) => new FileStat({ name: service, type: FileType.DIRECTORY }))
 }
 
-async function listService(accessor: JaegerAccessor, match: ScopeMatch): Promise<FileStat[]> {
+async function listService(
+  accessor: JaegerAccessor,
+  match: ScopeMatch,
+): Promise<FileStat[] | null> {
   const service = match.slots.service ?? ''
-  // One operations call per service directory actually entered: nothing in
-  // the services listing carries operation names, so operations.json can only
-  // be sized here, and only for services the caller opens.
-  const operations = await fetchOperations(accessor.transport, service)
+  const listing = await services(accessor)
+  if (!listing.names.includes(service)) return null
+  // Sizing operations.json already fetched its contents. Keep small
+  // bodies with the listing that proved this service exists.
+  let body = listing.operations.get(service)
+  if (body === undefined) {
+    body = jsonBytes(await fetchOperations(accessor.transport, service))
+    if (body.byteLength <= MAX_OPERATION_BYTES && listing.operations.size < MAX_OPERATION_FILES) {
+      listing.operations.set(service, body)
+    }
+  }
   return [
     new FileStat({
       name: OPERATIONS_FILE,
       type: FileType.FILE,
-      size: jsonBytes(operations).byteLength,
+      size: body.byteLength,
     }),
     new FileStat({ name: 'traces', type: FileType.DIRECTORY }),
   ]
@@ -135,9 +153,6 @@ export const readdir = makeReaddir<JaegerAccessor>(detectScope, {
     traces: listTraces,
   },
   staticRoot: TOP_LEVEL_DIRS,
-  guards: {
-    service: serviceGuard,
-    traces: serviceGuard,
-  },
+  guards: { traces: serviceGuard },
   extras: EXTRAS,
 })

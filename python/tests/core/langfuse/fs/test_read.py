@@ -187,25 +187,52 @@ async def test_read_session_trace(accessor):
 
 
 @pytest.mark.asyncio
+async def test_dataset_run_stops_at_first_exact_name(accessor):
+    accessor.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
+    fetch = AsyncMock(
+        side_effect=[
+            SimpleNamespace(
+                meta=SimpleNamespace(cursor=cursor),
+                data=[SimpleNamespace(name=name)],
+            )
+            for cursor, name in [("next", "other"), ("unused", "run-a")]
+        ]
+    )
+    accessor.api.experiments.list = fetch
+    path = PathSpec.from_str_path(
+        "/datasets/qa/runs/run-a.jsonl",
+        vfs_path="datasets/qa/runs/run-a.jsonl",
+    )
+    assert await read(accessor, path) == b'{"name":"run-a"}\n'
+    assert [call.kwargs["limit"] for call in fetch.await_args_list] == [1, 1]
+
+
+@pytest.mark.asyncio
 async def test_read_dataset_run_renders_jsonl(accessor):
     # The path ends in .jsonl, so it must be one compact JSON object per line
     # with a trailing newline, not an indented document.
-    runs = [{"name": "run-a", "metadata": {}}, {"name": "run-b"}]
-    with patch(
-        "mirage.core.langfuse.fs.read.fetch_dataset_runs",
-        new_callable=AsyncMock,
-        return_value=runs,
-    ) as fetch:
-        result = await read(
-            accessor,
-            PathSpec(
-                vfs_path="datasets/qa-eval/runs/run-a.jsonl",
-                virtual="/datasets/qa-eval/runs/run-a.jsonl",
-                directory="/datasets/qa-eval/runs/run-a.jsonl",
-            ),
+    accessor.api.datasets.get = AsyncMock(return_value=SimpleNamespace(id="d"))
+    fetch = AsyncMock(
+        return_value=SimpleNamespace(
+            meta=SimpleNamespace(cursor=None),
+            data=[
+                SimpleNamespace(name="run-b"),
+                SimpleNamespace(name="run-a", metadata={}),
+            ],
         )
+    )
+    accessor.api.experiments.list = fetch
+    result = await read(
+        accessor,
+        PathSpec(
+            vfs_path="datasets/qa-eval/runs/run-a.jsonl",
+            virtual="/datasets/qa-eval/runs/run-a.jsonl",
+            directory="/datasets/qa-eval/runs/run-a.jsonl",
+        ),
+    )
 
-    assert fetch.await_args.args[1:] == ("qa-eval", "run-a")
+    accessor.api.datasets.get.assert_awaited_once_with("qa-eval")
+    assert json.loads(fetch.await_args.kwargs["filter"])[0]["value"] == "run-a"
     text = result.decode()
     assert text.endswith("\n")
     assert text.count("\n") == 1

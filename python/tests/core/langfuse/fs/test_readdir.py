@@ -524,3 +524,42 @@ async def test_dataset_prefix_does_not_cache_an_incomplete_file(accessor):
         assert [c.kwargs["page"] for c in fetch.await_args_list] == [1, 1, 2]
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "folder,field,suffix",
+    [
+        ("traces", "traceId", ".json"),
+        ("sessions/s", "traceId", ".json"),
+        ("sessions", "sessionId", ""),
+    ],
+)
+async def test_root_walk_counts_distinct_visible_names(folder, field, suffix):
+    accessor = _bounded_accessor(default_trace_limit=5)
+    names = ["one", "one", ".hidden", "two", "three", "past"]
+    requests = []
+
+    async def observations(*, cursor, limit, **kwargs):
+        requests.append((cursor, limit))
+        start = int(cursor or 0)
+        return SimpleNamespace(
+            meta=SimpleNamespace(cursor=str(start + limit)),
+            data=[
+                SimpleNamespace(**{field: name})
+                for name in names[start : start + limit]
+            ],
+        )
+
+    accessor.api.observations.get_many = observations
+    with Workspace({"/lf/": vfs_over(LangfuseVFS, accessor)}) as ws:
+        root = "/lf/" + folder
+        path = PathSpec.from_str_path(root)
+        rows = [root + "/" + n + suffix for n in ("one", "two", "three")]
+        limited, _ = await ws.dispatch("readdir", path, limit=2)
+        assert limited == rows[:2]
+        assert requests == [(None, 2), ("2", 3)]
+        requests.clear()
+        complete, _ = await ws.dispatch("readdir", path)
+        assert complete == rows
+        assert requests == [(None, 5)]

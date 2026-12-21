@@ -39,7 +39,9 @@ async function readOperations(
   path: PathSpec,
 ): Promise<Uint8Array> {
   const service = match.slots.service ?? ''
-  await assertService(accessor, service, path.virtual)
+  const listing = await assertService(accessor, service, path.virtual)
+  const body = listing.operations.get(service)
+  if (body !== undefined) return body.slice()
   const operations = await fetchOperations(accessor.transport, service)
   return jsonBytes(operations)
 }

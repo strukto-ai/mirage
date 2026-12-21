@@ -88,16 +88,18 @@ async function readDatasetRun(
 ): Promise<Uint8Array> {
   const runName = match.slots.run_name ?? ''
   const runs = await fetchOrEnoent(
-    fetchDatasetRuns(accessor.transport, match.slots.dataset_name ?? '', { runName }),
+    fetchDatasetRuns(accessor.transport, match.slots.dataset_name ?? '', {
+      runName,
+      limit: 1,
+      accept: (run) => run.name === runName,
+    }),
     path,
   )
-  const matched = runs.filter((r) => r.name === runName)
-  const first = matched[0]
-  if (first === undefined) throw enoent(path)
+  if (runs.length === 0) throw enoent(path)
   // A .jsonl path must render as line-delimited JSON, not an indented
   // document: readers that split on newlines (jq) otherwise choke on the
   // first bare brace.
-  return jsonlBytes([first])
+  return jsonlBytes(runs)
 }
 
 const readFile = makeRead(detectScope, {

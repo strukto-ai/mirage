@@ -109,17 +109,20 @@ async def _read_dataset_run(
     run_name = match.slots["run_name"]
     runs = await fetch_or_enoent(
         fetch_dataset_runs(
-            accessor.api, match.slots["dataset_name"], run_name
+            accessor.api,
+            match.slots["dataset_name"],
+            run_name,
+            limit=1,
+            accept=lambda run: run.get("name") == run_name,
         ),
         path.virtual,
     )
-    matched = [r for r in runs if r.get("name") == run_name]
-    if not matched:
+    if not runs:
         raise enoent(path.virtual)
     # A .jsonl path must render as line-delimited JSON, not an indented
     # document: readers that split on newlines (jq) otherwise choke on
     # the first bare brace.
-    return jsonl_bytes(matched[:1])
+    return jsonl_bytes(runs)
 
 
 _read_file = make_read(

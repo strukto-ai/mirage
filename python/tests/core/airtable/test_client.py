@@ -35,6 +35,7 @@ from mirage.core.airtable.client import (
 )
 from mirage.core.airtable.errors import AirtableAPIError
 from tests.fixtures.airtable_account import (
+    BASES,
     COMMENTS,
     DONE_FORMULA,
     FEATURES,
@@ -74,6 +75,21 @@ async def test_list_bases_honors_the_configured_scope(airtable_account):
     assert [b["id"] for b in everything] == [ROADMAP, OPS]
     scoped = await list_bases(airtable_account.accessor(base_ids=[OPS]))
     assert [b["id"] for b in scoped] == [OPS]
+
+
+@pytest.mark.asyncio
+async def test_list_bases_stops_once_the_scope_is_complete(airtable_account):
+    assert await list_bases(airtable_account.accessor(base_ids=[])) == []
+    assert await airtable_account.asked() == []
+    await airtable_account.run.answer_next(
+        "GET",
+        BASES,
+        200,
+        {"bases": [{"id": OPS}, {"id": ROADMAP}], "offset": "unused"},
+    )
+    scoped = await list_bases(airtable_account.accessor(base_ids=[ROADMAP]))
+    assert scoped == [{"id": ROADMAP}]
+    assert await airtable_account.asked() == [f"GET {BASES}"]
 
 
 @pytest.mark.asyncio

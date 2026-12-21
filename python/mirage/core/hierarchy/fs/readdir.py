@@ -26,7 +26,7 @@ T = TypeVar("T")
 
 Listed = list[FileStat] | DirListing
 Lister = Callable[[A, ScopeMatch], Awaitable["Listed | None"]]
-EntryLister = Callable[[A, ScopeMatch, FileStat], Awaitable[Listed]]
+EntryLister = Callable[[A, ScopeMatch, FileStat], Awaitable["Listed | None"]]
 Guard = Callable[[A, ScopeMatch, str], Awaitable[None]]
 PatternTest = Callable[[str], bool]
 ExtraFn = Callable[[ScopeMatch], dict[str, str]]
@@ -250,10 +250,9 @@ def make_readdir(
             listed = await parent_lister(accessor, match, parent)
         else:
             assert lister is not None
-            maybe = await lister(accessor, match)
-            if maybe is None:
-                raise enoent(virtual)
-            listed = maybe
+            listed = await lister(accessor, match)
+        if listed is None:
+            raise enoent(virtual)
         if not isinstance(listed, DirListing):
             return shown(listed, folder)
         return replace(

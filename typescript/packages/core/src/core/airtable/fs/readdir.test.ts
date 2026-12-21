@@ -20,7 +20,7 @@ import { AirtableVFS } from '../../../vfs/airtable/airtable.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { rowsOf } from '../../hierarchy/probe.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
-import { AirtableAccount } from '../../../../tests/fixtures/airtable_account.ts'
+import { AirtableAccount, TOKEN } from '../../../../tests/fixtures/airtable_account.ts'
 import type { AirtableConfig } from '../config.ts'
 import { readdir } from './readdir.ts'
 
@@ -79,6 +79,16 @@ describe('airtable readdir', () => {
     const [base] = rowsOf(await readdir(accessor, spec(`${ROOT}/bases`)))
     const out = await readdir(accessor, spec(BASE), base ?? null)
     expect(names(out)).toEqual(['base.json', 'Features__tblFeatures000001'])
+  })
+
+  it('reports the mounted path for a revoked base', async () => {
+    const accessor = account.accessor()
+    const [base] = rowsOf(await readdir(accessor, spec(`${ROOT}/bases`)))
+    await account.run.changeRows('tokens', { token: TOKEN }, { bases: '[]' })
+    await expect(readdir(accessor, spec(BASE), base ?? null)).rejects.toMatchObject({
+      code: 'ENOENT',
+      virtualPath: BASE,
+    })
   })
 
   it('seeds every table and views dir from one schema call', async () => {

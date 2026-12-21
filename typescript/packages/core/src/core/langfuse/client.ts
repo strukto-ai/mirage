@@ -127,23 +127,32 @@ async function collect(
   query: Record<string, string | number | undefined>,
   limit?: number,
   accept?: (row: Record<string, unknown>) => boolean,
+  maxRows?: number,
 ): Promise<Record<string, unknown>[]> {
   const out: Record<string, unknown>[] = []
   if (limit !== undefined && limit <= 0) return out
-  const pages = cursorPages(async (cursor) => {
-    const size = limit === undefined ? PAGE_SIZE : Math.min(PAGE_SIZE, limit - out.length)
-    const body = await transport.request(path, {
-      ...query,
-      limit: size,
-      cursor: cursor ?? undefined,
-    })
-    const data = getData(body)
-    return {
-      results: data,
-      next_cursor: asObject(asObject(body).meta).cursor,
-      has_more: data.length > 0,
-    }
-  })
+  let scanned = 0
+  const pages = cursorPages(
+    async (cursor) => {
+      let size = limit === undefined ? PAGE_SIZE : Math.min(PAGE_SIZE, limit - out.length)
+      // After a short prefix, page through duplicate roots in bulk.
+      if (maxRows !== undefined) size = Math.min(scanned ? PAGE_SIZE : size, maxRows - scanned)
+      const body = await transport.request(path, {
+        ...query,
+        limit: size,
+        cursor: cursor ?? undefined,
+      })
+      const data = getData(body)
+      scanned += data.length
+      return {
+        results: data,
+        next_cursor: asObject(asObject(body).meta).cursor,
+        has_more: data.length > 0,
+      }
+    },
+    undefined,
+    maxRows,
+  )
   for await (const rows of pages) {
     for (const row of rows) {
       const record = row as Record<string, unknown>
@@ -157,6 +166,8 @@ async function collect(
 
 export interface FetchTracesOptions {
   limit?: number
+  maxNames?: number | undefined
+  nameField?: string
   sessionId?: string | null | undefined
   fromTimestamp?: string | null | undefined
 }
@@ -180,7 +191,17 @@ export async function fetchTraces(
   ) {
     query.fromStartTime = opts.fromTimestamp
   }
-  return collect(transport, '/api/public/v2/observations', query, opts.limit ?? PAGE_SIZE)
+  const limit = opts.limit ?? PAGE_SIZE
+  if (opts.maxNames === undefined || opts.maxNames >= limit)
+    return collect(transport, '/api/public/v2/observations', query, limit)
+  const seen = new Set<string>()
+  function first(root: Record<string, unknown>): boolean {
+    const name = root[opts.nameField ?? 'traceId']
+    if (typeof name !== 'string' || !name || name.startsWith('.') || seen.has(name)) return false
+    seen.add(name)
+    return true
+  }
+  return collect(transport, '/api/public/v2/observations', query, opts.maxNames, first, limit)
 }
 
 function startTime(observation: Record<string, unknown>): string {
@@ -215,9 +236,13 @@ export async function fetchTrace(
 /** The distinct sessions of the newest traces, newest first. */
 export async function fetchSessions(
   transport: LangfuseTransport,
-  opts: { limit?: number; fromTimestamp?: string | null | undefined } = {},
+  opts: {
+    limit?: number
+    maxNames?: number | undefined
+    fromTimestamp?: string | null | undefined
+  } = {},
 ): Promise<string[]> {
-  const roots = await fetchTraces(transport, opts)
+  const roots = await fetchTraces(transport, { ...opts, nameField: 'sessionId' })
   const ids = new Set<string>()
   for (const root of roots) {
     const id = root.sessionId

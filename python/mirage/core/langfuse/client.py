@@ -126,22 +126,31 @@ async def _collect(
     page: Callable[..., Awaitable[Any]],
     limit: int | None = None,
     accept: Callable[[dict[str, Any]], bool] | None = None,
+    *,
+    max_rows: int | None = None,
     **kwargs: Any,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     if limit is not None and limit <= 0:
         return out
 
+    scanned = 0
+
     async def fetch(cursor: str | None) -> dict[str, Any]:
+        nonlocal scanned
         size = PAGE_SIZE if limit is None else min(PAGE_SIZE, limit - len(out))
+        if max_rows is not None:
+            # After a short prefix, page through duplicate roots in bulk.
+            size = min(PAGE_SIZE if scanned else size, max_rows - scanned)
         result = await _answer(page(limit=size, cursor=cursor, **kwargs))
+        scanned += len(result.data)
         return {
             "results": _get_data(result.data),
             "next_cursor": result.meta.cursor,
             "has_more": bool(result.data),
         }
 
-    async with aclosing(cursor_pages(fetch)) as pages:
+    async with aclosing(cursor_pages(fetch, max_results=max_rows)) as pages:
         async for rows in pages:
             if accept is not None:
                 rows = [row for row in rows if accept(row)]
@@ -161,6 +170,9 @@ async def fetch_traces(
     limit: int = 100,
     session_id: str | None = None,
     from_timestamp: str | None = None,
+    *,
+    max_names: int | None = None,
+    name_field: str = "traceId",
 ) -> list[dict[str, Any]]:
     """The root observations of the newest traces, one or more per trace.
 
@@ -169,6 +181,8 @@ async def fetch_traces(
         limit (int): the most root observations to return.
         session_id (str | None): only this session's traces.
         from_timestamp (str | None): ISO 8601 lower bound on start time.
+        max_names (int | None): stop at this many distinct visible names.
+        name_field (str): root field naming each entry.
 
     Returns:
         list[dict[str, Any]]: root observations, newest first.
@@ -183,7 +197,25 @@ async def fetch_traces(
         kwargs["from_start_time"] = datetime.fromisoformat(
             from_timestamp.replace("Z", "+00:00")
         )
-    return await _collect(api.observations.get_many, limit, **kwargs)
+    if max_names is None or max_names >= limit:
+        return await _collect(api.observations.get_many, limit, **kwargs)
+    seen: set[str] = set()
+
+    def first(root: dict[str, Any]) -> bool:
+        name = root.get(name_field)
+        if (
+            not isinstance(name, str)
+            or not name
+            or name.startswith(".")
+            or name in seen
+        ):
+            return False
+        seen.add(name)
+        return True
+
+    return await _collect(
+        api.observations.get_many, max_names, first, max_rows=limit, **kwargs
+    )
 
 
 def _start_time(observation: dict[str, Any]) -> str:
@@ -227,6 +259,8 @@ async def fetch_sessions(
     api: AsyncLangfuseAPI,
     limit: int = 100,
     from_timestamp: str | None = None,
+    *,
+    max_names: int | None = None,
 ) -> list[str]:
     """The sessions of the newest traces, newest first.
 
@@ -234,11 +268,18 @@ async def fetch_sessions(
         api (AsyncLangfuseAPI): the Langfuse API client.
         limit (int): the most traces to look through.
         from_timestamp (str | None): ISO 8601 lower bound on start time.
+        max_names (int | None): stop at this many distinct visible names.
 
     Returns:
         list[str]: distinct session ids.
     """
-    roots = await fetch_traces(api, limit=limit, from_timestamp=from_timestamp)
+    roots = await fetch_traces(
+        api,
+        limit=limit,
+        from_timestamp=from_timestamp,
+        max_names=max_names,
+        name_field="sessionId",
+    )
     return list(
         dict.fromkeys(r["sessionId"] for r in roots if r.get("sessionId"))
     )

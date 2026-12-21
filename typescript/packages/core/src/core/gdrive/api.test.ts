@@ -60,9 +60,9 @@ const DELEGATIONS: { [K in keyof DriveApi]: Delegation & { args: Parameters<Driv
   },
   listSharedDrives: { args: [], wire: drive.listSharedDrives, sent: [] },
   listAllFiles: {
-    args: [{ mimeType: 'm', modifiedAfter: 'lo', modifiedBefore: 'hi' }],
+    args: [{ mimeType: 'm', modifiedAfter: 'lo', modifiedBefore: 'hi', owned: false }],
     wire: drive.listAllFiles,
-    sent: [{ mimeType: 'm', modifiedAfter: 'lo', modifiedBefore: 'hi' }],
+    sent: [{ mimeType: 'm', modifiedAfter: 'lo', modifiedBefore: 'hi', owned: false }],
   },
   searchFiles: {
     args: ['needle', ['p1', 'p2'], 'm'],

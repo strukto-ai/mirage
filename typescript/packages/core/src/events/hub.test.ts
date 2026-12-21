@@ -221,6 +221,37 @@ describe('EventHub', () => {
     await hub.close()
   })
 
+  it('forwards unknown changes to child scopes on the same mount', async () => {
+    const outer = new FakeRegistry({ prefix: '/nc/', cacheManager: null }).mount
+    const inner = new FakeRegistry({ prefix: '/nc/docs/other/', cacheManager: null }).mount
+    const hub = new EventHub({
+      mountFor: (path) => (path.startsWith(inner.prefix) ? inner : outer),
+    })
+    const paths = [
+      '/nc/docs/owned',
+      '/nc/d*/shared/*.txt',
+      '/nc/docs/other/sub',
+      '/nc/sibling',
+      '/nc/*.csv',
+    ].map((path) => PathSpec.fromStrPath(path))
+    const stream = hub.events(paths)
+    const first = stream.next()
+    await hub.notify(change(FileChangeKind.UPDATE, '/nc/docs'))
+    await hub.notify(change(FileChangeKind.UNKNOWN, '/nc/docs'))
+    await hub.notify(change(FileChangeKind.CREATE, '/nc/sibling/done'))
+    const changes = [await eventFrom(first)]
+    while (changes.at(-1)?.kind !== FileChangeKind.CREATE) {
+      changes.push(await eventFrom(stream.next()))
+    }
+    await stream.return(undefined)
+    await hub.close()
+    expect(changes.map((event) => [event.kind, event.path.vfsPath])).toEqual([
+      ['unknown', 'docs/owned'],
+      ['unknown', 'd*/shared/*.txt'],
+      ['create', 'sibling/done'],
+    ])
+  })
+
   it('treats slashless globs as shallow and trailing globs as subtrees', async () => {
     const hub = new EventHub(new FakeRegistry({ prefix: '/nc/', cacheManager: null }))
     const shallow = await begin(hub, '/nc/data/*')

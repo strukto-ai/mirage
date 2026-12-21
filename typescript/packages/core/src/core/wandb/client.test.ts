@@ -137,13 +137,14 @@ describe('W&B client', () => {
 })
 
 it.each([
-  [1, 0],
-  [1, 3],
-  [3, 3],
-])('preserves a snapshot with page size %i and last step %i', async (size, last) => {
+  [1, 0, 2],
+  [1, 2, 3],
+  [1, 3, 3],
+  [3, 3, 3],
+])('preserves a snapshot with page size %i and last step %i', async (size, last, calls) => {
   const c = client({ page_size: size })
   const rows = Array.from({ length: last + 2 }, (_, _step) => ({ _step }))
-  vi.spyOn(c, 'request').mockImplementation((query, variables) => {
+  const request = vi.spyOn(c, 'request').mockImplementation((query, variables) => {
     if (query.includes('query HistoryKeys'))
       return Promise.resolve({ project: { run: { historyKeys: { lastStep: last } } } })
     const start = variables.minStep as number,
@@ -162,6 +163,7 @@ it.each([
   const result = []
   for await (const row of c.history({ entity: 'lab', project: 'p', run: 'id' })) result.push(row)
   expect(result).toEqual(rows.slice(0, -1))
+  expect(request).toHaveBeenCalledTimes(calls)
 })
 
 it('requests only the remaining walk entries', async () => {

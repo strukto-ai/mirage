@@ -98,6 +98,23 @@ describe('jaeger readdir', () => {
     expect(out[1]?.type).toBe(FileType.DIRECTORY)
   })
 
+  it('fetches operations once for a glob followed by cat', async () => {
+    const operations = [{ name: 'GET /café', spanKind: 'server' }]
+    const transport = new RecordingTransport({ ...SERVICES, '/api/v3/operations': { operations } })
+    const ws = new Workspace({ '/j': new JaegerVFS({ accessor: accessor(transport) }) })
+    try {
+      const result = await ws.shell('cat /j/services/checkout/*.json')
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout).toEqual(jsonBytes(operations))
+      expect(transport.calls).toEqual([
+        { path: '/api/v3/services' },
+        { path: '/api/v3/operations', query: { service: 'checkout' } },
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('raises ENOENT for an unknown service', async () => {
     // The operations endpoint answers 200 with an empty list for a service
     // that was never seen, so existence must come from the service list.

@@ -67,7 +67,9 @@ function traceRows(roots: readonly Record<string, unknown>[]): FileStat[] {
   const grouped = new Map<string, Record<string, unknown>[]>()
   for (const root of roots) {
     const traceId = pickString(root, 'traceId')
-    grouped.set(traceId, [...(grouped.get(traceId) ?? []), root])
+    const group = grouped.get(traceId)
+    if (group) group.push(root)
+    else grouped.set(traceId, [root])
   }
   return [...grouped].map(
     ([id, group]) =>
@@ -101,12 +103,14 @@ function millisOf(start: string): number | null {
   return Number.isNaN(millis) ? null : millis
 }
 
-async function listTraces(accessor: LangfuseAccessor, _match: ScopeMatch): Promise<DirListing> {
+async function listTraces(accessor: LangfuseAccessor, match: ScopeMatch): Promise<DirListing> {
   // No implicit time window: an unset defaultFromTimestamp lists whatever the
   // project holds, up to defaultTraceLimit. A rolling default would hide
   // traces that read() happily serves, and python applies no window either.
   const traces = await fetchTraces(accessor.transport, {
+    sessionId: match.slots.session_id,
     limit: accessor.config.defaultTraceLimit ?? DEFAULT_TRACE_LIMIT,
+    maxNames: match.limit,
     fromTimestamp: accessor.config.defaultFromTimestamp,
   })
   // The listing carries root observations while a read renders the whole
@@ -116,26 +120,19 @@ async function listTraces(accessor: LangfuseAccessor, _match: ScopeMatch): Promi
   return new DirListing({ entries: traceRows(traces), partial: true })
 }
 
-async function listSessions(accessor: LangfuseAccessor, _match: ScopeMatch): Promise<DirListing> {
+async function listSessions(accessor: LangfuseAccessor, match: ScopeMatch): Promise<DirListing> {
   // The sessions of one page of the newest traces: an older one that drops
   // off it has not been deleted, so the listing evicts nothing.
   const sessions = await fetchSessions(accessor.transport, {
     limit: accessor.config.defaultTraceLimit ?? DEFAULT_TRACE_LIMIT,
+    maxNames: match.limit,
     fromTimestamp: accessor.config.defaultFromTimestamp,
   })
-  return new DirListing({ entries: dirs(sessions), window: true })
-}
-
-async function listSessionTraces(
-  accessor: LangfuseAccessor,
-  match: ScopeMatch,
-): Promise<DirListing> {
-  const traces = await fetchTraces(accessor.transport, {
-    sessionId: match.slots.session_id ?? '',
-    limit: accessor.config.defaultTraceLimit ?? DEFAULT_TRACE_LIMIT,
-    fromTimestamp: accessor.config.defaultFromTimestamp,
+  return new DirListing({
+    entries: dirs(sessions),
+    partial: match.limit !== undefined && sessions.length >= match.limit,
+    window: true,
   })
-  return new DirListing({ entries: traceRows(traces), partial: true })
 }
 
 async function listPrompts(accessor: LangfuseAccessor, match: ScopeMatch): Promise<DirListing> {
@@ -221,7 +218,7 @@ export const readdir = makeReaddir<LangfuseAccessor>(detectScope, {
   listers: {
     traces: listTraces,
     sessions: listSessions,
-    session: listSessionTraces,
+    session: listTraces,
     prompts: listPrompts,
     prompt: listPromptVersions,
     datasets: listDatasets,

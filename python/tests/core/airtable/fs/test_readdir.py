@@ -19,6 +19,7 @@ from mirage.types import FileStat, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.airtable import AirtableVFS
 from mirage.workspace import Workspace
+from tests.fixtures.airtable_account import TOKEN
 from tests.fixtures.vfs_io import vfs_over
 
 ROOT = "/at"
@@ -66,6 +67,18 @@ async def test_a_base_lists_base_json_and_its_tables(airtable_account):
         "base.json",
         "Features__tblFeatures000001",
     ]
+
+
+@pytest.mark.asyncio
+async def test_revoked_base_reports_the_mounted_path(airtable_account):
+    accessor = airtable_account.accessor()
+    base, _ = await readdir(accessor, _spec(f"{ROOT}/bases"))
+    await airtable_account.run.change_rows(
+        "tokens", {"token": TOKEN}, {"bases": "[]"}
+    )
+    with pytest.raises(FileNotFoundError) as error:
+        await readdir(accessor, _spec(BASE), base)
+    assert error.value.filename == BASE
 
 
 @pytest.mark.asyncio
