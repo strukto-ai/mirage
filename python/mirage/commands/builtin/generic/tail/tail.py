@@ -47,7 +47,10 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import REFUSED
 from mirage.commands.spec.flag_view import FlagView, typed_text
 from mirage.commands.spec.types import FlagValue
+from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
+from mirage.errors.fs import strerror_of
+from mirage.errors.types import FsCondition
 from mirage.io.cooperative import chunks
 from mirage.io.memory import check_memory
 from mirage.io.stream import OutputStream, async_chain
@@ -58,6 +61,7 @@ from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import loop_refused, refused, scan
 from mirage.rs.select import progress
 from mirage.rs.stream import close_stream, open_stream
+from mirage.shell.bytes import encode_text
 from mirage.types import (
     FileType,
     JsonValue,
@@ -66,6 +70,7 @@ from mirage.types import (
     ReadStreamFn,
     StatFn,
 )
+from mirage.utils.quote import shell_quote_always
 
 RETRY_IGNORED = (
     b"tail: warning: --retry ignored; --retry is useful only when following\n"
@@ -398,6 +403,21 @@ async def tail_multi(
                 pending = b""
             if read_ends and isinstance(exc, READ_FAILURES):
                 return
+        except OSError as exc:
+            if io is None or classify(exc) is not FsCondition.EIO:
+                raise
+            # A lost read version is terminal. Never retry the same offset
+            # against a different file or expose the backend's exception.
+            name = "standard input" if is_stdin(p) else p.raw_path
+            quoted = shell_quote_always(name)
+            await say(
+                io,
+                encode_text(
+                    f"tail: error reading {quoted}: {strerror_of(exc)}\n"
+                ),
+            )
+            io.exit_code = 1
+            return
         else:
             if pending:
                 yield pending

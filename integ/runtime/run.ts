@@ -24,6 +24,7 @@ import { constants as osConstants } from 'node:os'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { MirageFS } from '@struktoai/mirage-node/fuse/fs'
 import { classify } from '@struktoai/mirage-core/errors/index'
+import { fsError } from '@struktoai/mirage-core/errors/fs'
 import { functionsCli } from '@struktoai/mirage-core/commands/cli/functions/build'
 import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -211,6 +212,8 @@ interface MountSpecJson {
   // Names, spelled as `files` spells them, whose stat and read fail the
   // way an upstream 5xx does while the listing still names them.
   failing?: string[]
+  // These names stat successfully but fail their read with EIO.
+  read_errors?: string[]
   limits?: Record<string, Record<string, unknown>>
   // The RAM store's own settings, as a mount block's `config` names them.
   config?: { capacity?: number | string }
@@ -1019,10 +1022,12 @@ class FailingRAMVFS extends RAMVFS {
   }
 
   private readonly failing: ReadonlySet<string>
+  private readonly readErrors: ReadonlySet<string>
 
-  constructor(failing: readonly string[]) {
+  constructor(spec: MountSpecJson) {
     super()
-    this.failing = new Set(failing)
+    this.failing = new Set(spec.failing)
+    this.readErrors = new Set(spec.read_errors)
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
@@ -1037,11 +1042,12 @@ class FailingRAMVFS extends RAMVFS {
     size: number | null = null,
   ): ReturnType<RAMVFS['read']> {
     if (this.fails(path)) return Promise.reject(new Error('upstream 502 Bad Gateway'))
+    if (this.fails(path, this.readErrors)) return Promise.reject(fsError(path, 'EIO'))
     return super.read(path, handed, offset, size)
   }
 
-  private fails(path: PathSpec): boolean {
-    return this.failing.has(path.vfsPath.split('/').filter(Boolean).join('/'))
+  private fails(path: PathSpec, names = this.failing): boolean {
+    return names.has(path.vfsPath.split('/').filter(Boolean).join('/'))
   }
 }
 
@@ -1051,7 +1057,9 @@ async function buildVfs(spec: MountSpecJson, runId: string): Promise<BaseVFS> {
   if (spec.vfs === 'sizeless') return new SizelessRAMVFS()
   if (spec.vfs === 'ram') {
     const vfs =
-      spec.failing !== undefined ? new FailingRAMVFS(spec.failing) : new RAMVFS(spec.config ?? {})
+      spec.failing !== undefined || spec.read_errors !== undefined
+        ? new FailingRAMVFS(spec)
+        : new RAMVFS(spec.config ?? {})
     if (spec.generated_files !== undefined) {
       vfs.loadState({
         type: 'ram',

@@ -28,7 +28,9 @@ import {
   type StatFn,
 } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
-import { isFsError, isReadFailure } from '../../../../errors/fs.ts'
+import { classify } from '../../../../errors/classify.ts'
+import { isFsError, isReadFailure, strerrorOf } from '../../../../errors/fs.ts'
+import { shellQuoteAlways } from '../../../../utils/quote.ts'
 import { operandLines, reportFsError, say, splitOpened } from '../../utils/operands.ts'
 import { chunks } from '../../../../io/cooperative.ts'
 import { checkMemory } from '../../../../io/memory.ts'
@@ -281,6 +283,13 @@ async function* tailMulti(
       if (pending !== null) yield pending
       printed++
     } catch (err) {
+      if (classify(err) === 'EIO') {
+        // A lost read version is terminal, as in Python's tail_multi.
+        const name = isStdin(p) ? 'standard input' : p.rawPath
+        await say(io, `tail: error reading ${shellQuoteAlways(name)}: ${strerrorOf(err)}\n`)
+        io.exitCode = 1
+        return
+      }
       if (!isFsError(err)) throw err
       await reportFsError(io, 'tail', p, err)
       if (pending !== null && isReadFailure(err)) {

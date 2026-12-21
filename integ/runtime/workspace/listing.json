@@ -103,6 +103,41 @@
       ]
     },
     {
+      "id": "tail_reports_a_failed_read_after_a_successful_stat",
+      "world": {
+        "machines": {},
+        "mounts": {
+          "/api": {
+            "vfs": "ram",
+            "files": {
+              "note": "abcde"
+            },
+            "read_errors": [
+              "note"
+            ]
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "stat -c %s /api/note",
+          "expect": {
+            "exit": 0,
+            "stdout": "5\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "tail -c 2 /api/note",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "tail: error reading '/api/note': Input/output error\n"
+          }
+        }
+      ]
+    },
+    {
       "id": "recursive_rm_reports_only_first_mount_boundaries",
       "world": {
         "machines": {},

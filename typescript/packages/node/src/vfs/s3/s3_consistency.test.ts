@@ -102,7 +102,10 @@ describe('S3 cache consistency (mocked)', () => {
         mock.resetCalls()
         const result = await ws.shell(`${command} /s3/${key}`)
         expect([result.exitCode, DEC.decode(result.stdout)]).toEqual([code, expected])
-        if (code) expect(DEC.decode(result.stderr)).toContain(`/s3/${key}`)
+        if (code)
+          expect(DEC.decode(result.stderr)).toBe(
+            `tail: error reading '/s3/${key}': Input/output error\n`,
+          )
         if (!changed) {
           expect(mock.commandCalls(HeadObjectCommand)).toBe(1)
           expect(mock.commandCalls(GetObjectCommand)).toBe(1)

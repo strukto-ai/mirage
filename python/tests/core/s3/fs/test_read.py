@@ -362,7 +362,9 @@ async def test_only_a_version_bound_seek_reuses_the_first_head(
             expected,
         )
         if code:
-            assert "Input/output error" in await result.stderr_str()
+            assert await result.stderr_str() == (
+                f"tail: error reading '/d/{key}': Input/output error\n"
+            )
         if not changed:
             assert probes == 1
 

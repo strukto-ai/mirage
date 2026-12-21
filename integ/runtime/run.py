@@ -60,7 +60,8 @@ from mirage.commands.cli.specs import cli_spec_for  # noqa: E402
 from mirage.commands.cli.types import CLI  # noqa: E402
 from mirage.commands.config import Context  # noqa: E402
 from mirage.commands.spec.types import CommandSpec  # noqa: E402
-from mirage.errors import classify  # noqa: E402
+from mirage.errors import FsCondition, classify  # noqa: E402
+from mirage.errors.fs import fs_error  # noqa: E402
 from mirage.execution.process.types import ProcessState  # noqa: E402
 from mirage.fuse.fs import MirageFS  # noqa: E402
 from mirage.mount.core import MountCore  # noqa: E402
@@ -1006,7 +1007,7 @@ def _sizeless(row: FileStat) -> FileStat:
 
 
 class FailingRAMVFS(RAMVFS):
-    """A RAM mount whose named records fail their stat and read.
+    """A RAM mount whose named records fail on stat or read.
 
     The shape of one broken record behind a REST collection: the
     listing names it, and every question about it errors with whatever
@@ -1018,13 +1019,16 @@ class FailingRAMVFS(RAMVFS):
     Args:
         failing (list[str]): names, spelled as a mount's ``files``
             spells them, whose stat and read fail.
+        read_errors (list[str]): names that stat successfully but fail
+            their read with EIO.
     """
 
     read_tree = BaseVFS.read_tree
 
-    def __init__(self, failing: list[str]) -> None:
+    def __init__(self, failing: list[str], read_errors: list[str]) -> None:
         super().__init__()
         self._failing = frozenset(failing)
+        self._read_errors = frozenset(read_errors)
 
     async def stat(self, path: PathSpec) -> FileStat:
         self._refuse(path)
@@ -1033,12 +1037,15 @@ class FailingRAMVFS(RAMVFS):
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
     ) -> bytes:
-        self._refuse(path)
+        self._refuse(path, reading=True)
         return await super().read(path, offset, size)
 
-    def _refuse(self, path: PathSpec) -> None:
-        if path.vfs_path.strip("/") in self._failing:
+    def _refuse(self, path: PathSpec, *, reading: bool = False) -> None:
+        name = path.vfs_path.strip("/")
+        if name in self._failing:
             raise RuntimeError("upstream 502 Bad Gateway")
+        if reading and name in self._read_errors:
+            raise fs_error(path, FsCondition.EIO)
 
 
 async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
@@ -1051,8 +1058,8 @@ async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
         return SizelessRAMVFS()
     if kind == "ram":
         vfs = (
-            FailingRAMVFS(spec["failing"])
-            if "failing" in spec
+            FailingRAMVFS(spec.get("failing", []), spec.get("read_errors", []))
+            if "failing" in spec or "read_errors" in spec
             else RAMVFS(**spec.get("config", {}))
         )
         if "generated_files" in spec:
