@@ -343,6 +343,77 @@ describe('treeWalk', () => {
     expect(mount.calls).toEqual([])
   })
 
+  it.each([true, false])(
+    'retains deferred rows only for current siblings (paged %s)',
+    async (paged) => {
+      const top = new FileStat({ name: 'src', type: DIR })
+      const names = ['.skip', '.use', 'b']
+      const dirs = new Map(names.map((name) => [name, top.with({ name })]))
+      const leaf = new FileStat({ name: 'old', type: FILE })
+      const rows = new Map(names.map((name) => [`${name}/old`, leaf]))
+      const calls: string[] = []
+      async function* pages(): AsyncGenerator<[string, FileStat][]> {
+        yield [...dirs]
+        await Promise.resolve()
+        yield [...rows]
+      }
+      const streamed: WalkTree = (path) => {
+        calls.push(path.virtual)
+        return Promise.resolve(pages())
+      }
+      const read: ReadTree = (path, _limit, level) => {
+        calls.push(path.virtual)
+        if (path.virtual.endsWith('/.skip')) return Promise.resolve(fileRows(['new']))
+        if (level !== true) return Promise.resolve(rows)
+        return Promise.resolve(paged ? new Map([['src', top]]) : dirs)
+      }
+      const mount = new Mount()
+      const [listing] = treeWalk(
+        deferSubtrees(read, paged ? streamed : undefined),
+        mount.readdir,
+        mount.stat,
+      )
+      for (const root of ['/one', '/two']) {
+        const base = paged ? root + '/src' : root
+        if (paged) expect(await listing(at(root))).toEqual([base])
+        expect(await listing(at(base))).toEqual(names.map((name) => `${base}/${name}`))
+        for (const name of ['.use', 'b']) {
+          const path = `${base}/${name}`
+          expect(await listing(at(path))).toEqual([path + '/old'])
+        }
+      }
+      expect(calls).toHaveLength(4)
+      const skipped = paged ? '/one/src/.skip' : '/one/.skip'
+      expect(await listing(at(skipped))).toEqual([skipped + '/new'])
+      expect(calls.at(-1)).toBe(skipped)
+    },
+  )
+
+  it('closes the page iterator if next rejects before falling back to a listing', async () => {
+    const mount = new Mount(
+      null,
+      undefined,
+      new Map([['src', new FileStat({ name: 'src', type: DIR })]]),
+    )
+    let closes = 0
+    const streamed: WalkTree = (path) =>
+      Promise.resolve({
+        [Symbol.asyncIterator]() {
+          return {
+            next: () => Promise.reject(enotsup('ram', 'walk_tree', path)),
+            return: () => {
+              closes++
+              return Promise.resolve({ done: true as const, value: undefined })
+            },
+          }
+        },
+      })
+    const [listing] = treeWalk(deferSubtrees(mount.readTree, streamed), mount.readdir, mount.stat)
+    await listing(at('/m'))
+    expect(await listing(at('/m/src'))).toEqual(['/m/src/src'])
+    expect(closes).toBe(1)
+  })
+
   it.each(['unavailable', 'refused', 'oversized'])(
     'batches siblings below a single directory when the stream is %s',
     async (fallback) => {

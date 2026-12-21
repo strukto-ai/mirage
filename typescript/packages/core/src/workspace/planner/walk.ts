@@ -15,6 +15,7 @@
 import { bindCaller, currentCaller } from '../../context/session_context.ts'
 import { abortable, mergeSignals } from '../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
+import { closeQuietly } from '../../io/stream.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { isEacces, isEnoent, isEnotdir } from '../../errors/fs.ts'
 import { type WalkDeclinedError, WalkLimitError } from '../../errors/types.ts'
@@ -673,24 +674,31 @@ async function streamedLevel(
   try {
     const batches = await walk(path, limit)
     if (batches === null) return null
-    for await (const batch of batches) {
-      for (const [rel, row] of batch) {
-        if (rel === '') continue
-        const slash = rel.indexOf('/')
-        if (slash < 0) {
-          direct.set(rel, row)
-          if (row.type === FileType.DIRECTORY && !descendants.has(base + rel)) {
-            descendants.set(base + rel, new Map())
+    const iterator = batches[Symbol.asyncIterator]()
+    try {
+      for (;;) {
+        const step = await iterator.next()
+        if (step.done === true) break
+        for (const [rel, row] of step.value) {
+          if (rel === '') continue
+          const slash = rel.indexOf('/')
+          if (slash < 0) {
+            direct.set(rel, row)
+            if (row.type === FileType.DIRECTORY && !descendants.has(base + rel)) {
+              descendants.set(base + rel, new Map())
+            }
+            continue
           }
-          continue
+          if (room === 0) return null
+          room--
+          const child = base + rel.slice(0, slash)
+          const rows = descendants.get(child) ?? new Map<string, FileStat>()
+          rows.set(rel.slice(slash + 1), row)
+          descendants.set(child, rows)
         }
-        if (room === 0) return null
-        room--
-        const child = base + rel.slice(0, slash)
-        const rows = descendants.get(child) ?? new Map<string, FileStat>()
-        rows.set(rel.slice(slash + 1), row)
-        descendants.set(child, rows)
       }
+    } finally {
+      await closeQuietly(iterator)
     }
   } catch (err) {
     if (
@@ -710,13 +718,15 @@ async function streamedLevel(
 /** Read one level before a walk that can quit or prune descends.
  * Siblings share one subtree read on first descent. An only child can
  * stream its own level, keeping its descendants under the same subtree
- * budget. Mirrors Python's defer_subtrees. */
+ * budget. A complete batch covers the whole descent into its children.
+ * Release skipped siblings before starting the next batch, including
+ * directories pruned by the caller. Mirrors Python's defer_subtrees. */
 export function deferSubtrees(read: ReadTree, streamed?: WalkTree): ReadTree {
   const first = new Map<string, [Map<string, FileStat>, number | undefined]>()
   const parents = new Map<string, [PathSpec, number | undefined]>()
   const single = new Map<string, number | undefined>()
   const children = new Set<string>()
-  const ready = new Map<string, Map<string, FileStat>>()
+  let ready = new Map<string, Map<string, FileStat>>()
   function remember(path: PathSpec, rows: Map<string, FileStat>, bound: number | undefined) {
     const key = rstripSlash(path.virtual) || '/'
     const base = rstripSlash(key) + '/'
@@ -743,9 +753,10 @@ export function deferSubtrees(read: ReadTree, streamed?: WalkTree): ReadTree {
       }
       const childBound = single.get(key)
       single.delete(key)
+      ready.clear()
       const listed = await streamedLevel(streamed, path, limit, childBound)
       if (listed !== null) {
-        for (const [child, rows] of listed[1]) ready.set(child, rows)
+        ready = listed[1]
         return listed[0]
       }
       const rows = await read(path, limit, true)
@@ -768,6 +779,7 @@ export function deferSubtrees(read: ReadTree, streamed?: WalkTree): ReadTree {
       const pending = parents.get(parent)
       if (pending === undefined) return streamed ? null : read(path, limit)
       parents.delete(parent)
+      ready.clear()
       const rows = await read(...pending)
       if (rows === null) return null
       const base = rstripSlash(parent) + '/'

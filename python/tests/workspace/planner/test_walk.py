@@ -334,6 +334,53 @@ async def test_single_child_stream_supplies_the_level_and_its_subtrees():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("paged", [True, False])
+async def test_deferred_rows_only_cover_the_current_siblings(paged):
+    top = FileStat(name="src", type=DIR)
+    dirs = {name: replace(top, name=name) for name in (".skip", ".use", "b")}
+    leaf = FileStat(name="old", type=FILE)
+    rows = {f"{name}/old": leaf for name in dirs}
+    fresh = {"new": replace(leaf, name="new")}
+    calls = []
+
+    async def pages():
+        yield list(dirs.items())
+        yield list(rows.items())
+
+    async def streamed(path, limit):
+        calls.append(path.virtual)
+        return pages()
+
+    async def read(path, *, limit=None, level=False):
+        calls.append(path.virtual)
+        if path.virtual.endswith("/.skip"):
+            return fresh
+        if not level:
+            return rows
+        return {"src": top} if paged else dirs
+
+    mount = _Mount()
+    listing, _ = tree_walk(
+        defer_subtrees(read, streamed=streamed if paged else None),
+        mount.readdir,
+        mount.stat,
+    )
+    at = PathSpec.from_str_path
+    for root in ("/one", "/two"):
+        if paged:
+            assert await listing(at(root)) == [root + "/src"]
+            root += "/src"
+        assert await listing(at(root)) == [f"{root}/{name}" for name in dirs]
+        for name in (".use", "b"):
+            path = f"{root}/{name}"
+            assert await listing(at(path)) == [path + "/old"]
+    assert len(calls) == 4
+    skipped = "/one/src/.skip" if paged else "/one/.skip"
+    assert await listing(at(skipped)) == [skipped + "/new"]
+    assert calls[-1] == skipped
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("fallback", ["unavailable", "refused", "oversized"])
 async def test_paged_walk_batches_siblings_below_a_single_directory(fallback):
     calls = []

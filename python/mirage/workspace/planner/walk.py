@@ -840,8 +840,9 @@ def defer_subtrees(
 
     Siblings share one subtree read on first descent. An only child can
     stream its own level, keeping its descendants under the same subtree
-    budget. This avoids restarting a large flat listing after a declined
-    subtree read.
+    budget. A complete batch covers the whole descent into its children.
+    Release skipped siblings before starting the next batch, including
+    directories pruned by the caller after seeing the listing.
 
     Args:
         read (ReadTree): the ordinary subtree and level reader.
@@ -877,6 +878,7 @@ def defer_subtrees(
         *,
         remaining_depth: int = 1,
     ) -> dict[str, FileStat] | None:
+        nonlocal ready
         key = path.virtual.rstrip("/") or "/"
         if level:
             if key in first:
@@ -894,10 +896,10 @@ def defer_subtrees(
             if key not in single or streamed is None:
                 return await read(path, limit=limit, level=True)
             child_bound = single.pop(key)
+            ready.clear()
             listed = await _streamed_level(streamed, path, limit, child_bound)
             if listed is not None:
-                direct, descendants = listed
-                ready.update(descendants)
+                direct, ready = listed
                 return direct
             rows = await read(path, limit=limit, level=True)
             if rows is not None:
@@ -917,6 +919,7 @@ def defer_subtrees(
             if parent not in parents:
                 return None if streamed else await read(path, limit=limit)
             origin, bound = parents.pop(parent)
+            ready.clear()
             rows = await read(origin, limit=bound)
             if rows is None:
                 return None
