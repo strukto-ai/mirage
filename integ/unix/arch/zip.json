@@ -361,7 +361,7 @@
         "redis",
         "opfs"
       ],
-      "command": "mkdir -p /data/zstdout && cd /data/zstdout && printf '\\000\\377zip\\n' > file.bin && set -o pipefail && (zip -q - file.bin | cat > piped.zip) && zip -q - file.bin > redirected.zip && test ! -e ./- && unzip -p piped.zip file.bin | base64 && unzip -p redirected.zip file.bin | base64",
+      "command": "(mkdir -p /data/zstdout && cd /data/zstdout && printf '\\000\\377zip\\n' > file.bin && set -o pipefail && zip -q - file.bin | cat > piped.zip && zip -q - file.bin > redirected.zip && test ! -e ./- && unzip -p piped.zip file.bin | base64 && unzip -p redirected.zip file.bin | base64)",
       "expect": {
         "exit": 0,
         "stdout": "AP96aXAK\nAP96aXAK\n",
