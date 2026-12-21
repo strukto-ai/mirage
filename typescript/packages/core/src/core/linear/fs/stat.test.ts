@@ -25,6 +25,7 @@ import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { Slot } from '../../hierarchy/scope.ts'
 import { jsonBytes } from '../../render/json.ts'
 import { normalizeIssue, normalizeTeam } from '../normalize.ts'
+import { TEAM_ISSUES_QUERY, TEAM_LIST_QUERY } from '../queries.ts'
 import { detectScope } from '../scope.ts'
 import { stat } from './stat.ts'
 
@@ -76,8 +77,8 @@ async function statAt(path: string): Promise<FileStat> {
 
 type Row = Record<string, unknown>
 
-async function listed(operation: string, path: string[]): Promise<Row> {
-  let found: unknown = await linear.ask(operation, { teamId: 'TEAM1' })
+async function listed(query: string, path: string[]): Promise<Row> {
+  let found: unknown = await linear.ask(query, { teamId: 'TEAM1', first: 50 })
   for (const key of path) found = (found as Row)[key]
   return (found as { nodes: Row[] }).nodes[0] ?? {}
 }
@@ -116,7 +117,7 @@ describe('linear stat of a listed row', () => {
   it('reports the rendered size of issue.json', async () => {
     const s = await statAt(ISSUE_DIR + '/issue.json')
     expect(s.content).toBe(ContentType.JSON)
-    const issue = await listed('TeamIssues', ['team', 'issues'])
+    const issue = await listed(TEAM_ISSUES_QUERY, ['team', 'issues'])
     expect(s.size).toBe(jsonBytes(normalizeIssue(issue)).length)
     expect(s.modified).toBe('2026-04-03T00:00:00Z')
     expect(s.extra.issue_id).toBe('ISSUE1')
@@ -133,7 +134,7 @@ describe('linear stat of a listed row', () => {
     // the find already fetched, so stat answers the rendered byte length.
     const s = await statAt('/teams/ENG__Engineering__TEAM1/team.json')
     expect(s.content).toBe(ContentType.JSON)
-    const team = await listed('Teams', ['teams'])
+    const team = await listed(TEAM_LIST_QUERY, ['teams'])
     expect(s.size).toBe(jsonBytes(normalizeTeam(team)).length)
     expect(s.modified).toBe('2026-04-05T00:00:00Z')
     expect(s.extra.team_id).toBe('TEAM1')

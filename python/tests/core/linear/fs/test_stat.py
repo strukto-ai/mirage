@@ -18,6 +18,7 @@ from mirage.accessor.linear import LinearAccessor
 from mirage.core.hierarchy.scope import Slot
 from mirage.core.linear.fs.stat import stat
 from mirage.core.linear.normalize import normalize_issue, normalize_team
+from mirage.core.linear.queries import TEAM_ISSUES_QUERY, TEAM_LIST_QUERY
 from mirage.core.linear.scope import detect_scope
 from mirage.core.render.json import json_bytes
 from mirage.types import ContentType, FileStat, FileType, PathSpec
@@ -39,7 +40,7 @@ async def _stat_at(accessor: LinearAccessor, path: str) -> FileStat:
 
 
 async def _listed_issue(account: LinearAccount) -> dict:
-    listed = await account.ask("TeamIssues", teamId="TEAM1")
+    listed = await account.ask(TEAM_ISSUES_QUERY, teamId="TEAM1", first=50)
     return listed["team"]["issues"]["nodes"][0]
 
 
@@ -94,7 +95,9 @@ async def test_stat_team_json_reports_rendered_size(linear_account, accessor):
     # the find already fetched, so stat answers the rendered byte length.
     result = await _stat_at(accessor, ENG + "/team.json")
     assert result.content == ContentType.JSON
-    team = (await linear_account.ask("Teams"))["teams"]["nodes"][0]
+    team = (await linear_account.ask(TEAM_LIST_QUERY, first=50))["teams"][
+        "nodes"
+    ][0]
     assert result.size == len(json_bytes(normalize_team(team)))
     assert result.modified == "2026-04-05T00:00:00Z"
     assert result.extra["team_id"] == "TEAM1"

@@ -21,6 +21,12 @@ from mirage.core.linear.normalize import (
     normalize_team,
     normalize_user,
 )
+from mirage.core.linear.queries import (
+    ISSUE_COMMENTS_QUERY,
+    TEAM_ISSUES_QUERY,
+    TEAM_LIST_QUERY,
+    TEAM_MEMBERS_QUERY,
+)
 from mirage.core.render.json import json_bytes, jsonl_bytes_by_created_at
 from mirage.types import FileStat, FileType, PathSpec
 from tests.fixtures.linear_account import ENG, ISSUE_DIR
@@ -51,7 +57,9 @@ async def test_readdir_teams(linear_account, accessor):
     assert team.extra["team_id"] == "TEAM1"
     assert team.extra["team_key"] == "ENG"
     assert team.extra["team_name"] == "Engineering"
-    listed = (await linear_account.ask("Teams"))["teams"]["nodes"][0]
+    listed = (await linear_account.ask(TEAM_LIST_QUERY, first=50))["teams"][
+        "nodes"
+    ][0]
     assert team.extra["json_size"] == len(json_bytes(normalize_team(listed)))
 
 
@@ -64,7 +72,9 @@ async def test_readdir_team_members(linear_account, accessor):
     )
     assert [row.name for row in result] == ["Alice__USER1.json"]
     assert result[0].extra["member_id"] == "USER1"
-    members = await linear_account.ask("TeamMembers", teamId="TEAM1")
+    members = await linear_account.ask(
+        TEAM_MEMBERS_QUERY, teamId="TEAM1", first=50
+    )
     alice = members["team"]["members"]["nodes"][0]
     assert result[0].size == len(json_bytes(normalize_user(alice)))
 
@@ -133,11 +143,15 @@ async def test_readdir_issue_folder(linear_account, accessor):
     assert comments_file.name == "comments.jsonl"
     # issue.json is sized from the issue the team listing already fetched,
     # never from a per-issue refetch.
-    listed = await linear_account.ask("TeamIssues", teamId="TEAM1")
+    listed = await linear_account.ask(
+        TEAM_ISSUES_QUERY, teamId="TEAM1", first=50
+    )
     issue = listed["team"]["issues"]["nodes"][0]
     assert issue_file.size == len(json_bytes(normalize_issue(issue)))
     assert await linear_account.count("Issue") == 0
-    comments = await linear_account.ask("IssueComments", issueId="ISSUE1")
+    comments = await linear_account.ask(
+        ISSUE_COMMENTS_QUERY, issueId="ISSUE1", first=50
+    )
     expected = jsonl_bytes_by_created_at(
         [
             normalize_comment(comment, issue_id="ISSUE1", issue_key="ENG-1")

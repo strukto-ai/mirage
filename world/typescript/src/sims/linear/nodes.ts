@@ -78,34 +78,25 @@ export function teamRef(refs: Refs, teamId: string | null): JsonValue {
 export function stateRef(refs: Refs, stateId: string | null): JsonValue {
   const state = stateId === null ? undefined : refs.states.get(stateId)
   if (state === undefined) return null
-  return { id: state.id, name: state.name }
+  return { id: state.id, name: state.name, type: state.type }
 }
 
 export function projectRef(refs: Refs, projectId: string | null): JsonValue {
   const project = projectId === null ? undefined : refs.projects.get(projectId)
   if (project === undefined) return null
-  return { id: project.id, name: project.name }
+  return projectNode(project)
 }
 
 export function cycleRef(refs: Refs, cycleId: string | null): JsonValue {
   const cycle = cycleId === null ? undefined : refs.cycles.get(cycleId)
   if (cycle === undefined) return null
-  return { id: cycle.id, name: cycle.name, number: cycle.number }
-}
-
-// Two different projections of a user, kept apart because the live sim kept
-// them apart: an issue's assignee and creator carry no displayName, a
-// comment's author does.
-export function personRef(refs: Refs, userId: string | null): JsonValue {
-  const user = userId === null ? undefined : refs.users.get(userId)
-  if (user === undefined) return null
-  return { id: user.id, name: user.name, email: user.email }
+  return cycleNode(cycle)
 }
 
 export function userRef(refs: Refs, userId: string | null): JsonValue {
   const user = userId === null ? undefined : refs.users.get(userId)
   if (user === undefined) return null
-  return { id: user.id, name: user.name, displayName: user.displayName, email: user.email }
+  return userNode(user)
 }
 
 // An unknown label id is skipped, not rendered as null, and the list keeps
@@ -117,7 +108,7 @@ export function labelRefs(refs: Refs, labelIds: JsonValue[]): JsonValue[] {
   for (const labelId of labelIds) {
     const key = pyKey(labelId)
     const label = typeof key === 'string' ? refs.labels.get(key) : undefined
-    if (label !== undefined) out.push({ id: label.id, name: label.name })
+    if (label !== undefined) out.push(labelNode(label))
   }
   return out
 }
@@ -159,6 +150,7 @@ export function issueNode(
   labelIds: string[],
 ): JsonValue {
   const map = readRaw(issue.raw)
+  const labels = labelRefs(refs, labelList(map, labelIds))
   return {
     id: issue.id,
     identifier: issue.identifier,
@@ -175,9 +167,12 @@ export function issueNode(
     state: stateRef(refs, refValue(map, 'stateId', issue.stateId)),
     project: projectRef(refs, refValue(map, 'projectId', issue.projectId)),
     cycle: cycleRef(refs, refValue(map, 'cycleId', issue.cycleId)),
-    assignee: personRef(refs, refValue(map, 'assigneeId', issue.assigneeId)),
-    creator: personRef(refs, refValue(map, 'creatorId', issue.creatorId)),
-    labels: { nodes: labelRefs(refs, labelList(map, labelIds)) },
+    assignee: userRef(refs, refValue(map, 'assigneeId', issue.assigneeId)),
+    creator: userRef(refs, refValue(map, 'creatorId', issue.creatorId)),
+    labels: {
+      nodes: labels,
+      pageInfo: { hasNextPage: false, endCursor: nodeId(labels.at(-1)) },
+    },
   }
 }
 
@@ -212,6 +207,7 @@ export function cycleNode(cycle: Cycle): JsonValue {
     startsAt: cycle.startsAt,
     endsAt: cycle.endsAt,
     updatedAt: cycle.updatedAt,
+    url: cycle.url,
   }
 }
 
@@ -228,7 +224,7 @@ export function documentNode(refs: Refs, document: Document): JsonValue {
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
     project: projectRef(refs, document.projectId),
-    creator: personRef(refs, document.creatorId),
+    creator: userRef(refs, document.creatorId),
   }
 }
 
@@ -266,8 +262,7 @@ export function searchNode(refs: Refs, issue: Issue): JsonValue {
     identifier: issue.identifier,
     title: verbatim(map, 'title', issue.title),
     state: stateRef(refs, refValue(map, 'stateId', issue.stateId)),
-    assignee:
-      user === undefined ? null : { id: user.id, displayName: user.displayName, email: user.email },
+    assignee: user === undefined ? null : userNode(user),
     url: issue.url,
   }
 }

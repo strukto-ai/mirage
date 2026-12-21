@@ -8,6 +8,7 @@ import {
 } from '../../../../../core/linear/client.ts'
 import type { LinearTransport } from '../../../../../core/linear/graphql.ts'
 import { LinearApiError } from '../../../../../core/linear/errors.ts'
+import { RELATION_CREATE_MUTATION } from '../../../../../core/linear/queries.ts'
 import { CommandTimeoutError } from '../../../../../errors/types.ts'
 import { materialize } from '../../../../../io/types.ts'
 import { LinearAccount } from '../../../../../../tests/core/linear/account.ts'
@@ -76,7 +77,7 @@ describe('issue relations on the Linear fake', () => {
   // A relation another client made, from `source` to `target`; the recording
   // restarts after it.
   async function relate(source: string, kind: string, target: string): Promise<string> {
-    const made = await linear.ask('CreateIssueRelation', {
+    const made = await linear.ask(RELATION_CREATE_MUTATION, {
       input: { issueId: source, relatedIssueId: target, type: kind },
     })
     await linear.run.recordRequests()

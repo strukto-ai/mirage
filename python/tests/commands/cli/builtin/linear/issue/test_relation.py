@@ -12,6 +12,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.linear import client
 from mirage.core.linear.errors import LinearAPIError
+from mirage.core.linear.queries import RELATION_CREATE_MUTATION
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.types import materialize
 from mirage.policy import Deny, Policy
@@ -40,7 +41,7 @@ async def rendered(result):
 async def _relate(linear: LinearAccount, source: str, kind: str, target: str):
     """A relation another client made, from ``source`` to ``target``."""
     made = await linear.ask(
-        "CreateIssueRelation",
+        RELATION_CREATE_MUTATION,
         input={"issueId": source, "relatedIssueId": target, "type": kind},
     )
     return made["issueRelationCreate"]["issueRelation"]
