@@ -209,7 +209,11 @@ def candidate_reads(
 
     async def read(path: PathSpec) -> AsyncIterator[bytes]:
         data = await narrowed(path)
-        chunks = stream(path) if data is None else ensure_stream(data)
+        if isinstance(data, bytes):
+            if data:
+                yield data
+            return
+        chunks = stream(path) if data is None else data
         try:
             async for chunk in chunks:
                 if chunk:
@@ -226,7 +230,7 @@ def capped_reads(
     mounts: MountView | None,
     links: LinkView | None = None,
     charge_walk_read: WalkCharge | None = None,
-) -> tuple[ReadStreamFn, Callable[[PathSpec, bool], int | None]]:
+) -> tuple[ReadStreamFn, Callable[[PathSpec, FileBatch | None], int | None]]:
     """A read that stops each walk at its mount's ``walk_limit``.
 
     A file counts once against the deepest walked operand above it, so a
@@ -276,12 +280,16 @@ def capped_reads(
     taken: dict[tuple[str, bool], int] = {}
     charged: set[str] = set()
 
-    def charge(path: PathSpec, indexed: bool) -> int | None:
+    def charge(path: PathSpec, batch: FileBatch | None) -> int | None:
         if path.virtual in named:
             return None
         for d in capped:
             if path.virtual.startswith(d.virtual.rstrip("/") + "/"):
-                separate = indexed and d.virtual in indexed_limits
+                separate = (
+                    d.virtual in indexed_limits
+                    and batch is not None
+                    and batch.candidates_current(path)
+                )
                 key = (d.virtual, separate)
                 count = taken.get(key, 0)
                 limit = (indexed_limits if separate else limits).get(
@@ -306,7 +314,7 @@ def capped_reads(
         return stream, charge
 
     async def read(path: PathSpec) -> AsyncIterator[bytes]:
-        charge(path, False)
+        charge(path, None)
         chunks = stream(path)
         try:
             async for chunk in chunks:
@@ -1783,7 +1791,7 @@ async def search_inputs(
                 return None
             if path.virtual in batch.paths:
                 # The ordinary fallback uses the same idempotent read charge.
-                ahead = charge(path, batch.candidates_current(path))
+                ahead = charge(path, batch)
                 return await batch.read(path, ahead, take=take_once)
             key = mount_key(path.virtual, home)
             if (
@@ -1798,7 +1806,7 @@ async def search_inputs(
             return b""
         if not lines or fallback is None or await files.is_warm(path):
             return None
-        charge(path, False)
+        charge(path, None)
         return await _candidate_lines(files, path, fallback, drops_mark)
 
     return inputs(

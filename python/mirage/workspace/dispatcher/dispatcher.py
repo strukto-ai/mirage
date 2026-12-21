@@ -1377,7 +1377,7 @@ def _without_content(entry: FileEntry) -> FileEntry:
     Args:
         entry (FileEntry): the hit.
     """
-    return replace(entry, content=None)
+    return FileEntry(entry.path, entry.stat)
 
 
 class Dispatcher:
@@ -2782,12 +2782,12 @@ class Dispatcher:
 
     def _batch_redirected(self, virtual: str, caller: Caller) -> bool:
         """Whether an output descriptor can replace a search answer."""
-        outputs = [
-            self._followed(file.where.virtual) for file, _ in caller.streamed
-        ]
-        if caller.output_file is not None:
-            outputs.append(self._followed(caller.output_file))
-        return any(under_path(output, virtual) for output in outputs)
+        for file, _ in caller.streamed:
+            if under_path(self._followed(file.where.virtual), virtual):
+                return True
+        return caller.output_file is not None and under_path(
+            self._followed(caller.output_file), virtual
+        )
 
     async def _batch_hit(
         self,

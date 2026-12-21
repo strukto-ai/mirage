@@ -152,7 +152,11 @@ export function candidateReads(
 ): ReadStreamFn {
   return async function* (p: PathSpec): AsyncIterable<Uint8Array> {
     const data = await narrowed(p)
-    for await (const chunk of data === null ? stream(p) : ensureStream(data)) {
+    if (data instanceof Uint8Array) {
+      if (data.length > 0) yield data
+      return
+    }
+    for await (const chunk of data ?? stream(p)) {
       if (chunk.length > 0) yield chunk
     }
   }
@@ -291,7 +295,7 @@ export function cappedReads(
   mounts: MountView | undefined,
   links?: LinkView,
   chargeWalkRead?: WalkCharge,
-): [ReadStreamFn, (p: PathSpec, indexed: boolean) => number | null] {
+): [ReadStreamFn, (p: PathSpec, batch: FileBatch | null) => number | null] {
   const limits = new Map<string, number>()
   const indexedLimits = new Map<string, number>()
   if (mounts?.walkLimit !== undefined) {
@@ -320,11 +324,11 @@ export function cappedReads(
   const taken = new Map<string, number>()
   const indexedTaken = new Map<string, number>()
   const charged = new Set<string>()
-  const charge = (p: PathSpec, indexed: boolean): number | null => {
+  const charge = (p: PathSpec, batch: FileBatch | null): number | null => {
     if (named.has(p.virtual)) return null
     for (const d of capped) {
       if (!p.virtual.startsWith(`${rstripSlash(d.virtual)}/`)) continue
-      const separate = indexed && indexedLimits.has(d.virtual)
+      const separate = indexedLimits.has(d.virtual) && batch?.candidatesCurrent(p) === true
       const limit = (separate ? indexedLimits : limits).get(d.virtual) ?? -1
       const counts = separate ? indexedTaken : taken
       let count = counts.get(d.virtual) ?? 0
@@ -345,7 +349,7 @@ export function cappedReads(
   if (capped.length === 0) return [stream, charge]
   return [
     async function* (p: PathSpec): AsyncIterable<Uint8Array> {
-      charge(p, false)
+      charge(p, null)
       yield* stream(p)
     },
     charge,
@@ -1403,7 +1407,7 @@ async function searchInputs(
       if (writes(path)) return null
       if (batch.paths.has(path.virtual)) {
         // The ordinary fallback uses the same idempotent read charge.
-        const ahead = charge(path, batch.candidatesCurrent(path))
+        const ahead = charge(path, batch)
         return await batch.read(path, ahead, takeOnce)
       }
       const key = mountKey(path.virtual, home)
@@ -1418,7 +1422,7 @@ async function searchInputs(
     }
     if (misses !== null && (await misses(path))) return new Uint8Array(0)
     if (!lines || fallback === null || (await files.isWarm(path))) return null
-    charge(path, false)
+    charge(path, null)
     return candidateLines(files, path, fallback, dropsMark)
   }
   return inputs(

@@ -77,6 +77,12 @@ describe('isoToEpoch', () => {
 })
 
 describe('utcDateFolder', () => {
+  it('changes at UTC midnight', () => {
+    const midnight = Date.UTC(2024, 2, 1)
+    expect(utcDateFolder(midnight - 1)).toBe('2024-02-29')
+    expect(utcDateFolder(midnight)).toBe('2024-03-01')
+  })
+
   it('returns YYYY-MM-DD for a timestamp', () => {
     expect(utcDateFolder(1609459200000)).toBe('2021-01-01')
   })

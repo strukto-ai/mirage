@@ -2263,9 +2263,10 @@ export class Dispatcher {
 
   /** Whether an output descriptor can replace a search answer. */
   private batchRedirected(virtual: string, caller: Caller): boolean {
-    const outputs = caller.streamed.map(([file]) => this.followed(file.where.virtual))
-    if (caller.outputFile !== null) outputs.push(this.followed(caller.outputFile))
-    return outputs.some((output) => underPath(output, virtual))
+    for (const [file] of caller.streamed) {
+      if (underPath(this.followed(file.where.virtual), virtual)) return true
+    }
+    return caller.outputFile !== null && underPath(this.followed(caller.outputFile), virtual)
   }
 
   /** Use a retained value through the ordinary per-file boundary. */

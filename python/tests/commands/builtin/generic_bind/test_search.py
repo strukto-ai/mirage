@@ -1211,9 +1211,9 @@ def test_capped_reads_answers_the_files_the_walk_may_still_read() -> None:
     walked = PathSpec.from_str_path("/db")
     a, b = (PathSpec.from_str_path(f"/db/{key}") for key in "ab")
     _, charge = capped_reads(_no_bytes, [walked], mounts)
-    assert charge(a, False) == 2
-    assert charge(a, False) == 2
-    assert charge(b, False) == 1
+    assert charge(a, None) == 2
+    assert charge(a, None) == 2
+    assert charge(b, None) == 1
     shared: list[tuple[PathSpec, int, int, bool]] = []
     _, charge = capped_reads(
         _no_bytes,
@@ -1224,7 +1224,7 @@ def test_capped_reads_answers_the_files_the_walk_may_still_read() -> None:
         ),
     )
     # What is left of an allowance other walks share is not known here.
-    assert charge(a, False) == 0
+    assert charge(a, None) == 0
     assert shared == [(walked, 3, 0, False)]
 
 
