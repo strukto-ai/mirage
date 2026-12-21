@@ -149,6 +149,76 @@
         "s",
         "d"
       ]
+    },
+    {
+      "id": "paste_delimiter_escapes_in_zero_terminated_records",
+      "seq": 9940212,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'A\\0B\\0C\\0D\\0E\\0F\\0G\\0H\\0I' | LC_ALL=C paste -zs -d '\\q\\0\\b\\f\\r\\v\\a\\\\'",
+      "expect": {
+        "exit": 0,
+        "stdout": "AqBC\bD\fE\rF\u000bGaH\\I\u0000",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "paste_delimiter_escapes_in_parallel_rows",
+      "seq": 9940213,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\0b\\0c\\0d\\0e\\0f\\0' | LC_ALL=C.UTF-8 paste -z -d '\\e\\0' - - -",
+      "expect": {
+        "exit": 0,
+        "stdout": "aebc\u0000deef\u0000",
+        "stderr": ""
+      }
     }
   ]
 }
