@@ -500,9 +500,18 @@ async function checkFieldsAndPagination(endpoint: string): Promise<void> {
 
   // 7. Invalid marker, wrong-folder marker, invalid usemarker, and offset/limit bounds
   const arrayMarker = Buffer.from('[]').toString('base64url')
+  const badUtf8Marker = Buffer.concat([
+    Buffer.from(`{"v":1,"f":${JSON.stringify(projId)},"k":[0,"`, 'utf8'),
+    Buffer.from([0xff]),
+    Buffer.from('","123"]}', 'utf8'),
+  ]).toString('base64url')
   for (const [label, path] of [
     ['malformed marker', `/2.0/folders/${projId}/items?usemarker=true&marker=not-valid`],
     ['non-object JSON marker', `/2.0/folders/${projId}/items?usemarker=true&marker=${arrayMarker}`],
+    [
+      'malformed UTF-8 marker',
+      `/2.0/folders/${projId}/items?usemarker=true&marker=${badUtf8Marker}`,
+    ],
     [
       'wrong-folder marker',
       `/2.0/folders/0/items?usemarker=true&marker=${encodeURIComponent(firstMarker)}`,

@@ -171,7 +171,7 @@ async function listItems(ctx: Ctx): Promise<Reply> {
   }
 
   const kids = await children(ctx.sql, ctx.tenant, folder.id)
-  const fields = parseFields(ctx.query.getAll('fields')) ?? DEFAULT_ITEMS_FIELDS
+  const fields = parseFields(ctx.query.get('fields')) ?? DEFAULT_ITEMS_FIELDS
 
   let page: Item[]
   let nextMarker: string | null = null
@@ -225,7 +225,7 @@ async function folderInfo(ctx: Ctx): Promise<Reply> {
   if (item === null) return notFound('folder')
   // The vendor places a folder with its live ancestry and status, as it does
   // a file, which is what a check by id confirms before a change.
-  const fields = parseFields(ctx.query.getAll('fields')) ?? DEFAULT_ITEM_INFO_FIELDS
+  const fields = parseFields(ctx.query.get('fields')) ?? DEFAULT_ITEM_INFO_FIELDS
   const placement = fields.has('path_collection')
     ? pathCollection(await ancestors(ctx.sql, ctx.tenant, item))
     : undefined
@@ -250,7 +250,7 @@ async function fileInfo(ctx: Ctx): Promise<Reply> {
   if (item === null) return notFound('file')
   // The vendor places a file with its live ancestry and status, which is
   // what a fresh check by id confirms before trusting the sha1 beside them.
-  const fields = parseFields(ctx.query.getAll('fields')) ?? DEFAULT_ITEM_INFO_FIELDS
+  const fields = parseFields(ctx.query.get('fields')) ?? DEFAULT_ITEM_INFO_FIELDS
   const placement = fields.has('path_collection')
     ? pathCollection(await ancestors(ctx.sql, ctx.tenant, item))
     : undefined
@@ -512,7 +512,7 @@ async function search(ctx: Ctx): Promise<Reply> {
   const wanted = ctx.query.get('type')
   const contentTypes = ctx.query.get('content_types') ?? 'name,file_content'
   const ancestorIds = ctx.query.get('ancestor_folder_ids')
-  const fields = parseFields(ctx.query.getAll('fields')) ?? DEFAULT_ITEM_INFO_FIELDS
+  const fields = parseFields(ctx.query.get('fields')) ?? DEFAULT_ITEM_INFO_FIELDS
   const scope =
     ancestorIds === null || ancestorIds === ''
       ? null

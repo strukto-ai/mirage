@@ -69,12 +69,10 @@ export function render(item: Item): JsonValue {
   return out
 }
 
-export function parseFields(raw: string | readonly string[] | null): ReadonlySet<string> | null {
+export function parseFields(raw: string | null): ReadonlySet<string> | null {
   if (raw === null) return null
-  const values = typeof raw === 'string' ? [raw] : raw
-  if (values.length === 0) return null
-  const tokens = values
-    .flatMap((v) => v.split(','))
+  const tokens = raw
+    .split(',')
     .map((s) => s.trim())
     .filter((s) => s !== '')
   return tokens.length === 0 ? null : new Set(tokens)
@@ -218,6 +216,7 @@ export function listOrder(a: Item, b: Item): number {
 }
 
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true })
 
 export function encodeMarker(folderId: string, item: Item): string {
   return Buffer.from(JSON.stringify({ v: 1, f: folderId, k: sortKey(item) }), 'utf8').toString(
@@ -230,7 +229,7 @@ export function decodeMarker(raw: string, folderId: string): ItemSortKey | null 
   try {
     const buf = Buffer.from(raw, 'base64url')
     if (buf.toString('base64url') !== raw) return null
-    const parsed: unknown = JSON.parse(buf.toString('utf8'))
+    const parsed: unknown = JSON.parse(UTF8_FATAL.decode(buf))
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
     const rec = parsed as Record<string, unknown>
     if (
