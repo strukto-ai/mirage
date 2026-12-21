@@ -38,3 +38,25 @@ pub fn parse(source: &[u8]) -> Tree {
 pub fn parse_with(source: &[u8], options: &Options) -> Tree {
     parser::parse(source, options)
 }
+
+/// A single owned parse. Bindings advance it until the tree is ready,
+/// giving their event loop a turn between batches. Drop to cancel.
+pub struct Parse {
+    work: std::pin::Pin<Box<dyn Future<Output = Tree> + Send>>,
+}
+
+impl Parse {
+    pub fn new(source: Vec<u8>, options: Options) -> Self {
+        Self {
+            work: Box::pin(async move { parser::read(&source, &options, 4096).await }),
+        }
+    }
+
+    /// Only the bindings drive this manually. Every Pending comes from
+    /// a cooperative pause, never from waiting on an external event.
+    pub fn advance(&mut self) -> std::task::Poll<Tree> {
+        self.work
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+    }
+}

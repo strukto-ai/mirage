@@ -218,15 +218,24 @@ pub(super) struct Parser<'a> {
     pub options: &'a Options,
 }
 
+pub(super) fn parse(source: &[u8], options: &Options) -> Tree {
+    let mut work = std::pin::pin!(read(source, options, usize::MAX));
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    match work.as_mut().poll(&mut cx) {
+        std::task::Poll::Ready(tree) => tree,
+        std::task::Poll::Pending => unreachable!("unlimited parse paused"),
+    }
+}
+
 /// Parse a whole program as bash reads it: each heredoc's body folded
 /// into its line as a `<` redirect from a double-quoted word, then the
 /// line continuations dropped. The tree reads that text; its offsets map
 /// it back to `source`.
-pub(super) fn parse(source: &[u8], options: &Options) -> Tree {
+pub(super) async fn read(source: &[u8], options: &Options, batch: usize) -> Tree {
     // Whether the line as typed ends in a newline, or in a backslash that
     // continues onto nothing, decides on every pass whether its end is one.
     let ended = source.ends_with(b"\n") || super::heredoc_body::ends_escaped(source);
-    let first = parse_pass(source, options, ended);
+    let first = parse_pass(source, options, ended, batch).await;
     let bodies = &first.bodies;
     if bodies.is_empty() {
         let offsets = super::tree::SourceMap::Identity(source.len() + 1);
@@ -239,7 +248,9 @@ pub(super) fn parse(source: &[u8], options: &Options) -> Tree {
             Vec::new(),
             Vec::new(),
             source,
-        );
+            batch,
+        )
+        .await;
     }
     let mut warned = std::collections::HashSet::new();
     let closes = first
@@ -255,7 +266,7 @@ pub(super) fn parse(source: &[u8], options: &Options) -> Tree {
         })
         .collect();
     let lowered = lower(source, bodies, parses);
-    let pass = parse_pass(&lowered.source, options, ended);
+    let pass = parse_pass(&lowered.source, options, ended, batch).await;
     joined(
         lowered.source,
         pass,
@@ -265,14 +276,16 @@ pub(super) fn parse(source: &[u8], options: &Options) -> Tree {
         lowered.heredocs,
         closes,
         source,
+        batch,
     )
+    .await
 }
 
 /// Lay out a pass over `text`, its line continuations dropped first:
 /// `offsets` map `text` to `source`, and each heredoc's `at` is in `text`.
 /// The error is the last pass's, as bash reads the line joined.
 #[allow(clippy::too_many_arguments)]
-fn joined(
+async fn joined(
     text: Vec<u8>,
     mut pass: Pass,
     options: &Options,
@@ -281,6 +294,7 @@ fn joined(
     mut heredocs: Vec<Heredoc>,
     mut closes: Vec<(usize, Vec<usize>)>,
     source: &[u8],
+    batch: usize,
 ) -> Tree {
     let mut dropped = continuations(&text, &pass);
     // bash -c keeps a backslash ending the input unless it continues a
@@ -292,7 +306,7 @@ fn joined(
         text
     } else {
         let (mut logical, mut places) = without(&text, &dropped);
-        pass = parse_pass(&logical, options, ended);
+        pass = parse_pass(&logical, options, ended, batch).await;
         // A quoted heredoc the joined line brings to light reads its body
         // as typed: the continuations in it stay.
         loop {
@@ -313,7 +327,7 @@ fn joined(
                 break;
             }
             (logical, places) = without(&text, &dropped);
-            pass = parse_pass(&logical, options, ended);
+            pass = parse_pass(&logical, options, ended, batch).await;
         }
         continued = text.ends_with(b"\n") && dropped.last() == Some(&(text.len() - 1));
         offsets = places.remap(&offsets);
@@ -357,7 +371,7 @@ fn joined(
             heredocs.sort_by_key(|heredoc| heredoc.at);
             offsets = lowered.offsets.remap(&offsets);
             text = lowered.source;
-            pass = parse_pass(&text, options, ended);
+            pass = parse_pass(&text, options, ended, batch).await;
         }
         text
     };
@@ -398,7 +412,7 @@ fn joined(
         .first()
         .map_or(text.len(), |child| child.start);
     root.end = text.len();
-    let mut tree = lay_out(text, root, error);
+    let mut tree = lay_out(text, root, error, batch.saturating_mul(8)).await;
     tree.original = if offsets.is_identity() {
         tree.source.clone()
     } else {
@@ -447,35 +461,66 @@ struct Pass {
     error: Option<Fail>,
 }
 
-fn parse_pass(source: &[u8], options: &Options, ended: bool) -> Pass {
+/// Keep the defensive budget for the whole pass. The parser's shared
+/// borrow of its cells must end before giving control back to the host.
+async fn parse_pass(source: &[u8], options: &Options, ended: bool, batch: usize) -> Pass {
     let budget = Budget::default();
-    let mut parser = Parser::new(source, &budget, options);
-    parser.ended = ended;
     let mut children = Vec::new();
-    let mut error = None;
-    loop {
-        match parser.next_statement(Close::Eof, None) {
-            Ok(Some(mut items)) => children.append(&mut items),
-            Ok(None) => break,
-            Err(fail) => {
-                let start = children.last().map_or(0, |child: &Syn| child.end);
-                let start = parser.skip_from(start).min(source.len());
-                let mut node = Syn::empty("ERROR", start);
-                node.end = source.len();
-                children.push(node);
-                parser.comments.retain(|&(at, _)| at < start);
-                error = Some(fail);
-                break;
-            }
+    let mut saved = None;
+    std::future::poll_fn(move |cx| {
+        let mut parser = Parser::new(source, &budget, options);
+        parser.ended = ended;
+        if let Some((i, comments, pending, taken, bodies, closes, line_break, ended)) = saved.take()
+        {
+            parser.i = i;
+            parser.comments = comments;
+            parser.pending = pending;
+            parser.taken = taken;
+            parser.bodies = bodies;
+            parser.closes = closes;
+            parser.line_break = line_break;
+            parser.ended = ended;
         }
-    }
-    Pass {
-        root: Syn::node("program", children),
-        comments: parser.comments,
-        bodies: parser.bodies,
-        closes: parser.closes,
-        error,
-    }
+        let mut left = batch;
+        let error = loop {
+            match parser.next_statement(Close::Eof, None) {
+                Ok(Some(mut items)) => children.append(&mut items),
+                Ok(None) => break None,
+                Err(fail) => {
+                    let start = children.last().map_or(0, |child: &Syn| child.end);
+                    let start = parser.skip_from(start).min(source.len());
+                    let mut node = Syn::empty("ERROR", start);
+                    node.end = source.len();
+                    children.push(node);
+                    parser.comments.retain(|&(at, _)| at < start);
+                    break Some(fail);
+                }
+            }
+            left -= 1;
+            if left == 0 {
+                saved = Some((
+                    parser.i,
+                    parser.comments,
+                    parser.pending,
+                    parser.taken,
+                    parser.bodies,
+                    parser.closes,
+                    parser.line_break,
+                    parser.ended,
+                ));
+                cx.waker().wake_by_ref();
+                return std::task::Poll::Pending;
+            }
+        };
+        std::task::Poll::Ready(Pass {
+            root: Syn::node("program", std::mem::take(&mut children)),
+            comments: parser.comments,
+            bodies: parser.bodies,
+            closes: parser.closes,
+            error,
+        })
+    })
+    .await
 }
 
 /// Every refusal bash reports for the line as typed, `source`, which fails

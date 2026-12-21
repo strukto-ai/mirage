@@ -1266,3 +1266,59 @@ fn a_reader_awaits_the_delimiter_of_the_body_it_is_in() {
     assert_eq!(awaited("cat <<E\nbody\nE\n"), None);
     assert_eq!(awaited("if true; then\n"), None);
 }
+
+#[test]
+fn cooperative_parse_preserves_every_pass() {
+    use std::task::{Context, Poll, Waker};
+    let options = Options {
+        aliases: vec![b"if".to_vec()],
+        extglob: false,
+    };
+    for source in [
+        "echo α; echo β\n# comment\necho γ\n",
+        "cat <<EOF; echo two\nabc\nEOF\necho end\n",
+        "echo a\\\nb\ncat <<'END'\nbody\\\ncontinued\nEND\n",
+        "echo $(echo hi)\nif true; then echo hi; fi\n",
+        "echo one\necho two\n) invalid\n",
+        "echo one; echo 'unfinished",
+    ] {
+        let expected = parse_with(source.as_bytes(), &options);
+        for batch in [1, 2, 3, 4096] {
+            let mut work = std::pin::pin!(super::parser::read(source.as_bytes(), &options, batch));
+            let mut cx = Context::from_waker(Waker::noop());
+            let actual = loop {
+                if let Poll::Ready(tree) = work.as_mut().poll(&mut cx) {
+                    break tree;
+                }
+            };
+            assert_eq!(
+                format!("{actual:?}"),
+                format!("{expected:?}"),
+                "{source} / {batch}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cooperative_parse_moves_between_threads_and_can_be_dropped() {
+    fn assert_send<T: Send>() {}
+    assert_send::<super::Parse>();
+    let source = "echo hello\n".repeat(10_000);
+    let mut parse = super::Parse::new(source.as_bytes().to_vec(), Options::default());
+    assert!(parse.advance().is_pending());
+    let tree = std::thread::spawn(move || {
+        loop {
+            if let std::task::Poll::Ready(tree) = parse.advance() {
+                break tree;
+            }
+        }
+    })
+    .join()
+    .unwrap();
+    assert_eq!(tree.nodes[0].child_count, 10_000);
+    let mut cancelled = super::Parse::new(source.into_bytes(), Options::default());
+    assert!(cancelled.advance().is_pending());
+    drop(cancelled);
+    assert_eq!(tree.nodes[0].child_count, 10_000);
+}

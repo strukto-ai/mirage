@@ -1,20 +1,65 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::Poll;
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString};
 use streams::shell::parse::{
-    FIELDS, Heredoc, KINDS, Node, Options, SourceMap, Tree, field_id, reread_lines,
+    FIELDS, Heredoc, KINDS, Node, Options, Parse, SourceMap, Tree, field_id, reread_lines,
 };
 
 /// Gives each tree a number, so node ids differ across trees.
 static TREES: AtomicU64 = AtomicU64::new(0);
+
+/// A pending parse owns the input and never borrows a Python buffer.
+#[pyclass(module = "mirage._rs", frozen)]
+pub struct ShellParse(Mutex<Option<Parse>>);
+
+#[pymethods]
+impl ShellParse {
+    #[new]
+    fn new(source: &[u8], aliases: Vec<String>, extglob: bool) -> Self {
+        let options = Options {
+            aliases: aliases.into_iter().map(String::into_bytes).collect(),
+            extglob,
+        };
+        Self(Mutex::new(Some(Parse::new(source.to_vec(), options))))
+    }
+
+    fn advance(&self, py: Python<'_>) -> PyResult<Option<ShellTree>> {
+        py.detach(|| {
+            let mut slot = self
+                .0
+                .try_lock()
+                .map_err(|_| pyo3::exceptions::PyRuntimeError::new_err("parse busy"))?;
+            let mut parse = slot
+                .take()
+                .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("parse ended"))?;
+            match parse.advance() {
+                Poll::Ready(tree) => Ok(Some(ShellTree::from(tree))),
+                Poll::Pending => {
+                    *slot = Some(parse);
+                    Ok(None)
+                }
+            }
+        })
+    }
+}
 
 /// A parsed shell program.
 #[pyclass(module = "mirage._rs", frozen)]
 pub struct ShellTree {
     tree: Arc<Tree>,
     serial: u64,
+}
+
+impl From<Tree> for ShellTree {
+    fn from(tree: Tree) -> Self {
+        Self {
+            tree: Arc::new(tree),
+            serial: TREES.fetch_add(1, Ordering::Relaxed),
+        }
+    }
 }
 
 #[pymethods]
@@ -31,10 +76,7 @@ impl ShellTree {
             extglob,
         };
         let tree = py.detach(|| streams::shell::parse::parse_with(&source, &options));
-        Self {
-            tree: Arc::new(tree),
-            serial: TREES.fetch_add(1, Ordering::Relaxed),
-        }
+        Self::from(tree)
     }
 
     #[getter]

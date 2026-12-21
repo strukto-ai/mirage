@@ -18,6 +18,7 @@ import { CLI, type CLIVerbFn } from '../../commands/cli/types.ts'
 import { Command } from '../../commands/config.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { IOResult } from '../../io/types.ts'
+import * as scheduling from '../../io/yield_budget.ts'
 import { currentProcessId } from '../../context/session_context.ts'
 import { LineHandle } from '../../execution/line/handle.ts'
 import { LineId } from '../../execution/types.ts'
@@ -31,6 +32,7 @@ import {
   stderrStr,
   stdoutStr,
 } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
+import { SessionProfile } from '../../policy/profile.ts'
 import { Workspace } from './workspace.ts'
 import { onLog } from '../../test-utils.ts'
 
@@ -592,4 +594,53 @@ describe('a nested line', () => {
       opPaths(captured[1]?.[0]).filter(([op, path]) => op === 'read' && path === '/r/f'),
     ).toHaveLength(1)
   })
+})
+
+it.each([':\n'.repeat(9000), '#'.repeat(9000)])(
+  'cancels during script parsing and keeps the same session usable %#',
+  async (padding) => {
+    const ws = makeWs()
+    const controller = new AbortController()
+    await ws.vfs.write('/ram/script', ENC.encode('echo started > /ram/marker\n' + padding))
+    let pause!: () => void
+    let resume!: () => void
+    const paused = new Promise<void>((resolve) => {
+      pause = resolve
+    })
+    const resumed = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    const step = vi.spyOn(scheduling, 'turn').mockImplementationOnce(() => {
+      pause()
+      return resumed
+    })
+    try {
+      const running = ws.shell('sh /ram/script | tail -n 1', { signal: controller.signal })
+      await paused
+      const queued = ws.shell('echo next')
+      controller.abort()
+      resume()
+      await expect(running).rejects.toMatchObject({ name: 'AbortError' })
+      expect((await queued).stdoutText).toBe('next\n')
+      expect(await ws.vfs.readdir('/ram')).not.toContain('/ram/marker')
+    } finally {
+      controller.abort()
+      resume()
+      step.mockRestore()
+    }
+  },
+)
+
+it('applies policy to the whole script after parse pauses', async () => {
+  const ws = makeWs()
+  ws.createSession('agent', {
+    profile: SessionProfile({ commands: { rm: { decision: 'deny', reason: 'no' } } }),
+  })
+  const body = 'echo started > /ram/marker\n' + ':\n'.repeat(4300)
+  await ws.vfs.write('/ram/script', ENC.encode(body + 'rm /ram/script\n'))
+  const result = await ws.shell('sh /ram/script', { sessionId: 'agent' })
+  expect(result.exitCode).toBe(126)
+  const paths = await ws.vfs.readdir('/ram')
+  expect(paths).toContain('/ram/script')
+  expect(paths).not.toContain('/ram/marker')
 })

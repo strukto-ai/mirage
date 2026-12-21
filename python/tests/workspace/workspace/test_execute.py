@@ -986,3 +986,52 @@ async def test_a_nested_line_applies_against_only_the_writes_since_it_began():
     assert [m[:2] for m in nested] == [("write", "/r/h")]
     # The nested cat is served the entry the first one kept.
     assert [m[:2] for m in outer].count(("read", "/r/f")) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("padding", [b":\n" * 9000, b"#" * 9000])
+async def test_cancel_during_script_parse_keeps_the_session_usable(padding):
+    ws = _make_ws()
+    paused = asyncio.Event()
+    cancel = asyncio.Event()
+
+    async def pause():
+        paused.set()
+        await asyncio.Event().wait()
+
+    try:
+        body = b"echo started > /ram/marker\n" + padding
+        await ws.vfs.write("/ram/script", body)
+        with patch("mirage.rs.shell.turn", pause):
+            running = asyncio.create_task(
+                ws.shell("sh /ram/script | tail -n 1", cancel=cancel)
+            )
+            await asyncio.wait_for(paused.wait(), 5)
+            queued = asyncio.create_task(ws.shell("echo next"))
+            cancel.set()
+            with pytest.raises(MirageAbortError):
+                await running
+            assert await (await queued).stdout_str() == "next\n"
+        assert "/ram/marker" not in await ws.vfs.readdir("/ram")
+    finally:
+        cancel.set()
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_policy_sees_the_whole_script_after_parse_pauses():
+    ws = _make_ws()
+    try:
+        ws.create_session(
+            "agent",
+            profile={"commands": {"rm": {"decision": "deny", "reason": "no"}}},
+        )
+        body = b"echo started > /ram/marker\n" + b":\n" * 4300
+        await ws.vfs.write("/ram/script", body + b"rm /ram/script\n")
+        result = await ws.shell("sh /ram/script", session_id="agent")
+        assert result.exit_code == 126
+        paths = await ws.vfs.readdir("/ram")
+        assert "/ram/script" in paths
+        assert "/ram/marker" not in paths
+    finally:
+        await ws.close()

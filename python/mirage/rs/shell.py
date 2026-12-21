@@ -14,7 +14,8 @@
 
 from collections.abc import Iterable
 
-from mirage._rs import ShellTree
+from mirage._rs import ShellParse, ShellTree
+from mirage.io.yield_budget import turn
 
 
 def parse_shell(
@@ -37,3 +38,24 @@ def parse_shell(
     if isinstance(source, str):
         source = source.encode("utf-8", "surrogateescape")
     return ShellTree(source, list(aliases), extglob)
+
+
+async def parse_shell_async(
+    source: str, aliases: Iterable[str], extglob: bool
+) -> ShellTree:
+    """Let the line's task receive cancellation between parser batches."""
+    parse = ShellParse(
+        source.encode("utf-8", "surrogateescape"), list(aliases), extglob
+    )
+    try:
+        while (tree := parse.advance()) is None:
+            await turn()
+        # A timer can become due in the final batch or during layout.
+        try:
+            await turn()
+            return tree
+        finally:
+            del tree
+    finally:
+        # An exception traceback can keep the coroutine frame alive.
+        del parse

@@ -747,6 +747,7 @@ export function rereadLines(node: TSNodeLike): ReadonlyMap<number, readonly [num
  * at all. Mirrors Python's refused_row.
  */
 export function refusedRow(node: TSNodeLike): number | null {
+  if (node.error === null) return null
   const statements = node.children.filter((c) => c.isNamed === true && c.type !== NT.COMMENT)
   const last = statements[statements.length - 1]
   if (last?.type !== NT.ERROR) return null

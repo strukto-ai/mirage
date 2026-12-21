@@ -26,8 +26,10 @@ let turnsTaken = 0
  * microtask queue drains first, and timers and I/O due by now run. A nested
  * setTimeout(0) idles 1 ms in Node and 4 ms in a page; an immediate (Node,
  * Bun) or a message a page posts itself goes on without that wait.
+ * Use the timer queue before admission. An immediate scheduled from
+ * an I/O callback can run ahead of timers already due.
  */
-function turn(): Promise<void> {
+export function turn(queue: 'timer' | 'immediate' = 'immediate'): Promise<void> {
   return new Promise<void>((resolve) => {
     const taken = (): void => {
       turnsTaken += 1
@@ -36,8 +38,12 @@ function turn(): Promise<void> {
     const { setImmediate: immediate } = globalThis as {
       setImmediate?: (callback: () => void) => unknown
     }
-    if (immediate !== undefined) {
+    if (queue === 'immediate' && immediate !== undefined) {
       immediate(taken)
+      return
+    }
+    if (queue === 'timer' || typeof MessageChannel === 'undefined') {
+      setTimeout(taken, 0)
       return
     }
     const channel = new MessageChannel()
