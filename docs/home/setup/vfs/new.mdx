@@ -170,8 +170,6 @@ handlers. A handler that queries its own database directly can still return
 files hidden by a nested mount. Naming the child directly still works. For example,
 `grep -r hello /notes/archive` uses the command available on the archive mount.
 
-### Why the distinction matters
-
 A custom command can give `-r` a different meaning or return a single JSON
 document. Assuming that `-r` requests recursion could access paths outside
 the requested scope. Appending another mount's output could break the JSON.
