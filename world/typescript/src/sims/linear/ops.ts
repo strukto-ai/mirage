@@ -292,13 +292,12 @@ export const teamDocuments: Op = async (ctx, vars) => {
   const teamKeyEq = pyDictOr(teamFilter.key).eq
   let allowedIds: string[] | null = teamIds
   if (typeof teamKeyEq === 'string') {
-    const team = one<Team>(
+    const keyIds = all<Team>(
       ctx.sql,
-      `${TEAM} WHERE tenant = ? AND "key" = ? LIMIT 1`,
+      `${TEAM} WHERE tenant = ? AND "key" = ?`,
       ctx.tenant,
       teamKeyEq,
-    )
-    const keyIds = team === null ? [] : [team.id]
+    ).map((t) => t.id)
     allowedIds = allowedIds === null ? keyIds : allowedIds.filter((id) => keyIds.includes(id))
   }
   const hasExplicitTeamId = Object.hasOwn(v, 'teamId')
@@ -413,13 +412,12 @@ export const issueLookup: Op = async (ctx, vars) => {
 
   let allowedTeams: string[] | null = teamIds
   if (teamKey !== null) {
-    const team = one<Team>(
+    const keyIds = all<Team>(
       ctx.sql,
-      `${TEAM} WHERE tenant = ? AND "key" = ? LIMIT 1`,
+      `${TEAM} WHERE tenant = ? AND "key" = ?`,
       ctx.tenant,
       teamKey,
-    )
-    const keyIds = team === null ? [] : [team.id]
+    ).map((t) => t.id)
     allowedTeams = allowedTeams === null ? keyIds : allowedTeams.filter((id) => keyIds.includes(id))
   }
 
@@ -444,7 +442,11 @@ export const issueLookup: Op = async (ctx, vars) => {
         ? all<Issue>(ctx.sql, `${ISSUE} WHERE tenant = ? ORDER BY seq ASC`, ctx.tenant)
         : issuesWhere(ctx, `${clauses.join(' AND ')} ORDER BY seq ASC`, ...params)
   }
-  const nodes: JsonValue[] = rows.map((row) => ({ id: row.id, identifier: row.identifier }))
+  const nodes: JsonValue[] = rows.map((row) => ({
+    id: row.id,
+    identifier: row.identifier,
+    title: issueTitle(row),
+  }))
   return dataReply({ issues: connection(nodes, vars) })
 }
 

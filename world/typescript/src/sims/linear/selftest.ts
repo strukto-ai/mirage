@@ -857,6 +857,16 @@ async function projection(at: string): Promise<void> {
     badSecondMutationVar.status === 400 && errorOf(badSecondMutationVar.body) !== '',
     `${String(badSecondMutationVar.status)} ${errorOf(badSecondMutationVar.body)}`,
   )
+  const nullDefaultRequiredArg = await rawGraphql(at, {
+    query:
+      'mutation M($id: String = "iss_plat_2") { first: issueUpdate(id: "iss_plat_1", input: { title: "should not write" }) { success } second: issueUpdate(id: $id, input: { title: "unused" }) { success } }',
+    variables: { id: null },
+  })
+  check(
+    'explicit null at required argument fails with 400 before first mutation writes',
+    nullDefaultRequiredArg.status === 400 && errorOf(nullDefaultRequiredArg.body) !== '',
+    `${String(nullDefaultRequiredArg.status)} ${errorOf(nullDefaultRequiredArg.body)}`,
+  )
   const misspelledFilterVar = await rawGraphql(at, {
     query:
       'query TeamIssues($teamId: String!, $filter: IssueFilter!) { team(id: $teamId) { issues(filter: $filter) { nodes { id } } } }',

@@ -17,9 +17,11 @@ import {
   Kind,
   buildSchema,
   getNamedType,
+  isCompositeType,
   isEnumType,
   isInputObjectType,
   isInputType,
+  isInterfaceType,
   isLeafType,
   isListType,
   isNonNullType,
@@ -36,6 +38,7 @@ import type {
   FieldNode,
   FragmentDefinitionNode,
   GraphQLArgument,
+  GraphQLCompositeType,
   GraphQLInputType,
   GraphQLObjectType,
   OperationDefinitionNode,
@@ -550,12 +553,13 @@ function coerceRuntimeValue(
   value: JsonValue,
   expectedType: GraphQLInputType,
   path: string,
+  preserveVerbatimInputs = true,
 ): Result<JsonValue> {
   if (isNonNullType(expectedType)) {
     if (value === null) {
       return fail(`Variable "${path}" of non-null type "${String(expectedType)}" must not be null.`)
     }
-    return coerceRuntimeValue(value, expectedType.ofType, path)
+    return coerceRuntimeValue(value, expectedType.ofType, path, preserveVerbatimInputs)
   }
   if (value === null) return ok(null)
 
@@ -563,7 +567,12 @@ function coerceRuntimeValue(
     const items = Array.isArray(value) ? value : [value]
     const out: JsonValue[] = []
     for (let i = 0; i < items.length; i++) {
-      const coerced = coerceRuntimeValue(items[i]!, expectedType.ofType, `${path}[${String(i)}]`)
+      const coerced = coerceRuntimeValue(
+        items[i]!,
+        expectedType.ofType,
+        `${path}[${String(i)}]`,
+        preserveVerbatimInputs,
+      )
       if (!coerced.ok) return coerced
       out.push(coerced.value)
     }
@@ -574,7 +583,7 @@ function coerceRuntimeValue(
     if (!isPlainObject(value)) {
       return fail(`Variable "${path}" expected value of type "${expectedType.name}".`)
     }
-    if (RAW_VERBATIM_INPUTS.has(expectedType.name)) return ok(value)
+    if (preserveVerbatimInputs && RAW_VERBATIM_INPUTS.has(expectedType.name)) return ok(value)
     const fields = expectedType.getFields()
     const out = nullRecord<JsonValue>()
     for (const key of Object.keys(value)) {
@@ -582,7 +591,12 @@ function coerceRuntimeValue(
       if (fieldDef === undefined) {
         return fail(`Field "${key}" is not defined by type "${expectedType.name}".`)
       }
-      const coerced = coerceRuntimeValue(value[key]!, fieldDef.type, `${path}.${key}`)
+      const coerced = coerceRuntimeValue(
+        value[key]!,
+        fieldDef.type,
+        `${path}.${key}`,
+        preserveVerbatimInputs,
+      )
       if (!coerced.ok) return coerced
       out[key] = coerced.value
     }
@@ -723,18 +737,39 @@ function evalValueNode(
   }
 }
 
-function evalArguments(
+function evalArgumentsChecked(
   field: FieldNode,
   argDefs: readonly GraphQLArgument[],
   coercedVars: Readonly<Record<string, JsonValue>>,
-): Record<string, JsonValue> {
+): Result<Record<string, JsonValue>> {
   const typeByName = new Map(argDefs.map((arg) => [arg.name, arg.type]))
   const out = nullRecord<JsonValue>()
   for (const arg of field.arguments ?? []) {
-    const value = evalValueNode(arg.value, coercedVars, typeByName.get(arg.name.value))
-    if (value !== ABSENT) out[arg.name.value] = value
+    const argName = arg.name.value
+    const argType = typeByName.get(argName)
+    const value = evalValueNode(arg.value, coercedVars, argType)
+    if (value === ABSENT) continue
+    if (argType !== undefined) {
+      const checked = coerceRuntimeValue(
+        value,
+        argType,
+        `${field.name.value}.${argName}`,
+        arg.value.kind === Kind.VARIABLE,
+      )
+      if (!checked.ok) return checked
+      out[argName] = checked.value
+    } else {
+      out[argName] = value
+    }
   }
-  return out
+  for (const argDef of argDefs) {
+    if (isNonNullType(argDef.type) && !Object.hasOwn(out, argDef.name)) {
+      return fail(
+        `Argument "${field.name.value}(${argDef.name}:)" of required type "${String(argDef.type)}" was not provided.`,
+      )
+    }
+  }
+  return ok(out)
 }
 
 interface CoercedVariables {
@@ -805,16 +840,21 @@ function shouldInclude(
   return ok(included)
 }
 
-// Preflight every directive and disallow introspection fields across the entire
-// selected operation before any root resolver or mutation executes, so a bad
-// nested @include/@skip runtime variable can never fail with 400 after writing.
+// Preflight every directive, disallow introspection, and validate/bind all field
+// arguments across the selected operation before any root resolver or mutation
+// executes, caching checked arguments per FieldNode for execution.
 function preflightSelections(
+  parentType: GraphQLCompositeType,
   selections: readonly SelectionNode[],
   fragments: ReadonlyMap<string, FragmentDefinitionNode>,
   coercedVars: Readonly<Record<string, JsonValue>>,
   visitedFragments: Set<string>,
   atQueryRoot: boolean,
+  checkArgs: boolean,
+  boundArgs: Map<FieldNode, Record<string, JsonValue>>,
 ): Result<void> {
+  const fields =
+    isObjectType(parentType) || isInterfaceType(parentType) ? parentType.getFields() : null
   for (const sel of selections) {
     const included = shouldInclude(sel.directives, coercedVars)
     if (!included.ok) return included
@@ -822,25 +862,45 @@ function preflightSelections(
       if (atQueryRoot && (sel.name.value === '__schema' || sel.name.value === '__type')) {
         return fail('Introspection is not supported by the Linear simulator.')
       }
-      if (sel.selectionSet !== undefined) {
-        const inner = preflightSelections(
-          sel.selectionSet.selections,
-          fragments,
-          coercedVars,
-          new Set<string>(),
-          false,
-        )
-        if (!inner.ok) return inner
+      const schemaField = fields?.[sel.name.value]
+      if (schemaField !== undefined) {
+        if (checkArgs) {
+          const checked = evalArgumentsChecked(sel, schemaField.args, coercedVars)
+          if (!checked.ok) return checked
+          boundArgs.set(sel, checked.value)
+        }
+        if (sel.selectionSet !== undefined) {
+          const named = getNamedType(schemaField.type)
+          if (isCompositeType(named)) {
+            const inner = preflightSelections(
+              named,
+              sel.selectionSet.selections,
+              fragments,
+              coercedVars,
+              new Set<string>(),
+              false,
+              checkArgs,
+              boundArgs,
+            )
+            if (!inner.ok) return inner
+          }
+        }
       }
       continue
     }
     if (sel.kind === Kind.INLINE_FRAGMENT) {
+      const condName = sel.typeCondition?.name.value
+      const condType = condName !== undefined ? SCHEMA.getType(condName) : undefined
+      const nextType = condType !== undefined && isCompositeType(condType) ? condType : parentType
       const inner = preflightSelections(
+        nextType,
         sel.selectionSet.selections,
         fragments,
         coercedVars,
         visitedFragments,
         atQueryRoot,
+        checkArgs,
+        boundArgs,
       )
       if (!inner.ok) return inner
       continue
@@ -850,12 +910,17 @@ function preflightSelections(
     visitedFragments.add(fragName)
     const frag = fragments.get(fragName)
     if (frag === undefined) continue
+    const condType = SCHEMA.getType(frag.typeCondition.name.value)
+    const nextType = condType !== undefined && isCompositeType(condType) ? condType : parentType
     const inner = preflightSelections(
+      nextType,
       frag.selectionSet.selections,
       fragments,
       coercedVars,
       visitedFragments,
       atQueryRoot,
+      checkArgs,
+      boundArgs,
     )
     if (!inner.ok) return inner
   }
@@ -1081,6 +1146,7 @@ async function executeSelectionSet(
   fragments: ReadonlyMap<string, FragmentDefinitionNode>,
   coercedVars: Readonly<Record<string, JsonValue>>,
   legacyRawVars: JsonValue | undefined,
+  boundArgs: ReadonlyMap<FieldNode, Record<string, JsonValue>>,
 ): Promise<SelectionOutcome> {
   const grouped = new Map<string, FieldNode[]>()
   const collected = collectFields(
@@ -1111,7 +1177,7 @@ async function executeSelectionSet(
       }
     }
 
-    const args = evalArguments(firstNode, schemaField.args, coercedVars)
+    const args = boundArgs.get(firstNode) ?? nullRecord<JsonValue>()
     const resolved = await resolveObjectField(
       ctx,
       objectType,
@@ -1160,6 +1226,7 @@ async function executeSelectionSet(
             fragments,
             coercedVars,
             legacyRawVars,
+            boundArgs,
           )
           if (!projected.ok) return projected
           items.push((projected.value as JsonValue | undefined) ?? null)
@@ -1183,6 +1250,7 @@ async function executeSelectionSet(
       fragments,
       coercedVars,
       legacyRawVars,
+      boundArgs,
     )
     if (!projected.ok) return projected
     out[responseKey] = (projected.value as JsonValue | undefined) ?? null
@@ -1250,12 +1318,16 @@ export async function executeGraphql(
   const coerced = coerceVariables(operation.variableDefinitions ?? [], rawVariables)
   if (!coerced.ok) return errorsReply(coerced.message)
 
+  const boundArgs = new Map<FieldNode, Record<string, JsonValue>>()
   const preflight = preflightSelections(
+    rootType,
     operation.selectionSet.selections,
     fragments,
     coerced.value.coerced,
     new Set<string>(),
     operation.operation === 'query',
+    coerced.value.legacyRawVars === undefined,
+    boundArgs,
   )
   if (!preflight.ok) return errorsReply(preflight.message)
 
@@ -1267,6 +1339,7 @@ export async function executeGraphql(
     fragments,
     coerced.value.coerced,
     coerced.value.legacyRawVars,
+    boundArgs,
   )
   if (!result.ok) return result.reply
   return dataReply(result.value)
