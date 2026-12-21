@@ -23,7 +23,10 @@ const tail: CommandFn = async (_accessor, paths, texts, ctx) => {
   const parsed = parseFlags(ctx.flags)
   if (parsed instanceof IOResult) return [null, parsed]
   const files = commandFiles(ctx, paths, {
-    copiesInput: parsed.counts.fromLine === 1 && !parsed.following.follow && !parsed.verbose,
+    pipeCopy:
+      parsed.counts.fromLine === 1 && !parsed.following.follow && !parsed.verbose
+        ? 'earlyStop'
+        : null,
   })
   const resolved = await resolveOrEmpty(files, paths)
   const { counts } = parsed

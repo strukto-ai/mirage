@@ -42,9 +42,11 @@ async def tail(
     files = command_files(
         ctx,
         paths,
-        copies_input=parsed.counts.from_line == 1
+        pipe_copy="early_stop"
+        if parsed.counts.from_line == 1
         and not parsed.follow
-        and not parsed.verbose,
+        and not parsed.verbose
+        else None,
     )
     resolved = await resolve_or_empty(files, paths)
     counts = parsed.counts

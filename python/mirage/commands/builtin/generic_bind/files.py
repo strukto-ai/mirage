@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from itertools import takewhile
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from mirage.commands.builtin.generic_bind.dispatch import caller_stream
 from mirage.commands.builtin.grep_select import excluded_by
@@ -375,7 +375,7 @@ class ReadAhead:
             lists below a folder, -1 for any number; None caps nothing.
         excluded (Callable[[str], bool] | None): whether the mount's
             ``exclude`` names a listed file; None names none.
-        consume_all (bool): each opened operand is read through EOF.
+        consume_all (bool): request EOF, subject to the copy reader still draining.
         copy_pipe (BytePipe | None): the pipe receiving a direct copy.
     """
 
@@ -486,10 +486,9 @@ class ReadAhead:
                 pipe = self.copy_pipe
                 if pipe is not None:
                     options["check_remaining"] = pipe.check_remaining
-                if self.consume_all or (
-                    pipe is not None
-                    and pipe.drains_to_eof
-                    and not pipe.closed_reader
+                if self.consume_all and (
+                    pipe is None
+                    or (pipe.drains_to_eof and not pipe.closed_reader)
                 ):
                     options["consume_all"] = True
         result, io = await self.inner(name, path, **options)
@@ -1264,7 +1263,7 @@ def command_files(
     paths: Sequence[PathSpec] = (),
     *,
     consume_all: bool = False,
-    copies_input: bool = False,
+    pipe_copy: Literal["early_stop", "follow_reader"] | None = None,
 ) -> CommandFiles:
     """The files of the command ``ctx`` runs, its operands ``paths``.
 
@@ -1284,9 +1283,9 @@ def command_files(
         consume_all (bool): each opened operand is read through EOF
             before its result is emitted, as for counts or digests.
             A pipe reader can close before that point.
-        copies_input (bool): stdout copies the operand byte for byte.
-            Only a reader that has already committed to draining that
-            pipe can request a whole read on its writer's behalf.
+        pipe_copy (str | None): a byte-for-byte copy can stop early
+            once the pipe is broken. With ``follow_reader`` it can also
+            request a whole read when the reader commits to draining it.
 
     Raises:
         TypeError: the command ran outside a workspace, with no files to
@@ -1299,18 +1298,23 @@ def command_files(
     mounts = mounts_of(ctx)
     crossing = crosses_mounts(ctx)
     pipe = _output_pipe()
+    copy_pipe = (
+        pipe
+        if pipe_copy is not None
+        and len(paths) == 1
+        and paths[0].pattern is None
+        and not crossing
+        else None
+    )
     ahead = ReadAhead(
         vfs.dispatch,
         paths,
         None if mounts is None else mounts.walk_limit,
         excluded_by(mounts),
-        consume_all=consume_all and pipe is None,
-        copy_pipe=pipe
-        if copies_input
-        and len(paths) == 1
-        and paths[0].pattern is None
-        and not crossing
-        else None,
+        consume_all=consume_all
+        if pipe is None
+        else copy_pipe is not None and pipe_copy == "follow_reader",
+        copy_pipe=copy_pipe,
     )
     dispatch = ahead.dispatch
     reading = None if crossing else _READINGS.get()

@@ -369,7 +369,7 @@ export class ReadAhead {
    *   number; null caps nothing.
    * @param excluded whether the mount's `exclude` names a listed file; null
    *   names none.
-   * @param consumeAll each opened operand is read through EOF.
+   * @param consumeAll request EOF, subject to the copy reader still draining.
    * @param copyPipe the pipe receiving a direct copy.
    */
   constructor(
@@ -462,7 +462,7 @@ export class ReadAhead {
       if (asked.stream === true) {
         const pipe = this.copyPipe
         if (pipe !== null) kwargs = { ...kwargs, check_remaining: pipe.checkRemaining.bind(pipe) }
-        if (this.consumeAll || (pipe !== null && pipe.drainsToEof && !pipe.closedReader))
+        if (this.consumeAll && (pipe === null || (pipe.drainsToEof && !pipe.closedReader)))
           kwargs = { ...kwargs, consume_all: true }
       }
     }
@@ -1112,26 +1112,32 @@ function outputPipe(): BytePipe | null {
  * `ctx.vfs`: a builder outside a workspace has no files to read. Mirrors
  * Python's `command_files`. A command that reads each opened operand through
  * EOF before emitting its result (counts, digests) can set `consumeAll`.
- * Only a direct copy (`copiesInput`) can rely on a pipe reader's declared
- * intent to drain its input at the time the file is opened.
+ * A byte-for-byte pipe copy can stop early once the pipe is broken.
+ * With `followReader` it can also request a whole read when the reader
+ * commits to draining it.
  */
 export function commandFiles(
   ctx: Context,
   paths: readonly PathSpec[] = [],
-  { consumeAll = false, copiesInput = false }: { consumeAll?: boolean; copiesInput?: boolean } = {},
+  {
+    consumeAll = false,
+    pipeCopy = null,
+  }: { consumeAll?: boolean; pipeCopy?: 'earlyStop' | 'followReader' | null } = {},
 ): CommandFiles {
   const vfs = ctx.vfs
   if (vfs === undefined) throw new TypeError(`${ctx.spec?.name ?? ''}: no workspace files`)
   const mounts = mountsOf(ctx)
   const crossing = crossesMounts(ctx)
   const pipe = outputPipe()
+  const copyPipe =
+    pipeCopy !== null && paths.length === 1 && paths[0]?.pattern === null && !crossing ? pipe : null
   const ahead = new ReadAhead(
     vfs.dispatch,
     paths,
     (folder) => mounts?.walkLimit?.(folder) ?? -1,
     excludedBy(mounts),
-    consumeAll && pipe === null,
-    copiesInput && paths.length === 1 && paths[0]?.pattern === null && !crossing ? pipe : null,
+    pipe === null ? consumeAll : copyPipe !== null && pipeCopy === 'followReader',
+    copyPipe,
   )
   const dispatch = ahead.dispatch
   const reading = crossing ? undefined : READINGS.get(ctx)

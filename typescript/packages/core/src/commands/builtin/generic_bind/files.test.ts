@@ -602,6 +602,7 @@ it('requests the whole stream only for readers that need EOF', async () => {
     'gzip -l /r/f.gz',
     'cat /r/f | head -c 1',
     'cat /r/f | wc -c',
+    'tail -n +1 /r/f | wc -c',
     'cat /r/f | head -c 1 | wc -c',
     'cat /r/f | wc -c /r/f',
     'grep -m1 one /r/f',
@@ -610,7 +611,7 @@ it('requests the whole stream only for readers that need EOF', async () => {
     const out = await ws.shell(line)
     expect([out.exitCode, DEC.decode(out.stderr)]).toEqual([0, ''])
   }
-  expect(vfs.intent).toEqual([true, true, true, false, true, false, false, false])
+  expect(vfs.intent).toEqual([true, true, true, false, true, false, false, false, false])
 })
 
 class WindowedRAM extends RAMVFS {

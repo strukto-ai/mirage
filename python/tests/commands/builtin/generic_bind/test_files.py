@@ -488,6 +488,7 @@ async def test_only_readers_that_need_eof_request_the_whole_stream():
             "gzip -l /r/f.gz",
             "cat /r/f | head -c 1",
             "cat /r/f | wc -c",
+            "tail -n +1 /r/f | wc -c",
             "cat /r/f | head -c 1 | wc -c",
             "cat /r/f | wc -c /r/f",
             "grep -m1 one /r/f",
@@ -495,7 +496,17 @@ async def test_only_readers_that_need_eof_request_the_whole_stream():
         ):
             out = await ws.shell(line)
             assert out.exit_code == 0 and not await out.stderr_str()
-    assert vfs.intent == [True, True, True, False, True, False, False, False]
+    assert vfs.intent == [
+        True,
+        True,
+        True,
+        False,
+        True,
+        False,
+        False,
+        False,
+        False,
+    ]
 
 
 class WindowedRAM(RAMVFS):
