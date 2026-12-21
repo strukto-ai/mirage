@@ -17,13 +17,14 @@ import { Delta, type FileChangeKind, type PathSpec } from '../../types.ts'
 import { mountPrefixOf } from '../../utils/key_prefix.ts'
 import { sortedJson } from '../../utils/sort.ts'
 import type { DeltaHook } from '../../events/base.ts'
-import { changesUnder, justMade, settle } from '../../events/delta.ts'
+import { changesUnder, justMade, lostAt, settle } from '../../events/delta.ts'
 import type { DriveFile } from './drive.ts'
 import { appCorpus } from './entry.ts'
 
 /** What a Drive change-feed checkpoint holds. */
 export interface FeedState {
   token: string
+  app?: string
   seen?: Record<string, string>
   root?: string
   folders?: Record<string, [string, string]>
@@ -55,6 +56,8 @@ export function feedCheckpoint(state: FeedState): string {
  * shared leaves it. A file seen for the first time is created when it is as
  * Drive made it (its created and modified times agree) and updated otherwise;
  * the name it had before is left to the corpus listing the update evicts.
+ * A checkpoint without this app's ownership rules or a removal with
+ * neither a known path nor a file type calls for a fresh inventory.
  *
  * Mirrors Python `AppDeltaHook` (`core/google/events.py`).
  */
@@ -77,23 +80,27 @@ export class AppDeltaHook implements DeltaHook {
     const drive = this.accessor.drive
     const observed = new Date()
     const state = feedState(checkpoint)
-    if (state === null) {
+    if (state?.app !== this.mime) {
       const token = await drive.startPageToken()
       return new Delta({
-        changes: [],
-        checkpoint: feedCheckpoint({ token, seen: {} }),
+        changes: checkpoint === null ? [] : [lostAt(root, observed)],
+        checkpoint: feedCheckpoint({ app: this.mime, token, seen: {} }),
       })
     }
     const [found, token] = await drive.listChanges(state.token)
     const prefix = mountPrefixOf(root.virtual, root.vfsPath)
     const seen: Record<string, string> = { ...(state.seen ?? {}) }
     const changes: [FileChangeKind, string][] = []
+    let unknown = false
     for (const change of found) {
       const itemId = change.fileId
       if (typeof itemId !== 'string') continue
       const item = change.file
       if (item?.mimeType !== this.mime) {
-        if (change.removed === true) settle(changes, seen, itemId, null, false)
+        if (change.removed === true) {
+          const was = settle(changes, seen, itemId, null, false)
+          if (was === null && !item?.mimeType) unknown = true
+        }
         continue
       }
       const path = this.path(prefix, item)
@@ -104,9 +111,11 @@ export class AppDeltaHook implements DeltaHook {
       }
       settle(changes, seen, itemId, path, justMade(item.createdTime, item.modifiedTime))
     }
+    const events = changesUnder(root, changes, observed)
+    if (unknown) events.push(lostAt(root, observed))
     return new Delta({
-      changes: changesUnder(root, changes, observed),
-      checkpoint: feedCheckpoint({ token, seen }),
+      changes: events,
+      checkpoint: feedCheckpoint({ app: this.mime, token, seen }),
     })
   }
 

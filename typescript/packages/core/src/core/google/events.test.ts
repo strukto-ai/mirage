@@ -108,6 +108,33 @@ describe('google app delta hook', () => {
       ['delete', `/gdocs/owned/${makeFilename('Plan', old, FIRST)}`],
       ['create', `/gdocs/owned/${makeFilename('Plan', old, SECOND)}`],
       ['delete', notes],
+      ['unknown', ROOT.virtual],
+    ])
+  })
+
+  it('discards paths from an unscoped app checkpoint', async () => {
+    const doc = await account.create('Plan', MIME)
+    const other = await account.create('Notes', MIME)
+    const hook = new GDocsVFS(account.config()).deltaHook()
+    const drive = { token: await pageToken(), seen: { [doc]: '/gdocs/shared/Plan' } }
+    const reset = await hook.pull(ROOT, JSON.stringify({ drive }))
+    expect(reset.changes.map((c) => [c.kind, c.path])).toEqual([['unknown', ROOT]])
+    const quiet = await hook.pull(ROOT, reset.checkpoint)
+    expect(quiet.changes).toEqual([])
+
+    await account.delete(doc)
+    await account.delete(other)
+    const gone = await hook.pull(ROOT, quiet.checkpoint)
+    expect(gone.changes.map((c) => [c.kind, c.path])).toEqual([['unknown', ROOT]])
+    expect((await hook.pull(ROOT, gone.checkpoint)).changes).toEqual([])
+
+    const fresh = await account.create('New', MIME)
+    const made = (await account.item(fresh)).modifiedTime
+    const seen = await hook.pull(ROOT, gone.checkpoint)
+    await account.delete(fresh)
+    const known = await hook.pull(ROOT, seen.checkpoint)
+    expect(known.changes.map((c) => [c.kind, c.path.virtual])).toEqual([
+      ['delete', `/gdocs/owned/${makeFilename('New', fresh, made)}`],
     ])
   })
 })

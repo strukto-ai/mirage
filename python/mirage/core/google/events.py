@@ -20,7 +20,7 @@ from typing import Any
 from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.core.google.entry import app_corpus
 from mirage.events.base import DeltaHook
-from mirage.events.delta import changes_under, just_made, settle
+from mirage.events.delta import changes_under, just_made, lost_at, settle
 from mirage.types import Delta, FileChangeKind, PathSpec
 from mirage.utils.key_prefix import mount_prefix_of
 
@@ -62,7 +62,9 @@ class AppDeltaHook:
     and a file deleted, trashed or no longer shared leaves it. A file
     seen for the first time is created when it is as Drive made it (its
     created and modified times agree) and updated otherwise; the name it
-    had before is left to the corpus listing the update evicts.
+    had before is left to the corpus listing the update evicts. A
+    checkpoint without this app's ownership rules or a removal with
+    neither a known path nor a file type calls for a fresh inventory.
     """
 
     def __init__(
@@ -92,16 +94,19 @@ class AppDeltaHook:
         drive = self._accessor.drive
         observed = datetime.now(timezone.utc)
         state = feed_state(checkpoint)
-        if state is None:
+        if state is None or state.get("app") != self._mime:
             token = await drive.start_page_token()
             return Delta(
-                (),
-                feed_checkpoint({"token": token, "seen": {}}),
+                () if checkpoint is None else (lost_at(root, observed),),
+                feed_checkpoint(
+                    {"app": self._mime, "token": token, "seen": {}}
+                ),
             )
         found, token = await drive.list_changes(state["token"])
         prefix = mount_prefix_of(root.virtual, root.vfs_path)
         seen: dict[str, str] = dict(state.get("seen") or {})
         changes: list[tuple[FileChangeKind, str]] = []
+        unknown = False
         for change in found:
             item_id = change.get("fileId")
             if not isinstance(item_id, str):
@@ -112,7 +117,11 @@ class AppDeltaHook:
                 or item.get("mimeType") != self._mime
             ):
                 if change.get("removed"):
-                    settle(changes, seen, item_id, None, False)
+                    was = settle(changes, seen, item_id, None, False)
+                    if was is None and (
+                        not isinstance(item, dict) or not item.get("mimeType")
+                    ):
+                        unknown = True
                 continue
             path = self._path(prefix, item)
             if change.get("removed") or item.get("trashed"):
@@ -122,9 +131,11 @@ class AppDeltaHook:
             made = just_made(item.get("createdTime"), item.get("modifiedTime"))
             settle(changes, seen, item_id, path, made)
         events = changes_under(root, changes, observed)
+        if unknown:
+            events.append(lost_at(root, observed))
         return Delta(
             tuple(events),
-            feed_checkpoint({"token": token, "seen": seen}),
+            feed_checkpoint({"app": self._mime, "token": token, "seen": seen}),
         )
 
     def _path(self, prefix: str, item: Mapping[str, Any]) -> str:
