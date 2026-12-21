@@ -14,7 +14,14 @@
 
 import { rangeReply, route } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
-import { DEFAULT_LIMIT, ROOT_ID, SPACE_BYTES } from './config.ts'
+import {
+  DEFAULT_LIMIT,
+  DEFAULT_SEARCH_LIMIT,
+  MAX_ITEMS_LIMIT,
+  MAX_SEARCH_LIMIT,
+  ROOT_ID,
+  SPACE_BYTES,
+} from './config.ts'
 import { readMultipart } from './multipart.ts'
 import {
   addFile,
@@ -36,18 +43,26 @@ import {
   updateFile,
 } from './store.ts'
 import {
+  DEFAULT_ITEMS_FIELDS,
+  DEFAULT_ITEM_INFO_FIELDS,
   boxError,
+  compareSortKeys,
+  decodeMarker,
+  encodeMarker,
   etagOf,
   eventEntry,
   listOrder,
   nameInUse,
   notFound,
+  parseFields,
   pathCollection,
+  projectItem,
   render,
-  searchEntry,
+  sortKey,
   unauthorized,
   wholeWordHit,
   type Item,
+  type ItemSortKey,
 } from './wire.ts'
 
 const DEC = new TextDecoder()
@@ -69,11 +84,40 @@ function authed(ctx: Ctx): boolean {
   return one !== undefined && one.startsWith('Bearer ') && one.length > 'Bearer '.length
 }
 
+// Kept for /2.0/events whose clamping semantics are outside read pagination.
 function intQuery(ctx: Ctx, name: string, fallback: number): number {
   const raw = ctx.query.get(name)
   if (raw === null || raw === '') return fallback
   const n = Number(raw)
   return Number.isFinite(n) ? n : fallback
+}
+
+const UINT_RE = /^\d+$/
+
+type Parsed<T> = { ok: true; value: T } | { ok: false; reply: Reply }
+
+function parseIntParam(
+  ctx: Ctx,
+  name: string,
+  opts: { fallback: number; min: number; max: number },
+): Parsed<number> {
+  const raw = ctx.query.get(name)
+  if (raw === null || raw === '') return { ok: true, value: opts.fallback }
+  if (!UINT_RE.test(raw)) {
+    return { ok: false, reply: boxError(400, 'bad_request', `${name}: ${raw}`) }
+  }
+  const n = Number(raw)
+  if (!Number.isSafeInteger(n) || n < opts.min || n > opts.max) {
+    return { ok: false, reply: boxError(400, 'bad_request', `${name}: ${raw}`) }
+  }
+  return { ok: true, value: n }
+}
+
+function parseUseMarker(ctx: Ctx): Parsed<boolean> {
+  const raw = ctx.query.get('usemarker')
+  if (raw === null || raw === 'false') return { ok: true, value: false }
+  if (raw === 'true') return { ok: true, value: true }
+  return { ok: false, reply: boxError(400, 'bad_request', `usemarker: ${raw}`) }
 }
 
 // The vendor's token endpoint. Echoing the incoming credential back keeps the
@@ -94,6 +138,21 @@ function token(ctx: Ctx): Reply {
 
 async function listItems(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
+  const useMarker = parseUseMarker(ctx)
+  if (!useMarker.ok) return useMarker.reply
+  const offset = parseIntParam(ctx, 'offset', {
+    fallback: 0,
+    min: 0,
+    max: Number.MAX_SAFE_INTEGER,
+  })
+  if (!offset.ok) return offset.reply
+  const limit = parseIntParam(ctx, 'limit', {
+    fallback: DEFAULT_LIMIT,
+    min: 1,
+    max: MAX_ITEMS_LIMIT,
+  })
+  if (!limit.ok) return limit.reply
+
   const folder = await folderItem(
     ctx.sql,
     ctx.tenant,
@@ -101,24 +160,56 @@ async function listItems(ctx: Ctx): Promise<Reply> {
     ctx.clock.nowIso(false),
   )
   if (folder === null) return notFound('folder')
+
+  let cursor: ItemSortKey | null = null
+  if (useMarker.value) {
+    const rawMarker = ctx.query.get('marker')
+    if (rawMarker !== null && rawMarker !== '') {
+      cursor = decodeMarker(rawMarker, folder.id)
+      if (cursor === null) return boxError(400, 'bad_request', 'invalid marker')
+    }
+  }
+
   const kids = await children(ctx.sql, ctx.tenant, folder.id)
-  const offset = intQuery(ctx, 'offset', 0)
-  const limit = intQuery(ctx, 'limit', DEFAULT_LIMIT)
-  const page = kids.slice(offset, offset + limit)
-  const placement = page.some((item) => item.type === 'file')
-    ? pathCollection([...(await ancestors(ctx.sql, ctx.tenant, folder)), folder])
-    : null
+  const fields = parseFields(ctx.query.getAll('fields')) ?? DEFAULT_ITEMS_FIELDS
+
+  let page: Item[]
+  let nextMarker: string | null = null
+  if (useMarker.value) {
+    const remaining =
+      cursor === null ? kids : kids.filter((item) => compareSortKeys(sortKey(item), cursor) > 0)
+    page = remaining.slice(0, limit.value)
+    const last = page.at(-1)
+    if (remaining.length > limit.value && last !== undefined) {
+      nextMarker = encodeMarker(folder.id, last)
+    }
+  } else {
+    page = kids.slice(offset.value, offset.value + limit.value)
+  }
+
+  const placement =
+    fields.has('path_collection') && page.length > 0
+      ? pathCollection([...(await ancestors(ctx.sql, ctx.tenant, folder)), folder])
+      : undefined
+  const entries = page.map((item) => projectItem(item, fields, { pathCollection: placement }))
+
+  if (useMarker.value) {
+    return {
+      status: 200,
+      body: {
+        entries,
+        limit: limit.value,
+        next_marker: nextMarker,
+      },
+    }
+  }
   return {
     status: 200,
     body: {
       total_count: kids.length,
-      entries: page.map((item) =>
-        item.type === 'file'
-          ? { ...obj(render(item)), item_status: 'active', path_collection: placement }
-          : render(item),
-      ),
-      offset,
-      limit,
+      entries,
+      offset: offset.value,
+      limit: limit.value,
     },
   }
 }
@@ -134,10 +225,11 @@ async function folderInfo(ctx: Ctx): Promise<Reply> {
   if (item === null) return notFound('folder')
   // The vendor places a folder with its live ancestry and status, as it does
   // a file, which is what a check by id confirms before a change.
-  const out = obj(render(item))
-  out.path_collection = pathCollection(await ancestors(ctx.sql, ctx.tenant, item))
-  out.item_status = 'active'
-  return { status: 200, body: out }
+  const fields = parseFields(ctx.query.getAll('fields')) ?? DEFAULT_ITEM_INFO_FIELDS
+  const placement = fields.has('path_collection')
+    ? pathCollection(await ancestors(ctx.sql, ctx.tenant, item))
+    : undefined
+  return { status: 200, body: projectItem(item, fields, { pathCollection: placement }) }
 }
 
 // The user's storage: the bytes every stored file holds against a Personal
@@ -158,10 +250,12 @@ async function fileInfo(ctx: Ctx): Promise<Reply> {
   if (item === null) return notFound('file')
   // The vendor places a file with its live ancestry and status, which is
   // what a fresh check by id confirms before trusting the sha1 beside them.
-  const out = obj(render(item))
-  out.path_collection = pathCollection(await ancestors(ctx.sql, ctx.tenant, item))
-  out.item_status = 'active'
-  if ((ctx.query.get('fields') ?? '').includes('representations')) {
+  const fields = parseFields(ctx.query.getAll('fields')) ?? DEFAULT_ITEM_INFO_FIELDS
+  const placement = fields.has('path_collection')
+    ? pathCollection(await ancestors(ctx.sql, ctx.tenant, item))
+    : undefined
+  let representations: JsonValue | undefined
+  if (fields.has('representations')) {
     // Real Box transcodes many formats server-side; the sim advertises
     // extracted_text only when a fixture attached one.
     const entries: JsonValue[] =
@@ -176,9 +270,12 @@ async function fileInfo(ctx: Ctx): Promise<Reply> {
               },
             },
           ]
-    out.representations = { entries }
+    representations = { entries }
   }
-  return { status: 200, body: out }
+  return {
+    status: 200,
+    body: projectItem(item, fields, { pathCollection: placement, representations }),
+  }
 }
 
 // Real Box 302s to dl.boxcloud.com and clients follow the redirect, so the
@@ -399,12 +496,23 @@ function copyOf(kind: string, param: string) {
 
 async function search(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return unauthorized()
+  const offset = parseIntParam(ctx, 'offset', {
+    fallback: 0,
+    min: 0,
+    max: Number.MAX_SAFE_INTEGER,
+  })
+  if (!offset.ok) return offset.reply
+  const limit = parseIntParam(ctx, 'limit', {
+    fallback: DEFAULT_SEARCH_LIMIT,
+    min: 1,
+    max: MAX_SEARCH_LIMIT,
+  })
+  if (!limit.ok) return limit.reply
   const query = (ctx.query.get('query') ?? '').toLowerCase()
   const wanted = ctx.query.get('type')
   const contentTypes = ctx.query.get('content_types') ?? 'name,file_content'
   const ancestorIds = ctx.query.get('ancestor_folder_ids')
-  const offset = intQuery(ctx, 'offset', 0)
-  const limit = intQuery(ctx, 'limit', DEFAULT_LIMIT)
+  const fields = parseFields(ctx.query.getAll('fields')) ?? DEFAULT_ITEM_INFO_FIELDS
   const scope =
     ancestorIds === null || ancestorIds === ''
       ? null
@@ -446,10 +554,20 @@ async function search(ctx: Ctx): Promise<Reply> {
     }
     if (matched) hits.push(item)
   }
-  hits.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-  const page = hits.slice(offset, offset + limit)
-  const entries = page.map((item) => searchEntry(item, chainOf(item)))
-  return { status: 200, body: { total_count: hits.length, entries, offset, limit } }
+  hits.sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+  )
+  const page = hits.slice(offset.value, offset.value + limit.value)
+  const needPath = fields.has('path_collection')
+  const entries = page.map((item) =>
+    projectItem(item, fields, {
+      pathCollection: needPath ? pathCollection(chainOf(item)) : undefined,
+    }),
+  )
+  return {
+    status: 200,
+    body: { total_count: hits.length, entries, offset: offset.value, limit: limit.value },
+  }
 }
 
 // The user event stream. Only tree changes are recorded, so `all`, `changes`
