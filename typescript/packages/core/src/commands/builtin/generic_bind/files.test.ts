@@ -524,6 +524,34 @@ it('requests the whole stream only for readers that need EOF', async () => {
   expect(vfs.intent).toEqual([true, true, false, false])
 })
 
+it.each(['wc -l', 'sha256sum', 'md5'])(
+  'keeps the ordinary read path when %s feeds a pipe',
+  async (command) => {
+    const vfs = new ReadIntentRAM()
+    vfs.store.files.set('/f', ENC.encode('one\ntwo\n'))
+    const ws = new Workspace({ '/r': vfs })
+    open.push(ws)
+    const operand = `${command} /r/f`
+    const standalone = await ws.shell(operand)
+    const expected = DEC.decode(standalone.stdout)
+    expect(standalone.exitCode).toBe(0)
+    expect(expected.length).toBeGreaterThan(0)
+    expect(vfs.intent).toEqual([true])
+    for (const [line, whole] of [
+      [`${operand} | cat`, false],
+      [`echo | ${operand} |& cat`, false],
+      [`echo | ${operand}`, true],
+      [`echo "$(${operand})"`, true],
+    ] as const) {
+      vfs.intent.length = 0
+      const result = await ws.shell(line)
+      expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([0, ''])
+      expect(DEC.decode(result.stdout)).toBe(expected)
+      expect(vfs.intent).toEqual([whole])
+    }
+  },
+)
+
 const denyC: Policy = {
   preVfs: (ctx: VfsContext) =>
     ctx.call.name === 'read' && ctx.path.virtual === '/r/c'

@@ -285,16 +285,14 @@ def _wrap_stream(result: Any, mount_id: str, activity: Activity) -> Any:
 
 
 @functools.cache
-def _parameters(fn: Callable[..., Any]) -> frozenset[str] | None:
-    """The keyword names ``fn`` takes, None when it takes any.
+def _parameters(fn: Callable[..., Any]) -> tuple[frozenset[str], bool]:
+    """The keywords ``fn`` declares and whether it takes arbitrary ones.
 
     Args:
         fn (Callable[..., Any]): an unbound function.
     """
     params = inspect.signature(fn).parameters.values()
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params):
-        return None
-    return frozenset(
+    names = frozenset(
         p.name
         for p in params
         if p.kind
@@ -303,6 +301,7 @@ def _parameters(fn: Callable[..., Any]) -> frozenset[str] | None:
             inspect.Parameter.KEYWORD_ONLY,
         )
     )
+    return names, any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
 
 
 def _taken(
@@ -322,23 +321,17 @@ def _taken(
     """
     bound = fn.func if isinstance(fn, functools.partial) else fn
     target = getattr(bound, "__func__", bound)
-    names = _parameters(target)
+    names, variadic = _parameters(target)
     hint = {
         "readdir": "options",
         "read_tree": "limit",
         "walk_tree": "limit",
     }.get(name, "")
-    if names is None:
-        parameters = inspect.signature(target).parameters
-        parameter = parameters.get(hint)
-        declared_hint = parameter is not None and parameter.kind in (
-            inspect.Parameter.KEYWORD_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        )
+    if variadic:
         handed = {
-            k: v for k, v in kwargs.items() if k != hint or declared_hint
+            k: v for k, v in kwargs.items() if k != hint or hint in names
         }
-        if name == "search_files" and "index" not in parameters:
+        if name == "search_files" and "index" not in names:
             return {k: v for k, v in handed.items() if k != "index"}
         return handed
     exempt = {"index", hint} if hint else {"index"}
@@ -357,8 +350,8 @@ def _wants(fn: Callable[..., Any]) -> frozenset[str]:
         fn (Callable[..., Any]): a backend function.
     """
     target = fn.func if isinstance(fn, functools.partial) else fn
-    names = _parameters(getattr(target, "__func__", target))
-    return frozenset() if names is None else names & HANDED
+    names, variadic = _parameters(getattr(target, "__func__", target))
+    return frozenset() if variadic else names & HANDED
 
 
 def _takes_index(fn: Callable[..., Any]) -> bool:
@@ -369,8 +362,8 @@ def _takes_index(fn: Callable[..., Any]) -> bool:
         fn (Callable[..., Any]): the backend function.
     """
     target = fn.func if isinstance(fn, functools.partial) else fn
-    names = _parameters(getattr(target, "__func__", target))
-    return names is None or "index" in names
+    names, variadic = _parameters(getattr(target, "__func__", target))
+    return variadic or "index" in names
 
 
 def _handed_on(
@@ -392,15 +385,15 @@ def _handed_on(
             and the version a window is pinned to.
     """
     target = fn.func if isinstance(fn, functools.partial) else fn
-    names = _parameters(getattr(target, "__func__", target))
+    names, variadic = _parameters(getattr(target, "__func__", target))
     handed: dict[str, Any] = {
         name: stat
         for name, stat in stats.items()
-        if stat is not None and (names is None or name in names)
+        if stat is not None and (variadic or name in names)
     }
-    if names is None or "index" in names:
+    if variadic or "index" in names:
         handed["index"] = index
-    if consume_all and names is not None and "consume_all" in names:
+    if consume_all and "consume_all" in names:
         handed["consume_all"] = True
     return handed
 
@@ -2071,8 +2064,10 @@ class MountEntry:
             write: Callable[..., Awaitable[WriteResult]] = self.vfs.write
             staged: dict[str, bool] = {}
             if atomic:
-                names = _parameters(getattr(write, "__func__", write))
-                if names is None or "atomic" in names:
+                names, variadic = _parameters(
+                    getattr(write, "__func__", write)
+                )
+                if variadic or "atomic" in names:
                     staged["atomic"] = True
                 else:
                     data = await materialize(data)
@@ -3440,14 +3435,14 @@ class MountEntry:
                 the VFS left out and a stat finds missing.
         """
         hook = self.vfs.read_many
-        names = _parameters(getattr(hook, "__func__", hook))
+        names, variadic = _parameters(getattr(hook, "__func__", hook))
         answer = hook(
             list(scopes.values()),
             first_lines=first_lines,
             last_lines=last_lines,
             **(
                 {"inline_bytes": inline_bytes}
-                if names is None or "inline_bytes" in names
+                if variadic or "inline_bytes" in names
                 else {}
             ),
         )
@@ -3664,17 +3659,17 @@ class MountEntry:
             )
             return read
         fn = self.vfs.batch_read
-        names = _parameters(getattr(fn, "__func__", fn))
+        names, variadic = _parameters(getattr(fn, "__func__", fn))
         kwargs: dict[str, list[FileStat | None] | int | None] = {}
-        if names is None or "entries" in names:
+        if variadic or "entries" in names:
             kwargs["entries"] = [
                 await self._entry(s, self.index) for s in scopes
             ]
-        if names is None or "parents" in names:
+        if variadic or "parents" in names:
             kwargs["parents"] = [
                 await self._entry(self._folder(s), self.index) for s in scopes
             ]
-        if names is None or "room" in names:
+        if variadic or "room" in names:
             room = memory_room()
             left = None if room is None else room - held_bytes
             if total is not None:

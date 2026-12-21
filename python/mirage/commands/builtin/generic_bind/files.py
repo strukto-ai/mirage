@@ -61,6 +61,7 @@ from mirage.io.stream import close_quietly, ensure_stream
 from mirage.io.types import ByteSource, IOResult
 from mirage.observe.context import revision_for
 from mirage.runtime.types import DispatchFn
+from mirage.shell.console import Channel
 from mirage.types import (
     FileSearchQuery,
     FileStat,
@@ -1231,6 +1232,16 @@ def refuse_reveal(
         raise eacces(src.virtual)
 
 
+def _feeds_pipe() -> bool:
+    """Whether this stage writes into a pipe a downstream reader can close."""
+    session = current_caller().session
+    waits = session.job_waits if session is not None else None
+    return (
+        waits is not None
+        and waits.output.target.pipe_for(Channel.STDOUT) is not None
+    )
+
+
 def command_files(
     ctx: Context, paths: Sequence[PathSpec] = (), *, consume_all: bool = False
 ) -> CommandFiles:
@@ -1251,6 +1262,7 @@ def command_files(
         paths (Sequence[PathSpec]): the command's path operands.
         consume_all (bool): each opened operand is read through EOF
             before its result is emitted, as for counts or digests.
+            Pipeline producers keep the ordinary streamed read.
 
     Raises:
         TypeError: the command ran outside a workspace, with no files to
@@ -1266,7 +1278,7 @@ def command_files(
         paths,
         None if mounts is None else mounts.walk_limit,
         excluded_by(mounts),
-        consume_all=consume_all,
+        consume_all=consume_all and not _feeds_pipe(),
     )
     dispatch = ahead.dispatch
     crossing = crosses_mounts(ctx)

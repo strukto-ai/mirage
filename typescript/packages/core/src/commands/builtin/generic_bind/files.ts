@@ -27,6 +27,7 @@ import { ensureStream } from '../../../io/stream.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
+import { Channel } from '../../../shell/console/types.ts'
 import {
   FileStat,
   FileType,
@@ -1078,6 +1079,12 @@ export function refuseReveal(src: PathSpec, dst: PathSpec, access?: SessionAcces
   if (moveReveals(sessionVisibility(access), src.virtual, dst.virtual)) throw eacces(src.virtual)
 }
 
+/** Whether this stage feeds a pipe a downstream reader can close. Mirrors Python's _feeds_pipe. */
+function feedsPipe(): boolean {
+  const waits = currentCaller().session?.jobWaits
+  return waits != null && waits.output.target.pipeFor(Channel.STDOUT) !== null
+}
+
 /**
  * The files of the command `ctx` runs, its operands `paths`.
  *
@@ -1094,6 +1101,7 @@ export function refuseReveal(src: PathSpec, dst: PathSpec, access?: SessionAcces
  * `ctx.vfs`: a builder outside a workspace has no files to read. Mirrors
  * Python's `command_files`. A command that reads each opened operand through
  * EOF before emitting its result (counts, digests) can set `consumeAll`.
+ * Pipeline producers keep the ordinary streamed read.
  */
 export function commandFiles(
   ctx: Context,
@@ -1108,7 +1116,7 @@ export function commandFiles(
     paths,
     (folder) => mounts?.walkLimit?.(folder) ?? -1,
     excludedBy(mounts),
-    consumeAll,
+    consumeAll && !feedsPipe(),
   )
   const dispatch = ahead.dispatch
   const crossing = crossesMounts(ctx)

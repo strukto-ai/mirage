@@ -423,6 +423,30 @@ async def test_only_readers_that_need_eof_request_the_whole_stream():
     assert vfs.intent == [True, True, False, False]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["wc -l", "sha256sum", "md5"])
+async def test_pipeline_producers_keep_the_ordinary_read_path(command):
+    vfs = ReadIntentRAM()
+    vfs._store.files["/f"] = b"one\ntwo\n"
+    with Workspace({"/r/": vfs}, cache=None) as ws:
+        operand = f"{command} /r/f"
+        standalone = await ws.shell(operand)
+        expected = await standalone.stdout_str()
+        assert standalone.exit_code == 0 and expected
+        assert vfs.intent == [True]
+        for line, whole in (
+            (f"{operand} | cat", False),
+            (f"echo | {operand} |& cat", False),
+            (f"echo | {operand}", True),
+            (f'echo "$({operand})"', True),
+        ):
+            vfs.intent.clear()
+            result = await ws.shell(line)
+            assert result.exit_code == 0 and not await result.stderr_str()
+            assert await result.stdout_str() == expected
+            assert vfs.intent == [whole]
+
+
 class DenyC(Policy):
     async def pre_vfs(self, ctx: VfsContext) -> Action | None:
         if ctx.call.name == "read" and ctx.path.virtual == "/r/c":

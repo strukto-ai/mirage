@@ -663,6 +663,42 @@ async def test_a_user_write_drops_only_its_own_mounts_caches(write):
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_stream_hints_require_a_declared_keyword_even_with_kwargs(
+    monkeypatch,
+):
+    seen = []
+
+    async def coroutine(path, *, consume_all=False, **kwargs):
+        seen.append((consume_all, kwargs))
+        return b"data"
+
+    async def generator(path, consume_all=False, **kwargs):
+        seen.append((consume_all, kwargs))
+        yield b"data"
+
+    async def variadic(path, **kwargs):
+        seen.append((False, kwargs))
+        return b"data"
+
+    async def positional(path, consume_all=False, /, **kwargs):
+        seen.append((consume_all, kwargs))
+        yield b"data"
+
+    mount = MountEntry("/data/", RAMVFS())
+    for read, accepts in (
+        (coroutine, True),
+        (generator, True),
+        (variadic, False),
+        (positional, False),
+    ):
+        monkeypatch.setattr(mount.vfs, "read", read)
+        for whole in (False, True):
+            source = mount.read_stream("/data/f", consume_all=whole)
+            assert await materialize(source) == b"data"
+            assert seen.pop() == (whole and accepts, {"index": mount.index})
+
+
 async def _versioned(data: bytes, path: PathSpec) -> AsyncIterator[bytes]:
     rec = record_stream("read", path.virtual, "ram")
     if rec is not None:
