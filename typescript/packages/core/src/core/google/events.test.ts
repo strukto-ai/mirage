@@ -20,6 +20,7 @@ import { makeFilename } from '../../vfs/gdocs/doc_entry.ts'
 import { GDocsVFS } from '../../vfs/gdocs/gdocs.ts'
 import { serve, type JsonValue } from '../../../tests/fixtures/simworld_server.ts'
 import { GoogleAccount } from '../../../tests/core/google/account.ts'
+import { feedState } from './events.ts'
 
 const ROOT = new PathSpec({
   virtual: '/gdocs',
@@ -131,6 +132,8 @@ describe('google app delta hook', () => {
     const fresh = await account.create('New', MIME)
     const made = (await account.item(fresh)).modifiedTime
     const seen = await hook.pull(ROOT, gone.checkpoint)
+    expect(feedState(seen.checkpoint)).toBeNull()
+    expect(feedState(seen.checkpoint, SHEET)).toBeNull()
     await account.delete(fresh)
     const known = await hook.pull(ROOT, seen.checkpoint)
     expect(known.changes.map((c) => [c.kind, c.path.virtual])).toEqual([

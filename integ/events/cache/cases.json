@@ -234,6 +234,33 @@
       ]
     },
     {
+      "id": "unknown_parent_refreshes_child_subscription",
+      "watch": "tree/owned",
+      "seed": {
+        "tree/owned/file.txt": "old\n"
+      },
+      "warm": [
+        {
+          "command": "cat {root}/tree/owned/file.txt",
+          "stdout": "old\n"
+        }
+      ],
+      "write": {
+        "tree/owned/file.txt": "new\n"
+      },
+      "event": {
+        "kind": "unknown",
+        "path": "tree",
+        "delivered": "tree/owned"
+      },
+      "checks": [
+        {
+          "command": "cat {root}/tree/owned/file.txt",
+          "stdout": "new\n"
+        }
+      ]
+    },
+    {
       "id": "delete_folder_invalidates_subtree",
       "seed": {
         "keep.txt": "keep\n",

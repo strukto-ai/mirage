@@ -22,11 +22,12 @@ interface Check {
 
 interface Case {
   id: string
+  watch?: string
   seed: Record<string, string>
   warm: Check[]
   write?: Record<string, string>
   delete?: string[]
-  event: { kind: FileChangeKind; path: string; previous?: string }
+  event: { kind: FileChangeKind; path: string; previous?: string; delivered?: string }
   checks: Check[]
 }
 
@@ -99,9 +100,10 @@ async function runCase(mount: string, test: Case): Promise<void> {
     // workspace keeps file content as well as listings.
     { mode: MountMode.WRITE, cache: {}, index: { type: 'ram', ttl: 600 } },
   )
-  const queue = new ArmedQueue(PathSpec.fromStrPath(root))
+  const watch = test.watch === undefined ? root : root + '/' + test.watch
+  const queue = new ArmedQueue(PathSpec.fromStrPath(watch))
   ws.attachEventRuntime(new EventHub(ws.registry, () => queue))
-  const stream = ws.events(root)[Symbol.asyncIterator]()
+  const stream = ws.events(watch)[Symbol.asyncIterator]()
   const touched = new Set<string>()
   const key = (relative: string): string => prefix + mount.slice(1) + '/' + relative
   let pending: Promise<void> | undefined
@@ -123,13 +125,14 @@ async function runCase(mount: string, test: Case): Promise<void> {
     }
 
     const path = root + '/' + test.event.path
+    const target = root + '/' + (test.event.delivered ?? test.event.path)
     const previous = test.event.previous === undefined ? null : root + '/' + test.event.previous
     pending = (async () => {
       const delivered = await stream.next()
       assert.equal(delivered.done, false)
       assert.equal(delivered.value.kind, test.event.kind)
-      assert.equal(delivered.value.path.virtual, path)
-      assert.equal(delivered.value.path.vfsPath, path.slice(mount.length + 1))
+      assert.equal(delivered.value.path.virtual, target)
+      assert.equal(delivered.value.path.vfsPath, target.slice(mount.length + 1))
       assert.equal(delivered.value.previousPath?.virtual ?? null, previous)
       for (const expected of test.checks) await check(ws, root, expected)
     })()

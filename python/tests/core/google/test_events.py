@@ -17,6 +17,7 @@ import json
 import pytest
 
 from mirage.core.gdocs.constants import MIME
+from mirage.core.google.events import feed_state
 from mirage.types import FileChangeKind, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.gdocs import GDocsConfig, GDocsVFS
@@ -131,6 +132,8 @@ async def test_app_feed_discards_paths_from_an_unscoped_checkpoint(
     fresh = await google_account.create("New", MIME)
     made = (await google_account.item(fresh))["modifiedTime"]
     seen = await hook.pull(ROOT, gone.checkpoint)
+    assert feed_state(seen.checkpoint) is None
+    assert feed_state(seen.checkpoint, SHEET) is None
     await google_account.delete(fresh)
     known = await hook.pull(ROOT, seen.checkpoint)
     assert [(c.kind, c.path.virtual) for c in known.changes] == [

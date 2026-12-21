@@ -18,10 +18,20 @@ import { globPrefixMatch } from '../utils/path.ts'
 import { mountKey, underPath } from '../utils/key_prefix.ts'
 import { rstripSlash, stripSlash } from '../utils/slash.ts'
 import type { EventMount, EventRegistry, EventRuntime } from './base.ts'
+import { lostAt } from './delta.ts'
 import { QueueClosed } from './errors.ts'
 import type { QueueFactory } from './queue/base.ts'
 import { RAMEventQueue } from './queue/ram.ts'
 import type { Subscriber } from './source.ts'
+
+/** Whether a literal or glob subscription can start inside a subtree that lost precision. */
+function scopeBelow(root: string, virtual: string): boolean {
+  if (underPath(root, virtual)) return true
+  if (!hasGlob(root)) return false
+  const parts = stripSlash(root).split('/')
+  const depth = stripSlash(virtual).split('/').length
+  return depth <= parts.length && globPrefixMatch(virtual, parts.slice(0, depth).join('/'))
+}
 
 export class EventHub implements EventRuntime {
   private readonly registry: EventRegistry
@@ -99,7 +109,18 @@ export class EventHub implements EventRuntime {
     })
     await this.invalidate(mount, framed)
     for (const subscriber of this.subscribers) {
-      if (this.matches(subscriber, framed)) await subscriber.queue.push(framed)
+      if (this.matches(subscriber, framed)) {
+        await subscriber.queue.push(framed)
+      } else if (framed.kind === FileChangeKind.UNKNOWN) {
+        for (const root of new Set(subscriber.roots)) {
+          if (
+            scopeBelow(root, framed.path.virtual) &&
+            this.registry.mountFor(root).prefix === mount.prefix
+          ) {
+            await subscriber.queue.push(lostAt(this.frame(mount, root), framed.timestamp))
+          }
+        }
+      }
     }
   }
 

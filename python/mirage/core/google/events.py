@@ -25,29 +25,33 @@ from mirage.types import Delta, FileChangeKind, PathSpec
 from mirage.utils.key_prefix import mount_prefix_of
 
 
-def feed_state(checkpoint: str | None) -> dict[str, Any] | None:
+def feed_state(
+    checkpoint: str | None, scope: str = "drive"
+) -> dict[str, Any] | None:
     """What a Drive change-feed checkpoint holds, None for a baseline.
 
     Args:
         checkpoint (str | None): What the previous read handed out.
+        scope (str): Drive or the MIME type of the app that owns the paths.
     """
     if checkpoint is None:
         return None
     data = json.loads(checkpoint)
-    state = data.get("drive") if isinstance(data, dict) else None
+    state = data.get(scope) if isinstance(data, dict) else None
     if not isinstance(state, dict) or not isinstance(state.get("token"), str):
         return None
     return state
 
 
-def feed_checkpoint(state: dict[str, Any]) -> str:
+def feed_checkpoint(state: dict[str, Any], scope: str = "drive") -> str:
     """Encode a Drive change-feed checkpoint.
 
     Args:
         state (dict[str, Any]): The page token, the paths seen by id and
             whatever else the hook keeps.
+        scope (str): Drive or the MIME type of the app that owns the paths.
     """
-    return json.dumps({"drive": state}, sort_keys=True)
+    return json.dumps({scope: state}, sort_keys=True)
 
 
 class AppDeltaHook:
@@ -93,14 +97,12 @@ class AppDeltaHook:
         """
         drive = self._accessor.drive
         observed = datetime.now(timezone.utc)
-        state = feed_state(checkpoint)
-        if state is None or state.get("app") != self._mime:
+        state = feed_state(checkpoint, self._mime)
+        if state is None:
             token = await drive.start_page_token()
             return Delta(
                 () if checkpoint is None else (lost_at(root, observed),),
-                feed_checkpoint(
-                    {"app": self._mime, "token": token, "seen": {}}
-                ),
+                feed_checkpoint({"token": token, "seen": {}}, self._mime),
             )
         found, token = await drive.list_changes(state["token"])
         prefix = mount_prefix_of(root.virtual, root.vfs_path)
@@ -135,7 +137,7 @@ class AppDeltaHook:
             events.append(lost_at(root, observed))
         return Delta(
             tuple(events),
-            feed_checkpoint({"app": self._mime, "token": token, "seen": seen}),
+            feed_checkpoint({"token": token, "seen": seen}, self._mime),
         )
 
     def _path(self, prefix: str, item: Mapping[str, Any]) -> str:

@@ -24,24 +24,23 @@ import { appCorpus } from './entry.ts'
 /** What a Drive change-feed checkpoint holds. */
 export interface FeedState {
   token: string
-  app?: string
   seen?: Record<string, string>
   root?: string
   folders?: Record<string, [string, string]>
 }
 
 /** What a Drive change-feed checkpoint holds, null for a baseline. Mirrors Python `feed_state`. */
-export function feedState(checkpoint: string | null): FeedState | null {
+export function feedState(checkpoint: string | null, scope = 'drive'): FeedState | null {
   if (checkpoint === null) return null
-  const data = JSON.parse(checkpoint) as { drive?: Partial<FeedState> } | null
-  const state = data?.drive
-  if (state === undefined || typeof state.token !== 'string') return null
+  const data = JSON.parse(checkpoint) as Record<string, Partial<FeedState>> | null
+  const state = data?.[scope]
+  if (typeof state?.token !== 'string') return null
   return state as FeedState
 }
 
 /** Encode a Drive change-feed checkpoint. Mirrors Python `feed_checkpoint`. */
-export function feedCheckpoint(state: FeedState): string {
-  return sortedJson({ drive: state })
+export function feedCheckpoint(state: FeedState, scope = 'drive'): string {
+  return sortedJson({ [scope]: state })
 }
 
 /**
@@ -79,12 +78,12 @@ export class AppDeltaHook implements DeltaHook {
   async pull(root: PathSpec, checkpoint: string | null): Promise<Delta> {
     const drive = this.accessor.drive
     const observed = new Date()
-    const state = feedState(checkpoint)
-    if (state?.app !== this.mime) {
+    const state = feedState(checkpoint, this.mime)
+    if (state === null) {
       const token = await drive.startPageToken()
       return new Delta({
         changes: checkpoint === null ? [] : [lostAt(root, observed)],
-        checkpoint: feedCheckpoint({ app: this.mime, token, seen: {} }),
+        checkpoint: feedCheckpoint({ token, seen: {} }, this.mime),
       })
     }
     const [found, token] = await drive.listChanges(state.token)
@@ -115,7 +114,7 @@ export class AppDeltaHook implements DeltaHook {
     if (unknown) events.push(lostAt(root, observed))
     return new Delta({
       changes: events,
-      checkpoint: feedCheckpoint({ app: this.mime, token, seen }),
+      checkpoint: feedCheckpoint({ token, seen }, this.mime),
     })
   }
 
