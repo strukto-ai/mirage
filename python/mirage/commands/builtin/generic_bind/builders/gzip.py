@@ -24,6 +24,8 @@ from mirage.commands.builtin.generic_bind.files import (
     resolve_or_empty,
 )
 from mirage.commands.config import CommandFn, Context
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
@@ -42,7 +44,8 @@ def bind_gzip(command: Literal["gzip", "gunzip"]) -> CommandFn:
         texts: list[str],
         ctx: Context,
     ) -> tuple[ByteSource | None, IOResult]:
-        files = command_files(ctx, paths)
+        listing = FlagView(ctx.flags, spec=SPECS[command]).as_bool("list")
+        files = command_files(ctx, paths, consume_all=listing)
         resolved = await resolve_or_empty(files, paths)
         return await generic(
             resolved,

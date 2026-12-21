@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { specOf } from '../../../spec/builtins.ts'
+import { FlagView } from '../../../spec/flag_view.ts'
 import { gunzipGeneric } from '../../generic/gunzip.ts'
 import { facts, gzipGeneric } from '../../generic/gzip.ts'
 import type { CommandFn } from '../../../config.ts'
@@ -21,7 +23,8 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 export function bindGzip(command: 'gzip' | 'gunzip'): CommandFn {
   const generic = command === 'gunzip' ? gunzipGeneric : gzipGeneric
   return async (_accessor, paths, _texts, ctx) => {
-    const files = commandFiles(ctx, paths)
+    const listing = new FlagView(ctx.flags, specOf(command)).asBool('list')
+    const files = commandFiles(ctx, paths, { consumeAll: listing })
     const resolved = await resolveOrEmpty(files, paths)
     return generic(
       resolved,

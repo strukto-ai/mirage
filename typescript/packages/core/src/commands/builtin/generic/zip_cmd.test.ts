@@ -50,6 +50,43 @@ async function shell(line: string): Promise<[number, string, string]> {
   }
 }
 
+it('preserves binary stdout members on read-only mounts', async () => {
+  const data = new RAMVFS()
+  const source = new RAMVFS()
+  const payload = Uint8Array.of(0, 255, 122, 105, 112, 10)
+  const dash = ENC.encode('dash')
+  data.loadState({ type: 'ram', files: { '/-': dash } })
+  source.loadState({ type: 'ram', files: { '/file.bin': payload } })
+  const ws = new Workspace(
+    { '/data': data, '/source': source, '/out': [new RAMVFS(), MountMode.WRITE] },
+    { mode: MountMode.READ },
+  )
+  try {
+    const direct = await ws.shell('zip -q - /source/file.bin')
+    expect([direct.exitCode, DEC.decode(direct.stderr)]).toEqual([0, ''])
+    await ws.dispatch('write', '/out/direct.zip', [direct.stdout])
+    const member = await ws.shell('unzip -p /out/direct.zip source/file.bin')
+    expect(member.exitCode).toBe(0)
+    expect(member.stdout).toEqual(payload)
+
+    const piped = await ws.shell(
+      'cd /data && set -o pipefail && zip -q - ./- /source/file.bin | cat > /out/piped.zip',
+    )
+    expect([piped.exitCode, DEC.decode(piped.stderr)]).toEqual([0, ''])
+    const names = await ws.shell('unzip -Z1 /out/piped.zip')
+    expect([names.exitCode, DEC.decode(names.stdout)]).toEqual([0, '-\nsource/file.bin\n'])
+    const members = await ws.shell('unzip -p /out/piped.zip')
+    expect(members.exitCode).toBe(0)
+    expect(members.stdout).toEqual(Uint8Array.of(...dash, ...payload))
+
+    expect((await ws.shell('test ! -e /-')).exitCode).toBe(0)
+    expect(data.getState().files).toEqual({ '/-': dash })
+    expect(source.getState().files).toEqual({ '/file.bin': payload })
+  } finally {
+    await ws.close()
+  }
+})
+
 const ROWS: [string, string, [number, string, string]][] = [
   [
     'delete',
@@ -65,6 +102,16 @@ const ROWS: [string, string, [number, string, string]][] = [
   ['names_from_stdin', "printf 'd/a\\n' | zip -q -@ out.zip; unzip -Z1 out.zip", [0, 'd/a\n', '']],
   ['move', 'zip -qm out.zip d/a; echo rc=$?; ls d', [0, 'rc=0\nb\n', '']],
   ['no_directory_entries', 'zip -qrD out.zip d; unzip -Z1 out.zip | sort', [0, 'd/a\nd/b\n', '']],
+  ['stdout_missing_member', 'zip -q - missing', [12, '', '\nzip error: Nothing to do! (-)\n']],
+  [
+    'stdout_cannot_delete',
+    'zip -qd - a',
+    [
+      16,
+      '',
+      "\nzip error: Invalid command arguments (can't use -d, -f, -u, -U, or -g on stdout\n)\n",
+    ],
+  ],
 ]
 
 it.each(ROWS)('zip option %s', async (_name, line, expected) => {

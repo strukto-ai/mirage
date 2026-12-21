@@ -31,7 +31,7 @@ const TEST_EXIT: i32 = 8;
 const TEST_FAILED: &str = "\nzip error: Zip file invalid, could not spawn unzip, or wrong unzip (original files unmodified)\n";
 /// The most a comment's two-byte length can say.
 const MAX_COMMENT: usize = 0xFFFF;
-const REPEATED_EXIT: i32 = 16;
+const ARGUMENT_EXIT: i32 = 16;
 /// A run that could not open a file it was to add, which Info-ZIP still
 /// writes the archive for.
 const UNREADABLE_EXIT: i32 = 18;
@@ -114,6 +114,11 @@ enum LineEnds {
     Keep,
     ToCrlf,
     ToLf,
+}
+
+enum NewArchive {
+    Stdout,
+    Temporary(Vec<u8>),
 }
 
 /// The archive as typed and where it is written, what the walk warned of
@@ -925,6 +930,7 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
             .collect()
     };
     let archive = config.archive.as_slice();
+    let stdout = archive == b"-";
     let fail = |text: &[u8], warned: bool, status: i32| {
         host.warn(&[if warned { &warnings[..] } else { b"" }, text].concat());
         status
@@ -936,7 +942,14 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
             CREATE_EXIT,
         )
     };
-    if let Some(temp) = &config.temp {
+    if stdout && (config.delete || config.freshen || config.update) {
+        return fail(
+            b"\nzip error: Invalid command arguments (can't use -d, -f, -u, -U, or -g on stdout\n)\n",
+            false,
+            ARGUMENT_EXIT,
+        );
+    }
+    if let Some(temp) = config.temp.as_ref().filter(|_| !stdout) {
         if host.stat(temp).await.as_deref() != Some("dir") {
             let name = [&temp[..], b"/ziXXXXXX"].concat();
             return fail(
@@ -951,7 +964,11 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
     }
     // `-T` looks at what the archive holds before anything replaces it;
     // what this run adds is sound as it is written.
-    if config.test && host.stat(archive).await.is_some() {
+    let test = config.test && !stdout;
+    if stdout && config.test && !config.quiet {
+        host.warn(b"\tzip warning: can't use -T on stdout, -T ignored\n");
+    }
+    if test && host.stat(archive).await.is_some() {
         let status = unzip::run(host.clone(), unzip::Config::testing(archive)).await;
         host.ask(Request::Close { fd: ARCHIVE }).await;
         if status != 0 {
@@ -959,29 +976,33 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
             return fail(TEST_FAILED.as_bytes(), false, TEST_EXIT);
         }
     }
-    let open = (config.archive.clone(), Opening::Operand(1));
-    let (reply, _) = host
-        .ask(Request::Fill {
-            spool: ARCHIVE,
-            open,
-        })
-        .await;
-    let old = if !failed(&reply) {
-        match original(&mut Spool::new(&host, ARCHIVE, reply.size)).await {
-            Some(old) => Some(old),
-            None => return fail(&say(INVALID, &[archive]), false, INVALID_EXIT),
-        }
-    } else if reply.names(&["ENOENT"]) {
-        if (config.update || config.freshen || config.delete) && !config.quiet {
-            host.warn(&say("\tzip warning: {} not found or empty\n", &[archive]));
-        }
+    let old = if stdout {
         None
-    } else if reply.names(&["EISDIR"]) {
-        return fail(&say(INVALID, &[archive]), false, INVALID_EXIT);
     } else {
-        // Only absence means create; a refused or broken read must not
-        // overwrite.
-        return create_error(&reply, false);
+        let open = (config.archive.clone(), Opening::Operand(1));
+        let (reply, _) = host
+            .ask(Request::Fill {
+                spool: ARCHIVE,
+                open,
+            })
+            .await;
+        if !failed(&reply) {
+            match original(&mut Spool::new(&host, ARCHIVE, reply.size)).await {
+                Some(old) => Some(old),
+                None => return fail(&say(INVALID, &[archive]), false, INVALID_EXIT),
+            }
+        } else if reply.names(&["ENOENT"]) {
+            if (config.update || config.freshen || config.delete) && !config.quiet {
+                host.warn(&say("\tzip warning: {} not found or empty\n", &[archive]));
+            }
+            None
+        } else if reply.names(&["EISDIR"]) {
+            return fail(&say(INVALID, &[archive]), false, INVALID_EXIT);
+        } else {
+            // Only absence means create; a refused or broken read must not
+            // overwrite.
+            return create_error(&reply, false);
+        }
     };
     let stored = if config.refresh_all {
         stored_files(&host, old.as_ref(), &config).await
@@ -994,7 +1015,7 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         fail(
             &[repeated, error.as_bytes().to_vec()].concat(),
             true,
-            REPEATED_EXIT,
+            ARGUMENT_EXIT,
         )
     };
     let bad_plan = |text: &[u8]| fail(&[b"zip: ", text, b"\n"].concat(), false, 1);
@@ -1061,7 +1082,7 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         Err(text) => return bad_plan(&text),
     };
     if next.is_none() && !config.comment_archive {
-        if config.test && old.is_some() {
+        if test && old.is_some() {
             if !config.quiet {
                 host.print(&say("test of {} OK\n", &[archive]));
             }
@@ -1074,43 +1095,48 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
             if !config.quiet {
                 host.warn(b"\tzip warning: zip file empty\n");
             }
-            return 0;
+            if !stdout {
+                return 0;
+            }
+        } else {
+            // Nothing matched: no archive, and an error -q does not silence.
+            return fail(
+                &say("\nzip error: Nothing to do! ({})\n", &[archive]),
+                true,
+                NOTHING_EXIT,
+            );
         }
-        // Nothing matched: no archive, and an error -q does not silence.
-        return fail(
-            &say("\nzip error: Nothing to do! ({})\n", &[archive]),
-            true,
-            NOTHING_EXIT,
-        );
     }
-    let mut added = Vec::new();
+    let mut pending_records = Vec::new();
     let mut said: Vec<Said> = Vec::new();
     if !warnings.is_empty() {
         said.push(Said::Err(warnings.clone()));
     }
     let (mut unread, mut skipped, mut read, mut moved) = (false, Vec::new(), 0u64, Vec::new());
     let mut skip = 0;
-    // A new archive goes where Info-ZIP writes one, a `ziXXXXXX` file
-    // beside it, a batch of members at a time, so none waits in a spool
-    // for the rest and each leaves only its directory entry.
     let mut directory = Directory::new(old.as_ref().map_or(0, |old| old.prefix));
-    let streamed = match &old {
-        Some(_) => None,
-        None => {
-            let temp = temp_beside(&host, &config.output, config.seed).await;
-            let scratch = Request::Scratch { path: temp.clone() };
-            host.ask(scratch).await;
-            let open = Request::Write {
-                path: temp.clone(),
-                mode: WriteMode::Create,
-                data: Vec::new(),
-            };
-            let (reply, _) = host.ask(open).await;
-            if failed(&reply) {
-                return create_error(&reply, true);
-            }
-            Some(temp)
+    let streamed = if stdout {
+        Some(NewArchive::Stdout)
+    } else if old.is_some() {
+        None
+    } else {
+        let temp = temp_beside(&host, &config.output, config.seed).await;
+        let scratch = Request::Scratch { path: temp.clone() };
+        host.ask(scratch).await;
+        let open = Request::Write {
+            path: temp.clone(),
+            mode: WriteMode::Create,
+            data: Vec::new(),
+        };
+        let (reply, _) = host.ask(open).await;
+        if failed(&reply) {
+            return create_error(&reply, true);
         }
+        Some(NewArchive::Temporary(temp))
+    };
+    let temporary = match &streamed {
+        Some(NewArchive::Temporary(path)) => Some(path.as_slice()),
+        _ => None,
     };
     let (mut replies, mut total_in, mut total_out) =
         (config.stdin_lines.clone().into_iter(), 0u64, 0u64);
@@ -1123,7 +1149,7 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
                 Ok(Some(member)) => member,
                 Ok(None) => break,
                 Err(text) => {
-                    discard(&host, streamed.as_deref()).await;
+                    discard(&host, temporary).await;
                     return bad_plan(&text);
                 }
             },
@@ -1131,7 +1157,7 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         let (name, found, index) = (&member.0, &member.1, count);
         count += 1;
         if name.len() > 0xFFFF {
-            discard(&host, streamed.as_deref()).await;
+            discard(&host, temporary).await;
             return fail(&say(INVALID, &[archive]), false, INVALID_EXIT);
         }
         let comment = if config.comment_members {
@@ -1176,7 +1202,7 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
                 continue;
             }
             Err(Refusal::Broken(text)) => {
-                discard(&host, streamed.as_deref()).await;
+                discard(&host, temporary).await;
                 let path = found.path.clone().unwrap_or_default();
                 return fail(&say("zip: {}: {}\n", &[&path, &text]), false, 1);
             }
@@ -1209,32 +1235,36 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
             ));
         }
         read += u64::from(u32_at(&record.central, 24));
-        added.push(record);
+        pending_records.push(record);
         if config.move_files {
             moved.push(member);
         }
-        let full = skip >= BATCH || added.len() >= BATCH_MEMBERS;
-        if let Some(temp) = streamed.as_deref().filter(|_| full) {
-            if let Some(reply) = append_batch(&host, temp, &added).await {
-                discard(&host, Some(temp)).await;
+        let full = skip >= BATCH || pending_records.len() >= BATCH_MEMBERS;
+        if let Some(output) = streamed.as_ref().filter(|_| full) {
+            if let Some(reply) = append_batch(&host, output, &pending_records).await {
+                discard(&host, temporary).await;
                 return create_error(&reply, true);
             }
-            added.drain(..).for_each(|record| directory.place(&record));
+            pending_records
+                .drain(..)
+                .for_each(|record| directory.place(&record));
             skip = 0;
         }
     }
-    if let Some(temp) = &streamed {
-        if let Some(reply) = append_batch(&host, temp, &added).await {
-            discard(&host, Some(temp)).await;
+    if let Some(output) = &streamed {
+        if let Some(reply) = append_batch(&host, output, &pending_records).await {
+            discard(&host, temporary).await;
             return create_error(&reply, true);
         }
-        added.drain(..).for_each(|record| directory.place(&record));
+        pending_records
+            .drain(..)
+            .for_each(|record| directory.place(&record));
     }
     if !skipped.is_empty() {
         said.push(Said::Out(
             format!(
                 "\nzip warning: Not all files were readable\n  files/entries read:  {} ({} bytes)  skipped:  {} ({} bytes)\n",
-                directory.count + added.len() as u64,
+                directory.count + pending_records.len() as u64,
                 shown_bytes(read),
                 skipped.len(),
                 shown_bytes(skipped.iter().sum()),
@@ -1262,18 +1292,29 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
     };
     let comment = new_comment.unwrap_or(comment);
     let failure = match &streamed {
-        Some(temp) => settle(&host, temp, &config.output, directory.ended(&comment)).await,
+        Some(NewArchive::Stdout) => {
+            for chunk in directory.ended(&comment).chunks(WINDOW) {
+                host.print(chunk);
+                host.pause().await;
+            }
+            None
+        }
+        Some(NewArchive::Temporary(path)) => {
+            settle(&host, path, &config.output, directory.ended(&comment)).await
+        }
         None => {
             // A new member takes the place of every old record of its
             // name, as an archive appended to can repeat one.
-            let fresh: HashMap<&[u8], &Record> =
-                added.iter().map(|r| (r.name.as_slice(), r)).collect();
+            let fresh: HashMap<&[u8], &Record> = pending_records
+                .iter()
+                .map(|r| (r.name.as_slice(), r))
+                .collect();
             let mut records: Vec<Record> = old_records
                 .into_iter()
                 .map(|old| fresh.get(old.name.as_slice()).map_or(old, |&r| r.clone()))
                 .collect();
             records.extend(
-                added
+                pending_records
                     .iter()
                     .filter(|r| !order.contains_key(r.name.as_slice()))
                     .cloned(),
@@ -1298,9 +1339,16 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
     if unread && directory.count == 0 {
         said.push(Said::Out(b"\tzip warning: zip file empty\n".to_vec()));
     }
+    let report = |text: &[u8]| {
+        if stdout {
+            host.warn(text);
+        } else {
+            host.print(text);
+        }
+    };
     for piece in &said {
         match piece {
-            Said::Out(text) if !config.quiet => host.print(text),
+            Said::Out(text) if !config.quiet => report(text),
             Said::Out(_) => {}
             Said::Err(text) => {
                 host.warn(text);
@@ -1309,18 +1357,18 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         }
     }
     if !config.quiet {
-        host.print(&prompts);
+        report(&prompts);
         if config.comment_archive {
-            host.print(b"enter new zip file comment (end with .):\n");
+            report(b"enter new zip file comment (end with .):\n");
         }
         if config.verbose {
             let saved = savings(total_in, total_out);
-            host.print(
+            report(
                 format!("total bytes={total_in}, compressed={total_out} -> {saved}% savings\n")
                     .as_bytes(),
             );
         }
-        if config.test {
+        if test {
             host.print(&say("test of {} OK\n", &[archive]));
         }
         host.warn(&unremoved);
@@ -1362,7 +1410,7 @@ pub(super) fn temp_name(dir: &[u8], state: &mut u64) -> Vec<u8> {
 /// The members packed since the last batch into the archive being
 /// written, each header before its data, then the spool that held them
 /// dropped; the host's failure if any.
-async fn append_batch(host: &Host, temp: &[u8], records: &[Record]) -> Option<Reply> {
+async fn append_batch(host: &Host, output: &NewArchive, records: &[Record]) -> Option<Reply> {
     let mut pieces = Vec::new();
     for record in records {
         if !record.head.is_empty() {
@@ -1371,14 +1419,30 @@ async fn append_batch(host: &Host, temp: &[u8], records: &[Record]) -> Option<Re
         keep(&mut pieces, record.spool, record.skip, record.size);
     }
     for piece in pieces {
-        let (mode, data) = match piece {
-            Piece::Made(data) => (WriteMode::Append, data),
-            Piece::Kept(fd, skip, size) => (WriteMode::Slice { fd, skip, size }, Vec::new()),
-        };
-        let path = temp.to_vec();
-        let (reply, _) = host.ask(Request::Write { path, mode, data }).await;
-        if failed(&reply) {
-            return Some(reply);
+        if let NewArchive::Temporary(path) = output {
+            let (mode, data) = match piece {
+                Piece::Made(data) => (WriteMode::Append, data),
+                Piece::Kept(fd, skip, size) => (WriteMode::Slice { fd, skip, size }, Vec::new()),
+            };
+            let path = path.clone();
+            let (reply, _) = host.ask(Request::Write { path, mode, data }).await;
+            if failed(&reply) {
+                return Some(reply);
+            }
+        } else {
+            match piece {
+                Piece::Made(data) => {
+                    host.print(&data);
+                    host.pause().await;
+                }
+                Piece::Kept(fd, skip, size) => {
+                    host.ask(Request::Emit {
+                        fd,
+                        window: Some((skip, size)),
+                    })
+                    .await;
+                }
+            }
         }
     }
     host.ask(Request::Close { fd: ADDED }).await;

@@ -1,11 +1,13 @@
 # Refusal wording and exit codes from Info-ZIP UnZip 6.00 (Info-ZIP
 # license; see licenses/third_party/info-zip.txt).
 
-from collections.abc import Mapping, Sequence
+import logging
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
 from mirage.commands.builtin.generic.archive.extract import extract_dest
+from mirage.commands.builtin.utils.stream import is_stdin
 from mirage.commands.builtin.utils.stream_host import (
     StreamHost,
     hosted_stream,
@@ -16,7 +18,9 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.standard import help_page, version_line
+from mirage.errors.classify import is_entry_error
 from mirage.io.types import ByteSource, IOResult
+from mirage.policy.errors import PolicyError
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import byte_view
 from mirage.types import (
@@ -27,6 +31,8 @@ from mirage.types import (
     SetAttrFields,
 )
 from mirage.utils.timezone import zone_from_env
+
+logger = logging.getLogger(__name__)
 
 # Info-ZIP answers an option it does not know with its usage block and
 # exit 10; -1, -2, -s, -m and -h are zipinfo's letters and mean nothing to
@@ -128,10 +134,11 @@ async def unzip_generic(
     ctx: Context,
     stream: ReadStreamFn,
     dispatch: DispatchFn | None,
+    sized: Callable[[PathSpec], Awaitable[int | None]] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """List, test, pipe or extract an archive through mirage-rs's unzip,
-    which reads it from a host spool and writes each member where ``-d``
-    or the working directory says, on whichever mount owns it.
+    which can list through versioned byte ranges and writes each member
+    where ``-d`` or the working directory says, on whichever mount owns it.
 
     Args:
         paths (list[PathSpec]): the archive.
@@ -140,6 +147,8 @@ async def unzip_generic(
         stream (ReadStreamFn): reads the archive.
         dispatch (DispatchFn | None): stats, makes and writes what
             extraction reaches.
+        sized (Callable[[PathSpec], Awaitable[int | None]] | None): length
+            of an operand the stream can read by versioned byte ranges.
     """
     fl = FlagView(ctx.flags, spec=SPECS["unzip"])
     parsed = parse_flags(fl)
@@ -187,6 +196,28 @@ async def unzip_generic(
         typed = dest.raw_path if isinstance(dest, PathSpec) else dest
         config["dest"] = byte_view(typed)
 
+    versioned_archive_size = None
+    if (
+        sized is not None
+        and (letters["l"] or letters["v"])
+        and not (letters["t"] or letters["p"] or letters["c"])
+        and not is_stdin(archive, dash=False)
+    ):
+        try:
+            versioned_archive_size = await sized(archive)
+        except Exception as exc:
+            if isinstance(exc, PolicyError) or not is_entry_error(exc):
+                raise
+            logger.debug("unzip: archive size unavailable for a ranged read")
+    if (
+        versioned_archive_size is not None
+        and 0 <= versioned_archive_size < 2**53
+    ):
+        config["versioned_archive_size"] = versioned_archive_size
+
+    async def held_size(_path: PathSpec) -> int | None:
+        return versioned_archive_size
+
     async def set_attrs(path: PathSpec, fields: SetAttrFields) -> None:
         if dispatch is not None:
             await dispatch("setattr", path, **fields)
@@ -198,6 +229,7 @@ async def unzip_generic(
         dispatch,
         ctx.cwd,
         dash=False,
+        sized=held_size if "versioned_archive_size" in config else None,
         set_attrs=set_attrs,
         zone=zone_from_env(ctx.env),
     )

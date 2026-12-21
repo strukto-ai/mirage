@@ -237,6 +237,69 @@ async def test_a_listing_totals_only_once_a_row_was_printed():
 
 
 @pytest.mark.asyncio
+async def test_gzip_list_checks_the_compressed_body_and_trailer():
+    archive = gzip.compress(b"a" * (1024 * 1024), compresslevel=0, mtime=0)
+    damaged = bytearray(archive)
+    middle = damaged.index(b"a", len(damaged) // 2)
+    damaged[middle] = ord("b")
+    ram = RAMVFS()
+    ws = Workspace({"/data": ram}, mode=MountMode.WRITE)
+    try:
+        await ram.write(PathSpec.from_str_path("/good.gz"), archive)
+        good = await ws.shell("gzip -l /data/good.gz")
+        assert good.exit_code == 0
+        assert await good.stderr_str() == ""
+        assert (await good.stdout_str()).splitlines()[1].split() == [
+            str(len(archive)),
+            "1048576",
+            "-0.0%",
+            "/data/good",
+        ]
+        for name, data, reason in [
+            (
+                "damaged.gz",
+                bytes(damaged),
+                "invalid compressed data--crc error",
+            ),
+            ("truncated.gz", archive[:-4], "unexpected end of file"),
+        ]:
+            await ram.write(PathSpec.from_str_path(f"/{name}"), data)
+            result = await ws.shell(f"gzip -l /data/{name}")
+            assert result.exit_code == 1
+            assert await result.stdout_str() == ""
+            assert (
+                await result.stderr_str()
+                == f"\ngzip: /data/{name}: {reason}\n"
+            )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_gzip_list_uses_the_last_members_size_on_files_and_stdin():
+    archive = HELLO + gzip.compress(b"x", mtime=0)
+    ram = RAMVFS()
+    ws = Workspace({"/data": ram}, mode=MountMode.WRITE)
+    try:
+        await ram.write(PathSpec.from_str_path("/concat.gz"), archive)
+        for line, name in [
+            ("gzip -l /data/concat.gz", "/data/concat"),
+            ("cat /data/concat.gz | gzip -l", "stdout"),
+        ]:
+            result = await ws.shell(line)
+            assert result.exit_code == 0
+            assert await result.stderr_str() == ""
+            assert (await result.stdout_str()).splitlines()[1].split() == [
+                "46",
+                "1",
+                "-4500.0%",
+                name,
+            ]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_name_restores_the_stored_name_and_time():
     stored = gzip.compress(b"hi\n", mtime=946684740)
     named = stored[:3] + b"\x08" + stored[4:10] + b"orig.txt\0" + stored[10:]

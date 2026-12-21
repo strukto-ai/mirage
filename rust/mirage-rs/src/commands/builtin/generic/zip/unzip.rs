@@ -7,7 +7,8 @@ use std::collections::HashSet;
 use serde::Deserialize;
 
 use super::format::{
-    ARCHIVE, Decoded, Decoder, Directory, Entry, Fault, Spool, WINDOW, padded, say, wildcard,
+    ARCHIVE, Decoded, Decoder, Directory, END_SEARCH, Entry, Fault, Spool, WINDOW, padded, say,
+    wildcard,
 };
 use super::listing::{self, Letters, Rows};
 use crate::request::{Opening, Reply, Request, bytes, failed, failure_text};
@@ -104,11 +105,16 @@ pub(super) struct Config {
     /// Every entry's stored name behind its two-byte little-endian length,
     /// in directory order: how a host lists an archive it holds.
     index: bool,
+    versioned_archive_size: Option<u64>,
 }
 
 impl Config {
     fn pipe(&self) -> bool {
         self.p || self.c
+    }
+
+    fn lists(&self) -> bool {
+        (self.l || self.v) && !(self.t || self.pipe())
     }
 
     fn filtered(&self) -> bool {
@@ -558,26 +564,44 @@ fn tell(host: &Host, stdout: bool, text: &[u8]) {
     }
 }
 
-/// Fill the archive's spool from the name as typed, or with `.zip` or
-/// `.ZIP` added, read as the operand is, when nothing, or a directory,
-/// stands there; the name that opened and its size. A name that stands
-/// there but will not open is said, on the channel the run reports on,
-/// as Info-ZIP does, and the next is tried. None when no name opened; a
-/// failure the host words itself ends the search.
-async fn open(host: &Host, typed: &[u8], stdout: bool) -> Result<(Vec<u8>, u64), Option<Vec<u8>>> {
+/// Try the typed name first, then the two suffixes UnZip accepts.
+/// Once a range opens, every remaining window must use the same version.
+async fn open<'h>(
+    host: &'h Host,
+    config: &Config,
+    stdout: bool,
+) -> Result<(Vec<u8>, Spool<'h>), Option<Vec<u8>>> {
+    let ranged = config.versioned_archive_size.filter(|&size| {
+        size > END_SEARCH && config.lists() && !config.index && config.picks.is_none()
+    });
     for (at, suffix) in [&b""[..], b".zip", b".ZIP"].into_iter().enumerate() {
-        let name = [typed, suffix].concat();
-        let opening = if at == 0 {
-            Opening::Operand(1)
+        let name = [config.archive.as_slice(), suffix].concat();
+        let reply = if let Some(size) = ranged.filter(|_| at == 0) {
+            match Spool::ranged(host, name.clone(), size).await {
+                Ok(spool) => return Ok((name, spool)),
+                Err(reply) if reply.names(&["EIO"]) => {
+                    return Err(Some(read_failure(&name, &reply)));
+                }
+                Err(reply) => *reply,
+            }
         } else {
-            Opening::AsOperand
+            let opening = if at == 0 {
+                Opening::Operand(1)
+            } else {
+                Opening::AsOperand
+            };
+            let open = (name.clone(), opening);
+            let (reply, _) = host
+                .ask(Request::Fill {
+                    spool: ARCHIVE,
+                    open,
+                })
+                .await;
+            if !failed(&reply) {
+                return Ok((name, Spool::new(host, ARCHIVE, reply.size)));
+            }
+            reply
         };
-        let open = (name.clone(), opening);
-        let spool = ARCHIVE;
-        let (reply, _) = host.ask(Request::Fill { spool, open }).await;
-        if !failed(&reply) {
-            return Ok((name, reply.size));
-        }
         if reply.names(&["ENOENT", "ENOTDIR", "EISDIR"]) {
             continue;
         }
@@ -605,10 +629,10 @@ impl Config {
 pub(super) async fn run(host: Host, mut config: Config) -> i32 {
     let (archive_line, stdout) = config.report();
     let typed = config.archive.clone();
-    let size = match open(&host, &typed, stdout).await {
-        Ok((name, size)) => {
+    let mut spool = match open(&host, &config, stdout).await {
+        Ok((name, spool)) => {
             config.archive = name;
-            size
+            spool
         }
         Err(Some(text)) => {
             host.warn(&text);
@@ -624,7 +648,7 @@ pub(super) async fn run(host: Host, mut config: Config) -> i32 {
             return NO_ARCHIVE_EXIT;
         }
     };
-    let mut spool = Spool::new(&host, ARCHIVE, size);
+    let size = spool.size;
     let directory = match spool.directory(false).await {
         Ok(directory) => directory,
         Err(Fault::Read(text)) => {
@@ -834,7 +858,7 @@ async fn mode(run: &mut Run<'_>, directory: &Directory, warning: Vec<u8>) -> i32
     }
     // -l lists only when neither -t nor -p asks for another mode, and -v
     // widens it into the verbose table; neither prints a caution.
-    if (config.l || config.v) && !(config.t || config.pipe()) {
+    if config.lists() {
         out.extend(opening(config, &directory.comment));
         let walls = walls_of(run.host, &selected, true).await;
         listing::list(&selected, &walls, config.q, config.v, &mut out);

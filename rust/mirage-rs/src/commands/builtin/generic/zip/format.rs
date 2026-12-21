@@ -3,7 +3,7 @@
 
 use flate2::{Crc, Decompress, FlushDecompress, Status};
 
-use crate::request::{Opening, Request, failed, failure_text};
+use crate::request::{Opening, Reply, Request, failed, failure_text};
 use crate::task::Host;
 use crate::utils::compress::bz2::RawStream;
 
@@ -251,14 +251,12 @@ pub(crate) enum Fault {
     Read(Vec<u8>),
 }
 
-/// The archive spooled into `fd`, `size` bytes, read through the host a
-/// window at a time; a short read takes a whole window and keeps it, so
-/// the headers and small members laid out after it cost no request.
 pub(crate) struct Spool<'h> {
     pub(crate) host: &'h Host,
     pub(crate) fd: u32,
     pub(crate) size: u64,
-    pub(super) kept: (u64, Vec<u8>),
+    cached_window: (u64, Vec<u8>),
+    versioned_operand: Option<Vec<u8>>,
 }
 
 impl<'h> Spool<'h> {
@@ -267,17 +265,64 @@ impl<'h> Spool<'h> {
             host,
             fd,
             size,
-            kept: (0, Vec::new()),
+            cached_window: (0, Vec::new()),
+            versioned_operand: None,
         }
+    }
+
+    pub(super) async fn ranged(
+        host: &'h Host,
+        name: Vec<u8>,
+        size: u64,
+    ) -> Result<Self, Box<Reply>> {
+        let mut spool = Self::new(host, ARCHIVE, size);
+        let base = size.saturating_sub(WINDOW as u64);
+        let tail = spool.read_range(&name, base, size - base).await?;
+        spool.cached_window = (base, tail);
+        spool.versioned_operand = Some(name);
+        Ok(spool)
+    }
+
+    async fn read_range(&self, name: &[u8], skip: u64, size: u64) -> Result<Vec<u8>, Box<Reply>> {
+        let (reply, data) = self
+            .host
+            .ask(Request::Read {
+                fd: self.fd,
+                open: Some((name.to_vec(), Opening::Range(1, skip, Some(size)))),
+                least: size,
+            })
+            .await;
+        if !reply.end {
+            self.host.ask(Request::Close { fd: self.fd }).await;
+        }
+        if failed(&reply) {
+            return Err(Box::new(reply));
+        }
+        if reply.skipped != Some(skip) || reply.size != self.size || data.len() as u64 != size {
+            return Err(Box::new(Reply {
+                error: Some("incomplete archive range".into()),
+                ..Reply::default()
+            }));
+        }
+        Ok(data)
     }
 
     /// Up to `size` bytes from `skip`, in one reply; empty past the end.
     pub(crate) async fn window(&mut self, skip: u64, size: u64) -> Result<Vec<u8>, Vec<u8>> {
         let size = size.min(self.size.saturating_sub(skip));
-        let (start, kept) = &self.kept;
+        if size == 0 {
+            return Ok(Vec::new());
+        }
+        let (start, kept) = &self.cached_window;
         if skip >= *start && skip + size <= start + kept.len() as u64 {
             let at = (skip - start) as usize;
             return Ok(kept[at..at + size as usize].to_vec());
+        }
+        if let Some(name) = &self.versioned_operand {
+            return self
+                .read_range(name, skip, size)
+                .await
+                .map_err(|reply| failure_text(&reply));
         }
         let short = size < WINDOW as u64;
         let opening = Opening::Window {
@@ -298,7 +343,7 @@ impl<'h> Spool<'h> {
             return Ok(data);
         }
         let out = data[..data.len().min(size as usize)].to_vec();
-        self.kept = (skip, data);
+        self.cached_window = (skip, data);
         Ok(out)
     }
 
@@ -354,26 +399,40 @@ impl<'h> Spool<'h> {
         tail: &[u8],
         base: u64,
         skip: u64,
-        size: usize,
+        size: u64,
     ) -> Result<Vec<u8>, Vec<u8>> {
         let start = skip
             .checked_sub(base)
             .and_then(|at| usize::try_from(at).ok());
-        match start.and_then(|at| tail.get(at..at.checked_add(size)?)) {
+        match start.and_then(|at| tail.get(at..at.checked_add(usize::try_from(size).ok()?)?)) {
             Some(bytes) => Ok(bytes.to_vec()),
-            None => self.read(skip, size as u64).await,
+            None => self.read(skip, size).await,
         }
     }
 
     /// The archive's directory; `exact` is zip's stricter search for the
     /// end record.
     pub(crate) async fn directory(&mut self, exact: bool) -> Result<Directory, Fault> {
-        let base = self.size.saturating_sub(END_SEARCH);
-        let tail = self
+        let mut base = self.size.saturating_sub(WINDOW as u64);
+        let mut tail = self
             .read(base, self.size - base)
             .await
             .map_err(Fault::Read)?;
-        let mut end = end_record(&tail, base, exact).ok_or(Fault::NoEnd)?;
+        let full_base = self.size.saturating_sub(END_SEARCH);
+        let mut end = match end_record(&tail, base, exact) {
+            Some(end) => end,
+            None if full_base < base => {
+                let mut prefix = self
+                    .read(full_base, base - full_base)
+                    .await
+                    .map_err(Fault::Read)?;
+                prefix.append(&mut tail);
+                tail = prefix;
+                base = full_base;
+                end_record(&tail, base, exact).ok_or(Fault::NoEnd)?
+            }
+            None => return Err(Fault::NoEnd),
+        };
         let misplaced = self
             .zip64(&mut end, &tail, base)
             .await
@@ -383,7 +442,10 @@ impl<'h> Spool<'h> {
             .checked_sub(end.size)
             .ok_or(Fault::Corrupt(end.count))?;
         let slack = i128::from(start) - i128::from(end.offset);
-        let directory = self.read(start, end.size).await.map_err(Fault::Read)?;
+        let directory = self
+            .within(&tail, base, start, end.size)
+            .await
+            .map_err(Fault::Read)?;
         let entries = central(&directory, end.count, slack).ok_or(Fault::Corrupt(end.count))?;
         Ok(Directory {
             entries,
