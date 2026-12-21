@@ -861,6 +861,7 @@ class IndexedRAMVFS(RAMVFS):
         super().__init__()
         self.walk_limit = spec.get("walk_limit", self.walk_limit)
         self.search_limit = spec.get("search_limit")
+        self.search_in_walk_order = spec.get("search_in_walk_order", False)
         self.decline_search: str | None = spec.get("decline_search")
         self.inline_cap: int | None = spec.get("inline_cap")
         self.answers_empty_texts: bool = spec.get("answers_empty_texts", False)

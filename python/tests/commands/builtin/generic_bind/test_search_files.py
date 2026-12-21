@@ -946,6 +946,75 @@ class PatternSQLiteVFS(SQLiteVFS):
             )
 
 
+@pytest.mark.parametrize("command", ["rg -qw", "grep -rqw"])
+@pytest.mark.parametrize(
+    "ordered,first,expected",
+    [(True, "needle\n", 1), (True, "needlework\n", 2), (False, "needle\n", 3)],
+)
+async def test_quiet_search_checks_inline_candidates_before_stopping(
+    command: str, ordered: bool, first: str, expected: int
+) -> None:
+    docs = {"a": first, "b": "needle\n", "c": "needle\n"}
+    db = PatternSQLiteVFS(docs, lambda *_: list(docs), inline=True)
+    db.search_in_walk_order = ordered
+    assert await _shell(db, f"{command} needle /db") == ("", "", 0)
+    assert db.bytes_inlined == sum(
+        len(s) for s in list(docs.values())[:expected]
+    )
+
+
+@pytest.mark.parametrize("command", ["rg -q", "grep -rq"])
+async def test_quiet_search_keeps_the_cursor_when_a_listing_is_required(
+    command: str,
+) -> None:
+    docs = {"a.md": "needle\n", "b.md": "needle\n"}
+    db = PatternSQLiteVFS(docs, lambda *_: list(docs), inline=True)
+    db.search_in_walk_order = True
+    db.searchable = ("*.md",)
+    assert await _shell(db, f"{command} needle /db") == ("", "", 0)
+    assert db.bytes_inlined == sum(map(len, docs.values()))
+    assert db.listings and not db.reads
+
+
+@pytest.mark.parametrize("command", ["rg -q", "grep -rq"])
+async def test_quiet_search_bounds_false_positive_probes(command: str) -> None:
+    docs = {f"a{i:02}": "x" for i in range(64)}
+    docs.update({"b": "needle\n", "c": "needle\n"})
+    db = PatternSQLiteVFS(docs, lambda *_: list(docs), inline=True)
+    db.search_in_walk_order = True
+    assert await _shell(db, f"{command} needle /db") == ("", "", 0)
+    assert db.bytes_inlined == sum(map(len, docs.values()))
+
+
+@pytest.mark.parametrize("rule", [".ignore", ".rgignore", ".gitignore"])
+@pytest.mark.parametrize("inline", [True, False])
+async def test_rg_reads_grouped_ignore_rules_once(
+    rule: str, inline: bool
+) -> None:
+    docs = {"a": "needle\n", "b": "needle\n", rule: "b\n"}
+    db = PatternSQLiteVFS(docs, lambda *_: list(docs), inline=inline)
+    db.search_limit = 1
+    result = await _shell(db, "rg --no-require-git -il needle /db")
+    assert result == ("/db/a\n", "", 0)
+    assert db.reads == ([] if inline else [rule, "a"])
+    assert not db.listings
+
+
+class RenderedIgnoreVFS(PatternSQLiteVFS):
+    renderers = {".ignore": "read_ignore"}
+
+    async def read_ignore(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        return b"a\n"
+
+
+async def test_rg_prefers_rendered_ignore_rules_to_inline_bytes() -> None:
+    docs = {"a": "needle\n", "b": "needle\n", ".ignore": "b\n"}
+    db = RenderedIgnoreVFS(docs, lambda *_: list(docs), inline=True)
+    assert await _shell(db, "rg -il needle /db") == ("/db/b\n", "", 0)
+
+
 @pytest.mark.parametrize(
     ("line", "patterns", "syntax", "modes"),
     [

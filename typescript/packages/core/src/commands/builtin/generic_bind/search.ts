@@ -14,8 +14,9 @@
 
 import { currentCaller } from '../../../context/session_context.ts'
 import { memoryRoom } from '../../../io/memory.ts'
-import { closeQuietly, ensureStream, OutputStream } from '../../../io/stream.ts'
-import type { ByteSource } from '../../../io/types.ts'
+import { closeQuietly, drain, ensureStream, OutputStream } from '../../../io/stream.ts'
+import { type ByteSource, IOResult } from '../../../io/types.ts'
+import type { OpenStream } from '../../../rs/stream.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { bomOf } from '../../../utils/encoding.ts'
@@ -30,22 +31,25 @@ import { revisionFor } from '../../../observe/context.ts'
 import { PolicyDenied } from '../../../policy/errors.ts'
 import {
   FileType,
-  type FileStat,
+  FileStat,
   PathSpec,
   type ReadStreamFn,
   type ReaddirFn,
   type StatFn,
   type FileSearchQuery,
 } from '../../../types.ts'
-import { READ_AHEAD_BYTES } from '../../../workspace/dispatcher/read_batch.ts'
-import type { FileBatch } from '../../../workspace/dispatcher/search_batch.ts'
+import { READ_AHEAD_BYTES, READ_AHEAD_HELD } from '../../../workspace/dispatcher/read_batch.ts'
+import type { FileBatch, SearchStop } from '../../../workspace/dispatcher/search_batch.ts'
 import type { CommandFnResult, Context, WalkCharge } from '../../config.ts'
 import { WalkLimitError } from '../../../errors/types.ts'
 import type { LinkView, MountView } from '../../../view/types.ts'
 import { readerOf } from '../../../workspace/files.ts'
 
 import { OPERAND_CONCURRENCY } from '../constants.ts'
-import type { GrepFlags } from '../grep_binary.ts'
+import { type GrepFlags, PROBE_BLOCK_BYTES } from '../grep_binary.ts'
+import { streamInput } from '../grep_stream.ts'
+import { RgProgram, streamHaystack } from '../rg_stream.ts'
+import type { Tally } from '../rg_search.ts'
 import { UsageError } from '../../errors.ts'
 import { isImplicitCwd, walkFilter, type RgFlags } from '../generic/rg.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../grep_select.ts'
@@ -70,7 +74,8 @@ import {
 import { TreeCursor } from '../../../core/generic/find.ts'
 import { WALK_ROWS } from '../../../workspace/planner/constants.ts'
 import { deferSubtrees, treeWalk } from '../../../workspace/planner/walk.ts'
-import { dispatchedCall, type CommandFiles } from './files.ts'
+import { isStdin } from '../utils/stream.ts'
+import { dispatchedCall, feedsPipe, type CommandFiles } from './files.ts'
 import { getLogger } from '../../../utils/log.ts'
 import { hasAborted } from '../../../utils/abort.ts'
 
@@ -401,6 +406,37 @@ function independentScopes(
   return eligible
 }
 
+/** A count can use one bounded batch for both stat and bytes. A folder the
+ * mount leaves out still goes through the ordinary directory search. */
+function batchCounts(
+  f: RgFlags,
+  paths: readonly PathSpec[],
+  cwd: string,
+  mounts: MountView | undefined,
+  links: LinkView | undefined,
+): boolean {
+  return (
+    !f.quiet &&
+    f.maxCount === null &&
+    !f.stopOnNonmatch &&
+    f.pre == null &&
+    f.searchZip !== true &&
+    (f.sort === null || f.sort === 'none' || f.sort === 'path') &&
+    mounts !== undefined &&
+    !feedsPipe() &&
+    paths.every(
+      (p) =>
+        !isStdin(p) &&
+        p.dotted === null &&
+        !p.rawPath.endsWith('/') &&
+        p.virtual !== cwd &&
+        !mounts.isRoot(p.virtual) &&
+        mounts.descendants(p.virtual).length === 0,
+    ) &&
+    independentScopes(paths, links, true).size === new Set(paths.map((p) => p.virtual)).size
+  )
+}
+
 function pruneGrep(flags: GrepFlags): boolean {
   return (
     flags.recursive &&
@@ -448,13 +484,32 @@ async function legacyHits(
 async function legacyTree(
   files: CommandFiles,
   root: PathSpec,
-  flags: GrepFlags,
+  flags: GrepFlags | RgFlags,
   fixedPattern: string | null,
   terms: SearchTerms | null,
   links: LinkView | undefined,
+  readAhead: boolean,
 ): Promise<Map<string, string[]> | null> {
-  // -a searches binary files as text, which no text index stands in for.
-  if (flags.binaryMode === 'text') return null
+  // Path-only hits carry no sizes. Keep rg's listing when a batch needs
+  // those sizes to avoid downloading large files twice. grep already
+  // skips the listing, so leave each hit to its own read there.
+  const bounded = files.answers('bounded_read_ahead')
+  if ('listFiles' in flags) {
+    // A path-only answer omits ignore files whose contents did not match.
+    const sources = flags.ignoreSources
+    if (
+      flags.text ||
+      flags.nullData ||
+      flags.binary ||
+      // Multiline search uses the listing's size to allocate once.
+      flags.multiline ||
+      flags.maxFilesize !== null ||
+      (flags.sort !== null && flags.sort !== 'none' && flags.sort !== 'path') ||
+      (!flags.quiet && !bounded) ||
+      ((sources.dot || sources.vcs || sources.exclude) && !files.answers('search_in_walk_order'))
+    )
+      return null
+  } else if (flags.binaryMode === 'text') return null
   // -F may supply a literal too short for the compiled hints.
   const texts = terms?.texts ?? [fixedPattern ?? '']
   if (!texts.length || texts.some((text) => !text || text.includes('\n'))) return null
@@ -463,7 +518,17 @@ async function legacyTree(
     ignoreCase: terms?.ignoreCase ?? flags.ignoreCase,
     prune: true,
   })
-  return paths === null ? null : candidateTree(root.virtual, paths, links)
+  if (paths === null) return null
+  const tree = candidateTree(root.virtual, paths, links)
+  if (tree !== null && readAhead && bounded && paths.size > 1 && paths.size <= WALK_ROWS) {
+    const base = rstripSlash(root.virtual)
+    const hidden = 'recursive' in flags || flags.hidden
+    files.readsTree(
+      root.virtual,
+      hidden ? paths : [...paths].filter((p) => !p.includes('/.', base.length)),
+    )
+  }
+  return tree
 }
 
 /** Name the candidate files and the directories that lead to them. */
@@ -576,6 +641,113 @@ function queryFor(
   })
 }
 
+/** Check an inline candidate with the walk's compiled matcher. */
+async function quietMatch(
+  stream: OpenStream,
+  flags: GrepFlags | RgFlags,
+  name: string,
+  data: Uint8Array,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  const source = ensureStream(data)
+  if ('recursive' in flags) {
+    const io = new IOResult()
+    await drain(streamInput(source, stream, name, false, io, false, null, signal))
+    return io.exitCode === 0 && io.stderr === null
+  }
+  const tally: Tally = { selected: false }
+  await drain(
+    streamHaystack(
+      source,
+      new RgProgram(stream),
+      flags,
+      name,
+      null,
+      tally,
+      signal,
+      false,
+      false,
+      data.byteLength,
+    ),
+  )
+  return tally.selected && !tally.error
+}
+
+/**
+ * Stop a covering, ordered cursor at a verified quiet hit or overflow.
+ * The ordinary walk still admits and checks the retained prefix. Keep an
+ * overflow row so the same command reports the limit. Bound speculative
+ * matching to one probe block even when every index hit is a false positive.
+ */
+function orderedStop(
+  f: GrepFlags | RgFlags,
+  root: PathSpec,
+  mounts: MountView,
+  stream: OpenStream,
+  signal: AbortSignal | undefined,
+): SearchStop | undefined {
+  const scope = root.virtual
+  if (
+    !mounts.isRoot(scope) ||
+    mounts.descendants(scope).length ||
+    mounts.exclude?.(scope).length ||
+    f.maxCount === 0 ||
+    f.invert ||
+    f.filesWithoutMatch
+  )
+    return undefined
+  if ('recursive' in f) {
+    if (f.filters.fileGlobs.length || f.filters.excludeDir.length) return undefined
+  } else if (
+    f.globs.length ||
+    f.iglobs.length ||
+    f.typeSelections.length ||
+    f.maxFilesize !== null ||
+    f.maxDepth !== null ||
+    f.follow ||
+    f.pre != null ||
+    f.searchZip ||
+    f.stats ||
+    f.json ||
+    (f.sort !== null && f.sort !== 'none')
+  )
+    return undefined
+  const limit = mounts.searchLimit?.(scope) ?? -1
+  if (!f.quiet && limit < 0) return undefined
+  let remaining = f.quiet ? PROBE_BLOCK_BYTES : 0
+  let count = 0
+  const prefix = rstripSlash(scope) + '/'
+  return (entry) => {
+    const key = entry.path.vfsPath
+    const row = entry.stat
+    if (
+      row === undefined ||
+      entry.path.virtual !== prefix + key ||
+      ('listFiles' in f && !f.hidden && (key.startsWith('.') || key.includes('/.')))
+    ) {
+      return null
+    }
+    if (row.type === FileType.DIRECTORY) return false
+    if (row.type !== FileType.FILE) {
+      return null
+    }
+    count++
+    if (limit >= 0 && count > limit) return true
+    const data = entry.content
+    if (
+      count > READ_AHEAD_HELD ||
+      remaining === 0 ||
+      data === undefined ||
+      data.byteLength > remaining
+    ) {
+      remaining = 0
+      return limit >= 0 ? false : null
+    }
+    remaining -= Math.max(1, data.byteLength)
+    return quietMatch(stream, f, entry.path.virtual, data, signal)
+  }
+}
+
 /**
  * The scope's answer to `query`, or null when its mount declines or refuses
  * the search. A mount refuses by throwing a plain `Error`, Python's
@@ -590,7 +762,7 @@ async function asked(
   scope: PathSpec,
   query: FileSearchQuery,
   refusals: Map<string, string>,
-  options: { inline_bytes: number; prune: boolean; kept?: boolean },
+  options: Parameters<CommandFiles['searchFiles']>[2],
 ): Promise<FileBatch | null> {
   try {
     return await files.searchFiles(scope, query, options)
@@ -642,6 +814,7 @@ async function searchBatches(
   options: {
     queryFor: (scope: PathSpec) => FileSearchQuery
     pruneScopes: ReadonlySet<string>
+    stop: SearchStop | undefined
     redirected: boolean
   },
 ): Promise<Map<string, FileBatch>> {
@@ -660,6 +833,7 @@ async function searchBatches(
     const batch = await asked(files, scope, options.queryFor(scope), refusals, {
       inline_bytes: allowance,
       prune: options.pruneScopes.has(scope.virtual) && !readsBinary,
+      stop: options.pruneScopes.has(scope.virtual) && !readsBinary ? options.stop : undefined,
     })
     if (batch !== null) batches.set(scope.virtual, batch)
   }
@@ -841,8 +1015,19 @@ export async function searchBinding(
   try {
     result = await run({
       lookup,
-      inputs: (flags, hints, fixedPattern, originals) =>
-        searchInputs(files, paths, ctx, lookup, walk, flags, hints, fixedPattern, originals),
+      inputs: (flags, hints, fixedPattern, originals, matcher) =>
+        searchInputs(
+          files,
+          paths,
+          ctx,
+          lookup,
+          walk,
+          flags,
+          hints,
+          fixedPattern,
+          originals,
+          matcher,
+        ),
     })
   } catch (err) {
     await walk.close()
@@ -886,6 +1071,7 @@ async function searchInputs(
   hints: CompiledHints | null,
   fixedPattern: string | null,
   originals: SearchOriginals | null = null,
+  matcher: OpenStream | null = null,
 ): Promise<SearchInputs> {
   const grep = 'recursive' in f ? f : null
   const rg = 'listFiles' in f ? f : null
@@ -927,6 +1113,7 @@ async function searchInputs(
     retained?: (path: PathSpec) => Promise<FileStat | null>,
     listingFor?: (path: PathSpec) => string[] | null,
     refused: ReadonlySet<string> = new Set(),
+    retainedRead?: SearchInputs['retainedRead'],
   ): SearchInputs {
     let [readdir, stat] = treeWalk<string[], FileStat>(
       early && whole && subtreeLimit === undefined
@@ -970,6 +1157,7 @@ async function searchInputs(
             },
       refusedOperands: refused,
       refusals,
+      retainedRead,
     }
   }
   const [first] = paths
@@ -988,6 +1176,17 @@ async function searchInputs(
   const legacy = files.answers('files_containing')
   const narrows = legacy || crossesMounts(ctx)
   const lines = files.answers('lines_containing')
+  if (
+    rg !== null &&
+    (rg.countOnly || rg.countMatches) &&
+    paths.length > 1 &&
+    paths.length <= READ_AHEAD_HELD &&
+    readsAll &&
+    !lines &&
+    files.answers('bounded_read_many') &&
+    batchCounts(rg, paths, ctx.cwd.virtual, mounts, links)
+  )
+    await files.readMany(paths, { once: true })
   const [terms, fallback] =
     hints === null
       ? [null, null]
@@ -1031,14 +1230,15 @@ async function searchInputs(
       : []
   const root = paths.length === 1 ? dirs[0] : undefined
   const redirected = currentCaller().outputFile !== null
-  // rg prunes only through a grouped answer, which the dispatcher refuses for
-  // a scope its output lands under; grep's legacy tree has no such check, so a
-  // redirected grep walks every file.
+  // Grouped answers check for redirected output at the dispatcher. A
+  // path-only answer can only replace a walk with no redirected output.
   const pruneScopes =
     grep === null || (grepTree && !redirected)
       ? independentScopes(dirs, links, grep === null)
       : new Set<string>()
   const excluded = excludedBy(mounts)
+  // An ancestor mount can contribute ignore rules outside this cursor.
+  const localRules = grep !== null || ctx.scopeRoot === undefined || ctx.scopeRoot === root?.virtual
   const batches = canGroup
     ? await searchBatches(
         files,
@@ -1049,6 +1249,17 @@ async function searchInputs(
         {
           pruneScopes,
           redirected,
+          stop:
+            root !== undefined &&
+            matcher !== null &&
+            localRules &&
+            mounts !== undefined &&
+            ctx.chargeWalkRead === undefined &&
+            !redirected &&
+            files.answers('search_in_walk_order') &&
+            (links === undefined || links.subtree(root.virtual).length === 0)
+              ? orderedStop(f, root, mounts, matcher, files.signal)
+              : undefined,
           queryFor: (scope) =>
             queryFor(f, paths, ctx.cwd.virtual, excluded, terms, originals, scope),
         },
@@ -1059,38 +1270,58 @@ async function searchInputs(
   // A refused folder is reported and left unread, so no other search of it
   // runs, and no walk limit stands in for the mount's message.
   const refused = root !== undefined && refusals.has(root.virtual)
-  const legacyListing =
+  if (
     root !== undefined &&
     !refused &&
     treeBatch === undefined &&
     pruneScopes.has(root.virtual) &&
     legacy &&
-    grep !== null &&
-    grepTree
-      ? await legacyTree(files, root, grep, fixedPattern, fallback, links)
-      : null
+    positive &&
+    !redirected &&
+    (grep !== null || !lines)
+  ) {
+    const readAhead =
+      readsAll &&
+      localRules &&
+      !feedsPipe() &&
+      ctx.chargeWalkRead === undefined &&
+      // rg withholds its matcher when --ignore-file can skip hits.
+      matcher !== null &&
+      (rg === null || (rg.maxDepth === null && !rg.sortReverse))
+    const tree = await legacyTree(files, root, f, fixedPattern, fallback, links, readAhead)
+    if (tree !== null) {
+      const budget = new YieldBudget(files.signal)
+      const candidateStat = async (path: PathSpec): Promise<FileStat | null> => {
+        if (path.virtual === root.virtual) return null
+        const directory = tree.has(path.virtual)
+        // grep -T sizes the number columns to each file's length.
+        if (!directory && grep?.initialTab === true) return null
+        await budget.run()
+        // filesContaining names files. Every intermediate path
+        // in a complete answer is therefore a directory.
+        return new FileStat({
+          name: path.virtual.slice(path.virtual.lastIndexOf('/') + 1),
+          type: directory ? FileType.DIRECTORY : FileType.FILE,
+        })
+      }
+      return inputs(stream, candidateStat, (path) => tree.get(path.virtual) ?? [])
+    }
+  }
 
-  if (
-    root !== undefined &&
-    !refused &&
-    indexOnly.has(root.virtual) &&
-    treeBatch === undefined &&
-    legacyListing === null
-  )
+  if (root !== undefined && !refused && indexOnly.has(root.virtual) && treeBatch === undefined)
     throw new UsageError(`${grep === null ? 'rg' : 'grep'}: ${new WalkLimitError(root, 0).message}`)
 
   const dirNames = new Set(dirs.map((dir) => dir.virtual))
   const named = new Set(paths.map((p) => p.virtual).filter((v) => !dirNames.has(v)))
   const missedScopes = dirs.filter((d) => !batches.has(d.virtual) && !refusals.has(d.virtual))
   const misses =
-    legacyListing === null && narrows && fallback !== null
+    narrows && fallback !== null
       ? await ruledOut(files, ctx, missedScopes, named, fallback, readsAll)
       : null
 
   const refusedOperands = new Set<string>()
   if (
     indexOnly.size > 0 &&
-    legacyListing === null &&
     misses === null &&
     grep?.maxCount !== 0 &&
     rg?.maxCount !== 0 &&
@@ -1110,7 +1341,6 @@ async function searchInputs(
   let cachedScope: string | undefined
   let cachedTree: Map<string, string[]> | null = null
   const listing = (path: PathSpec): string[] | null => {
-    if (legacyListing !== null) return legacyListing.get(path.virtual) ?? []
     let scope = path.virtual
     while (scope !== '/' && !treeBatches.has(scope)) scope = parent(scope)
     const batch = treeBatches.get(scope)
@@ -1127,9 +1357,12 @@ async function searchInputs(
     }
     return cachedTree === null ? null : (cachedTree.get(path.virtual) ?? [])
   }
-  const pruned = legacyListing !== null || treeBatches.size > 0 ? listing : undefined
-  if ((terms === null && batches.size === 0) || legacyListing !== null) {
-    if (legacyListing === null && readsAll) files.readsEvery()
+  // A quiet walk of one covering scope visits each file once. Release
+  // its inline bytes as soon as the matcher takes them.
+  const takeOnce = early && root !== undefined && treeBatches.has(root.virtual)
+  const pruned = treeBatches.size > 0 ? listing : undefined
+  if (terms === null && batches.size === 0) {
+    if (readsAll) files.readsEvery()
     return inputs(stream, undefined, pruned, refusedOperands)
   }
 
@@ -1151,6 +1384,9 @@ async function searchInputs(
     scopesByDepth.find(([prefix]) => path.virtual.startsWith(prefix))?.[1]
 
   const needsSize = rg !== null && rg.maxFilesize !== null
+  const retainedRead = async (path: PathSpec): Promise<Uint8Array | null> =>
+    batchFor(path)?.retainedRead(path) ?? null
+
   const retainedStat = async (path: PathSpec): Promise<FileStat | null> => {
     const batch = batchFor(path)
     if (!batch?.paths.has(path.virtual)) return null
@@ -1168,7 +1404,7 @@ async function searchInputs(
       if (batch.paths.has(path.virtual)) {
         // The ordinary fallback uses the same idempotent read charge.
         const ahead = charge(path, batch.candidatesCurrent(path))
-        return await batch.read(path, ahead)
+        return await batch.read(path, ahead, takeOnce)
       }
       const key = mountKey(path.virtual, home)
       if (
@@ -1190,5 +1426,6 @@ async function searchInputs(
     batches.size === 0 ? undefined : retainedStat,
     pruned,
     refusedOperands,
+    batches.size > 0 && rg !== null ? retainedRead : undefined,
   )
 }

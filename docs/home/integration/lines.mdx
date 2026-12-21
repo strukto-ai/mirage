@@ -133,6 +133,36 @@ TypeScript: `readMany(paths, { firstLines, lastLines })`.
   ```
 </Accordion>
 
+### Batch named files for `rg` counts
+
+Set `bounded_read_ahead = True` (`override readonly boundedReadAhead = true` in
+TypeScript) when the mount can fetch several files within one byte budget
+before Mirage knows which operands are files. For example, a database can
+check the lengths of stored notes before returning their contents.
+An eligible `rg -c needle a b c` or `rg --count-matches needle a b c`
+can then use a single batch for both the stats and the data.
+
+Accept `inline_bytes` (`inlineBytes`) and keep the **sum** of the returned
+data lengths within that allowance. Skip directories and uncertain paths.
+For a whole file larger than the remaining allowance, return its stat
+with the full byte length and empty data (`FileRead(path, b"", stat)` or
+`{ path, data: new Uint8Array(), stat }`). Mirage can then stream the file
+on demand without a separate stat. Avoid downloading it during the batch.
+Mirage probes omitted paths and walks directories normally. If the mount
+leaves out every path, the search can cost one extra batch.
+
+The flag defaults to false. Leave it off when discovering a file's size
+requires downloading it or when most operands are directories. The same
+promise lets recursive `grep` and `rg` batch path-only search results.
+Quiet searches, searches with a match limit and counts feeding a pipe
+skip the speculative count batch.
+
+If your mount implements only `read`, the same flag lets a path-only
+search read small files in parallel. Only set it when the files fit in
+the read-ahead window together. With eight concurrent reads and a 1 MiB
+window, that means at most 128 KiB per file. Leave it off for mixed or
+unknown sizes so the search can use listing metadata.
+
 ### Confirm a missing path
 
 A database can confirm that `notes/a` is missing when it finds neither an

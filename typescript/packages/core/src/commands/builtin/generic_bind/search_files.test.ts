@@ -879,6 +879,74 @@ class PatternSQLiteVFS extends SQLiteVFS {
   }
 }
 
+class RenderedIgnoreVFS extends PatternSQLiteVFS {
+  override readonly renderers = { '.ignore': 'readIgnore' }
+
+  readIgnore(): Promise<Uint8Array> {
+    return Promise.resolve(new TextEncoder().encode('a\n'))
+  }
+}
+
+describe.each(['rg -qw', 'grep -rqw'])('%s on inline search candidates', (command) => {
+  it.each([
+    [true, 'needle\n', 1],
+    [true, 'needlework\n', 2],
+    [false, 'needle\n', 3],
+  ] as const)(
+    'checks the hit before stopping (ordered %s, first %j)',
+    async (ordered, first, expected) => {
+      const docs = { a: first, b: 'needle\n', c: 'needle\n' }
+      const db = Object.assign(new PatternSQLiteVFS(docs, () => Object.keys(docs), true), {
+        searchInWalkOrder: ordered,
+      })
+      expect(await shell(db, command + ' needle /db')).toEqual(['', '', 0])
+      expect(db.bytesInlined).toBe(Object.values(docs).slice(0, expected).join('').length)
+    },
+  )
+
+  it('keeps the cursor when a listing is required', async () => {
+    const docs = { 'a.md': 'needle\n', 'b.md': 'needle\n' }
+    const db = Object.assign(new PatternSQLiteVFS(docs, () => Object.keys(docs), true), {
+      searchInWalkOrder: true,
+      searchable: ['*.md'],
+    })
+    expect(await shell(db, command + ' needle /db')).toEqual(['', '', 0])
+    expect(db.bytesInlined).toBe(Object.values(docs).join('').length)
+    expect(db.listings.length).toBeGreaterThan(0)
+    expect(db.reads).toEqual([])
+  })
+
+  it('bounds false positive probes', async () => {
+    const docs: Record<string, string> = {}
+    for (let i = 0; i < 64; i++) docs['a' + String(i).padStart(2, '0')] = 'x'
+    Object.assign(docs, { b: 'needle\n', c: 'needle\n' })
+    const db = Object.assign(new PatternSQLiteVFS(docs, () => Object.keys(docs), true), {
+      searchInWalkOrder: true,
+    })
+    expect(await shell(db, command + ' needle /db')).toEqual(['', '', 0])
+    expect(db.bytesInlined).toBe(Object.values(docs).join('').length)
+  })
+})
+
+describe('grouped ignore rules', () => {
+  it.each(['.ignore', '.rgignore', '.gitignore'])('reads %s once', async (rule) => {
+    const docs = { a: 'needle\n', b: 'needle\n', [rule]: 'b\n' }
+    for (const inline of [true, false]) {
+      const db = new PatternSQLiteVFS(docs, () => Object.keys(docs), inline)
+      db.searchLimit = 1
+      expect(await shell(db, 'rg --no-require-git -il needle /db')).toEqual(['/db/a\n', '', 0])
+      expect(db.reads).toEqual(inline ? [] : [rule, 'a'])
+      expect(db.listings).toEqual([])
+    }
+  })
+
+  it('prefers rendered ignore rules to inline bytes', async () => {
+    const docs = { a: 'needle\n', b: 'needle\n', '.ignore': 'b\n' }
+    const db = new RenderedIgnoreVFS(docs, () => Object.keys(docs), true)
+    expect(await shell(db, 'rg -il needle /db')).toEqual(['/db/b\n', '', 0])
+  })
+})
+
 describe('original search patterns', () => {
   it.each([
     [

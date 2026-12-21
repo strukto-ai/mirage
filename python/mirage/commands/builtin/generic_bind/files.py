@@ -80,7 +80,11 @@ from mirage.workspace.dispatcher.read_batch import (
     READ_AHEAD_HELD,
     ReadBatch,
 )
-from mirage.workspace.dispatcher.search_batch import BatchCollector, FileBatch
+from mirage.workspace.dispatcher.search_batch import (
+    BatchCollector,
+    FileBatch,
+    SearchStop,
+)
 from mirage.workspace.planner.constants import WALK_ROWS
 from mirage.workspace.planner.walk import (
     ReadTree,
@@ -140,10 +144,13 @@ class CommandFiles:
         set_attrs (Callable): ``set_attrs(path, fields)``.
         read_many (Callable): offer resolved files together before their
             individual opens, optionally for a line window alone, or for
-            each file's stat alone (``first_lines=0``).
+            each file's stat alone (``first_lines=0``). Set ``once`` when
+            the command reads each operand at most once.
         reads_every (Callable): say the command reads every file its
             walks list, or every listed file a test names, so they are
             read ahead from the first.
+        reads_tree (Callable): read ahead the files of a complete
+            path-only tree in walk order.
         first_lines (Callable): the first ``n`` lines; None when the file
             is to be read, as it is when the read cache holds it.
         last_lines (Callable): the last ``n`` lines; None when the file
@@ -201,6 +208,7 @@ class CommandFiles:
     ]
     read_many: Callable[..., Awaitable[None]]
     reads_every: Callable[[Callable[[str], bool] | None], None]
+    reads_tree: Callable[[str, Iterable[str]], None]
     first_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
     last_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
     line_count: Callable[[PathSpec], Awaitable[int | None]]
@@ -422,6 +430,18 @@ class ReadAhead:
         self.every = True
         self.reads = reads
         self.width = max(self.width, self.warm_width)
+
+    def reads_tree(self, root: str, names: Iterable[str]) -> None:
+        """Read a path-only answer as a single run across directories.
+
+        Args:
+            root (str): the virtual directory the answer covers.
+            names (Iterable[str]): the files this walk will read.
+        """
+        self.reads_every()
+        self.trees.append(
+            _Tree(root, {}, _Run(walk_order(names), folder=root))
+        )
 
     def noted(self, found: list[PathSpec]) -> None:
         """Learn the operands a glob resolved to, in order.
@@ -1232,7 +1252,7 @@ def refuse_reveal(
         raise eacces(src.virtual)
 
 
-def _feeds_pipe() -> bool:
+def feeds_pipe() -> bool:
     """Whether this stage writes into a pipe a downstream reader can close."""
     session = current_caller().session
     waits = session.job_waits if session is not None else None
@@ -1278,13 +1298,14 @@ def command_files(
         paths,
         None if mounts is None else mounts.walk_limit,
         excluded_by(mounts),
-        consume_all=consume_all and not _feeds_pipe(),
+        consume_all=consume_all and not feeds_pipe(),
     )
     dispatch = ahead.dispatch
     crossing = crosses_mounts(ctx)
     reading = None if crossing else _READINGS.get()
     search_answered = False
     offered: FileBatch | None = None
+    take_once = False
     prefix: int | None = None
     suffix: int | None = None
     search_budget: BatchCollector | None = None
@@ -1356,7 +1377,7 @@ def command_files(
         async def held_stream(
             path: PathSpec, batch: FileBatch
         ) -> AsyncIterator[bytes]:
-            data = await batch.read(path)
+            data = await batch.read(path, take=take_once)
             if data is not None:
                 yield data
                 return
@@ -1491,8 +1512,9 @@ def command_files(
         *,
         first_lines: int | None = None,
         last_lines: int | None = None,
+        once: bool = False,
     ) -> None:
-        nonlocal offered, prefix, suffix
+        nonlocal offered, prefix, suffix, take_once
         if not answers("read_many"):
             return
         operands = [path for path in resolved if not is_stdin(path)]
@@ -1507,6 +1529,8 @@ def command_files(
         )
         if isinstance(batch, FileBatch):
             offered, prefix, suffix = batch, first_lines, last_lines
+            # A duplicate or an unresolved operand could read a file twice.
+            take_once = once and len(batch.paths) == len(resolved)
             if first_lines is None and last_lines is None:
                 ahead.answered(batch.paths)
 
@@ -1591,10 +1615,11 @@ def command_files(
         inline_bytes: int,
         prune: bool,
         kept: bool = True,
+        stop: SearchStop | None = None,
     ) -> FileBatch | None:
         nonlocal search_answered, search_budget
         if kept and search_budget is None:
-            search_budget = BatchCollector()
+            search_budget = BatchCollector(stop)
         # An answer the command drops (an ask whether the mount refuses)
         # holds nothing of the allowance its kept answers share.
         batch = cast(
@@ -1611,6 +1636,13 @@ def command_files(
         # With no literals an empty answer proves nothing: a mount that
         # matches only literals finds none in an empty list, so the walk
         # reads the files as when it declines.
+        if (
+            batch is not None
+            and search_budget is not None
+            and search_budget.stopped
+            and not batch.covers_tree
+        ):
+            return None
         if batch is not None and not query.texts and not batch.paths:
             return None
         search_answered |= kept and batch is not None
@@ -1678,6 +1710,7 @@ def command_files(
         set_attrs=set_attrs,
         read_many=read_many,
         reads_every=ahead.reads_every,
+        reads_tree=ahead.reads_tree,
         first_lines=lambda path, n: window(path, n, "first_lines", prefix),
         last_lines=lambda path, n: window(path, n, "last_lines", suffix),
         line_count=line_count,

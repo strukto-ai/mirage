@@ -46,7 +46,11 @@ import {
   READ_AHEAD_HELD,
   ReadBatch,
 } from '../../../workspace/dispatcher/read_batch.ts'
-import { type FileBatch, BatchCollector } from '../../../workspace/dispatcher/search_batch.ts'
+import {
+  type FileBatch,
+  type SearchStop,
+  BatchCollector,
+} from '../../../workspace/dispatcher/search_batch.ts'
 import type { Context } from '../../config.ts'
 import { chunks } from '../../../io/cooperative.ts'
 import {
@@ -143,16 +147,19 @@ export interface CommandFiles {
   /**
    * Offer resolved operands together before their individual opens, optionally
    * for a line window alone, or for each file's stat alone (`firstLines: 0`).
+   * Set once when the command reads each operand at most once.
    */
   readonly readMany: (
     paths: readonly PathSpec[],
-    options?: { firstLines?: number; lastLines?: number },
+    options?: { firstLines?: number; lastLines?: number; once?: boolean },
   ) => Promise<void>
   /**
    * Say the command reads every file its walks list, or every listed file
    * `reads` names, so they are read ahead from the first.
    */
   readonly readsEvery: (reads?: ((path: string) => boolean) | null) => void
+  /** Read ahead the files of a complete path-only tree in walk order. */
+  readonly readsTree: (root: string, names: Iterable<string>) => void
   /** The last `n` lines; null when the file is to be read. */
   readonly lastLines: (path: PathSpec, n: number) => Promise<Uint8Array | null>
   /** How many lines the file holds; null when it is to be read. */
@@ -187,6 +194,7 @@ export interface CommandFiles {
       inline_bytes: number
       prune: boolean
       kept?: boolean
+      stop?: SearchStop | undefined
     },
   ) => Promise<FileBatch | null>
   /** The lines of `path` that may contain `text`; null when the search cannot answer for this file. */
@@ -380,6 +388,13 @@ export class ReadAhead {
     this.operands.sent = 1
     this.operands.order = new Map()
     this.noted(paths)
+  }
+
+  /** Read a path-only answer as a single run across directories. */
+  readsTree(root: string, names: Iterable<string>): void {
+    this.readsEvery()
+    this.trees.push({ root, rows: new Map(), run: new Run(walkOrder(names), null, root) })
+    if (this.trees.length > LISTINGS) this.trees.shift()
   }
 
   /** Learn the operands a glob resolved to, in order. */
@@ -1079,8 +1094,8 @@ export function refuseReveal(src: PathSpec, dst: PathSpec, access?: SessionAcces
   if (moveReveals(sessionVisibility(access), src.virtual, dst.virtual)) throw eacces(src.virtual)
 }
 
-/** Whether this stage feeds a pipe a downstream reader can close. Mirrors Python's _feeds_pipe. */
-function feedsPipe(): boolean {
+/** Whether this stage feeds a pipe a downstream reader can close. Mirrors Python's feeds_pipe. */
+export function feedsPipe(): boolean {
   const waits = currentCaller().session?.jobWaits
   return waits != null && waits.output.target.pipeFor(Channel.STDOUT) !== null
 }
@@ -1123,6 +1138,7 @@ export function commandFiles(
   const reading = crossing ? undefined : READINGS.get(ctx)
   let searchAnswered = false
   let offered: FileBatch | null = null
+  let takeOnce = false
   let prefix: number | undefined
   let suffix: number | undefined
   let searchBudget: BatchCollector | undefined
@@ -1178,7 +1194,7 @@ export function commandFiles(
       })) as string[]
     const stream = reading?.stream ?? null
     const heldStream = async function* (path: PathSpec, batch: FileBatch) {
-      const data = await batch.read(path)
+      const data = await batch.read(path, null, takeOnce)
       if (data !== null) yield data
       else yield* dispatchedStream(dispatch, path)
     }
@@ -1317,7 +1333,7 @@ export function commandFiles(
     readMany: guard(
       async (
         resolved: readonly PathSpec[],
-        options?: { firstLines?: number; lastLines?: number },
+        options?: { firstLines?: number; lastLines?: number; once?: boolean },
       ) => {
         if (!answers('read_many')) return
         const [path, ...paths] = resolved.filter((p) => !isStdin(p))
@@ -1329,6 +1345,8 @@ export function commandFiles(
         })) as FileBatch | null
         if (batch !== null) {
           offered = batch
+          // A duplicate or an unresolved operand could read a file twice.
+          takeOnce = options?.once === true && batch.paths.size === resolved.length
           prefix = options?.firstLines
           suffix = options?.lastLines
           if (prefix === undefined && suffix === undefined) ahead.answered(batch.paths)
@@ -1337,6 +1355,9 @@ export function commandFiles(
     ),
     readsEvery: (reads?: ((path: string) => boolean) | null) => {
       ahead.readsEvery(reads ?? null)
+    },
+    readsTree: (root, names) => {
+      ahead.readsTree(root, names)
     },
     firstLines: guard((path: PathSpec, n: number) => window(path, n, 'first_lines', prefix)),
     lastLines: guard((path: PathSpec, n: number) => window(path, n, 'last_lines', suffix)),
@@ -1389,7 +1410,7 @@ export function commandFiles(
         run: Parameters<CommandFiles['searchFiles']>[2],
       ) => {
         const kept = run.kept ?? true
-        if (kept) searchBudget ??= new BatchCollector()
+        if (kept) searchBudget ??= new BatchCollector(run.stop)
         const batch = (await call('search_files', path, [query], {
           inline_bytes: run.inline_bytes,
           prune: run.prune,
@@ -1398,6 +1419,7 @@ export function commandFiles(
         // With no literals an empty answer proves nothing: a mount that
         // matches only literals finds none in an empty list, so the walk
         // reads the files as when it declines.
+        if (batch !== null && searchBudget?.stopped === true && !batch.coversTree) return null
         if (batch !== null && query.texts.length === 0 && batch.paths.size === 0) return null
         searchAnswered ||= kept && batch !== null
         return batch

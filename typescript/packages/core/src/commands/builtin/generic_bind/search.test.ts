@@ -405,6 +405,195 @@ it.each([
   },
 )
 
+class LegacyBatchRAM extends SearchRAM {
+  override readonly searchCoversTree = true
+  override readonly local = false
+  batches: string[][] = []
+
+  constructor(
+    override readonly searchInWalkOrder = false,
+    override readonly boundedReadAhead = true,
+  ) {
+    super({ lines: null, indexBinary: true })
+  }
+
+  override async *readMany(
+    paths: readonly PathSpec[],
+    options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+  ): AsyncGenerator<FileRead> {
+    if (options.firstLines !== undefined || options.lastLines !== undefined) return
+    let left = this.boundedReadAhead ? options.inlineBytes : undefined
+    this.batches.push(paths.map((path) => path.virtual))
+    for (const path of paths) {
+      const data = this.store.files.get(path.virtual)
+      if (data === undefined) continue
+      if (left !== undefined) {
+        if (data.byteLength > left) continue
+        left -= data.byteLength
+      }
+      yield { path, data, stat: await super.stat(path) }
+    }
+  }
+}
+
+it.each([
+  ['grep -ril ada /d', false],
+  ['rg --no-ignore -il ada /d', false],
+  ['rg -il ada /d', true],
+] as const)(
+  'batches path-only hits across directories without child probes: %s',
+  async (line, ordered) => {
+    const vfs = new LegacyBatchRAM(ordered)
+    if (!ordered) vfs.store.files.set('/d/.ignore', ENC.encode('sub/\n'))
+    const stats = vi.spyOn(vfs, 'stat')
+    const listed = vi.spyOn(vfs, 'readTree')
+    expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+    expect(vfs.asked).toEqual([['ada', false]])
+    expect(
+      stats.mock.calls.map(([path]) => path.virtual).filter((p) => p.startsWith('/d')),
+    ).toEqual(['/d'])
+    expect(listed).not.toHaveBeenCalled()
+    expect(vfs.reads).toEqual([])
+    expect(vfs.batches).toEqual([['/d/a.txt', '/d/sub/d.txt', '/d/w.bin']])
+  },
+)
+
+it.each(['grep -rnT ada /d', 'grep -rb --initial-tab ada /d'])(
+  'sizes legacy grep initial tabs to each file: %s',
+  async (line) => {
+    const vfs = new LegacyBatchRAM()
+    const listed = vi.spyOn(vfs, 'readTree')
+    expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+    expect(listed).not.toHaveBeenCalled()
+    expect(vfs.reads).toEqual([])
+  },
+)
+
+it('keeps the listing sizes for the multiline rg buffer', async () => {
+  const vfs = new LegacyBatchRAM()
+  const listed = vi.spyOn(vfs, 'readTree')
+  const line = 'rg -U --no-ignore ada /d'
+  expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+  expect(listed).toHaveBeenCalledOnce()
+  expect(vfs.reads).toEqual([])
+  expect(vfs.batches).toEqual([['/d/a.txt', '/d/sub/d.txt', '/d/w.bin']])
+})
+
+it.each(['grep -rl ada /d', 'rg --no-ignore -l ada /d'])(
+  'limits the whole legacy batch: %s',
+  async (line) => {
+    const vfs = new LegacyBatchRAM()
+    const data = ENC.encode('ada\n'.repeat(150_000))
+    vfs.store.files.set('/d/x', data)
+    vfs.store.files.set('/d/y', data)
+    const listed = vi.spyOn(vfs, 'readTree')
+    expect(await run(vfs, line)).toEqual(['/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n/d/x\n/d/y\n', '', 0])
+    expect(listed).not.toHaveBeenCalled()
+    expect(vfs.reads).toEqual(['d/y'])
+    expect(vfs.batches).toHaveLength(1)
+  },
+)
+
+class DualBatchRAM extends LegacyBatchRAM {
+  override batchRead(paths: PathSpec[], limit: number): Promise<Map<string, Uint8Array>> {
+    this.batches.push(paths.map((path) => path.virtual))
+    const found = new Map<string, Uint8Array>()
+    for (const path of paths) {
+      const data = this.store.files.get(path.virtual)
+      if (data !== undefined && data.byteLength <= limit) found.set(path.virtual, data)
+    }
+    return Promise.resolve(found)
+  }
+}
+
+it.each(['grep -rl ada /d', 'rg --no-ignore -l ada /d'])(
+  'checks the hook legacy read-ahead will use: %s',
+  async (line) => {
+    const vfs = new DualBatchRAM()
+    const data = ENC.encode('ada\n'.repeat(150_000))
+    vfs.store.files.set('/d/x', data)
+    vfs.store.files.set('/d/y', data)
+    expect(await run(vfs, line)).toEqual(['/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n/d/x\n/d/y\n', '', 0])
+    const sent = [...vfs.batches.flat(), ...vfs.reads.map((key) => `/${key}`)]
+    expect(sent.sort(compareCodePoints)).toEqual([
+      '/d/a.txt',
+      '/d/sub/d.txt',
+      '/d/w.bin',
+      '/d/x',
+      '/d/y',
+    ])
+  },
+)
+
+it.each([true, false])(
+  'reads each legacy grep hit once without a bounded batch, readTree=%s',
+  async (whole) => {
+    const vfs = new LegacyBatchRAM(false, false)
+    const tree = vi.spyOn(vfs, 'readTree')
+    const listed = vi.spyOn(vfs, 'readdir')
+    if (!whole) Object.assign(vfs, { readTree: undefined })
+    vfs.store.files.set('/d/x', ENC.encode('ada\n'.repeat((1 << 18) + 1)))
+    expect(await run(vfs, 'grep -rl ada /d')).toEqual([
+      '/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n/d/x\n',
+      '',
+      0,
+    ])
+    expect(tree).not.toHaveBeenCalled()
+    expect(listed).not.toHaveBeenCalled()
+    expect(vfs.batches).toEqual([])
+    expect(vfs.reads).toEqual(['d/a.txt', 'd/sub/d.txt', 'd/w.bin', 'd/x'])
+  },
+)
+
+it.each(['', ' | cat'])('keeps legacy rg listing sizes for an unbounded batch%s', async (pipe) => {
+  const vfs = new LegacyBatchRAM(false, false)
+  const listed = vi.spyOn(vfs, 'readTree')
+  vfs.store.files.set('/d/x', ENC.encode('ada\n'.repeat((1 << 18) + 1)))
+  expect(await run(vfs, `rg --no-ignore -l ada /d${pipe}`)).toEqual([
+    '/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n/d/x\n',
+    '',
+    0,
+  ])
+  expect(listed).toHaveBeenCalledOnce()
+  expect(vfs.reads).toEqual(['d/x'])
+  expect(vfs.batches).toEqual([['/d/a.txt', '/d/sub/d.txt', '/d/w.bin']])
+})
+
+it('discovers ignore files absent from a legacy search', async () => {
+  const vfs = new LegacyBatchRAM()
+  vfs.store.files.set('/d/.ignore', ENC.encode('sub/\n'))
+  const listed = vi.spyOn(vfs, 'readTree')
+  expect(await run(vfs, 'rg -il ada /d')).toEqual(['/d/a.txt\n/d/w.bin\n', '', 0])
+  expect(listed).toHaveBeenCalledOnce()
+})
+
+it('applies an explicit ignore file before legacy read-ahead', async () => {
+  const vfs = new LegacyBatchRAM()
+  vfs.store.files.set('/d/.ignore', ENC.encode('sub/\n'))
+  expect(await run(vfs, 'rg --no-ignore --ignore-file /d/.ignore -il ada /d')).toEqual([
+    '/d/a.txt\n/d/w.bin\n',
+    '',
+    0,
+  ])
+  expect(vfs.batches).toEqual([])
+  expect(vfs.reads).not.toContain('d/sub/d.txt')
+})
+
+it('leaves hidden files and quiet matches out of legacy read-ahead', async () => {
+  const vfs = new LegacyBatchRAM()
+  vfs.store.files.set('/d/.ada', ENC.encode('ada\n'))
+  expect(await run(vfs, 'rg --no-ignore -il ada /d')).toEqual([
+    '/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n',
+    '',
+    0,
+  ])
+  expect(vfs.batches).toEqual([['/d/a.txt', '/d/sub/d.txt', '/d/w.bin']])
+  const quiet = new LegacyBatchRAM()
+  expect(await run(quiet, 'grep -rq ada /d')).toEqual(['', '', 0])
+  expect(quiet.batches).toEqual([])
+  expect(quiet.reads).toEqual(['d/a.txt'])
+})
+
 it('does not hide a match when the index declines one alternative', async () => {
   const vfs = new SearchRAM({ lines: null, indexBinary: true })
   const original = vfs.filesContaining.bind(vfs)
@@ -1014,4 +1203,53 @@ it('leaves a dropped answer out of the allowance kept answers share', async () =
   expect(await run(new AnsweringRAM(), line, undefined, {}, undefined, 75_000)).toEqual(
     await run(new RAMVFS(), line, undefined, {}, undefined, 75_000),
   )
+})
+
+class OrderedRAM extends RAMVFS {
+  override readonly searchCoversTree = true
+  override readonly searchInWalkOrder = true
+  override searchLimit = 1
+  readonly yielded: string[] = []
+
+  override async *searchFiles(
+    scope: PathSpec,
+    _query: FileSearchQuery,
+    _controls: FileSearchControls,
+  ): AsyncIterable<FileEntry> {
+    for (const [key, content] of [...this.store.files].sort(([a], [b]) =>
+      compareCodePoints(a, b),
+    )) {
+      const path = mountedPath(scope, key)
+      const stat = new FileStat({
+        name: key.slice(1),
+        type: FileType.FILE,
+        size: content.byteLength,
+      })
+      this.yielded.push(key)
+      yield await Promise.resolve({ path, stat, content })
+    }
+  }
+}
+
+it.each([
+  ['rg -q needle /parent', ''],
+  ['rg -l needle /parent', '/parent/db/c.txt\n'],
+])('%s honors parent ignore rules before stopping a nested search', async (line, expected) => {
+  const parent = new RAMVFS()
+  parent.store.files.set('/.ignore', ENC.encode('a.txt\nb.txt\n'))
+  const child = new OrderedRAM()
+  for (const key of ['/a.txt', '/b.txt', '/c.txt'])
+    child.store.files.set(key, ENC.encode('needle\n'))
+  const ws = new Workspace({ '/parent': parent, '/parent/db': child })
+  try {
+    const result = await ws.shell(line)
+    expect([DEC.decode(result.stdout), DEC.decode(result.stderr), result.exitCode]).toEqual([
+      expected,
+      '',
+      0,
+    ])
+    expect(child.yielded).toEqual(['/a.txt', '/b.txt', '/c.txt'])
+  } finally {
+    await ws.close()
+  }
 })

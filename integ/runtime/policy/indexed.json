@@ -486,6 +486,59 @@
       ]
     },
     {
+      "id": "ordered_candidates_keep_search_limit_under_looser_walk_limits",
+      "world": {
+        "track_reads": true,
+        "command_limits": {"@all": {"walk_limit": -1}, "grep": {"walk_limit": 1000}},
+        "mounts": {
+          "/db": {
+            "vfs": "indexed",
+            "files": {"a": "needlework\n", "b": "needle\n", "c": "needle\n", "d": "needle\n"},
+            "search_in_walk_order": true,
+            "search_limit": 2
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "rg -l needle /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a\n/db/b\n",
+            "stderr": "rg: /db: stopped after 2 files (search_limit); narrow the path\n",
+            "backend_counts": {"search_files": 1, "search_hits": 3, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rl needle /db",
+          "expect": {
+            "exit": 2,
+            "stdout": "/db/a\n/db/b\n",
+            "stderr": "grep: /db: stopped after 2 files (search_limit); narrow the path\n",
+            "backend_counts": {"search_files": 1, "search_hits": 3, "read": 0}
+          }
+        },
+        {
+          "command": "rg -q '^needle$' /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 2, "read": 0}
+          }
+        },
+        {
+          "command": "grep -rq needle /db",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": "",
+            "backend_counts": {"search_files": 1, "search_hits": 1, "read": 0}
+          }
+        }
+      ]
+    },
+    {
       "id": "indexed_search_can_run_when_an_unfiltered_walk_is_disabled",
       "world": {
         "track_reads": true,

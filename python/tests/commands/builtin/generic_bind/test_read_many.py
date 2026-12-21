@@ -43,10 +43,12 @@ class GroupedVFS(BaseVFS):
     def __init__(self, issue: str = "") -> None:
         super().__init__()
         self.issue = issue
+        self.files = FILES.copy()
         self.reads: list[str] = []
         self.stats: list[str] = []
         self.listings: list[str] = []
         self.groups: list[tuple[list[str], int | None, int | None]] = []
+        self.budgets: list[int | None] = []
         self.closed = 0
 
     async def stat(self, path: PathSpec) -> FileStat:
@@ -54,9 +56,11 @@ class GroupedVFS(BaseVFS):
         self.stats.append(key)
         if not key:
             return FileStat(name="/", type=FileType.DIRECTORY)
-        if key not in FILES:
+        if key not in self.files:
             raise enoent(path)
-        return FileStat(name=key, type=FileType.FILE, size=len(FILES[key]))
+        return FileStat(
+            name=key, type=FileType.FILE, size=len(self.files[key])
+        )
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
         self.listings.append(path.vfs_path)
@@ -64,14 +68,14 @@ class GroupedVFS(BaseVFS):
             raise enoent(path)
         return [
             FileStat(name=key, type=FileType.FILE, size=len(data))
-            for key, data in FILES.items()
+            for key, data in self.files.items()
         ]
 
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
     ) -> bytes:
         self.reads.append(path.vfs_path)
-        return FILES[path.vfs_path][offset:][:size]
+        return self.files[path.vfs_path][offset:][:size]
 
     async def read_many(
         self,
@@ -79,7 +83,9 @@ class GroupedVFS(BaseVFS):
         *,
         first_lines: int | None = None,
         last_lines: int | None = None,
+        inline_bytes: int | None = None,
     ) -> AsyncIterator[FileRead | MissingPathError] | None:
+        self.budgets.append(inline_bytes)
         self.groups.append(
             ([p.vfs_path for p in paths], first_lines, last_lines)
         )
@@ -88,9 +94,10 @@ class GroupedVFS(BaseVFS):
 
         async def rows() -> AsyncIterator[FileRead | MissingPathError]:
             try:
+                left = inline_bytes
                 for path in reversed(paths):
                     key = path.vfs_path
-                    if key not in FILES:
+                    if key not in self.files:
                         if self.issue == "missing":
                             yield MissingPathError(path)
                         elif self.issue == "duplicate_missing":
@@ -104,7 +111,20 @@ class GroupedVFS(BaseVFS):
                             yield MissingPathError(path)
                             raise enoent(path)
                         continue
-                    data = FILES[key]
+                    data = self.files[key]
+                    if self.bounded_read_ahead and left is not None:
+                        if len(data) > left:
+                            yield FileRead(
+                                path,
+                                b"",
+                                FileStat(
+                                    name=key,
+                                    type=FileType.FILE,
+                                    size=len(data),
+                                ),
+                            )
+                            continue
+                        left -= len(data)
                     lines = data.splitlines(keepends=True)
                     if first_lines is not None:
                         data = b"".join(lines[:first_lines])
@@ -117,7 +137,7 @@ class GroupedVFS(BaseVFS):
                             FileStat(
                                 name=key,
                                 type=FileType.FILE,
-                                size=len(FILES[key]),
+                                size=len(self.files[key]),
                                 fingerprint="f" * (64 * 1024),
                             ),
                         )
@@ -136,7 +156,7 @@ class GroupedVFS(BaseVFS):
                         stat = FileStat(
                             name=key,
                             type=FileType.FILE,
-                            size=len(FILES[key]),
+                            size=len(self.files[key]),
                         )
                         yield FileRead(path, data, stat)
             finally:
@@ -145,10 +165,18 @@ class GroupedVFS(BaseVFS):
         return rows()
 
 
+class BoundedVFS(GroupedVFS):
+    bounded_read_ahead = True
+
+
 class ListedPastBudgetVFS(GroupedVFS):
     async def readdir(self, path: PathSpec) -> list[FileStat]:
         rows = await super().readdir(path)
-        return [*rows, FileStat(name="big", type=FileType.FILE, size=2 << 20)]
+        return [
+            *rows,
+            FileStat(name="big", type=FileType.FILE, size=2 << 20),
+            FileStat(name="dir", type=FileType.DIRECTORY),
+        ]
 
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
@@ -179,16 +207,85 @@ async def _run(vfs: GroupedVFS, line: str) -> tuple[str, str, int]:
         ("head -qn 1", 1, None, "one\nthree\none\n"),
         ("tail -qn 1", None, 1, "two\nfourtwo\n"),
         ("wc -l", None, None, " 2 /db/a\n 1 /db/b\n 2 /db/a\n 5 total\n"),
+        ("grep -c one", None, None, "/db/a:1\n/db/b:0\n/db/a:1\n"),
+        ("rg -c one", None, None, "/db/a:1\n/db/a:1\n"),
+        ("rg --count-matches e", None, None, "/db/a:1\n/db/b:2\n/db/a:1\n"),
     ],
 )
 async def test_grouped_reads(
     command: str, first: int | None, last: int | None, output: str
 ) -> None:
-    vfs = GroupedVFS()
+    vfs = BoundedVFS()
     result = await _run(vfs, f"{command} /db/a /db/b /db/a")
     assert result == (output, "", 0)
     assert vfs.groups == [(["a", "b"], first, last)]
     assert not vfs.reads and not vfs.stats and vfs.closed == 1
+    assert vfs.budgets == [1 << 20]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "rg -c -q one /db/a /db/b",
+        "rg -c -m0 one /db/a /db/b",
+        "rg --files /db/a /db/b",
+        "rg -c '[' /db/a /db/b",
+    ],
+)
+async def test_rg_skips_unneeded_batches(line: str) -> None:
+    vfs = BoundedVFS()
+    await _run(vfs, line)
+    assert not vfs.groups
+
+
+async def test_rg_count_feeding_a_pipe_keeps_streaming() -> None:
+    vfs = BoundedVFS()
+    assert await _run(vfs, "rg -c e /db/a /db/b | head -n1") == (
+        "/db/a:1\n",
+        "",
+        0,
+    )
+    assert vfs.reads[0] == "a"
+    assert all("a" not in keys for keys, _, _ in vfs.groups)
+
+
+async def test_rg_count_without_opt_in_still_stats_before_reading() -> None:
+    vfs = GroupedVFS()
+    assert await _run(vfs, "rg -c e /db/a /db/b") == (
+        "/db/a:1\n/db/b:1\n",
+        "",
+        0,
+    )
+    assert vfs.stats == ["a", "b"]
+    assert vfs.reads[0] == "a"
+    assert all("a" not in keys for keys, _, _ in vfs.groups)
+
+
+async def test_rg_streams_oversized_files_using_their_batched_stats() -> None:
+    vfs = BoundedVFS()
+    vfs.files["a"] = vfs.files["b"] = b"one\n" * ((1 << 18) + 1)
+    assert await _run(vfs, "rg -c one /db/a /db/b") == (
+        "/db/a:262145\n/db/b:262145\n",
+        "",
+        0,
+    )
+    assert vfs.groups == [(["a", "b"], None, None)]
+    assert not vfs.stats
+    assert vfs.reads == ["a", "b"]
+
+
+async def test_rg_preserves_aliases_of_a_named_file() -> None:
+    vfs = BoundedVFS()
+    ws = Workspace({"/db": (vfs, MountMode.WRITE)})
+    try:
+        await ws.vfs.symlink("/db/link", "/db/a")
+        result = await ws.shell("rg -c one /db/a /db/link")
+        assert await result.stdout_str() == "/db/a:1\n/db/link:1\n"
+        assert result.exit_code == 0
+        assert vfs.groups == [(["a"], None, None)]
+        assert not vfs.reads
+    finally:
+        await ws.close()
 
 
 @pytest.mark.parametrize(
@@ -210,6 +307,7 @@ async def test_dropped_rows_fall_back(issue: str) -> None:
     [
         ("cat /db/a /db/b", "one\ntwo\nthree\nfour", 2),
         ("wc -c /db/a /db/b", " 8 /db/a\n10 /db/b\n18 total\n", 1),
+        ("rg -c e /db/a /db/b", "/db/a:1\n/db/b:1\n", 2),
     ],
 )
 async def test_a_batch_past_max_memory_falls_back(
@@ -218,7 +316,7 @@ async def test_a_batch_past_max_memory_falls_back(
     """A batch whose rows do not fit in what the workspace has left is
     declined, and so is the read-ahead's for the files a read then reads
     whole, so each file is read on its own as without one."""
-    vfs = GroupedVFS("bulky")
+    vfs = BoundedVFS("bulky")
     workspace = Workspace({"/db": vfs}, max_memory=32 * 1024)
     try:
         result = await workspace.shell(line)
@@ -230,6 +328,7 @@ async def test_a_batch_past_max_memory_falls_back(
     finally:
         await workspace.close()
     assert len(vfs.groups) == groups
+    assert vfs.budgets[0] is not None and vfs.budgets[0] <= 32 * 1024
 
 
 async def test_missing_path_and_declined_window() -> None:
@@ -252,7 +351,7 @@ async def test_only_line_windows_use_the_group() -> None:
 
 class CountingVFS(GroupedVFS):
     async def line_count(self, path: PathSpec) -> int:
-        return FILES[path.vfs_path].count(b"\n")
+        return self.files[path.vfs_path].count(b"\n")
 
 
 @pytest.mark.parametrize(
@@ -403,7 +502,7 @@ async def test_misses_count_toward_the_batch_memory() -> None:
     assert sorted(vfs.stats) == sorted(keys * 2)
 
 
-class GrownVFS(GroupedVFS):
+class GrownVFS(BoundedVFS):
     """A mount whose root listing also names a folder ``dir``, and whose
     file ``a`` grows to 20 bytes once ``grown`` is set."""
 
@@ -433,6 +532,30 @@ class GrownVFS(GroupedVFS):
         if path.vfs_path:
             return rows
         return [*rows, FileStat(name="dir", type=FileType.DIRECTORY)]
+
+
+async def test_rg_counts_report_a_failed_listing_beside_batched_files() -> (
+    None
+):
+    vfs = GrownVFS()
+    assert await _run(vfs, "rg -c one /db/dir /db/a /db/b") == (
+        "/db/a:1\n",
+        "rg: /db/dir: No such file or directory (os error 2)\n",
+        2,
+    )
+    assert vfs.stats == ["dir"]
+    assert "dir" in vfs.listings
+    assert not vfs.reads
+
+
+@pytest.mark.parametrize(
+    "line", ["rg -l one /db/dir /db/dir", "rg -c one /db/dir/ /db/dir/"]
+)
+async def test_rg_directory_walks_skip_the_operand_batch(line: str) -> None:
+    vfs = GrownVFS()
+    await _run(vfs, line)
+    assert "dir" in vfs.listings
+    assert not vfs.groups
 
 
 async def test_a_listed_file_keeps_its_fresh_size_beside_a_miss() -> None:
@@ -475,7 +598,7 @@ async def test_ambiguous_missing_batch_falls_back(issue: str) -> None:
     assert vfs.listings == []
 
 
-class ConfirmedVFS(GroupedVFS):
+class ConfirmedVFS(BoundedVFS):
     async def stat(self, path: PathSpec) -> FileStat:
         try:
             return await super().stat(path)
@@ -485,7 +608,7 @@ class ConfirmedVFS(GroupedVFS):
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
     ) -> bytes:
-        if path.vfs_path in FILES:
+        if path.vfs_path in self.files:
             return await super().read(path, offset, size)
         self.reads.append(path.vfs_path)
         if path.vfs_path == "value":
@@ -500,6 +623,23 @@ class ConfirmedVFS(GroupedVFS):
         controls: FileSearchControls,
     ) -> None:
         pytest.fail(f"unexpected search of {scope}")
+
+
+@pytest.mark.parametrize("issue", ["missing", "omit", "oversize", "fail"])
+async def test_rg_counts_keep_missing_errors_and_read_omitted_files(
+    issue: str,
+) -> None:
+    vfs = ConfirmedVFS(issue)
+    assert await _run(vfs, "rg -c e /db/a /db/nope /db/b") == (
+        "/db/a:1\n/db/b:1\n",
+        "rg: /db/nope: No such file or directory (os error 2)\n",
+        2,
+    )
+    assert vfs.groups[0] == (["a", "nope", "b"], None, None)
+    if issue == "missing":
+        assert not vfs.stats and not vfs.reads
+    else:
+        assert "b" in vfs.reads
 
 
 async def test_unconfirmed_miss_preserves_the_link_target() -> None:
@@ -622,14 +762,14 @@ class UnlistedVFS(GroupedVFS):
 
 # Called outside a command, so no memory budget lowers the limit.
 @pytest.mark.asyncio
-async def test_mount_whole_batch_leaves_out_only_files_listed_past_the_limit() -> (
+async def test_mount_whole_batch_skips_listed_folders_and_large_files() -> (
     None
 ):
     vfs = ProvenListingVFS()
     workspace = Workspace({"/db": vfs})
     try:
         await workspace.shell("ls /db >/dev/null")
-        paths = ["/db/a", "/db/gone", "/db/big"]
+        paths = ["/db/a", "/db/gone", "/db/big", "/db/dir"]
         assert (
             await workspace.mount("/db/").read_many(paths, 1 << 20, None, None)
             is not None

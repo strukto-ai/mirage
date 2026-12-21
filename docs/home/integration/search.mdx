@@ -217,6 +217,30 @@ metadata by naming the keyword parameters.
 
   Mirage may then skip listing a single explicit directory. Filters,
   policies or nested mounts can still require a walk.
+
+  If your covering index can safely stop at any prefix, set
+  `search_in_walk_order = True` (`searchInWalkOrder = true`). Return unique
+  paths in the same order as a directory walk, with no later entry or error
+  that could change an earlier answer. Only opt in when ignore files and
+  repository markers cannot change which files `rg` searches.
+
+  For `search_files`, yield parent directories before their children and
+  include a valid file or directory stat on every row. The command can close
+  the cursor after verifying an inline match for `-q`, or after one file
+  beyond the search limit so it can report overflow. Release resources when
+  the caller closes the iterator early. An unordered index can still return
+  candidates in any order and include applicable ignore files.
+
+  For `files_containing`, a path must identify a regular file and every
+  parent must be a directory. This lets `rg` skip the listing even with
+  default ignore settings.
+
+  Path-only answers carry no file sizes. If `read_many` honors the total
+  byte allowance, set `bounded_read_ahead = True` (`boundedReadAhead = true`)
+  to let recursive searches batch those paths across directories. When
+  `batch_read` takes precedence, its per-file cap alone cannot guarantee a
+  bounded batch. In that case `rg` can still use listing sizes and `grep`
+  reads each hit on demand.
 </Accordion>
 
 ## Other ways to search
@@ -307,10 +331,12 @@ Set `walk_limit = 0` and `search_limit = 500` (`walkLimit`, `searchLimit`)
 to allow 500 indexed candidates while blocking scans like `grep -rv` and
 `find`. Named files stay readable.
 
-Indexed searches inherit `walk_limit` by default. Explicit command limits
-override both settings: the more specific limit wins, so a limit set for
-`rg`, or for every command with `@all`, replaces `search_limit`. On overflow, `grep` and `rg` report the limit,
-keep earlier output and exit 2.
+Indexed searches inherit `walk_limit` by default. An explicit, finite
+`search_limit` caps indexed candidates even when the command or `@all`
+allows a larger or unlimited walk. A smaller explicit command limit still
+applies. For example, with `search_limit = 5`, a command limit of 1000
+allows five indexed files and a command limit of 2 allows two.
+On overflow, `grep` and `rg` report the limit, keep earlier output and exit 2.
 
 ### `before_full_walk`
 

@@ -48,23 +48,33 @@ def _candidate(entry: FileEntry, left: int) -> FileEntry:
     return entry
 
 
+# True ends the cursor, False keeps probing, None drains without probing.
+SearchStop = Callable[[FileEntry], Awaitable[bool | None]]
+
+
 class BatchCollector:
     """Validate and collect file rows within the command’s memory budget."""
 
-    def __init__(self) -> None:
+    def __init__(self, stop: SearchStop | None = None) -> None:
         self._held = 0
+        self.stop = stop
+        self.stopped = False
 
     async def candidates(
         self, stream: AsyncIterator[FileEntry], allowance: int
     ) -> list[FileEntry]:
-        """Collect a search cursor without dropping any candidate paths.
+        """Collect a search cursor or an explicitly allowed ordered prefix.
 
         Args:
             stream (AsyncIterator[FileEntry]): the backend's search result.
             allowance (int): maximum bytes to retain across all candidates.
         """
+        # A retry after invalidation must never reuse a prefix counter.
+        stop, self.stop = self.stop, None
+        self.stopped = False
         return cast(
-            list[FileEntry], await self._collect(stream, allowance, _candidate)
+            list[FileEntry],
+            await self._collect(stream, allowance, _candidate, stop),
         )
 
     async def reads(
@@ -75,6 +85,7 @@ class BatchCollector:
         whole: bool,
         rows_only: bool,
         each: int | None = None,
+        oversize_stats: bool = False,
     ) -> list[FileEntry | MissingPathError]:
         """Keep only unambiguous answers for the requested files.
 
@@ -89,6 +100,8 @@ class BatchCollector:
             each (int | None): the most bytes one file may answer with,
                 None for no bound; a longer one is left out before it
                 counts toward ``limit``.
+            oversize_stats (bool): a bounded request can supply just
+                the stat of a file past its remaining byte allowance.
         """
         seen: set[str] = set()
         duplicates: set[str] = set()
@@ -109,13 +122,20 @@ class BatchCollector:
             seen.add(virtual)
             if isinstance(answer, MissingPathError):
                 return MissingPathError(path)
-            if rows_only:
-                row = answer.stat
+            row = answer.stat
+            if rows_only or (
+                oversize_stats
+                and whole
+                and not answer.data
+                and row is not None
+                and row.size is not None
+                and row.size > left
+            ):
                 if row is None or row.type is not FileType.FILE:
                     return None
                 return FileEntry(path, stat=row)
             size = len(answer.data)
-            stat = answer.stat or FileStat(
+            stat = row or FileStat(
                 name=virtual.rsplit("/", 1)[-1],
                 type=FileType.FILE,
                 size=size if whole else None,
@@ -147,6 +167,7 @@ class BatchCollector:
         stream: AsyncIterator[T],
         allowance: int,
         prepare: Callable[[T, int], FileEntry | MissingPathError | None],
+        stop: SearchStop | None = None,
     ) -> list[FileEntry | MissingPathError]:
         """Drain and close the cursor while the mount and caller are bound.
         A cursor that fails keeps none of its rows, so what they held is
@@ -156,6 +177,7 @@ class BatchCollector:
             stream (AsyncIterator[T]): rows from the backend.
             allowance (int): remaining inline bytes.
             prepare (Callable): validate a row against the remaining space.
+            stop (Callable | None): decide when an ordered prefix suffices.
         """
         entries: list[FileEntry | MissingPathError] = []
         budget = YieldBudget()
@@ -170,7 +192,15 @@ class BatchCollector:
                         and entry.content is not None
                     ):
                         allowance -= len(entry.content)
-                    entries.append(self._retain(entry))
+                    entry = self._retain(entry)
+                    entries.append(entry)
+                    if stop is not None and isinstance(entry, FileEntry):
+                        decision = await stop(entry)
+                        if decision is None:
+                            stop = None
+                        elif decision:
+                            self.stopped = True
+                            break
         except BaseException:
             self._held = held
             raise
@@ -228,9 +258,12 @@ class FileBatch:
             bytes for a path through the read boundary, if the batch
             supplied them; a second argument, how many more of its files
             the reader may still read (None for no cap), bounds what is
-            fetched ahead with them.
+            fetched ahead with them. Set ``take`` to consume the bytes
+            of a file that will be read only once.
         stat (Callable[[PathSpec], Awaitable[FileStat | None]]): return a row
             through the stat boundary, if the batch supplied one.
+        retained_read (Callable): answer an ordinary read from retained
+            content only, without starting read-ahead.
         _can_prune (Callable[[], bool]): whether traversal may omit all misses.
     """
 
@@ -238,6 +271,7 @@ class FileBatch:
     candidates_current: Callable[[PathSpec], bool]
     read: Callable[..., Awaitable[bytes | None]]
     stat: Callable[[PathSpec], Awaitable[FileStat | None]]
+    retained_read: Callable[[PathSpec], Awaitable[bytes | None]]
     _can_prune: Callable[[], bool]
 
     @property

@@ -204,6 +204,11 @@ class BaseVFS:
         """Whether read_many always declines whole-file batches."""
         return False
 
+    # Allow read-ahead without listing sizes. Bound read_many by inline_bytes
+    # before downloading files, or, on a read-only hook, serve only small
+    # files that fit the parallel window. See docs/home/integration/lines.mdx.
+    bounded_read_ahead: bool = False
+
     # True when read_many(first_lines=0) makes one separate request for
     # each operand. A names-only listing can then avoid speculative stats.
     individual_stat_requests: bool = False
@@ -235,9 +240,14 @@ class BaseVFS:
     # nested directories.
     # Omitted entries have no per-file access failures. With search_files
     # this also promises that skipping other entries preserves traversal
-    # order and diagnostics, with no ignore files or repository markers
-    # that could change which files rg searches.
+    # order and diagnostics. Include ignore files and repository markers
+    # that may change which files rg searches.
     search_covers_tree: bool = False
+
+    # A covering search can end at any complete prefix. Yield unique paths
+    # in traversal order, with no ignore rules or late errors that could
+    # change an earlier result. See docs/home/integration/search.mdx.
+    search_in_walk_order: bool = False
 
     # Word indexes can narrow literal grep and rg searches with -w or -x.
     whole_word_search: bool = False
@@ -257,8 +267,8 @@ class BaseVFS:
     # replaces it when the VFS is mounted.
     walk_limit: int = WALK_LIMIT
 
-    # Default for candidates from search_files. None shares walk_limit.
-    # Explicit command limits, being more specific, replace either default.
+    # A finite candidate cap can be tightened by a command limit.
+    # None shares walk_limit.
     search_limit: int | None = None
 
     # Extensions whose ``read`` is a rendering rather than the stored
@@ -593,7 +603,7 @@ class BaseVFS:
         *,
         controls: FileSearchControls,
     ) -> BatchStream[FileEntry]:
-        """Stream all possible hits for grep or rg in any order.
+        """Stream possible hits in any order unless search_in_walk_order is set.
 
         Return None before streaming to decline. An empty stream means
         no candidates. Include every possible match even when the byte
@@ -641,7 +651,11 @@ class BaseVFS:
         ``first_lines=0`` asks for each file's stat alone: a row without
         a stat answers nothing. An override that accepts
         ``inline_bytes: int | None`` gets the batch's byte budget; rows
-        past it are dropped and read again.
+        past it are dropped and read again. Set ``bounded_read_ahead``
+        only if the hook can enforce that limit before fetching bytes.
+        A bounded hook may answer a whole file larger than the remaining
+        allowance with ``FileRead(path, b"", stat)``, setting ``stat.size``
+        to the full length so the caller can stream its bytes separately.
 
         Args:
             paths (Sequence[PathSpec]): requested files on this mount.

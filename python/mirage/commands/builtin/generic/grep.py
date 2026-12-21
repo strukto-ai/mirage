@@ -417,6 +417,7 @@ async def grep_generic(
                 if lookup != "none" and f.fixed_string and not f.ignore_case
                 else None,
                 grep_originals(inline, f, utf8),
+                stream,
             )
         except BaseException:
             stream.close()

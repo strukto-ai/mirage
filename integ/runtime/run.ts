@@ -200,6 +200,7 @@ interface MountSpecJson {
   search_covers_tree?: boolean
   walk_limit?: number
   search_limit?: number
+  search_in_walk_order?: boolean
   decline_search?: string
   inline_cap?: number
   // An index written for literals alone: with no texts it answers from them,
@@ -864,6 +865,7 @@ class ShortcutRAMVFS extends RAMVFS {
 class IndexedRAMVFS extends RAMVFS {
   override readonly searchCoversTree = true
   override readonly searchLimit: number | null
+  override readonly searchInWalkOrder: boolean
   private readonly declineSearch: string | undefined
   private readonly inlineCap: number
   private readonly answersEmptyTexts: boolean
@@ -875,6 +877,7 @@ class IndexedRAMVFS extends RAMVFS {
     super()
     this.walkLimit = spec.walk_limit ?? this.walkLimit
     this.searchLimit = spec.search_limit ?? null
+    this.searchInWalkOrder = spec.search_in_walk_order ?? false
     this.declineSearch = spec.decline_search
     this.inlineCap = spec.inline_cap ?? Infinity
     this.answersEmptyTexts = spec.answers_empty_texts ?? false

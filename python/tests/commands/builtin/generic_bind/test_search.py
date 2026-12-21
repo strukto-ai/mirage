@@ -410,6 +410,193 @@ def test_complete_legacy_index_preserves_the_walk_answer(line, queries, walk):
     assert bool(listed) == walk
 
 
+class LegacyBatchRAM(SearchRAM):
+    search_covers_tree = True
+    local = False
+
+    def __init__(self, ordered=False, *, bounded=True):
+        super().__init__(lines=None, index_binary=True)
+        self.search_in_walk_order = ordered
+        self.bounded_read_ahead = bounded
+        self.batches = []
+        self.stats = []
+        self.listed = []
+        self.readdirs = []
+
+    async def stat(self, path):
+        self.stats.append(path.virtual)
+        return await super().stat(path)
+
+    async def read_tree(self, path, limit=None):
+        self.listed.append(path.virtual)
+        return await super().read_tree(path, limit)
+
+    async def readdir(self, path):
+        self.readdirs.append(path.virtual)
+        return await super().readdir(path)
+
+    async def read_many(
+        self, paths, *, first_lines=None, last_lines=None, inline_bytes=None
+    ):
+        if first_lines is not None or last_lines is not None:
+            return
+        left = inline_bytes if self.bounded_read_ahead else None
+        self.batches.append([path.virtual for path in paths])
+        for path in paths:
+            data = self._store.files.get(path.virtual)
+            if data is None:
+                continue
+            if left is not None:
+                if len(data) > left:
+                    continue
+                left -= len(data)
+            yield FileRead(path, data, await super().stat(path))
+
+
+@pytest.mark.parametrize(
+    "line,ordered",
+    [
+        ("grep -ril ada /d", False),
+        ("rg --no-ignore -il ada /d", False),
+        ("rg -il ada /d", True),
+    ],
+)
+def test_legacy_hits_batch_across_folders_without_child_probes(line, ordered):
+    vfs = LegacyBatchRAM(ordered)
+    if not ordered:
+        vfs._store.files["/d/.ignore"] = b"sub/\n"
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert vfs.asked == [("ada", False)]
+    assert [p for p in vfs.stats if p.startswith("/d")] == ["/d"]
+    assert not vfs.listed and not vfs.reads
+    assert vfs.batches == [["/d/a.txt", "/d/sub/d.txt", "/d/w.bin"]]
+
+
+@pytest.mark.parametrize(
+    "line", ["grep -rnT ada /d", "grep -rb --initial-tab ada /d"]
+)
+def test_legacy_grep_sizes_initial_tabs_to_each_file(line):
+    vfs = LegacyBatchRAM()
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert not vfs.listed and not vfs.reads
+
+
+def test_multiline_rg_keeps_the_listing_sizes_for_its_buffer():
+    vfs = LegacyBatchRAM()
+    line = "rg -U --no-ignore ada /d"
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert vfs.listed == ["/d"] and not vfs.reads
+    assert vfs.batches == [["/d/a.txt", "/d/sub/d.txt", "/d/w.bin"]]
+
+
+@pytest.mark.parametrize(
+    "line", ["grep -rl ada /d", "rg --no-ignore -l ada /d"]
+)
+def test_legacy_read_ahead_limits_the_whole_batch(line):
+    vfs = LegacyBatchRAM()
+    vfs._store.files["/d/x"] = vfs._store.files["/d/y"] = b"ada\n" * 150_000
+    assert _run(vfs, line) == (
+        b"/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n/d/x\n/d/y\n",
+        b"",
+        0,
+    )
+    assert not vfs.listed and vfs.reads == ["d/y"]
+    assert len(vfs.batches) == 1
+
+
+class DualBatchRAM(LegacyBatchRAM):
+    async def batch_read(self, paths, limit):
+        self.batches.append([path.virtual for path in paths])
+        return {
+            path.virtual: data
+            for path in paths
+            if (data := self._store.files.get(path.virtual)) is not None
+            and len(data) <= limit
+        }
+
+
+@pytest.mark.parametrize(
+    "line", ["grep -rl ada /d", "rg --no-ignore -l ada /d"]
+)
+def test_legacy_read_ahead_checks_the_hook_it_will_use(line):
+    vfs = DualBatchRAM()
+    vfs._store.files["/d/x"] = vfs._store.files["/d/y"] = b"ada\n" * 150_000
+    assert _run(vfs, line) == (
+        b"/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n/d/x\n/d/y\n",
+        b"",
+        0,
+    )
+    sent = [name for batch in vfs.batches for name in batch]
+    sent.extend(f"/{key}" for key in vfs.reads)
+    assert sorted(sent) == [
+        "/d/a.txt",
+        "/d/sub/d.txt",
+        "/d/w.bin",
+        "/d/x",
+        "/d/y",
+    ]
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_legacy_grep_without_a_bounded_batch_reads_each_hit_once(whole):
+    vfs = LegacyBatchRAM(bounded=False)
+    if not whole:
+        vfs.read_tree = None  # type: ignore[assignment]
+    vfs._store.files["/d/x"] = b"ada\n" * ((1 << 18) + 1)
+    assert _run(vfs, "grep -rl ada /d") == (
+        b"/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n/d/x\n",
+        b"",
+        0,
+    )
+    assert not vfs.listed and not vfs.readdirs and not vfs.batches
+    assert vfs.reads == ["d/a.txt", "d/sub/d.txt", "d/w.bin", "d/x"]
+
+
+@pytest.mark.parametrize("pipe", ["", " | cat"])
+def test_legacy_rg_keeps_listing_sizes_for_an_unbounded_batch(pipe):
+    vfs = LegacyBatchRAM(bounded=False)
+    vfs._store.files["/d/x"] = b"ada\n" * ((1 << 18) + 1)
+    assert _run(vfs, f"rg --no-ignore -l ada /d{pipe}") == (
+        b"/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n/d/x\n",
+        b"",
+        0,
+    )
+    assert vfs.listed == ["/d"] and vfs.reads == ["d/x"]
+    assert vfs.batches == [["/d/a.txt", "/d/sub/d.txt", "/d/w.bin"]]
+
+
+def test_legacy_rg_discovers_unindexed_ignore_files():
+    vfs = LegacyBatchRAM()
+    vfs._store.files["/d/.ignore"] = b"sub/\n"
+    assert _run(vfs, "rg -il ada /d") == (b"/d/a.txt\n/d/w.bin\n", b"", 0)
+    assert vfs.listed == ["/d"]
+
+
+def test_legacy_rg_honors_an_explicit_ignore_file_before_read_ahead():
+    vfs = LegacyBatchRAM()
+    vfs._store.files["/d/.ignore"] = b"sub/\n"
+    assert _run(vfs, "rg --no-ignore --ignore-file /d/.ignore -il ada /d") == (
+        b"/d/a.txt\n/d/w.bin\n",
+        b"",
+        0,
+    )
+    assert not vfs.batches and "d/sub/d.txt" not in vfs.reads
+
+
+def test_legacy_read_ahead_respects_hidden_files_and_quiet_searches():
+    vfs = LegacyBatchRAM()
+    vfs._store.files["/d/.ada"] = b"ada\n"
+    assert _run(vfs, "rg --no-ignore -il ada /d") == (
+        b"/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n",
+        b"",
+        0,
+    )
+    assert vfs.batches == [["/d/a.txt", "/d/sub/d.txt", "/d/w.bin"]]
+    vfs = LegacyBatchRAM()
+    assert _run(vfs, "grep -rq ada /d") == (b"", b"", 0)
+    assert not vfs.batches and vfs.reads == ["d/a.txt"]
+
+
 def test_a_declined_alternative_cannot_hide_an_unindexed_match():
     vfs = SearchRAM(lines=None, index_binary=True)
     vfs.search_covers_tree = True
@@ -1156,3 +1343,49 @@ def test_a_dropped_answer_holds_none_of_the_kept_answers_allowance():
     assert _run(AnsweringRAM(), line, max_memory=75_000) == _run(
         RAMVFS(), line, max_memory=75_000
     )
+
+
+class OrderedRAM(RAMVFS):
+    search_covers_tree = True
+    search_in_walk_order = True
+    search_limit = 1
+
+    def __init__(self):
+        super().__init__()
+        self.yielded = []
+
+    async def search_files(self, scope, query, *, controls):
+        for key, data in sorted(self._store.files.items()):
+            path = mounted_path(scope, key)
+            row = FileStat(name=key[1:], type=FileType.FILE, size=len(data))
+            self.yielded.append(key)
+            yield FileEntry(path, row, data)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        ("rg -q needle /parent", b""),
+        ("rg -l needle /parent", b"/parent/db/c.txt\n"),
+    ],
+)
+async def test_rg_honors_parent_ignore_before_stopping_nested_search(
+    line, expected
+):
+    parent = RAMVFS()
+    parent._store.files["/.ignore"] = b"a.txt\nb.txt\n"
+    child = OrderedRAM()
+    for key in ("/a.txt", "/b.txt", "/c.txt"):
+        child._store.files[key] = b"needle\n"
+    ws = Workspace({"/parent": parent, "/parent/db": child})
+    try:
+        result = await ws.shell(line)
+        assert (result.stdout, result.stderr or b"", result.exit_code) == (
+            expected,
+            b"",
+            0,
+        )
+        assert child.yielded == ["/a.txt", "/b.txt", "/c.txt"]
+    finally:
+        await ws.close()

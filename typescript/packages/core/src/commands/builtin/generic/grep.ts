@@ -340,6 +340,7 @@ export async function grepGeneric(
         lookup !== 'none' ? compiledHints(searcher) : null,
         lookup !== 'none' && f.fixedString && !f.ignoreCase ? resolution.pattern : null,
         grepOriginals(inline, f, utf8),
+        searcher,
       )
       read = inputs.read
       readdir = inputs.readdir
