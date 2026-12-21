@@ -170,14 +170,29 @@ handlers. A handler that queries its own database directly can still return
 files hidden by a nested mount. Naming the child directly still works. For example,
 `grep -r hello /notes/archive` uses the command available on the archive mount.
 
-A custom command can give `-r` a different meaning or return a single JSON
-document. Assuming that `-r` requests recursion could access paths outside
-the requested scope. Appending another mount's output could break the JSON.
-If a command names paths on multiple mounts with incompatible command
-specifications, the shell can reject the invocation.
+A custom `grep` can give `-r` a different meaning. Assuming it requests
+recursion could take the search outside its intended scope. A rule that
+blocks directory walks alone may still allow a custom `grep -r` to run.
 
-A rule that blocks directory walks alone may still allow a custom
-`grep -r` to run.
+The shell needs to know which arguments are paths before it can check
+file permissions. Suppose the archive uses builtin `grep`, but your
+`grep` on `/notes` takes a value after `-x`.
+
+```bash
+grep -e hello -x /notes/archive/old.txt /notes/hello.txt
+```
+
+- Builtin `grep` uses `-x` to match whole lines. Both files are search targets.
+- Your `grep` would take `/notes/archive/old.txt` as the value of `-x`.
+  Only `/notes/hello.txt` would be a search target.
+
+The shell rejects this command because the two specifications disagree.
+
+Running one command per mount can also change the output. If each file
+has one line, `cat -n /notes/hello.txt /notes/archive/old.txt` numbers
+them `1` and `2`. Two separate `cat -n` calls each start at `1`. Likewise,
+if a handler returns a single JSON document, appending another mount's
+output could break it.
 
 ### When to register a custom command
 
