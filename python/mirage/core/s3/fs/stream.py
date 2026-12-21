@@ -29,7 +29,7 @@ from mirage.core.s3.client import (
 )
 from mirage.core.s3.constants import LAST_WINDOW, PREFETCH_WINDOW
 from mirage.core.s3.fs.read import _fp_rev_from_s3_response, _total
-from mirage.errors.fs import eacces, enoent, fs_error
+from mirage.errors.fs import StaleReadError, eacces, enoent, fs_error
 from mirage.errors.types import FsCondition
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.observe.context import record_stream, revision_for
@@ -187,7 +187,7 @@ async def read_stream(
             return answer
         except Exception as exc:
             if is_condition_lost(exc) or is_not_found(exc):
-                raise fs_error(virtual, FsCondition.EIO) from exc
+                raise StaleReadError(path_spec) from exc
             if is_denied(exc):
                 raise eacces(virtual) from exc
             raise

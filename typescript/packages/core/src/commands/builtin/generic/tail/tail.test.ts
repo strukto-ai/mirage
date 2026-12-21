@@ -19,7 +19,7 @@ import { MemoryBudget, runWithMemory } from '../../../../io/memory.ts'
 import { type ByteSource, IOResult, materialize } from '../../../../io/types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
-import { eacces, efbig, enoent } from '../../../../errors/fs.ts'
+import { eacces, efbig, enoent, fsError, StaleReadError } from '../../../../errors/fs.ts'
 import { mountKey } from '../../../../utils/key_prefix.ts'
 import { parseFlags, tailGeneric as generic } from './tail.ts'
 import type { FollowFlags } from './types.ts'
@@ -277,6 +277,35 @@ describe('tail asks the mount for the last lines', () => {
     const data = DEC.decode(await materialize(out))
     expect(calls).toEqual(asked === null ? [] : [asked])
     if (asked !== null) expect(data).toBe('c\n')
+  })
+
+  it.each([false, true])('line mode stops only on a lost version (stale: %s)', async (stale) => {
+    const fs = new Growing(new Map())
+    for (const name of ['/bad', '/good']) fs.set(name, '')
+    const asked: string[] = []
+    const result = await tailGeneric(
+      [spec('/bad'), spec('/good')],
+      [],
+      ctx({ lines: '1' }),
+      fs.stream,
+      fs.stat,
+      null,
+      (p) => {
+        asked.push(p.virtual)
+        if (p.virtual === '/bad') {
+          return Promise.reject(stale ? new StaleReadError(p) : fsError(p, 'EIO'))
+        }
+        return Promise.resolve(ENC.encode('ok\n'))
+      },
+    )
+    const [out, io] = result as [ByteSource, IOResult]
+    const expected = stale ? '' : '==> /bad <==\n\n==> /good <==\nok\n'
+    expect(DEC.decode(await materialize(out))).toBe(expected)
+    expect(asked).toEqual(stale ? ['/bad'] : ['/bad', '/good'])
+    expect(io.exitCode).toBe(1)
+    expect(DEC.decode(io.stderr as Uint8Array)).toBe(
+      "tail: error reading '/bad': Input/output error\n",
+    )
   })
 
   // Mirrors test_tail_reports_a_failed_operand_and_prints_the_next.

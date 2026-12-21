@@ -29,6 +29,7 @@ from mirage.core.generic.constants import LINE_WINDOW
 from mirage.core.object_store.driver import ObjectMeta
 from mirage.core.s3.client import create_s3_client
 from mirage.core.s3.fs import read as read_module
+from mirage.errors.fs import StaleReadError
 from mirage.observe.context import RecordingScope
 from mirage.types import FileRead, PathSpec
 from mirage.vfs.base import BaseVFS
@@ -391,7 +392,7 @@ async def test_a_window_held_to_a_version_fails_once_the_object_is_replaced(
     window = await vfs.read(path, offset=6, size=7, version=version)
     assert window == b"version"
     client.put_object(Bucket=BUCKET, Key="pinned.txt", Body=b"other bytes!\n")
-    with pytest.raises(OSError) as raised:
+    with pytest.raises(StaleReadError) as raised:
         await vfs.read(path, offset=6, size=7, version=version)
     assert raised.value.errno == errno.EIO
 

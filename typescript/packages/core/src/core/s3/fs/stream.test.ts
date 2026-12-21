@@ -423,7 +423,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
           // the rest of the object
         }
       })(),
-    ).rejects.toMatchObject({ code: 'EIO' })
+    ).rejects.toMatchObject({ code: 'EIO', name: 'StaleReadError' })
   })
 
   it('reads an empty object empty', async () => {
@@ -497,7 +497,10 @@ describe('core/s3 readRange holds a window to a version', () => {
     expect(DEC.decode(await readRange(accessor, PATH, 6, 7, 'e1'))).toBe('version')
     expect(store.asked[0]?.IfMatch).toBe('"e1"')
     store.etag = '"e2"'
-    await expect(readRange(accessor, PATH, 6, 7, 'e1')).rejects.toMatchObject({ code: 'EIO' })
+    await expect(readRange(accessor, PATH, 6, 7, 'e1')).rejects.toMatchObject({
+      code: 'EIO',
+      name: 'StaleReadError',
+    })
   })
 })
 
@@ -539,6 +542,7 @@ describe('core/s3 readRange on the presigned browser path', () => {
     expect(DEC.decode(await readRange(browserAccessor(), PATH, 2, 3, 'tag'))).toBe('234')
     await expect(readRange(browserAccessor(), PATH, 2, 3, 'other')).rejects.toMatchObject({
       code: 'EIO',
+      name: 'StaleReadError',
     })
     expect(served.requests.every((r) => r.headers === undefined)).toBe(true)
   })

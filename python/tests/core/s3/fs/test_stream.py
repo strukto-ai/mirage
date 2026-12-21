@@ -22,6 +22,7 @@ import pytest
 from mirage.accessor.s3 import S3Accessor
 from mirage.core.s3.fs import stream as stream_module
 from mirage.core.s3.fs.stream import read_stream
+from mirage.errors.fs import StaleReadError
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.types import PathSpec
 from mirage.utils.ranges import FIRST_WINDOW
@@ -361,7 +362,7 @@ async def test_an_object_replaced_mid_read_fails_the_read() -> None:
     source = read_stream(_accessor(store), SPEC)
     assert await anext(source)
     store.etag = '"e2"'
-    with pytest.raises(OSError) as raised:
+    with pytest.raises(StaleReadError) as raised:
         async for _ in source:
             pass
     assert raised.value.errno == errno.EIO

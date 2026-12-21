@@ -15,7 +15,7 @@
 import type { S3Accessor } from '../../../accessor/s3.ts'
 import { publishRead } from '../../../cache/context.ts'
 import { boundedMapStream } from '../../../concurrency/limiter.ts'
-import { eacces, enoent, fsError } from '../../../errors/fs.ts'
+import { eacces, enoent, StaleReadError } from '../../../errors/fs.ts'
 import { sliceStream } from '../../../io/stream.ts'
 import { materialize } from '../../../io/types.ts'
 import { record, revisionFor, startOp } from '../../../observe/context.ts'
@@ -136,7 +136,7 @@ export async function read(
     return bytes
   } catch (err) {
     if (input.IfMatch !== undefined && (isConditionLost(err) || isNotFound(err))) {
-      throw fsError(path, 'EIO')
+      throw new StaleReadError(path)
     }
     if (isNotFound(err)) {
       throw enoent(path)

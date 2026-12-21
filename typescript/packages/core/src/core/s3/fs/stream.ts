@@ -31,7 +31,7 @@ import {
 } from '../client.ts'
 import { LAST_WINDOW, PREFETCH_WINDOW } from '../constants.ts'
 import { fpRevFromS3Response, read, total } from './read.ts'
-import { eacces, enoent, fsError } from '../../../errors/fs.ts'
+import { eacces, enoent, fsError, StaleReadError } from '../../../errors/fs.ts'
 
 const DEFAULT_CHUNK_SIZE = 8192
 
@@ -211,7 +211,7 @@ export async function* readStream(
       try {
         return await ask(offset, length, signal)
       } catch (err) {
-        if (isConditionLost(err) || isNotFound(err)) throw fsError(path, 'EIO')
+        if (isConditionLost(err) || isNotFound(err)) throw new StaleReadError(path)
         if (isDenied(err)) throw eacces(path)
         throw err
       }
@@ -333,7 +333,7 @@ export async function readRange(
   // before any of it is read. An ETag the answer does not show cannot be
   // checked.
   const held = (etag: string | null): void => {
-    if (version !== null && etag !== null && etag !== version) throw fsError(path, 'EIO')
+    if (version !== null && etag !== null && etag !== version) throw new StaleReadError(path)
   }
   return materialize(sliceStream(readStream(accessor, path, held), offset, size))
 }

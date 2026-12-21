@@ -49,7 +49,7 @@ from mirage.commands.spec.flag_view import FlagView, typed_text
 from mirage.commands.spec.types import FlagValue
 from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS, READ_FAILURES
-from mirage.errors.fs import strerror_of
+from mirage.errors.fs import StaleReadError, strerror_of
 from mirage.errors.types import FsCondition
 from mirage.io.cooperative import chunks
 from mirage.io.memory import check_memory
@@ -390,34 +390,29 @@ async def tail_multi(
                         yield pending
                         pending = b""
                     yield chunk
-        except FS_ERRORS as exc:
+        except OSError as exc:
             if io is None:
                 raise
-            # A read that fails once the stat passed (a table past its
-            # read cap) is reported, and the next operand still prints.
-            # The open succeeded, so a read failure still heads it; the
-            # report lands first, as a reader may stop at the header.
-            await report_fs_error(io, "tail", p, exc)
-            if pending and isinstance(exc, READ_FAILURES):
+            if isinstance(exc, FS_ERRORS):
+                await report_fs_error(io, "tail", p, exc)
+                failed_read = isinstance(exc, READ_FAILURES)
+            elif classify(exc) is FsCondition.EIO:
+                name = "standard input" if is_stdin(p) else p.raw_path
+                quoted = shell_quote_always(name)
+                line = f"tail: error reading {quoted}: {strerror_of(exc)}\n"
+                await say(io, encode_text(line))
+                io.exit_code = 1
+                if isinstance(exc, StaleReadError):
+                    return
+                failed_read = True
+            else:
+                raise
+            # Report first, as the reader may stop at the operand's header.
+            if pending and failed_read:
                 yield pending
                 pending = b""
-            if read_ends and isinstance(exc, READ_FAILURES):
+            if read_ends and failed_read:
                 return
-        except OSError as exc:
-            if io is None or classify(exc) is not FsCondition.EIO:
-                raise
-            # A lost read version is terminal. Never retry the same offset
-            # against a different file or expose the backend's exception.
-            name = "standard input" if is_stdin(p) else p.raw_path
-            quoted = shell_quote_always(name)
-            await say(
-                io,
-                encode_text(
-                    f"tail: error reading {quoted}: {strerror_of(exc)}\n"
-                ),
-            )
-            io.exit_code = 1
-            return
         else:
             if pending:
                 yield pending

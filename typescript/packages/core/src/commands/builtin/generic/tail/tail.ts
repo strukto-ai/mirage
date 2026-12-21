@@ -29,7 +29,7 @@ import {
 } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { classify } from '../../../../errors/classify.ts'
-import { isFsError, isReadFailure, strerrorOf } from '../../../../errors/fs.ts'
+import { isFsError, isReadFailure, StaleReadError, strerrorOf } from '../../../../errors/fs.ts'
 import { shellQuoteAlways } from '../../../../utils/quote.ts'
 import { operandLines, reportFsError, say, splitOpened } from '../../utils/operands.ts'
 import { chunks } from '../../../../io/cooperative.ts'
@@ -283,22 +283,24 @@ async function* tailMulti(
       if (pending !== null) yield pending
       printed++
     } catch (err) {
-      if (classify(err) === 'EIO') {
-        // A lost read version is terminal, as in Python's tail_multi.
+      let failedRead: boolean
+      if (isFsError(err)) {
+        await reportFsError(io, 'tail', p, err)
+        failedRead = isReadFailure(err)
+      } else if (classify(err) === 'EIO') {
         const name = isStdin(p) ? 'standard input' : p.rawPath
         await say(io, `tail: error reading ${shellQuoteAlways(name)}: ${strerrorOf(err)}\n`)
         io.exitCode = 1
-        return
-      }
-      if (!isFsError(err)) throw err
-      await reportFsError(io, 'tail', p, err)
-      if (pending !== null && isReadFailure(err)) {
+        if (err instanceof StaleReadError) return
+        failedRead = true
+      } else throw err
+      if (pending !== null && failedRead) {
         yield pending
         printed++
       }
       // A read error in a one-pass print ends tail (readEnds), the later
       // operands unsaid.
-      if (ends && isReadFailure(err)) return
+      if (ends && failedRead) return
     } finally {
       await closeQuietly(source)
     }

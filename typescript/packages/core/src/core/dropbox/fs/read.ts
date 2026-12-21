@@ -21,7 +21,7 @@ import { DropboxApiError, dropboxDownload, dropboxDownloadStream } from '../clie
 import { MISS_SUMMARIES, NOT_FILE_SUMMARY, RESULT_HEADER } from '../constants.ts'
 import { resultOf, resultToken } from '../fingerprint.ts'
 import { checkPath, dropboxPathOf } from '../paths.ts'
-import { eisdir, enoent, fsError } from '../../../errors/fs.ts'
+import { eisdir, enoent, StaleReadError } from '../../../errors/fs.ts'
 import { windowFor } from '../../../utils/ranges.ts'
 
 /**
@@ -82,7 +82,7 @@ export async function readByPath(
   const token = resultToken(resultOf(result))
   record('read', path.virtual, 'dropbox', data.byteLength, timer, { fingerprint: token })
   const version = options?.version
-  if (version !== undefined && token !== null && token !== version) throw fsError(path, 'EIO')
+  if (version !== undefined && token !== null && token !== version) throw new StaleReadError(path)
   if (window === undefined && writesConditioned(path)) publishRead(path.virtual, data, token)
   return data
 }

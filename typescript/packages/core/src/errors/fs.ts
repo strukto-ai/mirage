@@ -80,6 +80,18 @@ export class MissingPathError extends Error implements FsError {
   }
 }
 
+/** EIO when a read cannot continue at the version it started on. */
+export class StaleReadError extends Error implements FsError {
+  readonly code = 'EIO'
+  readonly virtualPath: string
+
+  constructor(path: PathSpec) {
+    super(path.virtual)
+    this.name = 'StaleReadError'
+    this.virtualPath = path.virtual
+  }
+}
+
 const confirmedMissing = new WeakMap<Error, () => boolean>()
 
 /** Carry a dispatcher-validated absence as ENOENT. */
