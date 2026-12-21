@@ -125,10 +125,16 @@ class WalkLimitError(Exception):
             where the walk stopped.
         limit (int): maximum files allowed for this walk.
         indexed (bool): the mount's separate candidate limit was reached.
+        already_reported (bool): an earlier scope reported this same stop.
     """
 
     def __init__(
-        self, directory: PathSpec, limit: int, *, indexed: bool = False
+        self,
+        directory: PathSpec,
+        limit: int,
+        *,
+        indexed: bool = False,
+        already_reported: bool = False,
     ) -> None:
         bound = "search_limit" if indexed else "walk_limit"
         super().__init__(
@@ -136,6 +142,7 @@ class WalkLimitError(Exception):
             f"({bound}); narrow the path"
         )
         self.directory = directory
+        self.already_reported = already_reported
 
 
 class ReadOnlyError(PermissionError):

@@ -916,6 +916,21 @@ describe('WalkBudget', () => {
     },
   )
 
+  it('reports a zero search limit once for the owner even at the first read', () => {
+    const directory = at('/db')
+    const budget = new WalkBudget(directory, limits({ '/db/': -1 }))
+    for (const [name, alreadyReported] of [
+      ['one', false],
+      ['two', true],
+    ] as const) {
+      const scope = at(`/db/${name}`)
+      expect(() => {
+        budget.chargeRead(scope.virtual, scope, 0, 0, false, true)
+      }).toThrow(expect.objectContaining({ directory, alreadyReported }))
+    }
+    expect(budget.stoppedAt(directory.virtual)).toBe(false)
+  })
+
   it('shares indexed charges only within the same mount', () => {
     const root = at('/db')
     const one = at('/db/one')
@@ -925,10 +940,10 @@ describe('WalkBudget', () => {
     budget.chargeRead(one.virtual, one, 2, 0, false, true)
     budget.chargeRead(two.virtual, two, 2, 0, false, true)
     const message = '/db: stopped after 2 files (search_limit); narrow the path'
-    for (let i = 0; i < 2; i++) {
+    for (const alreadyReported of [false, true]) {
       expect(() => {
         budget.chargeRead(two.virtual, two, 2, 1, false, true)
-      }).toThrow(message)
+      }).toThrow(expect.objectContaining({ message, alreadyReported }))
     }
     expect(budget.stopped).toEqual([message])
     expect(budget.stoppedAt(root.virtual)).toBe(false)

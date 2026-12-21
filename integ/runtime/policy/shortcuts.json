@@ -49,7 +49,7 @@
             "path_only": true,
             "search_covers_tree": true,
             "search_limit": 1,
-            "files": {"a/first": "needle\n", "b/second": "needle\n"}
+            "files": {"a/first": "needle\n", "b/second": "needle\n", "b2/third": "needle\n"}
           },
           "/data/child": {"vfs": "ram", "files": {"other": "needle\n"}}
         }
@@ -61,8 +61,8 @@
             "exit": 2,
             "stdout": "/data/a/first\n/data/child/other\n",
             "stderr": "rg: /data: stopped after 1 files (search_limit); narrow the path\n",
-            "native_calls": ["files_containing", "files_containing"],
-            "backend_reads": {"/data/a/first": 1, "/data/b/second": 0, "/data/child/other": 1}
+            "native_calls": ["files_containing", "files_containing", "files_containing"],
+            "backend_reads": {"/data/a/first": 1, "/data/b/second": 0, "/data/b2/third": 0, "/data/child/other": 1}
           }
         },
         {
@@ -71,8 +71,8 @@
             "exit": 2,
             "stdout": "/data/a/first\n/data/child/other\n",
             "stderr": "grep: /data: stopped after 1 files (search_limit); narrow the path\n",
-            "native_calls": ["files_containing", "files_containing"],
-            "backend_reads": {"/data/a/first": 1, "/data/b/second": 0, "/data/child/other": 1}
+            "native_calls": ["files_containing", "files_containing", "files_containing"],
+            "backend_reads": {"/data/a/first": 1, "/data/b/second": 0, "/data/b2/third": 0, "/data/child/other": 1}
           }
         }
       ]

@@ -437,10 +437,10 @@ export async function grepGeneric(
     if (pending.length > 0) io.addStderr(concat(pending.splice(0)))
   }
 
-  function warn(message: string): void {
+  function warn(message: string | null): void {
     failed = true
     io.exitCode = exitCodeFor(matched, failed, f.quiet)
-    if (!f.noMessages) note(ENC.encode(message + '\n'))
+    if (message !== null && !f.noMessages) note(ENC.encode(message + '\n'))
   }
 
   function updateStatus(fileIO: IOResult): void {
@@ -566,7 +566,7 @@ export async function grepGeneric(
           }
         } catch (err) {
           if (!(err instanceof WalkLimitError)) throw err
-          warn(`grep: ${err.message}`)
+          warn(err.alreadyReported ? null : `grep: ${err.message}`)
         }
         if (f.quiet && matched) break
       }

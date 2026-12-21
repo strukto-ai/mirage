@@ -1621,7 +1621,8 @@ async def _search_all(
             except WalkLimitError as exc:
                 if exc.directory.virtual not in stopped:
                     stopped.add(exc.directory.virtual)
-                    warnings.append(f"rg: {exc}")
+                    if not exc.already_reported:
+                        warnings.append(f"rg: {exc}")
                 continue
             except FS_ERRORS as exc:
                 # ripgrep reports the failed input and keeps searching the
@@ -1730,7 +1731,7 @@ async def _search_all(
             # status). A walked binary file it skipped counts as one
             # without a match, though no listing names it.
             selected = printed or skipped
-        code = exit_code_for(selected, bool(warnings), f.quiet)
+        code = exit_code_for(selected, bool(warnings or stopped), f.quiet)
         shown = _stderr_lines(f, notes, warnings)
         if implicit and searched == 0:
             # An error whatever --no-messages says, which only silences it.

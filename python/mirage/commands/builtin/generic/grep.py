@@ -506,11 +506,11 @@ async def grep_generic(
             io.add_stderr(b"".join(pending))
             pending.clear()
 
-    def warn(message: str) -> None:
+    def warn(message: str | None) -> None:
         nonlocal failed
         failed = True
         io.exit_code = exit_code_for(matched, failed, f.quiet)
-        if not f.no_messages:
+        if message is not None and not f.no_messages:
             note((message + "\n").encode())
 
     def update_status(file_io: IOResult) -> None:
@@ -635,7 +635,7 @@ async def grep_generic(
                             said()
                             yield chunk
                 except WalkLimitError as exc:
-                    warn(f"grep: {exc}")
+                    warn(None if exc.already_reported else f"grep: {exc}")
                 if f.quiet and matched:
                     break
         finally:

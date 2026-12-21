@@ -1321,7 +1321,7 @@ async function* searchAll(
         } else if (err instanceof WalkLimitError) {
           if (!stopped.has(err.directory.virtual)) {
             stopped.add(err.directory.virtual)
-            warnings.push(`rg: ${err.message}`)
+            if (!err.alreadyReported) warnings.push(`rg: ${err.message}`)
           }
           continue
         } else {
@@ -1397,7 +1397,7 @@ async function* searchAll(
     // (14.1.1; GNU grep keeps the match status). A walked binary file it
     // skipped counts as one without a match, though no listing names it.
     if (f.filesWithoutMatch && !f.quiet) selected = printed || skipped
-    let code = exitCodeFor(selected, warnings.length > 0, f.quiet)
+    let code = exitCodeFor(selected, warnings.length > 0 || stopped.size > 0, f.quiet)
     const shown = stderrLines(f, notes, warnings)
     if (implicit && searched === 0) {
       // An error whatever --no-messages says, which only silences it.
