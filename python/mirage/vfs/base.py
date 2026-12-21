@@ -193,6 +193,17 @@ class BaseVFS:
     # the requested window from the bytes or stream the backend returns.
     reads_ranges: bool = False
 
+    @property
+    def _pins_ranges(self) -> bool:
+        """Whether a ranged read refuses a different version than the
+        fingerprint of the stat that sized the file."""
+        return False
+
+    @property
+    def _windowed_batches_only(self) -> bool:
+        """Whether read_many always declines whole-file batches."""
+        return False
+
     # True when read_many(first_lines=0) makes one separate request for
     # each operand. A names-only listing can then avoid speculative stats.
     individual_stat_requests: bool = False
@@ -385,7 +396,9 @@ class BaseVFS:
         otherwise the mount takes the window from the returned bytes or
         stream. A streaming implementation should release resources in
         a finally block so a consumer can stop before EOF. The workspace
-        handles the caller's stream option.
+        handles the caller's stream option. A read declaring the optional
+        keyword ``consume_all`` receives True when the reader expects to
+        consume every byte. It may still be cancelled.
         A ranged read that takes ``version`` receives the fingerprint of
         the stat its reader sized the file by. If that version has
         changed, the read fails with EIO so a reader never combines

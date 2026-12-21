@@ -430,30 +430,36 @@ describe('object_store makeWalkTree', () => {
     expect(found.map(([rel, row]) => [rel, row.type])).toEqual(rows)
   })
 
-  it('lists no further than its reader reads', async () => {
-    const store = new FakeStore(
-      Object.fromEntries(
-        Array.from({ length: 2000 }, (_, n) => [`many/f${String(n).padStart(4, '0')}.txt`, 'x']),
-      ),
-    )
-    const pulled: string[] = []
-    const base = makeDriver(store)
-    const walkTree = makeWalkTree({
-      ...base,
-      listSubtree: async function* (conn, stem) {
-        for await (const entry of base.listSubtree(conn, stem)) {
-          pulled.push(entry.key)
-          yield entry
-        }
-      },
-    })
-    const batches = walkTree(accessor, spec('/many'))[Symbol.asyncIterator]()
-    const first = await batches.next()
-    await batches.return?.()
-    if (first.done === true) throw new Error('the walk handed on no batch')
-    expect(first.value[0]?.[0]).toBe('f0000.txt')
-    expect(pulled.length).toBeLessThan(10)
-  })
+  it.each(['', '.cache/', 'src/.cache/'])(
+    'lists no further than its reader reads under %s',
+    async (prefix) => {
+      const store = new FakeStore(
+        Object.fromEntries(
+          Array.from({ length: 2000 }, (_, n) => [
+            `many/${prefix}f${String(n).padStart(4, '0')}.txt`,
+            'x',
+          ]),
+        ),
+      )
+      const pulled: string[] = []
+      const base = makeDriver(store)
+      const walkTree = makeWalkTree({
+        ...base,
+        listSubtree: async function* (conn, stem) {
+          for await (const entry of base.listSubtree(conn, stem)) {
+            pulled.push(entry.key)
+            yield entry
+          }
+        },
+      })
+      const batches = walkTree(accessor, spec('/many'))[Symbol.asyncIterator]()
+      const first = await batches.next()
+      await batches.return?.()
+      if (first.done === true) throw new Error('the walk handed on no batch')
+      expect(first.value[0]?.[0]).toBe(prefix === '' ? 'f0000.txt' : prefix.split('/')[0])
+      expect(pulled.length).toBeLessThan(10)
+    },
+  )
 
   // Keys under an empty segment name no entry, but the directory above them
   // still takes its place as soon as the listing passes it.

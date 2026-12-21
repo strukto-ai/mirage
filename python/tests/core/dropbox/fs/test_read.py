@@ -28,6 +28,7 @@ from mirage.context.session_context import (
 from mirage.core.dropbox.client import DropboxApiError
 from mirage.core.dropbox.fs.read import read, read_stream
 from mirage.core.dropbox.fs.readdir import readdir
+from mirage.errors.fs import StaleReadError
 from mirage.observe.context import RecordingScope
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -119,7 +120,7 @@ async def test_a_window_held_to_a_version_fails_once_the_file_changed(
         )
         assert window == b"version"
         await account.put("/note.txt", b"other bytes!\n")
-        with pytest.raises(OSError) as raised:
+        with pytest.raises(StaleReadError) as raised:
             await call(
                 read,
                 readdir,

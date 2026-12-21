@@ -24,11 +24,19 @@ from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
 from mirage.commands.builtin.generic_bind.search import capped_reads
 from mirage.commands.cli.builtin.git import GIT
 from mirage.errors.fs import eacces
-from mirage.types import FileEntry, FileStat, FileType, MountMode, PathSpec
+from mirage.types import (
+    FileEntry,
+    FileRead,
+    FileStat,
+    FileType,
+    MountMode,
+    PathSpec,
+)
 from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
 from mirage.workspace import Workspace
+from mirage.workspace.planner.constants import WALK_ROWS
 
 TREE = {
     "/d/a.txt": b"ada here\nnothing\n",
@@ -168,6 +176,148 @@ def _run(
             await ws.close()
 
     return asyncio.run(run())
+
+
+class PagedRAM(RAMVFS):
+    def __init__(self, *, refuse=False):
+        super().__init__()
+        self.refuse = refuse
+        self.calls = []
+        self.closed = 0
+
+    async def walk_tree(self, path, limit=None):
+        self.calls.append((path.virtual, limit))
+        try:
+            rows = await super().read_tree(path)
+            assert rows
+            for key in sorted(rows):
+                yield [(key, rows[key])]
+                if self.refuse:
+                    raise eacces(path)
+        finally:
+            self.closed += 1
+
+
+class RefusedPageRAM(PagedRAM):
+    def read(self, path, offset=0, size=None):
+        if path.virtual == "/tree/z/locked":
+            raise eacces(path)
+        return super().read(path, offset, size)
+
+
+def test_rg_keeps_unread_pages_until_a_closed_pipe_settles():
+    vfs = RefusedPageRAM()
+    vfs._store.dirs.update({"/tree", "/tree/z"})
+    vfs._store.files["/tree/a"] = b"ada" + b"x" * 65536 + b"\n"
+    # Hidden entries fill lookahead without producing a second write.
+    vfs._store.files.update({f"/tree/z/.{i}": b"" for i in range(WALK_ROWS)})
+    vfs._store.files["/tree/z/locked"] = b"ada\n"
+    assert _run(
+        vfs, 'rg -j1 ada /tree | head -c 1; echo "${PIPESTATUS[*]}"'
+    ) == (
+        b"/2 0\n",
+        b"rg: /tree/z/locked: Permission denied (os error 13)\n",
+        0,
+    )
+    assert vfs.closed == 1
+
+
+class BatchedPagedRAM(PagedRAM):
+    def __init__(self):
+        super().__init__()
+        self.batches = []
+        self.singles = 0
+
+    def read(self, path, offset=0, size=None):
+        self.singles += 1
+        return super().read(path, offset, size)
+
+
+class ReadManyRAM(BatchedPagedRAM):
+    async def read_many(self, paths, *, first_lines=None, last_lines=None):
+        if first_lines is not None or last_lines is not None:
+            return
+        self.batches.append(len(paths))
+        for path in paths:
+            yield FileRead(
+                path, self._store.files[path.virtual], await super().stat(path)
+            )
+
+
+class BatchReadRAM(BatchedPagedRAM):
+    async def batch_read(self, paths, limit):
+        self.batches.append(len(paths))
+        return {
+            path.virtual: self._store.files[path.virtual] for path in paths
+        }
+
+
+@pytest.mark.parametrize("command", ["grep -r", "rg"])
+@pytest.mark.parametrize("store", [ReadManyRAM, BatchReadRAM])
+def test_recursive_search_batches_whole_files_across_folders(command, store):
+    vfs = store()
+    vfs._store.dirs.add("/corpus")
+    expected = []
+    for i in range(20):
+        folder = f"/corpus/{i:02}"
+        vfs._store.dirs.add(folder)
+        for j in range(10):
+            name = f"{folder}/{j}.txt"
+            vfs._store.files[name] = b"ada\n"
+            expected.append(f"{name}:ada\n")
+    assert _run(vfs, f"{command} ada /corpus") == (
+        "".join(expected).encode(),
+        b"",
+        0,
+    )
+    assert vfs.singles == 0
+    assert sum(vfs.batches) == 200
+    assert len(vfs.batches) <= 4
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "rg --files --hidden /d",
+        "rg -ac --include-zero ada /d",
+        "rg --files-without-match ada /d",
+        "grep -rL ada /d",
+        "grep -rc ada /d",
+    ],
+)
+@pytest.mark.parametrize("refuse", [False, True])
+def test_streamed_search_preserves_rows_and_recovers_after_a_page(
+    line, refuse
+):
+    vfs = PagedRAM(refuse=refuse)
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert vfs.calls == [("/d", vfs.walk_limit + 1)]
+    assert vfs.closed == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "rg -q ada /d",
+        "grep -rq ada /d",
+        "rg --files /d",
+        "rg --files --hidden --max-depth 1 /d",
+        "grep -r --exclude-dir=sub ada /d",
+    ],
+)
+def test_early_and_pruned_search_skip_the_stream(line):
+    vfs = PagedRAM()
+    assert _run(vfs, line) == _run(RAMVFS(), line)
+    assert vfs.calls == []
+
+
+def test_hidden_search_rows_never_enter_a_stream():
+    vfs = PagedRAM()
+    hidden = ["/d/sub"]
+    assert _run(vfs, "rg --files --hidden /d", hide=hidden) == _run(
+        RAMVFS(), "rg --files --hidden /d", hide=hidden
+    )
+    assert vfs.calls == []
 
 
 LINES = [

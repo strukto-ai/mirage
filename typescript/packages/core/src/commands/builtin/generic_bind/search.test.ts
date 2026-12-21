@@ -22,6 +22,7 @@ import {
   MountMode,
   PathSpec,
   type FileEntry,
+  type FileRead,
   type FileSearchQuery,
 } from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
@@ -29,6 +30,7 @@ import { compareCodePoints } from '../../../utils/sort.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import type { BatchStream, FileSearchControls, Handed } from '../../../vfs/types.ts'
 import type { MountView } from '../../../view/types.ts'
+import { WALK_ROWS } from '../../../workspace/planner/constants.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { GIT } from '../../cli/builtin/git/index.ts'
 import { OPERAND_CONCURRENCY } from '../constants.ts'
@@ -161,6 +163,147 @@ async function run(
     await ws.close()
   }
 }
+
+class PagedRAM extends RAMVFS {
+  calls: [string, number | undefined][] = []
+  closed = 0
+  constructor(private readonly refuse = false) {
+    super()
+  }
+
+  override async *walkTree(path: PathSpec, handed?: Handed): AsyncGenerator<[string, FileStat][]> {
+    this.calls.push([path.virtual, handed?.limit])
+    try {
+      const rows = await super.readTree(path)
+      if (rows === null) throw new Error('missing tree')
+      for (const row of [...rows].sort(([a], [b]) => compareCodePoints(a, b))) {
+        yield [row]
+        if (this.refuse) throw eacces(path)
+      }
+    } finally {
+      this.closed++
+    }
+  }
+}
+
+class RefusedPageRAM extends PagedRAM {
+  override read(...args: Parameters<RAMVFS['read']>): ReturnType<RAMVFS['read']> {
+    if (args[0].virtual === '/tree/z/locked') throw eacces(args[0])
+    return super.read(...args)
+  }
+}
+
+it('keeps unread pages available while rg settles a closed pipe', async () => {
+  const vfs = new RefusedPageRAM()
+  vfs.store.dirs.add('/tree')
+  vfs.store.dirs.add('/tree/z')
+  vfs.store.files.set('/tree/a', ENC.encode('ada' + 'x'.repeat(65536) + '\n'))
+  // Hidden entries fill lookahead without producing a second write.
+  for (let i = 0; i < WALK_ROWS; i++) vfs.store.files.set(`/tree/z/.${String(i)}`, new Uint8Array())
+  vfs.store.files.set('/tree/z/locked', ENC.encode('ada\n'))
+  expect(await run(vfs, 'rg -j1 ada /tree | head -c 1; echo "${PIPESTATUS[*]}"')).toEqual([
+    '/2 0\n',
+    'rg: /tree/z/locked: Permission denied (os error 13)\n',
+    0,
+  ])
+  expect(vfs.closed).toBe(1)
+})
+
+class BatchedPagedRAM extends PagedRAM {
+  batches: number[] = []
+  singles = 0
+
+  override read(...args: Parameters<RAMVFS['read']>): ReturnType<RAMVFS['read']> {
+    this.singles++
+    return super.read(...args)
+  }
+
+  protected bytes(path: PathSpec): Uint8Array {
+    const data = this.store.files.get(path.virtual)
+    if (data === undefined) throw new Error(path.virtual)
+    return data
+  }
+}
+
+class ReadManyRAM extends BatchedPagedRAM {
+  override async *readMany(
+    paths: readonly PathSpec[],
+    options: { firstLines?: number; lastLines?: number },
+  ): AsyncGenerator<FileRead> {
+    if (options.firstLines !== undefined || options.lastLines !== undefined) return
+    this.batches.push(paths.length)
+    for (const path of paths) {
+      yield { path, data: this.bytes(path), stat: await super.stat(path) }
+    }
+  }
+}
+
+class BatchReadRAM extends BatchedPagedRAM {
+  override batchRead(paths: PathSpec[]): Promise<Map<string, Uint8Array>> {
+    this.batches.push(paths.length)
+    return Promise.resolve(new Map(paths.map((path) => [path.virtual, this.bytes(path)])))
+  }
+}
+
+for (const Store of [ReadManyRAM, BatchReadRAM]) {
+  it.each(['grep -r', 'rg'])(
+    `%s batches whole files across folders on ${Store.name}`,
+    async (command) => {
+      const vfs = new Store()
+      vfs.store.dirs.add('/corpus')
+      const expected: string[] = []
+      for (let i = 0; i < 20; i++) {
+        const folder = `/corpus/${String(i).padStart(2, '0')}`
+        vfs.store.dirs.add(folder)
+        for (let j = 0; j < 10; j++) {
+          const name = `${folder}/${String(j)}.txt`
+          vfs.store.files.set(name, ENC.encode('ada\n'))
+          expected.push(`${name}:ada\n`)
+        }
+      }
+      expect(await run(vfs, `${command} ada /corpus`)).toEqual([expected.join(''), '', 0])
+      expect(vfs.singles).toBe(0)
+      expect(vfs.batches.reduce((sum, n) => sum + n, 0)).toBe(200)
+      expect(vfs.batches.length).toBeLessThanOrEqual(4)
+    },
+  )
+}
+
+it.each([
+  'rg --files --hidden /d',
+  'rg -ac --include-zero ada /d',
+  'rg --files-without-match ada /d',
+  'grep -rL ada /d',
+  'grep -rc ada /d',
+])('preserves search rows and recovers after a refused page: %s', async (line) => {
+  for (const refuse of [false, true]) {
+    const vfs = new PagedRAM(refuse)
+    expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+    expect(vfs.calls).toEqual([['/d', vfs.walkLimit + 1]])
+    expect(vfs.closed).toBe(1)
+  }
+})
+
+it.each([
+  'rg -q ada /d',
+  'grep -rq ada /d',
+  'rg --files /d',
+  'rg --files --hidden --max-depth 1 /d',
+  'grep -r --exclude-dir=sub ada /d',
+])('leaves early and pruned searches on direct listings: %s', async (line) => {
+  const vfs = new PagedRAM()
+  expect(await run(vfs, line)).toEqual(await run(new RAMVFS(), line))
+  expect(vfs.calls).toEqual([])
+})
+
+it('never streams a hidden subtree during search', async () => {
+  const vfs = new PagedRAM()
+  const hidden = ['/d/sub']
+  expect(await run(vfs, 'rg --files --hidden /d', hidden)).toEqual(
+    await run(new RAMVFS(), 'rg --files --hidden /d', hidden),
+  )
+  expect(vfs.calls).toEqual([])
+})
 
 const LINES = [
   'grep -r ada /d',

@@ -460,8 +460,11 @@ async def test_walk_cutoff_does_not_promote_a_possible_directory_to_file(
         await anext(walk(accessor, spec("/d"), 2))
 
 
-def test_walk_lists_no_further_than_its_reader_reads(accessor):
-    store = FakeStore({f"many/f{n:04d}.txt": b"x" for n in range(2000)})
+@pytest.mark.parametrize("prefix", ["", ".cache/", "src/.cache/"])
+def test_walk_lists_no_further_than_its_reader_reads(accessor, prefix):
+    store = FakeStore(
+        {f"many/{prefix}f{n:04d}.txt": b"x" for n in range(2000)}
+    )
     pulled: list[str] = []
     base = make_driver(store)
 
@@ -480,7 +483,7 @@ def test_walk_lists_no_further_than_its_reader_reads(accessor):
             await batches.aclose()
 
     batch = asyncio.run(first())
-    assert batch[0][0] == "f0000.txt"
+    assert batch[0][0] == (prefix.split("/")[0] or "f0000.txt")
     assert len(pulled) < 10
 
 

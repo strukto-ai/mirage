@@ -46,7 +46,7 @@ const tail: CommandFn = async (_accessor, paths, texts, ctx) => {
     files.answers('read_range') ? files.read : null,
     files.answers('last_lines') ? files.lastLines : undefined,
     files.answers('follow') ? files.follow : undefined,
-    fileSize(files, ctx, true),
+    fileSize(files, ctx, true, !parsed.following.follow && (counts.byteCount ?? n) !== 0),
   )
 }
 

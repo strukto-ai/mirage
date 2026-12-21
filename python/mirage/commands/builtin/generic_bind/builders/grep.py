@@ -32,16 +32,21 @@ async def grep(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await files.resolve_glob(paths) if paths else []
-    return await grep_generic(
+    return await search_binding(
+        files,
         resolved,
-        texts,
         ctx,
-        readdir=files.readdir,
-        stat=files.stat,
-        read=files.read,
-        stdin=ctx.stdin,
-        binding=search_binding(files, resolved, ctx),
-        read_many=files.read_many,
+        lambda binding: grep_generic(
+            resolved,
+            texts,
+            ctx,
+            readdir=files.readdir,
+            stat=files.stat,
+            read=files.read,
+            stdin=ctx.stdin,
+            binding=binding,
+            read_many=files.read_many,
+        ),
     )
 
 

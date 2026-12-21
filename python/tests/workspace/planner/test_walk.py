@@ -252,6 +252,201 @@ async def test_a_deferred_walk_batches_siblings_under_the_original_limit(
 
 
 @pytest.mark.asyncio
+async def test_paged_single_child_uses_the_remaining_level_budget():
+    calls = []
+
+    async def streamed(path, limit):
+        calls.append(("stream", path.virtual, limit))
+        return None
+
+    async def read(path, *, limit=None, level=False):
+        assert level
+        calls.append(("level", path.virtual, limit))
+        if path.virtual == "/m":
+            return {"a": FileStat(name="a", type=DIR)}
+        return {"x": FileStat(name="x", type=FILE, size=2)}
+
+    mount = _Mount()
+    listing, stat = tree_walk(
+        defer_subtrees(read, streamed=streamed), mount.readdir, mount.stat
+    )
+    await listing(PathSpec.from_str_path("/m"), limit=9000)
+    assert await listing(PathSpec.from_str_path("/m/a"), limit=8999) == [
+        "/m/a/x"
+    ]
+    assert (await stat(PathSpec.from_str_path("/m/a/x"))).size == 2
+    assert calls == [
+        ("level", "/m", WALK_ROWS),
+        ("stream", "/m/a", 8999),
+        ("level", "/m/a", 8999),
+    ]
+    assert not mount.calls
+
+
+@pytest.mark.asyncio
+async def test_single_child_stream_supplies_the_level_and_its_subtrees():
+    calls = []
+    top = FileStat(name="src", type=DIR)
+    leaf = FileStat(name="x", type=FILE, size=2)
+
+    async def pages():
+        try:
+            yield [("a", replace(top, name="a")), ("a/x", leaf)]
+            yield [
+                ("b", replace(top, name="b")),
+                ("b/c", replace(top, name="c")),
+            ]
+            yield [("b/c/x", leaf), ("empty", replace(top, name="empty"))]
+            yield [("x", leaf), ("", top)]
+        finally:
+            calls.append("closed")
+
+    async def streamed(path, limit):
+        calls.append((path.virtual, limit))
+        return pages()
+
+    mount = _Mount(level={"src": top})
+    listing, stat = tree_walk(
+        defer_subtrees(mount.read_tree, streamed=streamed),
+        mount.readdir,
+        mount.stat,
+        subtree_limit=3,
+    )
+    at = PathSpec.from_str_path
+    assert await listing(at("/m"), limit=9000) == ["/m/src"]
+    assert not calls
+    assert await listing(at("/m/src"), limit=8999) == [
+        "/m/src/a",
+        "/m/src/b",
+        "/m/src/empty",
+        "/m/src/x",
+    ]
+    assert calls == [("/m/src", 8999), "closed"]
+    assert await stat(at("/m/src/x")) == leaf
+    assert await listing(at("/m/src/a")) == ["/m/src/a/x"]
+    assert await listing(at("/m/src/b")) == ["/m/src/b/c"]
+    assert await listing(at("/m/src/b/c")) == ["/m/src/b/c/x"]
+    assert await stat(at("/m/src/b/c/x")) == leaf
+    assert await listing(at("/m/src/empty")) == []
+    assert mount.levels == ["/m"]
+    assert not mount.asked
+    assert not mount.calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("paged", [True, False])
+async def test_deferred_rows_only_cover_the_current_siblings(paged):
+    top = FileStat(name="src", type=DIR)
+    dirs = {name: replace(top, name=name) for name in (".skip", ".use", "b")}
+    leaf = FileStat(name="old", type=FILE)
+    rows = {f"{name}/old": leaf for name in dirs}
+    fresh = {"new": replace(leaf, name="new")}
+    calls = []
+
+    async def pages():
+        yield list(dirs.items())
+        yield list(rows.items())
+
+    async def streamed(path, limit):
+        calls.append(path.virtual)
+        return pages()
+
+    async def read(path, *, limit=None, level=False):
+        calls.append(path.virtual)
+        if path.virtual.endswith("/.skip"):
+            return fresh
+        if not level:
+            return rows
+        return {"src": top} if paged else dirs
+
+    mount = _Mount()
+    listing, _ = tree_walk(
+        defer_subtrees(read, streamed=streamed if paged else None),
+        mount.readdir,
+        mount.stat,
+    )
+    at = PathSpec.from_str_path
+    for root in ("/one", "/two"):
+        if paged:
+            assert await listing(at(root)) == [root + "/src"]
+            root += "/src"
+        assert await listing(at(root)) == [f"{root}/{name}" for name in dirs]
+        for name in (".use", "b"):
+            path = f"{root}/{name}"
+            assert await listing(at(path)) == [path + "/old"]
+    assert len(calls) == 4
+    skipped = "/one/src/.skip" if paged else "/one/.skip"
+    assert await listing(at(skipped)) == [skipped + "/new"]
+    assert calls[-1] == skipped
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fallback", ["unavailable", "refused", "oversized"])
+async def test_paged_walk_batches_siblings_below_a_single_directory(fallback):
+    calls = []
+    streams = []
+    bound = 32
+    folders = {
+        f"d{i:02}": FileStat(name=f"d{i:02}", type=DIR) for i in range(20)
+    }
+    leaf = FileStat(name="x", type=FILE, size=2)
+
+    async def pages(path):
+        try:
+            yield [
+                ("d00", folders["d00"]),
+                ("d00/stale", replace(leaf, name="stale")),
+            ]
+            if fallback == "refused":
+                raise enotsup("ram", "walk_tree", path)
+            yield [
+                (f"d00/f{i}", replace(leaf, name=f"f{i}"))
+                for i in range(bound)
+            ]
+            pytest.fail("the walk read past the subtree bound")
+        finally:
+            streams.append("closed")
+
+    async def streamed(path, limit):
+        streams.append((path.virtual, limit))
+        return None if fallback == "unavailable" else pages(path)
+
+    async def read(path, *, limit=None, level=False):
+        calls.append((path.virtual, limit, level))
+        if path.virtual == "/m":
+            return {"src": FileStat(name="src", type=DIR)}
+        assert path.virtual == "/m/src"
+        if level:
+            return folders
+        return {f"{name}/x": leaf for name in folders}
+
+    mount = _Mount()
+    listing, stat = tree_walk(
+        defer_subtrees(read, streamed=streamed),
+        mount.readdir,
+        mount.stat,
+        subtree_limit=bound,
+    )
+    await listing(PathSpec.from_str_path("/m"), limit=9000)
+    assert await listing(PathSpec.from_str_path("/m/src"), limit=8999) == [
+        f"/m/src/{name}" for name in folders
+    ]
+    assert streams == [("/m/src", 8999)] + (
+        [] if fallback == "unavailable" else ["closed"]
+    )
+    assert calls == [("/m", bound, True), ("/m/src", 8999, True)]
+    for name in folders:
+        folder = f"/m/src/{name}"
+        assert await listing(PathSpec.from_str_path(folder), limit=2) == [
+            f"{folder}/x"
+        ]
+        assert await stat(PathSpec.from_str_path(f"{folder}/x")) == leaf
+    assert calls[2:] == [("/m/src", bound, False)]
+    assert len(streams) == (1 if fallback == "unavailable" else 2)
+    assert not mount.calls
+
+
+@pytest.mark.asyncio
 async def test_a_declined_deferred_batch_is_not_retried_for_each_child():
     calls = []
     row = FileStat(name="file", type=FILE, size=2)

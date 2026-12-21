@@ -285,16 +285,14 @@ def _wrap_stream(result: Any, mount_id: str, activity: Activity) -> Any:
 
 
 @functools.cache
-def _parameters(fn: Callable[..., Any]) -> frozenset[str] | None:
-    """The keyword names ``fn`` takes, None when it takes any.
+def _parameters(fn: Callable[..., Any]) -> tuple[frozenset[str], bool]:
+    """The keywords ``fn`` declares and whether it takes arbitrary ones.
 
     Args:
         fn (Callable[..., Any]): an unbound function.
     """
     params = inspect.signature(fn).parameters.values()
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params):
-        return None
-    return frozenset(
+    names = frozenset(
         p.name
         for p in params
         if p.kind
@@ -303,6 +301,7 @@ def _parameters(fn: Callable[..., Any]) -> frozenset[str] | None:
             inspect.Parameter.KEYWORD_ONLY,
         )
     )
+    return names, any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
 
 
 def _taken(
@@ -322,23 +321,17 @@ def _taken(
     """
     bound = fn.func if isinstance(fn, functools.partial) else fn
     target = getattr(bound, "__func__", bound)
-    names = _parameters(target)
+    names, variadic = _parameters(target)
     hint = {
         "readdir": "options",
         "read_tree": "limit",
         "walk_tree": "limit",
     }.get(name, "")
-    if names is None:
-        parameters = inspect.signature(target).parameters
-        parameter = parameters.get(hint)
-        declared_hint = parameter is not None and parameter.kind in (
-            inspect.Parameter.KEYWORD_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        )
+    if variadic:
         handed = {
-            k: v for k, v in kwargs.items() if k != hint or declared_hint
+            k: v for k, v in kwargs.items() if k != hint or hint in names
         }
-        if name == "search_files" and "index" not in parameters:
+        if name == "search_files" and "index" not in names:
             return {k: v for k, v in handed.items() if k != "index"}
         return handed
     exempt = {"index", hint} if hint else {"index"}
@@ -357,8 +350,8 @@ def _wants(fn: Callable[..., Any]) -> frozenset[str]:
         fn (Callable[..., Any]): a backend function.
     """
     target = fn.func if isinstance(fn, functools.partial) else fn
-    names = _parameters(getattr(target, "__func__", target))
-    return frozenset() if names is None else names & HANDED
+    names, variadic = _parameters(getattr(target, "__func__", target))
+    return frozenset() if variadic else names & HANDED
 
 
 def _takes_index(fn: Callable[..., Any]) -> bool:
@@ -369,13 +362,15 @@ def _takes_index(fn: Callable[..., Any]) -> bool:
         fn (Callable[..., Any]): the backend function.
     """
     target = fn.func if isinstance(fn, functools.partial) else fn
-    names = _parameters(getattr(target, "__func__", target))
-    return names is None or "index" in names
+    names, variadic = _parameters(getattr(target, "__func__", target))
+    return variadic or "index" in names
 
 
 def _handed_on(
     fn: Callable[..., Any],
     index: IndexCacheStore,
+    consume_all: bool = False,
+    /,
     **stats: FileStat | str | None,
 ) -> dict[str, Any]:
     """The keywords a mount wrapper passes on to the backend function it
@@ -385,18 +380,21 @@ def _handed_on(
     Args:
         fn (Callable[..., Any]): the backend function.
         index (IndexCacheStore): the mount's index.
+        consume_all (bool): a streamed reader intends to consume every byte.
         **stats (FileStat | str | None): the stats the mount resolved,
             and the version a window is pinned to.
     """
     target = fn.func if isinstance(fn, functools.partial) else fn
-    names = _parameters(getattr(target, "__func__", target))
+    names, variadic = _parameters(getattr(target, "__func__", target))
     handed: dict[str, Any] = {
         name: stat
         for name, stat in stats.items()
-        if stat is not None and (names is None or name in names)
+        if stat is not None and (variadic or name in names)
     }
-    if names is None or "index" in names:
+    if variadic or "index" in names:
         handed["index"] = index
+    if consume_all and "consume_all" in names:
+        handed["consume_all"] = True
     return handed
 
 
@@ -835,6 +833,10 @@ class MountEntry:
             calls.add("read_range")
         if vfs.individual_stat_requests:
             calls.add("individual_stat_requests")
+        if vfs.supports("batch_read") or (
+            "read_many" in calls and not vfs._windowed_batches_only
+        ):
+            calls.add("batches_whole_files")
         return frozenset(calls)
 
     @property
@@ -2062,8 +2064,10 @@ class MountEntry:
             write: Callable[..., Awaitable[WriteResult]] = self.vfs.write
             staged: dict[str, bool] = {}
             if atomic:
-                names = _parameters(getattr(write, "__func__", write))
-                if names is None or "atomic" in names:
+                names, variadic = _parameters(
+                    getattr(write, "__func__", write)
+                )
+                if variadic or "atomic" in names:
                     staged["atomic"] = True
                 else:
                     data = await materialize(data)
@@ -2214,7 +2218,11 @@ class MountEntry:
         return latest_fingerprint(records, path.virtual)
 
     async def _answer(
-        self, index: IndexCacheStore, path: PathSpec
+        self,
+        index: IndexCacheStore,
+        path: PathSpec,
+        *,
+        consume_all: bool = False,
     ) -> Awaitable[ByteSource] | AsyncIterator[bytes]:
         """What the VFS's read of a whole file returns, called with the
         stats it declares.
@@ -2222,10 +2230,11 @@ class MountEntry:
         Args:
             index (IndexCacheStore): the mount's index.
             path (PathSpec): the file, keyed below the mount.
+            consume_all (bool): the reader intends to drain this stream.
         """
         read = self.vfs.read
         handed = await self._handed(read, path, {}, index)
-        return read(path, **_handed_on(read, index, **handed))
+        return read(path, **_handed_on(read, index, consume_all, **handed))
 
     async def _write(
         self, index: IndexCacheStore, path: PathSpec, data: ByteSource
@@ -3426,14 +3435,14 @@ class MountEntry:
                 the VFS left out and a stat finds missing.
         """
         hook = self.vfs.read_many
-        names = _parameters(getattr(hook, "__func__", hook))
+        names, variadic = _parameters(getattr(hook, "__func__", hook))
         answer = hook(
             list(scopes.values()),
             first_lines=first_lines,
             last_lines=last_lines,
             **(
                 {"inline_bytes": inline_bytes}
-                if names is None or "inline_bytes" in names
+                if variadic or "inline_bytes" in names
                 else {}
             ),
         )
@@ -3650,17 +3659,17 @@ class MountEntry:
             )
             return read
         fn = self.vfs.batch_read
-        names = _parameters(getattr(fn, "__func__", fn))
+        names, variadic = _parameters(getattr(fn, "__func__", fn))
         kwargs: dict[str, list[FileStat | None] | int | None] = {}
-        if names is None or "entries" in names:
+        if variadic or "entries" in names:
             kwargs["entries"] = [
                 await self._entry(s, self.index) for s in scopes
             ]
-        if names is None or "parents" in names:
+        if variadic or "parents" in names:
             kwargs["parents"] = [
                 await self._entry(self._folder(s), self.index) for s in scopes
             ]
-        if names is None or "room" in names:
+        if variadic or "room" in names:
             room = memory_room()
             left = None if room is None else room - held_bytes
             if total is not None:
@@ -3850,7 +3859,7 @@ class MountEntry:
         return pipe_below(accessor, key)
 
     async def _streamed(
-        self, scope: PathSpec, index: IndexCacheStore
+        self, scope: PathSpec, index: IndexCacheStore, consume_all: bool
     ) -> AsyncIterator[bytes]:
         """The VFS's read of ``scope`` as a stream, called on the first
         pull and handed the stats it declares.
@@ -3858,15 +3867,20 @@ class MountEntry:
         Args:
             scope (PathSpec): the file, keyed below the mount.
             index (IndexCacheStore): the mount's index.
+            consume_all (bool): the reader intends to drain this stream.
         """
-        source = _as_stream(await self._answer(index, scope))
+        source = _as_stream(
+            await self._answer(index, scope, consume_all=consume_all)
+        )
         try:
             async for chunk in source:
                 yield chunk
         finally:
             await close_quietly(source)
 
-    def read_stream(self, path: str) -> AsyncIterator[bytes]:
+    def read_stream(
+        self, path: str, *, consume_all: bool = False
+    ) -> AsyncIterator[bytes]:
         """The VFS's streamed read of ``path``, framed for later pulls.
 
         The backend runs on each pull, after this frame is gone, so every
@@ -3879,6 +3893,7 @@ class MountEntry:
 
         Args:
             path (str): virtual path.
+            consume_all (bool): the reader intends to drain this stream.
         """
         if self.retiring:
             raise ebusy(self.prefix)
@@ -3889,9 +3904,11 @@ class MountEntry:
         )
         read = self.vfs.read
         source = (
-            self._streamed(scope, self.index)
+            self._streamed(scope, self.index, consume_all)
             if _wants(read) or inspect.iscoroutinefunction(read)
-            else _as_stream(read(scope, **_handed_on(read, self.index)))
+            else _as_stream(
+                read(scope, **_handed_on(read, self.index, consume_all))
+            )
         )
         caller = self._on_mount(current_caller())
         return cast(

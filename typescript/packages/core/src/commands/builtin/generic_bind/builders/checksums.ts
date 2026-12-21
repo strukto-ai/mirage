@@ -48,7 +48,7 @@ function checksum(command: string): CommandFn {
   return async (_accessor, paths, _texts, ctx) => {
     const parsed = parser(command)(ctx.flags)
     if (parsed instanceof IOResult) return [null, parsed]
-    const files = commandFiles(ctx, paths)
+    const files = commandFiles(ctx, paths, { consumeAll: !parsed.check })
     const resolved = await resolveOrEmpty(files, paths)
     if (!files.answers('checksum')) await files.readMany(resolved)
     return checksumGeneric(

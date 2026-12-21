@@ -17,3 +17,8 @@ def progress(stream: OpenStream) -> Progress:
     """
     value = json.loads(stream.metadata())
     return Progress(value["consumed"], value["retained"])
+
+
+def skip_complete(stream: OpenStream) -> bool:
+    """Return whether the selector has skipped the requested prefix."""
+    return json.loads(stream.metadata()).get("skipped") is True

@@ -24,6 +24,7 @@ from mirage.errors.types import (
     WalkDeclinedError,
     WalkLimitError,
 )
+from mirage.io.stream import close_quietly
 from mirage.io.yield_budget import YieldBudget
 from mirage.runtime.types import DispatchFn
 from mirage.types import FileStat, FileType, PathSpec
@@ -784,18 +785,91 @@ def tree_walk(
     return tree_readdir, tree_stat
 
 
-def defer_subtrees(read: ReadTree) -> ReadTree:
+async def _streamed_level(
+    walk: WalkTree, path: PathSpec, limit: int | None, bound: int | None
+) -> tuple[dict[str, FileStat], dict[str, dict[str, FileStat]]] | None:
+    """Read a full level, keeping at most one batch of descendants.
+
+    Args:
+        walk (WalkTree): ordered pages through the dispatcher.
+        path (PathSpec): a parent's only child directory.
+        limit (int | None): remaining entries in the walk.
+        bound (int | None): subtree budget for the descendants.
+    """
+    direct: dict[str, FileStat] = {}
+    descendants: dict[str, dict[str, FileStat]] = {}
+    base = path.virtual.rstrip("/") + "/"
+    room = WALK_ROWS if bound is None else min(bound, WALK_ROWS)
+    try:
+        batches = await walk(path, limit)
+        if batches is None:
+            return None
+        try:
+            async for batch in batches:
+                for rel, row in batch:
+                    if not rel:
+                        continue
+                    if "/" not in rel:
+                        direct[rel] = row
+                        if row.type is FileType.DIRECTORY:
+                            descendants.setdefault(base + rel, {})
+                        continue
+                    if not room:
+                        return None
+                    room -= 1
+                    name, _, tail = rel.partition("/")
+                    descendants.setdefault(base + name, {})[tail] = row
+        finally:
+            await close_quietly(batches)
+    except (
+        WalkDeclinedError,
+        OperationNotSupportedError,
+        NotADirectoryError,
+        FileNotFoundError,
+        PermissionError,
+    ) as exc:
+        logger.debug("no streamed level for %s: %s", path.virtual, exc)
+        return None
+    return direct, descendants
+
+
+def defer_subtrees(
+    read: ReadTree, *, streamed: WalkTree | None = None
+) -> ReadTree:
     """Read one level before a walk that can quit or prune descends.
 
-    Give the ordinary walker its level through its fallback, then share
-    one subtree read between sibling directories on first descent. A
-    single directory needs only its own subtree. Keep the first level's
-    stats and the parent's original budget when batching siblings.
+    Siblings share one subtree read on first descent. An only child can
+    stream its own level, keeping its descendants under the same subtree
+    budget. A complete batch covers the whole descent into its children.
+    Release skipped siblings before starting the next batch, including
+    directories pruned by the caller after seeing the listing.
+
+    Args:
+        read (ReadTree): the ordinary subtree and level reader.
+        streamed (WalkTree | None): the mount's optional paged walk.
     """
     first: dict[str, tuple[dict[str, FileStat], int | None]] = {}
     parents: dict[str, tuple[PathSpec, int | None]] = {}
+    single: dict[str, int | None] = {}
     children: set[str] = set()
     ready: dict[str, dict[str, FileStat]] = {}
+
+    def remember(
+        path: PathSpec, rows: dict[str, FileStat], bound: int | None
+    ) -> None:
+        key = path.virtual.rstrip("/") or "/"
+        base = key.rstrip("/") + "/"
+        direct = [
+            base + name
+            for name, row in rows.items()
+            if "/" not in name and row.type == FileType.DIRECTORY
+        ]
+        if streamed and len(direct) == 1:
+            single[direct[0]] = bound
+            return
+        children.update(direct)
+        if len(direct) > 1:
+            parents[key] = (path, bound)
 
     async def deferred(
         path: PathSpec,
@@ -804,6 +878,7 @@ def defer_subtrees(read: ReadTree) -> ReadTree:
         *,
         remaining_depth: int = 1,
     ) -> dict[str, FileStat] | None:
+        nonlocal ready
         key = path.virtual.rstrip("/") or "/"
         if level:
             if key in first:
@@ -811,15 +886,30 @@ def defer_subtrees(read: ReadTree) -> ReadTree:
                 if not _needs_more(bound, limit):
                     return prior
             if remaining_depth > 1:
+                single.pop(key, None)
                 return await read(
                     path,
                     limit=limit,
                     level=True,
                     remaining_depth=remaining_depth,
                 )
-            return await read(path, limit=limit, level=True)
+            if key not in single or streamed is None:
+                return await read(path, limit=limit, level=True)
+            child_bound = single.pop(key)
+            ready.clear()
+            listed = await _streamed_level(streamed, path, limit, child_bound)
+            if listed is not None:
+                direct, ready = listed
+                return direct
+            rows = await read(path, limit=limit, level=True)
+            if rows is not None:
+                remember(path, rows, child_bound)
+            return rows
         if not _answerable(path) or path.pattern:
             return await read(path, limit=limit)
+        if key in single:
+            single[key] = limit
+            return None
         if key in ready:
             children.discard(key)
             return ready.pop(key)
@@ -827,8 +917,9 @@ def defer_subtrees(read: ReadTree) -> ReadTree:
             children.discard(key)
             parent = key.rpartition("/")[0] or "/"
             if parent not in parents:
-                return await read(path, limit=limit)
+                return None if streamed else await read(path, limit=limit)
             origin, bound = parents.pop(parent)
+            ready.clear()
             rows = await read(origin, limit=bound)
             if rows is None:
                 return None
@@ -850,15 +941,7 @@ def defer_subtrees(read: ReadTree) -> ReadTree:
             rows = None
         if rows is None:
             return await read(path, limit=limit)
-        base = key.rstrip("/") + "/"
-        direct = [
-            base + name
-            for name, row in rows.items()
-            if "/" not in name and row.type == FileType.DIRECTORY
-        ]
-        children.update(direct)
-        if len(direct) > 1:
-            parents[key] = (path, limit)
+        remember(path, rows, limit)
         first[key] = rows, _cutoff(rows, limit)
         return None
 

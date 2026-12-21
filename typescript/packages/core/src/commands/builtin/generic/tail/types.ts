@@ -38,6 +38,11 @@ export interface FollowFlags {
   readonly pid: number | null
 }
 
+/** Whether a read error ends the command at the current input. */
+export interface TailRead {
+  ends: boolean
+}
+
 export interface TailFlags {
   readonly counts: TailCounts
   readonly quiet: boolean

@@ -1,6 +1,13 @@
 from dataclasses import dataclass
 
 
+@dataclass(slots=True)
+class TailRead:
+    """Whether a read error ends the command at the current input."""
+
+    ends: bool
+
+
 @dataclass(frozen=True, slots=True)
 class TailCounts:
     """``-n``/``-c`` split by the end they count from.

@@ -28,7 +28,9 @@ import {
   type StatFn,
 } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
-import { isFsError, isReadFailure } from '../../../../errors/fs.ts'
+import { classify } from '../../../../errors/classify.ts'
+import { isFsError, isReadFailure, StaleReadError, strerrorOf } from '../../../../errors/fs.ts'
+import { shellQuoteAlways } from '../../../../utils/quote.ts'
 import { operandLines, reportFsError, say, splitOpened } from '../../utils/operands.ts'
 import { chunks } from '../../../../io/cooperative.ts'
 import { checkMemory } from '../../../../io/memory.ts'
@@ -39,8 +41,8 @@ import { StreamRefusal } from '../../../../rs/errors.ts'
 import { loopRefused, refused, scan } from '../../../../rs/scan.ts'
 import { openStream, closeStream } from '../../../../rs/stream.ts'
 import { YieldBudget } from '../../../../io/yield_budget.ts'
-import { progress } from '../../../../rs/select.ts'
-import type { TailCounts, TailFlags } from './types.ts'
+import { progress, skipComplete } from '../../../../rs/select.ts'
+import type { TailCounts, TailFlags, TailRead } from './types.ts'
 import { MAX_WINDOW } from './constants.ts'
 import { recordsFromEnd, tailInput } from './seek.ts'
 import { counted, follow, polledRead, polledStat, polledWindow, unfollowable } from './follow.ts'
@@ -89,9 +91,9 @@ function countsOf(value: JsonValue | undefined): [number | null, number | null] 
 // Whether a read that fails after its operand opened ends tail. GNU tail
 // reads what it prints in one pass under a byte count, from either end, and
 // under -n +1 (or +0), which skips nothing; a read that fails in that pass
-// exits 1 at once, so no later operand opens and nothing is followed. A count
-// of lines from the end, or of lines to skip, reports the failure and goes on
-// to the next operand. Mirrors Python's `_read_ends`.
+// exits 1 at once. A failure counting lines from the end or skipping lines
+// advances to the next operand. Once the skip is complete the same one-pass
+// print starts, even at a chunk boundary. Mirrors Python's `_read_ends`.
 function readEnds(counts: TailCounts): boolean {
   return (
     counts.byteCount !== null ||
@@ -182,7 +184,11 @@ export function parseFlags(bag: Record<string, FlagValue>): TailFlags | IOResult
   }
 }
 
-async function* tail(source: ByteSource, rawCounts: TailCounts): AsyncIterable<Uint8Array> {
+async function* tail(
+  source: ByteSource,
+  rawCounts: TailCounts,
+  status?: TailRead,
+): AsyncIterable<Uint8Array> {
   // The struct is a plain object, so a caller that omits a field — or a
   // JavaScript one that passes something else entirely — supplies undefined,
   // and a bare `!== null` test waves that straight into the first branch,
@@ -234,6 +240,15 @@ async function* tail(source: ByteSource, rawCounts: TailCounts): AsyncIterable<U
       const output = engine.drain()
       if (output.byteLength > 0) yield output
     }
+  } catch (err) {
+    if (
+      status !== undefined &&
+      counts.fromLine !== null &&
+      (isReadFailure(err) || classify(err) === 'EIO')
+    ) {
+      status.ends = skipComplete(engine)
+    }
+    throw err
   } finally {
     await closeStream(engine)
     await input.return?.(undefined)
@@ -241,55 +256,64 @@ async function* tail(source: ByteSource, rawCounts: TailCounts): AsyncIterable<U
 }
 
 // Each opened operand's tail under its header. An unread operand (a
-// directory) prints only its header; a read that fails once the stat passed
-// is reported and the next operand still prints. Mirrors Python's
-// `tail_multi`.
+// directory) prints only its header. A failed read can end the command
+// or allow the next operand to print. Mirrors Python's `tail_multi`.
 async function* tailMulti(
   paths: readonly (PathSpec | string)[],
   read: ReadStreamFn,
-  counts: TailCounts,
   showHeaders: boolean,
   unread: ReadonlyMap<string, string>,
   io: IOResult,
-  selected = false,
-  ends = false,
+  status: TailRead,
 ): AsyncIterable<Uint8Array> {
-  let printed = 0
+  let printed = false
   for (const p of paths) {
     if (typeof p === 'string') {
       await say(io, p)
       continue
     }
-    let pending = showHeaders ? operandHeader(p, printed > 0) : null
+    let pending = showHeaders ? operandHeader(p, printed) : null
     if (unread.has(p.rawPath)) {
       if (pending !== null) {
         yield pending
-        printed++
+        printed = true
       }
       await say(io, unread.get(p.rawPath) ?? '')
       continue
     }
     const source = read(p)
     try {
-      for await (const part of selected ? chunks(source) : tail(source, counts)) {
+      for await (const part of chunks(source)) {
         if (pending !== null) {
           yield pending
+          printed = true
           pending = null
         }
         yield part
       }
-      if (pending !== null) yield pending
-      printed++
-    } catch (err) {
-      if (!isFsError(err)) throw err
-      await reportFsError(io, 'tail', p, err)
-      if (pending !== null && isReadFailure(err)) {
+      if (pending !== null) {
         yield pending
-        printed++
+        printed = true
+      }
+    } catch (err) {
+      let failedRead: boolean
+      if (isFsError(err)) {
+        await reportFsError(io, 'tail', p, err)
+        failedRead = isReadFailure(err)
+      } else if (classify(err) === 'EIO') {
+        const name = isStdin(p) ? 'standard input' : p.rawPath
+        await say(io, `tail: error reading ${shellQuoteAlways(name)}: ${strerrorOf(err)}\n`)
+        io.exitCode = 1
+        if (err instanceof StaleReadError) return
+        failedRead = true
+      } else throw err
+      if (pending !== null && failedRead) {
+        yield pending
+        printed = true
       }
       // A read error in a one-pass print ends tail (readEnds), the later
       // operands unsaid.
-      if (ends && isReadFailure(err)) return
+      if (status.ends && failedRead) return
     } finally {
       await closeQuietly(source)
     }
@@ -305,6 +329,7 @@ async function* tailFile(
   counts: TailCounts,
   box?: { end: number },
   sought?: () => Promise<AsyncIterable<Uint8Array> | null>,
+  status?: TailRead,
 ): AsyncGenerator<Uint8Array> {
   const n = counts.lines ?? 10
   const fromEnd = counts.fromLine === null && counts.fromByte === null
@@ -378,7 +403,7 @@ async function* tailFile(
     for await (const chunk of counted(read(path), box)) void chunk
     return
   }
-  yield* tail(box === undefined ? read(path) : counted(read(path), box), counts)
+  yield* tail(box === undefined ? read(path) : counted(read(path), box), counts, status)
 }
 
 /**
@@ -491,19 +516,26 @@ export async function tailGeneric(
     }
     if (!followed) {
       if (opened.length === 0) return [null, io]
+      const status = { ends }
       return [
         tailMulti(
           order,
           (p) =>
-            tailFile(p, stream, seekSize, readRange, lastLines, counts, undefined, () =>
-              tailInput(ctx, readRange, counts),
+            tailFile(
+              p,
+              stream,
+              seekSize,
+              readRange,
+              lastLines,
+              counts,
+              undefined,
+              () => tailInput(ctx, readRange, counts),
+              status,
             ),
-          counts,
           showHeaders,
           unreadLines,
           io,
-          true,
-          ends,
+          status,
         ),
         io,
       ]

@@ -22,14 +22,8 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 const rg: CommandFn = async (_accessor, paths, texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
-  return rgGeneric(
-    resolved,
-    texts,
-    ctx,
-    files.stat,
-    files.readdir,
-    files.read,
-    searchBinding(files, resolved, ctx),
+  return searchBinding(files, resolved, ctx, (binding) =>
+    rgGeneric(resolved, texts, ctx, files.stat, files.readdir, files.read, binding),
   )
 }
 

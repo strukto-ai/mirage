@@ -129,7 +129,7 @@ describe('dropbox read', () => {
     await account.put('/note.txt', ENC.encode('other bytes!\n'))
     await expect(
       read(accessor, NOTE_PATH, { offset: 6, size: 7, version }, NOTE),
-    ).rejects.toMatchObject({ code: 'EIO' })
+    ).rejects.toMatchObject({ code: 'EIO', name: 'StaleReadError' })
   })
 
   it('downloads through the subfolder mount root', async () => {

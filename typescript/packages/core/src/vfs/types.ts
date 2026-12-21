@@ -42,6 +42,9 @@ export interface Handed {
   // ranged `read`; one that checks it fails with EIO once the file is
   // another version. Python's names `version`.
   readonly version?: string
+  // This reader expects to consume every byte. It may still be cancelled.
+  // Python's read declares the optional keyword consume_all.
+  readonly consumeAll?: boolean
 }
 
 /**

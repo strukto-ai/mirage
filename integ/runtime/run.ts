@@ -24,6 +24,7 @@ import { constants as osConstants } from 'node:os'
 import { MountCore } from '@struktoai/mirage-core/mount/core'
 import { MirageFS } from '@struktoai/mirage-node/fuse/fs'
 import { classify } from '@struktoai/mirage-core/errors/index'
+import { fsError } from '@struktoai/mirage-core/errors/fs'
 import { functionsCli } from '@struktoai/mirage-core/commands/cli/functions/build'
 import { cliSpecFor } from '@struktoai/mirage-core/commands/cli/specs'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -211,6 +212,8 @@ interface MountSpecJson {
   // Names, spelled as `files` spells them, whose stat and read fail the
   // way an upstream 5xx does while the listing still names them.
   failing?: string[]
+  // Names that stat successfully and the byte offset where each read fails with EIO.
+  read_errors?: Record<string, number>
   limits?: Record<string, Record<string, unknown>>
   // The RAM store's own settings, as a mount block's `config` names them.
   config?: { capacity?: number | string }
@@ -1019,14 +1022,17 @@ class FailingRAMVFS extends RAMVFS {
   }
 
   private readonly failing: ReadonlySet<string>
+  private readonly readErrors: ReadonlyMap<string, number>
 
-  constructor(failing: readonly string[]) {
+  constructor(spec: MountSpecJson) {
     super()
-    this.failing = new Set(failing)
+    this.failing = new Set(spec.failing)
+    this.readErrors = new Map(Object.entries(spec.read_errors ?? {}))
   }
 
   override stat(path: PathSpec): Promise<FileStat> {
-    if (this.fails(path)) return Promise.reject(new Error('upstream 502 Bad Gateway'))
+    if (this.failing.has(this.key(path)))
+      return Promise.reject(new Error('upstream 502 Bad Gateway'))
     return super.stat(path)
   }
 
@@ -1036,12 +1042,30 @@ class FailingRAMVFS extends RAMVFS {
     offset = 0,
     size: number | null = null,
   ): ReturnType<RAMVFS['read']> {
-    if (this.fails(path)) return Promise.reject(new Error('upstream 502 Bad Gateway'))
-    return super.read(path, handed, offset, size)
+    const name = this.key(path)
+    if (this.failing.has(name)) return Promise.reject(new Error('upstream 502 Bad Gateway'))
+    const end = this.readErrors.get(name)
+    if (end === undefined || (size !== null && offset + size <= end)) {
+      return super.read(path, handed, offset, size)
+    }
+    if (offset >= end) return Promise.reject(fsError(path, 'EIO'))
+    return this.readPrefix(path, handed, offset, end - offset)
   }
 
-  private fails(path: PathSpec): boolean {
-    return this.failing.has(path.vfsPath.split('/').filter(Boolean).join('/'))
+  private async *readPrefix(
+    path: PathSpec,
+    handed: Handed | undefined,
+    offset: number,
+    size: number,
+  ): AsyncIterable<Uint8Array> {
+    const data = await super.read(path, handed, offset, size)
+    if (data instanceof Uint8Array) yield data
+    else yield* data
+    throw fsError(path, 'EIO')
+  }
+
+  private key(path: PathSpec): string {
+    return path.vfsPath.split('/').filter(Boolean).join('/')
   }
 }
 
@@ -1051,7 +1075,9 @@ async function buildVfs(spec: MountSpecJson, runId: string): Promise<BaseVFS> {
   if (spec.vfs === 'sizeless') return new SizelessRAMVFS()
   if (spec.vfs === 'ram') {
     const vfs =
-      spec.failing !== undefined ? new FailingRAMVFS(spec.failing) : new RAMVFS(spec.config ?? {})
+      spec.failing !== undefined || spec.read_errors !== undefined
+        ? new FailingRAMVFS(spec)
+        : new RAMVFS(spec.config ?? {})
     if (spec.generated_files !== undefined) {
       vfs.loadState({
         type: 'ram',

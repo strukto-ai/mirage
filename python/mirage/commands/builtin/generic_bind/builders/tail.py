@@ -43,6 +43,7 @@ async def tail(
     resolved = await resolve_or_empty(files, paths)
     counts = parsed.counts
     n = counts.lines if counts.lines is not None else 10
+    count = counts.byte_count if counts.byte_count is not None else n
     if (
         not parsed.follow
         and counts.byte_count is None
@@ -62,7 +63,9 @@ async def tail(
         (files.read if files.answers("read_range") else None),
         (files.last_lines if files.answers("last_lines") else None),
         (files.follow if files.answers("follow") else None),
-        size_of=file_size(files, ctx, opened=True),
+        size_of=file_size(
+            files, ctx, opened=True, seeking=not parsed.follow and count != 0
+        ),
     )
 
 

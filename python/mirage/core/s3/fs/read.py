@@ -34,8 +34,7 @@ from mirage.core.s3.client import (
 from mirage.core.s3.constants import BATCH_READS, ERROR_CODE
 from mirage.core.s3.driver import DRIVER, _quoted, meta_of
 from mirage.core.s3.types import S3Conn
-from mirage.errors.fs import eacces, enoent, fs_error
-from mirage.errors.types import FsCondition
+from mirage.errors.fs import StaleReadError, eacces, enoent
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.stream import slice_stream
 from mirage.io.types import materialize
@@ -150,7 +149,7 @@ async def read(
         if "IfMatch" in kwargs and (
             is_condition_lost(exc) or is_not_found(exc)
         ):
-            raise fs_error(virtual, FsCondition.EIO) from exc
+            raise StaleReadError(path_spec) from exc
         if (
             hasattr(exc, "response")
             and exc.response.get("Error", {}).get("Code") == "NoSuchKey"

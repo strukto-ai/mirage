@@ -9,7 +9,8 @@ from mirage.commands.builtin.generic.tail.tail import (
 from mirage.commands.builtin.generic.tail.types import TailFlags
 from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
-from mirage.errors.fs import eacces, efbig, enoent
+from mirage.errors.fs import StaleReadError, eacces, efbig, enoent, fs_error
+from mirage.errors.types import FsCondition
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
@@ -374,6 +375,35 @@ async def test_tail_reports_a_failed_operand_and_prints_the_next(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stale", [False, True])
+async def test_tail_line_mode_stops_only_on_a_lost_version(stale):
+    asked = []
+
+    async def last_lines(p: PathSpec, n: int) -> bytes:
+        asked.append(p.virtual)
+        if p.virtual == "/bad":
+            if stale:
+                raise StaleReadError(p)
+            raise fs_error(p, FsCondition.EIO)
+        return b"ok\n"
+
+    fs = _Growing({"/bad": b"", "/good": b""})
+    stream, io = await _tail_generic(
+        _paths("/bad", "/good"),
+        [],
+        Context(flags={"lines": "1"}),
+        fs.stat,
+        fs.read,
+        last_lines=last_lines,
+    )
+    expected = b"" if stale else b"==> /bad <==\n\n==> /good <==\nok\n"
+    assert await _drain(stream) == expected
+    assert asked == (["/bad"] if stale else ["/bad", "/good"])
+    assert io.exit_code == 1
+    assert io.stderr == b"tail: error reading '/bad': Input/output error\n"
+
+
+@pytest.mark.asyncio
 async def test_retry_without_follow_warns_and_tails_anyway():
     # Pinned on coreutils 9.7: the warning comes first, the tail is
     # printed as if --retry were not there, and the status is the
@@ -560,6 +590,32 @@ async def test_tail_reuses_only_the_windows_that_fit(size, room, reread):
     assert io.exit_code == 0
     assert fs.ranged == size + reread
     assert fs.whole_reads == 0
+
+
+@pytest.mark.asyncio
+async def test_tail_separates_the_next_header_after_a_failed_reread():
+    fs = _Growing({"/bad": b"x\nshown" + b"a" * CHUNK_SIZE, "/good": b"ok\n"})
+
+    async def ranged(p, *, offset, size):
+        if offset and fs.windows:
+            raise fs_error(p, FsCondition.EIO)
+        async for part in fs.read_range(p, offset, size):
+            yield part
+
+    stream, io = await _tail_generic(
+        _paths("/bad", "/good"),
+        [],
+        Context(flags={"lines": "1"}),
+        fs.stat,
+        fs.read,
+        ranged,
+    )
+    out = await run_with_memory(
+        MemoryBudget(CHUNK_SIZE, lambda: 0), _drain(stream)
+    )
+    assert out == b"==> /bad <==\nshown\n==> /good <==\nok\n"
+    assert io.exit_code == 1
+    assert io.stderr == b"tail: error reading '/bad': Input/output error\n"
 
 
 @pytest.mark.asyncio

@@ -103,6 +103,141 @@
       ]
     },
     {
+      "id": "rg_reports_an_unreadable_file_after_a_pipe_closes",
+      "world": {
+        "machines": {},
+        "mounts": {
+          "/tree": {
+            "vfs": "ram",
+            "files": {
+              "z/locked": "ada\n"
+            }
+          }
+        },
+        "policies": [
+          {
+            "name": "seal_reads",
+            "suffix": "/locked",
+            "allow_metadata": true
+          }
+        ]
+      },
+      "steps": [
+        {
+          "command": "printf 'ada%065536d\\n' 0 > /tree/a",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "rg -j1 ada /tree | head -c 1; echo \"${PIPESTATUS[*]}\"",
+          "expect": {
+            "exit": 0,
+            "stdout": "/2 0\n",
+            "stderr": "rg: /tree/z/locked: Permission denied (os error 13)\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tail_reports_a_failed_read_after_a_successful_stat",
+      "world": {
+        "machines": {},
+        "mounts": {
+          "/api": {
+            "vfs": "ram",
+            "files": {
+              "note": "abcde",
+              "good": "first\nsecond\n"
+            },
+            "read_errors": {
+              "note": 0
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "stat -c %s /api/note",
+          "expect": {
+            "exit": 0,
+            "stdout": "5\n",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "tail -c 2 /api/note",
+          "expect": {
+            "exit": 1,
+            "stdout": "",
+            "stderr": "tail: error reading '/api/note': Input/output error\n"
+          }
+        },
+        {
+          "command": "tail -n +2 /api/note /api/good",
+          "expect": {
+            "exit": 1,
+            "stdout": "==> /api/note <==\n\n==> /api/good <==\nsecond\n",
+            "stderr": "tail: error reading '/api/note': Input/output error\n"
+          }
+        },
+        {
+          "command": "tail -n +1 /api/note /api/good",
+          "expect": {
+            "exit": 1,
+            "stdout": "==> /api/note <==\n",
+            "stderr": "tail: error reading '/api/note': Input/output error\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tail_continues_after_read_error_only_while_skipping_lines",
+      "world": {
+        "machines": {},
+        "mounts": {
+          "/": {
+            "vfs": "ram",
+            "files": {
+              "bad": "skip\nshown\nhidden\n",
+              "good": "first\nsecond\nthird\nfourth\n"
+            },
+            "read_errors": {
+              "bad": 11
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "tail -n +2 /bad /good",
+          "expect": {
+            "exit": 1,
+            "stdout": "==> /bad <==\nshown\n",
+            "stderr": "tail: error reading '/bad': Input/output error\n"
+          }
+        },
+        {
+          "command": "tail -n +3 /bad /good",
+          "expect": {
+            "exit": 1,
+            "stdout": "==> /bad <==\n",
+            "stderr": "tail: error reading '/bad': Input/output error\n"
+          }
+        },
+        {
+          "command": "tail -n +4 /bad /good",
+          "expect": {
+            "exit": 1,
+            "stdout": "==> /bad <==\n\n==> /good <==\nfourth\n",
+            "stderr": "tail: error reading '/bad': Input/output error\n"
+          }
+        }
+      ]
+    },
+    {
       "id": "recursive_rm_reports_only_first_mount_boundaries",
       "world": {
         "machines": {},

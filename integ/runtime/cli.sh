@@ -199,10 +199,9 @@ cli_expressible() {
   local case_json="$1"
   jq -e '
     (has("sdk_only") | not)
-    and ((.world.mounts // {"/ram": {"vfs": "ram"}})
-      | to_entries | all(.value.vfs == "ram"))
-    and (((.world.mounts // {}) | to_entries) | all(.value.generated_files == null))
-    and (((.world.mounts // {}) | to_entries) | all(.value.failing == null))
+    and ((.world.mounts // {}) | all(.[];
+      .vfs == "ram" and .generated_files == null
+      and .failing == null and .read_errors == null))
     and (.world.read_control == null)
     and (((.world.builtin_clis // []) | length) == 0)
     and (.world.vfs_md == null)

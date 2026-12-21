@@ -914,6 +914,8 @@ interface Call {
   write: boolean
   /** Whether a read is answered as it is pulled. */
   stream: boolean
+  /** The reader intends to drain this stream. */
+  consumeAll?: boolean
   /** Whether a read skips the file cache, neither served from it nor kept in it. */
   direct: boolean
   /**
@@ -930,6 +932,8 @@ interface Call {
    * the two.
    */
   fresh: boolean
+  /** A size check may use this command's live fingerprinted stat under the same writer hold. */
+  reuseProbe?: boolean
   /**
    * The path before a link at its final name was followed, the one a
    * listing's names are spelled under; null when nothing was followed.
@@ -1031,14 +1035,22 @@ function names(call: Call, caller: Caller | null): boolean {
  * What the freshness probe of the running command got from the backend for a
  * stat's path, null when it asked nothing. Under `read: fresh` the probe
  * already asked the backend about the command's operand; asking again resolves
- * through listings the command has not re-checked. A stat that asks for what
- * the backend holds now (`fresh`) is the probe's own question, so it is asked.
+ * through listings the command has not re-checked. A fresh stat asks again
+ * unless a size check can pin the read to this command's probe. A cache drop
+ * or a write retires that probe before it can answer.
  * Mirrors Python's `_probed`.
  */
 function probed(call: Call, mount: MountEntry): FileStat | null {
   const manager = mount.cacheManager
-  if (call.name !== 'stat' || call.fresh || manager === null) return null
-  return manager.probedStat(call.path)
+  if (call.name !== 'stat' || manager === null) return null
+  if (
+    call.fresh &&
+    !(call.reuseProbe && mount.vfs.pinsRanges() && mount.readsRanges(call.path.virtual))
+  )
+    return null
+  const row = manager.probedStat(call.path)
+  if (call.fresh && !row?.fingerprint) return null
+  return row
 }
 
 /**
@@ -1427,15 +1439,25 @@ export class Dispatcher {
       kwargs = { ...kwargs }
       delete kwargs.retained
     }
-    const { stream, direct, warm, fresh, ...own } = (kwargs ?? {}) as {
+    const {
+      stream,
+      consume_all: consumeAll,
+      direct,
+      warm,
+      fresh,
+      reuse_probe: reuseProbe,
+      ...own
+    } = (kwargs ?? {}) as {
       stream?: unknown
+      consume_all?: unknown
       direct?: unknown
       warm?: unknown
       fresh?: unknown
+      reuse_probe?: unknown
     }
     if (name === 'read' && (stream !== undefined || direct !== undefined || warm !== undefined))
       kwargs = own
-    if (name === 'stat' && fresh !== undefined) kwargs = own
+    if (name === 'stat' && (fresh !== undefined || reuseProbe !== undefined)) kwargs = own
     if (name === 'read_many') {
       const { paths, first_lines, last_lines } = (kwargs ?? {}) as {
         paths?: PathSpec[]
@@ -1523,9 +1545,11 @@ export class Dispatcher {
     )
     call.egress = egressOwner
     call.stream = name === 'read' && stream === true
+    call.consumeAll = call.stream && consumeAll === true
     call.direct = name === 'read' && direct === true
     call.warm = isWarm
     call.fresh = name === 'stat' && fresh === true
+    call.reuseProbe = call.fresh && reuseProbe === true
     call.seat = name === 'write' ? seat : null
     await this.refuseRename(call)
     if (report) report.path = call.path.virtual
@@ -3544,7 +3568,7 @@ export class Dispatcher {
   ): Promise<AsyncIterable<Uint8Array>> {
     const open = (): Promise<readonly [AsyncIterable<Uint8Array>, OpRecord[]]> =>
       commandRecords((mine) =>
-        Promise.resolve([mount.readStream(scope, this.access), mine] as const),
+        Promise.resolve([mount.readStream(scope, this.access, call.consumeAll), mine] as const),
       )
     if (filler !== null && mount.livePipe(scope.virtual, this.access) === null) {
       const [stream, records, joined] = await filler.fillStream(

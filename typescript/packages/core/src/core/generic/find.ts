@@ -247,7 +247,11 @@ export class TreeCursor {
    * than `lookahead` descendants separate siblings, list just their parent.
    * Keep the descendants and the stream for the next level.
    */
-  levels(fallback: WalkFindDeps['readdir'], lookahead: number): WalkFindDeps['readdir'] {
+  levels(
+    fallback: WalkFindDeps['readdir'],
+    lookahead: number,
+    markDirs = true,
+  ): WalkFindDeps['readdir'] {
     const waiting = new Map<string, [string, FileStat][]>()
     let held = 0
     let failed = false
@@ -309,7 +313,7 @@ export class TreeCursor {
       if (overflow || failed) return fallback(path, nofollow, limit)
       return rows.map(([rel, row]) => {
         const name = `${this.root}/${rel}`
-        if (row.type === FileType.DIRECTORY) return name + '/'
+        if (markDirs && row.type === FileType.DIRECTORY) return name + '/'
         this.rows.set(name, row)
         return name
       })

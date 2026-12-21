@@ -197,7 +197,9 @@ class TreeCursor:
 
         return stat
 
-    def levels(self, fallback: ReaddirFn, lookahead: int) -> ReaddirFn:
+    def levels(
+        self, fallback: ReaddirFn, lookahead: int, *, mark_dirs: bool = True
+    ) -> ReaddirFn:
         """Give a capped walk complete sibling lists before it descends.
 
         Hold at most `lookahead` descendants beyond the current listing.
@@ -208,6 +210,7 @@ class TreeCursor:
         Args:
             fallback (ReaddirFn): ordinary one-level listing.
             lookahead (int): maximum pending descendant rows.
+            mark_dirs (bool): mark directories with a slash or keep their stat.
         """
         waiting: dict[str, list[tuple[str, FileStat]]] = {}
         held = 0
@@ -275,7 +278,7 @@ class TreeCursor:
             names = []
             for rel, row in rows:
                 name = f"{self._root}/{rel}"
-                if row.type == FileType.DIRECTORY:
+                if mark_dirs and row.type == FileType.DIRECTORY:
                     names.append(name + "/")
                 else:
                     self._rows[name] = row

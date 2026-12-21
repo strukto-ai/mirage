@@ -57,11 +57,12 @@ from mirage.commands.builtin.utils.links import (
 from mirage.commands.config import Context, WalkCharge
 from mirage.commands.errors import UsageError
 from mirage.context.session_context import current_caller
+from mirage.core.generic.find import TreeCursor
 from mirage.errors.fs import is_confirmed_missing
 from mirage.errors.types import WalkLimitError
 from mirage.io.memory import memory_room
-from mirage.io.stream import close_quietly, ensure_stream
-from mirage.io.types import ByteSource
+from mirage.io.stream import OutputStream, close_quietly, ensure_stream
+from mirage.io.types import ByteSource, IOResult
 from mirage.io.yield_budget import YieldBudget
 from mirage.observe.context import revision_for
 from mirage.policy.errors import PolicyDenied
@@ -70,7 +71,9 @@ from mirage.types import (
     FileStat,
     FileType,
     PathSpec,
+    ReaddirFn,
     ReadStreamFn,
+    StatFn,
 )
 from mirage.utils.encoding import bom_of
 from mirage.utils.filetype import get_extension, name_matches
@@ -86,6 +89,7 @@ from mirage.view.types import LinkView, MountView
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
 from mirage.workspace.dispatcher.search_batch import FileBatch
 from mirage.workspace.files import reader_of
+from mirage.workspace.planner.constants import WALK_ROWS
 from mirage.workspace.planner.walk import defer_subtrees, tree_walk
 
 logger = logging.getLogger(__name__)
@@ -996,15 +1000,98 @@ def search_lookup(files: CommandFiles, ctx: Context) -> SearchLookup:
     return "none"
 
 
-def search_binding(
-    files: CommandFiles, paths: list[PathSpec], ctx: Context
-) -> SearchBinding | None:
+class SearchWalk:
+    """Own a search's optional listing stream until its output closes."""
+
+    cursor: TreeCursor | None = None
+    enabled = False
+
+    async def close(self) -> None:
+        if self.cursor is not None:
+            await self.cursor.close()
+
+    def readers(
+        self,
+        files: CommandFiles,
+        root: str,
+        limit: int,
+        readdir: ReaddirFn,
+        stat: StatFn,
+    ) -> tuple[ReaddirFn, StatFn]:
+        self.enabled = True
+        listed = readdir
+        stated = stat
+
+        async def below(
+            path: PathSpec,
+            limit: int | None = None,
+            level: bool = False,
+            *,
+            remaining_depth: int = 1,
+        ) -> dict[str, FileStat] | None:
+            if not level and path.virtual == root:
+                return None
+            return await files.read_tree(
+                path, limit, level, remaining_depth=remaining_depth
+            )
+
+        async def listing(path: PathSpec) -> list[str]:
+            nonlocal listed, stated
+            if path.virtual == root:
+                if self.cursor is not None:
+                    return await readdir(path)
+                try:
+                    batches = await files.walk_tree(path, limit)
+                except (
+                    PermissionError,
+                    FileNotFoundError,
+                    NotADirectoryError,
+                ) as exc:
+                    logger.debug("no streamed search of %s: %s", root, exc)
+                    batches = None
+                if batches is not None:
+                    level, level_stat = tree_walk(
+                        below, files.readdir, files.stat
+                    )
+                    self.cursor = TreeCursor(root, batches)
+                    listed = self.cursor.levels(
+                        level, WALK_ROWS, mark_dirs=False
+                    )
+                    stated = self.cursor.stat(level_stat)
+            return await listed(path)
+
+        async def entry(path: PathSpec) -> FileStat:
+            return await stated(path)
+
+        return listing, entry
+
+
+async def search_binding(
+    files: CommandFiles,
+    paths: list[PathSpec],
+    ctx: Context,
+    run: Callable[
+        [SearchBinding | None], Awaitable[tuple[ByteSource | None, IOResult]]
+    ],
+) -> tuple[ByteSource | None, IOResult]:
+    """Keep a deferred listing alive across sorting and streamed output."""
     if not paths:
-        return None
+        return await run(None)
     lookup = search_lookup(files, ctx)
-    return SearchBinding(
-        lookup, partial(search_inputs, files, paths, ctx, lookup)
+    walk = SearchWalk()
+    binding = SearchBinding(
+        lookup, partial(search_inputs, files, paths, ctx, lookup, walk)
     )
+    try:
+        output, io = await run(binding)
+    except BaseException:
+        await walk.close()
+        raise
+    if walk.enabled:
+        if output is not None and not isinstance(output, bytes):
+            return OutputStream(aiter(output), walk.close), io
+        await walk.close()
+    return output, io
 
 
 async def search_inputs(
@@ -1012,6 +1099,7 @@ async def search_inputs(
     paths: list[PathSpec],
     ctx: Context,
     lookup: SearchLookup,
+    walk: SearchWalk,
     f: GrepFlags | RgFlags,
     hints: CompiledHints | None,
     fixed_pattern: str | None,
@@ -1049,6 +1137,16 @@ async def search_inputs(
         else None
     )
 
+    # A names-only walk can skip entire hidden folders. Keep those and
+    # explicit directory exclusions out of the cursor's lookahead.
+    # Whole-file batches also need the listing order across siblings.
+    paged = files.answers("walk_tree")
+    if isinstance(f, RgFlags) and f.list_files:
+        paged = paged and f.hidden
+    elif files.answers("batches_whole_files"):
+        paged = False
+    if grep is not None and grep.filters.exclude_dir:
+        paged = False
     missing: dict[str, OSError] = {}
     refusals: dict[str, str] = {}
 
@@ -1061,7 +1159,9 @@ async def search_inputs(
     ) -> SearchInputs:
         read_tree = files.read_tree
         if early and whole and subtree_limit is None:
-            read_tree = defer_subtrees(read_tree)
+            read_tree = defer_subtrees(
+                read_tree, streamed=files.walk_tree if paged else None
+            )
         readdir, stat = tree_walk(
             read_tree,
             files.readdir,
@@ -1070,6 +1170,27 @@ async def search_inputs(
             subtree_limit=subtree_limit,
             listing_for=listing,
         )
+
+        if (
+            whole
+            and not early
+            and listing is None
+            and len(paths) == 1
+            and subtree_limit is None
+            and paged
+            and paths[0].dotted is None
+            and _refusable(paths[0], links_of(ctx))
+        ):
+            root = paths[0].virtual
+            table = links_of(ctx)
+            view = mounts_of(ctx)
+            limit = view.walk_limit(root) if view and view.walk_limit else -1
+            if limit > WALK_ROWS and (
+                table is None or not table.subtree(root)
+            ):
+                readdir, stat = walk.readers(
+                    files, root, limit + 1, readdir, stat
+                )
 
         async def stated(path: PathSpec) -> FileStat:
             absent = missing.get(path.virtual)

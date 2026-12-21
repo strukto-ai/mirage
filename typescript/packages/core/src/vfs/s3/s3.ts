@@ -97,6 +97,16 @@ export class S3VFS extends BaseVFS<S3Accessor> {
   override readonly individualStatRequests: boolean = true
   override readonly concurrentReads: number = CONCURRENT_READS
 
+  /** @internal Only the built-in, signed GET sends the stat's If-Match. */
+  override pinsRanges(): boolean {
+    return !this.presigned && this.read === S3VFS.prototype.read
+  }
+
+  /** @internal An override may serve whole files, too. */
+  override windowedBatchesOnly(): boolean {
+    return this.readMany === S3VFS.prototype.readMany
+  }
+
   /**
    * The endpoint this mount's writes go to, for its write-condition row: the
    * config's. The node mount also reads the environment. Mirrors Python's
@@ -131,7 +141,8 @@ export class S3VFS extends BaseVFS<S3Accessor> {
   ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
     // The root names no object: a GET of the bare bucket answers its listing.
     if (stripSlash(path.mountPath) === '') throw eisdir(path)
-    if (offset === 0 && size === null) return s3Stream(this.accessor, path)
+    if (offset === 0 && size === null)
+      return s3Stream(this.accessor, path, undefined, handed?.consumeAll)
     return s3ReadRange(this.accessor, path, offset, size, handed?.version ?? null)
   }
 

@@ -122,6 +122,21 @@ class MissingPathError(FileNotFoundError):
         self.path = path
 
 
+class StaleReadError(OSError):
+    """EIO when a read cannot continue at the version it started on.
+
+    Args:
+        path (PathSpec): the file whose version was lost.
+    """
+
+    def __init__(self, path: PathSpec) -> None:
+        super().__init__(
+            posix_errno(FsCondition.EIO),
+            posix_phrase(FsCondition.EIO),
+            path.virtual,
+        )
+
+
 class _ConfirmedMissing(FileNotFoundError):
     current: Callable[[], bool]
 

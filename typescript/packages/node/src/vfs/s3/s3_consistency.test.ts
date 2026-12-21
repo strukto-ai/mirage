@@ -81,6 +81,41 @@ describe('S3 cache consistency (mocked)', () => {
     mock.restore()
   })
 
+  it.each([
+    ['tail -c 2', false, 0, 'de'],
+    ['tail -c 2', true, 1, ''],
+    ['wc -c', true, 0, '7 /s3/sized.txt\n'],
+  ] as const)(
+    'only a version-bound seek reuses the first HEAD (%s, changed=%s)',
+    async (command, changed, code, expected) => {
+      const key = 'sized.txt'
+      mock.store.set(BUCKET, key, ENC.encode('abcde'))
+      const vfs = new S3VFS(makeConfig())
+      const stat = vfs.stat.bind(vfs)
+      vi.spyOn(vfs, 'stat').mockImplementationOnce(async (path) => {
+        const row = await stat(path)
+        if (changed) mock.store.set(BUCKET, key, ENC.encode('abcdefg'))
+        return row
+      })
+      const ws = new Workspace({ '/s3/': vfs })
+      try {
+        mock.resetCalls()
+        const result = await ws.shell(`${command} /s3/${key}`)
+        expect([result.exitCode, DEC.decode(result.stdout)]).toEqual([code, expected])
+        if (code)
+          expect(DEC.decode(result.stderr)).toBe(
+            `tail: error reading '/s3/${key}': Input/output error\n`,
+          )
+        if (!changed) {
+          expect(mock.commandCalls(HeadObjectCommand)).toBe(1)
+          expect(mock.commandCalls(GetObjectCommand)).toBe(1)
+        }
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
   // Twin of tests/core/s3/fs/test_read.py's
   // test_a_cached_copy_answers_a_window_only_of_its_version: a cached copy
   // answers a window held to a version only when it is that version. Once the
@@ -545,11 +580,11 @@ describe('S3 cache consistency (mocked)', () => {
   })
 
   it.each([
-    ['tail -n +1', 'hello', 1],
-    ['tail -c +2', 'ello', 1],
-    ['tail -c 3', 'llo', 2],
-    ['tail -z -n 1', 'hello', 2],
-  ] as const)('%s verifies the size only for a seek', async (command, expected, heads) => {
+    ['tail -n +1', 'hello'],
+    ['tail -c +2', 'ello'],
+    ['tail -c 3', 'llo'],
+    ['tail -z -n 1', 'hello'],
+  ] as const)('%s uses one HEAD even for a version-bound seek', async (command, expected) => {
     mock.store.set(BUCKET, 'log', ENC.encode('hello'))
     const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) }, { mode: MountMode.READ })
     try {
@@ -560,7 +595,7 @@ describe('S3 cache consistency (mocked)', () => {
         0,
         '',
       ])
-      expect(mock.commandCalls(HeadObjectCommand)).toBe(heads)
+      expect(mock.commandCalls(HeadObjectCommand)).toBe(1)
     } finally {
       await ws.close()
     }
