@@ -178,19 +178,26 @@ the requested scope. Appending another mount's output could break the JSON.
 If a command names paths on multiple mounts with incompatible command
 specifications, the shell can reject the invocation.
 
+A rule that blocks directory walks alone may still allow a custom
+`grep -r` to run.
+
 ### When to register a custom command
 
-Give a service-specific operation a distinct name so agents can still use
-the builtin. For example, a document database could offer a `catalog-search`
-command that ranks results by relevance.
+Use VFS methods to expose files and custom commands to let agents create
+or transform them with your service. For example, a studio could mount
+its assets at `/studio` and register the following commands for agents
+working in that directory.
 
-```bash
-grep -ri "quarterly revenue" /notes
-catalog-search --limit 10 "quarterly revenue"
-```
+| Task | Example command |
+| --- | --- |
+| Mix narration and music into a soundtrack | `mix-audio voice.wav music.wav -o mix.wav` |
+| Cut a 15-second clip from a video | `trim-video --start 80s --duration 15s demo.mp4 -o clip.mp4` |
+| Pack game animation frames into a sprite sheet | `pack-sprites run/ -o run.png` |
+| Render a preview of a 3D model | `render-preview --view isometric robot.glb -o robot.png` |
 
-You can grant permission to run each command separately. A rule that blocks
-directory walks alone may still allow a custom `grep -r` to run.
+Your service defines the options and writes the output files. You can grant
+permission to run each command separately, so an agent that renders previews
+doesn't need access to the video editor.
 
 ## Optional methods
 
