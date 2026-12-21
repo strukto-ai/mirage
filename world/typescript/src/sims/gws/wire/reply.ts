@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { rangeReply } from '../../../engine/index.ts'
 import type { Headers, JsonValue, Reply } from '../../../engine/index.ts'
 
 export function ok(body: JsonValue): Reply {
@@ -63,21 +64,7 @@ export function header(headers: Headers, name: string): string {
 // while moving every byte. A window starting past EOF is a 416, which the
 // ops factory turns back into the empty read POSIX expects.
 export function media(content: Buffer, range: string): Reply {
-  const octet = 'application/octet-stream'
-  if (!range.startsWith('bytes=')) {
-    return { status: 200, body: content, headers: { 'Content-Type': octet } }
-  }
-  const [startText, endText] = range.slice('bytes='.length).split('-')
-  const start = startText === '' ? 0 : Number(startText)
-  const end = endText === undefined || endText === '' ? content.length : Number(endText) + 1
-  if (start >= content.length) {
-    return { status: 416, body: Buffer.alloc(0), headers: { 'Content-Type': octet } }
-  }
-  return {
-    status: 206,
-    body: content.subarray(start, Math.min(end, content.length)),
-    headers: { 'Content-Type': octet },
-  }
+  return rangeReply(range === '' ? {} : { range }, content)
 }
 
 // The 404 the old single-function router ended with, kept verbatim so a

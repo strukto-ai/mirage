@@ -73,6 +73,23 @@ export function argsOf(ctx: Ctx): URLSearchParams {
   return out
 }
 
+function isFormUrlEncoded(headers: Record<string, string | string[] | undefined>): boolean {
+  const type = headers['content-type']
+  const contentType = Array.isArray(type) ? type[0] : type
+  return contentType?.startsWith('application/x-www-form-urlencoded') ?? false
+}
+
+export function requestTokenReadsBody(
+  headers: Record<string, string | string[] | undefined>,
+  url: URL,
+): boolean {
+  const auth = headers.authorization
+  const header = Array.isArray(auth) ? auth[0] : auth
+  if (header?.startsWith('Bearer ')) return false
+  if (url.searchParams.get('token') !== null) return false
+  return isFormUrlEncoded(headers)
+}
+
 export function requestToken(
   headers: Record<string, string | string[] | undefined>,
   url: URL,
@@ -81,11 +98,9 @@ export function requestToken(
   const auth = headers.authorization
   const header = Array.isArray(auth) ? auth[0] : auth
   if (header?.startsWith('Bearer ')) return header.slice(7)
-  const type = headers['content-type']
-  const contentType = Array.isArray(type) ? type[0] : type
   return (
     url.searchParams.get('token') ??
-    (contentType?.startsWith('application/x-www-form-urlencoded')
+    (isFormUrlEncoded(headers)
       ? new URLSearchParams(body.toString('utf8')).get('token')
       : undefined) ??
     undefined

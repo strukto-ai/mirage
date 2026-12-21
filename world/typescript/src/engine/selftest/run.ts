@@ -15,6 +15,7 @@
 import { runFaultTests } from './faults.ts'
 import { runHoldTests } from './holds.ts'
 import { runClockTests } from './clock.ts'
+import { runProfileTests } from './profile.ts'
 import { runRangeTests } from './range.ts'
 import { runRequestTests } from './requests.ts'
 import { runRowsTests } from './rows.ts'
@@ -1231,6 +1232,7 @@ await main()
 await runLifecycleTests()
 await runFaultTests()
 await runRequestTests()
+await runProfileTests()
 await runClockTests()
 runRangeTests()
 await runRowsTests()

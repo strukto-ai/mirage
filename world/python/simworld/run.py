@@ -167,6 +167,39 @@ class Account:
             "POST", "/_world/requests", json={"headers": list(headers)}
         )
 
+    async def request_report(self) -> dict[str, Any]:
+        """Full accounting report for requests made since recording started."""
+        report: dict[str, Any] = await self.call("GET", "/_world/requests")
+        return report
+
+    async def stop_requests(self) -> dict[str, Any]:
+        """Stop recording requests and return the final accounting report."""
+        report: dict[str, Any] = await self.call("DELETE", "/_world/requests")
+        return report
+
+    async def set_profile(self, profile: Mapping[str, Any]) -> dict[str, Any]:
+        """Replace the tenant's pass-through delivery profile.
+
+        Args:
+            profile (Mapping[str, Any]): default and/or per-route delivery
+                rules.
+        """
+        done = await self.call("POST", "/_world/profile", json=dict(profile))
+        saved: dict[str, Any] = done["profile"]
+        return saved
+
+    async def profile(self) -> dict[str, Any] | None:
+        """The tenant's active pass-through delivery profile, or None."""
+        done = await self.call("GET", "/_world/profile")
+        active: dict[str, Any] | None = done["profile"]
+        return active
+
+    async def clear_profile(self) -> dict[str, Any] | None:
+        """Clear the tenant's delivery profile and return the previous one."""
+        done = await self.call("DELETE", "/_world/profile")
+        previous: dict[str, Any] | None = done["profile"]
+        return previous
+
     async def requests(self) -> list[str]:
         """The requests made since recording started, as ``METHOD path``
         and then ``name=value`` for each kept header a request carried."""

@@ -153,6 +153,11 @@ export function resolveTenant(
   return token !== undefined && NAME_RE.test(token) ? token : DEFAULT_TENANT
 }
 
+function authToken(headers: Headers): string | undefined {
+  const auth = headerValue(headers, 'authorization')
+  return /^(?:Bearer|token)\s+(\S+)$/i.exec(auth ?? '')?.[1]
+}
+
 // Opt-in credential transport: named captures keep the private run separate
 // from a vendor-visible tenant. Explicit path/header/query selectors win.
 export function resolveIdentity(
@@ -162,8 +167,7 @@ export function resolveIdentity(
   fromPath?: string,
   requestToken?: string,
 ): { run: string; tenant: string } {
-  const auth = headerValue(headers, 'authorization')
-  const token = /^(?:Bearer|token)\s+(\S+)$/i.exec(auth ?? '')?.[1] ?? requestToken
+  const token = authToken(headers) ?? requestToken
   const groups =
     config.runTokenPattern === '' || token === undefined
       ? undefined
@@ -181,4 +185,44 @@ export function resolveIdentity(
         (config.tenantHeader ? headerValue(headers, config.tenantHeader) : undefined),
     ),
   }
+}
+
+function patternCapturesTenant(pattern: string): boolean {
+  const groups = new RegExp(`(?:${pattern})|`).exec('')?.groups
+  return groups !== undefined && Object.hasOwn(groups, 'tenant')
+}
+
+// Whether `resolveIdentity` could change its `(run, tenant)` result if a
+// non-undefined `requestToken` were supplied from the request body. Shares the
+// exact selector precedence with `resolveIdentity` and `resolveTenant` (in
+// particular `Authorization: token ...` satisfies `authToken` but NOT `bearer`,
+// and a run-only `runTokenPattern` cannot supply `groups.tenant`).
+export function identityNeedsRequestToken(
+  config: SimConfig,
+  headers: Headers,
+  url: URL,
+  fromPath?: string,
+): boolean {
+  const fromAuth = authToken(headers)
+  const groupsFromAuth =
+    config.runTokenPattern === '' || fromAuth === undefined
+      ? undefined
+      : new RegExp(config.runTokenPattern).exec(fromAuth)?.groups
+  const groupsCouldUseRequestToken = config.runTokenPattern !== '' && fromAuth === undefined
+  const hasExplicitRun =
+    fromPath !== undefined ||
+    headerValue(headers, RUN_HEADER) !== undefined ||
+    (url.searchParams.get(RUN_QUERY) ?? '') !== ''
+  if (groupsCouldUseRequestToken && !hasExplicitRun) return true
+  if (config.tenantKind === 'none') return false
+  const hasSimworldTenant =
+    headerValue(headers, TENANT_HEADER) !== undefined ||
+    (url.searchParams.get(TENANT_QUERY) ?? '') !== ''
+  if (hasSimworldTenant) return false
+  if (groupsCouldUseRequestToken && patternCapturesTenant(config.runTokenPattern)) return true
+  const hasVendorTenant =
+    groupsFromAuth?.tenant !== undefined ||
+    (config.tenantHeader !== '' && headerValue(headers, config.tenantHeader) !== undefined)
+  if (hasVendorTenant) return false
+  return config.tenantFromBearer && bearer(headers) === undefined
 }

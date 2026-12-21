@@ -46,12 +46,30 @@ const PLAN_FIELDS = new Set([
 // connection when it is zero. `text` is a body sent as written, as JSON
 // unless `headers` name another type: the engine parses a plan in JavaScript,
 // so a number past 2**53 in `body` reaches the client already rounded.
-export interface FaultPlan {
-  id?: string
+export interface RequestTarget {
   method: string
   route: string
   path?: string
   query?: string
+}
+
+// Matches a request's own method (so a HEAD served by a GET route does not
+// match a GET rule), declared route, and optional exact path and query.
+export function matchesTarget(
+  target: RequestTarget,
+  method: string,
+  route: string,
+  path: string,
+  query: string,
+): boolean {
+  if (target.method !== method || target.route !== route) return false
+  if (target.path !== undefined && target.path !== path) return false
+  if (target.query !== undefined && target.query !== query) return false
+  return true
+}
+
+export interface FaultPlan extends RequestTarget {
+  id?: string
   times: number
   status?: number
   headers?: Record<string, string>
@@ -111,9 +129,7 @@ export class Faults {
   take(method: string, route: string, path: string, query: string): FaultHit | null {
     for (const entry of this.armed) {
       const { plan } = entry
-      if (entry.served >= plan.times || plan.method !== method || plan.route !== route) continue
-      if (plan.path !== undefined && plan.path !== path) continue
-      if (plan.query !== undefined && plan.query !== query) continue
+      if (entry.served >= plan.times || !matchesTarget(plan, method, route, path, query)) continue
       entry.served += 1
       if (plan.status === undefined) return { reply: null, delayMs: plan.delayMs }
       const reply: Reply = {

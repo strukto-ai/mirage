@@ -229,6 +229,21 @@ async def test_start_answers_the_sim_and_its_stop_ends_it() -> None:
             assert run.url == f"{sim.url}/_run/named"
             await run.record_requests()
             assert await run.requests() == []
+            assert await run.request_report() == {
+                "requests": [],
+                "summary": {"peak_in_flight": 0},
+            }
+            assert await run.stop_requests() == {
+                "requests": [],
+                "summary": {"peak_in_flight": 0},
+            }
+            assert await run.profile() is None
+            assert await run.set_profile({"default": {"delay_ms": 0}}) == {
+                "default": {"delay_ms": 0}
+            }
+            assert await run.profile() == {"default": {"delay_ms": 0}}
+            assert await run.clear_profile() == {"default": {"delay_ms": 0}}
+            assert await run.profile() is None
         finally:
             await run.close()
     finally:
