@@ -93,12 +93,6 @@ export function cycleRef(refs: Refs, cycleId: string | null): JsonValue {
   return cycleNode(cycle)
 }
 
-export function personRef(refs: Refs, userId: string | null): JsonValue {
-  const user = userId === null ? undefined : refs.users.get(userId)
-  if (user === undefined) return null
-  return userNode(user)
-}
-
 export function userRef(refs: Refs, userId: string | null): JsonValue {
   const user = userId === null ? undefined : refs.users.get(userId)
   if (user === undefined) return null
@@ -172,8 +166,8 @@ export function issueNode(
     state: stateRef(refs, refValue(map, 'stateId', issue.stateId)),
     project: projectRef(refs, refValue(map, 'projectId', issue.projectId)),
     cycle: cycleRef(refs, refValue(map, 'cycleId', issue.cycleId)),
-    assignee: personRef(refs, refValue(map, 'assigneeId', issue.assigneeId)),
-    creator: personRef(refs, refValue(map, 'creatorId', issue.creatorId)),
+    assignee: userRef(refs, refValue(map, 'assigneeId', issue.assigneeId)),
+    creator: userRef(refs, refValue(map, 'creatorId', issue.creatorId)),
     labels: { nodes: labelRefs(refs, labelList(map, labelIds)) },
   }
 }
@@ -226,7 +220,7 @@ export function documentNode(refs: Refs, document: Document): JsonValue {
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
     project: projectRef(refs, document.projectId),
-    creator: personRef(refs, document.creatorId),
+    creator: userRef(refs, document.creatorId),
   }
 }
 

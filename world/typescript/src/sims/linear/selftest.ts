@@ -731,6 +731,121 @@ async function projection(at: string): Promise<void> {
     Array.isArray(obj(obj(data(issueWithComments.body).issue).comments).nodes),
   )
 
+  // Missing team returns team: null (not a placeholder with null required fields).
+  const missingTeam = await rawGraphql(at, {
+    query:
+      '{ team(id: "absent") { id states { nodes { id } } labels { nodes { id } } } issue(id: "absent") { id } }',
+  })
+  eq('missing team and issue both resolve to null', data(missingTeam.body), {
+    team: null,
+    issue: null,
+  })
+
+  // Singleton list coercion for project.id.in and project.id.eq predicate both filter accurately.
+  const singletonIn = await rawGraphql(at, {
+    query:
+      '{ team(id: "team_plat") { issues(filter: { project: { id: { in: "prj_search" } } }) { nodes { id } } } }',
+  })
+  eq(
+    'singleton project.id.in filters instead of broadening',
+    arr(obj(obj(data(singletonIn.body).team).issues).nodes),
+    [{ id: 'iss_plat_1' }],
+  )
+  const projectEq = await rawGraphql(at, {
+    query:
+      '{ team(id: "team_plat") { issues(filter: { project: { id: { eq: "prj_search" } } }) { nodes { id } } } }',
+  })
+  eq(
+    'project.id.eq predicate filters accurately',
+    arr(obj(obj(data(projectEq.body).team).issues).nodes),
+    [{ id: 'iss_plat_1' }],
+  )
+
+  // Root issues and users lookups return non-null pageInfo when selected.
+  const lookupPageInfo = await rawGraphql(at, {
+    query:
+      '{ issues(filter: { team: { key: { eq: "PLAT" } }, number: { eq: 1 } }) { nodes { id } pageInfo { hasNextPage endCursor } } users(filter: { email: { eq: "alice@example.com" } }) { nodes { id } pageInfo { hasNextPage endCursor } } }',
+  })
+  eq('issues lookup returns non-null pageInfo', obj(data(lookupPageInfo.body).issues).pageInfo, {
+    hasNextPage: false,
+    endCursor: 'iss_plat_1',
+  })
+  check(
+    'users lookup returns non-null pageInfo',
+    obj(obj(data(lookupPageInfo.body).users).pageInfo).hasNextPage === false,
+  )
+
+  // Relation target title preserves verbatim overlay regardless of field selection order.
+  const relCreated = await rawGraphql(at, {
+    query:
+      'mutation CreateIssueRelation($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success issueRelation { id } } }',
+    variables: { input: { issueId: 'iss_plat_2', relatedIssueId: 'iss_plat_1', type: 'related' } },
+  })
+  const relId = obj(obj(data(relCreated.body).issueRelationCreate).issueRelation).id
+  await rawGraphql(at, {
+    query:
+      'mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }',
+    variables: { id: 'iss_plat_1', input: { title: ['overlay'] } },
+  })
+  const relTitleFirst = await rawGraphql(at, {
+    query:
+      '{ issue(id: "iss_plat_2") { relations { nodes { relatedIssue { title description } } } } }',
+  })
+  const relDescFirst = await rawGraphql(at, {
+    query:
+      '{ issue(id: "iss_plat_2") { relations { nodes { relatedIssue { description title } } } } }',
+  })
+  eq(
+    'relation relatedIssue.title preserves overlay when selected before description',
+    obj(arr(obj(obj(data(relTitleFirst.body).issue).relations).nodes)[0]).relatedIssue,
+    { title: ['overlay'], description: origPlat1Desc },
+  )
+  eq(
+    'relation relatedIssue.title preserves overlay when selected after description',
+    obj(arr(obj(obj(data(relDescFirst.body).issue).relations).nodes)[0]).relatedIssue,
+    { description: origPlat1Desc, title: ['overlay'] },
+  )
+  await rawGraphql(at, {
+    query:
+      'mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }',
+    variables: { id: 'iss_plat_1', input: { title: origPlat1Title } },
+  })
+  await rawGraphql(at, {
+    query:
+      'mutation DeleteIssueRelation($id: String!) { issueRelationDelete(id: $id) { success } }',
+    variables: { id: relId ?? '' },
+  })
+
+  // Preflight rejects invalid nested directive variable BEFORE executing mutation.
+  const badNestedDir = await rawGraphql(at, {
+    query:
+      'mutation M($flag: Boolean!) { issueUpdate(id: "iss_plat_1", input: { title: "should not write" }) { success @include(if: $flag) } }',
+    variables: { flag: 'true' },
+  })
+  check(
+    'bad nested directive runtime variable fails with 400 before mutation writes',
+    badNestedDir.status === 400 && errorOf(badNestedDir.body) !== '',
+    `${String(badNestedDir.status)} ${errorOf(badNestedDir.body)}`,
+  )
+  const nullNestedDir = await rawGraphql(at, {
+    query:
+      'mutation M($flag: Boolean = true) { issueUpdate(id: "iss_plat_1", input: { title: "should not write" }) { success @include(if: $flag) } }',
+    variables: { flag: null },
+  })
+  check(
+    'null nested directive variable fails with 400 before mutation writes',
+    nullNestedDir.status === 400 && errorOf(nullNestedDir.body) !== '',
+    `${String(nullNestedDir.status)} ${errorOf(nullNestedDir.body)}`,
+  )
+  const afterPreflightFail = await rawGraphql(at, {
+    query: '{ issue(id: "iss_plat_1") { title } }',
+  })
+  eq(
+    'preflight directive failure leaves issue row unchanged',
+    obj(data(afterPreflightFail.body).issue).title,
+    origPlat1Title,
+  )
+
   // Deep fragment-only chain exceeding MAX_DEPTH fails cleanly.
   const deepFrags = Array.from({ length: 34 }, (_, i) =>
     i === 33
@@ -742,6 +857,22 @@ async function projection(at: string): Promise<void> {
   // cyclic fragment, directives, variable validation, argument validation, unselected op validation, depth.
   const errorCases: Array<[string, Obj]> = [
     ['syntax error returns GraphQL errors', { query: 'query Teams { ' }],
+    [
+      'subscription operation returns GraphQL errors',
+      { query: 'subscription S { teams(first: 1) { nodes { id } } }' },
+    ],
+    [
+      'unselected subscription operation returns GraphQL errors',
+      {
+        query:
+          'query Teams { teams(first: 1) { nodes { id } } } subscription S { teams(first: 1) { nodes { id } } }',
+        operationName: 'Teams',
+      },
+    ],
+    [
+      'introspection __schema returns GraphQL errors',
+      { query: '{ __schema { queryType { name } } }' },
+    ],
     [
       'unknown field returns GraphQL errors',
       { query: 'query Teams { teams { nodes { bogusField } } }' },

@@ -17,6 +17,7 @@ import {
   Kind,
   buildSchema,
   getNamedType,
+  isInputObjectType,
   isLeafType,
   isListType,
   isNonNullType,
@@ -30,6 +31,8 @@ import type {
   DocumentNode,
   FieldNode,
   FragmentDefinitionNode,
+  GraphQLArgument,
+  GraphQLInputType,
   GraphQLObjectType,
   OperationDefinitionNode,
   SelectionNode,
@@ -463,13 +466,14 @@ function nestedPath(root: JsonValue | undefined, path: readonly string[]): JsonV
 }
 
 // Memoized O(V + E) depth check covering both field nesting and fragment-spread chains
-// across every operation in the document. Safe against diamond DAGs because validate()
-// has already ruled out fragment cycles.
+// across every operation in the document. Runs before validate() with cycle protection
+// so deeply nested or cyclic documents cannot exhaust recursion inside schema validation.
 function checkDocumentDepth(
   document: DocumentNode,
   fragments: ReadonlyMap<string, FragmentDefinitionNode>,
 ): Result<void> {
   const fragDepth = new Map<string, number>()
+  const visiting = new Set<string>()
 
   const selectionDepth = (selections: readonly SelectionNode[]): number => {
     let best = 0
@@ -483,9 +487,15 @@ function checkDocumentDepth(
         const name = sel.name.value
         let cached = fragDepth.get(name)
         if (cached === undefined) {
-          const def = fragments.get(name)
-          cached = def !== undefined ? selectionDepth(def.selectionSet.selections) : 0
-          fragDepth.set(name, cached)
+          if (visiting.has(name)) {
+            cached = 0
+          } else {
+            visiting.add(name)
+            const def = fragments.get(name)
+            cached = def !== undefined ? selectionDepth(def.selectionSet.selections) : 0
+            visiting.delete(name)
+            fragDepth.set(name, cached)
+          }
         }
         d = 1 + cached
       }
@@ -522,15 +532,64 @@ function selectOperation(
   return ok(match)
 }
 
+// Mutation input objects that feed raw.ts verbatim storage must not have their
+// variable-supplied fields reshaped (e.g. non-list labelIds stored verbatim).
+const RAW_VERBATIM_INPUTS = new Set([
+  'IssueCreateInput',
+  'IssueUpdateInput',
+  'CommentCreateInput',
+  'CommentUpdateInput',
+])
+
+// GraphQL §3.11 singleton-to-list coercion for runtime input values while leaving
+// scalar fields and raw.ts verbatim mutation inputs untouched.
+function coerceInputValue(value: JsonValue, expectedType: GraphQLInputType | undefined): JsonValue {
+  if (expectedType === undefined || value === null) return value
+  const nullable = isNonNullType(expectedType) ? expectedType.ofType : expectedType
+  if (isListType(nullable)) {
+    const items = Array.isArray(value) ? value : [value]
+    return items.map((item) => coerceInputValue(item, nullable.ofType))
+  }
+  if (isInputObjectType(nullable) && isPlainObject(value)) {
+    if (RAW_VERBATIM_INPUTS.has(nullable.name)) return value
+    const inputFields = nullable.getFields()
+    const out = nullRecord<JsonValue>()
+    for (const key of Object.keys(value)) {
+      const fieldDef = inputFields[key]
+      out[key] = coerceInputValue(value[key]!, fieldDef?.type)
+    }
+    return out
+  }
+  return value
+}
+
 function evalValueNode(
   node: ValueNode,
   coercedVars: Readonly<Record<string, JsonValue>>,
+  expectedType?: GraphQLInputType,
 ): JsonValue | typeof ABSENT {
-  switch (node.kind) {
-    case Kind.VARIABLE: {
-      const name = node.name.value
-      return Object.hasOwn(coercedVars, name) ? coercedVars[name]! : ABSENT
+  const nullable =
+    expectedType !== undefined && isNonNullType(expectedType) ? expectedType.ofType : expectedType
+
+  if (node.kind === Kind.VARIABLE) {
+    const name = node.name.value
+    if (!Object.hasOwn(coercedVars, name)) return ABSENT
+    return coerceInputValue(coercedVars[name]!, expectedType)
+  }
+
+  if (nullable !== undefined && isListType(nullable)) {
+    if (node.kind === Kind.NULL) return null
+    if (node.kind === Kind.LIST) {
+      return node.values.map((item) => {
+        const value = evalValueNode(item, coercedVars, nullable.ofType)
+        return value === ABSENT ? null : value
+      })
     }
+    const single = evalValueNode(node, coercedVars, nullable.ofType)
+    return single === ABSENT ? ABSENT : [single]
+  }
+
+  switch (node.kind) {
     case Kind.INT:
     case Kind.FLOAT:
       return Number(node.value)
@@ -549,9 +608,11 @@ function evalValueNode(
     case Kind.OBJECT: {
       // GraphQL §3.10 Input Objects: an omitted variable omits the input field
       // rather than setting it to undefined/null, while explicit null is preserved.
+      const inputFields =
+        nullable !== undefined && isInputObjectType(nullable) ? nullable.getFields() : undefined
       const out = nullRecord<JsonValue>()
       for (const field of node.fields) {
-        const value = evalValueNode(field.value, coercedVars)
+        const value = evalValueNode(field.value, coercedVars, inputFields?.[field.name.value]?.type)
         if (value !== ABSENT) out[field.name.value] = value
       }
       return out
@@ -561,11 +622,13 @@ function evalValueNode(
 
 function evalArguments(
   field: FieldNode,
+  argDefs: readonly GraphQLArgument[],
   coercedVars: Readonly<Record<string, JsonValue>>,
 ): Record<string, JsonValue> {
+  const typeByName = new Map(argDefs.map((arg) => [arg.name, arg.type]))
   const out = nullRecord<JsonValue>()
   for (const arg of field.arguments ?? []) {
-    const value = evalValueNode(arg.value, coercedVars)
+    const value = evalValueNode(arg.value, coercedVars, typeByName.get(arg.name.value))
     if (value !== ABSENT) out[arg.name.value] = value
   }
   return out
@@ -627,6 +690,63 @@ function shouldInclude(
     if (name === 'skip' && value) return ok(false)
   }
   return ok(true)
+}
+
+// Preflight every directive and disallow introspection fields across the entire
+// selected operation before any root resolver or mutation executes, so a bad
+// nested @include/@skip runtime variable can never fail with 400 after writing.
+function preflightSelections(
+  selections: readonly SelectionNode[],
+  fragments: ReadonlyMap<string, FragmentDefinitionNode>,
+  coercedVars: Readonly<Record<string, JsonValue>>,
+  visitedFragments: Set<string>,
+  atQueryRoot: boolean,
+): Result<void> {
+  for (const sel of selections) {
+    const included = shouldInclude(sel.directives, coercedVars)
+    if (!included.ok) return included
+    if (sel.kind === Kind.FIELD) {
+      if (atQueryRoot && (sel.name.value === '__schema' || sel.name.value === '__type')) {
+        return fail('Introspection is not supported by the Linear simulator.')
+      }
+      if (sel.selectionSet !== undefined) {
+        const inner = preflightSelections(
+          sel.selectionSet.selections,
+          fragments,
+          coercedVars,
+          new Set<string>(),
+          false,
+        )
+        if (!inner.ok) return inner
+      }
+      continue
+    }
+    if (sel.kind === Kind.INLINE_FRAGMENT) {
+      const inner = preflightSelections(
+        sel.selectionSet.selections,
+        fragments,
+        coercedVars,
+        visitedFragments,
+        atQueryRoot,
+      )
+      if (!inner.ok) return inner
+      continue
+    }
+    const fragName = sel.name.value
+    if (visitedFragments.has(fragName)) continue
+    visitedFragments.add(fragName)
+    const frag = fragments.get(fragName)
+    if (frag === undefined) continue
+    const inner = preflightSelections(
+      frag.selectionSet.selections,
+      fragments,
+      coercedVars,
+      visitedFragments,
+      atQueryRoot,
+    )
+    if (!inner.ok) return inner
+  }
+  return ok(undefined)
 }
 
 function matchesTypeCondition(objectType: GraphQLObjectType, typeName: string): boolean {
@@ -710,10 +830,15 @@ async function resolveRootField(
       case 'teams':
         return unwrapDataField(await teams(ctx, vars), 'teams')
       case 'team': {
-        if (legacyRawVars !== undefined) pyDictOr(legacyRawVars)
-        const teamId = idOf(args.id) ?? ''
-        const source: SourceRecord = Object.assign(nullRecord<JsonValue>(), {
-          [TEAM_REF_ID]: teamId,
+        const lookupId =
+          legacyRawVars !== undefined
+            ? idOf(pyDictOr(legacyRawVars).teamId ?? pyDictOr(legacyRawVars).id)
+            : idOf(args.id)
+        const loaded = await loadTeamNode(ctx, lookupId)
+        if (loaded === null) return { ok: true, value: null }
+        const source: SourceRecord = Object.assign(nullRecord<JsonValue>(), loaded, {
+          [TEAM_REF_ID]: String(loaded.id),
+          [HYDRATED]: true,
         })
         return { ok: true, value: source }
       }
@@ -894,7 +1019,7 @@ async function executeSelectionSet(
       }
     }
 
-    const args = evalArguments(firstNode, coercedVars)
+    const args = evalArguments(firstNode, schemaField.args, coercedVars)
     const resolved = await resolveObjectField(
       ctx,
       objectType,
@@ -997,9 +1122,13 @@ export async function executeGraphql(
     throw err
   }
 
-  const validationErrors = validate(SCHEMA, document)
-  if (validationErrors.length > 0) {
-    return errorsReply(validationErrors[0]!.message)
+  for (const def of document.definitions) {
+    if (def.kind === Kind.OPERATION_DEFINITION) {
+      const defRoot = SCHEMA.getRootType(def.operation)
+      if (defRoot === null || defRoot === undefined) {
+        return errorsReply(`Schema is not configured for ${def.operation}s.`)
+      }
+    }
   }
 
   const fragments = new Map<string, FragmentDefinitionNode>()
@@ -1012,18 +1141,31 @@ export async function executeGraphql(
   const depthCheck = checkDocumentDepth(document, fragments)
   if (!depthCheck.ok) return errorsReply(depthCheck.message)
 
+  const validationErrors = validate(SCHEMA, document)
+  if (validationErrors.length > 0) {
+    return errorsReply(validationErrors[0]!.message)
+  }
+
   const selected = selectOperation(document, operationName)
   if (!selected.ok) return errorsReply(selected.message)
 
   const operation = selected.value
-  const rootType =
-    operation.operation === 'mutation' ? SCHEMA.getMutationType() : SCHEMA.getQueryType()
+  const rootType = SCHEMA.getRootType(operation.operation)
   if (rootType === null || rootType === undefined) {
-    return errorsReply(`Unsupported operation kind: ${operation.operation}`)
+    return errorsReply(`Schema is not configured for ${operation.operation}s.`)
   }
 
   const coerced = coerceVariables(operation.variableDefinitions ?? [], rawVariables)
   if (!coerced.ok) return errorsReply(coerced.message)
+
+  const preflight = preflightSelections(
+    operation.selectionSet.selections,
+    fragments,
+    coerced.value.coerced,
+    new Set<string>(),
+    operation.operation === 'query',
+  )
+  if (!preflight.ok) return errorsReply(preflight.message)
 
   const result = await executeSelectionSet(
     ctx,
