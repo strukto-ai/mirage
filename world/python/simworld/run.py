@@ -173,7 +173,7 @@ class Account:
         return report
 
     async def stop_requests(self) -> dict[str, Any]:
-        """Stop recording requests and return the final accounting report."""
+        """Stop recording, clear the buffer, and return the current report."""
         report: dict[str, Any] = await self.call("DELETE", "/_world/requests")
         return report
 

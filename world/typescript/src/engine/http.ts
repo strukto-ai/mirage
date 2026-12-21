@@ -616,7 +616,6 @@ function send(
   handle?.setStatus(reply.status)
   if (hasBody) handle?.addWrittenBytes(payload.length)
   res.end(head ? undefined : payload)
-  handle?.finish('finished')
 }
 
 async function sleepAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
@@ -708,7 +707,6 @@ async function deliverProfiled(
     handle?.setStatus(reply.status)
     if (!hasBody) {
       res.end()
-      handle?.finish('finished')
       return
     }
     const cutAt = delivery.closeAfterBytes
@@ -718,7 +716,6 @@ async function deliverProfiled(
       if (!abortMidBody) {
         handle?.addWrittenBytes(payload.length)
         res.end(payload)
-        handle?.finish('finished')
         return
       }
       const flushed = await flushChunk(res, payload.subarray(0, targetBytes), ac.signal)
@@ -774,7 +771,6 @@ async function deliverProfiled(
       return
     }
     res.end()
-    handle?.finish('finished')
   } finally {
     res.off('close', onClose)
     unwatchSocket?.()
@@ -1033,7 +1029,8 @@ async function answer(
   // Resolved before holds/router.run using any arrival ordinal reserved at
   // header ingress so seeded jitter follows HTTP arrival order even when a
   // slow upload or a pass-through hold completes after a later request.
-  const delivery = rt.hasActiveProfile()
+  const deliveryInstall = watched?.profile.currentInstallationId() ?? 0
+  let delivery = rt.hasActiveProfile()
     ? watched?.profile.resolve(
         method,
         hit.spec.path,
@@ -1079,6 +1076,15 @@ async function answer(
     }
     ranHandler = true
     handle?.setSource('handler')
+    const liveProfile = runState.peek(tenant)?.profile
+    if (
+      delivery !== undefined &&
+      (liveProfile === undefined ||
+        liveProfile !== watched?.profile ||
+        liveProfile.currentInstallationId() !== deliveryInstall)
+    ) {
+      delivery = undefined
+    }
     const st = runState.of(tenant)
     const ctx: Ctx = {
       params: hit.params,
@@ -1241,21 +1247,28 @@ export function createHttpServer(rt: Runtime): Server {
                   noted.finish('closed')
                   return
                 }
-                // Watch both `res` and the underlying `req.socket`: on a pipelined
-                // HTTP/1.1 connection in Node 24.12.0, a queued response may not emit
-                // `close` when the client disconnects while an earlier response owns
-                // the socket. Always detach both listeners once the response settles
-                // so keep-alive connections never accumulate listeners.
+                // Watch `res` `finish` + `close` and the underlying `req.socket`:
+                // settling on `finish` keeps buffered/pipelined responses pending
+                // until transmission actually completes, and watching `req.socket`
+                // ensures queued pipelined responses in Node 24.12.0 still settle
+                // as `closed` when the client disconnects while an earlier reply
+                // owns the socket. Always detach all listeners once settled.
+                const onFinish = (): void => {
+                  unwatchClose?.()
+                  noted.finish('finished')
+                }
                 const onClose = (): void => {
                   unwatchClose?.()
                   noted.finish('closed')
                 }
                 const unwatchSocket = watchSocketClose(socket, onClose)
                 unwatchClose = (): void => {
+                  res.off('finish', onFinish)
                   res.off('close', onClose)
                   unwatchSocket()
                   unwatchClose = undefined
                 }
+                res.once('finish', onFinish)
                 res.once('close', onClose)
               },
             }
@@ -1291,7 +1304,13 @@ export function createHttpServer(rt: Runtime): Server {
         })
       if (activeRequests || releaseStart !== undefined) {
         void settled.finally(() => {
-          unwatchClose?.()
+          if (res.writableFinished) {
+            unwatchClose?.()
+            trace.handle?.finish('finished')
+          } else if (!res.writableEnded || isDisconnected(res, socket)) {
+            unwatchClose?.()
+            trace.handle?.finish('closed')
+          }
           releaseStart?.()
         })
       }

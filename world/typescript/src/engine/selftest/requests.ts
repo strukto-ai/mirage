@@ -14,6 +14,7 @@
 
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
+import { createConnection } from 'node:net'
 import { FAULTS_PATH } from '../fault.ts'
 import { HOLDS_PATH } from '../hold.ts'
 import { REQUESTS_PATH } from '../request.ts'
@@ -458,6 +459,52 @@ export async function runRequestTests(): Promise<void> {
     } finally {
       started.server.off('request', onQueueReq)
     }
+    await requests('a', 's1', 'DELETE')
+    assert.equal(runtime.hasActiveRequests(), false)
+
+    // Regression: ordinary unprofiled `send()` settles on `res` `finish`, NOT
+    // eagerly after `res.end()`. A pipelined second response buffered behind a
+    // held first response stays `pending` until flushed, and settles as `closed`
+    // if the client disconnects before transmission completes.
+    await requests('a', 's1', 'POST')
+    const hBuf = await armHold()
+    const { hostname: reqHost, port: reqPort } = new URL(endpoint)
+    const pipeSock = createConnection({ host: reqHost, port: Number(reqPort) }, () => {
+      pipeSock.write(
+        `GET /_run/a/boards HTTP/1.1\r\nHost: ${reqHost}\r\nx-simworld-tenant: s1\r\n\r\n` +
+          `GET /_run/a/blob/64 HTTP/1.1\r\nHost: ${reqHost}\r\nx-simworld-tenant: s1\r\n\r\n`,
+      )
+    })
+    pipeSock.on('error', () => undefined)
+    await fetch(under('a', `${HOLDS_PATH}/${String(hBuf)}`), {
+      headers: { 'x-simworld-tenant': 's1' },
+    })
+    let bufRows = await requests('a')
+    for (let i = 0; i < 100 && (bufRows.length < 2 || bufRows[1]?.status !== 200); i += 1) {
+      await new Promise((r) => setTimeout(r, 2))
+      bufRows = await requests('a')
+    }
+    assert.equal(bufRows.length, 2)
+    assert.equal(bufRows[1]?.status, 200)
+    assert.equal(
+      bufRows[1]?.outcome,
+      'pending',
+      'buffered pipelined response stays pending until `finish` fires',
+    )
+    pipeSock.destroy()
+    for (let i = 0; i < 100 && bufRows.some((r) => r.outcome === 'pending'); i += 1) {
+      await new Promise((r) => setTimeout(r, 2))
+      bufRows = await requests('a')
+    }
+    assert.deepEqual(
+      bufRows.map((r) => r.outcome),
+      ['closed', 'closed'],
+      'disconnecting before flush settles buffered pipelined response as closed',
+    )
+    await fetch(under('a', `${HOLDS_PATH}/${String(hBuf)}`), {
+      method: 'DELETE',
+      headers: { 'x-simworld-tenant': 's1' },
+    })
     await requests('a', 's1', 'DELETE')
     assert.equal(runtime.hasActiveRequests(), false)
 

@@ -204,7 +204,7 @@ export class Account {
     return await this.call<RequestsResponse>('GET', '/_world/requests')
   }
 
-  /** Stop recording requests and return the final accounting report. */
+  /** Stop recording, clear the buffer, and return the current accounting snapshot. */
   async stopRequests(): Promise<RequestsResponse> {
     return await this.call<RequestsResponse>('DELETE', '/_world/requests')
   }

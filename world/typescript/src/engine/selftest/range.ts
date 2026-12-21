@@ -28,7 +28,8 @@ export function runRangeTests(): void {
   assert.equal(parseRange('bytes=10-12', 10), 'unsatisfiable')
   assert.equal(parseRange('bytes=0-0', 0), 'unsatisfiable')
   assert.equal(parseRange('bytes=-0', 10), 'unsatisfiable')
-  // RFC 9110 §14.1.2: a suffix range on an empty representation is unsatisfiable.
+  // RFC 7233 §2.1 / cloud storage parity: a suffix range on an empty representation
+  // returns 416 (RFC 9110 §14.4 cannot represent an empty 206 byte-range).
   assert.equal(parseRange('bytes=-5', 0), 'unsatisfiable')
   const emptySuffix = rangeReply({ range: 'bytes=-5' }, new Uint8Array(0))
   assert.equal(emptySuffix.status, 416)

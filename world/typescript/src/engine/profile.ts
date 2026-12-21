@@ -281,6 +281,10 @@ export class Profile {
     return this.active !== null
   }
 
+  currentInstallationId(): number {
+    return this.installationId
+  }
+
   set(compiled: CompiledProfile): ProfileDocument {
     const wasActive = this.active !== null
     this.active = compiled
