@@ -946,7 +946,6 @@
               "stat /db/one",
               "search_files /db/one-more needle",
               "search_files /db/one needle",
-              "readdir /db",
               "readdir /db"
             ],
             "backend_counts": {"search_files": 2, "search_hits": 2, "read_tree": 0, "tree_entries": 0, "read": 0}
@@ -979,8 +978,7 @@
               "search_files /db/scan needle",
               "search_files /db/one needle",
               "readdir /db",
-              "read_tree /db/scan",
-              "readdir /db"
+              "read_tree /db/scan"
             ],
             "backend_counts": {"search_files": 2, "search_hits": 1, "read_tree": 1, "tree_entries": 1, "read": 1}
           }
