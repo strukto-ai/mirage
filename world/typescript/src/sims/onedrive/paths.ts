@@ -67,6 +67,7 @@ export function parseItemPath(path: string): { item: string; action: string } {
   let rest = path.slice(idx + '/root'.length)
   if (rest === '' || rest === '/') return { item: '', action: '' }
   if (rest === '/children') return { item: '', action: 'children' }
+  if (rest === '/copy') return { item: '', action: 'copy' }
   if (rest.startsWith('/search(')) return { item: '', action: rest.slice(1) }
   if (rest.startsWith(':')) rest = rest.slice(1)
   const cut = rest.indexOf(':/')
@@ -76,9 +77,17 @@ export function parseItemPath(path: string): { item: string; action: string } {
 
 // A parentReference states the destination as a Graph path
 // (`/drives/{id}/root:/a/b`), so both the drive and the folder come out of the
-// same string.
+// same string. Strip the drive prefix first so a drive keyed `root`
+// (`/drives/root/root:/tree/rooted`) and folder names containing `root` both
+// preserve the full destination path.
+const DRIVE_PREFIX_RE = /^(?:\/(?:me\/drive|sites\/[^/]+\/drive|drives\/[^/]+|drive))?\/?/
+const ROOT_DELIM_RE = /^root(?=:|$|\/)/
+
 export function refParent(refPath: string): string {
-  const after = refPath.split('root').slice(-1)[0] ?? ''
+  const withoutDrive = refPath.replace(DRIVE_PREFIX_RE, '')
+  const hit = ROOT_DELIM_RE.exec(withoutDrive)
+  if (hit === null) return norm(withoutDrive)
+  const after = withoutDrive.slice(hit[0].length)
   return norm(after.startsWith(':') ? after.slice(1) : after)
 }
 

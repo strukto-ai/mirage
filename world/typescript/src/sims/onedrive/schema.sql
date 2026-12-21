@@ -25,9 +25,30 @@
 -- here, not to the process. The default drive is not in this table at all --
 -- `/me/drive` has to resolve before anything has been declared, so `hasDrive`
 -- answers for it directly.
+-- Seeded SharePoint sites for a tenant. When this table is empty for a tenant,
+-- `/sites` falls back to the single default `Main` site (`site-main`) so empty
+-- fixtures (`integ/fixtures/onedrive/v1`) and `PUT /drives/:key` keep working.
+-- When one or more sites are seeded, `/sites` and `/sites/:site/drives` serve
+-- only those sites and their drives; any drive declared via `PUT /drives/:key`
+-- takes `siteId = 'site-main'`, so if `site-main` is not among the seeded
+-- sites, that drive remains reachable through `/drives/:key` but appears under
+-- no seeded site.
+CREATE TABLE "GraphSite" (
+  "tenant" TEXT NOT NULL,
+  "id" TEXT NOT NULL,
+  "name" TEXT NOT NULL,
+  "displayName" TEXT NOT NULL,
+  "webUrl" TEXT NOT NULL DEFAULT '',
+  "seq" INTEGER NOT NULL,
+  PRIMARY KEY ("tenant", "id")
+);
+
 CREATE TABLE "GraphDrive" (
   "tenant" TEXT NOT NULL,
   "key" TEXT NOT NULL,
+  "siteId" TEXT NOT NULL DEFAULT 'site-main',
+  "name" TEXT NOT NULL DEFAULT '',
+  "driveType" TEXT NOT NULL DEFAULT 'documentLibrary',
   "isDefault" BOOLEAN NOT NULL DEFAULT false,
   "seq" INTEGER NOT NULL,
   PRIMARY KEY ("tenant", "key")
@@ -121,3 +142,24 @@ CREATE TABLE "GraphChange" (
   "seq" INTEGER NOT NULL,
   PRIMARY KEY ("tenant", "drive", "seq")
 );
+
+-- High-water marks per sequence-bearing table so deleted seeded rows never
+-- have their IDs or sequence numbers reused by later writes.
+CREATE TABLE "GraphSeq" (
+  "tenant" TEXT NOT NULL,
+  "name" TEXT NOT NULL,
+  "high" INTEGER NOT NULL,
+  PRIMARY KEY ("tenant", "name")
+);
+
+-- Covering indexes for tenant-scoped MAX(seq) high-water-mark allocation,
+-- per-drive file ID lookups, and per-file version reads ordered by seq.
+CREATE INDEX "GraphDrive_tenant_seq" ON "GraphDrive" ("tenant", "seq");
+CREATE INDEX "GraphFile_tenant_seq" ON "GraphFile" ("tenant", "seq");
+CREATE INDEX "GraphFile_tenant_drive_seq" ON "GraphFile" ("tenant", "drive", "seq");
+CREATE INDEX "GraphDir_tenant_seq" ON "GraphDir" ("tenant", "seq");
+CREATE INDEX "GraphVersion_tenant_seq" ON "GraphVersion" ("tenant", "seq");
+CREATE INDEX "GraphVersion_tenant_drive_path_seq" ON "GraphVersion" ("tenant", "drive", "path", "seq");
+CREATE INDEX "GraphChange_tenant_seq" ON "GraphChange" ("tenant", "seq");
+CREATE INDEX "GraphMonitor_tenant_seq" ON "GraphMonitor" ("tenant", "seq");
+CREATE INDEX "GraphUpload_tenant_seq" ON "GraphUpload" ("tenant", "seq");

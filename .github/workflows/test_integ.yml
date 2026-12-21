@@ -3004,6 +3004,10 @@ jobs:
         working-directory: world/typescript
         run: pnpm run selftest outlook --fixture-root ../../integ/fixtures
 
+      - name: Assert the onedrive fake (OData projection, paging, versions, prefix range, multi-site)
+        working-directory: world/typescript
+        run: pnpm run selftest onedrive --fixture-root ../../integ/fixtures
+
       # gws is the opposite case: the battery drives its seven surfaces harder
       # than anything else here, and sees none of what this asserts. Everything
       # below the surfaces changed when gws moved onto the engine's store -- state
