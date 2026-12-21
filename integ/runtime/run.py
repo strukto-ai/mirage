@@ -88,7 +88,13 @@ from mirage.runtime.types import (  # noqa: E402
     RunResult,
     ScriptSource,
 )
-from mirage.types import FileStat, FileType, Limit, PathSpec  # noqa: E402
+from mirage.types import (  # noqa: E402
+    LINK_TARGET_KEY,
+    FileStat,
+    FileType,
+    Limit,
+    PathSpec,
+)
 from mirage.utils.key_prefix import mounted_path  # noqa: E402
 from mirage.utils.path import norm  # noqa: E402
 from mirage.vfs.base import BaseVFS  # noqa: E402
@@ -782,11 +788,22 @@ async def _ensure_mongo() -> None:
 class ShortcutRAMVFS(RAMVFS):
     """RAM content exposed through real optional VFS shortcut operations."""
 
-    def __init__(self, search_covers_tree: bool) -> None:
+    def __init__(self, spec: dict[str, Any]) -> None:
         super().__init__()
-        self.search_covers_tree = search_covers_tree
-        self.caches_reads = not search_covers_tree
+        self.search_covers_tree = spec.get("search_covers_tree", False)
+        self.caches_reads = not self.search_covers_tree
+        self.native_link = spec.get("native_link")
         self.asked: list[str] = []
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        row = await super().stat(path)
+        if path.vfs_path == self.native_link:
+            return FileStat(
+                name=row.name,
+                type=FileType.SYMLINK,
+                extra={LINK_TARGET_KEY: "target"},
+            )
+        return row
 
     async def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None
@@ -977,6 +994,26 @@ def _native_logs(ws: Workspace) -> list[list[str]]:
     ]
 
 
+def _write_on_batch_hit(
+    ws: Workspace, prefix: str, files: dict[str, str | None]
+) -> None:
+    mount = ws.mount(prefix)
+    observe = mount.observe_batch_hit
+    pending = {norm(f"{prefix}/{key}"): text for key, text in files.items()}
+
+    async def replace_hit(path: PathSpec) -> None:
+        await observe(path)
+        if path.virtual not in pending:
+            return
+        text = pending.pop(path.virtual)
+        if text is None:
+            await ws.dispatch("unlink", path)
+        else:
+            await ws.dispatch("write", path, data=text.encode())
+
+    mount.observe_batch_hit = replace_hit
+
+
 class SizelessRAMVFS(RAMVFS):
     """A RAM mount that names no file's size, as an API mount whose
     service sizes a file only by sending it: its stat, listing and tree
@@ -1063,7 +1100,7 @@ class FailingRAMVFS(RAMVFS):
 async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
     kind = spec["vfs"]
     if kind == "shortcuts":
-        return ShortcutRAMVFS(spec.get("search_covers_tree", False))
+        return ShortcutRAMVFS(spec)
     if kind == "indexed":
         return IndexedRAMVFS(spec)
     if kind == "sizeless":
@@ -1302,6 +1339,8 @@ async def _build_workspace(world: dict[str, Any], run_id: str) -> Workspace:
     # A seed is a file the backend already holds, not one the case wrote.
     await ws.cache.clear()
     for prefix, spec in mount_specs.items():
+        if "write_on_batch_hit" in spec:
+            _write_on_batch_hit(ws, prefix, spec["write_on_batch_hit"])
         for name, content in spec.get("pinned_files", {}).items():
             ws.mount(prefix).revisions[norm(f"{prefix}/{name}")] = content
     return ws

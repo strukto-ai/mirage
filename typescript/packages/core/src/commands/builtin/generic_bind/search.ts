@@ -18,7 +18,7 @@ import { closeQuietly, drain, ensureStream, OutputStream } from '../../../io/str
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import type { OpenStream } from '../../../rs/stream.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
-import { concat } from '../../../utils/bytes.ts'
+import { concat, startsWith } from '../../../utils/bytes.ts'
 import { bomOf } from '../../../utils/encoding.ts'
 import { getExtension, nameMatches } from '../../../utils/filetype.ts'
 import { globLevel } from '../../../utils/glob_walk.ts'
@@ -501,6 +501,7 @@ async function legacyTree(
   if ('listFiles' in flags) {
     // A path-only answer omits ignore files whose contents did not match.
     const sources = flags.ignoreSources
+    const ordered = files.answers('search_in_walk_order')
     if (
       flags.text ||
       flags.nullData ||
@@ -509,8 +510,8 @@ async function legacyTree(
       flags.multiline ||
       flags.maxFilesize !== null ||
       (flags.sort !== null && flags.sort !== 'none' && flags.sort !== 'path') ||
-      (!flags.quiet && !bounded) ||
-      ((sources.dot || sources.vcs || sources.exclude) && !files.answers('search_in_walk_order'))
+      (!bounded && !(flags.quiet && ordered)) ||
+      ((sources.dot || sources.vcs || sources.exclude) && !ordered)
     )
       return null
   } else if (flags.binaryMode === 'text') return null
@@ -688,6 +689,7 @@ function orderedStop(
   root: PathSpec,
   mounts: MountView,
   stream: OpenStream,
+  walk: SearchWalk,
   signal: AbortSignal | undefined,
 ): SearchStop | undefined {
   const scope = root.virtual
@@ -748,7 +750,10 @@ function orderedStop(
       return limit >= 0 ? false : null
     }
     remaining -= Math.max(1, data.byteLength)
-    return quietMatch(stream, f, entry.path.virtual, data, signal)
+    return quietMatch(stream, f, entry.path.virtual, data, signal).then((matched) => {
+      walk.quietPrefix = matched
+      return matched
+    })
   }
 }
 
@@ -958,6 +963,8 @@ function searchLookup(files: CommandFiles, ctx: Context): SearchLookup {
 class SearchWalk {
   private cursor?: TreeCursor
   enabled = false
+  quietPrefix = false
+  capped?: ReturnType<typeof cappedReads>
 
   async close(): Promise<void> {
     await this.cursor?.close()
@@ -1017,7 +1024,7 @@ export async function searchBinding(
   const walk = new SearchWalk()
   let result: CommandFnResult
   try {
-    result = await run({
+    const binding: SearchBinding = {
       lookup,
       inputs: (flags, hints, fixedPattern, originals, matcher) =>
         searchInputs(
@@ -1032,7 +1039,27 @@ export async function searchBinding(
           originals,
           matcher,
         ),
-    })
+    }
+    result = await run(binding)
+    if (walk.quietPrefix && result !== null) {
+      // A write after listing can invalidate the hit that ended the
+      // cursor. Settle the silent walk before accepting its status.
+      await drain(result[0])
+      if (result[1].exitCode === 0) return [null, result[1]]
+      // Share the read allowance and preserve any failure the
+      // second listing can no longer see (e.g. a deleted hit).
+      const first = result[1]
+      result = await run(binding)
+      if (first.exitCode === 2 && result !== null) {
+        const [output, io] = result
+        await drain(output)
+        if (io.exitCode === 1) io.exitCode = 2
+        if (!startsWith(await io.materializeStderr(), await first.materializeStderr())) {
+          return [null, await first.merge(io)]
+        }
+        return [null, io]
+      }
+    }
   } catch (err) {
     await walk.close()
     throw err
@@ -1169,13 +1196,14 @@ async function searchInputs(
   const walked = grep === null || grep.recursive
   const mounts = mountsOf(ctx)
   const links = linksOf(ctx)
-  const [stream, charge] = cappedReads(
+  walk.capped ??= cappedReads(
     files.read,
     walked ? paths : [],
     mounts,
     grep?.dereference === true ? links : undefined,
     ctx.chargeWalkRead,
   )
+  const [stream, charge] = walk.capped
   const grouped = lookup === 'grouped'
   const legacy = files.answers('files_containing')
   const narrows = legacy || crossesMounts(ctx)
@@ -1255,6 +1283,7 @@ async function searchInputs(
           redirected,
           stop:
             root !== undefined &&
+            !walk.quietPrefix &&
             matcher !== null &&
             localRules &&
             mounts !== undefined &&
@@ -1262,7 +1291,7 @@ async function searchInputs(
             !redirected &&
             files.answers('search_in_walk_order') &&
             (links === undefined || links.subtree(root.virtual).length === 0)
-              ? orderedStop(f, root, mounts, matcher, files.signal)
+              ? orderedStop(f, root, mounts, matcher, walk, files.signal)
               : undefined,
           queryFor: (scope) =>
             queryFor(f, paths, ctx.cwd.virtual, excluded, terms, originals, scope),
@@ -1271,6 +1300,7 @@ async function searchInputs(
     : new Map<string, FileBatch>()
 
   const treeBatch = root === undefined ? undefined : batches.get(root.virtual)
+  if (treeBatch === undefined) walk.quietPrefix = false
   // A refused folder is reported and left unread, so no other search of it
   // runs, and no walk limit stands in for the mount's message.
   const refused = root !== undefined && refusals.has(root.virtual)
@@ -1294,6 +1324,10 @@ async function searchInputs(
       (rg === null || (rg.maxDepth === null && !rg.sortReverse))
     const tree = await legacyTree(files, root, f, fixedPattern, fallback, links, readAhead)
     if (tree !== null) {
+      if (!files.answers('search_in_walk_order') && !files.answers('bounded_read_ahead')) {
+        // A legacy index may include backend-native symlinks.
+        return inputs(stream, undefined, (path) => tree.get(path.virtual) ?? [])
+      }
       const budget = new YieldBudget(files.signal)
       const candidateStat = async (path: PathSpec): Promise<FileStat | null> => {
         if (path.virtual === root.virtual) return null

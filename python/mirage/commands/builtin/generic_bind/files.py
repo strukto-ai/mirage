@@ -1618,7 +1618,7 @@ def command_files(
         stop: SearchStop | None = None,
     ) -> FileBatch | None:
         nonlocal search_answered, search_budget
-        if kept and search_budget is None:
+        if kept and (search_budget is None or search_budget.stopped):
             search_budget = BatchCollector(stop)
         # An answer the command drops (an ask whether the mount refuses)
         # holds nothing of the allowance its kept answers share.

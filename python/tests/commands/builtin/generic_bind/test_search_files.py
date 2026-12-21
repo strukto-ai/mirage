@@ -27,6 +27,7 @@ from mirage.cache.index.store import IndexCacheStore
 from mirage.errors.fs import enoent
 from mirage.rs.stream import OpenStream
 from mirage.types import (
+    LINK_TARGET_KEY,
     FileEntry,
     FileSearchQuery,
     FileStat,
@@ -265,6 +266,25 @@ class IndexedSQLiteVFS(SQLiteVFS):
             )
         ) as cursor:
             return [mounted_path(path, f"/{key}") for key, _, _ in cursor]
+
+
+class NativeLinkSQLiteVFS(IndexedSQLiteVFS):
+    link = FileStat(
+        name="a", type=FileType.SYMLINK, extra={LINK_TARGET_KEY: "target"}
+    )
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        if path.vfs_path == self.link.name:
+            return self.link
+        return await super().stat(path)
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        return [
+            self.link
+            if not path.vfs_path and row.name == self.link.name
+            else row
+            for row in await super().readdir(path)
+        ]
 
 
 async def _shell(vfs: SQLiteVFS, command: str) -> tuple[str, str, int]:
@@ -555,6 +575,16 @@ async def test_decline_falls_back_to_legacy_but_empty_results_do_not() -> None:
     assert await _shell(empty, "grep -rin absent /db") == ("", "", 1)
     assert empty.selects == [FIXTURE["rankSql"]]
     assert not empty.legacy and not empty.listings and not empty.reads
+
+
+@pytest.mark.parametrize(
+    "command", ["grep -rl signed /db", "rg --no-ignore -q signed /db"]
+)
+async def test_legacy_candidates_skip_native_symlinks(command: str) -> None:
+    db = NativeLinkSQLiteVFS(decline=True)
+    assert await _shell(db, command) == ("", "", 1)
+    assert db.legacy == ["signed"]
+    assert not db.reads
 
 
 @pytest.mark.parametrize(

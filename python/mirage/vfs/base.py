@@ -961,6 +961,8 @@ class BaseVFS:
         ``search_covers_tree``, a search can replace the walk. Return the
         exact virtual spelling of every candidate in that case. Use
         ``mounted_path(path, "/" + key)`` for a mount-relative key.
+        With ``search_in_walk_order`` or ``bounded_read_ahead``, every hit
+        must name a regular file under real directories, never a symlink.
 
         Extra candidates cost reads. Missing candidates change results.
         Include files that may match after decoding, such as UTF-16 files

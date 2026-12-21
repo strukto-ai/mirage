@@ -23,6 +23,7 @@ import {
   FileStat,
   FileType,
   Limit,
+  LINK_TARGET_KEY,
   type PathSpec,
   SearchMode,
   SearchSyntax,
@@ -241,6 +242,24 @@ class IndexedSQLiteVFS extends SQLiteVFS {
       path: string
     }[]
     return Promise.resolve(rows.map((row) => mountedPath(path, `/${row.path}`)))
+  }
+}
+
+class NativeLinkSQLiteVFS extends IndexedSQLiteVFS {
+  readonly link = new FileStat({
+    name: 'a',
+    type: FileType.SYMLINK,
+    extra: { [LINK_TARGET_KEY]: 'target' },
+  })
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    return path.vfsPath === this.link.name ? Promise.resolve(this.link) : super.stat(path)
+  }
+
+  override async readdir(path: PathSpec): Promise<FileStat[]> {
+    return (await super.readdir(path)).map((row) =>
+      !path.vfsPath && row.name === this.link.name ? this.link : row,
+    )
   }
 }
 
@@ -528,6 +547,16 @@ describe('grouped search through Workspace.shell', () => {
     expect(empty.selects).toEqual([FIXTURE.rankSql])
     expect([empty.legacy, empty.listings, empty.reads]).toEqual([[], [], []])
   })
+
+  it.each(['grep -rl signed /db', 'rg --no-ignore -q signed /db'])(
+    'skips native symlinks in legacy candidates for %s',
+    async (command) => {
+      const db = new NativeLinkSQLiteVFS({ decline: true })
+      expect(await shell(db, command)).toEqual(['', '', 1])
+      expect(db.legacy).toEqual(['signed'])
+      expect(db.reads).toEqual([])
+    },
+  )
 
   it.each([
     ['grep -rc signed /db/child /db/a', '/db/child/b:0\n/db/a:1\n'],

@@ -1232,6 +1232,44 @@ class OrderedRAM extends RAMVFS {
 }
 
 it.each([
+  ['rg -q', 'echo absent > /db/a', 'needle\n', 0],
+  ['grep -rq', 'echo absent > /db/a', 'needle\n', 0],
+  ['rg -q', 'echo absent > /db/a', 'absent\n', 1],
+  ['grep -rq', 'echo absent > /db/a', 'absent\n', 1],
+  ['rg -q', 'rm /db/a', 'needle\n', 0],
+  ['grep -rq', 'rm /db/a', 'needle\n', 0],
+  ['rg -q', 'rm /db/a', 'absent\n', 2],
+  ['grep -rq', 'rm /db/a', 'absent\n', 2],
+] as const)(
+  '%s rechecks siblings after %s with content %j',
+  async (command, write, sibling, expected) => {
+    const db = new OrderedRAM()
+    db.searchLimit = 2
+    db.store.files.set('/a', ENC.encode('needle\n'))
+    db.store.files.set('/b', ENC.encode(sibling))
+    const ws = new Workspace({ '/db': db }, { mode: MountMode.WRITE })
+    const mount = ws.registry.mountFor('/db')
+    const observe = mount.observeBatchHit.bind(mount)
+    let changed = false
+    vi.spyOn(mount, 'observeBatchHit').mockImplementation(async (path) => {
+      await observe(path)
+      if (!changed && path.virtual === '/db/a') {
+        changed = true
+        expect(db.yielded).toEqual(['/a'])
+        expect((await ws.shell(write)).exitCode).toBe(0)
+      }
+    })
+    try {
+      const result = await ws.shell(`${command} --no-messages needle /db`)
+      expect(changed).toBe(true)
+      expect([result.stdoutText, result.stderrText, result.exitCode]).toEqual(['', '', expected])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+it.each([
   ['rg -q needle /parent', ''],
   ['rg -l needle /parent', '/parent/db/c.txt\n'],
 ])('%s honors parent ignore rules before stopping a nested search', async (line, expected) => {

@@ -1363,6 +1363,49 @@ class OrderedRAM(RAMVFS):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["rg -q", "grep -rq"])
+@pytest.mark.parametrize(
+    "write,sibling,expected",
+    [
+        ("echo absent > /db/a", b"needle\n", 0),
+        ("echo absent > /db/a", b"absent\n", 1),
+        ("rm /db/a", b"needle\n", 0),
+        ("rm /db/a", b"absent\n", 2),
+    ],
+)
+async def test_quiet_search_rechecks_siblings_when_the_first_hit_changes(
+    command, write, sibling, expected, monkeypatch
+):
+    db = OrderedRAM()
+    db.search_limit = 2
+    db._store.files.update({"/a": b"needle\n", "/b": sibling})
+    ws = Workspace({"/db": db}, mode=MountMode.WRITE)
+    mount = ws.registry.mount_for("/db")
+    observe = mount.observe_batch_hit
+    changed = False
+
+    async def replace_match(path: PathSpec) -> None:
+        nonlocal changed
+        await observe(path)
+        if not changed and path.virtual == "/db/a":
+            changed = True
+            assert db.yielded == ["/a"]
+            assert (await ws.shell(write)).exit_code == 0
+
+    monkeypatch.setattr(mount, "observe_batch_hit", replace_match)
+    try:
+        result = await ws.shell(f"{command} --no-messages needle /db")
+        assert changed
+        assert (result.stdout, result.stderr or b"", result.exit_code) == (
+            b"",
+            b"",
+            expected,
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "line,expected",
     [

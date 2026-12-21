@@ -227,13 +227,17 @@ metadata by naming the keyword parameters.
   For `search_files`, yield parent directories before their children and
   include a valid file or directory stat on every row. The command can close
   the cursor after verifying an inline match for `-q`, or after one file
-  beyond the search limit so it can report overflow. Release resources when
-  the caller closes the iterator early. An unordered index can still return
-  candidates in any order and include applicable ignore files.
+  beyond the search limit so it can report overflow. If the normal read
+  cannot confirm a quiet match, Mirage retries once with a full cursor.
+  The retry shares the original read limits and preserves earlier errors.
+  Release resources when the caller closes the iterator early. An unordered
+  index can still return candidates in any order and include ignore files.
 
-  For `files_containing`, a path must identify a regular file and every
-  parent must be a directory. This lets `rg` skip the listing even with
-  default ignore settings.
+  For a covering `files_containing` index, either `search_in_walk_order` or
+  `bounded_read_ahead` promises that each hit names a regular file and
+  each parent is a directory. Leave both off if a hit might be a native
+  symlink. Mirage then checks the file types. With default ignore settings,
+  `rg` also requires the ordering promise to skip the listing.
 
   Path-only answers carry no file sizes. If `read_many` honors the total
   byte allowance, set `bounded_read_ahead = True` (`boundedReadAhead = true`)

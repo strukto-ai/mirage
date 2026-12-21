@@ -1,6 +1,32 @@
 {
   "cases": [
     {
+      "id": "recursive_grep_skips_native_symlinks_in_path_only_hits",
+      "world": {
+        "track_reads": true,
+        "mounts": {
+          "/data": {
+            "vfs": "shortcuts",
+            "search_covers_tree": true,
+            "native_link": "link",
+            "files": {"link": "needle\n", "note": "needle\n"}
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "grep -rl needle /data",
+          "expect": {
+            "exit": 0,
+            "stdout": "/data/note\n",
+            "stderr": "",
+            "native_calls": ["files_containing"],
+            "backend_reads": {"/data/link": 0, "/data/note": 1}
+          }
+        }
+      ]
+    },
+    {
       "id": "pinned_revisions_bypass_current_content_shortcuts",
       "world": {
         "builtin_clis": ["git"],

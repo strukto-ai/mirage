@@ -880,7 +880,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * and read files outside `searchable` as usual. With `searchCoversTree`, a
    * search can replace the walk. Return the exact virtual spelling of every
    * candidate in that case. Use `mountedPath(path, '/' + key)` for a
-   * mount-relative key.
+   * mount-relative key. With `searchInWalkOrder` or `boundedReadAhead`,
+   * every hit must name a regular file under real directories, never a symlink.
    *
    * Extra candidates cost reads. Missing candidates change results.
    * Include files that may match after decoding, such as UTF-16 files with a

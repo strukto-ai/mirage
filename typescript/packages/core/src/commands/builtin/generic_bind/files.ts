@@ -1410,7 +1410,9 @@ export function commandFiles(
         run: Parameters<CommandFiles['searchFiles']>[2],
       ) => {
         const kept = run.kept ?? true
-        if (kept) searchBudget ??= new BatchCollector(run.stop)
+        if (kept && (searchBudget === undefined || searchBudget.stopped)) {
+          searchBudget = new BatchCollector(run.stop)
+        }
         const batch = (await call('search_files', path, [query], {
           inline_bytes: run.inline_bytes,
           prune: run.prune,

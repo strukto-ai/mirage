@@ -634,6 +634,7 @@ async def _legacy_tree(
     if isinstance(flags, RgFlags):
         # A path-only answer omits ignore files whose contents did not match.
         sources = flags.ignore_sources
+        ordered = files.answers("search_in_walk_order")
         if (
             flags.text
             or flags.null_data
@@ -642,10 +643,9 @@ async def _legacy_tree(
             or flags.multiline
             or flags.max_filesize is not None
             or flags.sort not in (None, "none", "path")
-            or (not flags.quiet and not bounded)
+            or (not bounded and not (flags.quiet and ordered))
             or (
-                (sources.dot or sources.vcs or sources.exclude)
-                and not files.answers("search_in_walk_order")
+                (sources.dot or sources.vcs or sources.exclude) and not ordered
             )
         ):
             return None
@@ -848,6 +848,7 @@ def _ordered_stop(
     root: PathSpec,
     mounts: MountView,
     stream: OpenStream,
+    walk: "SearchWalk",
 ) -> SearchStop | None:
     """Stop a covering, ordered cursor at a verified quiet hit or overflow.
 
@@ -860,6 +861,7 @@ def _ordered_stop(
         root (PathSpec): the single explicit directory.
         mounts (MountView): the mount's limits and exclusions.
         stream (OpenStream): the command's compiled matcher.
+        walk (SearchWalk): records when a verified quiet hit ends the cursor.
     """
     scope = root.virtual
     if (
@@ -929,7 +931,10 @@ def _ordered_stop(
             remaining = 0
             return False if limit >= 0 else None
         remaining -= max(1, len(data))
-        return await _quiet_match(stream, f, entry.path.virtual, data)
+        walk.quiet_prefix = await _quiet_match(
+            stream, f, entry.path.virtual, data
+        )
+        return walk.quiet_prefix
 
     return stop
 
@@ -1235,6 +1240,11 @@ class SearchWalk:
 
     cursor: TreeCursor | None = None
     enabled = False
+    quiet_prefix = False
+    capped: (
+        tuple[ReadStreamFn, Callable[[PathSpec, FileBatch | None], int | None]]
+        | None
+    ) = None
 
     async def close(self) -> None:
         if self.cursor is not None:
@@ -1314,6 +1324,25 @@ async def search_binding(
     )
     try:
         output, io = await run(binding)
+        if walk.quiet_prefix:
+            # A write after listing can invalidate the hit that ended the
+            # cursor. Settle the silent walk before accepting its status.
+            await drain(output)
+            if io.exit_code == 0:
+                return None, io
+            # Share the read allowance and preserve any failure the
+            # second listing can no longer see (e.g. a deleted hit).
+            first = io
+            output, io = await run(binding)
+            if first.exit_code == 2:
+                await drain(output)
+                if io.exit_code == 1:
+                    io.exit_code = 2
+                if not (await io.materialize_stderr()).startswith(
+                    await first.materialize_stderr()
+                ):
+                    io = await first.merge(io)
+                return None, io
     except BaseException:
         await walk.close()
         raise
@@ -1446,13 +1475,15 @@ async def search_inputs(
     walked = grep is None or grep.recursive
     mounts = mounts_of(ctx)
     links = links_of(ctx)
-    read, charge = capped_reads(
-        files.read,
-        paths if walked else [],
-        mounts,
-        links if grep is not None and grep.dereference else None,
-        ctx.charge_walk_read,
-    )
+    if walk.capped is None:
+        walk.capped = capped_reads(
+            files.read,
+            paths if walked else [],
+            mounts,
+            links if grep is not None and grep.dereference else None,
+            ctx.charge_walk_read,
+        )
+    read, charge = walk.capped
     grouped = lookup == "grouped"
     legacy = files.answers("files_containing")
     narrows = legacy or crosses_mounts(ctx)
@@ -1571,8 +1602,9 @@ async def search_inputs(
             prune_scopes=prune_scopes,
             redirected=redirected,
             stop=(
-                _ordered_stop(f, root, mounts, stream)
+                _ordered_stop(f, root, mounts, stream, walk)
                 if root is not None
+                and not walk.quiet_prefix
                 and stream is not None
                 and local_rules
                 and mounts is not None
@@ -1597,6 +1629,8 @@ async def search_inputs(
     )
 
     tree_batch = None if root is None else batches.get(root.virtual)
+    if tree_batch is None:
+        walk.quiet_prefix = False
     # A refused folder is reported and left unread, so no other search
     # of it runs, and no walk limit stands in for the mount's message.
     refused = root is not None and root.virtual in refusals
@@ -1631,6 +1665,14 @@ async def search_inputs(
             ),
         )
         if legacy_tree is not None:
+            if not (
+                files.answers("search_in_walk_order")
+                or files.answers("bounded_read_ahead")
+            ):
+                # A legacy index may include backend-native symlinks.
+                return inputs(
+                    read, listing=lambda p: legacy_tree.get(p.virtual, [])
+                )
             budget = YieldBudget()
 
             async def candidate_stat(path: PathSpec) -> FileStat | None:
