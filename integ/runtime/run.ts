@@ -846,9 +846,11 @@ class ShortcutRAMVFS extends RAMVFS {
   ): Promise<PathSpec[]> {
     this.asked.push('files_containing')
     const needle = opts.ignoreCase ? text.toLowerCase() : text
+    const prefix = rstripSlash(path.mountPath) + '/'
     return Promise.resolve(
       [...this.store.files]
-        .filter(([, data]) => {
+        .filter(([key, data]) => {
+          if (!key.startsWith(prefix)) return false
           const body = DEC.decode(data)
           return (opts.ignoreCase ? body.toLowerCase() : body).includes(needle)
         })

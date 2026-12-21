@@ -39,6 +39,45 @@
       ]
     },
     {
+      "id": "path_only_search_shares_the_parent_limit_across_sibling_scopes",
+      "world": {
+        "track_reads": true,
+        "command_limits": {"@all": {"walk_limit": 1000}},
+        "mounts": {
+          "/data": {
+            "vfs": "shortcuts",
+            "path_only": true,
+            "search_covers_tree": true,
+            "search_limit": 1,
+            "files": {"a/first": "needle\n", "b/second": "needle\n"}
+          },
+          "/data/child": {"vfs": "ram", "files": {"other": "needle\n"}}
+        }
+      },
+      "steps": [
+        {
+          "command": "rg -l needle /data",
+          "expect": {
+            "exit": 2,
+            "stdout": "/data/a/first\n/data/child/other\n",
+            "stderr": "rg: /data: stopped after 1 files (search_limit); narrow the path\n",
+            "native_calls": ["files_containing", "files_containing"],
+            "backend_reads": {"/data/a/first": 1, "/data/b/second": 0, "/data/child/other": 1}
+          }
+        },
+        {
+          "command": "grep -rl needle /data",
+          "expect": {
+            "exit": 2,
+            "stdout": "/data/a/first\n/data/child/other\n",
+            "stderr": "grep: /data: stopped after 1 files (search_limit); narrow the path\n",
+            "native_calls": ["files_containing", "files_containing"],
+            "backend_reads": {"/data/a/first": 1, "/data/b/second": 0, "/data/child/other": 1}
+          }
+        }
+      ]
+    },
+    {
       "id": "recursive_grep_skips_native_symlinks_in_path_only_hits",
       "world": {
         "track_reads": true,
