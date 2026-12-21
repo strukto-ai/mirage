@@ -283,11 +283,12 @@ class ResizedRAM(RAMVFS):
 @pytest.mark.parametrize(
     ("command", "expected"), [("tail -c 2", "fg"), ("wc -c", "7 /m/f\n")]
 )
+@pytest.mark.parametrize("initial", [b"abcde", b""])
 async def test_a_fingerprint_alone_cannot_pin_the_opened_size(
-    command, expected
+    command, expected, initial
 ):
     vfs = ResizedRAM()
-    vfs._store.files["/f"] = b"abcde"
+    vfs._store.files["/f"] = initial
     with Workspace({"/m": vfs}) as ws:
         result = await ws.shell(f"{command} /m/f")
         assert result.exit_code == 0
@@ -330,6 +331,74 @@ async def test_size_checks_reuse_only_this_commands_versioned_stat(
         result = await ws.shell("wc -c /m/f")
         assert await result.stdout_str() == "5 /m/f\n"
         assert vfs.probes == requests + 2
+
+
+class EmptyReadRAM(ProbedRAM):
+    def __init__(self, replace_with_directory: bool):
+        super().__init__("v1")
+        self._store.files["/f"] = b""
+        self.replace_with_directory = replace_with_directory
+
+    @property
+    def _read_proves_file(self) -> bool:
+        return not self.replace_with_directory
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        row = await super().stat(path)
+        if self.probes == 1 and self.replace_with_directory:
+            del self._store.files["/f"]
+            self._store.dirs.add("/f")
+        return row
+
+    async def read(self, path, offset=0, size=None, version=None):
+        self.windows.append((offset, size, version))
+        return b""
+
+
+@pytest.mark.asyncio
+async def test_tail_reads_an_empty_file_without_rechecking_its_seek_size():
+    vfs = EmptyReadRAM(False)
+    with Workspace({"/m": vfs}) as ws:
+        result = await ws.shell("tail -c 2 /m/f")
+        assert result.exit_code == 0
+        assert await result.stdout_str() == ""
+        assert vfs.windows == [(0, None, None)]
+        assert vfs.probes == 2
+
+
+@pytest.mark.asyncio
+async def test_tail_rechecks_when_a_directory_also_reads_as_empty():
+    with Workspace({"/m": EmptyReadRAM(True)}) as ws:
+        result = await ws.shell("tail -c 2 /m/f")
+        assert result.exit_code == 1
+        assert "Is a directory" in await result.stderr_str()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+@pytest.mark.parametrize("current", ["file", "directory", "gone"])
+async def test_a_failed_read_rechecks_a_probed_empty_file(error, current):
+    class FailedReadRAM(EmptyReadRAM):
+        def read(self, path, offset=0, size=None, version=None):
+            raise error(path.virtual)
+
+    vfs = FailedReadRAM(False)
+    path = _path("/m/f")
+    with Workspace({"/m": vfs}) as ws:
+        async with command_scope():
+            await ws.dispatch("stat", path)
+            if current != "file":
+                del vfs._store.files["/f"]
+            if current == "directory":
+                vfs._store.dirs.add("/f")
+            with pytest.raises(
+                IsADirectoryError if current == "directory" else error
+            ):
+                await ws.dispatch("read", path)
+            assert vfs.probes == 2
+            if current == "directory":
+                row, _ = await ws.dispatch("stat", path)
+                assert row.type == FileType.DIRECTORY
 
 
 @pytest.mark.asyncio

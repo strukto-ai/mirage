@@ -70,6 +70,7 @@ import {
   exdev,
   staleWrite,
   isConfirmedMissing,
+  isEacces,
   isEnoent,
   isEnotdir,
   isFsError,
@@ -1049,7 +1050,8 @@ function probed(call: Call, mount: MountEntry): FileStat | null {
   )
     return null
   const row = manager.probedStat(call.path)
-  if (call.fresh && !row?.fingerprint) return null
+  if (call.fresh && (!row?.fingerprint || (row.size === 0 && !mount.vfs.readProvesFile())))
+    return null
   return row
 }
 
@@ -2574,15 +2576,31 @@ export class Dispatcher {
       throw e
     }
     return readHitADir(
-      (p) => this.lstat(prober, p),
+      (p) => this.lstat(prober, p, isEnoent(err) || isEacces(err)),
       followed === path.virtual ? path : PathSpec.fromStrPath(followed),
       err,
     )
   }
 
   /** The entry at `path` itself, as lstat answers; throws when nothing is there. */
-  private async lstat(caller: Caller | undefined, path: PathSpec): Promise<FileStat> {
-    const [row] = await this.dispatch('stat', path, [], { nofollow: true }, undefined, caller)
+  private async lstat(
+    caller: Caller | undefined,
+    path: PathSpec,
+    recheckEmpty: boolean,
+  ): Promise<FileStat> {
+    // A missing or denied key may now be a prefix despite an empty file probe.
+    const mount = recheckEmpty ? this.namespace.tryMountFor(path.virtual) : null
+    const probe = mount?.cacheManager?.probedStat(path)
+    const fresh =
+      probe?.type === FileType.FILE && probe.size === 0 && mount?.vfs.readProvesFile() === true
+    const [row] = await this.dispatch(
+      'stat',
+      path,
+      [],
+      { nofollow: true, fresh },
+      undefined,
+      caller,
+    )
     if (!(row instanceof FileStat)) throw enoent(path)
     return row
   }

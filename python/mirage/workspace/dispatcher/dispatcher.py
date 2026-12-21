@@ -1345,8 +1345,11 @@ def _probed(call: _Call, mount: MountEntry) -> FileStat | None:
     ):
         return None
     row = manager.probed_stat(call.path)
-    if call.fresh and row is not None and not row.fingerprint:
-        return None
+    if call.fresh and row is not None:
+        if not row.fingerprint or (
+            row.size == 0 and not mount.vfs._read_proves_file
+        ):
+            return None
     return row
 
 
@@ -1887,7 +1890,13 @@ class Dispatcher:
         except CycleError:
             return False
         return await read_hit_a_dir(
-            functools.partial(self._lstat, prober),
+            functools.partial(
+                self._lstat,
+                prober,
+                recheck_empty=isinstance(
+                    exc, (FileNotFoundError, PermissionError)
+                ),
+            ),
             (
                 path
                 if followed == path.virtual
@@ -1896,16 +1905,31 @@ class Dispatcher:
             exc,
         )
 
-    async def _lstat(self, caller: Caller, path: PathSpec) -> FileStat:
+    async def _lstat(
+        self, caller: Caller, path: PathSpec, *, recheck_empty: bool
+    ) -> FileStat:
         """The entry at ``path`` itself, as lstat answers; raises when
         nothing is there.
 
         Args:
             caller (Caller): who asks.
             path (PathSpec): the path.
+            recheck_empty (bool): a missing or denied key may now be a
+                prefix, even when the seek probe saw an empty file.
         """
+        fresh = False
+        if recheck_empty:
+            mount = self._namespace.try_mount_for(path.virtual)
+            if mount is not None and mount.cache_manager is not None:
+                probe = mount.cache_manager.probed_stat(path)
+                fresh = (
+                    probe is not None
+                    and probe.type is FileType.FILE
+                    and probe.size == 0
+                    and mount.vfs._read_proves_file
+                )
         row, _ = await self.dispatch(
-            "stat", path, caller=caller, nofollow=True
+            "stat", path, caller=caller, nofollow=True, fresh=fresh
         )
         if not isinstance(row, FileStat):
             raise enoent(path)

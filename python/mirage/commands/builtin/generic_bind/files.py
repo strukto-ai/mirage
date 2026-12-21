@@ -1123,7 +1123,9 @@ def file_size(
         ctx (Context): the invocation's context.
         opened (bool): the caller has opened the input, so permission bits
             do not preclude using a nonzero regular-file size.
-        seeking (bool): a nonzero size leads to a ranged read.
+        seeking (bool): a positive size leads to a pinned range. A
+            zero-size probe can only identify a file. Read it to
+            find out whether it is still empty.
     """
 
     reading = _READINGS.get()
@@ -1150,8 +1152,10 @@ def file_size(
             if ctx.vfs is None:
                 return size
             now, _ = await ctx.vfs.dispatch(
-                "stat", path, fresh=True, reuse_probe=seeking and size > 0
+                "stat", path, fresh=True, reuse_probe=seeking
             )
+            if seeking and size == 0:
+                return None
             if not isinstance(now, FileStat) or now.size != size:
                 return None
             held = now

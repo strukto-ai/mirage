@@ -200,6 +200,11 @@ class BaseVFS:
         return False
 
     @property
+    def _read_proves_file(self) -> bool:
+        """Whether a successful whole read, even empty, rules out a directory."""
+        return False
+
+    @property
     def _windowed_batches_only(self) -> bool:
         """Whether read_many always declines whole-file batches."""
         return False

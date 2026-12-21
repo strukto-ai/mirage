@@ -364,11 +364,13 @@ class ResizedRAM extends RAMVFS {
 }
 
 it.each([
-  ['tail -c 2', 'fg'],
-  ['wc -c', '7 /m/f\n'],
-])('a fingerprint alone cannot pin the opened size for %s', async (command, expected) => {
+  ['tail -c 2', 'abcde', 'fg'],
+  ['tail -c 2', '', 'fg'],
+  ['wc -c', 'abcde', '7 /m/f\n'],
+  ['wc -c', '', '7 /m/f\n'],
+])('%s sees growth from "%s" despite a fingerprint', async (command, initial, expected) => {
   const vfs = new ResizedRAM()
-  vfs.store.files.set('/f', ENC.encode('abcde'))
+  vfs.store.files.set('/f', ENC.encode(initial))
   const ws = new Workspace({ '/m': vfs })
   open.push(ws)
   const result = await ws.shell(`${command} /m/f`)
@@ -420,6 +422,87 @@ it.each([
   expect(vfs.windows).toEqual([[3, 2, stamp ?? undefined]])
   expect(DEC.decode((await ws.shell('wc -c /m/f')).stdout)).toBe('5 /m/f\n')
   expect(vfs.probes).toBe(requests + 2)
+})
+
+class EmptyReadRAM extends ProbedRAM {
+  readonly replaceWithDirectory: boolean
+
+  constructor(replaceWithDirectory: boolean) {
+    super('v1')
+    this.replaceWithDirectory = replaceWithDirectory
+    this.store.files.set('/f', new Uint8Array())
+  }
+
+  override readProvesFile(): boolean {
+    return !this.replaceWithDirectory
+  }
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    const row = await super.stat(path)
+    if (this.probes === 1 && this.replaceWithDirectory) {
+      this.store.files.delete('/f')
+      this.store.dirs.add('/f')
+    }
+    return row
+  }
+
+  override read(
+    _path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<Uint8Array> {
+    this.windows.push([offset, size, handed?.version])
+    return Promise.resolve(new Uint8Array())
+  }
+}
+
+it('tail reads an empty file without rechecking its seek size', async () => {
+  const vfs = new EmptyReadRAM(false)
+  const ws = new Workspace({ '/m': vfs })
+  open.push(ws)
+  const result = await ws.shell('tail -c 2 /m/f')
+  expect([result.exitCode, DEC.decode(result.stdout)]).toEqual([0, ''])
+  expect(vfs.windows).toEqual([[0, null, undefined]])
+  expect(vfs.probes).toBe(2)
+})
+
+it('tail rechecks when a directory also reads as empty', async () => {
+  const ws = new Workspace({ '/m': new EmptyReadRAM(true) })
+  open.push(ws)
+  const result = await ws.shell('tail -c 2 /m/f')
+  expect(result.exitCode).toBe(1)
+  expect(DEC.decode(result.stderr)).toContain('Is a directory')
+})
+
+describe.each([
+  ['ENOENT', enoent],
+  ['EACCES', eacces],
+] as const)('a probed empty file whose read reports %s', (code, error) => {
+  class FailedReadRAM extends EmptyReadRAM {
+    override read(path: PathSpec): never {
+      throw error(path)
+    }
+  }
+
+  it.each(['file', 'directory', 'gone'])('rechecks the current type (%s)', async (current) => {
+    const vfs = new FailedReadRAM(false)
+    const ws = new Workspace({ '/m': vfs })
+    open.push(ws)
+    await commandScope(async () => {
+      await ws.dispatch('stat', '/m/f')
+      if (current !== 'file') vfs.store.files.delete('/f')
+      if (current === 'directory') vfs.store.dirs.add('/f')
+      await expect(ws.dispatch('read', '/m/f')).rejects.toMatchObject({
+        code: current === 'directory' ? 'EISDIR' : code,
+      })
+      expect(vfs.probes).toBe(2)
+      if (current === 'directory') {
+        const row = (await ws.dispatch('stat', '/m/f')) as FileStat
+        expect(row.type).toBe(FileType.DIRECTORY)
+      }
+    })
+  })
 })
 
 it.each([true, false])('refreshes after a drop or explicit poll (drop=%s)', async (drop) => {
