@@ -1071,14 +1071,18 @@ cd integ
 pnpm exec tsx --expose-gc --wasm-sync-tier-up runners/typescript/main.ts --facet turbofan
 pnpm exec tsx --expose-gc --no-liftoff --no-wasm-lazy-compilation --single-threaded \
   runners/typescript/main.ts --facet turbofan-eager
+pnpm exec tsx --expose-gc --no-liftoff --no-wasm-lazy-compilation --single-threaded \
+  turbofan/eager/shell.ts
 ```
 
 - `turbofan` repeats the lines from #2677, `echo hi | wc -l` and ast-grep
   over Markdown, with every tier-up compiled inline.
-- `turbofan-eager` has one case per module, which loads it and so compiles
-  every function with TurboFan. A case must be the first line of its target
-  to load its module, so the target seeds no fixture. `mirage_shell`
-  compiles when the workspace is built and has no case.
+- `turbofan-eager` measures the first command that loads each of
+  `mirage_rs`, `mirage_ast_grep`, `mirage_pdf`, and `mirage_gh`. The target
+  seeds no fixture, so no fixture command can compile a module first.
+- `shell.ts` measures the first parse in its own process, since workspace
+  construction loads `mirage_shell` before the command runner samples RSS.
+  `mirage_office_catalog` contains data only.
 
 ## Running locally
 

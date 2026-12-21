@@ -155,7 +155,8 @@ async def zip_generic(
     if not paths:
         raise ValueError("zip: usage: zip archive.zip file1 [file2 ...]")
     archive = paths[0]
-    reads = [archive]
+    to_stdout = archive.raw_path == "-"
+    reads = [] if to_stdout else [archive]
     # Each operand's members, stamped as its walk found them (the local
     # time, then what recorded_stamp gives), with the base and spelling they
     # are named by.
@@ -234,7 +235,11 @@ async def zip_generic(
         for entry in scan.entries:
             read = entry.read
             # Info-ZIP never stores the archive it is writing.
-            if read is not None and read.virtual == archive.virtual:
+            if (
+                not to_stdout
+                and read is not None
+                and read.virtual == archive.virtual
+            ):
                 continue
             mtime, mode, size = (
                 (link_time(links, entry.name_path), None, None)
@@ -321,8 +326,12 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
         fl (FlagView): spec-validated view over the raw flag kwargs.
         operands (Sequence[str | PathSpec]): the line's operands.
     """
+    first = operands[0] if operands else None
+    archive = first.raw_path if isinstance(first, PathSpec) else first
     return LineFacts(
-        follows=Follow.NONE, reads_subtree=fl.as_bool("recurse_paths")
+        follows=Follow.NONE,
+        reads_subtree=fl.as_bool("recurse_paths"),
+        writes=archive != "-" or fl.as_bool("move"),
     )
 
 

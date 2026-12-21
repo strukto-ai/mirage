@@ -21,16 +21,21 @@ import { OPERAND } from '../../spec/constants.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { helpPage, versionLine } from '../../spec/standard.ts'
 import { UsageError } from '../../errors.ts'
+import { isEntryError } from '../../../errors/classify.ts'
+import { PolicyError } from '../../../policy/errors.ts'
 import { IOResult } from '../../../io/types.ts'
 import { LineFacts, type PathSpec } from '../../../types.ts'
 import { byteView } from '../../../shell/bytes.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
+import { getLogger } from '../../../utils/log.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { extractDest } from './archive/extract.ts'
+import { isStdin } from '../utils/stream.ts'
 import { StreamHost, hostedStream } from '../utils/stream_host.ts'
 import { rstripNewlines } from '../../../utils/text.ts'
 
 const ENC = new TextEncoder()
+const logger = getLogger('mirage.commands.builtin.generic.unzip')
 // Info-ZIP answers an option it does not know with its usage block and exit
 // 10; -1, -2, -s, -m and -h are zipinfo's letters and mean nothing to unzip
 // proper (Info-ZIP's `unzip -h` is its help screen).
@@ -124,15 +129,16 @@ function usageBlock(): string {
 
 /**
  * List, test, pipe or extract an archive through mirage-rs's unzip, which
- * reads it from a host spool and writes each member where -d or the working
- * directory says, on whichever mount owns it. Mirrors unzip.py.
+ * can list through versioned byte ranges and writes each member where -d
+ * or the working directory says, on whichever mount owns it. Mirrors unzip.py.
  */
-export function unzipGeneric(
+export async function unzipGeneric(
   paths: PathSpec[],
   members: readonly string[],
   ctx: Context,
-  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
-): CommandFnResult {
+  stream: (p: PathSpec, offset?: number, size?: number | null) => AsyncIterable<Uint8Array>,
+  sized?: (p: PathSpec) => Promise<number | null>,
+): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, specOf('unzip'))
   const flags = parseFlags(fl)
   const { letters, dest } = flags
@@ -175,7 +181,40 @@ export function unzipGeneric(
     ...letters,
   }
   if (flags.typed) config.dest = byteView(dest?.rawPath ?? '')
-  const host = new StreamHost([archive], stream, ctx, false)
+
+  let versionedArchiveSize: number | null = null
+  if (
+    sized !== undefined &&
+    (letters.l || letters.v) &&
+    !(letters.t || letters.p || letters.c) &&
+    !isStdin(archive, false)
+  ) {
+    try {
+      versionedArchiveSize = await sized(archive)
+    } catch (error) {
+      if (error instanceof PolicyError || !isEntryError(error)) throw error
+      logger.debug?.('unzip: archive size unavailable for a ranged read')
+    }
+  }
+  if (
+    versionedArchiveSize !== null &&
+    Number.isSafeInteger(versionedArchiveSize) &&
+    versionedArchiveSize >= 0
+  ) {
+    config.versioned_archive_size = versionedArchiveSize
+  }
+  const host = new StreamHost(
+    [archive],
+    stream,
+    ctx,
+    false,
+    '',
+    undefined,
+    false,
+    config.versioned_archive_size === undefined
+      ? undefined
+      : () => Promise.resolve(versionedArchiveSize),
+  )
   const io = new IOResult()
   return [hostedStream('unzip', config, host, io, ctx.signal), io]
 }

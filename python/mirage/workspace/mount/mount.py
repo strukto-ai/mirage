@@ -831,6 +831,8 @@ class MountEntry:
         }
         if vfs.reads_ranges:
             calls.add("read_range")
+            if vfs._pins_ranges:
+                calls.add("read_versioned_range")
         if vfs.search_covers_tree and vfs.search_in_walk_order:
             calls.add("search_in_walk_order")
         if vfs.individual_stat_requests:

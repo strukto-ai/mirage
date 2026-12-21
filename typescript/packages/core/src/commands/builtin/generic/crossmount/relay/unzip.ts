@@ -29,16 +29,16 @@ import type { FlagValue } from '../../../../spec/types.ts'
  * resolves against; `env` the session's environment, whose TZ a DOS time is
  * read in.
  */
-export function runUnzip(
+export async function runUnzip(
   scopes: PathSpec[],
   textArgs: string[],
   flagKwargs: Record<string, FlagValue>,
   dispatch: DispatchFn,
   cwd: string,
   env?: Record<string, string>,
-): CrossResult {
+): Promise<CrossResult> {
   const vfs = new Files(dispatch, null, null, { logOps: false }).servedBy(null)
-  const result = unzipGeneric(
+  const result = await unzipGeneric(
     flatScopes(scopes),
     textArgs,
     {

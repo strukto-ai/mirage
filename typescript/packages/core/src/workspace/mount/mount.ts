@@ -582,7 +582,10 @@ export class MountEntry {
         (name) => vfs.supports(name) && !held.has(name),
       ),
     )
-    if (vfs.readsRanges) calls.add('read_range')
+    if (vfs.readsRanges) {
+      calls.add('read_range')
+      if (vfs.pinsRanges()) calls.add('read_versioned_range')
+    }
     if (vfs.searchCoversTree && vfs.searchInWalkOrder) calls.add('search_in_walk_order')
     if (vfs.individualStatRequests) calls.add('individual_stat_requests')
     if (vfs.supports('readMany')) calls.add('read_many')

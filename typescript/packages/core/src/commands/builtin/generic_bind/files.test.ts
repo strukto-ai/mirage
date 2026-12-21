@@ -25,6 +25,7 @@ import type { VfsContext } from '../../../policy/types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { BatchedRAM, HeldRAM, readers } from '../../../test-utils.ts'
 import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../types.ts'
+import { gzip } from '../../../utils/compress.ts'
 import { ManualClock } from '../../../utils/clock.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
@@ -508,12 +509,14 @@ class ReadIntentRAM extends RAMVFS {
 
 it('requests the whole stream only for readers that need EOF', async () => {
   const vfs = new ReadIntentRAM()
+  vfs.store.files.set('/f.gz', await gzip(ENC.encode('one\ntwo\n')))
   vfs.store.files.set('/f', ENC.encode('one\ntwo\n'))
   const ws = new Workspace({ '/r': vfs })
   open.push(ws)
   for (const line of [
     'wc -l /r/f',
     'sha256sum /r/f',
+    'gzip -l /r/f.gz',
     'cat /r/f | head -c 1',
     'grep -m1 one /r/f',
     'wc -c /r/f',
@@ -521,7 +524,7 @@ it('requests the whole stream only for readers that need EOF', async () => {
     const out = await ws.shell(line)
     expect([out.exitCode, DEC.decode(out.stderr)]).toEqual([0, ''])
   }
-  expect(vfs.intent).toEqual([true, true, false, false])
+  expect(vfs.intent).toEqual([true, true, true, false, false])
 })
 
 it.each(['wc -l', 'sha256sum', 'md5'])(

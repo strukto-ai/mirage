@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import gzip
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -409,18 +410,20 @@ class ReadIntentRAM(RAMVFS):
 @pytest.mark.asyncio
 async def test_only_readers_that_need_eof_request_the_whole_stream():
     vfs = ReadIntentRAM()
+    vfs._store.files["/f.gz"] = gzip.compress(b"one\ntwo\n")
     vfs._store.files["/f"] = b"one\ntwo\n"
     with Workspace({"/r/": vfs}, cache=None) as ws:
         for line in (
             "wc -l /r/f",
             "sha256sum /r/f",
+            "gzip -l /r/f.gz",
             "cat /r/f | head -c 1",
             "grep -m1 one /r/f",
             "wc -c /r/f",
         ):
             out = await ws.shell(line)
             assert out.exit_code == 0 and not await out.stderr_str()
-    assert vfs.intent == [True, True, False, False]
+    assert vfs.intent == [True, True, True, False, False]
 
 
 @pytest.mark.asyncio
