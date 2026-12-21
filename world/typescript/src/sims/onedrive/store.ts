@@ -123,7 +123,34 @@ function tagNumber(value: string): number | null {
   return Number.isSafeInteger(n) && n >= 0 ? n : null
 }
 
+// Initialize the tenant's tag high-water mark once from existing GraphFile
+// rows when `afterRows` did not populate `GraphSeq('tag')` (e.g., direct
+// SQLite inserts). Steady-state reservations and allocations stay O(1).
+function ensureTagHigh(ctx: Ctx0): number {
+  const hist = one<{ n: number }>(
+    ctx.db,
+    'SELECT high AS n FROM GraphSeq WHERE tenant = ? AND name = ?',
+    ctx.tenant,
+    'tag',
+  )
+  if (hist !== null) return hist.n
+  let histMax = 0
+  for (const row of all<{ etag: string; ctag: string }>(
+    ctx.db,
+    'SELECT etag, ctag FROM GraphFile WHERE tenant = ?',
+    ctx.tenant,
+  )) {
+    const e = tagNumber(row.etag)
+    const c = tagNumber(row.ctag)
+    if (e !== null && e > histMax) histMax = e
+    if (c !== null && c > histMax) histMax = c
+  }
+  recordHigh(ctx, 'tag', histMax)
+  return histMax
+}
+
 function recordFileTags(ctx: Ctx0, etag: string, ctag: string): void {
+  ensureTagHigh(ctx)
   const e = tagNumber(etag)
   if (e !== null) recordHigh(ctx, 'tag', e)
   const c = tagNumber(ctag)
@@ -139,29 +166,10 @@ function recordTokenHigh(ctx: Ctx0, table: string, prefix: string, token: string
 }
 
 function nextTag(ctx: Ctx0, drive: string): string {
-  const hist = one<{ n: number | null }>(
-    ctx.db,
-    'SELECT high AS n FROM GraphSeq WHERE tenant = ? AND name = ?',
-    ctx.tenant,
-    'tag',
-  )
-  let liveTagMax = 0
-  for (const row of all<{ etag: string; ctag: string }>(
-    ctx.db,
-    'SELECT etag, ctag FROM GraphFile WHERE tenant = ? AND drive = ?',
-    ctx.tenant,
-    drive,
-  )) {
-    const e = tagNumber(row.etag)
-    const c = tagNumber(row.ctag)
-    if (e !== null && e > liveTagMax) liveTagMax = e
-    if (c !== null && c > liveTagMax) liveTagMax = c
-  }
-  const histMax = hist?.n ?? 0
+  const histMax = ensureTagHigh(ctx)
   const snap = ctx.minter.snapshot()
   const current = Math.max(snap[''] ?? 0, snap.tag ?? 0)
-  const baseMax = Math.max(histMax, liveTagMax)
-  const floor = Math.max(current, baseMax)
+  const floor = Math.max(current, histMax)
   if (
     !Number.isSafeInteger(histMax) ||
     !Number.isSafeInteger(floor) ||
@@ -169,7 +177,7 @@ function nextTag(ctx: Ctx0, drive: string): string {
   ) {
     throw new QueryError('invalidRequest', 'Sequence overflow in tag')
   }
-  const n = ctx.minter.next('tag', baseMax)
+  const n = ctx.minter.next('tag', histMax)
   if (!Number.isSafeInteger(n)) {
     throw new QueryError('invalidRequest', 'Sequence overflow in tag')
   }
@@ -594,6 +602,10 @@ function writeFileSync(
     // creates them (unpinned edge case).
     ensureParentsSync(ctx, drive, p)
     const body = enrich ? enriched(p, content) : content
+    const was = fileAtSync(ctx.db, ctx.tenant, drive, p)
+    // Reserve the overwritten file's tags in O(1) so direct-SQLite seeded
+    // overwrites never reuse the prior eTag/cTag without scanning the drive.
+    if (was !== null) recordFileTags(ctx, was.etag, was.ctag)
     const tag = nextTag(ctx, drive)
     // The vendor's cTag is never its eTag's string, even right after a write
     // ("c:{id},n" beside "{id},n"), so a client that reads one for the other
@@ -614,7 +626,6 @@ function writeFileSync(
         if (major > highest) highest = major
       }
     }
-    const was = fileAtSync(ctx.db, ctx.tenant, drive, p)
     // A file seeded directly into GraphFile without GraphVersion rows keeps its
     // seeded state as version 1.0 so the first overwrite preserves createdDateTime.
     if (was !== null && existing.length === 0) {

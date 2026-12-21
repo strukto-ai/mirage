@@ -135,7 +135,7 @@ export const onedriveSim: Sim = {
       if (e !== null && e > maxTag) maxTag = e
       if (c !== null && c > maxTag) maxTag = c
     }
-    if (maxTag > 0) upsertHigh(sql, tenant, 'tag', maxTag)
+    upsertHigh(sql, tenant, 'tag', maxTag)
     if (
       one(
         sql,

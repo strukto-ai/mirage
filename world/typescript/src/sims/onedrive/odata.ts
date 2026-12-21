@@ -186,11 +186,10 @@ export function canonicalLinkParams(ctx: Ctx): URLSearchParams {
   } else {
     params.delete('_run')
   }
-  if (ctx.tenant !== 'default') {
-    params.set('_tenant', ctx.tenant)
-  } else {
-    params.delete('_tenant')
-  }
+  // Always emit the resolved `_tenant`, including `default`, so following a
+  // link with an `Authorization: Bearer` header never drifts back to the
+  // bearer-named tenant when `default` was explicitly selected.
+  params.set('_tenant', ctx.tenant)
   return params
 }
 

@@ -13,9 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import assert from 'node:assert/strict'
-import { start } from '../../engine/index.ts'
+import { readFileSync } from 'node:fs'
+import { Clock, Minter, open, start } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import { onedriveSim } from './sim.ts'
+import { writeFile } from './store.ts'
 
 const TENANT = 'selftest-onedrive'
 const AUTH = { Authorization: `Bearer ${TENANT}` }
@@ -520,8 +522,32 @@ async function checkProjectionAndPaging(endpoint: string): Promise<void> {
   const hdrOnlyNext = String(((await hdrOnlyRes.json()) as Json)['@odata.nextLink'] ?? '')
   const hdrOnlyFollow = await fetch(hdrOnlyNext)
   const hdrOnlyFollowBody = (await hdrOnlyFollow.json()) as Json
+  // Explicit ?_tenant=default with Bearer alice must keep _tenant=default in nextLink so Bearer alice does not hijack page 2
+  await fetch(`${endpoint}/reset?_run=r-hdr&_tenant=default`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ epoch: '2026-03-01T00:00:00Z' }),
+  })
+  for (const name of ['def1.txt', 'def2.txt']) {
+    const putD = await fetch(
+      `${endpoint}/me/drive/root:/${name}:/content?_run=r-hdr&_tenant=default`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: name,
+      },
+    )
+    assert.equal(putD.status, 200)
+  }
+  const defWithBearer = await fetch(
+    `${endpoint}/me/drive/root/children?$top=1&_run=r-hdr&_tenant=default`,
+    { headers: { Authorization: 'Bearer alice' } },
+  )
+  const defWithBearerNext = String(((await defWithBearer.json()) as Json)['@odata.nextLink'] ?? '')
+  const defPage2Res = await fetch(defWithBearerNext, { headers: { Authorization: 'Bearer alice' } })
+  const defPage2Body = (await defPage2Res.json()) as Json
   check(
-    'generated download and continuation links follow resolved header run/tenant (with or without query params)',
+    'generated download and continuation links follow resolved header run/tenant (including explicit default tenant)',
     hdrRes.status === 200 &&
       hdrDl.includes('/_run/r-hdr/') &&
       hdrDl.includes('_tenant=t-hdr') &&
@@ -539,8 +565,13 @@ async function checkProjectionAndPaging(endpoint: string): Promise<void> {
       hdrOnlyNext.includes('_tenant=t-hdr') &&
       hdrOnlyFollow.status === 200 &&
       JSON.stringify(((hdrOnlyFollowBody.value ?? []) as Json[]).map((i) => i.name)) ===
-        JSON.stringify(['h2.txt']),
-    `dl=${hdrDl} (${String(hdrDlRes.status)}:${hdrDlText}) | next=${hdrNext} | hdrOnly=${hdrOnlyNext}`,
+        JSON.stringify(['h2.txt']) &&
+      defWithBearer.status === 200 &&
+      defWithBearerNext.includes('_tenant=default') &&
+      defPage2Res.status === 200 &&
+      JSON.stringify(((defPage2Body.value ?? []) as Json[]).map((i) => i.name)) ===
+        JSON.stringify(['def2.txt']),
+    `dl=${hdrDl} (${String(hdrDlRes.status)}:${hdrDlText}) | next=${hdrNext} | defNext=${defWithBearerNext}`,
   )
 
   // Item GET and /items/:id $select + /me/drive $select
@@ -1146,6 +1177,16 @@ async function checkVersionsExpand(endpoint: string): Promise<void> {
         modified: '2025-04-01T00:00:00Z',
         seq: 2,
       },
+      {
+        drive: 'default',
+        path: 'sibling-high-tag.txt',
+        content: Buffer.from('s').toString('base64'),
+        size: 1,
+        ctag: 'c:default-tag10',
+        etag: 'default-tag10',
+        modified: '2025-04-01T00:00:00Z',
+        seq: 3,
+      },
     ],
     graphUploads: [
       {
@@ -1222,10 +1263,63 @@ async function checkVersionsExpand(endpoint: string): Promise<void> {
       !nextUploadUrl.includes('/u5?') &&
       overwriteSeededTag.status === 200 &&
       overwriteSeededBody.eTag !== 'default-tag1' &&
+      overwriteSeededBody.eTag !== 'default-tag10' &&
       overwriteSeededBody.cTag !== 'c:default-tag1' &&
+      overwriteSeededBody.cTag !== 'c:default-tag10' &&
       stalePatch.status === 412,
     `fc=${String(fileConflictFinal.status)}/${String(fileConflictStillOpen.status)} dc=${String(dirConflictFinal.status)} nextUp=${nextUploadUrl} tag=${String(overwriteSeededBody.eTag)} patch=${String(stalePatch.status)}`,
   )
+
+  // Direct-SQLite seed with no GraphSeq('tag') row: first overwrite of existing.txt (tag1) must backfill sibling (tag10) and mint >10
+  const directDb = open(':memory:')
+  try {
+    directDb.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'))
+    const seedFile = directDb.prepare(
+      'INSERT INTO GraphFile (tenant, drive, path, content, size, ctag, etag, modified, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+    seedFile.run(
+      'direct',
+      'default',
+      'existing.txt',
+      Buffer.from('v1'),
+      2,
+      'c:default-tag1',
+      'default-tag1',
+      '2025-04-01T00:00:00Z',
+      1,
+    )
+    seedFile.run(
+      'direct',
+      'default',
+      'sibling.txt',
+      Buffer.from('s'),
+      1,
+      'c:default-tag10',
+      'default-tag10',
+      '2025-04-01T00:00:00Z',
+      2,
+    )
+    const overwritten = await writeFile(
+      {
+        db: directDb,
+        tenant: 'direct',
+        clock: new Clock('2026-03-01T00:00:00Z'),
+        minter: new Minter('global', '{kind}{n}'),
+      },
+      'default',
+      'existing.txt',
+      new Uint8Array(Buffer.from('v2')),
+      true,
+    )
+    const mintedTagNum = Number(/^default-tag(\d+)$/.exec(overwritten.etag)?.[1] ?? '0')
+    check(
+      'direct-SQLite first overwrite backfills higher-tagged sibling before reserving tag floor',
+      mintedTagNum > 10 && overwritten.ctag === `c:${overwritten.etag}`,
+      `etag=${overwritten.etag}, ctag=${overwritten.ctag}`,
+    )
+  } finally {
+    directDb.close()
+  }
 
   // Simple PUT over a folder, upload beneath an existing file, and moving/copying a folder into its own subtree are refused cleanly
   const putOverDir = await fetch(`${endpoint}/me/drive/root:/target-dir:/content`, {
