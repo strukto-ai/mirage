@@ -47,7 +47,8 @@ async function readBaseJson(
   if (parent?.extra.base_id !== baseId || (ids !== null && !ids.includes(baseId))) {
     throw enoent(path)
   }
-  const tables = await baseSchema(accessor, baseId, path.virtual)
+  const tables = await baseSchema(accessor, baseId)
+  if (tables === null) throw enoent(path)
   return jsonBytes(normalizeBase(baseRow(parent), tables))
 }
 

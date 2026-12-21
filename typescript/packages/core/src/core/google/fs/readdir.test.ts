@@ -95,6 +95,20 @@ describe('makeAppReaddir', () => {
     expect(new URLSearchParams(second?.query).get('q')).toContain("and not ('me' in owners)")
   })
 
+  it('uses membership across all owners to choose the corpus', async () => {
+    const files = [
+      { id: 'a', name: 'Joint', owners: [{ me: false }, { me: true }] },
+      { id: 'b', name: 'Team', owners: [] },
+      { id: 'c', name: 'Shared' },
+    ]
+    const client = accessor()
+    for (const [folder, expected] of Object.entries({ owned: ['a'], shared: ['b', 'c'] })) {
+      await account.run.answerNext('GET', FILES, 200, { files })
+      const listing = (await READDIR(client, spec(`/m/${folder}`))) as DirListing
+      expect(listing.entries.map((row) => row.extra.doc_id)).toEqual(expected)
+    }
+  })
+
   it('lists the corpora at the root without a request', async () => {
     await account.run.recordRequests()
     const out = (await READDIR(accessor(), spec('/m'))) as FileStat[]

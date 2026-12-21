@@ -108,30 +108,31 @@ async def _list_bases_dir(
 
 
 async def base_schema(
-    accessor: AirtableAccessor, base_id: str, path: str
-) -> list[dict[str, Any]]:
+    accessor: AirtableAccessor, base_id: str
+) -> list[dict[str, Any]] | None:
     """Refresh a listed base's schema, treating a revoked grant as absent.
 
     Args:
         accessor (AirtableAccessor): the account.
         base_id (str): the base whose schema to fetch.
-        path (str): the path to report if the base is gone.
     """
     try:
         return await list_tables(accessor, base_id)
     except AirtableAPIError as exc:
         if exc.not_found:
-            raise enoent(path) from None
+            return None
         raise
 
 
 async def _list_base(
     accessor: AirtableAccessor, match: ScopeMatch, entry: FileStat
-) -> DirListing:
+) -> DirListing | None:
     # One schema call answers the base AND every table directory and
     # views directory under it, so they are seeded rather than refetched.
     base_id = match.slots["base_id"]
-    tables = await base_schema(accessor, base_id, match.vfs_path)
+    tables = await base_schema(accessor, base_id)
+    if tables is None:
+        return None
     base_json = json_bytes(normalize_base(base_row(entry), tables))
     rows = [BASE_JSON("base.json", base_id, size=len(base_json))]
     seeds: dict[str, list[FileStat]] = {}

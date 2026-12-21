@@ -19,6 +19,7 @@ import { sortedJson } from '../../utils/sort.ts'
 import type { DeltaHook } from '../../events/base.ts'
 import { changesUnder, justMade, settle } from '../../events/delta.ts'
 import type { DriveFile } from './drive.ts'
+import { appCorpus } from './entry.ts'
 
 /** What a Drive change-feed checkpoint holds. */
 export interface FeedState {
@@ -47,8 +48,8 @@ export function feedCheckpoint(state: FeedState): string {
  *
  * Drive pings a channel with no body, so a ping reads `changes.list` from the
  * page token the last read handed out, keeping the changes to the app's files.
- * Each is placed as the app lists it: in `owned` or `shared` by its first
- * owner, named by its title, id and modified day. The checkpoint keeps the
+ * Each goes under `owned` if the account is among its owners and `shared`
+ * otherwise, named by title, id and modified day. The checkpoint keeps the
  * path of each file a read placed, so an edit on another day or a new title
  * moves it from the name it had, and a file deleted, trashed or no longer
  * shared leaves it. A file seen for the first time is created when it is as
@@ -111,7 +112,7 @@ export class AppDeltaHook implements DeltaHook {
 
   /** Where the app lists `item`. */
   private path(prefix: string, item: DriveFile): string {
-    const corpus = item.owners?.[0]?.me === true ? 'owned' : 'shared'
+    const corpus = appCorpus(item)
     const name = this.makeFilename(item.name, item.id, item.modifiedTime ?? '')
     return `${prefix}/${corpus}/${name}`
   }

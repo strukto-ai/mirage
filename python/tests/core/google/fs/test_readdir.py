@@ -93,6 +93,22 @@ async def test_corpus_queries_include_shared_drive_files(google_account):
 
 
 @pytest.mark.asyncio
+async def test_corpus_uses_membership_across_all_owners(google_account):
+    files = [
+        {"id": "a", "name": "Joint", "owners": [{"me": False}, {"me": True}]},
+        {"id": "b", "name": "Team", "owners": []},
+        {"id": "c", "name": "Shared"},
+    ]
+    accessor = _accessor(google_account)
+    for folder, expected in (("owned", ["a"]), ("shared", ["b", "c"])):
+        await google_account.run.answer_next(
+            "GET", FILES, 200, {"files": files}
+        )
+        listing = await READDIR(accessor, _spec(f"/m/{folder}"))
+        assert [row.extra["doc_id"] for row in listing.entries] == expected
+
+
+@pytest.mark.asyncio
 async def test_the_root_lists_the_corpora_without_a_request(google_account):
     await google_account.run.record_requests()
     out = await READDIR(_accessor(google_account), _spec("/m"))

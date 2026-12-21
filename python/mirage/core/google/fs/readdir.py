@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.core.google.constants import TOP_LEVEL_DIRS
 from mirage.core.google.date_glob import glob_to_modified_range
-from mirage.core.google.entry import app_file
+from mirage.core.google.entry import app_corpus, app_file
 from mirage.core.hierarchy.scope import DetectFn
 from mirage.errors.fs import enoent
 from mirage.types import DirListing, FileStat, FileType, PathSpec
@@ -67,18 +67,15 @@ def make_app_readdir(
         if match.kind != "corpus":
             raise enoent(path_spec.virtual)
 
-        is_owned = key == "owned"
         files, complete = await accessor.drive.list_all_files(
-            owned=is_owned,
+            owned=key == "owned",
             mime_type=mime,
             modified_after=modified_range[0] if modified_range else None,
             modified_before=modified_range[1] if modified_range else None,
         )
         rows = []
         for f in files:
-            owners = f.get("owners", [])
-            first_owner = owners[0] if owners else {}
-            if first_owner.get("me", False) != is_owned:
+            if app_corpus(f) != key:
                 continue
             name = make_filename(f["name"], f["id"], f.get("modifiedTime", ""))
             rows.append(app_file(name, f))

@@ -28,7 +28,7 @@ export type EntryLister<A extends Accessor> = (
   accessor: A,
   match: ScopeMatch,
   entry: FileStat,
-) => Promise<Listed>
+) => Promise<Listed | null>
 
 export type Guard<A extends Accessor> = (
   accessor: A,
@@ -205,7 +205,7 @@ export function makeReaddir<A extends Accessor>(
     }
     const guard = guards?.[match.kind]
     if (guard !== undefined) await guard(accessor, match, virtual)
-    let listed: Listed
+    let listed: Listed | null
     if (entryLister !== undefined) {
       if (entry === null) throw enoent(virtual)
       listed = await entryLister(accessor, match, entry)
@@ -213,12 +213,11 @@ export function makeReaddir<A extends Accessor>(
       if (parent === null) throw enoent(virtual)
       listed = await parentLister(accessor, match, parent)
     } else if (lister !== undefined) {
-      const maybe = await lister(accessor, match)
-      if (maybe === null) throw enoent(virtual)
-      listed = maybe
+      listed = await lister(accessor, match)
     } else {
       throw enoent(virtual)
     }
+    if (listed === null) throw enoent(virtual)
     if (!(listed instanceof DirListing)) return shown(listed, folder)
     const seeds = new Map<string, FileStat[]>()
     for (const [rel, rows] of listed.seeds) {

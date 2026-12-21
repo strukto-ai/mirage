@@ -81,12 +81,11 @@ async function listBasesDir(accessor: AirtableAccessor, _match: ScopeMatch): Pro
 export async function baseSchema(
   accessor: AirtableAccessor,
   baseId: string,
-  path: string,
-): Promise<Record<string, unknown>[]> {
+): Promise<Record<string, unknown>[] | null> {
   try {
     return await listTables(accessor, baseId)
   } catch (err) {
-    if (err instanceof AirtableApiError && err.notFound) throw enoent(path)
+    if (err instanceof AirtableApiError && err.notFound) return null
     throw err
   }
 }
@@ -97,9 +96,10 @@ async function listBase(
   accessor: AirtableAccessor,
   match: ScopeMatch,
   entry: FileStat,
-): Promise<DirListing> {
+): Promise<DirListing | null> {
   const baseId = match.slots.base_id ?? ''
-  const tables = await baseSchema(accessor, baseId, match.vfsPath)
+  const tables = await baseSchema(accessor, baseId)
+  if (tables === null) return null
   const baseJson = jsonBytes(normalizeBase(baseRow(entry), tables))
   const rows = [BASE_JSON('base.json', baseId, { size: baseJson.byteLength })]
   const seeds = new Map<string, FileStat[]>()

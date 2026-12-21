@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from mirage.accessor.google_api import GoogleApiAccessor
+from mirage.core.google.entry import app_corpus
 from mirage.events.base import DeltaHook
 from mirage.events.delta import changes_under, just_made, settle
 from mirage.types import Delta, FileChangeKind, PathSpec
@@ -54,8 +55,8 @@ class AppDeltaHook:
 
     Drive pings a channel with no body, so a ping reads ``changes.list``
     from the page token the last read handed out, keeping the changes to
-    the app's files. Each is placed as the app lists it: in ``owned`` or
-    ``shared`` by its first owner, named by its title, id and modified
+    the app's files. Each goes under ``owned`` if the account is among
+    its owners and ``shared`` otherwise, named by title, id and modified
     day. The checkpoint keeps the path of each file a read placed, so an
     edit on another day or a new title moves it from the name it had,
     and a file deleted, trashed or no longer shared leaves it. A file
@@ -133,8 +134,7 @@ class AppDeltaHook:
             prefix (str): The mount's prefix.
             item (dict[str, Any]): The changed file.
         """
-        owners = item.get("owners") or [{}]
-        corpus = "owned" if owners[0].get("me", False) else "shared"
+        corpus = app_corpus(item)
         name = self._make_filename(
             item["name"], item["id"], item.get("modifiedTime", "")
         )

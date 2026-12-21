@@ -70,7 +70,9 @@ async def _read_base_json(
         or (ids is not None and base_id not in ids)
     ):
         raise enoent(path.virtual)
-    tables = await base_schema(accessor, base_id, path.virtual)
+    tables = await base_schema(accessor, base_id)
+    if tables is None:
+        raise enoent(path.virtual)
     return json_bytes(normalize_base(base_row(parent), tables))
 
 
