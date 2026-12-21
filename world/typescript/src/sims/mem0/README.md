@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `1afb5f197804d038aab4ee8ea782fb284c45fbb0f7a7a5717aa6c2d06a916848`. A world that holds another digest in a
+Schema sha256: `0b992351a547baf494088b22805d9e2a2257beedf6345b4f033097552209df49`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -28,7 +28,9 @@ Table `Mem0Memory`; key `id`.
 | Column | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | string | yes |  |  |
-| `userId` | string | yes |  |  |
+| `userId` | string | no |  |  |
+| `agentId` | string | no |  |  |
+| `runId` | string | no |  |  |
 | `memory` | string | yes |  |  |
 | `metadataJson` | string | yes |  |  |
 | `createdAt` | string | yes |  |  |
@@ -51,6 +53,10 @@ dataset_info:
       - name: id
         dtype: string
       - name: userId
+        dtype: string
+      - name: agentId
+        dtype: string
+      - name: runId
         dtype: string
       - name: memory
         dtype: string
