@@ -15,6 +15,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { start } from '../../engine/index.ts'
+import { statementsRun } from '../../engine/sql.ts'
 import { s3Sim } from './sim.ts'
 
 const BUCKET = '/s3-selftest'
@@ -649,6 +650,248 @@ async function deleteBucketWithUpload(client: Client): Promise<void> {
   }
 }
 
+function listEntries(body: string): string[] {
+  return [
+    ...body.matchAll(/<Contents><Key>([^<]+)<\/Key>|<CommonPrefixes><Prefix>([^<]+)<\/Prefix>/g),
+  ].map((match) => match[2] ?? match[1] ?? '')
+}
+
+async function keysetPagination(
+  started: Awaited<ReturnType<typeof start>>,
+  client: Client,
+): Promise<void> {
+  const runName = 's3-keyset'
+  const run = new Client(`${started.endpoint}/_run/${runName}`)
+  const bucket = '/keyset'
+  const rawKeys = [
+    'a0',
+    'a1',
+    'a2',
+    'a3',
+    ...Array.from({ length: 15 }, (_, i) => `big/${String(i).padStart(2, '0')}`),
+    'big/\u{1F600}',
+    ...Array.from({ length: 12 }, (_, i) => `sp${String(i).padStart(2, '0')}/x`),
+    'xaab',
+    'xab1',
+    'xab2',
+    'yab1',
+    'z0',
+    'z1',
+    'z2',
+    'z3',
+    'z4',
+    '\u{10FFFF}tail',
+  ]
+  const expectedFlat = [...rawKeys].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
+  const expectedDelimited = [
+    'a0',
+    'a1',
+    'a2',
+    'a3',
+    'big/',
+    ...Array.from({ length: 12 }, (_, i) => `sp${String(i).padStart(2, '0')}/`),
+    'xaab',
+    'xab1',
+    'xab2',
+    'yab1',
+    'z0',
+    'z1',
+    'z2',
+    'z3',
+    'z4',
+    '\u{10FFFF}tail',
+  ]
+
+  await run.request('PUT', bucket, 200)
+  for (const key of rawKeys) {
+    const encodedPath = key.split('/').map(encodeURIComponent).join('/')
+    await run.request('PUT', `${bucket}/${encodedPath}`, 200, {}, key)
+  }
+
+  const measured = started.runtime.pool.sql(runName)
+  const originalPrepare = measured.prepare.bind(measured)
+  let listingCalls = 0
+  let listingRows = 0
+  const capturedPlans = new Map<string, Parameters<ReturnType<typeof originalPrepare>['all']>>()
+  measured.prepare = ((sqlText: string) => {
+    const prepared = originalPrepare(sqlText)
+    if (sqlText.includes('FROM S3Object') && sqlText.includes('ORDER BY S3Object.key')) {
+      const originalAll = prepared.all.bind(prepared)
+      prepared.all = ((...args: Parameters<typeof prepared.all>) => {
+        listingCalls += 1
+        if (!capturedPlans.has(sqlText)) capturedPlans.set(sqlText, args)
+        const rows = originalAll(...args)
+        listingRows += rows.length
+        return rows
+      }) as typeof prepared.all
+    }
+    return prepared
+  }) as typeof measured.prepare
+
+  const resetCounters = (): number => {
+    listingCalls = 0
+    listingRows = 0
+    return statementsRun(measured)
+  }
+
+  try {
+    // Flat pagination: 1 listing SQL query and <= maxKeys + 1 rows per page.
+    const walkedFlat: string[] = []
+    let token = ''
+    for (let page = 0; page < 20; page++) {
+      const beforeStatements = resetCounters()
+      const query = `?list-type=2&max-keys=3${token ? `&continuation-token=${encodeURIComponent(token)}` : ''}`
+      const body = (await run.request('GET', bucket + query, 200)).body
+      const truncated = body.includes('<IsTruncated>true</IsTruncated>')
+      assert.equal(listingCalls, 1)
+      assert.ok(statementsRun(measured) - beforeStatements >= 1)
+      assert.ok(
+        truncated ? listingRows === 4 : listingRows <= 4,
+        `flat rows=${String(listingRows)}`,
+      )
+      walkedFlat.push(...listEntries(body))
+      if (!truncated) break
+      token = tag(body, 'NextContinuationToken')
+    }
+    assert.deepEqual(walkedFlat, expectedFlat)
+
+    // Delimited pagination crossing big/ (16 keys including supplementary-plane emoji).
+    const page1Body = (
+      await run.request('GET', `${bucket}?list-type=2&delimiter=%2F&max-keys=3`, 200)
+    ).body
+    assert.deepEqual(listEntries(page1Body), ['a0', 'a1', 'a2'])
+    assert.equal(tag(page1Body, 'KeyCount'), '3')
+    const page2Token = tag(page1Body, 'NextContinuationToken')
+
+    resetCounters()
+    const page2Body = (
+      await run.request(
+        'GET',
+        `${bucket}?list-type=2&delimiter=%2F&max-keys=3&continuation-token=${encodeURIComponent(page2Token)}`,
+        200,
+      )
+    ).body
+    assert.deepEqual(listEntries(page2Body), ['a3', 'big/', 'sp00/'])
+    assert.equal(tag(page2Body, 'KeyCount'), '3')
+    assert.ok(listingCalls > 0 && listingCalls <= 4, `delimited calls=${String(listingCalls)}`)
+    assert.ok(listingRows <= 6, `delimited rows=${String(listingRows)}`)
+
+    // Sparse 1-key prefixes amortize queries logarithmically instead of 1 query per prefix.
+    resetCounters()
+    const sparseBody = (
+      await run.request('GET', `${bucket}?list-type=2&prefix=sp&delimiter=%2F&max-keys=10`, 200)
+    ).body
+    assert.deepEqual(
+      listEntries(sparseBody),
+      Array.from({ length: 10 }, (_, i) => `sp${String(i).padStart(2, '0')}/`),
+    )
+    assert.match(sparseBody, /<IsTruncated>true<\/IsTruncated>/)
+    assert.ok(listingCalls > 0 && listingCalls <= 4, `sparse calls=${String(listingCalls)}`)
+    assert.equal(listingRows, 11)
+
+    const walkedDelimited = [...listEntries(page1Body), ...listEntries(page2Body)]
+    let delimToken = tag(page2Body, 'NextContinuationToken')
+    for (let page = 0; page < 20; page++) {
+      const body = (
+        await run.request(
+          'GET',
+          `${bucket}?list-type=2&delimiter=%2F&max-keys=3&continuation-token=${encodeURIComponent(delimToken)}`,
+          200,
+        )
+      ).body
+      walkedDelimited.push(...listEntries(body))
+      if (!body.includes('<IsTruncated>true</IsTruncated>')) break
+      delimToken = tag(body, 'NextContinuationToken')
+    }
+    assert.deepEqual(walkedDelimited, expectedDelimited)
+
+    // Zero-listing short-circuits: max-keys=0 and start-after past prefixEnd(prefix).
+    resetCounters()
+    const zeroBody = (await run.request('GET', `${bucket}?list-type=2&max-keys=0`, 200)).body
+    assert.equal(listingCalls, 0)
+    assert.equal(listingRows, 0)
+    assert.equal(tag(zeroBody, 'KeyCount'), '0')
+    assert.match(zeroBody, /<IsTruncated>false<\/IsTruncated>/)
+
+    resetCounters()
+    const pastPrefixBody = (
+      await run.request('GET', `${bucket}?list-type=2&prefix=a&start-after=b`, 200)
+    ).body
+    assert.equal(listingCalls, 0)
+    assert.equal(listingRows, 0)
+    assert.equal(tag(pastPrefixBody, 'KeyCount'), '0')
+
+    // Multi-char delimiter=ab and prefix-straddling overlapping delimiter=aa.
+    const abBody = (await run.request('GET', `${bucket}?list-type=2&prefix=x&delimiter=ab`, 200))
+      .body
+    assert.deepEqual(listEntries(abBody), ['xaab', 'xab'])
+
+    const aaBody = (await run.request('GET', `${bucket}?list-type=2&prefix=xa&delimiter=aa`, 200))
+      .body
+    assert.match(aaBody, /<Contents><Key>xaab<\/Key>/)
+    assert.doesNotMatch(aaBody, /<CommonPrefixes>/)
+
+    // start-after inside collapsed prefix skips the prefix cleanly.
+    const afterBig = (
+      await run.request(
+        'GET',
+        `${bucket}?list-type=2&delimiter=%2F&start-after=big%2F03&max-keys=2`,
+        200,
+      )
+    ).body
+    assert.deepEqual(listEntries(afterBig), ['sp00/', 'sp01/'])
+
+    // U+10FFFF delimiter collapses \u{10FFFF}tail into CommonPrefix \u{10FFFF} and terminates.
+    const maxCodePointBody = (
+      await run.request('GET', `${bucket}?list-type=2&start-after=z4&delimiter=%F4%8F%BF%BF`, 200)
+    ).body
+    assert.deepEqual(listEntries(maxCodePointBody), ['\u{10FFFF}'])
+    assert.match(
+      maxCodePointBody,
+      /<CommonPrefixes><Prefix>\u{10FFFF}<\/Prefix><\/CommonPrefixes>/u,
+    )
+    assert.match(maxCodePointBody, /<IsTruncated>false<\/IsTruncated>/)
+
+    // V1 delimited NextMarker returns the CommonPrefix itself and resumes past it.
+    const v1Page = (await run.request('GET', `${bucket}?delimiter=%2F&marker=a3&max-keys=1`, 200))
+      .body
+    assert.deepEqual(listEntries(v1Page), ['big/'])
+    assert.equal(tag(v1Page, 'NextMarker'), 'big/')
+    const v1Next = (
+      await run.request(
+        'GET',
+        `${bucket}?delimiter=%2F&marker=${encodeURIComponent(tag(v1Page, 'NextMarker'))}&max-keys=1`,
+        200,
+      )
+    ).body
+    assert.deepEqual(listEntries(v1Next), ['sp00/'])
+
+    // URL encoding preserves supplementary-plane key under prefix.
+    const urlEncoded = (
+      await run.request(
+        'GET',
+        `${bucket}?list-type=2&prefix=big%2F&start-after=big%2F14&encoding-type=url`,
+        200,
+      )
+    ).body
+    assert.deepEqual(listEntries(urlEncoded), ['big/%F0%9F%98%80'])
+
+    // Every executed listing SQL variant must use the primary-key index with no temp sort.
+    assert.ok(capturedPlans.size > 0)
+    for (const [sqlText, args] of capturedPlans) {
+      const plan = originalPrepare('EXPLAIN QUERY PLAN ' + sqlText).all(...args) as {
+        detail?: string
+      }[]
+      const planText = plan.map((row) => row.detail ?? '').join('\n')
+      assert.match(planText, /SEARCH S3Object USING INDEX sqlite_autoindex_S3Object_1/, sqlText)
+      assert.doesNotMatch(planText, /TEMP B-TREE/, sqlText)
+    }
+  } finally {
+    measured.prepare = originalPrepare
+    await client.request('DELETE', `/_world/runs/${runName}`, 204)
+  }
+}
+
 export async function selftest(fixtureRoot: string): Promise<void> {
   const started = await start(s3Sim, { port: 0, fixtureRoot, fixture: 'v1' })
   try {
@@ -656,6 +899,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     await iam(client)
     await objects(client)
     await listing(client)
+    await keysetPagination(started, client)
     await mutations(client)
     await multipart(client)
     await uploadListing(client)

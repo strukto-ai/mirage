@@ -26,12 +26,19 @@ import { pointToRow } from '../query.ts'
 import { renderJson, renderText } from '../render.ts'
 import { filesContaining } from '../search.ts'
 import { readdir } from '../tree.ts'
-import type { QdrantPoint } from '../types.ts'
+import type { QdrantPoint, QdrantRow } from '../types.ts'
 import { onLog } from '../../../test-utils.ts'
 
 function names(listed: readonly FileStat[] | DirListing): string[] {
   return rowsOf(listed).map((row) => row.name)
 }
+
+interface FakeQdrantPoint extends QdrantPoint {
+  vector?: number[] | Record<string, number[]> | null
+}
+
+type PayloadSelector = boolean | string[] | { include: string[] } | { exclude: string[] } | null
+type VectorSelector = boolean | string[] | null
 
 interface Condition {
   key?: string
@@ -41,34 +48,254 @@ interface Condition {
   should?: Condition[]
 }
 
-/** The server's reading of a filter: typed matches, numeric ranges. */
-function holds(point: QdrantPoint, c: Condition | undefined): boolean {
-  if (c === undefined) return true
-  if (c.must !== undefined && !c.must.every((child) => holds(point, child))) return false
-  if (c.should !== undefined && !c.should.some((child) => holds(point, child))) return false
-  if (c.key === undefined) return true
-  const value = fieldValue(point.payload ?? {}, c.key)
-  if (c.range !== undefined) {
-    return typeof value === 'number' && c.range.gte <= value && value <= c.range.lte
+interface ScrollOptions {
+  filter?: Condition
+  limit?: number
+  offset?: string | number | null
+  with_payload?: PayloadSelector
+  with_vector?: VectorSelector
+  with_vectors?: unknown
+}
+
+interface RetrieveOptions {
+  ids: (string | number)[]
+  with_payload?: PayloadSelector
+  with_vector?: VectorSelector
+  with_vectors?: unknown
+}
+
+interface QueryOptions {
+  query?: unknown
+  filter?: Condition
+  limit?: number
+  with_payload?: PayloadSelector
+  with_vector?: VectorSelector
+  with_vectors?: unknown
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// Qdrant orders integer IDs before string/UUID IDs. Non-UUID strings (such as
+// `doc-000` in unit fixtures) are allowed here as a fake-only convenience and
+// sort in code-point order; UUID strings normalize case before comparing.
+function normalizeIdKey(id: string | number): string | number {
+  return typeof id === 'string' && UUID_RE.test(id) ? id.toLowerCase() : id
+}
+
+function comparePointIds(a: string | number, b: string | number): number {
+  const na = normalizeIdKey(a)
+  const nb = normalizeIdKey(b)
+  if (typeof na === 'number' && typeof nb === 'number') return na - nb
+  if (typeof na === 'number') return -1
+  if (typeof nb === 'number') return 1
+  return na < nb ? -1 : na > nb ? 1 : 0
+}
+
+function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
+}
+
+function holds(point: FakeQdrantPoint, condition: Condition | undefined): boolean {
+  if (condition === undefined) return true
+  if (condition.must !== undefined && !condition.must.every((child) => holds(point, child))) {
+    return false
   }
-  return c.match !== undefined && value === c.match.value
+  if (condition.should !== undefined && !condition.should.some((child) => holds(point, child))) {
+    return false
+  }
+  if (condition.key === undefined) return true
+  const value = fieldValue(point.payload ?? {}, condition.key)
+  if (condition.range !== undefined) {
+    return typeof value === 'number' && condition.range.gte <= value && value <= condition.range.lte
+  }
+  return condition.match !== undefined && value === condition.match.value
+}
+
+function rejectPluralVectorOption(opts: { with_vectors?: unknown } | undefined): void {
+  if (opts !== undefined && 'with_vectors' in opts && opts.with_vectors !== undefined) {
+    throw new TypeError(
+      "Qdrant JS REST client expects 'with_vector' (singular), not 'with_vectors'",
+    )
+  }
+}
+
+function includePayload(payload: QdrantRow, keys: readonly string[]): QdrantRow {
+  const selected: QdrantRow = {}
+  for (const key of keys) {
+    const parts = key.split('.')
+    let source: unknown = payload
+    let found = true
+    for (const part of parts) {
+      if (
+        typeof source !== 'object' ||
+        source === null ||
+        Array.isArray(source) ||
+        !Object.hasOwn(source, part)
+      ) {
+        found = false
+        break
+      }
+      source = (source as Record<string, unknown>)[part]
+    }
+    if (!found) continue
+    let target: Record<string, unknown> = selected
+    for (const part of parts.slice(0, -1)) {
+      const existing = Object.hasOwn(target, part) ? target[part] : undefined
+      if (typeof existing !== 'object' || existing === null || Array.isArray(existing)) {
+        const next: Record<string, unknown> = {}
+        setOwn(target, part, next)
+        target = next
+      } else {
+        target = existing as Record<string, unknown>
+      }
+    }
+    const leaf = parts.at(-1)
+    if (leaf !== undefined) setOwn(target, leaf, structuredClone(source))
+  }
+  return selected
+}
+
+function excludePayload(payload: QdrantRow, keys: readonly string[]): QdrantRow {
+  const projected = structuredClone(payload)
+  for (const key of keys) {
+    const parts = key.split('.')
+    let target: unknown = projected
+    for (const part of parts.slice(0, -1)) {
+      if (
+        typeof target !== 'object' ||
+        target === null ||
+        Array.isArray(target) ||
+        !Object.hasOwn(target, part)
+      ) {
+        target = undefined
+        break
+      }
+      target = (target as Record<string, unknown>)[part]
+    }
+    const leaf = parts.at(-1)
+    if (
+      leaf !== undefined &&
+      typeof target === 'object' &&
+      target !== null &&
+      !Array.isArray(target) &&
+      Object.hasOwn(target, leaf)
+    ) {
+      Reflect.deleteProperty(target, leaf)
+    }
+  }
+  return projected
+}
+
+function projectPayload(
+  payload: QdrantRow | null | undefined,
+  selector: PayloadSelector | undefined,
+  defaultInclude: boolean,
+): QdrantRow | null {
+  const effective = selector === undefined ? defaultInclude : selector
+  if (effective === false || effective === null) return null
+  if (payload === undefined || payload === null) return null
+  if (effective === true) return structuredClone(payload)
+  if (Array.isArray(effective)) return includePayload(payload, effective)
+  if ('include' in effective) return includePayload(payload, effective.include)
+  if ('exclude' in effective) return excludePayload(payload, effective.exclude)
+  throw new TypeError('unsupported with_payload selector')
+}
+
+function projectVector(
+  vector: FakeQdrantPoint['vector'],
+  selector: VectorSelector | undefined,
+): number[] | Record<string, number[]> | null {
+  if (selector === undefined || selector === false || selector === null) return null
+  if (vector === undefined || vector === null) return null
+  if (selector === true) return structuredClone(vector)
+  if (Array.isArray(selector)) {
+    if (Array.isArray(vector)) return null
+    const names = new Set(selector)
+    const out: Record<string, number[]> = {}
+    for (const [name, value] of Object.entries(vector)) {
+      if (names.has(name)) setOwn(out, name, structuredClone(value))
+    }
+    return out
+  }
+  throw new TypeError('unsupported with_vector selector')
+}
+
+function projectPoint(
+  point: FakeQdrantPoint,
+  withPayload: PayloadSelector | undefined,
+  withVector: VectorSelector | undefined,
+  defaultPayload: boolean,
+  score?: number,
+): FakeQdrantPoint {
+  return {
+    id: point.id,
+    payload: projectPayload(point.payload, withPayload, defaultPayload),
+    vector: projectVector(point.vector, withVector),
+    ...(score !== undefined ? { score } : {}),
+  }
+}
+
+function createFakeQdrantClient(points: FakeQdrantPoint[], collection = 'animals') {
+  return {
+    getCollections: () => Promise.resolve({ collections: [{ name: collection }] }),
+    collectionExists: (name: string) => Promise.resolve({ exists: name === collection }),
+    scroll: (_collection: string, opts: ScrollOptions = {}) => {
+      rejectPluralVectorOption(opts)
+      const limit = opts.limit ?? 10
+      const matched = points
+        .filter((point) => holds(point, opts.filter))
+        .sort((a, b) => comparePointIds(a.id, b.id))
+      const offset = opts.offset
+      const remaining =
+        offset === undefined || offset === null
+          ? matched
+          : matched.filter((point) => comparePointIds(point.id, offset) >= 0)
+      const window = remaining
+        .slice(0, limit)
+        .map((point) => projectPoint(point, opts.with_payload, opts.with_vector, true))
+      const next = remaining.length > limit ? (remaining[limit]?.id ?? null) : null
+      return Promise.resolve({ points: window, next_page_offset: next })
+    },
+    retrieve: (_collection: string, opts: RetrieveOptions) => {
+      rejectPluralVectorOption(opts)
+      const wanted = new Set(opts.ids.map(normalizeIdKey))
+      const found = points
+        .filter((point) => wanted.has(normalizeIdKey(point.id)))
+        .map((point) => projectPoint(point, opts.with_payload, opts.with_vector, true))
+      return Promise.resolve(found)
+    },
+    query: (_collection: string, opts: QueryOptions = {}) => {
+      rejectPluralVectorOption(opts)
+      const limit = opts.limit ?? 10
+      const isQueryless = opts.query === undefined || opts.query === null
+      const candidates = points.filter((point) => holds(point, opts.filter))
+      const ordered = isQueryless
+        ? [...candidates].sort((a, b) => comparePointIds(a.id, b.id))
+        : candidates
+      const found = ordered
+        .slice(0, limit)
+        .map((point, index) =>
+          projectPoint(
+            point,
+            opts.with_payload,
+            opts.with_vector,
+            false,
+            isQueryless ? 0 : (point.score ?? 1 / (index + 1)),
+          ),
+        )
+      return Promise.resolve({ points: found })
+    },
+  }
 }
 
 /** A collection served the way the scroll API pages it. */
-function accessorOf(config: QdrantConfig, points: QdrantPoint[], collection = 'animals') {
-  const client = {
-    getCollections: () => Promise.resolve({ collections: [{ name: collection }] }),
-    collectionExists: (name: string) => Promise.resolve({ exists: name === collection }),
-    scroll: (_c: string, opts: { filter?: Condition; limit: number; offset: number | null }) => {
-      const matched = points.filter((point) => holds(point, opts.filter))
-      const start = opts.offset ?? 0
-      const next = start + opts.limit < matched.length ? start + opts.limit : null
-      return Promise.resolve({
-        points: matched.slice(start, start + opts.limit),
-        next_page_offset: next,
-      })
-    },
-  }
+function accessorOf(config: QdrantConfig, points: FakeQdrantPoint[], collection = 'animals') {
+  const client = createFakeQdrantClient(points, collection)
   const accessor = new QdrantAccessor(QdrantConfig.parse(config))
   vi.spyOn(accessor, 'client').mockResolvedValue(client as unknown as QdrantClient)
   return accessor
@@ -352,5 +579,117 @@ describe('qdrant filesContaining', () => {
       vi.spyOn(accessor, 'client').mockRejectedValue(new TypeError('fetch failed'))
     })
     expect(found).toBeNull()
+  })
+})
+
+describe('qdrant fake client fidelity', () => {
+  function seededPoints(): FakeQdrantPoint[] {
+    return [
+      {
+        id: 30,
+        payload: { label: 'dog', meta: { source: 's3://b', page: '02' } },
+        vector: { dense: [0, 1], sparse: [2] },
+      },
+      {
+        id: 10,
+        payload: { label: 'cat', meta: { source: 's3://a', page: '01' } },
+        vector: { dense: [1, 0], sparse: [3] },
+      },
+      {
+        id: 20,
+        payload: { label: 'cat', meta: { source: 's3://c', page: '03' } },
+        vector: { dense: [0.5, 0.5], sparse: [4] },
+      },
+    ]
+  }
+
+  it('enforces with_payload and with_vector without mutating stored points', async () => {
+    const points = seededPoints()
+    const client = createFakeQdrantClient(points, 'animals')
+
+    const noPayload = await client.scroll('animals', { with_payload: false, with_vector: false })
+    expect(noPayload.points.map((p) => p.id)).toEqual([10, 20, 30])
+    expect(noPayload.points.every((p) => p.payload === null && p.vector === null)).toBe(true)
+
+    const listInclude = await client.scroll('animals', {
+      with_payload: ['label', 'meta.source'],
+      with_vector: true,
+    })
+    expect(listInclude.points[0]?.payload).toEqual({ label: 'cat', meta: { source: 's3://a' } })
+    expect(listInclude.points[0]?.vector).toEqual({ dense: [1, 0], sparse: [3] })
+
+    const selectorInclude = await client.retrieve('animals', {
+      ids: [10],
+      with_payload: { include: ['meta.page'] },
+      with_vector: ['dense'],
+    })
+    expect(selectorInclude[0]?.payload).toEqual({ meta: { page: '01' } })
+    expect(selectorInclude[0]?.vector).toEqual({ dense: [1, 0] })
+
+    const selectorExclude = await client.query('animals', {
+      limit: 1,
+      with_payload: { exclude: ['meta.source', 'meta.page'] },
+      with_vector: false,
+    })
+    expect(selectorExclude.points.map((p) => p.id)).toEqual([10])
+    expect(selectorExclude.points[0]?.payload).toEqual({ label: 'cat', meta: {} })
+    expect(selectorExclude.points[0]?.vector).toBeNull()
+
+    // Query defaults with_payload to false and orders queryless results by point ID.
+    for (const opts of [{ limit: 2 }, { query: null, limit: 2 }]) {
+      const defaultQuery = await client.query('animals', opts)
+      expect(defaultQuery.points.map((p) => p.id)).toEqual([10, 20])
+      expect(defaultQuery.points.every((p) => p.payload === null && p.vector === null)).toBe(true)
+    }
+
+    // Returned objects are cloned copies.
+    if (listInclude.points[0]?.payload) listInclude.points[0].payload.label = 'mutated'
+    expect(points[1]?.payload?.label).toBe('cat')
+
+    // Reject plural with_vectors so JS REST naming regressions fail loudly.
+    expect(() => client.scroll('animals', { with_vectors: true })).toThrow(TypeError)
+  })
+
+  it('preserves own __proto__ keys across payload and named-vector projections', async () => {
+    const payload: QdrantRow = {}
+    setOwn(payload, '__proto__', { category: 'animals', label: 'cat', dropped: true })
+    const vector: Record<string, number[]> = {}
+    setOwn(vector, '__proto__', [1, 2])
+    setOwn(vector, 'dense', [3, 4])
+    const client = createFakeQdrantClient([{ id: 1, payload, vector }], 'animals')
+
+    const projected = await client.scroll('animals', {
+      with_payload: ['__proto__.category', '__proto__.label'],
+      with_vector: ['__proto__'],
+    })
+    expect(JSON.stringify(projected.points[0]?.payload)).toBe(
+      '{"__proto__":{"category":"animals","label":"cat"}}',
+    )
+    expect(JSON.stringify(projected.points[0]?.vector)).toBe('{"__proto__":[1,2]}')
+  })
+
+  it('uses inclusive point-ID cursors across sparse numeric and UUID points', async () => {
+    const uidA = '11111111-1111-1111-1111-111111111111'
+    const uidB = '22222222-2222-2222-2222-222222222222'
+    const points: FakeQdrantPoint[] = [
+      ...seededPoints(),
+      { id: uidB, payload: { label: 'u2' } },
+      { id: uidA.toUpperCase(), payload: { label: 'u1' } },
+    ]
+    const client = createFakeQdrantClient(points, 'animals')
+
+    const page1 = await client.scroll('animals', { limit: 2 })
+    expect(page1.points.map((p) => p.id)).toEqual([10, 20])
+    expect(page1.next_page_offset).toBe(30)
+
+    // Delete cursor target 30 between pages: inclusive cursor skips cleanly to uidA.
+    points.splice(0, 1)
+    const page2 = await client.scroll('animals', { limit: 1, offset: page1.next_page_offset })
+    expect(page2.points.map((p) => p.id)).toEqual([uidA.toUpperCase()])
+    expect(page2.next_page_offset).toBe(uidB)
+
+    const page3 = await client.scroll('animals', { limit: 2, offset: page2.next_page_offset })
+    expect(page3.points.map((p) => p.id)).toEqual([uidB])
+    expect(page3.next_page_offset).toBeNull()
   })
 })

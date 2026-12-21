@@ -9,6 +9,7 @@ from mirage.accessor.responses import ResponseCache
 from mirage.core.qdrant import query
 from mirage.core.qdrant.render import render_json
 from mirage.vfs.qdrant.config import QdrantConfig
+from tests.core.qdrant.conftest import scroll_points
 
 
 def _match_value(condition):
@@ -100,13 +101,15 @@ class _StrictClient:
                 b'{"status":{"error":"Index required but not found"}}',
                 {},
             )
-        pts = self.points
-        if scroll_filter is not None:
-            pts = [p for p in pts if self._holds(p, scroll_filter)]
-        start = offset or 0
-        window = pts[start : start + limit]
-        nxt = start + limit if start + limit < len(pts) else None
-        return window, nxt
+        return scroll_points(
+            self.points,
+            scroll_filter=scroll_filter,
+            limit=limit,
+            offset=offset,
+            with_payload=with_payload,
+            with_vectors=with_vectors,
+            holds_fn=self._holds,
+        )
 
     async def create_payload_index(
         self, collection_name, field_name, field_schema=None
