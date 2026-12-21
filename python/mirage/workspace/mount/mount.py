@@ -2630,10 +2630,21 @@ class MountEntry:
         if stored is not None:
             return stored
         refill = await index.refill_token()
+        manager = self.cache_manager
+        generation = None if manager is None else manager.generation
         listed = await self._invoke(
             "readdir", readdir, path, (), _handed_on(readdir, index, **handed)
         )
-        return await keep_listing(index, key, listed, refill, fetched)
+        return await keep_listing(
+            index,
+            key,
+            listed,
+            refill,
+            fetched,
+            seeds_current=lambda: (
+                manager is None or manager.generation == generation
+            ),
+        )
 
     async def _level(
         self,
@@ -2877,6 +2888,7 @@ class MountEntry:
         index: IndexCacheStore,
         result: Any,
         refill: str | None = None,
+        generation: int | None = None,
     ) -> Any:
         """What a listing or a subtree read answered, kept as listings.
 
@@ -2887,10 +2899,20 @@ class MountEntry:
             scope (PathSpec): its path, keyed below the mount.
             index (IndexCacheStore): the mount's index.
             result (Any): the answer.
+            generation (int | None): the mount generation before fetching.
         """
         key = index_key(self.prefix, scope)
         if name == "readdir":
-            return await keep_listing(index, key, result, refill)
+            manager = self.cache_manager
+            return await keep_listing(
+                index,
+                key,
+                result,
+                refill,
+                seeds_current=lambda: (
+                    manager is None or manager.generation == generation
+                ),
+            )
         if name == "read_tree" and isinstance(result, dict):
             await keep_tree(index, key, result, refill)
             return {path: row for path, row in result.items() if path}
@@ -3198,7 +3220,12 @@ class MountEntry:
                                 )
                             if self._lists:
                                 result = await self._kept(
-                                    name, scope, index, result, refill
+                                    name,
+                                    scope,
+                                    index,
+                                    result,
+                                    refill,
+                                    generation,
                                 )
                             if name == "stat":
                                 if isinstance(result, FileStat) and not _wants(

@@ -270,6 +270,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return false
   }
 
+  /** @internal Whether readMany can answer metadata-only requests. */
+  batchesStats(): boolean {
+    return true
+  }
+
   /** A stat-only readMany sends one request per operand. Names-only
    * listings can then avoid speculative stats. */
   readonly individualStatRequests: boolean = false

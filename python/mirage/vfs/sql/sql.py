@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager
 from functools import partial
-from typing import Any
+from typing import Any, overload
 
 from mirage.accessor.sql import SqlAccessor
 from mirage.core.sql.fs.capacity import count as _count
@@ -28,6 +28,7 @@ from mirage.core.sql.fs.mkdir import mkdir as _mkdir
 from mirage.core.sql.fs.pwrite import pwrite as _pwrite
 from mirage.core.sql.fs.read import batch_read as _batch_read
 from mirage.core.sql.fs.read import read as _read
+from mirage.core.sql.fs.read import read_many as _read_many
 from mirage.core.sql.fs.readdir import read_tree as _read_tree
 from mirage.core.sql.fs.readdir import readdir as _readdir
 from mirage.core.sql.fs.rename import rename as _rename
@@ -50,7 +51,9 @@ from mirage.io.types import ByteSource
 from mirage.types import (
     CapacityResult,
     CapacityState,
+    DirListing,
     FileEntry,
+    FileRead,
     FileSearchQuery,
     FileStat,
     PathSpec,
@@ -61,7 +64,7 @@ from mirage.vfs.capacity import Charge, SizeOf, charge, charge_batch
 from mirage.vfs.constants import LOCAL_WALK_LIMIT
 from mirage.vfs.sql.driver import SqliteDriver
 from mirage.vfs.sql.types import SqlDriver
-from mirage.vfs.types import FileSearchControls
+from mirage.vfs.types import BatchStream, FileSearchControls, ReadDirOptions
 
 
 class SqlVFS(BaseVFS):
@@ -189,8 +192,18 @@ class SqlVFS(BaseVFS):
         folder = "" if root == "/" else root
         return f"{self.name}:{self.accessor.driver.location}{folder}"
 
-    async def readdir(self, path: PathSpec) -> list[FileStat]:
-        return await _readdir(self.accessor, path)
+    @overload
+    async def readdir(self, path: PathSpec) -> list[FileStat]: ...
+
+    @overload
+    async def readdir(
+        self, path: PathSpec, *, options: ReadDirOptions | None
+    ) -> list[FileStat] | DirListing: ...
+
+    async def readdir(
+        self, path: PathSpec, *, options: ReadDirOptions | None = None
+    ) -> list[FileStat] | DirListing:
+        return await _readdir(self.accessor, path, options)
 
     async def read(
         self,
@@ -206,6 +219,30 @@ class SqlVFS(BaseVFS):
         self, paths: list[PathSpec], limit: int, room: int | None = None
     ) -> dict[str, bytes]:
         return await _batch_read(self.accessor, paths, limit, room)
+
+    @property
+    def _windowed_batches_only(self) -> bool:
+        return getattr(self.read_many, "__func__", None) is SqlVFS.read_many
+
+    @property
+    def _batches_stats(self) -> bool:
+        return not self._windowed_batches_only
+
+    def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+        inline_bytes: int | None = None,
+    ) -> BatchStream[FileRead]:
+        if first_lines == 0 or (
+            first_lines is None and (not last_lines or len(paths) < 2)
+        ):
+            return None
+        return _read_many(
+            self.accessor, paths, first_lines, last_lines, inline_bytes
+        )
 
     async def stat(self, path: PathSpec) -> FileStat:
         return await _stat(self.accessor, path)

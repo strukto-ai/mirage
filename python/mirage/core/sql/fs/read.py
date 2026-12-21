@@ -12,15 +12,29 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from contextlib import aclosing
+
 from mirage.accessor.sql import SqlAccessor
+from mirage.core.generic.lines import leading_lines, trailing_lines
 from mirage.core.sql.constants import (
+    LINE_WINDOW_BYTES,
     MAX_PARAMS,
     READ_RUN_BYTES,
     entries_named,
+    line_rows_of,
     rows_of,
 )
 from mirage.core.sql.data import fill_bytes, read_held
-from mirage.core.sql.inode import Inode, inode_of, is_dir, is_file
+from mirage.core.sql.inode import (
+    Inode,
+    inode_of,
+    inode_stat,
+    is_dir,
+    is_file,
+    sync_attrs,
+)
 from mirage.core.sql.path import (
     check_file_operand,
     found,
@@ -29,9 +43,12 @@ from mirage.core.sql.path import (
     walk,
 )
 from mirage.observe.context import record, record_stream, start_op
-from mirage.types import PathSpec, VFSName
+from mirage.types import FileRead, PathSpec, VFSName
+from mirage.utils.abort import MirageAbortError
 from mirage.utils.path import norm
 from mirage.vfs.sql.types import SqlRow
+
+logger = logging.getLogger(__name__)
 
 
 async def read(
@@ -84,35 +101,19 @@ async def batch_read(
         room (int | None): the most bytes the files kept may come to
             together, None for no bound.
     """
-    folders: dict[str, list[tuple[PathSpec, str]]] = {}
-    for spec in {p.virtual: p for p in paths}.values():
-        names = names_of(norm(spec.mount_path))
-        if names:
-            folder = "/" + "/".join(names[:-1])
-            folders.setdefault(folder, []).append((spec, names[-1]))
     kept: list[tuple[PathSpec, Inode]] = []
     inos: set[int] = set()
     total = 0
-    for folder, files in folders.items():
-        node = target(await walk(accessor, folder))
-        if node is None or not is_dir(node):
+    async for spec, entry in _named_files(accessor, paths):
+        if (
+            entry.ino in inos
+            or entry.size > limit
+            or (room is not None and total + entry.size > room)
+        ):
             continue
-        entries = await _inodes_named(
-            accessor, node.ino, [name for _, name in files]
-        )
-        for spec, name in files:
-            entry = entries.get(name)
-            if (
-                entry is None
-                or not is_file(entry)
-                or entry.ino in inos
-                or entry.size > limit
-                or (room is not None and total + entry.size > room)
-            ):
-                continue
-            total += entry.size
-            inos.add(entry.ino)
-            kept.append((spec, entry))
+        total += entry.size
+        inos.add(entry.ino)
+        kept.append((spec, entry))
     cs = await accessor.chunk_size()
     read: dict[str, bytes] = {}
     for run in _runs(kept):
@@ -131,6 +132,153 @@ async def batch_read(
                 rec.complete = True
             read[spec.virtual] = data
     return read
+
+
+async def _named_files(
+    accessor: SqlAccessor, paths: Sequence[PathSpec]
+) -> AsyncIterator[tuple[PathSpec, Inode]]:
+    folders: dict[str, list[tuple[PathSpec, str]]] = {}
+    for spec in {p.virtual: p for p in paths}.values():
+        names = names_of(norm(spec.mount_path))
+        if names:
+            folder = "/" + "/".join(names[:-1])
+            folders.setdefault(folder, []).append((spec, names[-1]))
+    for folder, files in folders.items():
+        node = target(await walk(accessor, folder))
+        if node is None or not is_dir(node):
+            continue
+        entries = await _inodes_named(
+            accessor, node.ino, [name for _, name in files]
+        )
+        for spec, name in files:
+            entry = entries.get(name)
+            if entry is not None and is_file(entry):
+                yield spec, entry
+
+
+async def _line_files(
+    accessor: SqlAccessor, paths: Sequence[PathSpec]
+) -> AsyncIterator[tuple[PathSpec, Inode]]:
+    paths = [path for path in paths if not path.raw_path.endswith("/")]
+    if len(paths) == 1:
+        spec = paths[0]
+        entry = target(await walk(accessor, spec))
+        if entry is not None and is_file(entry):
+            yield spec, entry
+        return
+    async for file in _named_files(accessor, paths):
+        yield file
+
+
+LineWindow = tuple[PathSpec, Inode, int, int]
+
+
+async def read_many(
+    accessor: SqlAccessor,
+    paths: Sequence[PathSpec],
+    first_lines: int | None,
+    last_lines: int | None,
+    inline_bytes: int | None,
+) -> AsyncIterator[FileRead]:
+    """Offer exact line windows without requiring the speculative queries."""
+    windows = _read_line_windows(
+        accessor, paths, first_lines, last_lines, inline_bytes
+    )
+    async with aclosing(windows):
+        try:
+            async for row in windows:
+                yield row
+        except MirageAbortError:
+            raise
+        except Exception as exc:
+            logger.debug(
+                "SQL line windows left to ordinary reads: %s",
+                type(exc).__name__,
+            )
+
+
+async def _read_line_windows(
+    accessor: SqlAccessor,
+    paths: Sequence[PathSpec],
+    first_lines: int | None,
+    last_lines: int | None,
+    inline_bytes: int | None,
+) -> AsyncGenerator[FileRead, None]:
+    assert first_lines is not None or last_lines is not None
+    cs = await accessor.chunk_size()
+    if cs > LINE_WINDOW_BYTES:
+        return
+    windows: dict[int, LineWindow] = {}
+    reserved = 0
+    left = (
+        LINE_WINDOW_BYTES * len(paths)
+        if inline_bytes is None
+        else max(inline_bytes, 0)
+    )
+    async for spec, entry in _line_files(accessor, paths):
+        span = min(
+            entry.size,
+            left,
+            LINE_WINDOW_BYTES,
+        )
+        if (span == 0 and entry.size != 0) or entry.ino in windows:
+            continue
+        if len(windows) == MAX_PARAMS // 3 or (reserved + span > left):
+            async for row in _line_windows(
+                accessor, windows, cs, first_lines, last_lines
+            ):
+                left -= len(row.data)
+                yield row
+            windows.clear()
+            reserved = 0
+            span = min(span, left)
+            if span == 0 and entry.size != 0:
+                continue
+        offset = 0 if first_lines is not None else entry.size - span
+        windows[entry.ino] = (spec, entry, offset, offset + span)
+        reserved += span
+    async for row in _line_windows(
+        accessor, windows, cs, first_lines, last_lines
+    ):
+        yield row
+
+
+async def _line_windows(
+    accessor: SqlAccessor,
+    windows: dict[int, LineWindow],
+    cs: int,
+    first_lines: int | None,
+    last_lines: int | None,
+) -> AsyncIterator[FileRead]:
+    if not windows:
+        return
+    params = [
+        value
+        for _, entry, start, end in windows.values()
+        for value in (entry.ino, start // cs, (end - 1) // cs)
+    ]
+    rows: dict[int, list[SqlRow]] = {}
+    for row in await accessor.query(line_rows_of(len(windows)), params):
+        rows.setdefault(int(row["ino"] or 0), []).append(row)
+    attrs = await sync_attrs(
+        accessor, [entry for _, entry, _, _ in windows.values()]
+    )
+    for spec, entry, start, end in windows.values():
+        found = rows.get(entry.ino)
+        if not found or inode_of(found[0]) != entry:
+            continue
+        data = fill_bytes(found, cs, start, end)
+        whole = end - start == entry.size
+        if first_lines is not None:
+            selected = leading_lines(data, first_lines, whole)
+        else:
+            selected = trailing_lines(data, last_lines or 0, whole)
+        if selected is not None:
+            yield FileRead(
+                spec,
+                selected,
+                inode_stat(spec.mount_path, entry, 0, attrs.get(entry.ino)),
+            )
 
 
 def _runs(

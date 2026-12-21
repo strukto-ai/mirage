@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import pytest_asyncio
 
+from mirage.cache.index.config import IndexConfig
 from mirage.commands.cli.builtin.ast_grep import AST_GREP
 from mirage.commands.cli.builtin.git import GIT
 from mirage.core.sql.constants import (
@@ -41,6 +42,7 @@ from mirage.io.stream import materialize
 from mirage.observe.context import RecordingScope
 from mirage.types import (
     CapacityState,
+    DirListing,
     FileEntry,
     FileSearchQuery,
     FileType,
@@ -61,7 +63,7 @@ from mirage.vfs.sql.types import (
     SqlValue,
 )
 from mirage.vfs.testing import MutationFixture, check_mutation_contract
-from mirage.vfs.types import FileSearchControls
+from mirage.vfs.types import FileSearchControls, ReadDirOptions
 from mirage.workspace import Workspace
 from mirage.workspace.mount.namespace.store import RecordNamespaceStore
 from mirage.workspace.record.sql import RECORD_SQL, SqlRecordClient
@@ -714,6 +716,227 @@ async def test_recursive_grep_walks_after_one_declined_candidate_query(
         assert (word.exit_code, word.stdout) == (0, b"/work/file:needle\n")
         candidates.assert_awaited_once()
         assert candidates.await_args.kwargs["whole_word"] is True
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_seeded_listing_respects_depth_and_keeps_only_complete_folders(
+    vfs: SqlVFS,
+):
+    await vfs.mkdir(at("/root/a/sub/leaf"), parents=True)
+    await vfs.mkdir(at("/root/empty"))
+    await vfs.write(at("/root/a/file"), b"body")
+    listing = await vfs.readdir(
+        at("/root"), options=ReadDirOptions(remaining_depth=2)
+    )
+    assert isinstance(listing, DirListing)
+    assert set(listing.seeds) == {"a", "empty"}
+    assert listing.seeds["empty"] == []
+    assert [row.name for row in listing.seeds["a"]] == ["file", "sub"]
+    assert listing.seeds["a"][1] == await vfs.stat(at("/root/a/sub"))
+    limited = await vfs.readdir(
+        at("/root"), options=ReadDirOptions(limit=4, remaining_depth=2)
+    )
+    assert limited == listing.entries
+
+
+@pytest.mark.asyncio
+async def test_find_uses_sql_seeds_and_admits_namespace_links():
+    vfs = SqlVFS()
+    ws = Workspace(
+        {"/work": vfs}, mode=MountMode.WRITE, index=IndexConfig(ttl=60)
+    )
+    try:
+        for i in range(12):
+            await vfs.mkdir(at(f"/d{i}/sub/deeper"), parents=True)
+        with patch.object(
+            vfs.accessor, "query", wraps=vfs.accessor.query
+        ) as query:
+            result = await ws.shell("find /work -maxdepth 2 -type d | wc -l")
+            assert (result.exit_code, result.stdout) == (0, b"25\n")
+            assert query.call_count <= 6
+        made = await ws.shell("ln -s /work/d0 /work/shortcut")
+        assert made.exit_code == 0
+        linked = await ws.shell("find -L /work -maxdepth 2 -type d | wc -l")
+        assert (linked.exit_code, linked.stdout) == (0, b"27\n")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_find_lists_directories_when_the_sql_seed_query_fails():
+    vfs = SqlVFS()
+    ws = Workspace(
+        {"/work": vfs}, mode=MountMode.WRITE, index=IndexConfig(ttl=60)
+    )
+    try:
+        for name in ("a", "b"):
+            await vfs.mkdir(at(f"/{name}"))
+            await vfs.write(at(f"/{name}/file"), b"body")
+        query = vfs.accessor.query
+        declined = False
+
+        async def fail_seeds(
+            sql: str, params: Sequence[SqlValue] = ()
+        ) -> list[SqlRow]:
+            nonlocal declined
+            if sql.startswith("SELECT d.parent_ino, d.name"):
+                declined = True
+                raise sqlite3.OperationalError("seed query unavailable")
+            return await query(sql, params)
+
+        with patch.object(vfs.accessor, "query", fail_seeds):
+            result = await ws.shell("find /work -maxdepth 2 -type f | sort")
+        assert declined
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            0,
+            b"/work/a/file\n/work/b/file\n",
+            b"",
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_seed_cannot_hide_a_file_written_while_listing():
+    vfs = SqlVFS()
+    ws = Workspace(
+        {"/work": vfs}, mode=MountMode.WRITE, index=IndexConfig(ttl=60)
+    )
+    try:
+        await vfs.mkdir(at("/a"))
+        await vfs.write(at("/a/f"), b"f")
+        captured = asyncio.Event()
+        resume = asyncio.Event()
+        query = vfs.accessor.query
+
+        async def paused(
+            sql: str, params: Sequence[SqlValue] = ()
+        ) -> list[SqlRow]:
+            rows = await query(sql, params)
+            if (
+                sql.startswith("SELECT d.parent_ino, d.name")
+                and not captured.is_set()
+            ):
+                captured.set()
+                await resume.wait()
+            return rows
+
+        line = "find /work -maxdepth 2 -type f | sort"
+        with patch.object(vfs.accessor, "query", paused):
+            listing = asyncio.create_task(ws.shell(line))
+            try:
+                await asyncio.wait_for(captured.wait(), timeout=5)
+                await ws.vfs.write("/work/a/g", b"g")
+            finally:
+                resume.set()
+                overlapping = await listing
+        later = await ws.shell(line)
+        assert overlapping.stdout == later.stdout == b"/work/a/f\n/work/a/g\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_line_windows_keep_sparse_ranges_and_decline_over_budget(
+    vfs: SqlVFS,
+):
+    await vfs.write(at("/full"), b"first\n" + b"x" * (CS * 10) + b"\nlast")
+    await vfs.truncate(at("/hole"), CS * 10)
+    await pwrite(vfs.accessor, at("/hole"), b"\nlast", CS * 10 - 5)
+    reads = vfs.read_many(
+        [at("/full"), at("/hole")], last_lines=1, inline_bytes=CS
+    )
+    assert reads is not None
+    picked = [row async for row in reads]
+    assert [(row.path.virtual, row.data) for row in picked] == [
+        ("/full", b"last"),
+        ("/hole", b"last"),
+    ]
+    small = vfs.read_many([at("/full")], first_lines=1, inline_bytes=5)
+    assert small is not None
+    assert [row async for row in small] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "output"), [("head", b"first\n"), ("tail", b"last\n")]
+)
+async def test_sql_line_commands_batch_windows(command: str, output: bytes):
+    vfs = SqlVFS()
+    ws = Workspace({"/work": vfs}, mode=MountMode.WRITE)
+    try:
+        for name in ("a", "b", "c"):
+            await vfs.write(
+                at(f"/{name}"), b"first\n" + b"x" * (CS * 20) + b"\nlast\n"
+            )
+        version = vfs.accessor.read_version()
+        query = vfs.accessor.query
+        costs: list[int] = []
+
+        async def measured(
+            sql: str, params: Sequence[SqlValue] = ()
+        ) -> list[SqlRow]:
+            rows = await query(sql, params)
+            costs.append(
+                sum(
+                    len(blob)
+                    for row in rows
+                    if isinstance(blob := row.get("data"), bytes)
+                )
+            )
+            return rows
+
+        with patch.object(vfs.accessor, "query", measured):
+            result = await ws.shell(
+                f"{command} -q -n 1 /work/a /work/b /work/c"
+            )
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            0,
+            output * 3,
+            b"",
+        )
+        assert vfs.accessor.read_version() == version
+        assert len(costs) <= 4
+        assert sum(costs) <= CS * 6
+        reads = [
+            r for r in ws.vfs.records if r.op == "read" and r.source == "sql"
+        ]
+        assert [(r.path, r.bytes) for r in reads] == [
+            (f"/work/{name}", len(output)) for name in ("a", "b", "c")
+        ]
+        assert all(r.fingerprint for r in reads)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_head_uses_the_regular_read_when_the_sql_window_query_fails():
+    vfs = SqlVFS()
+    ws = Workspace({"/work": vfs}, mode=MountMode.WRITE)
+    try:
+        await vfs.write(at("/f"), b"first\nsecond\n")
+        query = vfs.accessor.query
+        declined = False
+
+        async def fail_window(
+            sql: str, params: Sequence[SqlValue] = ()
+        ) -> list[SqlRow]:
+            nonlocal declined
+            if "LEFT JOIN fs_data d" in sql:
+                declined = True
+                raise sqlite3.OperationalError("line window unavailable")
+            return await query(sql, params)
+
+        with patch.object(vfs.accessor, "query", fail_window):
+            result = await ws.shell("head -n 1 /work/f")
+        assert declined
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            0,
+            b"first\n",
+            b"",
+        )
     finally:
         await ws.close()
 

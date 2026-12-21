@@ -29,13 +29,21 @@ import { materialize } from '@struktoai/mirage-core/io/types'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import { ops } from '@struktoai/mirage-core/test-utils'
-import { CapacityState, FileType, Limit, MountMode, PathSpec } from '@struktoai/mirage-core/types'
+import {
+  CapacityState,
+  DirListing,
+  FileType,
+  Limit,
+  MountMode,
+  PathSpec,
+} from '@struktoai/mirage-core/types'
 import { checkMutationContract } from '@struktoai/mirage-core/vfs/testing'
 import {
   SqlDialect,
   type SqlDriver,
   type SqlRow,
   type SqlStatement,
+  type SqlValue,
 } from '@struktoai/mirage-core/vfs/sql/types'
 import { RecordNamespaceStore } from '@struktoai/mirage-core/workspace/mount/namespace/store'
 import { RECORD_SQL, SqlRecordClient } from '@struktoai/mirage-core/workspace/record/sql'
@@ -206,6 +214,196 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     await ops(vfs).write(at('/f'), enc.encode('abcdef'))
     expect(await pwrite(vfs.accessor, at('/f'), enc.encode('XY'), 2, stale)).toBe(6)
     expect(dec.decode(await bytes(vfs, '/f'))).toBe('abXYef')
+  })
+
+  it('seeds complete directory listings only within the depth and row budget', async () => {
+    await vfs.mkdir(at('/root/a/sub/leaf'), true)
+    await vfs.mkdir(at('/root/empty'))
+    await vfs.write(at('/root/a/file'), enc.encode('body'))
+    const listing = await vfs.readdir(at('/root'), { remainingDepth: 2 })
+    expect(listing).toBeInstanceOf(DirListing)
+    if (!(listing instanceof DirListing)) throw new Error('expected listing seeds')
+    expect(new Set(listing.seeds.keys())).toEqual(new Set(['a', 'empty']))
+    expect(listing.seeds.get('empty')).toEqual([])
+    expect(listing.seeds.get('a')?.map((row) => row.name)).toEqual(['file', 'sub'])
+    expect(listing.seeds.get('a')?.[1]).toEqual(await vfs.stat(at('/root/a/sub')))
+    expect(await vfs.readdir(at('/root'), { remainingDepth: 2, limit: 4 })).toEqual(listing.entries)
+  })
+
+  it('find uses SQL seeds and admits namespace links', async () => {
+    const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE, index: { ttl: 60 } })
+    try {
+      for (let i = 0; i < 12; i++) await vfs.mkdir(at(`/d${String(i)}/sub/deeper`), true)
+      const query = vi.spyOn(vfs.accessor, 'query')
+      const result = await ws.shell('find /work -maxdepth 2 -type d | wc -l')
+      expect([result.exitCode, result.stdoutText]).toEqual([0, '25\n'])
+      expect(query.mock.calls.length).toBeLessThanOrEqual(6)
+      query.mockRestore()
+      expect((await ws.shell('ln -s /work/d0 /work/shortcut')).exitCode).toBe(0)
+      const linked = await ws.shell('find -L /work -maxdepth 2 -type d | wc -l')
+      expect([linked.exitCode, linked.stdoutText]).toEqual([0, '27\n'])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('find lists directories when the SQL seed query fails', async () => {
+    const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE, index: { ttl: 60 } })
+    try {
+      for (const name of ['a', 'b']) {
+        await vfs.mkdir(at('/' + name))
+        await vfs.write(at('/' + name + '/file'), enc.encode('body'))
+      }
+      const query = vfs.accessor.query.bind(vfs.accessor)
+      let declined = false
+      vi.spyOn(vfs.accessor, 'query').mockImplementation(async (sql, params) => {
+        if (sql.startsWith('SELECT d.parent_ino, d.name')) {
+          declined = true
+          throw new Error('seed query unavailable')
+        }
+        return query(sql, params)
+      })
+      const result = await ws.shell('find /work -maxdepth 2 -type f | sort')
+      expect(declined).toBe(true)
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        0,
+        '/work/a/file\n/work/b/file\n',
+        '',
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('a seed cannot hide a file written while listing', async () => {
+    const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE, index: { ttl: 60 } })
+    try {
+      await vfs.mkdir(at('/a'))
+      await vfs.write(at('/a/f'), enc.encode('f'))
+      let capture!: () => void
+      let release!: () => void
+      const captured = new Promise<void>((resolve) => {
+        capture = resolve
+      })
+      const resume = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let paused = false
+      const query = vfs.accessor.query.bind(vfs.accessor)
+      const spy = vi.spyOn(vfs.accessor, 'query').mockImplementation(async (sql, params) => {
+        const rows = await query(sql, params)
+        if (!paused && sql.startsWith('SELECT d.parent_ino, d.name')) {
+          paused = true
+          capture()
+          await resume
+        }
+        return rows
+      })
+      const line = 'find /work -maxdepth 2 -type f | sort'
+      const listing = ws.shell(line)
+      try {
+        await captured
+        await ws.vfs.write('/work/a/g', enc.encode('g'))
+      } finally {
+        release()
+      }
+      const overlapping = await listing
+      spy.mockRestore()
+      const later = await ws.shell(line)
+      expect([overlapping.stdoutText, later.stdoutText]).toEqual([
+        '/work/a/f\n/work/a/g\n',
+        '/work/a/f\n/work/a/g\n',
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('keeps sparse line windows and declines when the byte allowance cannot cover a line', async () => {
+    const cs = DEFAULT_CHUNK_SIZE
+    await vfs.write(at('/full'), enc.encode('first\n' + 'x'.repeat(cs * 10) + '\nlast'))
+    await vfs.truncate(at('/hole'), cs * 10)
+    await pwrite(vfs.accessor, at('/hole'), enc.encode('\nlast'), cs * 10 - 5)
+    const reads = vfs.readMany([at('/full'), at('/hole')], { lastLines: 1, inlineBytes: cs })
+    expect(reads).not.toBeNull()
+    const picked = []
+    if (reads === null) throw new Error('expected an available line reader')
+    for await (const row of reads) picked.push([row.path.virtual, dec.decode(row.data)])
+    expect(picked).toEqual([
+      ['/full', 'last'],
+      ['/hole', 'last'],
+    ])
+    const small = vfs.readMany([at('/full')], { firstLines: 1, inlineBytes: 5 })
+    expect(small).not.toBeNull()
+    if (small === null) throw new Error('expected an available line reader')
+    const declined = []
+    for await (const row of small) declined.push(row)
+    expect(declined).toEqual([])
+  })
+
+  it.each([
+    ['head', 'first\n'],
+    ['tail', 'last\n'],
+  ])('batches SQL %s line windows', async (command, output) => {
+    const cs = DEFAULT_CHUNK_SIZE
+    const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE })
+    try {
+      for (const name of ['a', 'b', 'c']) {
+        await vfs.write(at('/' + name), enc.encode('first\n' + 'x'.repeat(cs * 20) + '\nlast\n'))
+      }
+      const version = vfs.accessor.driver.readVersion
+      const query = vfs.accessor.query.bind(vfs.accessor)
+      const costs: number[] = []
+      vi.spyOn(vfs.accessor, 'query').mockImplementation(
+        async (sql: string, params?: readonly SqlValue[]) => {
+          const rows = await query(sql, params)
+          costs.push(
+            rows.reduce(
+              (sum, row) => sum + (row.data instanceof Uint8Array ? row.data.byteLength : 0),
+              0,
+            ),
+          )
+          return rows
+        },
+      )
+      const result = await ws.shell(`${command} -q -n 1 /work/a /work/b /work/c`)
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        0,
+        output.repeat(3),
+        '',
+      ])
+      expect(vfs.accessor.driver.readVersion).toBe(version)
+      expect(costs.length).toBeLessThanOrEqual(4)
+      expect(costs.reduce((sum, cost) => sum + cost, 0)).toBeLessThanOrEqual(cs * 6)
+      const reads = ws.vfs.records.filter((r) => r.op === 'read' && r.source === 'sql')
+      expect(reads.map((r) => [r.path, r.bytes])).toEqual(
+        ['a', 'b', 'c'].map((name) => ['/work/' + name, output.length]),
+      )
+      expect(reads.every((r) => r.fingerprint)).toBe(true)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('head uses the regular read when the SQL window query fails', async () => {
+    const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE })
+    try {
+      await vfs.write(at('/f'), enc.encode('first\nsecond\n'))
+      const query = vfs.accessor.query.bind(vfs.accessor)
+      let declined = false
+      vi.spyOn(vfs.accessor, 'query').mockImplementation(async (sql, params) => {
+        if (sql.includes('LEFT JOIN fs_data d')) {
+          declined = true
+          throw new Error('line window unavailable')
+        }
+        return query(sql, params)
+      })
+      const result = await ws.shell('head -n 1 /work/f')
+      expect(declined).toBe(true)
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([0, 'first\n', ''])
+    } finally {
+      await ws.close()
+    }
   })
 
   it('takes a pwrite through a mount as a pwrite, not a rewrite', async () => {
