@@ -3361,15 +3361,17 @@ jobs:
         working-directory: integ
         run: pnpm run wandb:conformance
 
-      # V8 flags are per process, so each turbofan facet runs in its own (Linux x64, Node 24).
-      - name: Run the turbofan facets (typescript host)
+      # Each TurboFan probe uses a separate process on Linux x64 with Node 24.
+      - name: Run the TurboFan memory checks (typescript host)
         if: ${{ !cancelled() }}
         working-directory: integ
         run: |
           failed=""
+          eager_flags=(--expose-gc --no-liftoff --no-wasm-lazy-compilation --single-threaded)
           pnpm exec tsx --expose-gc --wasm-sync-tier-up runners/typescript/main.ts --facet turbofan --strict || failed="$failed turbofan"
-          pnpm exec tsx --expose-gc --no-liftoff --no-wasm-lazy-compilation --single-threaded runners/typescript/main.ts --facet turbofan-eager --strict || failed="$failed turbofan-eager"
-          if [ -n "$failed" ]; then echo "failed facets:$failed"; exit 1; fi
+          pnpm exec tsx "${eager_flags[@]}" runners/typescript/main.ts --facet turbofan-eager --strict || failed="$failed turbofan-eager"
+          pnpm exec tsx "${eager_flags[@]}" turbofan/eager/shell.ts || failed="$failed turbofan-eager-shell"
+          if [ -n "$failed" ]; then echo "failed TurboFan checks:$failed"; exit 1; fi
 
   integ-shell-coverage:
     needs: [changes, typescript-build]
