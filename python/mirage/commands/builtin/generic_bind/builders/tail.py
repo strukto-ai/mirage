@@ -39,7 +39,13 @@ async def tail(
     parsed = parse_flags(ctx.flags)
     if isinstance(parsed, IOResult):
         return None, parsed
-    files = command_files(ctx, paths)
+    files = command_files(
+        ctx,
+        paths,
+        copies_input=parsed.counts.from_line == 1
+        and not parsed.follow
+        and not parsed.verbose,
+    )
     resolved = await resolve_or_empty(files, paths)
     counts = parsed.counts
     n = counts.lines if counts.lines is not None else 10

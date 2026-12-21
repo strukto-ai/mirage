@@ -90,6 +90,7 @@ async def read_stream(
     *,
     on_version: Callable[[str | None], None] | None = None,
     consume_all: bool = False,
+    check_remaining: Callable[[int], None] | None = None,
 ) -> AsyncIterator[bytes]:
     """Async generator yielding chunks of an S3 object, a window at a time.
 
@@ -126,6 +127,8 @@ async def read_stream(
             scan defaults to the command reader's cooperative chunk size.
         on_version (Callable | None): receive the token of this exact stream.
         consume_all (bool): the reader expects to reach EOF.
+        check_remaining (Callable | None): may stop the read after a verified
+            window and before the next window is requested.
     """
     virtual = path_spec.virtual
     if chunk_size is None:
@@ -265,6 +268,26 @@ async def read_stream(
                 raise fs_error(virtual, FsCondition.EIO)
             if received < size:
                 following = at + received
+            meta = response.get("ResponseMetadata")
+            if (
+                check_remaining is not None
+                and ahead is None
+                and received == size
+                and total < 2**53
+                and isinstance(meta, dict)
+                and meta.get("HTTPStatusCode") == 206
+                and response.get("ContentRange")
+                == f"bytes {at}-{following - 1}/{total}"
+                and response.get("ContentLength", received) == received
+                and (
+                    response.get("VersionId") == pinned_revision
+                    if pinned_revision is not None
+                    else isinstance(etag, str)
+                    and bool(etag)
+                    and response.get("ETag") == etag
+                )
+            ):
+                check_remaining(total - following)
             if ahead is None or received < size:
                 if ahead is not None:
                     await _let_go(ahead)

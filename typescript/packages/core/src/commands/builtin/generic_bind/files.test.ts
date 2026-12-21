@@ -601,13 +601,42 @@ it('requests the whole stream only for readers that need EOF', async () => {
     'sha256sum /r/f',
     'gzip -l /r/f.gz',
     'cat /r/f | head -c 1',
+    'cat /r/f | wc -c',
+    'cat /r/f | head -c 1 | wc -c',
+    'cat /r/f | wc -c /r/f',
     'grep -m1 one /r/f',
     'wc -c /r/f',
   ]) {
     const out = await ws.shell(line)
     expect([out.exitCode, DEC.decode(out.stderr)]).toEqual([0, ''])
   }
-  expect(vfs.intent).toEqual([true, true, true, false, false])
+  expect(vfs.intent).toEqual([true, true, true, false, true, false, false, false])
+})
+
+class WindowedRAM extends RAMVFS {
+  fetched = 0
+
+  override async *read(path: PathSpec, handed?: Handed): AsyncIterable<Uint8Array> {
+    const data = await materialize(await super.read(path, handed))
+    this.fetched++
+    yield data.subarray(0, 65536)
+    handed?.checkRemaining?.(data.byteLength - 65536)
+    this.fetched++
+    yield data.subarray(65536)
+  }
+}
+
+it.each(['cat', 'tail -n +1'])('stops %s before fetching bytes that cannot fit', async (writer) => {
+  const vfs = new WindowedRAM()
+  vfs.store.files.set('/f', ENC.encode('x'.repeat(65537)))
+  const ws = new Workspace({ '/r': vfs })
+  open.push(ws)
+  const out = await ws.shell(`set -o pipefail; ${writer} /r/f | head -c1`)
+  expect([DEC.decode(out.stdout), DEC.decode(out.stderr), out.exitCode]).toEqual(['x', '', 141])
+  expect(vfs.fetched).toBe(1)
+  const full = await ws.shell(`${writer} /r/f | wc -c`)
+  expect([DEC.decode(full.stdout), full.exitCode]).toEqual(['65537\n', 0])
+  expect(vfs.fetched).toBe(3)
 })
 
 it.each(['wc -l', 'sha256sum', 'md5'])(

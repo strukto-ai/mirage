@@ -18,6 +18,7 @@ import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { IOResult, SizedInput, type ByteSource, type PathRecord } from '../../../io/types.ts'
 import { openStreamSync, reduceStream } from '../../../rs/stream.ts'
 import { byteView, decodeText, encodeText, utf8Locale } from '../../../shell/bytes.ts'
+import { markPipeReaderDraining } from '../../../shell/console/pipe.ts'
 import { FileType, PathSpec, type ReadStreamFn } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
@@ -499,6 +500,7 @@ export async function wcGeneric(
       ? await countedBySeek(ctx.stdin, mountsOf(ctx))
       : null
   try {
+    if (left === null && ctx.signal?.aborted !== true) markPipeReaderDraining(ctx.stdin)
     counts =
       left !== null
         ? { lines: 0, words: 0, bytes: left, chars: 0, maxLineLength: 0 }

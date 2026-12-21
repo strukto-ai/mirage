@@ -34,6 +34,7 @@ from mirage.shell.bytes import (
     encode_text,
     utf8_locale,
 )
+from mirage.shell.console.pipe import mark_pipe_reader_draining
 from mirage.types import FileType, JsonValue, PathSpec, PolymorphicReadFn
 from mirage.utils.quote import shell_quote, shell_quote_always
 from mirage.view.types import MountView
@@ -792,6 +793,8 @@ async def wc_generic(
         else None
     )
     try:
+        if left is None:
+            mark_pipe_reader_draining(ctx.stdin)
         counts = (
             WCCounts(bytes_=left)
             if left is not None

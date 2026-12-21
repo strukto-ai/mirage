@@ -32,7 +32,7 @@ async def cat(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    files = command_files(ctx, paths)
+    files = command_files(ctx, paths, copies_input=not ctx.flags)
     resolved = await resolve_or_empty(files, paths)
     await files.read_many(resolved)
     return await cat_generic(

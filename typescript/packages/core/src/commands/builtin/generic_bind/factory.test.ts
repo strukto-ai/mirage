@@ -14,8 +14,12 @@
 
 import { describe, expect, it } from 'vitest'
 import type { Accessor } from '../../../accessor/base.ts'
-import { materialize } from '../../../io/types.ts'
+import { SharedInput } from '../../../io/async_line_iterator.ts'
+import { IOResult, materialize } from '../../../io/types.ts'
+import { PipeConsole } from '../../../shell/console/pipe.ts'
+import { Channel } from '../../../shell/console/types.ts'
 import { PathSpec } from '../../../types.ts'
+import { Files } from '../../../workspace/files.ts'
 import { BUILDERS } from './builders/index.ts'
 import { GENERIC_COMMANDS, generic, genericReading } from './factory.ts'
 
@@ -64,6 +68,26 @@ describe('GENERIC_COMMANDS', () => {
       'cat: no workspace files\n',
     )
   })
+
+  it.each([false, true])(
+    'marks the wc input pipe when counting stdin (invalid=%s)',
+    async (invalid) => {
+      const pipe = new PipeConsole()
+      const writer = pipe.pipeFor(Channel.STDOUT)
+      await pipe.emit(Channel.STDOUT, new TextEncoder().encode('abc'))
+      pipe.end()
+      const flags = invalid ? { bytes: true, total: 'bogus' } : { bytes: true }
+      const result = await generic('wc').fn({} as Accessor, [], [], {
+        stdin: new SharedInput(pipe.stream()),
+        flags,
+        cwd: PathSpec.fromStrPath('/'),
+        vfs: new Files(() => Promise.resolve([null, new IOResult()])),
+      })
+      expect(writer?.drainsToEof).toBe(!invalid)
+      expect(result?.[1].exitCode).toBe(invalid ? 1 : 0)
+      expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe(invalid ? '' : '3\n')
+    },
+  )
 
   it('registers shuf as a writer', () => {
     // `shuf -o` may write, which policy reads; a backend with no write

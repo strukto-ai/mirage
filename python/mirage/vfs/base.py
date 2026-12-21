@@ -408,7 +408,10 @@ class BaseVFS:
         a finally block so a consumer can stop before EOF. The workspace
         handles the caller's stream option. A read declaring the optional
         keyword ``consume_all`` receives True when the reader expects to
-        consume every byte. It may still be cancelled.
+        consume every byte. It may still be cancelled. For a direct
+        copy, a reader declaring ``check_remaining`` may call it with the
+        verified number of bytes left before fetching more. Propagate
+        any exception it raises and release the stream as on close.
         A ranged read that takes ``version`` receives the fingerprint of
         the stat its reader sized the file by. If that version has
         changed, the read fails with EIO so a reader never combines

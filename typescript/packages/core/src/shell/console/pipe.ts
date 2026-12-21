@@ -24,6 +24,21 @@ const logger = getLogger('mirage.shell.console.pipe')
 
 const READERS = new WeakMap<object, BytePipe>()
 
+function pipeReaderOf(stdin: ByteSource | null): BytePipe | null {
+  const given = stdin instanceof SharedInput ? stdin.lines.input : stdin
+  return given === null || given instanceof Uint8Array ? null : (READERS.get(given) ?? null)
+}
+
+export function inheritPipeReader(stdin: ByteSource, reader: AsyncIterable<Uint8Array>): void {
+  const pipe = pipeReaderOf(stdin)
+  if (pipe !== null) READERS.set(reader, pipe)
+}
+
+export function markPipeReaderDraining(stdin: ByteSource | null): void {
+  const pipe = pipeReaderOf(stdin)
+  if (pipe !== null && !pipe.closedReader) pipe.drainsToEof = true
+}
+
 /**
  * Route a shell's piped channels through the shared bounded byte pipe.
  * Stderr that is not piped goes on to `errors` as it is written, as a
@@ -147,7 +162,7 @@ export class PipeConsole extends JobConsole {
     this.pipe.feeders.push(...substitutions)
     const given = stdin instanceof SharedInput ? stdin.lines.input : stdin
     if (given === null || given instanceof Uint8Array) return
-    const feeder = READERS.get(given) ?? null
+    const feeder = pipeReaderOf(stdin)
     if (feeder === null) this.pipe.fedUnsteadily = true
     else this.pipe.feeders.push(feeder)
   }

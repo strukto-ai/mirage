@@ -27,6 +27,7 @@ import { ensureStream } from '../../../io/stream.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
+import type { BytePipe } from '../../../io/pipe.ts'
 import { Channel } from '../../../shell/console/types.ts'
 import {
   FileStat,
@@ -369,6 +370,7 @@ export class ReadAhead {
    * @param excluded whether the mount's `exclude` names a listed file; null
    *   names none.
    * @param consumeAll each opened operand is read through EOF.
+   * @param copyPipe the pipe receiving a direct copy.
    */
   constructor(
     private readonly inner: DispatchFn,
@@ -376,6 +378,7 @@ export class ReadAhead {
     private readonly walkLimit: ((folder: string) => number) | null = null,
     private readonly excluded: ((path: string) => boolean) | null = null,
     private readonly consumeAll = false,
+    private readonly copyPipe: BytePipe | null = null,
   ) {
     this.operands.sent = 1
     this.operands.order = new Map()
@@ -456,7 +459,12 @@ export class ReadAhead {
       // being read needs its stat no more.
       this.stats.delete(path.virtual)
       if (held !== null) return [held, new IOResult()]
-      if (this.consumeAll && asked.stream === true) kwargs = { ...kwargs, consume_all: true }
+      if (asked.stream === true) {
+        const pipe = this.copyPipe
+        if (pipe !== null) kwargs = { ...kwargs, check_remaining: pipe.checkRemaining.bind(pipe) }
+        if (this.consumeAll || (pipe !== null && pipe.drainsToEof && !pipe.closedReader))
+          kwargs = { ...kwargs, consume_all: true }
+      }
     }
     const answer = await this.inner(name, path, args, kwargs, report)
     if (!this.kept) return answer
@@ -1083,10 +1091,9 @@ export function refuseReveal(src: PathSpec, dst: PathSpec, access?: SessionAcces
   if (moveReveals(sessionVisibility(access), src.virtual, dst.virtual)) throw eacces(src.virtual)
 }
 
-/** Whether this stage feeds a pipe a downstream reader can close. Mirrors Python's _feeds_pipe. */
-function feedsPipe(): boolean {
-  const waits = currentCaller().session?.jobWaits
-  return waits != null && waits.output.target.pipeFor(Channel.STDOUT) !== null
+/** The pipe receiving this stage's stdout, if any. Mirrors Python's _output_pipe. */
+function outputPipe(): BytePipe | null {
+  return currentCaller().session?.jobWaits?.output.target.pipeFor(Channel.STDOUT) ?? null
 }
 
 /**
@@ -1105,25 +1112,28 @@ function feedsPipe(): boolean {
  * `ctx.vfs`: a builder outside a workspace has no files to read. Mirrors
  * Python's `command_files`. A command that reads each opened operand through
  * EOF before emitting its result (counts, digests) can set `consumeAll`.
- * Pipeline producers keep the ordinary streamed read.
+ * Only a direct copy (`copiesInput`) can rely on a pipe reader's declared
+ * intent to drain its input at the time the file is opened.
  */
 export function commandFiles(
   ctx: Context,
   paths: readonly PathSpec[] = [],
-  { consumeAll = false }: { consumeAll?: boolean } = {},
+  { consumeAll = false, copiesInput = false }: { consumeAll?: boolean; copiesInput?: boolean } = {},
 ): CommandFiles {
   const vfs = ctx.vfs
   if (vfs === undefined) throw new TypeError(`${ctx.spec?.name ?? ''}: no workspace files`)
   const mounts = mountsOf(ctx)
+  const crossing = crossesMounts(ctx)
+  const pipe = outputPipe()
   const ahead = new ReadAhead(
     vfs.dispatch,
     paths,
     (folder) => mounts?.walkLimit?.(folder) ?? -1,
     excludedBy(mounts),
-    consumeAll && !feedsPipe(),
+    consumeAll && pipe === null,
+    copiesInput && paths.length === 1 && paths[0]?.pattern === null && !crossing ? pipe : null,
   )
   const dispatch = ahead.dispatch
-  const crossing = crossesMounts(ctx)
   const reading = crossing ? undefined : READINGS.get(ctx)
   let searchAnswered = false
   let offered: FileBatch | null = null

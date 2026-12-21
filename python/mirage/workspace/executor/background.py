@@ -234,7 +234,10 @@ async def pump(
                         await pipe.drain()
                     if pipe.closed_reader:
                         if steady and pipe.runs_on():
-                            await _run_on(console, parts, pipe, len(chunk))
+                            try:
+                                await _run_on(console, parts, pipe, len(chunk))
+                            finally:
+                                pipe.run_on_room = None
                         return
     finally:
         await close_quietly(stream)
@@ -260,16 +263,16 @@ async def _run_on(
         pipe (BytePipe): the pipe whose reader left.
         ahead (int): the bytes counted past the reader so far.
     """
-    if ahead > pipe.capacity:
-        raise PipeClosed()
+    pipe.run_on_room = pipe.capacity
+    pipe.check_remaining(ahead)
+    pipe.run_on_room -= ahead
     async for part_channel, chunk in parts:
         if console.pipe_for(part_channel) is not pipe:
             if chunk:
                 await console.emit(part_channel, chunk)
             continue
-        ahead += len(chunk)
-        if ahead > pipe.capacity:
-            raise PipeClosed()
+        pipe.check_remaining(len(chunk))
+        pipe.run_on_room -= len(chunk)
         if not pipe.runs_on():
             if chunk:
                 raise PipeClosed()

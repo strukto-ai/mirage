@@ -28,6 +28,27 @@ _READERS: WeakKeyDictionary[AsyncIterator[bytes], BytePipe] = (
 )
 
 
+def _pipe_reader_of(stdin: ByteSource | None) -> BytePipe | None:
+    given = stdin.lines.input if isinstance(stdin, SharedInput) else stdin
+    return (
+        _READERS.get(given) if isinstance(given, AsyncGeneratorType) else None
+    )
+
+
+def inherit_pipe_reader(
+    stdin: ByteSource, reader: AsyncIterator[bytes]
+) -> None:
+    pipe = _pipe_reader_of(stdin)
+    if pipe is not None:
+        _READERS[reader] = pipe
+
+
+def mark_pipe_reader_draining(stdin: ByteSource | None) -> None:
+    pipe = _pipe_reader_of(stdin)
+    if pipe is not None and not pipe.closed_reader:
+        pipe.drains_to_eof = True
+
+
 class PipeConsole(JobConsole):
     """Route a shell's piped channels through the shared bounded byte pipe.
 
@@ -145,11 +166,7 @@ class PipeConsole(JobConsole):
         given = stdin.lines.input if isinstance(stdin, SharedInput) else stdin
         if given is None or isinstance(given, bytes):
             return
-        feeder = (
-            _READERS.get(given)
-            if isinstance(given, AsyncGeneratorType)
-            else None
-        )
+        feeder = _pipe_reader_of(stdin)
         if feeder is None:
             self._pipe.fed_unsteadily = True
         else:

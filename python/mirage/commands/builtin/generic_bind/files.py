@@ -57,6 +57,7 @@ from mirage.errors.types import (
     WalkDeclinedError,
 )
 from mirage.io.cooperative import chunks
+from mirage.io.pipe import BytePipe
 from mirage.io.stream import close_quietly, ensure_stream
 from mirage.io.types import ByteSource, IOResult
 from mirage.observe.context import revision_for
@@ -375,6 +376,7 @@ class ReadAhead:
         excluded (Callable[[str], bool] | None): whether the mount's
             ``exclude`` names a listed file; None names none.
         consume_all (bool): each opened operand is read through EOF.
+        copy_pipe (BytePipe | None): the pipe receiving a direct copy.
     """
 
     def __init__(
@@ -385,9 +387,11 @@ class ReadAhead:
         excluded: Callable[[str], bool] | None = None,
         *,
         consume_all: bool = False,
+        copy_pipe: BytePipe | None = None,
     ):
         self.inner = dispatch
         self.consume_all = consume_all
+        self.copy_pipe = copy_pipe
         self.walk_limit = walk_limit
         self.excluded = excluded
         self.operands = _Run([], sent=1, order={})
@@ -478,8 +482,16 @@ class ReadAhead:
             self.stats.pop(path.virtual, None)
             if held is not None:
                 return held, IOResult()
-            if self.consume_all and options.get("stream"):
-                options["consume_all"] = True
+            if options.get("stream"):
+                pipe = self.copy_pipe
+                if pipe is not None:
+                    options["check_remaining"] = pipe.check_remaining
+                if self.consume_all or (
+                    pipe is not None
+                    and pipe.drains_to_eof
+                    and not pipe.closed_reader
+                ):
+                    options["consume_all"] = True
         result, io = await self.inner(name, path, **options)
         if not self.kept:
             return result, io
@@ -1236,18 +1248,23 @@ def refuse_reveal(
         raise eacces(src.virtual)
 
 
-def _feeds_pipe() -> bool:
-    """Whether this stage writes into a pipe a downstream reader can close."""
+def _output_pipe() -> BytePipe | None:
+    """The pipe receiving this stage's stdout, if any."""
     session = current_caller().session
     waits = session.job_waits if session is not None else None
     return (
-        waits is not None
-        and waits.output.target.pipe_for(Channel.STDOUT) is not None
+        waits.output.target.pipe_for(Channel.STDOUT)
+        if waits is not None
+        else None
     )
 
 
 def command_files(
-    ctx: Context, paths: Sequence[PathSpec] = (), *, consume_all: bool = False
+    ctx: Context,
+    paths: Sequence[PathSpec] = (),
+    *,
+    consume_all: bool = False,
+    copies_input: bool = False,
 ) -> CommandFiles:
     """The files of the command ``ctx`` runs, its operands ``paths``.
 
@@ -1266,7 +1283,10 @@ def command_files(
         paths (Sequence[PathSpec]): the command's path operands.
         consume_all (bool): each opened operand is read through EOF
             before its result is emitted, as for counts or digests.
-            Pipeline producers keep the ordinary streamed read.
+            A pipe reader can close before that point.
+        copies_input (bool): stdout copies the operand byte for byte.
+            Only a reader that has already committed to draining that
+            pipe can request a whole read on its writer's behalf.
 
     Raises:
         TypeError: the command ran outside a workspace, with no files to
@@ -1277,15 +1297,22 @@ def command_files(
         name = ctx.spec.name if ctx.spec is not None else ""
         raise TypeError(f"{name}: no workspace files")
     mounts = mounts_of(ctx)
+    crossing = crosses_mounts(ctx)
+    pipe = _output_pipe()
     ahead = ReadAhead(
         vfs.dispatch,
         paths,
         None if mounts is None else mounts.walk_limit,
         excluded_by(mounts),
-        consume_all=consume_all and not _feeds_pipe(),
+        consume_all=consume_all and pipe is None,
+        copy_pipe=pipe
+        if copies_input
+        and len(paths) == 1
+        and paths[0].pattern is None
+        and not crossing
+        else None,
     )
     dispatch = ahead.dispatch
-    crossing = crosses_mounts(ctx)
     reading = None if crossing else _READINGS.get()
     search_answered = False
     offered: FileBatch | None = None

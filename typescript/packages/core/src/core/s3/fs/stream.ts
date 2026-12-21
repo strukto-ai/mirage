@@ -118,12 +118,16 @@ async function discardUnread(value: unknown): Promise<void> {
  * a known size asks for the rest, and one that brings nothing fails the read
  * (EIO). A presigned URL carries no Range, so a browser's read stays one GET.
  * Mirrors Python's `read_stream`.
+ *
+ * @param checkRemaining may stop the read after a verified window and before
+ * the next window is requested.
  */
 export async function* readStream(
   accessor: S3Accessor,
   path: PathSpec,
   onVersion?: (version: string | null) => void,
   consumeAll = false,
+  checkRemaining?: (remaining: number) => void,
 ): AsyncIterable<Uint8Array> {
   interface GetAnswer {
     Body?: unknown
@@ -202,7 +206,8 @@ export async function* readStream(
       rec.revision = revision
     }
     let size = total(answer)
-    if (pinnedRevision === null && answer.ETag !== undefined) asked.IfMatch = answer.ETag
+    const etag = answer.ETag
+    if (pinnedRevision === null && etag !== undefined) asked.IfMatch = etag
     const window = async (
       offset: number,
       length: number,
@@ -280,6 +285,21 @@ export async function* readStream(
       if (at + received >= size) break
       if (received === 0) throw fsError(path, 'EIO')
       if (received < length) following = at + received
+      if (
+        ranged &&
+        checkRemaining !== undefined &&
+        ahead === null &&
+        received === length &&
+        Number.isSafeInteger(size) &&
+        answer.$metadata?.httpStatusCode === 206 &&
+        answer.ContentRange === `bytes ${String(at)}-${String(following - 1)}/${String(size)}` &&
+        (answer.ContentLength ?? received) === received &&
+        (pinnedRevision !== null
+          ? answer.VersionId === pinnedRevision
+          : Boolean(etag) && answer.ETag === etag)
+      ) {
+        checkRemaining(size - following)
+      }
       if (ahead === null || received < length) {
         if (ahead !== null) await letGo(ahead, abortAhead)
         answer = await window(following, Math.min(grown, size - following))

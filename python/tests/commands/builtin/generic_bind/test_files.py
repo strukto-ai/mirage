@@ -487,12 +487,50 @@ async def test_only_readers_that_need_eof_request_the_whole_stream():
             "sha256sum /r/f",
             "gzip -l /r/f.gz",
             "cat /r/f | head -c 1",
+            "cat /r/f | wc -c",
+            "cat /r/f | head -c 1 | wc -c",
+            "cat /r/f | wc -c /r/f",
             "grep -m1 one /r/f",
             "wc -c /r/f",
         ):
             out = await ws.shell(line)
             assert out.exit_code == 0 and not await out.stderr_str()
-    assert vfs.intent == [True, True, True, False, False]
+    assert vfs.intent == [True, True, True, False, True, False, False, False]
+
+
+class WindowedRAM(RAMVFS):
+    def __init__(self):
+        super().__init__()
+        self.fetched = 0
+
+    async def read(self, path, offset=0, size=None, *, check_remaining=None):
+        data = self._store.files["/f"]
+        self.fetched += 1
+        yield data[:65536]
+        if check_remaining is not None:
+            check_remaining(len(data) - 65536)
+        self.fetched += 1
+        yield data[65536:]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("writer", ["cat", "tail -n +1"])
+async def test_a_direct_copy_stops_before_fetching_bytes_that_cannot_fit(
+    writer,
+):
+    vfs = WindowedRAM()
+    vfs._store.files["/f"] = b"x" * 65537
+    with Workspace({"/r/": vfs}, cache=None) as ws:
+        out = await ws.shell(f"set -o pipefail; {writer} /r/f | head -c1")
+        assert (
+            await out.stdout_str(),
+            await out.stderr_str(),
+            out.exit_code,
+        ) == ("x", "", 141)
+        assert vfs.fetched == 1
+        full = await ws.shell(f"{writer} /r/f | wc -c")
+        assert (await full.stdout_str(), full.exit_code) == ("65537\n", 0)
+        assert vfs.fetched == 3
 
 
 @pytest.mark.asyncio

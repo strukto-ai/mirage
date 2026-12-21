@@ -22,7 +22,9 @@ import { commandFiles, dirAwareStat, fileSize, resolveOrEmpty } from '../files.t
 const tail: CommandFn = async (_accessor, paths, texts, ctx) => {
   const parsed = parseFlags(ctx.flags)
   if (parsed instanceof IOResult) return [null, parsed]
-  const files = commandFiles(ctx, paths)
+  const files = commandFiles(ctx, paths, {
+    copiesInput: parsed.counts.fromLine === 1 && !parsed.following.follow && !parsed.verbose,
+  })
   const resolved = await resolveOrEmpty(files, paths)
   const { counts } = parsed
   const n = counts.lines ?? 10

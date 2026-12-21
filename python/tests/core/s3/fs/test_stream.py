@@ -24,6 +24,7 @@ from mirage.core.s3.fs import stream as stream_module
 from mirage.core.s3.fs.stream import read_stream
 from mirage.errors.fs import StaleReadError
 from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.errors import PipeClosed
 from mirage.types import PathSpec
 from mirage.utils.ranges import FIRST_WINDOW
 from mirage.vfs.s3.config import S3Config
@@ -71,6 +72,7 @@ class RangedStore:
         self.empty_past_end = False
         self.empty_from: int | None = None
         self.whole_headers: dict[str, Any] = {"ContentLength": len(data)}
+        self.first_range_headers: dict[str, Any] = {}
         self.total_from: int | None = None
 
     async def get_object(self, **kwargs: Any) -> dict[str, Any]:
@@ -104,6 +106,7 @@ class RangedStore:
                 b"" if cut else self.data[first : last + 1], self
             ),
             "ETag": self.etag,
+            "ResponseMetadata": {"HTTPStatusCode": 206},
         }
         if self.names_total:
             names = self.knows_total or (
@@ -112,6 +115,8 @@ class RangedStore:
             )
             total = len(self.data) if names else "*"
             answer["ContentRange"] = f"bytes {first}-{last}/{total}"
+        if len(self.asked) == 1:
+            answer.update(self.first_range_headers)
         return answer
 
 
@@ -210,8 +215,14 @@ async def test_a_whole_get_without_a_length_drains_to_eof():
 async def test_a_whole_read_asks_windows_that_grow() -> None:
     data = bytes(range(256)) * (9 * MIB // 256)
     store = RangedStore(data)
+    checked: list[int] = []
     got = b"".join(
-        [c async for c in read_stream(_accessor(store), SPEC, 1 << 16)]
+        [
+            c
+            async for c in read_stream(
+                _accessor(store), SPEC, 1 << 16, check_remaining=checked.append
+            )
+        ]
     )
     assert got == data
     assert _windows(store) == [
@@ -222,6 +233,7 @@ async def test_a_whole_read_asks_windows_that_grow() -> None:
         "bytes=1441792-5636095",
         f"bytes=5636096-{9 * MIB - 1}",
     ]
+    assert checked == [len(data) - end for end in (65536, 131072, 393216)]
 
 
 @pytest.mark.asyncio
@@ -348,6 +360,55 @@ async def test_a_reader_that_stops_early_asks_one_window() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_verified_remaining_length_can_stop_before_the_next_get():
+    store = RangedStore(b"x" * (2 * FIRST_WINDOW))
+    store.empty_from = 1
+    closed = PipeClosed()
+    chunks: list[bytes] = []
+
+    def stop(remaining: int) -> None:
+        assert remaining == FIRST_WINDOW
+        assert b"".join(chunks) == store.data[:FIRST_WINDOW]
+        assert store.closed == len(store.asked) == 1
+        raise closed
+
+    with pytest.raises(PipeClosed) as failed:
+        async for chunk in read_stream(
+            _accessor(store), SPEC, check_remaining=stop
+        ):
+            chunks.append(chunk)
+    assert failed.value is closed
+    assert store.closed == len(store.asked) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"ContentRange": f"bytes 0-{FIRST_WINDOW - 1}/*"},
+        {"ContentRange": f"bytes 1-{FIRST_WINDOW}/{2 * FIRST_WINDOW}"},
+        {"ContentRange": f"bytes 0-{FIRST_WINDOW - 1}/{2**53}"},
+        {"ContentLength": FIRST_WINDOW - 1},
+        {"ResponseMetadata": None},
+        {"ETag": ""},
+    ],
+)
+async def test_an_unverified_window_keeps_the_next_get(headers):
+    store = RangedStore(b"x" * (2 * FIRST_WINDOW))
+    store.first_range_headers = headers
+    store.empty_from = 1
+    checked: list[int] = []
+    with pytest.raises(OSError) as failed:
+        async for _ in read_stream(
+            _accessor(store), SPEC, check_remaining=checked.append
+        ):
+            pass
+    assert failed.value.errno == errno.EIO
+    assert checked == []
+    assert store.closed == len(store.asked) == 2
+
+
+@pytest.mark.asyncio
 async def test_later_windows_name_the_first_ones_etag() -> None:
     store = RangedStore(b"y" * (FIRST_WINDOW + 10))
     got = b"".join([c async for c in read_stream(_accessor(store), SPEC)])
@@ -359,13 +420,18 @@ async def test_later_windows_name_the_first_ones_etag() -> None:
 @pytest.mark.asyncio
 async def test_an_object_replaced_mid_read_fails_the_read() -> None:
     store = RangedStore(b"z" * (FIRST_WINDOW * 2))
-    source = read_stream(_accessor(store), SPEC)
+    checked: list[int] = []
+    source = read_stream(
+        _accessor(store), SPEC, check_remaining=checked.append
+    )
     assert await anext(source)
     store.etag = '"e2"'
     with pytest.raises(StaleReadError) as raised:
         async for _ in source:
             pass
     assert raised.value.errno == errno.EIO
+    assert checked == [FIRST_WINDOW]
+    assert len(store.asked) == 2
 
 
 @pytest.mark.asyncio
