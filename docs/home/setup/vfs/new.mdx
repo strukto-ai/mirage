@@ -127,10 +127,92 @@ Mount the notes and search for `mirage`.
     constructor. See [VFS.md](/home/setup/vfs-md).
 </Accordion>
 
-## Optional methods
+## Choosing between VFS methods and custom commands
 
-Read commands already work. To save requests, [choose a VFS method](/home/integration/overview#choose-a-vfs-method)
-for searches, bulk reads or recursive listings.
+With `readdir`, `stat` and `read`, agents can use builtin commands such as
+`ls`, `cat`, `grep`, `rg` and `find` across mounts. Your VFS describes its
+own files. The shell handles flags, traversal and output formatting.
+
+If your backend can answer a request more efficiently,
+[choose a VFS method](/home/integration/overview#choose-a-vfs-method)
+to speed up the builtin command.
+
+| Goal | Python | TypeScript |
+| --- | --- | --- |
+| [List a directory tree](/home/integration/walks) | `read_tree` | `readTree` |
+| [Search with an index](/home/integration/search) | `search_files` | `searchFiles` |
+| [Read files in batches](/home/integration/lines) | `read_many` | `readMany` |
+
+### Custom commands and nested mounts
+
+Suppose you mount a separate archive under the notes from the example above.
+
+```text
+/notes/
+├── hello.txt
+└── archive/       ← separate mount
+    └── old.txt
+```
+
+With the builtins, `ls -R /notes` lists both directories and
+`grep -r hello /notes` searches both files. You can replace either command
+on `/notes` by registering a handler with its own command specification.
+
+| Custom command on `/notes` | `ls -R /notes` | `grep -r hello /notes` |
+| --- | --- | --- |
+| None | Lists both directories | Searches both files |
+| `grep` | Lists both directories | Custom `grep` handler |
+| `ls` | Custom `ls` handler | Searches both files |
+| Both | Custom `ls` handler | Custom `grep` handler |
+
+The shell does not automatically enter nested mounts on behalf of these
+handlers. A handler that queries its own database directly can still return
+files hidden by a nested mount. Naming the child directly still works. For example,
+`grep -r hello /notes/archive` uses the command available on the archive mount.
+
+A custom `grep` can give `-r` a different meaning. Assuming it requests
+recursion could take the search outside its intended scope. A rule that
+blocks directory walks alone may still allow a custom `grep -r` to run.
+
+The shell needs to know which arguments are paths before it can check
+file permissions. Suppose the archive uses builtin `grep`, but your
+`grep` on `/notes` takes a value after `-x`.
+
+```bash
+grep -e hello -x /notes/archive/old.txt /notes/hello.txt
+```
+
+- Builtin `grep` uses `-x` to match whole lines. Both files are search targets.
+- Your `grep` would take `/notes/archive/old.txt` as the value of `-x`.
+  Only `/notes/hello.txt` would be a search target.
+
+The shell rejects this command because the two specifications disagree.
+
+Running one command per mount can also change the output. If each file
+has one line, `cat -n /notes/hello.txt /notes/archive/old.txt` numbers
+them `1` and `2`. Two separate `cat -n` calls each start at `1`. Likewise,
+if a handler returns a single JSON document, appending another mount's
+output could break it.
+
+### When to register a custom command
+
+Use VFS methods to expose files and custom commands to let agents create
+or transform them with your service. For example, a studio could mount
+its assets at `/studio` and register the following commands for agents
+working in that directory.
+
+| Task | Example command |
+| --- | --- |
+| Mix narration and music into a soundtrack | `mix-audio voice.wav music.wav -o mix.wav` |
+| Cut a 15-second clip from a video | `trim-video --start 80s --duration 15s demo.mp4 -o clip.mp4` |
+| Pack game animation frames into a sprite sheet | `pack-sprites run/ -o run.png` |
+| Render a preview of a 3D model | `render-preview --view isometric robot.glb -o robot.png` |
+
+Your service defines the options and writes the output files. You can grant
+permission to run each command separately, so an agent that renders previews
+doesn't need access to the video editor.
+
+## Optional methods
 
 | Functions | Enables |
 | --- | --- |
