@@ -1049,7 +1049,8 @@ function probed(call: Call, mount: MountEntry): FileStat | null {
   )
     return null
   const row = manager.probedStat(call.path)
-  if (call.fresh && !row?.fingerprint) return null
+  if (call.fresh && (!row?.fingerprint || (row.size === 0 && !mount.vfs.readProvesFile())))
+    return null
   return row
 }
 

@@ -290,19 +290,15 @@ describe('the abort guard', () => {
 })
 
 describe('fileSize', () => {
-  it.each([
-    [null, false, false],
-    [null, true, false],
-    [0, true, true],
-  ] as const)('skips refresh for size=%s, opened=%s, seeking=%s', async (size, opened, seeking) => {
-    const row = stat({ size })
+  it.each([false, true])('does not refresh unknown sizes, opened=%s', async (opened) => {
+    const row = stat()
     const dispatch: DispatchFn = (name, _path, _args, kwargs = {}) => {
       expect(kwargs.fresh).not.toBe(true)
       return Promise.resolve([name === 'read' ? null : row, new IOResult()])
     }
     const ctx = contextFor(dispatch)
     await setMountGate('/', MountMode.WRITE, async () => {
-      expect(await fileSize(commandFiles(ctx), ctx, opened, seeking)(at('/f'))).toBeNull()
+      expect(await fileSize(commandFiles(ctx), ctx, opened)(at('/f'))).toBeNull()
     })
   })
 
@@ -428,15 +424,55 @@ it.each([
   expect(vfs.probes).toBe(requests + 2)
 })
 
+class EmptyReadRAM extends ProbedRAM {
+  readonly replaceWithDirectory: boolean
+
+  constructor(replaceWithDirectory: boolean) {
+    super('v1')
+    this.replaceWithDirectory = replaceWithDirectory
+    this.store.files.set('/f', new Uint8Array())
+  }
+
+  override readProvesFile(): boolean {
+    return !this.replaceWithDirectory
+  }
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    const row = await super.stat(path)
+    if (this.probes === 1 && this.replaceWithDirectory) {
+      this.store.files.delete('/f')
+      this.store.dirs.add('/f')
+    }
+    return row
+  }
+
+  override read(
+    _path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<Uint8Array> {
+    this.windows.push([offset, size, handed?.version])
+    return Promise.resolve(new Uint8Array())
+  }
+}
+
 it('tail reads an empty file without rechecking its seek size', async () => {
-  const vfs = new ProbedRAM(null)
-  vfs.store.files.set('/f', new Uint8Array())
+  const vfs = new EmptyReadRAM(false)
   const ws = new Workspace({ '/m': vfs })
   open.push(ws)
   const result = await ws.shell('tail -c 2 /m/f')
   expect([result.exitCode, DEC.decode(result.stdout)]).toEqual([0, ''])
   expect(vfs.windows).toEqual([[0, null, undefined]])
-  expect(vfs.probes).toBeLessThanOrEqual(2)
+  expect(vfs.probes).toBe(2)
+})
+
+it('tail rechecks when a directory also reads as empty', async () => {
+  const ws = new Workspace({ '/m': new EmptyReadRAM(true) })
+  open.push(ws)
+  const result = await ws.shell('tail -c 2 /m/f')
+  expect(result.exitCode).toBe(1)
+  expect(DEC.decode(result.stderr)).toContain('Is a directory')
 })
 
 class MissingReadRAM extends ProbedRAM {

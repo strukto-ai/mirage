@@ -1345,8 +1345,11 @@ def _probed(call: _Call, mount: MountEntry) -> FileStat | None:
     ):
         return None
     row = manager.probed_stat(call.path)
-    if call.fresh and row is not None and not row.fingerprint:
-        return None
+    if call.fresh and row is not None:
+        if not row.fingerprint or (
+            row.size == 0 and not mount.vfs._read_proves_file
+        ):
+            return None
     return row
 
 

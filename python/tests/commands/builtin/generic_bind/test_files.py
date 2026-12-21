@@ -333,16 +333,45 @@ async def test_size_checks_reuse_only_this_commands_versioned_stat(
         assert vfs.probes == requests + 2
 
 
+class EmptyReadRAM(ProbedRAM):
+    def __init__(self, replace_with_directory: bool):
+        super().__init__("v1")
+        self._store.files["/f"] = b""
+        self.replace_with_directory = replace_with_directory
+
+    @property
+    def _read_proves_file(self) -> bool:
+        return not self.replace_with_directory
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        row = await super().stat(path)
+        if self.probes == 1 and self.replace_with_directory:
+            del self._store.files["/f"]
+            self._store.dirs.add("/f")
+        return row
+
+    async def read(self, path, offset=0, size=None, version=None):
+        self.windows.append((offset, size, version))
+        return b""
+
+
 @pytest.mark.asyncio
 async def test_tail_reads_an_empty_file_without_rechecking_its_seek_size():
-    vfs = ProbedRAM(None)
-    vfs._store.files["/f"] = b""
+    vfs = EmptyReadRAM(False)
     with Workspace({"/m": vfs}) as ws:
         result = await ws.shell("tail -c 2 /m/f")
         assert result.exit_code == 0
         assert await result.stdout_str() == ""
         assert vfs.windows == [(0, None, None)]
-        assert vfs.probes <= 2
+        assert vfs.probes == 2
+
+
+@pytest.mark.asyncio
+async def test_tail_rechecks_when_a_directory_also_reads_as_empty():
+    with Workspace({"/m": EmptyReadRAM(True)}) as ws:
+        result = await ws.shell("tail -c 2 /m/f")
+        assert result.exit_code == 1
+        assert "Is a directory" in await result.stderr_str()
 
 
 class MissingReadRAM(ProbedRAM):
@@ -996,14 +1025,9 @@ async def test_opened_file_sizes_still_refuse_changed_and_pipe_sizes(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("size", "opened", "seeking"),
-    [(None, False, False), (None, True, False), (0, True, True)],
-)
-async def test_unused_sizes_do_not_refresh_backend_metadata(
-    size, opened, seeking
-):
-    row = _st(size=size)
+@pytest.mark.parametrize("opened", [False, True])
+async def test_unknown_sizes_do_not_refresh_backend_metadata(opened):
+    row = _st()
 
     async def dispatch(name, path, /, **kwargs):
         assert not kwargs.get("fresh")
@@ -1011,10 +1035,12 @@ async def test_unused_sizes_do_not_refresh_backend_metadata(
 
     ctx = _ctx(dispatch)
     with _on_mount():
-        bound = file_size(
-            command_files(ctx), ctx, opened=opened, seeking=seeking
+        assert (
+            await file_size(command_files(ctx), ctx, opened=opened)(
+                _path("/f")
+            )
+            is None
         )
-        assert await bound(_path("/f")) is None
 
 
 class TreeRAM(RAMVFS):

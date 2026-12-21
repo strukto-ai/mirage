@@ -998,8 +998,8 @@ export function statSize(files: CommandFiles): (p: PathSpec) => Promise<number |
  * a GitHub blob) or the current one. Otherwise keep the fingerprint in
  * `files.versions` to pin subsequent range reads. Mirrors Python's `file_size`.
  *
- * @param seeking A nonzero size leads to a ranged read. For a zero size,
- * read the file directly instead of rechecking a size that cannot serve a seek.
+ * @param seeking A positive size leads to a pinned range. A zero-size probe
+ * can only identify a file. Read it to find out whether it is still empty.
  */
 export function fileSize(
   files: CommandFiles,
@@ -1016,11 +1016,11 @@ export function fileSize(
     if (size === null) return null
     if (held === null) {
       if (ctx.vfs === undefined) return size
-      if (seeking && size === 0) return null
       const [now] = await ctx.vfs.dispatch('stat', p, [], {
         fresh: true,
-        reuse_probe: seeking && size > 0,
+        reuse_probe: seeking,
       })
+      if (seeking && size === 0) return null
       if (!(now instanceof FileStat) || now.size !== size) return null
       held = now
     }

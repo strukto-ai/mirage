@@ -102,6 +102,11 @@ export class S3VFS extends BaseVFS<S3Accessor> {
     return !this.presigned && this.read === S3VFS.prototype.read
   }
 
+  /** @internal A successful object GET distinguishes an empty key from a prefix. */
+  override readProvesFile(): boolean {
+    return !this.presigned && this.read === S3VFS.prototype.read
+  }
+
   /** @internal An override may serve whole files, too. */
   override windowedBatchesOnly(): boolean {
     return this.readMany === S3VFS.prototype.readMany

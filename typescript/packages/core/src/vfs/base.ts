@@ -265,6 +265,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return false
   }
 
+  /** @internal Whether a successful whole read, even empty, rules out a directory. */
+  readProvesFile(): boolean {
+    return false
+  }
+
   /** @internal Whether readMany always declines whole-file batches. */
   windowedBatchesOnly(): boolean {
     return false

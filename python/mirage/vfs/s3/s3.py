@@ -102,6 +102,10 @@ class S3VFS(BaseVFS):
         return getattr(self.read, "__func__", None) is S3VFS.read
 
     @property
+    def _read_proves_file(self) -> bool:
+        return getattr(self.read, "__func__", None) is S3VFS.read
+
+    @property
     def _windowed_batches_only(self) -> bool:
         return getattr(self.read_many, "__func__", None) is S3VFS.read_many
 
