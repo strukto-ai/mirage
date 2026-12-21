@@ -76,42 +76,76 @@ def _point_id_key(point_id: int | str | uuid.UUID) -> tuple[int, int | bytes]:
     raise TypeError(f"unsupported Qdrant point id: {type(point_id).__name__}")
 
 
+_ARRAY_STEP = object()
+
+
+def _parse_payload_path(key: str) -> list:
+    steps: list = []
+    for segment in key.split("."):
+        wildcards = 0
+        while segment.endswith("[]"):
+            segment = segment[:-2]
+            wildcards += 1
+        if segment or wildcards == 0:
+            steps.append(segment)
+        steps.extend([_ARRAY_STEP] * wildcards)
+    return steps
+
+
+def _include_value(value, paths: list[list]):
+    if any(not path for path in paths):
+        return copy.deepcopy(value)
+    if isinstance(value, dict):
+        selected: dict = {}
+        for key, item in value.items():
+            tails = [
+                path[1:]
+                for path in paths
+                if path[0] is not _ARRAY_STEP and path[0] == key
+            ]
+            if tails:
+                selected[key] = _include_value(item, tails)
+        return selected
+    if isinstance(value, list):
+        tails = [path[1:] for path in paths if path[0] is _ARRAY_STEP]
+        if not tails:
+            return []
+        return [_include_value(item, tails) for item in value]
+    return copy.deepcopy(value)
+
+
 def _include_payload(payload: dict, keys: Sequence[str]) -> dict:
-    selected: dict = {}
-    for key in keys:
-        parts = key.split(".")
-        source = payload
-        found = True
-        for part in parts:
-            if not isinstance(source, dict) or part not in source:
-                found = False
-                break
-            source = source[part]
-        if not found:
-            continue
-        target = selected
-        for part in parts[:-1]:
-            nested = target.get(part)
-            if not isinstance(nested, dict):
-                nested = {}
-                target[part] = nested
-            target = nested
-        target[parts[-1]] = copy.deepcopy(source)
-    return selected
+    paths = [_parse_payload_path(key) for key in keys]
+    if not paths:
+        return {}
+    return _include_value(payload, paths)
+
+
+def _exclude_path(target, steps: list) -> None:
+    if not steps:
+        return
+    step, rest = steps[0], steps[1:]
+    if step is _ARRAY_STEP:
+        if not isinstance(target, list):
+            return
+        if not rest:
+            target.clear()
+            return
+        for item in target:
+            _exclude_path(item, rest)
+        return
+    if not isinstance(target, dict) or step not in target:
+        return
+    if not rest:
+        target.pop(step, None)
+        return
+    _exclude_path(target[step], rest)
 
 
 def _exclude_payload(payload: dict, keys: Sequence[str]) -> dict:
     projected = copy.deepcopy(payload)
     for key in keys:
-        parts = key.split(".")
-        target = projected
-        for part in parts[:-1]:
-            if not isinstance(target, dict) or part not in target:
-                target = None
-                break
-            target = target[part]
-        if isinstance(target, dict):
-            target.pop(parts[-1], None)
+        _exclude_path(projected, _parse_payload_path(key))
     return projected
 
 

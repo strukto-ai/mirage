@@ -214,7 +214,12 @@ class FakeCollection:
                 None,
                 None,
             ),
-        ][:n_results]
+        ]
+        slugs = _slug_filter(kwargs.get("where") or {})
+        if slugs is not None:
+            slug_set = set(slugs)
+            rows = [r for r in rows if r[2].get("page_slug") in slug_set]
+        rows = rows[:n_results]
         return {
             "ids": [[r[0] for r in rows]],
             "embeddings": (

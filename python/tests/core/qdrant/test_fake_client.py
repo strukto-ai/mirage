@@ -95,9 +95,101 @@ async def test_scroll_enforces_with_payload_and_with_vectors():
 
 
 @pytest.mark.asyncio
+async def test_payload_projection_handles_array_paths():
+    client = FakeQdrantClient()
+    client.points = [
+        SimpleNamespace(
+            id=1,
+            payload={
+                "meta": [{"source": "s3://a", "page": 1}, {"page": 2}],
+                "other": 9,
+            },
+        )
+    ]
+
+    single, _ = await client.scroll(COLLECTION, with_payload=["meta[].source"])
+    assert single[0].payload == {"meta": [{"source": "s3://a"}, {}]}
+
+    both, _ = await client.scroll(
+        COLLECTION, with_payload=["meta[].source", "meta[].page"]
+    )
+    assert both[0].payload == {
+        "meta": [{"source": "s3://a", "page": 1}, {"page": 2}]
+    }
+
+    missing, _ = await client.scroll(
+        COLLECTION, with_payload=["meta[].missing"]
+    )
+    assert missing[0].payload == {"meta": [{}, {}]}
+
+    excluded, _ = await client.scroll(
+        COLLECTION,
+        with_payload=models.PayloadSelectorExclude(exclude=["meta[].page"]),
+    )
+    assert excluded[0].payload == {
+        "meta": [{"source": "s3://a"}, {}],
+        "other": 9,
+    }
+
+    # Mixed arrays, matching object ancestors, and consecutive [][] wildcards.
+    client.points = [
+        SimpleNamespace(
+            id=2,
+            payload={
+                "meta": [
+                    7,
+                    {"source": "s3://a", "page": 1},
+                    None,
+                    [{"source": "s3://b", "page": 2}],
+                    {"sub": {"other": 1}},
+                ],
+                "plain": {"sub": {"other": 1}},
+                "other": 9,
+            },
+        )
+    ]
+
+    mixed, _ = await client.scroll(COLLECTION, with_payload=["meta[].source"])
+    assert mixed[0].payload == {
+        "meta": [7, {"source": "s3://a"}, None, [], {}]
+    }
+
+    ancestor, _ = await client.scroll(
+        COLLECTION, with_payload=["meta[].sub.missing", "plain.sub.missing"]
+    )
+    assert ancestor[0].payload == {
+        "meta": [7, {}, None, [], {"sub": {}}],
+        "plain": {"sub": {}},
+    }
+
+    nested_inc, _ = await client.scroll(
+        COLLECTION, with_payload=["meta[][].source"]
+    )
+    assert nested_inc[0].payload == {
+        "meta": [7, {}, None, [{"source": "s3://b"}], {}]
+    }
+
+    nested_exc, _ = await client.scroll(
+        COLLECTION,
+        with_payload=models.PayloadSelectorExclude(exclude=["meta[][].page"]),
+    )
+    assert nested_exc[0].payload == {
+        "meta": [
+            7,
+            {"source": "s3://a", "page": 1},
+            None,
+            [{"source": "s3://b"}],
+            {"sub": {"other": 1}},
+        ],
+        "plain": {"sub": {"other": 1}},
+        "other": 9,
+    }
+
+
+@pytest.mark.asyncio
 async def test_retrieve_and_query_points_project_and_never_mutate_store():
     client = _seeded_client()
-    uid = "11111111-1111-1111-1111-111111111111"
+    uid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
     client.points.append(
         SimpleNamespace(
             id=uid,
@@ -113,9 +205,15 @@ async def test_retrieve_and_query_points_project_and_never_mutate_store():
         with_vectors=["dense"],
     )
     by_id = {p.id: p for p in retrieved}
-    assert by_id[10].payload == {"label": "cat"}
+    assert by_id[10].payload == {"label": "cat", "meta": {}}
     assert by_id[10].vector == {"dense": [1.0, 0.0]}
     assert by_id[uid].payload == {"label": "fox", "meta": {"a": 1}}
+
+    by_upper_str = await client.retrieve(
+        COLLECTION, ids=[uid.upper()], with_payload=["label"]
+    )
+    assert [p.id for p in by_upper_str] == [uid]
+    assert by_upper_str[0].payload == {"label": "fox"}
 
     by_id[10].payload["label"] = "mutated"
     by_id[10].vector["dense"][0] = 99.0
@@ -142,8 +240,8 @@ async def test_retrieve_and_query_points_project_and_never_mutate_store():
 @pytest.mark.asyncio
 async def test_scroll_uses_inclusive_point_id_cursors_across_int_and_uuid():
     client = _seeded_client()
-    uid_b = "22222222-2222-2222-2222-222222222222"
-    uid_a = "11111111-1111-1111-1111-111111111111"
+    uid_b = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    uid_a = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
     client.points.extend(
         [
             SimpleNamespace(id=uid_b, payload={"label": "u2"}),
@@ -161,7 +259,16 @@ async def test_scroll_uses_inclusive_point_id_cursors_across_int_and_uuid():
     assert [p.id for p in page2] == [uid_a.upper()]
     assert cursor2 == uid_b
 
-    page3, cursor3 = await client.scroll(COLLECTION, limit=2, offset=cursor2)
+    # Case-insensitive UUID offsets match differently-cased stored UUID IDs.
+    resumed_a, cursor_a = await client.scroll(
+        COLLECTION, limit=1, offset=uid_a.lower()
+    )
+    assert [p.id for p in resumed_a] == [uid_a.upper()]
+    assert cursor_a == uid_b
+
+    page3, cursor3 = await client.scroll(
+        COLLECTION, limit=2, offset=cursor2.upper()
+    )
     assert [p.id for p in page3] == [uid_b]
     assert cursor3 is None
 

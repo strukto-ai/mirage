@@ -160,3 +160,13 @@ async def test_get_and_query_validate_include_and_n_results():
     assert narrow["metadatas"] is None
     assert narrow["distances"] is None
     assert narrow["included"] == ["documents"]
+
+    scoped = await collection.query(
+        query_texts=["x"],
+        where={"page_slug": {"$in": ["api/reference"]}},
+        n_results=1,
+    )
+    assert scoped["ids"] == [["q1"]]
+    assert scoped["documents"] == [["api chunk"]]
+    assert scoped["metadatas"] == [[{"page_slug": "api/reference"}]]
+    assert scoped["distances"] == [[0.25]]

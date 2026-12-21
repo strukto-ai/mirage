@@ -124,69 +124,98 @@ function rejectPluralVectorOption(opts: { with_vectors?: unknown } | undefined):
   }
 }
 
-function includePayload(payload: QdrantRow, keys: readonly string[]): QdrantRow {
-  const selected: QdrantRow = {}
-  for (const key of keys) {
-    const parts = key.split('.')
-    let source: unknown = payload
-    let found = true
-    for (const part of parts) {
-      if (
-        typeof source !== 'object' ||
-        source === null ||
-        Array.isArray(source) ||
-        !Object.hasOwn(source, part)
-      ) {
-        found = false
-        break
-      }
-      source = (source as Record<string, unknown>)[part]
+const ARRAY_STEP = Symbol('arrayStep')
+type PathStep = string | typeof ARRAY_STEP
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parsePayloadPath(key: string): PathStep[] {
+  const steps: PathStep[] = []
+  for (const raw of key.split('.')) {
+    let segment = raw
+    let wildcards = 0
+    while (segment.endsWith('[]')) {
+      segment = segment.slice(0, -2)
+      wildcards += 1
     }
-    if (!found) continue
-    let target: Record<string, unknown> = selected
-    for (const part of parts.slice(0, -1)) {
-      const existing = Object.hasOwn(target, part) ? target[part] : undefined
-      if (typeof existing !== 'object' || existing === null || Array.isArray(existing)) {
-        const next: Record<string, unknown> = {}
-        setOwn(target, part, next)
-        target = next
-      } else {
-        target = existing as Record<string, unknown>
-      }
+    if (segment.length > 0 || wildcards === 0) {
+      steps.push(segment)
     }
-    const leaf = parts.at(-1)
-    if (leaf !== undefined) setOwn(target, leaf, structuredClone(source))
+    for (let i = 0; i < wildcards; i += 1) {
+      steps.push(ARRAY_STEP)
+    }
   }
-  return selected
+  return steps
+}
+
+function includeValue(value: unknown, paths: readonly (readonly PathStep[])[]): unknown {
+  if (paths.some((path) => path.length === 0)) {
+    return structuredClone(value)
+  }
+  if (isPlainRecord(value)) {
+    const selected: Record<string, unknown> = {}
+    for (const key of Object.keys(value)) {
+      const tails: (readonly PathStep[])[] = []
+      for (const path of paths) {
+        if (path[0] !== ARRAY_STEP && path[0] === key) {
+          tails.push(path.slice(1))
+        }
+      }
+      if (tails.length > 0) {
+        setOwn(selected, key, includeValue(value[key], tails))
+      }
+    }
+    return selected
+  }
+  if (Array.isArray(value)) {
+    const items: readonly unknown[] = value
+    const tails: (readonly PathStep[])[] = []
+    for (const path of paths) {
+      if (path[0] === ARRAY_STEP) {
+        tails.push(path.slice(1))
+      }
+    }
+    if (tails.length === 0) return []
+    return items.map((item) => includeValue(item, tails))
+  }
+  return structuredClone(value)
+}
+
+function includePayload(payload: QdrantRow, keys: readonly string[]): QdrantRow {
+  const paths = keys.map(parsePayloadPath)
+  if (paths.length === 0) return {}
+  return includeValue(payload, paths) as QdrantRow
+}
+
+function excludePath(target: unknown, steps: readonly PathStep[]): void {
+  const [step, ...rest] = steps
+  if (step === undefined) return
+  if (step === ARRAY_STEP) {
+    if (!Array.isArray(target)) return
+    const items: unknown[] = target
+    if (rest.length === 0) {
+      items.length = 0
+      return
+    }
+    for (const item of items) {
+      excludePath(item, rest)
+    }
+    return
+  }
+  if (!isPlainRecord(target) || !Object.hasOwn(target, step)) return
+  if (rest.length === 0) {
+    Reflect.deleteProperty(target, step)
+    return
+  }
+  excludePath(target[step], rest)
 }
 
 function excludePayload(payload: QdrantRow, keys: readonly string[]): QdrantRow {
   const projected = structuredClone(payload)
   for (const key of keys) {
-    const parts = key.split('.')
-    let target: unknown = projected
-    for (const part of parts.slice(0, -1)) {
-      if (
-        typeof target !== 'object' ||
-        target === null ||
-        Array.isArray(target) ||
-        !Object.hasOwn(target, part)
-      ) {
-        target = undefined
-        break
-      }
-      target = (target as Record<string, unknown>)[part]
-    }
-    const leaf = parts.at(-1)
-    if (
-      leaf !== undefined &&
-      typeof target === 'object' &&
-      target !== null &&
-      !Array.isArray(target) &&
-      Object.hasOwn(target, leaf)
-    ) {
-      Reflect.deleteProperty(target, leaf)
-    }
+    excludePath(projected, parsePayloadPath(key))
   }
   return projected
 }
@@ -582,27 +611,27 @@ describe('qdrant filesContaining', () => {
   })
 })
 
-describe('qdrant fake client fidelity', () => {
-  function seededPoints(): FakeQdrantPoint[] {
-    return [
-      {
-        id: 30,
-        payload: { label: 'dog', meta: { source: 's3://b', page: '02' } },
-        vector: { dense: [0, 1], sparse: [2] },
-      },
-      {
-        id: 10,
-        payload: { label: 'cat', meta: { source: 's3://a', page: '01' } },
-        vector: { dense: [1, 0], sparse: [3] },
-      },
-      {
-        id: 20,
-        payload: { label: 'cat', meta: { source: 's3://c', page: '03' } },
-        vector: { dense: [0.5, 0.5], sparse: [4] },
-      },
-    ]
-  }
+function seededPoints(): FakeQdrantPoint[] {
+  return [
+    {
+      id: 30,
+      payload: { label: 'dog', meta: { source: 's3://b', page: '02' } },
+      vector: { dense: [0, 1], sparse: [2] },
+    },
+    {
+      id: 10,
+      payload: { label: 'cat', meta: { source: 's3://a', page: '01' } },
+      vector: { dense: [1, 0], sparse: [3] },
+    },
+    {
+      id: 20,
+      payload: { label: 'cat', meta: { source: 's3://c', page: '03' } },
+      vector: { dense: [0.5, 0.5], sparse: [4] },
+    },
+  ]
+}
 
+describe('qdrant fake client fidelity', () => {
   it('enforces with_payload and with_vector without mutating stored points', async () => {
     const points = seededPoints()
     const client = createFakeQdrantClient(points, 'animals')
@@ -668,15 +697,105 @@ describe('qdrant fake client fidelity', () => {
     expect(JSON.stringify(projected.points[0]?.vector)).toBe('{"__proto__":[1,2]}')
   })
 
+  it('handles array path selectors in include and exclude payload projection', async () => {
+    const client = createFakeQdrantClient(
+      [
+        {
+          id: 1,
+          payload: {
+            meta: [{ source: 's3://a', page: 1 }, { page: 2 }],
+            other: 9,
+          },
+        },
+      ],
+      'animals',
+    )
+
+    const single = await client.scroll('animals', { with_payload: ['meta[].source'] })
+    expect(single.points[0]?.payload).toEqual({ meta: [{ source: 's3://a' }, {}] })
+
+    const both = await client.scroll('animals', {
+      with_payload: ['meta[].source', 'meta[].page'],
+    })
+    expect(both.points[0]?.payload).toEqual({
+      meta: [{ source: 's3://a', page: 1 }, { page: 2 }],
+    })
+
+    const missing = await client.scroll('animals', { with_payload: ['meta[].missing'] })
+    expect(missing.points[0]?.payload).toEqual({ meta: [{}, {}] })
+
+    const excluded = await client.scroll('animals', {
+      with_payload: { exclude: ['meta[].page'] },
+    })
+    expect(excluded.points[0]?.payload).toEqual({
+      meta: [{ source: 's3://a' }, {}],
+      other: 9,
+    })
+
+    // Mixed arrays, matching object ancestors, and consecutive [][] wildcards.
+    const mixedClient = createFakeQdrantClient(
+      [
+        {
+          id: 2,
+          payload: {
+            meta: [
+              7,
+              { source: 's3://a', page: 1 },
+              null,
+              [{ source: 's3://b', page: 2 }],
+              { sub: { other: 1 } },
+            ],
+            plain: { sub: { other: 1 } },
+            other: 9,
+          },
+        },
+      ],
+      'animals',
+    )
+
+    const mixed = await mixedClient.scroll('animals', { with_payload: ['meta[].source'] })
+    expect(mixed.points[0]?.payload).toEqual({
+      meta: [7, { source: 's3://a' }, null, [], {}],
+    })
+
+    const ancestor = await mixedClient.scroll('animals', {
+      with_payload: ['meta[].sub.missing', 'plain.sub.missing'],
+    })
+    expect(ancestor.points[0]?.payload).toEqual({
+      meta: [7, {}, null, [], { sub: {} }],
+      plain: { sub: {} },
+    })
+
+    const nestedInc = await mixedClient.scroll('animals', { with_payload: ['meta[][].source'] })
+    expect(nestedInc.points[0]?.payload).toEqual({
+      meta: [7, {}, null, [{ source: 's3://b' }], {}],
+    })
+
+    const nestedExc = await mixedClient.scroll('animals', {
+      with_payload: { exclude: ['meta[][].page'] },
+    })
+    expect(nestedExc.points[0]?.payload).toEqual({
+      meta: [7, { source: 's3://a', page: 1 }, null, [{ source: 's3://b' }], { sub: { other: 1 } }],
+      plain: { sub: { other: 1 } },
+      other: 9,
+    })
+  })
+
   it('uses inclusive point-ID cursors across sparse numeric and UUID points', async () => {
-    const uidA = '11111111-1111-1111-1111-111111111111'
-    const uidB = '22222222-2222-2222-2222-222222222222'
+    const uidA = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+    const uidB = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
     const points: FakeQdrantPoint[] = [
       ...seededPoints(),
       { id: uidB, payload: { label: 'u2' } },
       { id: uidA.toUpperCase(), payload: { label: 'u1' } },
     ]
     const client = createFakeQdrantClient(points, 'animals')
+
+    const retrieved = await client.retrieve('animals', {
+      ids: [uidA.toLowerCase(), uidB.toUpperCase()],
+      with_payload: ['label'],
+    })
+    expect(retrieved.map((p) => p.id).sort()).toEqual([uidA.toUpperCase(), uidB].sort())
 
     const page1 = await client.scroll('animals', { limit: 2 })
     expect(page1.points.map((p) => p.id)).toEqual([10, 20])
@@ -688,7 +807,16 @@ describe('qdrant fake client fidelity', () => {
     expect(page2.points.map((p) => p.id)).toEqual([uidA.toUpperCase()])
     expect(page2.next_page_offset).toBe(uidB)
 
-    const page3 = await client.scroll('animals', { limit: 2, offset: page2.next_page_offset })
+    // Case-insensitive UUID offsets match differently-cased stored UUID IDs.
+    const resumedA = await client.scroll('animals', { limit: 1, offset: uidA.toLowerCase() })
+    expect(resumedA.points.map((p) => p.id)).toEqual([uidA.toUpperCase()])
+    expect(resumedA.next_page_offset).toBe(uidB)
+
+    const page3 = await client.scroll('animals', {
+      limit: 2,
+      offset:
+        typeof page2.next_page_offset === 'string' ? page2.next_page_offset.toUpperCase() : null,
+    })
     expect(page3.points.map((p) => p.id)).toEqual([uidB])
     expect(page3.next_page_offset).toBeNull()
   })
