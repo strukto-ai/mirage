@@ -153,22 +153,18 @@ async function listItems(ctx: Ctx): Promise<Reply> {
   })
   if (!limit.ok) return limit.reply
 
-  const folder = await folderItem(
-    ctx.sql,
-    ctx.tenant,
-    ctx.params.folder_id ?? '',
-    ctx.clock.nowIso(false),
-  )
-  if (folder === null) return notFound('folder')
-
+  const folderId = ctx.params.folder_id ?? ''
   let cursor: ItemSortKey | null = null
   if (useMarker.value) {
     const rawMarker = ctx.query.get('marker')
     if (rawMarker !== null && rawMarker !== '') {
-      cursor = decodeMarker(rawMarker, folder.id)
+      cursor = decodeMarker(rawMarker, folderId)
       if (cursor === null) return boxError(400, 'bad_request', 'invalid marker')
     }
   }
+
+  const folder = await folderItem(ctx.sql, ctx.tenant, folderId, ctx.clock.nowIso(false))
+  if (folder === null) return notFound('folder')
 
   const kids = await children(ctx.sql, ctx.tenant, folder.id)
   const fields = parseFields(ctx.query.get('fields')) ?? DEFAULT_ITEMS_FIELDS

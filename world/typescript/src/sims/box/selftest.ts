@@ -544,6 +544,23 @@ async function checkFieldsAndPagination(endpoint: string): Promise<void> {
     await r.arrayBuffer()
     check(`${label} returns 200`, r.status === 200, String(r.status))
   }
+
+  const badMarkerRun = `${endpoint}/_run/bad-marker`
+  const badMarkerRes = await fetch(
+    `${badMarkerRun}/2.0/folders/0/items?usemarker=true&marker=not-valid`,
+    { headers: AUTH },
+  )
+  await badMarkerRes.arrayBuffer()
+  const badMarkerRows = await json(
+    await fetch(`${badMarkerRun}/_world/rows/items`, { headers: AUTH }),
+  )
+  check(
+    'rejected marker does not materialize root row',
+    badMarkerRes.status === 400 &&
+      Array.isArray(badMarkerRows.rows) &&
+      badMarkerRows.rows.length === 0,
+    `${String(badMarkerRes.status)} ${JSON.stringify(badMarkerRows)}`,
+  )
 }
 
 async function main(): Promise<void> {
