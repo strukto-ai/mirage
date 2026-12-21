@@ -61,7 +61,10 @@ async def _read_operations(
     parent: FileStat | None,
 ) -> bytes:
     service = match.slots["service"]
-    await assert_service(accessor, service, path.virtual)
+    listing = await assert_service(accessor, service, path.virtual)
+    body = listing.operations.get(service)
+    if body is not None:
+        return body
     operations = await fetch_operations(accessor, service)
     return json_bytes(operations)
 

@@ -18,8 +18,13 @@ import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
 import type { JaegerTransport } from '../core/jaeger/client.ts'
 import type { JaegerConfig } from '../vfs/jaeger/config.ts'
 
+export interface ServiceListing {
+  readonly names: string[]
+  readonly operations: Map<string, Uint8Array>
+}
+
 export class JaegerAccessor extends Accessor {
-  readonly serviceNames = new ResponseCache<number, string[]>(LISTING_TRUST_WINDOW)
+  readonly services = new ResponseCache<number, ServiceListing>(LISTING_TRUST_WINDOW)
   servicesStarted: number | null = null
 
   constructor(
@@ -30,6 +35,6 @@ export class JaegerAccessor extends Accessor {
   }
 
   override caches(): readonly ResponseCache<unknown, unknown>[] {
-    return [this.serviceNames]
+    return [this.services]
   }
 }

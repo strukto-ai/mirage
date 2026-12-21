@@ -62,7 +62,7 @@ export async function read(
 /**
  * Several files' blobs in one GraphQL query.
  *
- * Each blob is asked by the sha its row names, as `read` asks it. GraphQL
+ * Each distinct sha is requested once, even for copies at other paths. GraphQL
  * hands a blob over as text, so a file is kept only when that text, encoded
  * as UTF-8, hashes to the sha the way git hashes a blob, which proves the
  * bytes are the ones a read returns. A binary, truncated or non-UTF-8 blob, a
@@ -79,15 +79,18 @@ export async function batchRead(
   handed: readonly Handed[] = [],
 ): Promise<Map<string, Uint8Array>> {
   if (accessor.account.anonymous) return new Map()
-  const asked = new Map<string, [string, string]>()
+  const files: [string, string][] = []
+  const asked = new Map<string, number>()
   for (const [i, path] of paths.entries()) {
     const entry = handed[i]?.entry ?? null
     if (entry === null || entry.type === FileType.DIRECTORY || (entry.size ?? 0) > limit) continue
-    asked.set(`f${String(asked.size)}`, [path.virtual, String(entry.extra.sha)])
+    const sha = String(entry.extra.sha)
+    if (!asked.has(sha)) asked.set(sha, files.length)
+    files.push([path.virtual, sha])
   }
   const answers = new Map<string, Uint8Array>()
   if (asked.size === 0) return answers
-  const aliases = [...asked.keys()]
+  const aliases = [...asked.values()].map((i) => `f${String(i)}`)
   const declared = aliases.map((alias) => `, $${alias}: GitObjectID!`).join('')
   const fields = aliases
     .map((alias) => `${alias}: object(oid: $${alias}) { ${BLOB_TEXT} }`)
@@ -100,12 +103,16 @@ export async function batchRead(
     {
       owner: accessor.owner,
       repo: accessor.repo,
-      ...Object.fromEntries([...asked].map(([alias, [, sha]]) => [alias, sha])),
+      ...Object.fromEntries([...asked].map(([sha, i]) => [`f${String(i)}`, sha])),
     },
   )
   const blobs = (data.repository ?? {}) as Record<string, unknown>
-  for (const [alias, [virtual, sha]] of asked) {
-    const blob = blobs[alias] as { text?: unknown; isTruncated?: unknown } | null | undefined
+  const verified = new Map<string, Uint8Array>()
+  for (const [sha, i] of asked) {
+    const blob = blobs[`f${String(i)}`] as
+      | { text?: unknown; isTruncated?: unknown }
+      | null
+      | undefined
     if (blob === null || blob === undefined || blob.isTruncated === true) continue
     if (typeof blob.text !== 'string') continue
     const body = ENC.encode(blob.text)
@@ -115,8 +122,13 @@ export async function batchRead(
     framed.set(header)
     framed.set(body, header.byteLength)
     if ((await sha1Hex(framed)) !== sha) continue
+    verified.set(sha, body)
+  }
+  for (const [i, [virtual, sha]] of files.entries()) {
+    const body = verified.get(sha)
+    if (body === undefined) continue
     record('read', virtual, VFSName.GITHUB, body.byteLength, timer, { fingerprint: sha })
-    answers.set(virtual, body)
+    answers.set(virtual, asked.get(sha) === i ? body : body.slice())
   }
   return answers
 }

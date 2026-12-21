@@ -130,8 +130,8 @@ export class WandbClient {
     let start = 0
     while (start < end) {
       const preview = start === 0 ? limit : undefined
-      const width = preview === undefined ? size : Math.max(2, Math.min(size, preview))
-      let stop = Math.min(start + width, end)
+      const width = preview === undefined ? size : Math.min(size, preview)
+      let stop = Math.min(start + Math.max(2, width), end)
       const queryStart = stop - start === 1 ? Math.max(0, start - 1) : start
       const queryStop = Math.max(stop, queryStart + 2)
       const data = await this.request<{

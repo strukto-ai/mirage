@@ -18,12 +18,10 @@ from contextlib import aclosing
 from mirage.accessor.airtable import AirtableAccessor
 from mirage.core.airtable.client import (
     collect_records,
-    list_bases,
-    list_tables,
     record_pages,
 )
 from mirage.core.airtable.errors import AirtableAPIError
-from mirage.core.airtable.fs.readdir import schema_table
+from mirage.core.airtable.fs.readdir import base_row, base_schema, schema_table
 from mirage.core.airtable.normalize import (
     normalize_base,
     normalize_table,
@@ -65,11 +63,15 @@ async def _read_base_json(
     parent: FileStat | None,
 ) -> bytes:
     base_id = match.slots["base_id"]
-    for base in await list_bases(accessor):
-        if base.get("id") == base_id:
-            tables = await list_tables(accessor, base_id)
-            return json_bytes(normalize_base(base, tables))
-    raise enoent(path.virtual)
+    ids = accessor.config.base_ids
+    if (
+        parent is None
+        or parent.extra.get("base_id") != base_id
+        or (ids is not None and base_id not in ids)
+    ):
+        raise enoent(path.virtual)
+    tables = await base_schema(accessor, base_id, path.virtual)
+    return json_bytes(normalize_base(base_row(parent), tables))
 
 
 async def _read_table_json(

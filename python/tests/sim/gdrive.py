@@ -363,8 +363,9 @@ class FakeDriveApi:
         mime_type: str | None = None,
         modified_after: str | None = None,
         modified_before: str | None = None,
+        owned: bool | None = None,
     ) -> tuple[list[dict], bool]:
-        del modified_after, modified_before
+        del modified_after, modified_before, owned
         return [
             f
             for f in self._fake.all_files()

@@ -47,12 +47,13 @@ export function makeAppReaddir(
     }
     if (match.kind !== 'corpus') throw enoent(path.virtual)
 
+    const isOwned = key === 'owned'
     const { files, complete } = await accessor.drive.listAllFiles({
+      owned: isOwned,
       mimeType: mime,
       modifiedAfter: modifiedRange ? modifiedRange[0] : null,
       modifiedBefore: modifiedRange ? modifiedRange[1] : null,
     })
-    const isOwned = key === 'owned'
     const rows: FileStat[] = []
     for (const f of files) {
       const firstOwner = (f.owners ?? [])[0] ?? {}

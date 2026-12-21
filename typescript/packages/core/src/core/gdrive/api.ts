@@ -39,6 +39,7 @@ export interface DriveApi {
     mimeType?: string | null
     modifiedAfter?: string | null
     modifiedBefore?: string | null
+    owned?: boolean | null
   }): Promise<{ files: DriveFile[]; complete: boolean }>
   searchFiles(
     text: string,
@@ -99,6 +100,7 @@ export class DriveClient implements DriveApi {
       mimeType?: string | null
       modifiedAfter?: string | null
       modifiedBefore?: string | null
+      owned?: boolean | null
     } = {},
   ): Promise<{ files: DriveFile[]; complete: boolean }> {
     return drive.listAllFiles(this.tokenManager, opts)

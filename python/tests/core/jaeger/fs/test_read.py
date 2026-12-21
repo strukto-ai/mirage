@@ -244,36 +244,88 @@ async def test_one_command_shares_service_names_but_checks_each_trace(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "drop", ["forget", "fresh", "expired", "next", "direct"]
+    "drop",
+    ["forget", "fresh", "expired", "next", "direct", "zero_ttl", "overlap"],
 )
-async def test_service_guards_refresh_after_a_listing(accessor, drop):
+@pytest.mark.parametrize("removed", [True, False])
+async def test_services_and_operations_refresh_after_a_listing(
+    accessor, drop, removed
+):
     if drop == "fresh":
         accessor.govern(ReadSpec(policy=ReadPolicy.FRESH))
+    if drop == "zero_ttl":
+        accessor.govern(ReadSpec(ttl=0))
     path = spec("services/checkout/operations.json")
+    updated = [{"name": "POST /updated"}]
+
+    async def check():
+        if removed:
+            with pytest.raises(FileNotFoundError):
+                await read(accessor, path)
+        else:
+            assert json.loads(await read(accessor, path)) == updated
+
     with (
         patch("mirage.accessor.responses.time") as clock,
         patch(
             "mirage.core.jaeger.fs.readdir.fetch_services",
-            side_effect=[["checkout"], []],
+            side_effect=[["checkout"], [] if removed else ["checkout"]],
         ) as fetch,
-        patch("mirage.core.jaeger.fs.read.fetch_operations") as operations,
+        patch(
+            "mirage.core.jaeger.fs.readdir.fetch_operations", return_value=[]
+        ),
+        patch(
+            "mirage.core.jaeger.fs.read.fetch_operations", return_value=updated
+        ) as operations,
     ):
         clock.monotonic.return_value = 0.0
         async with command_scope():
-            await readdir(accessor, spec("services"))
+            await readdir(accessor, spec("services/checkout"))
             if drop == "forget":
                 accessor.forget()
             if drop == "expired":
                 clock.monotonic.return_value = LISTING_TRUST_WINDOW
-            if drop not in ("next", "direct"):
-                with pytest.raises(FileNotFoundError):
-                    await read(accessor, path)
+            if drop == "overlap":
+                async with command_scope():
+                    await check()
+            elif drop not in ("next", "direct"):
+                await check()
         if drop == "next":
             async with command_scope():
-                with pytest.raises(FileNotFoundError):
-                    await read(accessor, path)
+                await check()
         if drop == "direct":
-            with pytest.raises(FileNotFoundError):
-                await read(accessor, path)
+            await check()
         assert fetch.await_count == 2
-        operations.assert_not_awaited()
+        assert operations.await_count == (0 if removed else 1)
+
+
+@pytest.mark.asyncio
+async def test_small_operation_files_are_bounded_and_keyed_by_service(
+    accessor,
+):
+    operations = {"large": [{"name": "x" * 8192}]}
+    for index in range(9):
+        name = f"service{index}"
+        operations[name] = [{"name": name}]
+    base = accessor.config.host + "/api/v3"
+    with aioresponses() as api:
+        api.get(base + "/services", payload={"services": list(operations)})
+        async with accessor, command_scope():
+            for name, body in operations.items():
+                api.get(
+                    f"{base}/operations?service={name}",
+                    payload={"operations": body},
+                    repeat=True,
+                )
+                await readdir(accessor, spec(f"services/{name}"))
+            for name, body in operations.items():
+                path = spec(f"services/{name}/operations.json")
+                assert json.loads(await read(accessor, path)) == body
+        assert {
+            url.query["service"]: len(calls)
+            for (_, url), calls in api.requests.items()
+            if url.path == "/api/v3/operations"
+        } == {
+            name: 2 if name in ("large", "service8") else 1
+            for name in operations
+        }

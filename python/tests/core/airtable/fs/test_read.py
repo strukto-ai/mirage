@@ -22,6 +22,7 @@ from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.airtable import AirtableVFS
 from mirage.workspace import Workspace
+from tests.fixtures.airtable_account import BASES, ROADMAP, TOKEN
 from tests.fixtures.vfs_io import vfs_over
 
 ROOT = "/at"
@@ -57,6 +58,29 @@ async def _mounted_read(ws: Workspace, path: str) -> bytes:
 
 def _ids(body: bytes) -> list[str]:
     return [json.loads(line)["record_id"] for line in body.splitlines()]
+
+
+@pytest.mark.asyncio
+async def test_base_json_reuses_the_listed_base(airtable_account):
+    body = await _mounted_read(_mounted(airtable_account), f"{BASE}/base.json")
+    base = json.loads(body)
+    assert base["base_id"] == ROADMAP
+    assert base["base_name"] == "Product Roadmap"
+    assert base["permission_level"] == "create"
+    assert base["tables"][0]["table_name"] == "Features"
+    assert (await airtable_account.asked()).count(f"GET {BASES}") == 1
+
+
+@pytest.mark.asyncio
+async def test_base_access_revoked_since_listing_is_enoent(airtable_account):
+    ws = _mounted(airtable_account)
+    leaf = f"{BASE}/base.json"
+    await ws.dispatch("stat", PathSpec.from_str_path(leaf))
+    await airtable_account.run.change_rows(
+        "tokens", {"token": TOKEN}, {"bases": "[]"}
+    )
+    with pytest.raises(FileNotFoundError):
+        await _mounted_read(ws, leaf)
 
 
 @pytest.mark.asyncio

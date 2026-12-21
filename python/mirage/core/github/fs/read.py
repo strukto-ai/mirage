@@ -89,7 +89,7 @@ async def batch_read(
 ) -> dict[str, bytes]:
     """Several files' blobs in one GraphQL query.
 
-    Each blob is asked by the sha its row names, as ``read`` asks it.
+    Each distinct sha is requested once, even for copies at other paths.
     GraphQL hands a blob over as text, so a file is kept only when that
     text, encoded as UTF-8, hashes to the sha the way git hashes a blob,
     which proves the bytes are the ones a read returns. A binary,
@@ -108,7 +108,8 @@ async def batch_read(
     """
     if accessor.account.anonymous:
         return {}
-    asked: dict[str, tuple[str, str]] = {}
+    files: list[tuple[str, str]] = []
+    asked: dict[str, int] = {}
     for path, entry in zip(paths, entries, strict=True):
         if (
             entry is None
@@ -116,12 +117,14 @@ async def batch_read(
             or (entry.size or 0) > limit
         ):
             continue
-        asked[f"f{len(asked)}"] = (path.virtual, str(entry.extra["sha"]))
+        sha = str(entry.extra["sha"])
+        asked.setdefault(sha, len(files))
+        files.append((path.virtual, sha))
     if not asked:
         return {}
-    declared = "".join(f", ${alias}: GitObjectID!" for alias in asked)
+    declared = "".join(f", $f{i}: GitObjectID!" for i in asked.values())
     fields = " ".join(
-        f"{alias}: object(oid: ${alias}) {{ {BLOB_TEXT} }}" for alias in asked
+        f"f{i}: object(oid: $f{i}) {{ {BLOB_TEXT} }}" for i in asked.values()
     )
     timer = start_op()
     data = await graphql_data(
@@ -131,13 +134,13 @@ async def batch_read(
         {
             "owner": accessor.owner,
             "repo": accessor.repo,
-            **{alias: sha for alias, (_, sha) in asked.items()},
+            **{f"f{i}": sha for sha, i in asked.items()},
         },
     )
     blobs = data.get("repository") or {}
-    answers: dict[str, bytes] = {}
-    for alias, (virtual, sha) in asked.items():
-        blob = blobs.get(alias)
+    verified: dict[str, bytes] = {}
+    for sha, i in asked.items():
+        blob = blobs.get(f"f{i}")
         if not isinstance(blob, dict) or blob.get("isTruncated"):
             continue
         text = blob.get("text")
@@ -146,11 +149,17 @@ async def batch_read(
         try:
             body = text.encode()
         except UnicodeEncodeError as exc:
-            logger.debug("%s left to its own read: %s", virtual, exc)
+            logger.debug("%s left to its own read: %s", files[i][0], exc)
             continue
         header = f"blob {len(body)}\0".encode()
         if len(body) > limit or hashlib.sha1(header + body).hexdigest() != sha:
             continue
+        verified[sha] = body
+    answers: dict[str, bytes] = {}
+    for virtual, sha in files:
+        if sha not in verified:
+            continue
+        body = verified[sha]
         record(
             "read", virtual, VFSName.GITHUB, len(body), timer, fingerprint=sha
         )

@@ -67,12 +67,13 @@ def make_app_readdir(
         if match.kind != "corpus":
             raise enoent(path_spec.virtual)
 
+        is_owned = key == "owned"
         files, complete = await accessor.drive.list_all_files(
+            owned=is_owned,
             mime_type=mime,
             modified_after=modified_range[0] if modified_range else None,
             modified_before=modified_range[1] if modified_range else None,
         )
-        is_owned = key == "owned"
         rows = []
         for f in files:
             owners = f.get("owners", [])

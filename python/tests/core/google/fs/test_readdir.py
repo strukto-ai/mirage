@@ -77,6 +77,22 @@ async def test_a_corpus_lists_its_owners_files_through_the_apps_namer(
 
 
 @pytest.mark.asyncio
+async def test_corpus_queries_include_shared_drive_files(google_account):
+    mine = await google_account.create("Mine", MIME)
+    team = await google_account.shared_drive("Team")
+    shared = await google_account.create("Team sheet", MIME, team)
+    await google_account.run.record_requests()
+    accessor = _accessor(google_account)
+    owned = await READDIR(accessor, _spec("/m/owned"))
+    others = await READDIR(accessor, _spec("/m/shared"))
+    assert [row.extra["doc_id"] for row in owned.entries] == [mine]
+    assert [row.extra["doc_id"] for row in others.entries] == [shared]
+    first, second = await google_account.asked("GET", FILES)
+    assert "and 'me' in owners" in parse_qs(first["query"])["q"][0]
+    assert "and not ('me' in owners)" in parse_qs(second["query"])["q"][0]
+
+
+@pytest.mark.asyncio
 async def test_the_root_lists_the_corpora_without_a_request(google_account):
     await google_account.run.record_requests()
     out = await READDIR(_accessor(google_account), _spec("/m"))

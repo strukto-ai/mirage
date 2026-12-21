@@ -143,6 +143,7 @@ async def test_batch_read_reads_a_batch_in_one_query_and_records_each(repo):
     files = {
         "a.txt": b"alpha\n",
         "b.txt": b"beta\r\n",
+        "copy.txt": b"alpha\n",
         "latin.txt": b"caf\xe9\n",
     }
     await repo.create(files)
@@ -154,11 +155,18 @@ async def test_batch_read_reads_a_batch_in_one_query_and_records_each(repo):
         got = await batch_read(accessor, paths, 1 << 20, rows)
     finally:
         scope.close()
-    assert got == {"/gh/a.txt": b"alpha\n", "/gh/b.txt": b"beta\r\n"}
+    assert got == {
+        "/gh/a.txt": b"alpha\n",
+        "/gh/b.txt": b"beta\r\n",
+        "/gh/copy.txt": b"alpha\n",
+    }
+    oids = ",".join(blob_sha(data) for data in dict.fromkeys(files.values()))
+    assert ("graphql", oids) in await repo.log()
     assert (await repo.count("graphql"), await repo.count("blob")) == (1, 0)
     assert [(r.op, r.path, r.fingerprint) for r in scope.records] == [
         ("read", "/gh/a.txt", blob_sha(b"alpha\n")),
         ("read", "/gh/b.txt", blob_sha(b"beta\r\n")),
+        ("read", "/gh/copy.txt", blob_sha(b"alpha\n")),
     ]
 
 

@@ -16,6 +16,7 @@ from typing import Any
 
 from mirage.accessor.airtable import AirtableAccessor
 from mirage.core.airtable.client import list_bases, list_tables
+from mirage.core.airtable.errors import AirtableAPIError
 from mirage.core.airtable.normalize import (
     as_rows,
     normalize_base,
@@ -43,9 +44,12 @@ VIEWS = entry_stat("table_id", FileType.DIRECTORY)
 VIEW = entry_stat("view_id", ContentType.TEXT)
 
 
-def _base_row(entry: FileStat) -> dict[str, Any]:
-    # The base listing row base.json renders, rebuilt from the directory's
-    # row that listing wrote, so its size needs no second call.
+def base_row(entry: FileStat) -> dict[str, Any]:
+    """The base summary for both rendering and sizing base.json.
+
+    Args:
+        entry (FileStat): the base directory as its parent lists it.
+    """
     return {
         "id": entry.extra.get("base_id"),
         "name": entry.extra.get("base_name"),
@@ -103,14 +107,32 @@ async def _list_bases_dir(
     ]
 
 
+async def base_schema(
+    accessor: AirtableAccessor, base_id: str, path: str
+) -> list[dict[str, Any]]:
+    """Refresh a listed base's schema, treating a revoked grant as absent.
+
+    Args:
+        accessor (AirtableAccessor): the account.
+        base_id (str): the base whose schema to fetch.
+        path (str): the path to report if the base is gone.
+    """
+    try:
+        return await list_tables(accessor, base_id)
+    except AirtableAPIError as exc:
+        if exc.not_found:
+            raise enoent(path) from None
+        raise
+
+
 async def _list_base(
     accessor: AirtableAccessor, match: ScopeMatch, entry: FileStat
 ) -> DirListing:
     # One schema call answers the base AND every table directory and
     # views directory under it, so they are seeded rather than refetched.
     base_id = match.slots["base_id"]
-    tables = await list_tables(accessor, base_id)
-    base_json = json_bytes(normalize_base(_base_row(entry), tables))
+    tables = await base_schema(accessor, base_id, match.vfs_path)
+    base_json = json_bytes(normalize_base(base_row(entry), tables))
     rows = [BASE_JSON("base.json", base_id, size=len(base_json))]
     seeds: dict[str, list[FileStat]] = {}
     for table in tables:
@@ -134,6 +156,7 @@ async def schema_table(
         FileNotFoundError: the base no longer holds that table.
     """
     table_id = match.slots["table_id"]
+    # Search falls back on ENOENT. An API refusal must reach the caller.
     for table in await list_tables(accessor, match.slots["base_id"]):
         if table.get("id") == table_id:
             return table

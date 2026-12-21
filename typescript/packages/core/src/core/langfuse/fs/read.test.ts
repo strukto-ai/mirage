@@ -55,6 +55,21 @@ function spec(virtual: string): PathSpec {
 const DATASET = { '/api/public/v2/datasets/eval-basic': { id: 'ds-1', name: 'eval-basic' } }
 
 describe('langfuse read dataset run', () => {
+  it('stops after the first exact name', async () => {
+    const limits: number[] = []
+    const over = accessor({
+      request(path, { cursor, limit } = {}) {
+        if (path !== '/api/public/experiments') return Promise.resolve({ id: 'd' })
+        limits.push(Number(limit))
+        const name = cursor === undefined ? 'other' : 'run-a'
+        return Promise.resolve({ data: [{ name }], meta: { cursor: cursor ? 'unused' : 'next' } })
+      },
+    })
+    const bytes = await read(over, spec('/datasets/qa/runs/run-a.jsonl'))
+    expect(DEC.decode(bytes)).toBe('{"name":"run-a"}\n')
+    expect(limits).toEqual([1, 1])
+  })
+
   it('renders a .jsonl run as one line, not an indented document', async () => {
     const transport = new RecordingTransport({
       ...DATASET,

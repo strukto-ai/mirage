@@ -397,3 +397,38 @@ it('reads a one-row prefix without caching an incomplete file', async () => {
     await ws.close()
   }
 })
+
+it.each([
+  ['traces', 'traceId', '.json'],
+  ['sessions/s', 'traceId', '.json'],
+  ['sessions', 'sessionId', ''],
+] as const)('counts distinct visible names walking %s', async (folder, field, suffix) => {
+  const names = ['one', 'one', '.hidden', 'two', 'three', 'past']
+  const requests: [string | number | undefined, number][] = []
+  const transport: LangfuseTransport = {
+    request(_path, { cursor, limit } = {}) {
+      requests.push([cursor, Number(limit)])
+      const start = Number(cursor ?? 0)
+      const end = start + Number(limit)
+      return Promise.resolve({
+        meta: { cursor: String(end) },
+        data: names.slice(start, end).map((name) => ({ [field]: name })),
+      })
+    },
+  }
+  const ws = new Workspace({ '/lf/': mountedVfs(accessor(transport, { defaultTraceLimit: 5 })) })
+  try {
+    const root = '/lf/' + folder
+    const rows = ['one', 'two', 'three'].map((name) => root + '/' + name + suffix)
+    expect(await ws.dispatch('readdir', root, [], { limit: 2 })).toEqual(rows.slice(0, 2))
+    expect(requests).toEqual([
+      [undefined, 2],
+      ['2', 3],
+    ])
+    requests.length = 0
+    expect(await ws.dispatch('readdir', root)).toEqual(rows)
+    expect(requests).toEqual([[undefined, 5]])
+  } finally {
+    await ws.close()
+  }
+})

@@ -19,7 +19,12 @@ import { AirtableVFS } from '../../../vfs/airtable/airtable.ts'
 import type { AirtableConfig } from '../config.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
-import { AirtableAccount } from '../../../../tests/fixtures/airtable_account.ts'
+import {
+  AirtableAccount,
+  BASES,
+  ROADMAP,
+  TOKEN,
+} from '../../../../tests/fixtures/airtable_account.ts'
 import { read, readStream } from './read.ts'
 
 let origin = ''
@@ -74,6 +79,25 @@ function ids(body: Uint8Array): string[] {
 }
 
 describe('airtable read', () => {
+  it('reuses the listed base for base.json', async () => {
+    const body = (await mounted().dispatch('read', `${BASE}/base.json`)) as Uint8Array
+    expect(JSON.parse(DEC.decode(body))).toMatchObject({
+      base_id: ROADMAP,
+      base_name: 'Product Roadmap',
+      permission_level: 'create',
+      tables: [{ table_name: 'Features' }],
+    })
+    expect((await account.asked()).filter((route) => route === `GET ${BASES}`)).toHaveLength(1)
+  })
+
+  it('answers ENOENT for base access revoked since the listing', async () => {
+    const ws = mounted()
+    const leaf = `${BASE}/base.json`
+    await ws.dispatch('stat', leaf)
+    await account.run.changeRows('tokens', { token: TOKEN }, { bases: '[]' })
+    await expect(ws.dispatch('read', leaf)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('renders every record across pages', async () => {
     const body = await read(account.accessor(), spec(RECORDS), ROW, DIR)
     expect(ids(body)).toHaveLength(7)

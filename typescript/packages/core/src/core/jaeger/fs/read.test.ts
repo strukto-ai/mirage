@@ -182,25 +182,37 @@ describe('jaeger service discovery', () => {
     ])
   })
 
-  it.each(['forget', 'fresh', 'expired', 'next', 'direct'])(
-    'refreshes the service list after %s',
-    async (drop) => {
+  it.each(
+    ['forget', 'fresh', 'expired', 'next', 'direct', 'zero_ttl', 'overlap'].flatMap((drop) =>
+      [true, false].map((removed) => ({ drop, removed })),
+    ),
+  )(
+    'refreshes the service list and operations after $drop (removed=$removed)',
+    async ({ drop, removed }) => {
       const services = ['checkout']
-      const transport = new RecordingTransport({ '/api/v3/services': { services } })
+      const operations: { name: string }[] = []
+      const transport = new RecordingTransport({
+        '/api/v3/services': { services },
+        '/api/v3/operations': { operations },
+      })
       const client = accessor(transport)
       if (drop === 'fresh') client.govern?.({ policy: ReadPolicy.FRESH, ttl: 600 })
-      const check = () =>
-        expect(read(client, spec('/services/checkout/operations.json'))).rejects.toMatchObject({
-          code: 'ENOENT',
-        })
+      if (drop === 'zero_ttl') client.govern?.({ policy: ReadPolicy.BOUNDED, ttl: 0 })
+      const check = async () => {
+        const body = read(client, spec('/services/checkout/operations.json'))
+        if (removed) await expect(body).rejects.toMatchObject({ code: 'ENOENT' })
+        else expect(JSON.parse(DEC.decode(await body))).toEqual(operations)
+      }
       const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
       try {
         await commandScope(async () => {
-          await readdir(client, spec('/services'))
-          services.length = 0
+          await readdir(client, spec('/services/checkout'))
+          if (removed) services.length = 0
+          operations.push({ name: 'POST /updated' })
           if (drop === 'forget') client.forget?.()
           if (drop === 'expired') clock.mockReturnValue(LISTING_TRUST_WINDOW * 1000)
-          if (drop !== 'next' && drop !== 'direct') await check()
+          if (drop === 'overlap') await commandScope(check)
+          else if (drop !== 'next' && drop !== 'direct') await check()
         })
         if (drop === 'next') await commandScope(check)
         if (drop === 'direct') await check()
@@ -209,8 +221,42 @@ describe('jaeger service discovery', () => {
       }
       expect(transport.calls.map((call) => call.path)).toEqual([
         '/api/v3/services',
+        '/api/v3/operations',
         '/api/v3/services',
+        ...(removed ? [] : ['/api/v3/operations']),
       ])
     },
   )
+
+  it('bounds small operations files by service and protects them from caller mutation', async () => {
+    const services = [
+      'large',
+      ...Array.from({ length: 9 }, (_, index) => `service${String(index)}`),
+    ]
+    const operations = [{ name: '' }]
+    const transport = new RecordingTransport({
+      '/api/v3/services': { services },
+      '/api/v3/operations': { operations },
+    })
+    const client = accessor(transport)
+    const operation = (name: string) => ({ name: name === 'large' ? 'x'.repeat(8192) : name })
+    await commandScope(async () => {
+      for (const name of services) {
+        operations[0] = operation(name)
+        await readdir(client, spec(`/services/${name}`))
+      }
+      const copy = await read(client, spec('/services/service0/operations.json'))
+      copy.fill(0)
+      for (const name of services) {
+        operations[0] = operation(name)
+        const body = await read(client, spec(`/services/${name}/operations.json`))
+        expect(JSON.parse(DEC.decode(body))).toEqual(operations)
+      }
+    })
+    expect(
+      transport.calls
+        .filter((call) => call.path === '/api/v3/operations')
+        .map((call) => call.query?.service),
+    ).toEqual([...services, 'large', 'service8'])
+  })
 })

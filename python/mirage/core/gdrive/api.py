@@ -58,6 +58,7 @@ class DriveApi(Protocol):
         mime_type: str | None = None,
         modified_after: str | None = None,
         modified_before: str | None = None,
+        owned: bool | None = None,
     ) -> tuple[list[DriveFile], bool]: ...
 
     async def search_files(
@@ -166,12 +167,14 @@ class DriveClient:
         mime_type: str | None = None,
         modified_after: str | None = None,
         modified_before: str | None = None,
+        owned: bool | None = None,
     ) -> tuple[list[DriveFile], bool]:
         return await drive.list_all_files(
             self.token_manager,
             mime_type=mime_type,
             modified_after=modified_after,
             modified_before=modified_before,
+            owned=owned,
         )
 
     async def search_files(

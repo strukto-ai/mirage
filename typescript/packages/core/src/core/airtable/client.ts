@@ -133,13 +133,21 @@ async function page(
 
 /** Every base the token reaches, narrowed to the configured `baseIds`. */
 export async function listBases(accessor: AirtableAccessor): Promise<JsonObject[]> {
-  const bases = await cursorItems(
+  const remaining = accessor.baseIds === null ? null : new Set(accessor.baseIds)
+  if (remaining?.size === 0) return []
+  const bases: JsonObject[] = []
+  for await (const found of cursorPages(
     (cursor) => page(accessor, META_KEY, '/meta/bases', {}, cursor),
-    undefined,
     BASES,
-  )
-  const wanted = accessor.baseIds
-  return asRows(bases).filter((base) => wanted === null || wanted.includes(String(base.id)))
+  )) {
+    for (const base of asRows(found)) {
+      if (remaining !== null && (typeof base.id !== 'string' || !remaining.delete(base.id)))
+        continue
+      bases.push(base)
+    }
+    if (remaining?.size === 0) break
+  }
+  return bases
 }
 
 /** A base's schema: its tables with their fields and views. */
