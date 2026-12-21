@@ -75,6 +75,41 @@ async def test_leaves_the_archive_out_of_itself():
     assert names == ["d/a.txt", "d/"]
 
 
+@pytest.mark.asyncio
+async def test_zip_stdout_preserves_binary_members_on_read_only_mounts():
+    data = RAMVFS()
+    source = RAMVFS()
+    payload = b"\0\xffzip\n"
+    data.load_state({"files": {"/-": b"dash"}, "dirs": ["/"]})
+    source.load_state({"files": {"/file.bin": payload}, "dirs": ["/"]})
+    ws = Workspace({"/data": data, "/source": source}, mode=MountMode.READ)
+    try:
+        direct = await ws.shell("zip -q - /source/file.bin")
+        assert direct.exit_code == 0
+        assert await direct.materialize_stderr() == b""
+        direct_bytes = await direct.materialize_stdout()
+        with zipfile.ZipFile(io.BytesIO(direct_bytes)) as zf:
+            assert zf.namelist() == ["source/file.bin"]
+            assert zf.read("source/file.bin") == payload
+
+        piped = await ws.shell(
+            "cd /data && set -o pipefail && zip -q - ./- /source/file.bin | cat"
+        )
+        assert piped.exit_code == 0
+        assert await piped.materialize_stderr() == b""
+        piped_bytes = await piped.materialize_stdout()
+        with zipfile.ZipFile(io.BytesIO(piped_bytes)) as zf:
+            assert zf.namelist() == ["-", "source/file.bin"]
+            assert zf.read("-") == b"dash"
+            assert zf.read("source/file.bin") == payload
+
+        assert (await ws.shell("test ! -e /-")).exit_code == 0
+        assert data.get_state()["files"] == {"/-": b"dash"}
+        assert source.get_state()["files"] == {"/file.bin": payload}
+    finally:
+        await ws.close()
+
+
 async def _shell(line: str) -> tuple[int, bytes, bytes]:
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     try:
@@ -125,6 +160,21 @@ async def _shell(line: str) -> tuple[int, bytes, bytes]:
             "zip -qrD out.zip d; unzip -Z1 out.zip | sort",
             (0, b"d/a\nd/b\n", b""),
             id="no_directory_entries",
+        ),
+        pytest.param(
+            "zip -q - missing",
+            (12, b"", b"\nzip error: Nothing to do! (-)\n"),
+            id="stdout_missing_member",
+        ),
+        pytest.param(
+            "zip -qd - a",
+            (
+                16,
+                b"",
+                b"\nzip error: Invalid command arguments (can't use "
+                b"-d, -f, -u, -U, or -g on stdout\n)\n",
+            ),
+            id="stdout_cannot_delete",
         ),
     ],
 )

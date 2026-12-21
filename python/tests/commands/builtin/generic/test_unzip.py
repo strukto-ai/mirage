@@ -12,12 +12,18 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import asyncio
+import errno
 import io
 import zipfile
+from collections.abc import AsyncIterator, Awaitable
+from dataclasses import replace
 
 import pytest
 
-from mirage.types import MountMode
+from mirage.io.types import ByteSource
+from mirage.policy.base import Policy
+from mirage.policy.types import Deny, VfsContext
+from mirage.types import FileStat, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from tests.fixtures.fault_ram import FaultRAM
@@ -30,6 +36,91 @@ def _zip_entries(entries: tuple[tuple[str, bytes], ...]) -> bytes:
         for name, content in entries:
             zf.writestr(name, content)
     return buf.getvalue()
+
+
+class VersionedArchiveVFS(RAMVFS):
+    @property
+    def _pins_ranges(self) -> bool:
+        return True
+
+    def __init__(self, archive: bytes, stale: bool) -> None:
+        super().__init__()
+        self._store.files["/archive.zip"] = archive
+        self.stale = stale
+        self.reads: list[tuple[int | None, str | None]] = []
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        return replace(await super().stat(path), fingerprint="archive-version")
+
+    def read(
+        self,
+        path: PathSpec,
+        offset: int = 0,
+        size: int | None = None,
+        version: str | None = None,
+    ) -> Awaitable[ByteSource] | AsyncIterator[bytes]:
+        self.reads.append((size, version))
+        if self.stale and len(self.reads) > 1:
+            raise OSError(errno.EIO, "archive changed after stat")
+        return super().read(path, offset, size)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("comment_size", "stale"), [(0, False), (65535, False), (65535, True)]
+)
+async def test_unzip_list_uses_versioned_archive_metadata(
+    comment_size: int, stale: bool
+):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("member.bin", bytes(256 * 1024))
+        archive.comment = b"C" * comment_size
+    body = buf.getvalue()
+    vfs = VersionedArchiveVFS(body, stale)
+    ws = Workspace({"/m": (vfs, MountMode.READ)})
+    try:
+        result = await ws.shell("unzip -l /m/archive.zip")
+        stdout = await result.materialize_stdout()
+        stderr = await result.materialize_stderr()
+    finally:
+        await ws.close()
+
+    assert vfs.reads
+    assert all(
+        size is not None and version == "archive-version"
+        for size, version in vfs.reads
+    )
+    assert sum(size or 0 for size, _ in vfs.reads) < len(body) // 2
+    if stale:
+        assert (result.exit_code, stdout) == (9, b"")
+        assert b"Input/output error" in stderr
+    else:
+        assert (result.exit_code, stderr) == (0, b"")
+        assert b"member.bin" in stdout
+        if comment_size:
+            assert b"C" * comment_size in stdout
+
+
+@pytest.mark.asyncio
+async def test_denied_initial_archive_range_tries_the_suffix():
+    class RefuseTypedName(Policy):
+        async def pre_vfs(self, ctx: VfsContext) -> Deny | None:
+            if ctx.call.name == "read" and ctx.path.virtual == "/m/archive":
+                return Deny("no reads")
+            return None
+
+    vfs = VersionedArchiveVFS(_zip_entries((("allowed", b"ok"),)), False)
+    vfs._store.files["/archive"] = bytes(128 * 1024)
+    ws = Workspace({"/m": vfs}, policies=[RefuseTypedName()])
+    try:
+        result = await ws.shell("unzip -l /m/archive")
+        assert result.exit_code == 0
+        assert "allowed" in await result.stdout_str()
+        assert "Permission denied" in await result.stderr_str()
+        assert vfs.reads == [(None, None)]
+    finally:
+        await ws.close()
 
 
 def _read_only_unzip_mount() -> tuple[Workspace, RAMVFS]:

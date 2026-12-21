@@ -143,7 +143,8 @@ export async function zipGeneric(
     const stderr = new TextEncoder().encode('zip: usage: zip archive.zip file1 [file2 ...]\n')
     return [null, new IOResult({ exitCode: 1, stderr })]
   }
-  const reads: PathSpec[] = [archive]
+  const toStdout = archive.rawPath === '-'
+  const reads: PathSpec[] = toStdout ? [] : [archive]
   // A member's DOS stamp records the session's local time.
   const zone = zoneFromEnv(ctx.env)
   // Each operand's members, stamped as its walk found them (the local time,
@@ -216,7 +217,7 @@ export async function zipGeneric(
     for (const entry of scan.entries) {
       const read = entry.read ?? null
       // Info-ZIP never stores the archive it is writing.
-      if (read !== null && read.virtual === archive.virtual) continue
+      if (!toStdout && read !== null && read.virtual === archive.virtual) continue
       const [mtime, mode, size] =
         entry.kind === 'link'
           ? [linkTime(links, entry.namePath), null, null]
@@ -295,6 +296,12 @@ export async function zipGeneric(
  * follow it (`-y`), and reads below a directory under `-r`. Mirrors Python's
  * `facts`.
  */
-export function facts(fl: FlagView, _operands: readonly (string | PathSpec)[]): LineFacts {
-  return new LineFacts({ follows: Follow.NONE, readsSubtree: fl.asBool('recurse_paths') })
+export function facts(fl: FlagView, operands: readonly (string | PathSpec)[]): LineFacts {
+  const first = operands[0]
+  const archive = typeof first === 'string' ? first : first?.rawPath
+  return new LineFacts({
+    follows: Follow.NONE,
+    readsSubtree: fl.asBool('recurse_paths'),
+    writes: archive !== '-' || fl.asBool('move'),
+  })
 }

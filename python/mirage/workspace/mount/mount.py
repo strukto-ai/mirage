@@ -831,6 +831,8 @@ class MountEntry:
         }
         if vfs.reads_ranges:
             calls.add("read_range")
+            if vfs._pins_ranges:
+                calls.add("read_versioned_range")
         if vfs.individual_stat_requests:
             calls.add("individual_stat_requests")
         if vfs.supports("batch_read") or (

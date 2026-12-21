@@ -225,6 +225,65 @@ it('a listing totals only once a row was printed', async () => {
   expect(text(io.stderr)).toBe('\ngzip: /d/bad.gz: not in gzip format\n')
 })
 
+it('gzip -l checks the compressed body and trailer', async () => {
+  const archive = await gzip(new Uint8Array(1024 * 1024).fill(97), '', 0)
+  const damaged = archive.slice()
+  const middle = damaged.indexOf(97, Math.floor(damaged.length / 2))
+  expect(middle).toBeGreaterThan(0)
+  damaged[middle] = 98
+  const ram = new RAMVFS()
+  const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE })
+  try {
+    await ram.write(PathSpec.fromStrPath('/good.gz'), archive)
+    const good = await ws.shell('gzip -l /data/good.gz')
+    expect(good.exitCode).toBe(0)
+    expect(dec.decode(good.stderr)).toBe('')
+    expect(dec.decode(good.stdout).split('\n')[1]?.trim().split(/ +/)).toEqual([
+      String(archive.length),
+      '1048576',
+      '-0.0%',
+      '/data/good',
+    ])
+    for (const [name, data, reason] of [
+      ['damaged.gz', damaged, 'invalid compressed data--crc error'],
+      ['truncated.gz', archive.subarray(0, -4), 'unexpected end of file'],
+    ] as const) {
+      await ram.write(PathSpec.fromStrPath(`/${name}`), data)
+      const result = await ws.shell(`gzip -l /data/${name}`)
+      expect(result.exitCode).toBe(1)
+      expect(dec.decode(result.stdout)).toBe('')
+      expect(dec.decode(result.stderr)).toBe(`\ngzip: /data/${name}: ${reason}\n`)
+    }
+  } finally {
+    await ws.close()
+  }
+})
+
+it('gzip -l uses the last member size on files and stdin', async () => {
+  const archive = cat(HELLO, await gzip(enc.encode('x')))
+  const ram = new RAMVFS()
+  const ws = new Workspace({ '/data': ram }, { mode: MountMode.WRITE })
+  try {
+    await ram.write(PathSpec.fromStrPath('/concat.gz'), archive)
+    for (const [line, name] of [
+      ['gzip -l /data/concat.gz', '/data/concat'],
+      ['cat /data/concat.gz | gzip -l', 'stdout'],
+    ] as const) {
+      const result = await ws.shell(line)
+      expect(result.exitCode).toBe(0)
+      expect(dec.decode(result.stderr)).toBe('')
+      expect(dec.decode(result.stdout).split('\n')[1]?.trim().split(/ +/)).toEqual([
+        '46',
+        '1',
+        '-4500.0%',
+        name,
+      ])
+    }
+  } finally {
+    await ws.close()
+  }
+})
+
 it('-N restores the stored name and time', async () => {
   const stored = await gzip(enc.encode('hi\n'), 'orig.txt')
   stored.set([0x44, 0x43, 0x6d, 0x38], 4)

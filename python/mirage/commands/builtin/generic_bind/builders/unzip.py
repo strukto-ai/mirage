@@ -16,9 +16,8 @@
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.unzip import facts, unzip_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
-from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.builtin.utils.links import dispatch_of
-from mirage.commands.builtin.utils.operands import normalized_read
+from mirage.commands.builtin.generic_bind.files import command_files, file_size
+from mirage.commands.builtin.utils.links import dispatch_of, mounts_of
 from mirage.commands.config import Context
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -30,16 +29,31 @@ async def unzip(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    files = command_files(ctx, paths)
+    files = command_files(ctx, paths, consume_all=True)
     resolved = await files.resolve_glob(paths) if paths else []
+    mounts = mounts_of(ctx)
+    size = file_size(files, ctx, opened=True, seeking=True)
+
+    async def sized(path: PathSpec) -> int | None:
+        if (
+            mounts is None
+            or mounts.answers is None
+            or not mounts.answers(path.virtual, "read_versioned_range")
+            or (mounts.pinned is not None and mounts.pinned(path.virtual))
+        ):
+            return None
+        known = await size(path)
+        return known if files.versions.get(path.virtual) else None
+
     # Extraction writes wherever cwd or -d says, which need not be this
     # mount, so the dispatcher routes each path to the mount that owns it.
     return await unzip_generic(
         resolved,
         list(texts),
         ctx,
-        normalized_read(files.read),
+        files.read,
         dispatch_of(ctx),
+        sized=sized if files.answers("read_range") else None,
     )
 
 
