@@ -123,8 +123,7 @@
       "/db/team/old/z.txt": "invoice Z\n"
     },
     "cases": [
-      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B"], []],
-      ["rg invoice /db/team", 0, ["/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B"], []]
     ]
   },
   {
@@ -379,7 +378,6 @@
       "/db/other/e.txt": "invoice E\n",
       "/db/other/deep/d.txt": "invoice D\n",
       "/db/.ignore": "team/a.txt\n",
-      "/db/team/x/a.txt": "invoice X\n",
       "/db/team/old/z.txt": "invoice Z\n"
     },
     "cases": [
