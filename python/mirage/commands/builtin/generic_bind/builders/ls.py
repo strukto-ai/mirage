@@ -19,18 +19,24 @@ from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.ls import (
     facts,
     listing_reads,
+    lists_name,
     ls_generic,
     parse_program_flags,
+    reads_types_only,
     stat_needed,
 )
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
-from mirage.commands.builtin.utils.links import mounts_of
+from mirage.commands.builtin.utils.links import links_of, mounts_of
 from mirage.commands.config import CommandFn, Context
 from mirage.io.stream import OutputStream
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
-from mirage.workspace.planner.walk import lists_locally, tree_walk
+from mirage.workspace.planner.walk import (
+    lists_locally,
+    paged_subtrees,
+    tree_walk,
+)
 
 
 def _listing(program: str) -> CommandFn:
@@ -65,13 +71,27 @@ def _listing(program: str) -> CommandFn:
             await files.read_many(resolved, first_lines=0)
         whole = flags.recursive and files.answers("read_tree")
         mounts = mounts_of(ctx)
-        reads = (
-            None
-            if whole or any(lists_locally(mounts, path) for path in resolved)
-            else listing_reads(flags, mounts)
-        )
+        local = any(lists_locally(mounts, path) for path in resolved)
+        reads = None if whole or local else listing_reads(flags, mounts)
+        read_tree = files.read_tree if metadata else None
+        if (
+            read_tree is not None
+            and whole
+            and not local
+            and files.answers("walk_tree")
+            and not (flags.all_files and not flags.ignore)
+            and reads_types_only(flags)
+        ):
+            read_tree = paged_subtrees(
+                read_tree,
+                files.walk_tree,
+                lambda folder: (
+                    not lists_name(flags, folder.rsplit("/", 1)[-1])
+                ),
+                links_of(ctx),
+            )
         readdir, stat = tree_walk(
-            files.read_tree if metadata else None,
+            read_tree,
             files.readdir,
             files.stat,
             whole,

@@ -311,7 +311,7 @@ async def stored_walk(
     tree: dict[str, FileStat],
 ) -> AsyncIterator[list[tuple[str, FileStat]]]:
     """A subtree read the index keeps, handed on as ``walk_tree`` hands on
-    a listing: in a walk's order, the directory's own row left out.
+    a listing: in a walk's order, the directory's own row last.
 
     Args:
         tree (dict[str, FileStat]): the kept read, keyed below its
@@ -319,18 +319,18 @@ async def stored_walk(
     """
     names = sorted((rel for rel in tree if rel), key=walk_key)
     if len(names) <= WALK_ROWS:
-        if names:
-            yield [(rel, tree[rel]) for rel in names]
-        return
-    boundary = walk_boundary(WALK_ROWS)
-    batch = []
-    for rel in names:
-        batch.append((rel, tree[rel]))
-        if boundary(rel) or len(batch) == WALK_ROWS:
-            yield batch
-            batch = []
+        batch = [(rel, tree[rel]) for rel in names]
+    else:
+        boundary = walk_boundary(WALK_ROWS)
+        batch = []
+        for rel in names:
+            batch.append((rel, tree[rel]))
+            if boundary(rel) or len(batch) == WALK_ROWS:
+                yield batch
+                batch = []
     if batch:
         yield batch
+    yield [("", FileStat(name="", type=FileType.DIRECTORY))]
 
 
 async def kept_walk(

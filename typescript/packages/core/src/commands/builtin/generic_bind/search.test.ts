@@ -296,6 +296,68 @@ it.each([
   expect(vfs.calls).toEqual([])
 })
 
+// A paged mount whose every listing is a request. Mirrors RemotePagedRAM.
+class RemotePagedRAM extends PagedRAM {
+  override readonly local = false
+  rows = 0
+
+  override async *walkTree(path: PathSpec, handed?: Handed): AsyncGenerator<[string, FileStat][]> {
+    for await (const batch of super.walkTree(path, handed)) {
+      this.rows += batch.length
+      yield batch
+    }
+  }
+}
+
+// `vfs` holding more than WALK_ROWS files at `skipped`, and /tree/z/a.
+// Mirrors _tree.
+function tree<T extends RAMVFS>(vfs: T, skipped: string): T {
+  const parent = skipped.slice(0, skipped.lastIndexOf('/'))
+  for (const dir of ['/tree', parent, skipped, '/tree/z']) vfs.store.dirs.add(dir)
+  for (let i = 0; i < WALK_ROWS + 100; i++)
+    vfs.store.files.set(`${skipped}/${String(i).padStart(5, '0')}`, new Uint8Array())
+  vfs.store.files.set('/tree/z/a', ENC.encode('ada\n'))
+  return vfs
+}
+
+it.each([
+  ['rg --files /tree', true],
+  ["rg --files -g '!.cache' --hidden /tree", true],
+  ['grep -r --exclude-dir=.cache ada /tree', true],
+  ['ls -R /tree', true],
+  ['ls -RA -I .cache /tree', true],
+  ['ln -s a /tree/z/link; ls -R /tree; rg --files -L /tree', false],
+  ['chmod 700 /tree/z/a; ls -lR /tree/z | cut -c 1-10', false],
+])('reads no further into a folder the walk passes over: %s', async (line, passedOver) => {
+  const vfs = tree(new RemotePagedRAM(), '/tree/.cache')
+  expect(await run(vfs, line)).toEqual(await run(tree(new RAMVFS(), '/tree/.cache'), line))
+  if (passedOver) {
+    // The hidden folder is given up on, then only z is read.
+    expect(vfs.rows).toBeGreaterThan(WALK_ROWS)
+    expect(vfs.rows).toBeLessThan(WALK_ROWS + 10)
+    expect(vfs.closed).toBe(vfs.calls.length)
+  }
+})
+
+it.each([
+  ['rg --files --no-ignore --hidden /tree | tail -n 1', '/tree/z/a\n'],
+  ['ls -RA /tree | tail -n 1', 'a\n'],
+])('reads past a large folder the walk enters: %s', async (line, last) => {
+  expect(await run(tree(new RemotePagedRAM(), '/tree/.cache'), line)).toEqual([last, '', 0])
+})
+
+it('reads no further into a folder an ignore file above names', async () => {
+  const vfs = tree(new RemotePagedRAM(), '/tree/src/modules')
+  const plain = tree(new RAMVFS(), '/tree/src/modules')
+  for (const mount of [vfs, plain]) mount.store.files.set('/tree/.ignore', ENC.encode('modules/\n'))
+  const found = await run(vfs, 'rg --files /tree')
+  expect(found).toEqual(await run(plain, 'rg --files /tree'))
+  expect(found[0]).toBe('/tree/z/a\n')
+  // /tree and /tree/src each stop there; z is read to its end.
+  expect(vfs.rows).toBeGreaterThan(2 * WALK_ROWS)
+  expect(vfs.rows).toBeLessThan(2 * WALK_ROWS + 20)
+})
+
 it('never streams a hidden subtree during search', async () => {
   const vfs = new PagedRAM()
   const hidden = ['/d/sub']

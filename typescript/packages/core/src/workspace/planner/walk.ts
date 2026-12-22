@@ -24,7 +24,7 @@ import { type WalkDeclinedError, WalkLimitError } from '../../errors/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
-import type { MountView } from '../../view/types.ts'
+import type { LinkView, MountView } from '../../view/types.ts'
 import { CycleError } from '../../utils/path.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import { LISTINGS_HELD, WALK_ROWS } from './constants.ts'
@@ -94,11 +94,18 @@ function subtreeRows(mounts: MountView, at: string, limit: number | undefined): 
   if (limit !== undefined && limit < 0) return undefined
   let most = WALK_ROWS
   if (mounts.local?.(at) !== true) {
-    const room = memoryRoom()
-    if (room === null) return limit
-    most = Math.max(WALK_ROWS, Math.floor(room / ROW_BYTES))
+    const held = rowsHeld()
+    if (held === null) return limit
+    most = held
   }
   return limit === undefined ? most : Math.min(limit, most)
+}
+
+/** The most rows of one subtree the workspace's memory holds, null for no
+ * bound. Mirrors Python's `_rows_held`. */
+function rowsHeld(): number | null {
+  const room = memoryRoom()
+  return room === null ? null : Math.max(WALK_ROWS, Math.floor(room / ROW_BYTES))
 }
 
 /**
@@ -826,6 +833,122 @@ export function treeWalk<D, S>(
     return stat(path, nofollow)
   }
   return [treeReaddir, treeStat]
+}
+
+/**
+ * Read a subtree a page at a time, for a walk that passes over some of the
+ * folders it meets.
+ *
+ * A whole read lists a folder the walk never opens, however much it holds.
+ * This one gives up once more than WALK_ROWS of its entries sit in such
+ * folders, and the walk goes on from the folder's own level, so a folder it
+ * passes over costs no more than that. Its rows carry what a listing does:
+ * names, types and sizes, without what the namespace sets on them (a mode, an
+ * owner). A subtree the mount hands no pages of or does not vouch for (its own
+ * row, under `''`), one holding `links`, or one a `limit` bounds as tightly, is
+ * read whole.
+ *
+ * `skips` says whether the walk passes over a folder it meets, by its virtual
+ * path. `rules` are the names of files whose lines may leave folders out
+ * (`.gitignore`). Only the walk reads them, so a folder beside or below one
+ * may be passed over, and the read gives up at more than WALK_ROWS entries in
+ * it. Mirrors Python's `paged_subtrees`.
+ */
+export function pagedSubtrees(
+  read: ReadTree,
+  streamed: WalkTree,
+  skips: (folder: string) => boolean,
+  links?: LinkView,
+  rules: ReadonlySet<string> = new Set(),
+): ReadTree {
+  // The folders seen to hold one of `rules`, for the reads below them.
+  const ruling = new Set<string>()
+  const ruledFrom = (folder: string): boolean => {
+    while (folder !== '' && !ruling.has(folder)) folder = folder.slice(0, folder.lastIndexOf('/'))
+    return ruling.has(folder)
+  }
+  return async (path, limit, level = false, remainingDepth) => {
+    if (level) {
+      const listed = await read(path, limit, true, remainingDepth)
+      if (listed !== null && [...rules].some((name) => listed.has(name)))
+        ruling.add(rstripSlash(path.virtual))
+      return listed
+    }
+    const held = rowsHeld() ?? Infinity
+    const most = Math.min(limit ?? Infinity, held)
+    const batches =
+      most <= WALK_ROWS || (links !== undefined && links.subtree(path.virtual).length > 0)
+        ? null
+        : await streamed(path, most === Infinity ? undefined : most)
+    if (batches === null) return read(path, limit)
+    const base = rstripSlash(path.virtual) + '/'
+    const rows = new Map<string, FileStat>()
+    const passed = new Map<string, boolean>([['', false]])
+    let over = 0
+    let files = 0
+    let unsure = 0
+    // The outermost folder known to hold a rule file, while in it.
+    let scope = ruledFrom(base.slice(0, -1)) ? '' : null
+    let whole = false
+    let child: string | undefined
+    const iterator = batches[Symbol.asyncIterator]()
+    try {
+      for (;;) {
+        const step = await iterator.next()
+        if (step.done === true) break
+        for (const [rel, row] of step.value) {
+          if (rel === '') {
+            whole = true
+            continue
+          }
+          rows.set(rel, row)
+          if (row.type !== FileType.DIRECTORY) files++
+          const slash = rel.lastIndexOf('/')
+          const folder = slash < 0 ? '' : rel.slice(0, slash)
+          let out = passed.get(folder)
+          if (out === undefined) {
+            const parent = folder.slice(0, Math.max(0, folder.lastIndexOf('/')))
+            out = passed.get(parent) === true || skips(base + folder)
+            passed.set(folder, out)
+          }
+          if (out) over++
+          if (scope !== null && !rel.startsWith(scope)) scope = null
+          if (rules.has(rel.slice(slash + 1))) {
+            ruling.add(rstripSlash(base + folder))
+            if (scope === null) {
+              scope = folder && folder + '/'
+              child = undefined
+            }
+          }
+          if (scope === null) continue
+          const top = rel.slice(scope.length).split('/', 1)[0]
+          if (top !== child) {
+            child = top
+            unsure = 0
+            continue
+          }
+          if (++unsure > WALK_ROWS) return null
+        }
+        if (over > WALK_ROWS || files > (limit ?? Infinity) || rows.size > held) return null
+      }
+    } catch (err) {
+      if (
+        (err as Partial<WalkDeclinedError>).declined !== true &&
+        (err as { code?: unknown }).code !== 'ENOTSUP' &&
+        !isEnotdir(err) &&
+        !isEnoent(err) &&
+        !isEacces(err)
+      )
+        throw err
+      logger.debug?.(`no paged read of ${path.virtual}`, err)
+      return null
+    } finally {
+      await closeQuietly(iterator)
+    }
+    if (whole || rows.size === 0) return whole ? rows : null
+    rows.clear()
+    return read(path, limit)
+  }
 }
 
 /** Read a full level, keeping at most one batch of descendants. */

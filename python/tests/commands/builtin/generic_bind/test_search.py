@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import posixpath
 import re
 from collections.abc import AsyncIterator
 
@@ -309,6 +310,84 @@ def test_early_and_pruned_search_skip_the_stream(line):
     vfs = PagedRAM()
     assert _run(vfs, line) == _run(RAMVFS(), line)
     assert vfs.calls == []
+
+
+class RemotePagedRAM(PagedRAM):
+    """A paged mount whose every listing is a request."""
+
+    local = False
+
+    def __init__(self):
+        super().__init__()
+        self.rows = 0
+
+    async def walk_tree(self, path, limit=None):
+        async for batch in super().walk_tree(path, limit):
+            self.rows += len(batch)
+            yield batch
+
+
+def _tree(vfs, skipped):
+    """``vfs`` holding more than WALK_ROWS files at ``skipped``, and
+    /tree/z/a."""
+    vfs._store.dirs.update({"/tree", posixpath.dirname(skipped), skipped})
+    vfs._store.dirs.add("/tree/z")
+    vfs._store.files.update(
+        {f"{skipped}/{i:05}": b"" for i in range(WALK_ROWS + 100)}
+    )
+    vfs._store.files["/tree/z/a"] = b"ada\n"
+    return vfs
+
+
+@pytest.mark.parametrize(
+    ("line", "passed_over"),
+    [
+        ("rg --files /tree", True),
+        ("rg --files -g '!.cache' --hidden /tree", True),
+        ("grep -r --exclude-dir=.cache ada /tree", True),
+        ("ls -R /tree", True),
+        ("ls -RA -I .cache /tree", True),
+        ("ln -s a /tree/z/link; ls -R /tree; rg --files -L /tree", False),
+        ("chmod 700 /tree/z/a; ls -lR /tree/z | cut -c 1-10", False),
+    ],
+)
+def test_a_walk_reads_no_further_into_a_folder_it_passes_over(
+    line, passed_over
+):
+    vfs = _tree(RemotePagedRAM(), "/tree/.cache")
+    assert _run(vfs, line) == _run(_tree(RAMVFS(), "/tree/.cache"), line)
+    if passed_over:
+        # The hidden folder is given up on, then only z is read.
+        assert WALK_ROWS < vfs.rows < WALK_ROWS + 10
+        assert vfs.closed == len(vfs.calls)
+
+
+@pytest.mark.parametrize(
+    ("line", "last"),
+    [
+        (
+            "rg --files --no-ignore --hidden /tree | tail -n 1",
+            b"/tree/z/a\n",
+        ),
+        ("ls -RA /tree | tail -n 1", b"a\n"),
+    ],
+)
+def test_a_walk_reads_past_a_large_folder_it_enters(line, last):
+    vfs = _tree(RemotePagedRAM(), "/tree/.cache")
+    assert _run(vfs, line) == (last, b"", 0)
+
+
+def test_rg_reads_no_further_into_a_folder_an_ignore_file_above_names():
+    line = "rg --files /tree"
+    found = []
+    vfs = RemotePagedRAM()
+    for mount in (vfs, RAMVFS()):
+        _tree(mount, "/tree/src/modules")
+        mount._store.files["/tree/.ignore"] = b"modules/\n"
+        found.append(_run(mount, line))
+    assert found[0] == found[1] == (b"/tree/z/a\n", b"", 0)
+    # /tree and /tree/src each stop there; z is read to its end.
+    assert 2 * WALK_ROWS < vfs.rows < 2 * WALK_ROWS + 20
 
 
 def test_hidden_search_rows_never_enter_a_stream():

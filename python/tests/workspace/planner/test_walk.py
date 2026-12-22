@@ -16,17 +16,19 @@ import asyncio
 import logging
 from contextlib import aclosing
 from dataclasses import replace
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
 from mirage.cache.index.constants import ROW_BYTES
-from mirage.errors.fs import eacces, enotdir, enotsup, walk_declined
+from mirage.errors.fs import eacces, enoent, enotdir, enotsup, walk_declined
 from mirage.errors.types import WalkLimitError
 from mirage.io.types import IOResult
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import CycleError
 from mirage.view.constants import WALK_REMAINING_DEPTH
-from mirage.view.types import MountView, _DirectoryReadDepth
+from mirage.view.types import LinkView, MountView, _DirectoryReadDepth
 from mirage.workspace.planner import walk
 from mirage.workspace.planner.constants import LISTINGS_HELD, WALK_ROWS
 from mirage.workspace.planner.walk import (
@@ -36,6 +38,7 @@ from mirage.workspace.planner.walk import (
     dispatched_read_tree,
     dispatched_walk_tree,
     lists_locally,
+    paged_subtrees,
     tree_walk,
 )
 
@@ -126,6 +129,220 @@ async def test_deferred_first_level_is_not_cut_by_the_subtree_bound():
     )
     assert await listing(PathSpec.from_str_path("/m")) == ["/m/a", "/m/b"]
     assert limits == [1, None]
+
+
+async def _no_pages(path, limit=None):
+    return None
+
+
+class _Pages:
+    """A mount that hands on a subtree in pages of 1000."""
+
+    def __init__(self, rows, refuse=None, vouches=True) -> None:
+        self.rows = rows
+        self.refuse = refuse
+        self.vouches = vouches
+        self.limits: list[int | None] = []
+        self.pages = 0
+        self.closed = 0
+        self.whole: list[str] = []
+
+    async def walk_tree(self, path, limit=None):
+        self.limits.append(limit)
+        return self._batches(path)
+
+    async def _batches(self, path):
+        rows = list(self.rows.items())
+        try:
+            for at in range(0, len(rows), 1000):
+                self.pages += 1
+                yield rows[at : at + 1000]
+                if self.refuse is not None:
+                    raise self.refuse
+            if self.vouches:
+                yield [("", FileStat(name="", type=DIR))]
+        finally:
+            self.closed += 1
+
+    async def read_tree(self, path, limit=None, level=False):
+        self.whole.append(path.virtual)
+        return self.rows
+
+
+def _files(folder: str, count: int) -> dict[str, FileStat]:
+    return {folder: FileStat(name=folder, type=DIR)} | {
+        f"{folder}/{i:05}": FileStat(name=f"{i:05}", type=FILE)
+        for i in range(count)
+    }
+
+
+def _empty_folders(count: int) -> dict[str, FileStat]:
+    return {
+        f"d{n:04}": FileStat(name=f"d{n:04}", type=DIR) for n in range(count)
+    }
+
+
+def _below(folder: str, rows: dict[str, FileStat]) -> dict[str, FileStat]:
+    return {folder: FileStat(name=folder.rpartition("/")[2], type=DIR)} | {
+        f"{folder}/{name}": row for name, row in rows.items()
+    }
+
+
+_IGNORE = {".ignore": FileStat(name=".ignore", type=FILE)}
+
+
+def _skips_cache(folder: str) -> bool:
+    return folder.rsplit("/", 1)[-1] == ".cache"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("rows", "rules", "pages"),
+    [
+        # Past WALK_ROWS of what it never opens, the read stops.
+        (_files(".cache", 9000) | _files("z", 5), frozenset(), 5),
+        # A folder the walk opens is read whole, however large.
+        (_files("a", 9000) | _files("z", 5), frozenset(), None),
+        (_files(".cache", 4000) | _files("z", 5000), frozenset(), None),
+        # Only the walk knows what an ignore file leaves out, so a folder
+        # beside or below it is read no further than that either.
+        (_IGNORE | _files("a", 9000), frozenset({".ignore"}), 5),
+        (
+            # A folder's own file says nothing of the ones beside it,
+            _files("a", 9000)
+            | _below("b", _IGNORE | _files("x", 5))
+            | _files("c", 9000)
+            | _below("d", _below("a", _IGNORE) | _files("b", 9000)),
+            frozenset({".ignore"}),
+            None,
+        ),
+        (
+            # and holds for each one below it, however deep.
+            _below("d", _files("a", 900) | _below("b", _IGNORE))
+            | _below("d/b", _files("x", 4000) | _files("y", 9000)),
+            frozenset({".ignore"}),
+            10,
+        ),
+        # WALK_ROWS itself is not past it, nor is the folder's own entry.
+        (_IGNORE | _files("a", 4096), frozenset({".ignore"}), None),
+        # Many small folders are not one large one.
+        (_IGNORE | _empty_folders(9000), frozenset({".ignore"}), None),
+    ],
+)
+async def test_a_paged_read_gives_up_in_folders_the_walk_passes_over(
+    rows, rules, pages
+):
+    mount = _Pages(rows)
+    read = paged_subtrees(
+        mount.read_tree, mount.walk_tree, _skips_cache, rules=rules
+    )
+    found = await read(PathSpec.from_str_path("/m"))
+    assert found == (rows if pages is None else None)
+    assert mount.pages == (pages or -(-len(rows) // 1000))
+    assert mount.closed == 1
+    assert mount.whole == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("limit", "answers"), [(6000, True), (5999, False)])
+async def test_a_paged_read_holds_no_more_files_than_the_walk_may(
+    limit, answers
+):
+    mount = _Pages(_files("a", 3000) | _files("b", 3000) | _files("c", 0))
+    read = paged_subtrees(mount.read_tree, mount.walk_tree, _skips_cache)
+    found = await read(PathSpec.from_str_path("/m"), limit)
+    assert found == (mount.rows if answers else None)
+    assert (mount.limits, mount.whole) == ([limit], [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("spare", "answers"), [(0, True), (-1, False)])
+async def test_a_paged_read_holds_no_more_rows_than_memory_does(
+    monkeypatch, spare, answers
+):
+    folders = _empty_folders(5000)
+    room = (len(folders) + spare) * ROW_BYTES
+    monkeypatch.setattr(walk, "memory_room", lambda: room)
+    mount = _Pages(folders)
+    read = paged_subtrees(mount.read_tree, mount.walk_tree, _skips_cache)
+    found = await read(PathSpec.from_str_path("/m"))
+    assert found == (folders if answers else None)
+    # The mount is told, since it may hold rows it has yet to hand on.
+    assert mount.limits == [len(folders) + spare]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("level", [False, True])
+async def test_a_paged_read_knows_of_an_ignore_file_above_it(level):
+    top = _Pages(_IGNORE | _files("src", 9000))
+    below = _Pages(_files("node_modules", 9000))
+
+    async def walk_tree(path, limit=None):
+        return await (top if path.virtual == "/m" else below).walk_tree(path)
+
+    read = paged_subtrees(
+        top.read_tree, walk_tree, _skips_cache, rules=frozenset({".ignore"})
+    )
+    source = PathSpec.from_str_path("/m/src")
+    assert await read(source) == below.rows
+    found = await read(PathSpec.from_str_path("/m"), level=level)
+    assert found == (top.rows if level else None)
+    assert await read(source) is None
+    assert await read(PathSpec.from_str_path("/n/src")) == below.rows
+    assert below.pages == 10 + 5 + 10
+
+
+@pytest.mark.asyncio
+async def test_a_paged_read_the_mount_does_not_vouch_for_is_read_whole():
+    path = PathSpec.from_str_path("/m")
+    mount = _Pages(_files("a", 1500), vouches=False)
+    declined = _Mount()
+    for whole, found in (
+        (mount.read_tree, mount.rows),
+        (declined.read_tree, None),
+    ):
+        read = paged_subtrees(whole, mount.walk_tree, _skips_cache)
+        assert await read(path) == found
+    assert (mount.pages, mount.whole, declined.asked) == (4, ["/m"], ["/m"])
+    empty = _Pages({}, vouches=False)
+    read = paged_subtrees(empty.read_tree, empty.walk_tree, _skips_cache)
+    assert await read(path) is None
+    assert empty.whole == []
+
+
+@pytest.mark.asyncio
+async def test_a_paged_read_tells_an_empty_folder_from_no_answer():
+    path = PathSpec.from_str_path("/m")
+    empty = _Pages({})
+    assert (
+        await paged_subtrees(empty.read_tree, empty.walk_tree, _skips_cache)(
+            path
+        )
+        == {}
+    )
+    for refuse in (eacces(path), enoent(path), enotsup("s3", "walk", path)):
+        mount = _Pages(_files("a", 1500), refuse)
+        read = paged_subtrees(mount.read_tree, mount.walk_tree, _skips_cache)
+        assert await read(path) is None
+        assert (mount.closed, mount.whole) == (1, [])
+
+
+@pytest.mark.asyncio
+async def test_a_subtree_with_no_pages_with_links_or_bounded_is_read_whole():
+    path = PathSpec.from_str_path("/m")
+    mount = _Pages(_files("a", 3))
+    unpaged = paged_subtrees(mount.read_tree, _no_pages, _skips_cache)
+    assert await unpaged(path) == mount.rows
+    bounded = paged_subtrees(mount.read_tree, mount.walk_tree, _skips_cache)
+    assert await bounded(path, WALK_ROWS) == mount.rows
+    links = cast(
+        LinkView, SimpleNamespace(subtree=lambda root: [f"{root}/link"])
+    )
+    linked = paged_subtrees(
+        mount.read_tree, mount.walk_tree, _skips_cache, links
+    )
+    assert await linked(path) == mount.rows
+    assert (mount.pages, mount.whole) == (0, ["/m"] * 3)
 
 
 @pytest.mark.asyncio

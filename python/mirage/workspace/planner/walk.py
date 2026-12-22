@@ -32,7 +32,7 @@ from mirage.runtime.types import DispatchFn
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import CycleError
 from mirage.view.constants import WALK_REMAINING_DEPTH
-from mirage.view.types import MountView, _DirectoryReadDepth
+from mirage.view.types import LinkView, MountView, _DirectoryReadDepth
 from mirage.workspace.planner.constants import LISTINGS_HELD, WALK_ROWS
 
 logger = logging.getLogger(__name__)
@@ -112,11 +112,18 @@ def _subtree_rows(mounts: MountView, at: str, limit: int | None) -> int | None:
     if mounts.local is not None and mounts.local(at):
         most = WALK_ROWS
     else:
-        room = memory_room()
-        if room is None:
+        held = _rows_held()
+        if held is None:
             return limit
-        most = max(WALK_ROWS, room // ROW_BYTES)
+        most = held
     return most if limit is None else min(limit, most)
+
+
+def _rows_held() -> int | None:
+    """The most rows of one subtree the workspace's memory holds, None for
+    no bound."""
+    room = memory_room()
+    return None if room is None else max(WALK_ROWS, room // ROW_BYTES)
 
 
 def dispatched_read_tree(
@@ -967,6 +974,131 @@ def tree_walk(
         return await stat(path, *args, **kwargs)
 
     return tree_readdir, tree_stat
+
+
+def paged_subtrees(
+    read: ReadTree,
+    streamed: WalkTree,
+    skips: Callable[[str], bool],
+    links: LinkView | None = None,
+    rules: frozenset[str] = frozenset(),
+) -> ReadTree:
+    """Read a subtree a page at a time, for a walk that passes over some of
+    the folders it meets.
+
+    A whole read lists a folder the walk never opens, however much it
+    holds. This one gives up once more than WALK_ROWS of its entries sit in
+    such folders, and the walk goes on from the folder's own level, so a
+    folder it passes over costs no more than that. Its rows carry what a
+    listing does: names, types and sizes, without what the namespace sets on
+    them (a mode, an owner). A subtree the mount hands no pages of or does
+    not vouch for (its own row, under ``""``), one holding links, or one a
+    limit bounds as tightly, is read whole.
+
+    Args:
+        read (ReadTree): the ordinary subtree and level reader.
+        streamed (WalkTree): the mount's paged walk.
+        skips (Callable[[str], bool]): whether the walk passes over a
+            folder it meets, by its virtual path.
+        links (LinkView | None): the namespace's links.
+        rules (frozenset[str]): the names of files whose lines may leave
+            folders out (``.gitignore``). Only the walk reads them, so a
+            folder beside or below one may be passed over, and the read
+            gives up at more than WALK_ROWS entries in it.
+    """
+    # The folders seen to hold one of `rules`, for the reads below them.
+    ruling: set[str] = set()
+
+    def ruled_from(folder: str) -> bool:
+        while folder and folder not in ruling:
+            folder = folder.rpartition("/")[0]
+        return folder in ruling
+
+    async def paged(
+        path: PathSpec,
+        limit: int | None = None,
+        level: bool = False,
+        *,
+        remaining_depth: int = 1,
+    ) -> dict[str, FileStat] | None:
+        if level:
+            options = {} if limit is None else {"limit": limit}
+            if remaining_depth > 1:
+                options["remaining_depth"] = remaining_depth
+            listed = await read(path, level=True, **options)
+            if listed and not rules.isdisjoint(listed):
+                ruling.add(path.virtual.rstrip("/"))
+            return listed
+        held = _rows_held()
+        most = min((n for n in (limit, held) if n is not None), default=None)
+        batches = (
+            None
+            if (most is not None and most <= WALK_ROWS)
+            or (links is not None and links.subtree(path.virtual))
+            else await streamed(path, most)
+        )
+        if batches is None:
+            return await read(path, limit=limit)
+        base = path.virtual.rstrip("/") + "/"
+        rows: dict[str, FileStat] = {}
+        passed = {"": False}
+        over = files = unsure = 0
+        # The outermost folder known to hold a rule file, while in it.
+        scope = "" if ruled_from(base[:-1]) else None
+        whole = False
+        child = None
+        try:
+            async for batch in batches:
+                for rel, row in batch:
+                    if not rel:
+                        whole = True
+                        continue
+                    rows[rel] = row
+                    files += row.type is not FileType.DIRECTORY
+                    folder, _, name = rel.rpartition("/")
+                    if folder not in passed:
+                        passed[folder] = passed.get(
+                            folder.rpartition("/")[0], False
+                        ) or skips(base + folder)
+                    over += passed[folder]
+                    if scope is not None and not rel.startswith(scope):
+                        scope = None
+                    if name in rules:
+                        ruling.add((base + folder).rstrip("/"))
+                        if scope is None:
+                            scope, child = folder and folder + "/", None
+                    if scope is None:
+                        continue
+                    top = rel[len(scope) :].partition("/")[0]
+                    if top != child:
+                        child, unsure = top, 0
+                        continue
+                    unsure += 1
+                    if unsure > WALK_ROWS:
+                        return None
+                if (
+                    over > WALK_ROWS
+                    or (limit is not None and files > limit)
+                    or (held is not None and len(rows) > held)
+                ):
+                    return None
+        except (
+            WalkDeclinedError,
+            OperationNotSupportedError,
+            NotADirectoryError,
+            FileNotFoundError,
+            PermissionError,
+        ) as exc:
+            logger.debug("no paged read of %s: %s", path.virtual, exc)
+            return None
+        finally:
+            await close_quietly(batches)
+        if whole or not rows:
+            return rows if whole else None
+        rows.clear()
+        return await read(path, limit=limit)
+
+    return paged
 
 
 async def _streamed_level(

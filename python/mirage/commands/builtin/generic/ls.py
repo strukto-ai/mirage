@@ -803,11 +803,19 @@ def listing_reads(
     ):
         return None
     return SiblingReads(
-        mounts.concurrent_reads,
-        enters=lambda name: (
-            (flags.all_files or not name.startswith("."))
-            and not ignored(flags.ignore, name)
-        ),
+        mounts.concurrent_reads, enters=lambda name: lists_name(flags, name)
+    )
+
+
+def lists_name(flags: LsFlags, name: str) -> bool:
+    """Whether a listing shows an entry, and ``-R`` opens it, by its name.
+
+    Args:
+        flags (LsFlags): the options.
+        name (str): the entry's own name.
+    """
+    return (flags.all_files or not name.startswith(".")) and not ignored(
+        flags.ignore, name
     )
 
 
@@ -1608,6 +1616,23 @@ def stat_needed(flags: LsFlags) -> bool:
         or flags.recursive
         or flags.indicator is not LsIndicator.NONE
         or flags.group_dirs_first
+    )
+
+
+def reads_types_only(flags: LsFlags) -> bool:
+    """Whether a listing reads no more of an entry than its name and type,
+    which a directory listing holds. Mirrors TS ``readsTypesOnly``.
+
+    Args:
+        flags (LsFlags): the parsed listing options.
+    """
+    return flags.indicator is not LsIndicator.CLASSIFY and not stat_needed(
+        replace(
+            flags,
+            recursive=False,
+            indicator=LsIndicator.NONE,
+            group_dirs_first=False,
+        )
     )
 
 

@@ -586,9 +586,11 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * batch at a time in the order a walk visits them (a directory's names
    * sorted, a directory's own entries right after it: `walkKey` in
    * core/object_store/fs/readdir), so a walk that stops early (`find | head`,
-   * `-quit`) lists no further. Return null to leave the walk to `readTree`
-   * and `readdir`. `find` takes this for an expression that reads no more
-   * than names, types and paths. Mirrors Python's `walk_tree`.
+   * `-quit`) lists no further. Once the listing is complete, end with the
+   * root's own row under `''`; without it, a walk that needs the whole tree
+   * asks `readTree`. Return null to leave the walk to `readTree` and
+   * `readdir`. `find` takes this for an expression that reads no more than
+   * names, types and paths. Mirrors Python's `walk_tree`.
    */
   @vfsCall({ effect: Effect.READ, target: Target.DIR, subtree: true })
   walkTree(path: PathSpec, _handed?: Handed): BatchStream<[string, FileStat][]> {

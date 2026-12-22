@@ -12,16 +12,24 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { facts, listingReads, lsGeneric, parseProgramFlags, statNeeded } from '../../generic/ls.ts'
+import {
+  facts,
+  listingReads,
+  listsName,
+  lsGeneric,
+  parseProgramFlags,
+  readsTypesOnly,
+  statNeeded,
+} from '../../generic/ls.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { OutputStream } from '../../../../io/stream.ts'
-import { listsLocally, treeWalk } from '../../../../workspace/planner/walk.ts'
+import { listsLocally, pagedSubtrees, treeWalk } from '../../../../workspace/planner/walk.ts'
 import type { FileStat } from '../../../../types.ts'
 import type { CommandFn, CommandFnResult } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
-import { mountsOf } from '../../utils/links.ts'
+import { linksOf, mountsOf } from '../../utils/links.ts'
 
 const listing =
   (program: string): CommandFn =>
@@ -39,12 +47,26 @@ const listing =
     }
     const whole = flags.recursive && files.answers('read_tree')
     const mounts = mountsOf(ctx)
-    const reads =
-      whole || resolved.some((path) => listsLocally(mounts, path))
-        ? null
-        : listingReads(flags, mounts, files.signal)
+    const local = resolved.some((path) => listsLocally(mounts, path))
+    const reads = whole || local ? null : listingReads(flags, mounts, files.signal)
+    let readTree = metadata ? files.readTree : undefined
+    if (
+      readTree !== undefined &&
+      whole &&
+      !local &&
+      files.answers('walk_tree') &&
+      !(flags.all && flags.ignore.length === 0) &&
+      readsTypesOnly(flags)
+    ) {
+      readTree = pagedSubtrees(
+        readTree,
+        files.walkTree,
+        (folder) => !listsName(flags, folder.slice(folder.lastIndexOf('/') + 1)),
+        linksOf(ctx),
+      )
+    }
     const [readdir, stat] = treeWalk<string[], FileStat>(
-      metadata ? files.readTree : undefined,
+      readTree,
       files.readdir,
       files.stat,
       whole,

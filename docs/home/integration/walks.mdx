@@ -107,6 +107,10 @@ stream their recursive listing this way. With no walk limit, `find` pulls
 a batch only when it needs another entry, so `-quit` can stop the stream
 as soon as an entry matches.
 
+Once the listing is complete, end the stream with the folder's own entry
+under `""`. `rg`, `grep -r` and `ls -R` can then use the stream alone.
+Without that entry they call `read_tree` as well.
+
 <Accordion title="Run the example">
   This subclass hands `find` one entry at a time and prints each entry it
   pulls. `find` never pulls `todo.md`. This example uses `walk_limit = -1`

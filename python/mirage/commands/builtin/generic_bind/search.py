@@ -103,6 +103,7 @@ from mirage.workspace.planner.walk import (
     SiblingReads,
     defer_subtrees,
     lists_locally,
+    paged_subtrees,
     tree_walk,
 )
 
@@ -1464,6 +1465,63 @@ async def search_binding(
     return output, io
 
 
+def _rule_files(f: GrepFlags | RgFlags) -> frozenset[str]:
+    """The names of the files whose lines rg's walk leaves folders out by.
+
+    Args:
+        f (GrepFlags | RgFlags): the flags.
+    """
+    if isinstance(f, GrepFlags):
+        return frozenset()
+    sources = f.ignore_sources
+    names = {".gitignore"} if sources.vcs else set()
+    if sources.dot:
+        names.add(".ignore")
+        if sources.custom is not None:
+            names.add(sources.custom)
+    return frozenset(names)
+
+
+def _passes_over(
+    f: GrepFlags | RgFlags, paths: list[PathSpec], cwd: str
+) -> Callable[[str], bool] | None:
+    """Whether the walk passes over a folder it meets, by the folder's
+    virtual path; None for a walk that opens every one.
+
+    Args:
+        f (GrepFlags | RgFlags): the flags.
+        paths (list[PathSpec]): the operands.
+        cwd (str): the session's working directory.
+    """
+    if isinstance(f, GrepFlags):
+        filters = f.filters
+        if not filters.exclude_dir:
+            return None
+        return lambda folder: not dir_admitted(folder, filters)
+    if f.sort not in (None, "none", "path") or (
+        f.hidden and not (f.globs or f.iglobs or _rule_files(f))
+    ):
+        # A time sort reads what the namespace sets on a file.
+        return None
+    walk = walk_filter(f)
+
+    def skips(folder: str) -> bool:
+        name = folder.rsplit("/", 1)[-1]
+        return not any(
+            walk.admits(
+                walk_candidate(
+                    respell_one(folder, path.virtual, path.raw_path), cwd
+                ),
+                name,
+                True,
+            )
+            for path in paths
+            if folder.startswith(path.virtual.rstrip("/") + "/")
+        )
+
+    return skips
+
+
 async def search_inputs(
     files: CommandFiles,
     paths: list[PathSpec],
@@ -1515,6 +1573,12 @@ async def search_inputs(
         paged = paged and f.hidden
     if grep is not None and grep.filters.exclude_dir:
         paged = False
+    skips = (
+        _passes_over(f, paths, ctx.cwd.virtual)
+        if files.answers("walk_tree")
+        and not any(lists_locally(mounts_of(ctx), path) for path in paths)
+        else None
+    )
     missing: dict[str, OSError] = {}
     refusals: dict[str, str] = {}
 
@@ -1531,6 +1595,14 @@ async def search_inputs(
         if early and whole and subtree_limit is None:
             read_tree = defer_subtrees(
                 read_tree, streamed=files.walk_tree if paged else None
+            )
+        elif whole and skips is not None:
+            read_tree = paged_subtrees(
+                read_tree,
+                files.walk_tree,
+                skips,
+                links_of(ctx),
+                _rule_files(f),
             )
         readdir, stat = tree_walk(
             read_tree,

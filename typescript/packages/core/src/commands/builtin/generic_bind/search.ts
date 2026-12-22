@@ -76,6 +76,7 @@ import { WALK_ROWS } from '../../../workspace/planner/constants.ts'
 import {
   deferSubtrees,
   listsLocally,
+  pagedSubtrees,
   SiblingReads,
   treeWalk,
 } from '../../../workspace/planner/walk.ts'
@@ -1160,6 +1161,47 @@ export async function searchBinding(
   return result
 }
 
+/** The names of the files whose lines rg's walk leaves folders out by. Mirrors
+ * Python's `_rule_files`. */
+function ruleFiles(f: GrepFlags | RgFlags): ReadonlySet<string> {
+  if ('recursive' in f) return new Set()
+  const sources = f.ignoreSources
+  const names = new Set(sources.vcs ? ['.gitignore'] : [])
+  if (sources.dot) {
+    names.add('.ignore')
+    if (sources.custom !== null) names.add(sources.custom)
+  }
+  return names
+}
+
+/** Whether the walk passes over a folder it meets, by the folder's virtual
+ * path; null for a walk that opens every one. Mirrors Python's `_passes_over`. */
+function passesOver(
+  f: GrepFlags | RgFlags,
+  paths: PathSpec[],
+  cwd: string,
+): ((folder: string) => boolean) | null {
+  if ('recursive' in f) {
+    const filters = f.filters
+    return filters.excludeDir.length === 0 ? null : (folder) => !dirAdmitted(folder, filters)
+  }
+  if (
+    // A time sort reads what the namespace sets on a file.
+    (f.sort !== null && f.sort !== 'none' && f.sort !== 'path') ||
+    (f.hidden && f.globs.length === 0 && f.iglobs.length === 0 && ruleFiles(f).size === 0)
+  )
+    return null
+  const walk = walkFilter(f)
+  return (folder) => {
+    const name = folder.slice(folder.lastIndexOf('/') + 1)
+    return !paths.some(
+      (path) =>
+        folder.startsWith(rstripSlash(path.virtual) + '/') &&
+        walk.admits(walkCandidate(respellOne(folder, path.virtual, path.rawPath), cwd), name, true),
+    )
+  }
+}
+
 /**
  * Bind grep's or rg's walker and matcher to one search of each scope.
  * A grouped answer can supply contents and stat rows through the dispatcher.
@@ -1211,6 +1253,10 @@ async function searchInputs(
     files.answers('walk_tree') &&
     (rg?.listFiles !== true || rg.hidden) &&
     (grep === null || grep.filters.excludeDir.length === 0)
+  const skips =
+    files.answers('walk_tree') && !paths.some((path) => listsLocally(mountsOf(ctx), path))
+      ? passesOver(f, paths, ctx.cwd.virtual)
+      : null
   const missing = new Map<string, unknown>()
   const refusals = new Map<string, string>()
   function inputs(
@@ -1220,10 +1266,12 @@ async function searchInputs(
     refused: ReadonlySet<string> = new Set(),
     retainedRead?: SearchInputs['retainedRead'],
   ): SearchInputs {
-    const readTree =
-      early && whole && subtreeLimit === undefined
-        ? deferSubtrees(files.readTree, paged ? files.walkTree : undefined)
-        : files.readTree
+    let readTree = files.readTree
+    if (early && whole && subtreeLimit === undefined) {
+      readTree = deferSubtrees(readTree, paged ? files.walkTree : undefined)
+    } else if (whole && skips !== null) {
+      readTree = pagedSubtrees(readTree, files.walkTree, skips, linksOf(ctx), ruleFiles(f))
+    }
     let [readdir, stat] = treeWalk<string[], FileStat>(
       readTree,
       files.readdir,

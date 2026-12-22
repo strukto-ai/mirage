@@ -971,8 +971,9 @@ async def test_cached_walk_pauses_at_the_descendant_limit():
         assert len(batch) <= 4096
         rows += len(batch)
         ends.append(rows)
-    assert rows == 4201
+    assert rows == 4202
     assert 4097 in ends
+    assert [rel for rel, _ in batch] == [""]
 
 
 @pytest.mark.asyncio
@@ -992,7 +993,10 @@ async def test_a_walk_read_to_its_end_is_kept_and_answers_the_next():
     kept = await index.stored_tree("/m")
     assert kept is not None
     again = [row async for batch in stored_walk(kept) for row in batch]
-    assert [rel for rel, _ in again] == ["d", "d/a.txt", "e.txt"]
+    assert [rel for rel, _ in again] == ["d", "d/a.txt", "e.txt", ""]
+    assert [batch async for batch in stored_walk({})] == [
+        [("", FileStat(name="", type=FileType.DIRECTORY))]
+    ]
 
 
 @pytest.mark.asyncio
@@ -1047,5 +1051,5 @@ async def test_a_streamed_subtree_read_is_kept_and_answers_the_next():
     level, _ = await ws.dispatch("read_tree", _at("/f/d"), level=True, limit=1)
     assert list(level) == ["f.txt"]
     again, _ = await ws.dispatch("walk_tree", _at("/f/d"))
-    assert [rel async for batch in again for rel, _ in batch] == rows[:-1]
+    assert [rel async for batch in again for rel, _ in batch] == rows
     assert store.calls == []
