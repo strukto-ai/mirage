@@ -19,7 +19,6 @@ import {
   channelById,
   channels,
   channelsMatching,
-  directMessages,
   fileById,
   filesIn,
   filesSharedIn,
@@ -41,10 +40,44 @@ import {
   fileMeta,
   holderOf,
   messageJson,
+  peerOf,
   reactionsOf,
   seenBy,
   userJson,
 } from './wire.ts'
+import type { UserRow } from './wire.ts'
+
+// The user the token names, null when it names no one.
+async function holderRow(ctx: Ctx): Promise<UserRow | null> {
+  const holder = holderOf(ctx)
+  return holder === undefined ? null : await userById(ctx.sql, ctx.tenant, holder)
+}
+
+// The person a call acts as, undefined for the bot, which a token naming no one
+// acts as.
+export async function personOf(ctx: Ctx): Promise<string | undefined> {
+  return (await holderRow(ctx))?.id
+}
+
+// Why Slack refuses the token on every method, null when it does not: a token
+// is some user's, and stops working when that user is deactivated.
+export async function tokenError(ctx: Ctx): Promise<string | null> {
+  if (holderOf(ctx) === undefined) return null
+  const row = await holderRow(ctx)
+  if (row === null) return 'invalid_auth'
+  return row.deleted ? 'token_revoked' : null
+}
+
+// Whether `holder` finds no conversation `channel`: there is none, or they do
+// not see it. Slack answers both alike.
+export async function hiddenFrom(
+  ctx: Ctx,
+  holder: string | undefined,
+  channel: string,
+): Promise<boolean> {
+  const row = await channelById(ctx.sql, ctx.tenant, channel)
+  return row === null || !seenBy(holder, row)
+}
 
 // A file's bytes: its stored blob, which holds the file of the world its row
 // names once the world has loaded, or its inline text.
@@ -89,10 +122,10 @@ export async function conversationsList(ctx: Ctx): Promise<Reply> {
   if (requested.includes('private_channel')) filters.push({ kind: 'channel', isPrivate: true })
   if (requested.includes('im')) filters.push({ kind: 'im' })
   if (requested.includes('mpim')) filters.push({ kind: 'mpim' })
-  const holder = holderOf(ctx)
+  const person = await personOf(ctx)
   const rows = (
     await channelsMatching(ctx.sql, ctx.tenant, filters, args.get('exclude_archived') === 'true')
-  ).filter((row) => seenBy(holder, row))
+  ).filter((row) => seenBy(person, row))
   const start = cursorStart(
     args,
     'team',
@@ -105,25 +138,26 @@ export async function conversationsList(ctx: Ctx): Promise<Reply> {
     status: 200,
     body: {
       ok: true,
-      channels: rows.slice(start, start + size).map(channelJson),
+      channels: rows.slice(start, start + size).map((row) => channelJson(row, person)),
       response_metadata: { next_cursor: next === undefined ? '' : cursorFor('team', next.id) },
     },
   }
 }
 
 // The one conversation `channel` names, as conversations.list renders it. One
-// the token's holder is not in is not found, as on Slack.
+// the token's holder does not see is not found, as on Slack.
 export async function conversationsInfo(ctx: Ctx): Promise<Reply> {
   const row = await channelById(ctx.sql, ctx.tenant, argsOf(ctx).get('channel') ?? '')
-  if (row === null || !seenBy(holderOf(ctx), row)) return fail('channel_not_found')
-  return { status: 200, body: { ok: true, channel: channelJson(row) } }
+  const person = await personOf(ctx)
+  if (row === null || !seenBy(person, row)) return fail('channel_not_found')
+  return { status: 200, body: { ok: true, channel: channelJson(row, person) } }
 }
 
 // The people in a conversation, by id.
 export async function conversationsMembers(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const row = await channelById(ctx.sql, ctx.tenant, args.get('channel') ?? '')
-  if (row === null || !seenBy(holderOf(ctx), row)) return fail('channel_not_found')
+  if (row === null || !seenBy(await personOf(ctx), row)) return fail('channel_not_found')
   const members = JSON.parse(row.membersJson) as string[]
   const start = cursorStart(args, 'user', members)
   if (start === null) return fail('invalid_cursor')
@@ -149,11 +183,15 @@ export async function filesList(ctx: Ctx): Promise<Reply> {
   if (!known && (await userById(ctx.sql, ctx.tenant, user)) === null) {
     return fail('user_not_found')
   }
-  const holder = holderOf(ctx)
+  const person = await personOf(ctx)
   const seen = new Set(
-    (await channels(ctx.sql, ctx.tenant)).filter((row) => seenBy(holder, row)).map((row) => row.id),
+    (await channels(ctx.sql, ctx.tenant)).filter((row) => seenBy(person, row)).map((row) => row.id),
   )
-  if (channel !== undefined && !seen.has(channel)) return fail('channel_not_found')
+  if (channel !== undefined) {
+    const row = await channelById(ctx.sql, ctx.tenant, channel)
+    if (row === null || !seenBy(person, row)) return fail('channel_not_found')
+    if (person === undefined && !row.isMember) return fail('not_in_channel')
+  }
   const rows = await filesSharedIn(ctx.sql, ctx.tenant, channel)
   const later = await sharesOf(ctx.sql, ctx.tenant)
   const kept: JsonValue[] = []
@@ -239,8 +277,9 @@ export async function conversationsReplies(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const channel = args.get('channel') ?? ''
   const row = await channelById(ctx.sql, ctx.tenant, channel)
-  if (row === null) return fail('channel_not_found')
-  if (!row.isMember) return fail('not_in_channel')
+  const person = await personOf(ctx)
+  if (row === null || !seenBy(person, row)) return fail('channel_not_found')
+  if (person === undefined && !row.isMember) return fail('not_in_channel')
   const asked = await messageAt(ctx.sql, ctx.tenant, channel, args.get('ts') ?? '')
   if (asked === null) return fail('thread_not_found')
   const inclusive = ['true', '1'].includes(args.get('inclusive') ?? '')
@@ -292,8 +331,7 @@ function workspace(ctx: Ctx): { id: string; name: string } {
 // `<url>api/`, so the URL is the sim's own, with the run it was reached under.
 export async function authTest(ctx: Ctx): Promise<Reply> {
   const team = workspace(ctx)
-  const holder = holderOf(ctx)
-  const row = holder === undefined ? null : await userById(ctx.sql, ctx.tenant, holder)
+  const row = await holderRow(ctx)
   return {
     status: 200,
     body: {
@@ -314,18 +352,21 @@ export async function authTest(ctx: Ctx): Promise<Reply> {
 // shared from another workspace. The sim answers who is signed in and its
 // DMs, none of them shared, and nothing else the real reply carries.
 export async function clientUserBoot(ctx: Ctx): Promise<Reply> {
-  const dms = await directMessages(ctx.sql, ctx.tenant)
+  const self = await holderRow(ctx)
+  const dms = (await channels(ctx.sql, ctx.tenant)).filter(
+    (row) => row.kind === 'im' && seenBy(self?.id, row),
+  )
   return {
     status: 200,
     body: {
       ok: true,
-      self: { id: BOT_USER_ID, name: BOT_USER_NAME },
+      self: { id: self?.id ?? BOT_USER_ID, name: self?.name ?? BOT_USER_NAME },
       team: workspace(ctx),
       ims: dms.map((dm) => ({
         id: dm.id,
         created: dm.created,
         is_im: true,
-        user: dm.dmUserId,
+        user: peerOf(self?.id, dm),
         is_shared: false,
         is_ext_shared: false,
         is_open: true,
@@ -346,16 +387,17 @@ function cursorTs(cursor: string): string | null {
   return key === undefined ? null : `${key.slice(0, -6)}.${key.slice(-6)}`
 }
 
-// A channel the token's holder is not in answers `not_in_channel`, and one
-// that does not exist `channel_not_found`, as Slack does; the sim used to
-// answer both with an empty history.
+// A channel the bot is not in answers `not_in_channel`, and one that does not
+// exist `channel_not_found`, as Slack does; the sim used to answer both with an
+// empty history. A person reads any public channel, joined or not.
 export async function conversationsHistory(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const channel = args.get('channel') ?? ''
   const row = await channelById(ctx.sql, ctx.tenant, channel)
+  const person = await personOf(ctx)
   // A private conversation is not found by someone outside it, as on Slack.
-  if (row === null || !seenBy(holderOf(ctx), row)) return fail('channel_not_found')
-  if (!row.isMember) return fail('not_in_channel')
+  if (row === null || !seenBy(person, row)) return fail('channel_not_found')
+  if (person === undefined && !row.isMember) return fail('not_in_channel')
   const oldest = args.get('oldest')
   const latest = args.get('latest')
   const cursor = args.get('cursor') ?? ''
@@ -423,6 +465,7 @@ export async function usersInfo(ctx: Ctx): Promise<Reply> {
 
 export async function pinsList(ctx: Ctx): Promise<Reply> {
   const channel = argsOf(ctx).get('channel') ?? ''
+  if (await hiddenFrom(ctx, await personOf(ctx), channel)) return fail('channel_not_found')
   const pinned = await pinsIn(ctx.sql, ctx.tenant, channel)
   const items: JsonValue[] = []
   for (const pin of pinned) {
@@ -441,6 +484,7 @@ export async function reactionsGet(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const channel = args.get('channel') ?? ''
   const timestamp = args.get('timestamp') ?? ''
+  if (await hiddenFrom(ctx, await personOf(ctx), channel)) return fail('channel_not_found')
   const m = await messageAt(ctx.sql, ctx.tenant, channel, timestamp)
   if (m === null) return fail('message_not_found')
   const message: Record<string, JsonValue> = {
@@ -464,9 +508,22 @@ export function emojiList(): Reply {
 // hand-rolled the parse and read `bytes=-5` as the FIRST six bytes rather than
 // the last five, which is the same defect the dropbox and box sims each had
 // independently; rangeReply is the engine's, so there is one implementation now.
+// A file shared only in conversations the caller does not see is not found. One
+// whose conversations are all gone has none to hide it.
 export async function download(ctx: Ctx): Promise<Reply> {
   const file = await fileById(ctx.sql, ctx.tenant, ctx.params.id ?? '')
-  if (file === null) return { status: 404, body: { error: 'not_found' } }
+  if (file === null || (await tokenError(ctx)) !== null) {
+    return { status: 404, body: { error: 'not_found' } }
+  }
+  const person = await personOf(ctx)
+  const shares = (await sharesOf(ctx.sql, ctx.tenant)).filter((share) => share.fileId === file.id)
+  const rows = await Promise.all(
+    [file, ...shares].map((share) => channelById(ctx.sql, ctx.tenant, share.channelId)),
+  )
+  const posted = rows.filter((row) => row !== null)
+  if (posted.length > 0 && !posted.some((row) => seenBy(person, row))) {
+    return { status: 404, body: { error: 'not_found' } }
+  }
   return rangeReply(ctx.headers, fileBytes(file), file.mimetype)
 }
 

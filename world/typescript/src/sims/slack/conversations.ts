@@ -20,12 +20,11 @@ import {
   channelById,
   channels,
   deleteScheduled,
-  directMessages,
   scheduledIn,
   userById,
 } from './store.ts'
-import { cursorFor, cursorStart, pageSize } from './reads.ts'
-import { authed, fail, obj, str } from './wire.ts'
+import { cursorFor, cursorStart, pageSize, personOf } from './reads.ts'
+import { authed, fail, isIn, obj, peerOf, seenBy, str } from './wire.ts'
 import type { ChannelRow } from './wire.ts'
 
 const DAY_SECONDS = 86_400
@@ -34,39 +33,51 @@ const MAX_PEOPLE = 8
 // A message this close to its time can no longer be cancelled.
 const SENDING_SECONDS = 60
 
-// The DM with one person, or the group DM with several, opened when there is
-// none yet; null when someone named is not in the workspace.
+// The writer's DM with one person, or their group DM with several, opened when
+// there is none yet; null when someone named is not in the workspace.
 async function conversationWith(
   ctx: Ctx,
+  writer: string | undefined,
   people: string[],
 ): Promise<{ row: ChannelRow; held: boolean } | null> {
   for (const id of people) {
+    if (writer !== undefined && id === BOT_USER_ID) continue
     if ((await userById(ctx.sql, ctx.tenant, id)) === null) return null
   }
-  const wanted = JSON.stringify([...people].sort())
-  const held =
-    people.length === 1
-      ? (await directMessages(ctx.sql, ctx.tenant)).find((row) => row.dmUserId === people[0])
-      : (await channels(ctx.sql, ctx.tenant)).find(
-          (row) =>
-            row.kind === 'mpim' &&
-            JSON.stringify((JSON.parse(row.membersJson) as string[]).sort()) === wanted,
-        )
+  const others = writer === undefined ? people : [...new Set(people)].filter((id) => id !== writer)
+  const members =
+    writer === undefined ? people : [writer, ...others].filter((id) => id !== BOT_USER_ID)
+  const withBot = writer === undefined || others.includes(BOT_USER_ID)
+  const kind = others.length > 1 ? 'mpim' : 'im'
+  const wanted = JSON.stringify([...members].sort())
+  const held = (await channels(ctx.sql, ctx.tenant)).find(
+    (row) =>
+      row.kind === kind &&
+      seenBy(writer, row) &&
+      (kind === 'im'
+        ? peerOf(writer, row) === (others[0] ?? writer)
+        : row.isMember === withBot &&
+          JSON.stringify((JSON.parse(row.membersJson) as string[]).sort()) === wanted),
+  )
   if (held !== undefined) return { row: held, held: true }
   const n = ctx.minter.next('conversation')
-  const id = `${people.length === 1 ? 'D' : 'G'}OPEN${String(n)}`
-  const kind = people.length === 1 ? 'im' : 'mpim'
-  await addConversation(ctx.sql, ctx.tenant, id, kind, people, n)
+  const id = `${kind === 'im' ? 'D' : 'G'}OPEN${String(n)}`
+  await addConversation(ctx.sql, ctx.tenant, id, kind, members, withBot, n)
   const row = await channelById(ctx.sql, ctx.tenant, id)
   return row === null ? null : { row, held: false }
 }
 
 // What a write names as its channel: a conversation, or a person, whose DM
-// opens, as chat.postMessage takes both.
-export async function targetOf(ctx: Ctx, channel: string): Promise<ChannelRow | null> {
+// opens, as chat.postMessage takes both. null for one the writer does not see.
+export async function targetOf(
+  ctx: Ctx,
+  writer: string | undefined,
+  channel: string,
+): Promise<ChannelRow | null> {
   const row = await channelById(ctx.sql, ctx.tenant, channel)
-  if (row !== null || !channel.startsWith('U')) return row
-  return (await conversationWith(ctx, [channel]))?.row ?? null
+  if (row !== null) return seenBy(writer, row) ? row : null
+  if (!channel.startsWith('U')) return null
+  return (await conversationWith(ctx, writer, [channel]))?.row ?? null
 }
 
 export async function conversationsOpen(ctx: Ctx): Promise<Reply> {
@@ -77,7 +88,7 @@ export async function conversationsOpen(ctx: Ctx): Promise<Reply> {
     .filter((id) => id !== '')
   if (people.length === 0) return fail('channel_not_found')
   if (people.length > MAX_PEOPLE) return fail('too_many_users')
-  const found = await conversationWith(ctx, people)
+  const found = await conversationWith(ctx, await personOf(ctx), people)
   if (found === null) return fail('user_not_found')
   const open: Record<string, JsonValue> = found.held ? { no_op: true, already_open: true } : {}
   return { status: 200, body: { ok: true, ...open, channel: { id: found.row.id } } }
@@ -93,32 +104,43 @@ export async function scheduleMessage(ctx: Ctx): Promise<Reply> {
   if (!Number.isInteger(postAt)) return fail('invalid_arguments')
   if (postAt <= now) return fail('time_in_past')
   if (postAt > now + MAX_DAYS_AHEAD * DAY_SECONDS) return fail('time_too_far')
-  const row = await targetOf(ctx, str(payload.channel))
+  const writer = await personOf(ctx)
+  const row = await targetOf(ctx, writer, str(payload.channel))
   if (row === null) return fail('channel_not_found')
-  if (!row.isMember) return fail('not_in_channel')
+  if (!isIn(writer, row)) return fail('not_in_channel')
   if (row.isArchived) return fail('is_archived')
   const n = ctx.minter.next('scheduled')
   const id = `Q${String(n)}`
   const threadTs = str(payload.thread_ts) === '' ? null : str(payload.thread_ts)
-  const held = { id, channelId: row.id, text, postAt, created: now }
+  const userId = writer ?? BOT_USER_ID
+  const held = { id, channelId: row.id, userId, text, postAt, created: now }
   await addScheduled(ctx.sql, ctx.tenant, held, threadTs, n)
-  const message: JsonValue = { type: 'message', user: BOT_USER_ID, bot_id: BOT_ID, text }
+  const message: JsonValue = {
+    type: 'message',
+    user: userId,
+    ...(writer === undefined ? { bot_id: BOT_ID } : {}),
+    text,
+  }
   return {
     status: 200,
     body: { ok: true, scheduled_message_id: id, channel: row.id, post_at: postAt, message },
   }
 }
 
+// The messages the token's own user has scheduled, as on Slack.
 export async function scheduledList(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const args = new URLSearchParams(
     Object.entries(obj(ctx.json())).map(([key, value]) => [key, String(value)]),
   )
   const channel = args.get('channel') ?? ''
+  // One the token's user does not see is no error, and holds none of theirs.
   if (channel !== '' && (await channelById(ctx.sql, ctx.tenant, channel)) === null) {
     return fail('invalid_channel')
   }
-  const rows = await scheduledIn(ctx.sql, ctx.tenant, channel, Math.floor(Date.now() / 1000))
+  const writer = await personOf(ctx)
+  const now = Math.floor(Date.now() / 1000)
+  const rows = await scheduledIn(ctx.sql, ctx.tenant, writer ?? BOT_USER_ID, channel, now)
   const start = cursorStart(
     args,
     'delayed_message_id',
@@ -149,10 +171,11 @@ export async function scheduledDelete(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = obj(ctx.json())
   const id = str(payload.scheduled_message_id)
-  const row = await targetOf(ctx, str(payload.channel))
+  const writer = await personOf(ctx)
+  const row = await targetOf(ctx, writer, str(payload.channel))
   if (row === null) return fail('channel_not_found')
   const until = Math.floor(Date.now() / 1000) + SENDING_SECONDS
-  const held = await scheduledIn(ctx.sql, ctx.tenant, row.id, until)
+  const held = await scheduledIn(ctx.sql, ctx.tenant, writer ?? BOT_USER_ID, row.id, until)
   if (!held.some((message) => message.id === id)) return fail('invalid_scheduled_message_id')
   await deleteScheduled(ctx.sql, ctx.tenant, id)
   return { status: 200, body: { ok: true } }
