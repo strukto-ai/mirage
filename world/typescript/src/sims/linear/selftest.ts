@@ -593,6 +593,12 @@ async function lifecycle(at: string): Promise<void> {
       [null, ahead, ahead, null],
     ],
   )
+  await load({ issues: [{ ...tie, id: 'iss_begun', identifier: 'WEB-95', startedAt: ahead }] })
+  eq(
+    'nor does an issue end before the start its row states',
+    await put('iss_begun', { stateId: 'st_web_done' }),
+    [null, ahead, ahead, null],
+  )
   const copy = { issueId: 'iss_ahead', relatedIssueId: 'iss_web_1', type: 'duplicate' }
   const linked = obj(
     data(await ask(at, 'CreateIssueRelation', { input: copy })).issueRelationCreate,

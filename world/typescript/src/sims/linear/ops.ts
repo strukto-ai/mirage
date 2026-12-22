@@ -472,19 +472,24 @@ async function holderOf(ctx: Parameters<Op>[0]): Promise<User | undefined> {
 const stampOf = (ctx: Parameters<Op>[0]): string =>
   ctx.clock.running || ctx.clock.pinned ? ctx.clock.nowIso() : WRITE_STAMP
 
-// A write's time to an issue, never before its last move: a world's rows or a
-// clock set back may date one later than now, where Linear's time only runs on.
+// A write's time to an issue, never before a date the issue or its last move
+// has: a world's rows or a clock set back may give one later than now, where
+// Linear's time only runs on.
 function stampAfterMoves(ctx: Ctx, issueId: string): string {
   const stamp = stampOf(ctx)
-  const later = one<{ createdAt: string }>(
+  const dates = ['createdAt', 'startedAt', 'completedAt', 'canceledAt'].map(
+    (key) => `SELECT ${key} FROM Issue WHERE tenant = ?1 AND id = ?2`,
+  )
+  const later = one<{ at: string }>(
     ctx.sql,
-    'SELECT createdAt FROM IssueHistory WHERE tenant = ? AND issueId = ? ' +
-      'AND julianday(createdAt) > julianday(?) ORDER BY julianday(createdAt) DESC LIMIT 1',
+    'SELECT at FROM (SELECT createdAt AS at FROM IssueHistory WHERE tenant = ?1 AND issueId = ?2 ' +
+      `UNION ALL ${dates.join(' UNION ALL ')}) ` +
+      'WHERE julianday(at) > julianday(?3) ORDER BY julianday(at) DESC LIMIT 1',
     ctx.tenant,
     issueId,
     stamp,
   )
-  return later?.createdAt ?? stamp
+  return later?.at ?? stamp
 }
 
 // The state an issue is in, for its history: the id a read renders, and
