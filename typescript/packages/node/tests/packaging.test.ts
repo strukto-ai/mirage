@@ -57,6 +57,77 @@ function runNodeJson(script: string, cwd = NODE_ROOT): unknown {
   return JSON.parse(out) as unknown
 }
 
+const VLQ_TABLE = (() => {
+  const table = new Int8Array(128).fill(-1)
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  for (let i = 0; i < chars.length; i += 1) {
+    table[chars.charCodeAt(i)] = i
+  }
+  return table
+})()
+
+function assertValidSourceMap(mapFile: string, fileExists: (p: string) => boolean): void {
+  const parsed = JSON.parse(readFileSync(mapFile, 'utf8')) as {
+    sources: string[]
+    sourcesContent?: (string | null)[]
+    mappings: string
+  }
+  expect(parsed.sources.length, `${mapFile} has empty sources`).toBeGreaterThan(0)
+  if (parsed.sourcesContent !== undefined) {
+    expect(parsed.sourcesContent.length, `${mapFile} sourcesContent length mismatch`).toBe(
+      parsed.sources.length,
+    )
+  }
+  for (const s of parsed.sources) {
+    expect(s.length, `${mapFile} has empty source entry`).toBeGreaterThan(0)
+    expect(s.startsWith('mirage-entry:'), `${mapFile} leaked mirage-entry:`).toBe(false)
+    expect(s.startsWith('mirage-chunk-ref:'), `${mapFile} leaked mirage-chunk-ref:`).toBe(false)
+    expect(isAbsolute(s), `${mapFile} leaked absolute source ${s}`).toBe(false)
+    expect(fileExists(resolve(dirname(mapFile), s)), `${mapFile} missing source ${s}`).toBe(true)
+  }
+  const mappings = parsed.mappings
+  let i = 0
+  let srcIdx = 0
+  const decodeVlq = (): number => {
+    let value = 0
+    let shift = 0
+    for (;;) {
+      const code = mappings.charCodeAt(i)
+      i += 1
+      const digit = code < 128 ? (VLQ_TABLE[code] ?? -1) : -1
+      if (digit < 0) throw new Error(`${mapFile}: invalid VLQ character at offset ${String(i - 1)}`)
+      value += (digit & 31) << shift
+      shift += 5
+      if ((digit & 32) === 0) break
+    }
+    return (value & 1) === 1 ? -(value >> 1) : value >> 1
+  }
+  while (i < mappings.length) {
+    const ch = mappings[i]
+    if (ch === ';' || ch === ',') {
+      i += 1
+      continue
+    }
+    decodeVlq()
+    if (i < mappings.length && mappings[i] !== ';' && mappings[i] !== ',') {
+      srcIdx += decodeVlq()
+      decodeVlq()
+      decodeVlq()
+      if (i < mappings.length && mappings[i] !== ';' && mappings[i] !== ',') {
+        decodeVlq()
+      }
+      expect(
+        srcIdx,
+        `${mapFile}: decoded source index ${String(srcIdx)} out of range (0..${String(parsed.sources.length - 1)})`,
+      ).toBeGreaterThanOrEqual(0)
+      expect(
+        srcIdx,
+        `${mapFile}: decoded source index ${String(srcIdx)} out of range (0..${String(parsed.sources.length - 1)})`,
+      ).toBeLessThan(parsed.sources.length)
+    }
+  }
+}
+
 function listFiles(dir: string, skipDir?: string, suffix = '.js'): string[] {
   const out: string[] = []
   function walk(cur: string): void {
@@ -395,8 +466,11 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
     expect(voiceIsolation.badUrls).toEqual([])
 
     // Verify pure core utilities (like utils/normalize and utils/base64) land in
-    // the pure stratum chunk: never overwrite a configured voice, never load Wasm or zod.
+    // the pure stratum chunk: never overwrite a configured voice, never load Wasm,
+    // zod, snapshot/fs, or utils/async_context (so a host can still install a custom
+    // globalThis.AsyncLocalStorage before importing utils/async_context).
     const pureUtilIsolation = runNodeJson(`
+      import { AsyncLocalStorage as NodeALS } from 'node:async_hooks'
       import { registerHooks } from 'node:module'
       const urls = []
       registerHooks({ load(u, c, next) { urls.push(u); return next(u, c) } })
@@ -404,21 +478,107 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       voiceMod.useVoice(() => 'custom: ')
       await import('@struktoai/mirage-core/utils/normalize')
       await import('@struktoai/mirage-core/utils/base64')
+      const beforeAlsUrls = [...urls]
+
+      let customCtorCalls = 0
+      class CustomALS {
+        #inner = new NodeALS()
+        constructor() { customCtorCalls += 1 }
+        run(store, fn) { return this.#inner.run(store, fn) }
+        getStore() { return this.#inner.getStore() }
+      }
+      globalThis.AsyncLocalStorage = CustomALS
+      const acMod = await import('@struktoai/mirage-core/utils/async_context')
+      const storage = acMod.createAsyncContext()
+      const readBack = storage.run('ok', () => storage.getStore())
       console.log(JSON.stringify({
         voiceAfter: voiceMod.shellVoice(),
-        loadedPureChunk: urls.some((u) => u.endsWith('/_chunks/eager-pure.js')),
-        badUrls: urls.filter(
+        loadedPureChunk: beforeAlsUrls.some((u) => u.endsWith('/_chunks/eager-pure.js')),
+        badUrls: beforeAlsUrls.filter(
           (u) =>
             u.includes('/generated/mirage_') ||
             u.includes('/node_modules/zod/') ||
+            u.endsWith('/utils/async_context.js') ||
+            u.endsWith('/workspace/snapshot/fs.js') ||
             (u.includes('/_chunks/') && !u.endsWith('/_chunks/eager-pure.js')),
         ),
+        isolates: acMod.asyncContextIsolatesTasks,
+        customCtorCalls,
+        readBack,
       }))
-    `) as { voiceAfter: string; loadedPureChunk: boolean; badUrls: string[] }
+    `) as {
+      voiceAfter: string
+      loadedPureChunk: boolean
+      badUrls: string[]
+      isolates: boolean
+      customCtorCalls: number
+      readBack: string
+    }
 
     expect(pureUtilIsolation.voiceAfter).toBe('custom: ')
     expect(pureUtilIsolation.loadedPureChunk).toBe(true)
     expect(pureUtilIsolation.badUrls).toEqual([])
+    expect(pureUtilIsolation.isolates).toBe(true)
+    expect(pureUtilIsolation.customCtorCalls).toBeGreaterThanOrEqual(2)
+    expect(pureUtilIsolation.readBack).toBe('ok')
+
+    // Verify intermediate effect strata (z, ar, arz) load only their declared effects
+    // without pulling higher strata (Shell Wasm, snapshot/fs, or session_context voice).
+    const stratumCases: {
+      spec: string
+      expectedChunk: string
+      forbid: string[]
+    }[] = [
+      {
+        spec: '@struktoai/mirage-core/cache/file/config',
+        expectedChunk: '/_chunks/eager-z.js',
+        forbid: [
+          '/generated/mirage_',
+          '/utils/async_context.js',
+          '/workspace/snapshot/fs.js',
+          '/_chunks/eager-a',
+          '/_chunks/eager-v',
+        ],
+      },
+      {
+        spec: '@struktoai/mirage-core/commands/builtin/file_sniff',
+        expectedChunk: '/_chunks/eager-ar.js',
+        forbid: [
+          '/node_modules/zod/',
+          '/generated/mirage_shell.',
+          '/workspace/snapshot/fs.js',
+          '/_chunks/eager-v',
+        ],
+      },
+      {
+        spec: '@struktoai/mirage-core/accessor/ram',
+        expectedChunk: '/_chunks/eager-arz.js',
+        forbid: ['/generated/mirage_shell.', '/workspace/snapshot/fs.js', '/_chunks/eager-v'],
+      },
+    ]
+    for (const { spec, expectedChunk, forbid } of stratumCases) {
+      const res = runNodeJson(`
+        import { registerHooks } from 'node:module'
+        const urls = []
+        registerHooks({ load(u, c, next) { urls.push(u); return next(u, c) } })
+        const voiceMod = await import('@struktoai/mirage-core/shell/voice')
+        voiceMod.useVoice(() => 'custom: ')
+        await import(${JSON.stringify(spec)})
+        console.log(JSON.stringify({
+          voiceAfter: voiceMod.shellVoice(),
+          loadedExpected: urls.some((u) => u.endsWith(${JSON.stringify(expectedChunk)})),
+          urls,
+        }))
+      `) as { voiceAfter: string; loadedExpected: boolean; urls: string[] }
+      expect(res.voiceAfter, `${spec} overwrote useVoice`).toBe('custom: ')
+      expect(res.loadedExpected, `${spec} did not load ${expectedChunk}`).toBe(true)
+      for (const frag of forbid) {
+        expect(
+          res.urls.filter((u) => u.includes(frag)),
+          `${spec} unexpectedly loaded ${frag}`,
+        ).toEqual([])
+      }
+    }
 
     const singleCli = runNodeJson(`
       const specs = await import('@struktoai/mirage-core/commands/cli/specs')
@@ -780,6 +940,69 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         afterOpt: ['opt'],
         sameOpt: true,
       })
+
+      // Verify monotone strata splitting and valid VLQ sourcemaps on cross-chunk refs.
+      const stratOut = join(tmp, 'dist-strat')
+      const effectSrc = join(src, 'effectful.ts')
+      writeFileSync(
+        effectSrc,
+        "import { SHARED } from './shared.ts'\nglobalThis.__STRAT_RAN = (globalThis.__STRAT_RAN ?? 0) + 1\nexport const EFFECT_VAL = SHARED + 10\n",
+      )
+      writeFileSync(
+        join(dist, 'effectful.js'),
+        ts
+          .transpileModule(readFileSync(effectSrc, 'utf8'), {
+            compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+          })
+          .outputText.replaceAll('.ts', '.js'),
+      )
+      await mod.bundleEager({
+        esbuild,
+        ts,
+        pkgRoot: tmp,
+        outDir: stratOut,
+        eagerEntries: ['index.ts', 'effectful.ts'],
+        narrowEntries: ['leaf.ts'],
+        strata: [
+          { tag: 'e', match: (_f: string, _s: string[], rel: string) => rel === 'effectful.ts' },
+        ],
+        label: 'synthetic-strata',
+      })
+      assertValidSourceMap(join(stratOut, '_chunks/eager-pure.js.map'), existsSync)
+      assertValidSourceMap(join(stratOut, '_chunks/eager-e.js.map'), existsSync)
+      const stratLoaded = runNodeJson(
+        `
+        import { pathToFileURL } from 'node:url'
+        const sh = await import(pathToFileURL(${JSON.stringify(join(stratOut, 'shared.js'))}).href)
+        const ranAfterPure = globalThis.__STRAT_RAN ?? 0
+        const ef = await import(pathToFileURL(${JSON.stringify(join(stratOut, 'effectful.js'))}).href)
+        const ranAfterEffect = globalThis.__STRAT_RAN ?? 0
+        console.log(JSON.stringify({ shared: sh.SHARED, effect: ef.EFFECT_VAL, ranAfterPure, ranAfterEffect }))
+      `,
+        tmp,
+      ) as { shared: number; effect: number; ranAfterPure: number; ranAfterEffect: number }
+      expect(stratLoaded).toEqual({
+        shared: 1,
+        effect: 11,
+        ranAfterPure: 0,
+        ranAfterEffect: 1,
+      })
+
+      // Verify relative `export *` across eager modules fails with a clear message.
+      const starSrc = join(src, 'star_reexport.ts')
+      writeFileSync(starSrc, "export * from './shared.ts'\n")
+      writeFileSync(join(dist, 'star_reexport.js'), "export * from './shared.js'\n")
+      await expect(
+        mod.bundleEager({
+          esbuild,
+          ts,
+          pkgRoot: tmp,
+          outDir: join(tmp, 'dist-star'),
+          eagerEntries: ['index.ts', 'star_reexport.ts'],
+          narrowEntries: ['leaf.ts'],
+          label: 'synthetic-star',
+        }),
+      ).rejects.toThrow(/unsupported relative export \*/)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }
@@ -854,22 +1077,14 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       for (const file of jsFiles) {
         const text = readFileSync(file, 'utf8')
         expect(text, `${file} leaked mirage-entry:`).not.toContain('mirage-entry:')
+        expect(text, `${file} leaked mirage-chunk-ref:`).not.toContain('mirage-chunk-ref:')
         expect(text, `${file} leaked TS_ROOT`).not.toContain(TS_ROOT)
         expect(text, `${file} leaked POSIX TS_ROOT`).not.toContain(TS_ROOT.replaceAll('\\', '/'))
       }
       const mapFiles = listFiles(outDir, undefined, '.js.map')
       expect(mapFiles.length).toBeGreaterThan(0)
       for (const mapFile of mapFiles) {
-        const parsed = JSON.parse(readFileSync(mapFile, 'utf8')) as { sources: string[] }
-        expect(parsed.sources.length, `${mapFile} has empty sources`).toBeGreaterThan(0)
-        for (const s of parsed.sources) {
-          expect(s.length, `${mapFile} has empty source entry`).toBeGreaterThan(0)
-          expect(s.startsWith('mirage-entry:')).toBe(false)
-          expect(isAbsolute(s), `${mapFile} leaked absolute source ${s}`).toBe(false)
-          expect(cachedExists(resolve(dirname(mapFile), s)), `${mapFile} missing source ${s}`).toBe(
-            true,
-          )
-        }
+        assertValidSourceMap(mapFile, cachedExists)
       }
     }
     const asciiFiles = [

@@ -529,15 +529,29 @@ export async function bundleEager({
   const emittedJs = new Map()
   const emittedMaps = new Map()
   const asciiTargets = []
-  const normalizeOutputs = (result) => {
+  const normalizeOutputs = (result, fallbackSource = null) => {
     for (const file of result.outputFiles) {
       if (file.path.endsWith('.js.map')) {
         const map = JSON.parse(file.text)
         const mapDir = dirname(file.path)
-        map.sources = map.sources
-          .map((s) => s.replace(/^mirage-(?:entry|chunk-ref):.*$/, ''))
-          .filter((s) => s.length > 0)
-          .map((s) => (isAbsolute(s) ? toPosix(relative(mapDir, s)) : s))
+        const hasContent = Array.isArray(map.sourcesContent)
+        map.sources = map.sources.map((s, i) => {
+          if (s.startsWith('mirage-chunk-ref:')) {
+            if (hasContent) map.sourcesContent[i] = null
+            const raw = s.slice('mirage-chunk-ref:'.length)
+            return toPosix(relative(mapDir, resolve(pkgRoot, raw)))
+          }
+          if (s.startsWith('mirage-entry:')) {
+            if (hasContent) map.sourcesContent[i] = null
+            return fallbackSource ? toPosix(relative(mapDir, fallbackSource)) : ''
+          }
+          return isAbsolute(s) ? toPosix(relative(mapDir, s)) : s
+        })
+        if (hasContent && map.sourcesContent.length !== map.sources.length) {
+          throw new Error(
+            `${label}: sourcemap sources/sourcesContent length mismatch in ${file.path} (${map.sources.length} vs ${map.sourcesContent.length})`,
+          )
+        }
         emittedMaps.set(file.path, JSON.stringify(map))
       } else {
         assertPureAscii(file.contents, file.path, label)
@@ -552,6 +566,13 @@ export async function bundleEager({
   const aliasOf = (f, n) => `__m${modId.get(f)}_${n}`
   const makeStubText = (f, targetSpec) => {
     const { names, extStars } = exportInfo.get(f)
+    for (const s of extStars) {
+      if (s.startsWith('.')) {
+        throw new Error(
+          `${label}: unsupported relative export * (${JSON.stringify(s)}) in eager module ${relOf(f)}`,
+        )
+      }
+    }
     const lines = extStars.map((s) => `export * from ${JSON.stringify(s)}`)
     if (names.length > 0)
       lines.push(
@@ -668,7 +689,7 @@ export async function bundleEager({
         ),
       ],
     })
-    normalizeOutputs(chunkRes)
+    normalizeOutputs(chunkRes, bucketFiles[0])
     totalChunkBytes += Buffer.byteLength(emittedJs.get(chunkFile))
     for (const input of Object.keys(chunkRes.metafile.inputs)) {
       if (input.startsWith('mirage-')) continue

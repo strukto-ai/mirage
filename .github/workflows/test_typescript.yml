@@ -296,7 +296,7 @@ jobs:
         run: pnpm -r build
 
       # The rest-* legs build core and node without server/cli; this flag makes
-      # missing dist, server/dist, or cli/dist fail loudly in the cli leg.
+      # missing dist, server/dist, or cli/dist fail loudly in the typecheck leg.
       - name: Run Node packaging tests
         if: matrix.typecheck
         working-directory: typescript

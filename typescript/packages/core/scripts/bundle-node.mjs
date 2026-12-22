@@ -52,10 +52,13 @@ export const CORE_NARROW_ENTRIES = [
 // Explicit core deferred entries (shared with node/scripts/bundle.mjs).
 export const CORE_DEFERRED_ENTRIES = ['workspace/mount/backends.ts']
 
-// Effect strata keep pure utilities, zod-only schemas, RS-Wasm modules,
-// Shell-Wasm modules, and session_context (`useVoice`) in separate acyclic chunks.
+// Effect strata keep pure utilities, async-context / snapshot-fs top-level awaits,
+// zod-only schemas, RS-Wasm modules, Shell-Wasm modules, and session_context
+// (`useVoice`) in separate acyclic chunks.
 export const CORE_STRATA = [
   { tag: 'v', match: (_f, _specs, rel) => rel === 'context/session_context.ts' },
+  { tag: 'a', match: (_f, _specs, rel) => rel === 'utils/async_context.ts' },
+  { tag: 'f', match: (_f, _specs, rel) => rel === 'workspace/snapshot/fs.ts' },
   {
     tag: 'r',
     match: (_f, specs, rel) => rel === 'rs/module.ts' || specs.includes('#mirage-rs-wasm'),
