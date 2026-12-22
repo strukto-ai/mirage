@@ -2553,23 +2553,25 @@ export class Dispatcher {
     }
     await this.dateMade(made, false)
     if (!CALLS.has(name)) result = this.customAnswer(call, vfs.name, result)
-    // The transfer already happened, so a limit changes what the caller
-    // receives, not what the backend moved; the report above already
-    // carries the moved count.
-    // A policy may start observing this session during the lookup,
-    // cache sizing or namespace overlay. Recheck at the policy boundary.
-    if (
-      call.projected &&
-      (name === 'stat' || name === 'read_tree') &&
-      result != null &&
-      (await this.policies.wantsFor('postVfs', this.sessionId()))
-    ) {
+    if (call.projected && (name === 'stat' || name === 'read_tree') && result != null) {
+      // Make one decision for the projected row. A second scope
+      // check in complete() could suspend on a different snapshot.
+      const policies = boundary.policies
+      const generation = policies.generation
+      if (
+        !(await policies.wantsFor('postVfs', boundary.sessionId)) &&
+        policies.generation === generation
+      )
+        return result
       // Decline a held level so every child is admitted again.
       result =
         name === 'stat'
           ? this.filter(call, (await this.callBackend(call, mount, vfs, scope, mode))[0])
           : null
     }
+    // The transfer already happened, so a limit changes what the caller
+    // receives, not what the backend moved; the report above already
+    // carries the moved count.
     result = await boundary.complete(mark, call.path, call.write, result, call.issuer)
     if (DISPATCH_READ_OPS.has(name) || READ_SHORTCUT_OPS.has(name)) {
       if (

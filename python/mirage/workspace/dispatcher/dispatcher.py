@@ -3141,16 +3141,20 @@ class Dispatcher:
         await self._date_made(caller, mount, made, failed=False)
         if name not in CALLS:
             result = self._custom_answer(call, mount, result)
-        # A policy may start observing this session during the lookup,
-        # cache sizing or namespace overlay. Recheck at the policy boundary.
         if (
             call.projected
             and name in ("stat", "read_tree")
             and result is not None
-            and await registry.policies.wants_for(
-                "post_vfs", _session_id(caller)
-            )
         ):
+            # Make one decision for the projected row. A second scope
+            # check in complete() could suspend on a different snapshot.
+            policies = boundary.policies
+            generation = policies.generation
+            if (
+                not await policies.wants_for("post_vfs", boundary.session_id)
+                and policies.generation == generation
+            ):
+                return result
             call.metadata_fields = MetadataFields.ALL
             # Decline a held level so every child is admitted again.
             result = (

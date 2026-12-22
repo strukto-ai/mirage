@@ -29,6 +29,8 @@ import type { Handed, ReadDirOptions } from '../../../vfs/types.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import type { Policy } from '../../../policy/base.ts'
+import { SESSION_SCOPED, type SessionScopedMixin } from '../../../policy/mixin.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 
 it('reads the output inside the running command', async () => {
@@ -384,6 +386,57 @@ it('gives a policy installed during cache sizing a full stat', async () => {
     await ws.close()
   }
 })
+
+it.each([false, true])(
+  'checks the session once for a projected stat (install observer=%s)',
+  async (install) => {
+    const vfs = new SparseVFS()
+    const ws = new Workspace({ '/m': vfs })
+    const seen: (number | null)[] = []
+    const observer: Policy = {
+      postVfs(ctx) {
+        if (
+          ctx.call.name === 'stat' &&
+          ctx.path.virtual === '/m/empty' &&
+          ctx.result instanceof FileStat
+        )
+          seen.push(ctx.result.nlink)
+        return null
+      },
+    }
+    let checks = 0
+    const dormant: Policy & SessionScopedMixin = {
+      [SESSION_SCOPED]: true,
+      async wantsFor(method) {
+        if (method === 'postVfs' && vfs.stats.at(-1)?.[1] === BASIC) {
+          checks++
+          if (install && checks === 1) {
+            // Add an observer while this scope check is suspended.
+            await Promise.resolve().then(() => {
+              ws.policies.add(observer)
+            })
+          }
+        }
+        return false
+      },
+      postVfs() {
+        return null
+      },
+    }
+    ws.policies.add(dormant)
+    try {
+      const result = await ws.shell('stat -c %n /m/empty')
+      expect([result.exitCode, result.stdoutText]).toEqual([0, '/m/empty\n'])
+      expect(checks).toBe(1)
+      expect(seen).toEqual(install ? [3] : [])
+      const expected: [string, MetadataFields][] = [['empty', BASIC]]
+      if (install) expected.push(['empty', MetadataFields.ALL])
+      expect(vfs.stats).toEqual(expected)
+    } finally {
+      await ws.close()
+    }
+  },
+)
 
 it('falls back only for an omitted metadata batch path', async () => {
   const batches: [number | undefined, MetadataFields][] = []

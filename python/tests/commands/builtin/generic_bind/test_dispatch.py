@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+
 import pytest
 
 from mirage.cache.file.config import CacheConfig
@@ -26,6 +28,7 @@ from mirage.errors.fs import eacces, enoent
 from mirage.io import IOResult
 from mirage.policy import Policy
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.mixin import SessionScopedMixin
 from mirage.types import (
     FileRead,
     FileStat,
@@ -420,6 +423,53 @@ async def test_policy_installed_during_cache_sizing_sees_full_stat(
         assert (result.exit_code, result.stdout) == (0, b"/m/empty\n")
         assert seen == [3]
         assert vfs.stats == [("empty", _BASIC), ("empty", MetadataFields.ALL)]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("install", [False, True])
+async def test_projected_stat_checks_the_session_once(install):
+    vfs = _SparseVFS()
+    ws = Workspace({"/m": vfs})
+    seen = []
+    checks = 0
+
+    class Observe(Policy):
+        async def post_vfs(self, ctx):
+            if ctx.call.name == "stat" and ctx.path.virtual == "/m/empty":
+                seen.append(ctx.result.nlink)
+
+    class Dormant(Policy, SessionScopedMixin):
+        async def wants_for(self, method, session_id):
+            nonlocal checks
+            if (
+                method == "post_vfs"
+                and vfs.stats
+                and vfs.stats[-1][1] == _BASIC
+            ):
+                checks += 1
+                if install and checks == 1:
+                    # Add an observer while this scope check is suspended.
+                    asyncio.get_running_loop().call_soon(
+                        ws.policies.add, Observe()
+                    )
+                    await asyncio.sleep(0)
+            return False
+
+        async def post_vfs(self, ctx):
+            return None
+
+    ws.policies.add(Dormant())
+    try:
+        result = await ws.shell("stat -c %n /m/empty")
+        assert (result.exit_code, result.stdout) == (0, b"/m/empty\n")
+        assert checks == 1
+        assert seen == ([3] if install else [])
+        expected = [("empty", _BASIC)]
+        if install:
+            expected.append(("empty", MetadataFields.ALL))
+        assert vfs.stats == expected
     finally:
         await ws.close()
 
