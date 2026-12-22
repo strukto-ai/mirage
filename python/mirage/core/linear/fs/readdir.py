@@ -194,7 +194,7 @@ async def _list_issue(
     body = jsonl_bytes_by_created_at(rendered)
     # The issue key on a cached directory can predate this command.
     folder = match.vfs_path.rstrip("/")
-    if issue_key and accessor.bodies.find(f"{folder}/issue.json") is not None:
+    if issue_key and accessor.bodies.has(f"{folder}/issue.json"):
         keep(f"{folder}/comments.jsonl", body)
     comments_time = max(
         (row.get("updated_at") or "" for row in rendered), default=""

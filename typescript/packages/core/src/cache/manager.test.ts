@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { ListingBodies } from '../accessor/responses.ts'
 import { activeRecords, recordingScope } from '../observe/context.ts'
 import { OpRecord } from '../observe/record.ts'
 import type * as RecordModule from '../observe/record.ts'
@@ -1085,6 +1086,25 @@ it.each(['/data', '/nested/data'])('evicts ancestors under repeated mount %s', a
   expect((await index.listDir(`${prefix}/unrelated`)).entries).toBeDefined()
 })
 
+function listingManager(): [CacheManager, RAMFileCacheStore, ListingBodies] {
+  const cache = new RAMFileCacheStore()
+  const manager = new CacheManager(
+    cache,
+    new RAMIndexCacheStore({ ttl: 600 }),
+    '/data/',
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    false,
+    true,
+  )
+  return [manager, cache, new ListingBodies()]
+}
+
 describe('concurrent cold reads of one file', () => {
   const ENC = new TextEncoder()
   const DEC = new TextDecoder()
@@ -1131,6 +1151,27 @@ describe('concurrent cold reads of one file', () => {
     ])
     expect(fetch.calls).toBe(1)
     expect(DEC.decode((await cache.get('/data/a')) ?? new Uint8Array())).toBe('payload')
+  })
+
+  it('only cache live bytes when a caller waits for a listing fill', async () => {
+    const [manager, cache, bodies] = listingManager()
+    const release = gate()
+    const owner = commandScope(() =>
+      manager.fill(spec(), async () => {
+        bodies.collector()('a', ENC.encode('listed'))
+        const body = bodies.find('a')
+        await release.wait
+        return body
+      }),
+    )
+    const waiter = manager.fill(spec(), async () => {
+      expect(await cache.get('/data/a')).toBeNull()
+      return ENC.encode('live')
+    })
+    release.open()
+    expect(await owner).toEqual(ENC.encode('listed'))
+    expect(await waiter).toEqual(ENC.encode('live'))
+    expect(await cache.get('/data/a')).toEqual(ENC.encode('live'))
   })
 
   it('hand a joiner the token its fetch kept', async () => {
@@ -1330,6 +1371,65 @@ describe('concurrent cold reads of one file', () => {
     const next = await stream[Symbol.asyncIterator]().next()
     return next.done === true ? '' : DEC.decode(next.value)
   }
+
+  it('release fill order when the stream iterator fails to open', async () => {
+    const [manager] = listingManager()
+    const source: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator](): never {
+        throw new Error('setup failed')
+      },
+    }
+    await expect(
+      manager.fillStream(spec(), () => Promise.resolve([source, []] as const)),
+    ).rejects.toThrow('setup failed')
+    const state = manager as unknown as {
+      orders: Map<string, unknown>
+      streams: Map<string, unknown>
+    }
+    expect(state.orders.size).toBe(0)
+    expect(state.streams.size).toBe(0)
+  })
+
+  it('keep a listing stream private even when pulled after the command', async () => {
+    const [manager, cache, bodies] = listingManager()
+    async function* listed(): AsyncGenerator<Uint8Array> {
+      await Promise.resolve()
+      const body = bodies.find('a')
+      if (body !== undefined) yield body
+    }
+    const [owner] = await commandScope(() => {
+      bodies.collector()('a', ENC.encode('listed'))
+      return manager.fillStream(spec(), () => Promise.resolve([listed(), []] as const))
+    })
+    const [reader, , joined] = await manager.fillStream(spec(), new Chunks(['live']).open)
+    expect(joined).toBe(false)
+    expect(await drain(reader)).toBe('live')
+    expect(await drain(owner)).toBe('listed')
+    expect(await cache.get('/data/a')).toEqual(ENC.encode('live'))
+  })
+
+  it.each(['live', 'listed'])(
+    'keep the newest live read when the second private stream is %s',
+    async (source) => {
+      const [manager, cache, bodies] = listingManager()
+      async function* newer(): AsyncGenerator<Uint8Array> {
+        await Promise.resolve()
+        yield bodies.find('a') ?? ENC.encode('new')
+      }
+      await commandScope(async () => {
+        const [older] = await manager.fillStream(spec(), new Chunks(['old']).open)
+        if (source === 'listed') bodies.collector()('a', ENC.encode('listed'))
+        const [second, , joined] = await manager.fillStream(spec(), () =>
+          Promise.resolve([newer(), []] as const),
+        )
+        expect(joined).toBe(false)
+        expect(await drain(second)).toBe(source === 'listed' ? 'listed' : 'new')
+        expect(await cache.get('/data/a')).toEqual(source === 'listed' ? null : ENC.encode('new'))
+        expect(await drain(older)).toBe('old')
+        expect(await cache.get('/data/a')).toEqual(ENC.encode(source === 'listed' ? 'old' : 'new'))
+      })
+    },
+  )
 
   it("keep a stream joiner reading when the leader's file signal aborts", async () => {
     const [manager] = managed()

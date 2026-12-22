@@ -127,6 +127,19 @@ class PinnedHead:
     spent: bool = False
 
 
+@dataclass(slots=True)
+class ListingRead:
+    """Whether this read may use a listing and whether it did.
+
+    Args:
+        direct (bool): bypass listing bodies for a live read.
+        reused (bool): a listing supplied bytes private to this command.
+    """
+
+    direct: bool = False
+    reused: bool = False
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Caller:
     """Who makes a call, and what every check on it needs to know: the
@@ -194,6 +207,7 @@ class Caller:
         cache_manager (CacheInvalidator | None): the cache a backend's
             writes report to.
         read_facts (tuple | None): the tokens a fetch's bytes carried.
+        listing_read (ListingRead | None): the current read's listing use.
         write_context (WriteContext | None): what a conditional write is
             checked against.
         stage (Stage | None): the writes the running unit (a command, a
@@ -287,6 +301,7 @@ class Caller:
     revisions: dict[str, str] | None = None
     cache_manager: CacheInvalidator | None = None
     read_facts: tuple[str, list[tuple[bytes, str | None]]] | None = None
+    listing_read: ListingRead | None = None
     write_context: WriteContext | None = None
     stage: Stage | None = None
     landing_versions: Mapping[str, Measured | None] | None = None

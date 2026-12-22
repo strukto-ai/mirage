@@ -14,7 +14,8 @@
 
 import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
 import { soleCommandStarted } from '../cache/index/scope.ts'
-import { ReadPolicy, type ReadSpec } from '../types.ts'
+import { liveCallers, type ListingRead } from '../context/session_context.ts'
+import { type PathSpec, ReadPolicy, type ReadSpec } from '../types.ts'
 
 /**
  * Answers a client keeps of its own service, under its mount's read policy.
@@ -127,10 +128,33 @@ export class ListingBodies extends ResponseCache<string, Uint8Array> {
     }
   }
 
-  /** Read a body from this command's listing, if still trusted. */
-  find(key: string): Uint8Array | undefined {
+  /** Check membership without attributing bytes to a read. */
+  has(key: string): boolean {
+    const started = soleCommandStarted()
+    return started !== null && this.started === started && this.kept(key) !== undefined
+  }
+
+  /** A read outside the file cache has no owner. Ignore unrelated fills,
+   * but fetch live for a direct read or two possible owners of this path. */
+  find(key: string, path?: PathSpec): Uint8Array | undefined {
     const started = soleCommandStarted()
     if (started === null || this.started !== started) return undefined
-    return this.kept(key)?.value.slice()
+    const kept = this.kept(key)
+    if (kept === undefined) return undefined
+    let owner: ListingRead | null = null
+    for (const { listingRead } of liveCallers()) {
+      if (listingRead === null) continue
+      if (
+        path !== undefined &&
+        listingRead.path !== undefined &&
+        listingRead.path !== path.virtual
+      ) {
+        continue
+      }
+      if (listingRead.direct || (owner !== null && owner !== listingRead)) return undefined
+      owner = listingRead
+    }
+    if (owner !== null) owner.reused = true
+    return kept.value.slice()
   }
 }
