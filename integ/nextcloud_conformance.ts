@@ -19,7 +19,10 @@ import { inspect } from 'node:util'
 import { ensureStream } from '@struktoai/mirage-core/io/stream'
 import { CapacityState, FileType, PathSpec, type FileStat } from '@struktoai/mirage-core/types'
 import { NextcloudVFS } from '@struktoai/mirage-node'
-import { parser, records } from '../typescript/packages/node/src/core/nextcloud/search/response.ts'
+import {
+  parseXml,
+  records,
+} from '../typescript/packages/node/src/core/nextcloud/search/response.ts'
 import { start } from '../world/typescript/src/engine/index.ts'
 import { nextcloudSim } from '../world/typescript/src/sims/nextcloud/sim.ts'
 
@@ -95,8 +98,8 @@ async function send(
   return { headers: response.headers, body: content }
 }
 
-function multistatus(body: string): Record<string, unknown>[] {
-  const parsed = parser.parse(body) as { multistatus?: unknown }
+async function multistatus(body: string): Promise<Record<string, unknown>[]> {
+  const parsed = (await parseXml(body)) as { multistatus?: unknown }
   assert(parsed.multistatus !== undefined, 'expected DAV multistatus')
   return records(parsed.multistatus).flatMap((group) => records(group.response))
 }
@@ -110,9 +113,9 @@ function properties(row: Record<string, unknown>, status = 200): Record<string, 
   )
 }
 
-function localHrefs(target: Endpoint, body: string): string[] {
+async function localHrefs(target: Endpoint, body: string): Promise<string[]> {
   const root = decodeURIComponent(new URL(fileUrl(target)).pathname)
-  return multistatus(body).map((row) => {
+  return (await multistatus(body)).map((row) => {
     assert.equal(typeof row.href, 'string', 'DAV response must carry an href')
     const path = decodeURIComponent(new URL(String(row.href), target.dav).pathname)
     assert(path === root || path.startsWith(`${root}/`), `out-of-scope href ${path}`)
@@ -120,8 +123,8 @@ function localHrefs(target: Endpoint, body: string): string[] {
   })
 }
 
-function onlyProperties(body: string, status = 200): Record<string, unknown> {
-  const [row, extra] = multistatus(body)
+async function onlyProperties(body: string, status = 200): Promise<Record<string, unknown>> {
+  const [row, extra] = await multistatus(body)
   assert(row !== undefined && extra === undefined, 'expected one DAV response')
   return properties(row, status)
 }
@@ -201,20 +204,24 @@ async function fileMetadata(target: Endpoint): Promise<void> {
       )
     ).body
   const root = fileUrl(target, '/')
-  assert.deepEqual(localHrefs(target, await find(root, '0')), ['/'])
+  assert.deepEqual(await localHrefs(target, await find(root, '0')), ['/'])
   const emptyResult = await find(`${empty}/`, '1')
-  assert.deepEqual(localHrefs(target, emptyResult), ['/empty'])
-  assert.deepEqual(onlyProperties(emptyResult).resourcetype, { collection: '' })
+  assert.deepEqual(await localHrefs(target, emptyResult), ['/empty'])
+  assert.deepEqual((await onlyProperties(emptyResult)).resourcetype, { collection: '' })
   const nested = 'nested'
   await send(target, 'PUT', `${empty}/nested`, 201, {}, nested)
-  assert.deepEqual(localHrefs(target, await find(root, '1')).sort(), ['/', '/empty', `/${name}`])
+  assert.deepEqual((await localHrefs(target, await find(root, '1'))).sort(), [
+    '/',
+    '/empty',
+    `/${name}`,
+  ])
   const fileResult = await find(file, '1')
-  assert.deepEqual(localHrefs(target, fileResult), [`/${name}`])
-  const fileProps = onlyProperties(fileResult)
+  assert.deepEqual(await localHrefs(target, fileResult), [`/${name}`])
+  const fileProps = await onlyProperties(fileResult)
   assert.equal(fileProps.resourcetype, '')
   assert.equal(fileProps.getcontentlength, String(CONTENT.length))
   assert.deepEqual(fileProps.checksums, { checksum: CHECKSUM })
-  assert.deepEqual(onlyProperties(await find(`${root}/${encoded}`, '0')), fileProps)
+  assert.deepEqual(await onlyProperties(await find(`${root}/${encoded}`, '0')), fileProps)
   await send(target, 'PROPFIND', missing, 404, { Depth: '0' })
 
   const quota = async (url: string): Promise<Record<string, unknown>> =>
@@ -266,9 +273,9 @@ async function fileMetadata(target: Endpoint): Promise<void> {
   assert.notEqual(changed.headers.get('etag'), etag)
   assert.equal(changed.body, 'changed')
   const changedProperties = await find(file, '0')
-  const clearedChecksum = onlyProperties(changedProperties).checksums
+  const clearedChecksum = (await onlyProperties(changedProperties)).checksums
   assert.equal(clearedChecksum, undefined)
-  assert.equal(onlyProperties(changedProperties, 404).checksums, '')
+  assert.equal((await onlyProperties(changedProperties, 404)).checksums, '')
 }
 
 async function copyAndMove(target: Endpoint): Promise<void> {
@@ -334,7 +341,7 @@ async function preconditions(target: Endpoint): Promise<void> {
   await send(target, 'PUT', leaf, 201, {}, 'keep')
   await send(target, 'PROPPATCH', parent, 412, { ...XML, ...STALE }, patchTime(BACKDATED))
   const { body } = await send(target, 'PROPPATCH', parent, 207, XML, patchTime(BACKDATED))
-  assert.equal(onlyProperties(body).lastmodified, '')
+  assert.equal((await onlyProperties(body)).lastmodified, '')
   const metadata = async (url: string): Promise<Record<string, unknown>> =>
     onlyProperties(
       (
@@ -361,11 +368,11 @@ async function preconditions(target: Endpoint): Promise<void> {
     const ancestors = url === leaf ? [child, parent, root] : [parent, root]
     for (const ancestor of ancestors) {
       const patch = await send(target, 'PROPPATCH', ancestor, 207, XML, patchTime(BACKDATED))
-      assert.equal(onlyProperties(patch.body).lastmodified, '')
+      assert.equal((await onlyProperties(patch.body)).lastmodified, '')
     }
     const before = await Promise.all(ancestors.map(metadata))
     const patch = await send(target, 'PROPPATCH', url, 207, XML, patchTime(time))
-    assert.equal(onlyProperties(patch.body).lastmodified, '')
+    assert.equal((await onlyProperties(patch.body)).lastmodified, '')
     assert.equal((await metadata(url)).getlastmodified, time.toUTCString())
     const after = await Promise.all(ancestors.map(metadata))
     for (const [index, { getetag, getlastmodified }] of after.entries()) {
@@ -439,12 +446,14 @@ async function search(target: Endpoint): Promise<void> {
   const scope = `/${decodeURIComponent(target.scope)}/${target.folder}${root}`
   const request = (suffix: string, offset: number, status: number): Promise<Reply> =>
     send(target, 'SEARCH', target.dav, status, XML, searchBody(scope + suffix, offset))
-  assert.deepEqual(localHrefs(target, (await request('', 0, 207)).body), [
+  assert.deepEqual(await localHrefs(target, (await request('', 0, 207)).body), [
     '/search/a-top',
     '/search/b-sub',
   ])
-  assert.deepEqual(localHrefs(target, (await request('', 2, 207)).body), ['/search/b-sub/c-nested'])
-  assert.deepEqual(localHrefs(target, (await request('', 4, 207)).body), [])
+  assert.deepEqual(await localHrefs(target, (await request('', 2, 207)).body), [
+    '/search/b-sub/c-nested',
+  ])
+  assert.deepEqual(await localHrefs(target, (await request('', 4, 207)).body), [])
   await request('/missing', 0, 404)
   await request('/a-top', 0, 500)
 }

@@ -38,7 +38,6 @@ from mirage.commands.cli.types import CLI, StructuredSource
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import run_blocking
 from mirage.core.disk.utils import open_regular
-from mirage.core.graphql.spec import build_source
 from mirage.core.graphql.types import GraphQLSource
 from mirage.core.openapi.types import (
     OpenAPIBinding,
@@ -454,6 +453,10 @@ def cli_spec_from_entry(
     if ToolKey.GRAPHQL in entry:
         if config is None:
             config = _saved_tool_config(entry)
+        from mirage.core.graphql.spec import (  # noqa: PLC0415 - cold start
+            build_source,
+        )
+
         return build_source(
             entry[ToolKey.GRAPHQL], (config or {}).get("schema_sdl")
         )

@@ -20,7 +20,6 @@ import { functionsCli } from './commands/cli/functions/build.ts'
 import { mcpSource } from './commands/cli/mcp/build.ts'
 import { MCPToolsError } from './commands/cli/mcp/errors.ts'
 import { parseMCPConfig, type MCPConfig } from './core/mcp/config.ts'
-import { buildSource as buildGraphQLSource } from './core/graphql/spec.ts'
 import { discoverSource as discoverOpenAPISource } from './commands/cli/openapi/index.ts'
 import type { OpenAPISource } from './core/openapi/types.ts'
 import { OpenAPISpecError } from './core/openapi/errors.ts'
@@ -1445,6 +1444,10 @@ async function registrations(
         throw named(name, error)
       }
     } else if (source.graphql !== undefined) {
+      const { buildSource: buildGraphQLSource } = await abortable(
+        import('./core/graphql/spec.ts'),
+        signal,
+      )
       spec = buildGraphQLSource(source.graphql, config.schema_sdl ?? config.schemaSdl)
     } else {
       spec = await cliEntry(key, block, host)

@@ -76,7 +76,7 @@ export async function createS3Client(config: S3Config): Promise<S3Client> {
   options.requestHandler = {
     connectionTimeout: (config.timeout ?? DEFAULT_TIMEOUT) * 1000,
     requestTimeout: (config.timeout ?? DEFAULT_TIMEOUT) * 1000,
-    ...(config.httpAgentProvider !== undefined ? config.httpAgentProvider() : {}),
+    ...(config.httpAgentProvider !== undefined ? await config.httpAgentProvider() : {}),
   }
   return new mod.S3Client(options)
 }

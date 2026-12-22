@@ -302,6 +302,11 @@ jobs:
           ./python/.venv/bin/python scripts/check_cli_cold_start.py --selftest
           ./python/.venv/bin/python scripts/check_cli_cold_start.py
 
+      - name: SDK cold start
+        run: |
+          ./python/.venv/bin/python scripts/check_sdk_cold_start.py --selftest
+          ./python/.venv/bin/python scripts/check_sdk_cold_start.py
+
       # The docs build parses frontmatter as YAML and stops on the first page
       # it cannot read, so an unquoted description holding ": " fails the
       # deploy with no local signal at all.

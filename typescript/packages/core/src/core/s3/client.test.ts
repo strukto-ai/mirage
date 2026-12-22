@@ -55,6 +55,19 @@ describe('S3 client', () => {
     client.destroy()
   })
 
+  it('forwards async runtime-provided agents into the request handler', async () => {
+    const agents = makeAgents()
+    const client = await createS3Client({
+      bucket: 'b',
+      httpAgentProvider: () => Promise.resolve(agents),
+    })
+    const resolved = await resolvedHandlerConfig(client)
+    const httpAgent = (await resolved.httpAgentProvider?.()) ?? resolved.httpAgent
+    expect(httpAgent).toBe(agents.httpAgent)
+    expect(resolved.httpsAgent).toBe(agents.httpsAgent)
+    client.destroy()
+  })
+
   // Every S3 op destroys its own client when it finishes. Agents must therefore
   // be per-client: a shared pair would let one op's cleanup tear down sockets a
   // concurrent op is still using (e.g. `ls -l`, which stats entries in parallel).

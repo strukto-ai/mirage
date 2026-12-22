@@ -53,7 +53,6 @@ from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import on_loop, run_blocking
-from mirage.config import build_tool_entries
 from mirage.connections.registry import ConnectionRegistry
 from mirage.connections.types import Connection
 from mirage.context import (
@@ -1758,6 +1757,10 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
+        from mirage.config import (  # noqa: PLC0415 - cold start
+            build_tool_entries,
+        )
+
         entries = await self._registering(
             build_tool_entries(
                 tools,

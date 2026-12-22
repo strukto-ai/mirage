@@ -24,7 +24,6 @@ import { NAME as MCP_NAME } from '../../commands/cli/mcp/constants.ts'
 import type { MCPSource } from '../../commands/cli/mcp/types.ts'
 import { NAME as OPENAPI_NAME } from '../../commands/cli/openapi/constants.ts'
 import { GraphQLConfig } from '../../core/graphql/config.ts'
-import { buildSource } from '../../core/graphql/spec.ts'
 import { MCPConfig } from '../../core/mcp/config.ts'
 import { OpenAPIConfig } from '../../core/openapi/config.ts'
 import type { Location } from '../../core/openapi/types.ts'
@@ -325,10 +324,10 @@ function savedToolConfig(entry: CLISnapshot): CLISnapshot['config'] {
  * carried to the selector, which would report the workspace's machines
  * for a language that never existed.
  */
-function cliSpecFromEntry(
+async function cliSpecFromEntry(
   entry: CLISnapshot,
   config = savedToolConfig(entry),
-): ToolRegistration['spec'] {
+): Promise<ToolRegistration['spec']> {
   const source = entry.mcp
   if (source !== undefined) {
     const server: MCPSource = {
@@ -349,8 +348,10 @@ function cliSpecFromEntry(
     return server
   }
   if (entry.functions !== undefined) return functionsCli(entry.functions)
-  if (entry.graphql !== undefined)
+  if (entry.graphql !== undefined) {
+    const { buildSource } = await import('../../core/graphql/spec.ts')
     return buildSource(entry.graphql, config?.schema_sdl ?? config?.schemaSdl)
+  }
   const described = entry.openapi
   if (described !== undefined) {
     return {
@@ -585,7 +586,7 @@ export async function resolveToolOverrides(
     const [spec, config] = Array.isArray(override) ? override : [null, override]
     if (config === null || !configHoldsPointer(config)) continue
     const entry = entries.get(name)
-    const restored = spec ?? (entry === undefined ? name : cliSpecFromEntry(entry))
+    const restored = spec ?? (entry === undefined ? name : await cliSpecFromEntry(entry))
     const cli = typeof restored === 'string' ? cliSpecFor(restored) : restored
     const source = cli instanceof CLI ? cli.source : cli
     if (
@@ -625,12 +626,12 @@ export async function resolveToolOverrides(
   return Object.fromEntries(pairs)
 }
 
-export function buildMountArgs(
+export async function buildMountArgs(
   state: WorkspaceStateDict,
   overrides: Record<string, BaseVFS | Mount> = {},
   toolOverrides: ToolOverrides = {},
   userOverrides?: ReadonlySet<string>,
-): MountArgs {
+): Promise<MountArgs> {
   checkFormatVersion(state)
   const normalized: Record<string, BaseVFS | Mount> = {}
   for (const [prefix, vfs] of Object.entries(overrides)) {
@@ -785,7 +786,7 @@ export function buildMountArgs(
     // directly installed (never registry-named) spec survives the
     // round trip like a shared live VFS.
     const config = Array.isArray(override) ? override[1] : (override ?? savedToolConfig(e))
-    const spec = Array.isArray(override) ? override[0] : cliSpecFromEntry(e, config)
+    const spec = Array.isArray(override) ? override[0] : await cliSpecFromEntry(e, config)
     if (
       (typeof spec === 'string' || spec instanceof CLI) &&
       e.code_mode === undefined &&

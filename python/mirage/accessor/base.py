@@ -19,7 +19,6 @@ from typing import Any, Self
 from pydantic import BaseModel
 
 from mirage.accessor.responses import ResponseCache
-from mirage.core.api.client import SessionPool
 from mirage.core.api.constants import DEFAULT_TIMEOUT
 from mirage.core.api.oauth import TokenManager
 from mirage.types import JsonValue, ReadSpec
@@ -146,6 +145,10 @@ class SessionAccessor(Accessor):
         *,
         retry_connection: bool = True,
     ) -> None:
+        from mirage.core.api.client import (  # noqa: PLC0415 - cold start
+            SessionPool,
+        )
+
         self.pool = SessionPool(
             timeout=timeout, retry_connection=retry_connection
         )

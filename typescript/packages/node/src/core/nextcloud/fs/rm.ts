@@ -6,7 +6,7 @@ import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
 import { ATTEMPTS, FENCE, MTIME_PROPFIND } from '../constants.ts'
 import { answered, davRequest, davUrl } from '../dav.ts'
 import { mtimePatch } from './set_attrs.ts'
-import { parser, records } from '../search/response.ts'
+import { parseXml, records } from '../search/response.ts'
 import type { XmlElement } from '../search/types.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
@@ -40,7 +40,7 @@ export async function survey(
   )
   if (response.status !== 207) throw failure(path, response.status)
   const own = rstripSlash(decodeURIComponent(new URL(url).pathname))
-  const tree = parser.parse(await response.text()) as XmlElement
+  const tree = (await parseXml(await response.text())) as XmlElement
   let child = false
   let modified: string | null = null
   for (const entry of records(tree.multistatus).flatMap((m) => records(m.response))) {
@@ -87,7 +87,7 @@ export async function settle(
   const response = await retime(accessor, path, modified, new Date(now.getTime() - FENCE))
   return (
     response.status === 207 &&
-    answered(parser.parse(await response.text()) as XmlElement, 'lastmodified') !== null
+    answered((await parseXml(await response.text())) as XmlElement, 'lastmodified') !== null
   )
 }
 

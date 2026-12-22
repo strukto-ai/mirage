@@ -20,8 +20,6 @@ from dataclasses import replace
 from typing import Any, Literal
 from urllib.parse import unquote
 
-import yaml
-
 from mirage.core.openapi.constants import (
     COOKIE_NAME,
     LITERAL_KEYS,
@@ -46,7 +44,6 @@ from mirage.core.openapi.types import (
 )
 from mirage.types import JsonValue
 from mirage.utils.naming import slug
-from mirage.utils.yaml import parse_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +68,10 @@ def load_document(text: str) -> dict[str, Any]:
         if not isinstance(document, dict):
             raise OpenAPISpecError("the spec is not a JSON or YAML mapping")
         return document
+    import yaml  # noqa: PLC0415 - cold start
+
+    from mirage.utils.yaml import parse_yaml  # noqa: PLC0415 - cold start
+
     try:
         document = parse_yaml(text)
     except yaml.YAMLError as error:
