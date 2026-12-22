@@ -13,8 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
+import re
 from collections.abc import Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from mirage.core.generic.types import (
     ELSE_PLACE,
@@ -70,6 +71,7 @@ from mirage.utils.stat_view import (
 
 _ACCESS_BITS = {"r": 0o400, "w": 0o200, "x": 0o100}
 _PERMISSION_BITS = 0o7777
+_NON_LITERAL_CHARACTER = re.compile(r"[^A-Za-z0-9._/-]")
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +135,9 @@ def bind_tree(
     if isinstance(node, And):
         return And([bind_tree(kid, prefix, root, raw) for kid in node.kids])
     if isinstance(node, Or):
-        return Or([bind_tree(kid, prefix, root, raw) for kid in node.kids])
+        return _group_literal_arms(
+            [bind_tree(kid, prefix, root, raw) for kid in node.kids]
+        )
     return node
 
 
@@ -147,6 +151,56 @@ def shown_path(node: Path | Regex, key: str) -> str:
     """
     shown = display_path(node.prefix, key)
     return respell_one(shown, node.root, node.raw) if node.root else shown
+
+
+@dataclass(frozen=True, slots=True)
+class _LiteralOr(Or):
+    _first: Name | Path
+    _literals: frozenset[str]
+
+    def matches(self, entry: FindEntry) -> bool:
+        first = self._first
+        text = (
+            shown_path(first, entry.key)
+            if isinstance(first, Path)
+            else entry.name
+        )
+        return (text.lower() if first.icase else text) in self._literals
+
+
+def _group_literal_arms(kids: list[PredNode]) -> Or:
+    """Group adjacent literal tests of the same bound subject and case mode."""
+    grouped: list[PredNode] = []
+    run: list[Name | Path] = []
+
+    def flush() -> None:
+        if len(run) < 2:
+            grouped.extend(run)
+        else:
+            first = run[0]
+            literals = frozenset(
+                kid.pattern.lower() if first.icase else kid.pattern
+                for kid in run
+            )
+            grouped.append(_LiteralOr(list(run), first, literals))
+        run.clear()
+
+    for kid in kids:
+        if not isinstance(kid, (Name, Path)) or _NON_LITERAL_CHARACTER.search(
+            kid.pattern
+        ):
+            flush()
+            grouped.append(kid)
+            continue
+        if run and (
+            type(kid) is not type(run[0]) or kid.icase != run[0].icase
+        ):
+            flush()
+        run.append(kid)
+    flush()
+    if len(grouped) == 1 and isinstance(grouped[0], _LiteralOr):
+        return grouped[0]
+    return Or(grouped)
 
 
 def _glob(text: str, pattern: str, icase: bool) -> bool:
@@ -340,6 +394,8 @@ def evaluate(node: PredNode, entry: FindEntry, effects: Effects) -> bool:
                 return True
         return True
     if isinstance(node, Or):
+        if isinstance(node, _LiteralOr) and not effects.quit:
+            return node.matches(entry)
         mark = len(effects.deferred)
         for kid in node.kids:
             before = len(effects.deferred)
@@ -521,6 +577,8 @@ def without_prune(node: PredNode) -> PredNode:
         return Not(without_prune(node.kid))
     if isinstance(node, And):
         return And([without_prune(kid) for kid in node.kids])
+    if isinstance(node, _LiteralOr):
+        return node
     if isinstance(node, Or):
         return Or([without_prune(kid) for kid in node.kids])
     return node
@@ -542,6 +600,8 @@ def time_tests_failing(node: PredNode) -> PredNode:
         return Not(time_tests_failing(node.kid))
     if isinstance(node, And):
         return And([time_tests_failing(kid) for kid in node.kids])
+    if isinstance(node, _LiteralOr):
+        return node
     if isinstance(node, Or):
         return Or([time_tests_failing(kid) for kid in node.kids])
     return node
