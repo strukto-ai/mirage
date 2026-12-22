@@ -652,8 +652,8 @@ class Keys extends BaseVFS {
   override readonly name: string = 'keys'
   override readonly sizesAlwaysKnown = true
   override readonly soleWriter: boolean = true
-  override reusesListingStats(): boolean {
-    return true
+  override listingStatVersion(): number {
+    return 0
   }
   override readonly handed = { read: ['entry'] } as const
   readonly calls: [string, string][] = []

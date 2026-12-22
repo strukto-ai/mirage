@@ -193,13 +193,16 @@ class SqlVFS(BaseVFS):
         return f"{self.name}:{self.accessor.driver.location}{folder}"
 
     @property
-    def reuses_listing_stats(self) -> bool:
-        # A borrowed driver can serve another mount in this process.
-        return (
+    def listing_stat_version(self) -> int | None:
+        # Another workspace can borrow even an owned in-memory driver.
+        # Its writes advance the driver counter outside our change log.
+        if (
             self._owns_driver
             and self.accessor.driver.exclusive
             and getattr(self.stat, "__func__", None) is SqlVFS.stat
-        )
+        ):
+            return self.accessor.read_version()
+        return None
 
     @overload
     async def readdir(self, path: PathSpec) -> list[FileStat]: ...

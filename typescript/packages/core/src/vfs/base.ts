@@ -427,13 +427,13 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   /**
-   * Whether a zero-TTL walk may use listing rows in place of stat.
-   * The mount also requires soleWriter. Opt in only when skipping
-   * per-child stat calls preserves their metadata and errors.
-   * Individual rows can still decline in listedStat.
+   * Return null to require stat, or a version for a zero-TTL walk.
+   * A sole writer can reuse rows that preserve stat metadata and errors
+   * while this version is unchanged. Return zero if workspace events
+   * cover every write. Individual rows can decline in listedStat.
    */
-  reusesListingStats(): boolean {
-    return false
+  listingStatVersion(): number | null {
+    return null
   }
 
   /** Return the same row if it answers stat, or null to ask the backend. Mirrors Python's `listed_stat`. */

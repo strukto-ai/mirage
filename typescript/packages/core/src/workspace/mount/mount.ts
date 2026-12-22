@@ -1940,7 +1940,7 @@ export class MountEntry {
       if (this.index.ttl > 0) return this.level(scope.virtual, limit, advice, access)
       // Only a sole writer can invalidate held rows for every change.
       // A separate writer can replace a child after readdir returns.
-      if (this.revisions.size > 0 || !this.vfs.soleWriter || !this.vfs.reusesListingStats())
+      if (this.revisions.size > 0 || !this.vfs.soleWriter || this.vfs.listingStatVersion() === null)
         return null
       // Keep the normal listing lock and limits, returning the fetched
       // rows to this walk even when the index expires them immediately.

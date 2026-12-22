@@ -170,9 +170,13 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     return sqlReadTree(this.accessor, path, handed?.limit)
   }
 
-  override reusesListingStats(): boolean {
-    // A borrowed driver can serve another mount in this process.
-    return this.ownsDriver && this.accessor.driver.exclusive && this.stat === SqlVFS.prototype.stat
+  override listingStatVersion(): number | null {
+    // Another workspace can borrow even an owned in-memory driver.
+    // Its writes advance the driver counter outside our change log.
+    const { driver } = this.accessor
+    if (this.ownsDriver && driver.exclusive && this.stat === SqlVFS.prototype.stat)
+      return driver.readVersion ?? null
+    return null
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]>

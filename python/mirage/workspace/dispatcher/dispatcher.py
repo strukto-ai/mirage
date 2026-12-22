@@ -2193,6 +2193,7 @@ class Dispatcher:
                 registry.version,
                 registry.changes.count,
                 namespace.symlink_targets(),
+                mount.vfs.listing_stat_version,
             )
             if name == "read_tree"
             and kwargs.get("level")
@@ -2289,7 +2290,9 @@ class Dispatcher:
         if level_state is not None and result is not None:
             # Recheck the listed directory before each use. A link above
             # it can redirect the walk without touching the old target.
-            policy_generation, mount_version, count, links = level_state
+            policy_generation, mount_version, count, links, version = (
+                level_state
+            )
             listed = (call.path.virtual,)
             vis = call.vis
             session_id = _session_id(caller)
@@ -2304,6 +2307,8 @@ class Dispatcher:
                     and policies.generation == policy_generation
                     and registry.version == mount_version
                     and namespace.symlink_targets() is links
+                    and version is not None
+                    and mount.vfs.listing_stat_version == version
                     and not registry.changes.reached_since(count, listed)
                     and caller.visibility is vis
                 )

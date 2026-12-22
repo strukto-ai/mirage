@@ -78,8 +78,10 @@ class RAMVFS(BaseVFS):
         return files.held if isinstance(files, RAMFiles) else 0
 
     @property
-    def reuses_listing_stats(self) -> bool:
-        return getattr(self.stat, "__func__", None) is RAMVFS.stat
+    def listing_stat_version(self) -> int | None:
+        return (
+            0 if getattr(self.stat, "__func__", None) is RAMVFS.stat else None
+        )
 
     async def readdir(self, path: PathSpec) -> list[FileStat]:
         return await _readdir(self.accessor, path)

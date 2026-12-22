@@ -133,8 +133,10 @@ class DiskVFS(BaseVFS):
         )
 
     @property
-    def reuses_listing_stats(self) -> bool:
-        return getattr(self.stat, "__func__", None) is DiskVFS.stat
+    def listing_stat_version(self) -> int | None:
+        return (
+            0 if getattr(self.stat, "__func__", None) is DiskVFS.stat else None
+        )
 
     async def readdir(self, path: PathSpec) -> DirListing:
         return await _readdir(self.accessor, path)

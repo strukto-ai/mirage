@@ -3156,7 +3156,7 @@ class MountEntry:
             if (
                 self.revisions
                 or not self.vfs.sole_writer
-                or not self.vfs.reuses_listing_stats
+                or self.vfs.listing_stat_version is None
             ):
                 return None
             # Use the normal listing path, including its lock and read

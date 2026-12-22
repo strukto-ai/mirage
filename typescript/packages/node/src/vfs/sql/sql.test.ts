@@ -2082,27 +2082,29 @@ describe('SqlVFS', () => {
     }
   })
 
-  it.each(['file', 'driver'])(
-    'a zero-TTL walk sees a second writer after listing a shared %s',
+  it.each(['file', 'driver', 'owner', 'late-borrower'])(
+    'a zero-TTL walk sees a second writer after listing (%s)',
     async (kind) => {
       const driver = kind === 'driver' ? new SqliteDriver() : null
-      const options = driver === null ? { path: join(dir, 'shared.db') } : { driver }
-      const first = new SqlVFS(options)
-      const second = new SqlVFS(options)
+      const file = kind === 'file' ? { path: join(dir, 'shared.db') } : {}
+      const first = new SqlVFS(driver === null ? file : { driver })
+      const shared = kind === 'file' ? file : { driver: first.accessor.driver }
+      let second = kind === 'late-borrower' ? null : new SqlVFS(shared)
       const ws = new Workspace({ '/work': first }, { index: { ttl: 0 } })
       try {
         await first.write(at('/f'), enc.encode('x'))
         const readdir = first.readdir.bind(first)
         vi.spyOn(first, 'readdir').mockImplementationOnce(async (path, options) => {
           const rows = await readdir(path, options)
+          second ??= new SqlVFS(shared)
           await second.write(at('/f'), enc.encode('new bytes'))
           return rows
         })
         const result = await ws.shell('find /work -maxdepth 1 -type f -size 9c')
         expect([result.exitCode, result.stdoutText]).toEqual([0, '/work/f\n'])
       } finally {
+        await second?.close()
         await ws.close()
-        await second.close()
         await driver?.close()
       }
     },

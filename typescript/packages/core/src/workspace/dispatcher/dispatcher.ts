@@ -1696,6 +1696,7 @@ export class Dispatcher {
             mounts: this.namespace.registry.version,
             count: this.namespace.registry.changes.count,
             links: this.namespace.symlinkTargets(),
+            version: owner.vfs.listingStatVersion(),
           }
         : undefined
     if (owner !== null) {
@@ -1800,6 +1801,8 @@ export class Dispatcher {
           this.policies.generation !== levelState.policies ||
           this.namespace.registry.version !== levelState.mounts ||
           this.namespace.symlinkTargets() !== levelState.links ||
+          levelState.version === null ||
+          vfs.listingStatVersion() !== levelState.version ||
           this.namespace.registry.changes.reachedSince(levelState.count, listed)
         )
           return false
