@@ -54,10 +54,12 @@ export interface PinRow {
 const CHANNEL =
   'SELECT tenant, id, name, kind, created, isArchived, isPrivate, dmUserId, topic, purpose, ' +
   'membersJson, isMember, seq FROM Channel'
-const USER = 'SELECT tenant, id, name, realName, email, isBot, deleted, seq FROM User'
+const USER =
+  'SELECT tenant, id, name, realName, email, isBot, deleted, displayName, tz, isAdmin, seq FROM User'
+// Its first `?` is now in seconds: a scheduled message is there once it is due.
 const MESSAGE =
   'SELECT tenant, channelId, ts, userId, text, type, subtype, threadTs, reactionsJson, seq ' +
-  'FROM (SELECT * FROM Message WHERE postAt IS NULL OR postAt <= unixepoch())'
+  'FROM (SELECT * FROM Message WHERE postAt IS NULL OR postAt <= ?)'
 const FILE =
   'SELECT tenant, id, channelId, messageTs, name, title, mimetype, filetype, size, timestamp, ' +
   'content, contentPath, blob, seq FROM SlackFile'
@@ -82,8 +84,15 @@ function toChannel(row: Flags<ChannelRow, 'isArchived' | 'isPrivate' | 'isMember
   }
 }
 
-function toUser(row: Flags<UserRow, 'isBot' | 'deleted'>): UserRow {
-  return { ...row, isBot: row.isBot === 1, deleted: row.deleted === 1 }
+type StoredUser = Flags<UserRow, 'isBot' | 'deleted' | 'isAdmin'>
+
+function toUser(row: StoredUser): UserRow {
+  return {
+    ...row,
+    isBot: row.isBot === 1,
+    deleted: row.deleted === 1,
+    isAdmin: row.isAdmin === 1,
+  }
 }
 
 // Throws when nothing matched.
@@ -142,25 +151,17 @@ export async function channelsMatching(
 }
 
 export async function users(db: Db, tenant: string): Promise<UserRow[]> {
-  return all<Flags<UserRow, 'isBot' | 'deleted'>>(
-    db,
-    `${USER} WHERE tenant = ? ORDER BY id`,
-    tenant,
-  ).map(toUser)
+  return all<StoredUser>(db, `${USER} WHERE tenant = ? ORDER BY id`, tenant).map(toUser)
 }
 
 export async function userById(db: Db, tenant: string, id: string): Promise<UserRow | null> {
-  const row = one<Flags<UserRow, 'isBot' | 'deleted'>>(
-    db,
-    `${USER} WHERE tenant = ? AND id = ?`,
-    tenant,
-    id,
-  )
+  const row = one<StoredUser>(db, `${USER} WHERE tenant = ? AND id = ?`, tenant, id)
   return row === null ? null : toUser(row)
 }
 
 export async function messageAt(
   db: Db,
+  now: number,
   tenant: string,
   channelId: string,
   ts: string,
@@ -168,15 +169,24 @@ export async function messageAt(
   return one<MessageRow>(
     db,
     `${MESSAGE} WHERE tenant = ? AND channelId = ? AND ts = ?`,
+    now,
     tenant,
     channelId,
     ts,
   )
 }
 
+// Whether the channel holds a message at `ts`, even one messageAt leaves out as
+// still scheduled.
+export function tsTaken(db: Db, tenant: string, channelId: string, ts: string): boolean {
+  const held = 'SELECT 1 FROM Message WHERE tenant = ? AND channelId = ? AND ts = ?'
+  return one(db, held, tenant, channelId, ts) !== null
+}
+
 // The root and every reply naming it, oldest first.
 export async function threadOf(
   db: Db,
+  now: number,
   tenant: string,
   channelId: string,
   root: string,
@@ -184,6 +194,7 @@ export async function threadOf(
   return all<MessageRow>(
     db,
     `${MESSAGE} WHERE tenant = ? AND channelId = ? AND (ts = ? OR threadTs = ?) ORDER BY ts`,
+    now,
     tenant,
     channelId,
     root,
@@ -209,6 +220,7 @@ const BOUND_OPS: [keyof TsBounds, string][] = [
 // `bounds` and from `from` on when a cursor named one.
 export async function historyOf(
   db: Db,
+  now: number,
   tenant: string,
   channelId: string,
   bounds: TsBounds,
@@ -223,7 +235,7 @@ export async function historyOf(
     'channelId = ?',
     "(threadTs IS NULL OR threadTs = ts OR subtype = 'thread_broadcast')",
   ]
-  const params: SQLInputValue[] = [tenant, channelId]
+  const params: SQLInputValue[] = [now, tenant, channelId]
   for (const [key, op] of BOUND_OPS) {
     const value = bounds[key]
     if (value === undefined) continue
@@ -242,25 +254,21 @@ export async function historyOf(
   )
 }
 
-export async function messagesBy(
-  db: Db,
-  tenant: string,
-  userId: string | undefined,
-): Promise<MessageRow[]> {
-  const terms = ['tenant = ?']
-  const params: SQLInputValue[] = [tenant]
-  if (userId !== undefined) {
-    terms.push('userId = ?')
-    params.push(userId)
-  }
-  return all<MessageRow>(db, `${MESSAGE} WHERE ${terms.join(' AND ')} ORDER BY ts`, ...params)
+export async function messagesOf(db: Db, now: number, tenant: string): Promise<MessageRow[]> {
+  return all<MessageRow>(db, `${MESSAGE} WHERE tenant = ? ORDER BY ts`, now, tenant)
 }
 
-export async function repliesIn(db: Db, tenant: string, channelId: string): Promise<MessageRow[]> {
+export async function repliesIn(
+  db: Db,
+  now: number,
+  tenant: string,
+  channelId: string,
+): Promise<MessageRow[]> {
   return all<MessageRow>(
     db,
     `${MESSAGE} WHERE tenant = ? AND channelId = ? AND threadTs IS NOT NULL AND threadTs <> ts ` +
       'ORDER BY ts',
+    now,
     tenant,
     channelId,
   )
@@ -563,6 +571,33 @@ export async function addConversation(
     isMember ? 1 : 0,
     seq,
   )
+}
+
+// A channel made by a person, or by the bot when undefined, along with the
+// message its history opens with.
+export async function createChannel(
+  db: Db,
+  tenant: string,
+  channel: { id: string; name: string; isPrivate: boolean; created: number; seq: number },
+  person: string | undefined,
+  message: NewMessage,
+): Promise<void> {
+  transaction(db, () => {
+    exec(
+      db,
+      'INSERT INTO Channel (tenant, id, name, kind, created, isPrivate, membersJson, isMember, ' +
+        "seq) VALUES (?, ?, ?, 'channel', ?, ?, ?, ?, ?)",
+      tenant,
+      channel.id,
+      channel.name,
+      channel.created,
+      channel.isPrivate ? 1 : 0,
+      JSON.stringify(person === undefined ? [] : [person]),
+      person === undefined ? 1 : 0,
+      channel.seq,
+    )
+    insertMessage(db, tenant, message)
+  })
 }
 
 // Puts a person in a channel, or the bot when undefined, along with the message

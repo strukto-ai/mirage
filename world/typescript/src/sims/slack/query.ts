@@ -87,10 +87,9 @@ const MONTHS =
 
 // The days around a month, the latest of its name to have begun, or around a year:
 // what `during:` takes besides a day.
-function around(value: string): { after: string; before: string } | null {
+function around(value: string, now: Date): { after: string; before: string } | null {
   const month = MONTHS.indexOf(value.toLowerCase())
   if (month === -1 && !/^\d{4}$/.test(value)) return null
-  const now = new Date()
   const year =
     month === -1 ? Number(value) : now.getUTCFullYear() - (month > now.getUTCMonth() ? 1 : 0)
   const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
@@ -111,7 +110,7 @@ function placeOf(term: string): Place {
   return { by: 'name', name: term }
 }
 
-export function parseQuery(query: string): ParsedQuery {
+export function parseQuery(query: string, now = new Date()): ParsedQuery {
   const out: ParsedQuery = { wanted: [], unwanted: [], in: [], notIn: [], notFrom: [] }
   for (const { value, quoted } of tokenize(query)) {
     const place = quoted ? null : /^(-?)in:(.*)$/.exec(value)
@@ -136,7 +135,7 @@ export function parseQuery(query: string): ParsedQuery {
       out.reaction = reaction[1]!
       continue
     }
-    const span = !quoted && value.startsWith('during:') ? around(value.slice(7)) : null
+    const span = !quoted && value.startsWith('during:') ? around(value.slice(7), now) : null
     if (span !== null) {
       Object.assign(out, span)
       continue

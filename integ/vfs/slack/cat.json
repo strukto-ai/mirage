@@ -80,7 +80,7 @@
       "command": "cat /slack/users/priya__U7.json",
       "expect": {
         "exit": 0,
-        "stdout": "{\"id\":\"U7\",\"name\":\"priya\",\"real_name\":\"Priya Nair\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Priya Nair\",\"display_name\":\"priya\",\"email\":\"priya@kestrel.example.com\"}}",
+        "stdout": "{\"id\":\"U7\",\"name\":\"priya\",\"real_name\":\"Priya Nair\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Priya Nair\",\"display_name\":\"\",\"email\":\"priya@kestrel.example.com\"},\"is_admin\":false}",
         "stderr": ""
       }
     },

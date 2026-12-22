@@ -34,6 +34,9 @@ type Json = Record<string, JsonValue>
 const TENANT = 'selftest-slack'
 const UNIT = 'selftest-unit'
 const PEOPLE = 'selftest-people'
+const CLOCK = 'selftest-clock'
+// 2024-02-10T12:00:00Z
+const NOON = 1707566400
 const THREAD = '1762352718.000015'
 const REPLY = '1762352873.000016'
 
@@ -510,6 +513,16 @@ async function main(): Promise<void> {
         .total,
       0,
     )
+    const absent = (await search('search.messages', 'xoxc', 'form', { query: 'nowhere at all' }))
+      .messages as Json
+    eq('an empty search starts at 1 and ends at 0', absent.pagination ?? null, {
+      total_count: 0,
+      page: 1,
+      page_count: 0,
+      per_page: 20,
+      first: 1,
+      last: 0,
+    })
     for (const method of ['search.messages', 'search.all']) {
       for (const query of [
         'from:@ana',
@@ -545,6 +558,28 @@ async function main(): Promise<void> {
       'search renders emphasis and named mentions while preserving underscores in words',
       (rendered.matches as Json[])[0]!.text,
       'searchable message from <@U1|Ana>; snake_case and _unclosed',
+    )
+    const linked = (rendered.matches as Json[])[0]!
+    eq(
+      "a search's permalink is on the workspace's Slack address",
+      linked.permalink,
+      `https://${TENANT}.slack.com/archives/C1/p${String(linked.ts).replace('.', '')}`,
+    )
+    const ACME = 'Acme_Corp_'
+    await fetch(`${sim.endpoint}/_run/acme/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tenants: [ACME], fixture: 'search' }),
+    })
+    const acme = (await (
+      await fetch(`${sim.endpoint}/_run/acme/api/search.messages?query=searchable`, {
+        headers: { Authorization: `Bearer xoxp-${ACME}` },
+      })
+    ).json()) as Json
+    eq(
+      "the address is the workspace's name as a host can spell it",
+      new URL(String(((acme.messages as Json).matches as Json[])[0]!.permalink)).host,
+      'acme-corp.slack.com',
     )
     const history = (await call('conversations.history', { channel: 'C1' })).messages as Json[]
     eq(
@@ -1441,6 +1476,85 @@ async function main(): Promise<void> {
 
     const quiet = await speak(cam, 'C3', 'before anyone joins')
     const wave = { channel: 'C3', timestamp: quiet.ts!, name: 'wave' }
+    // Slack takes a write's arguments as JSON or as a form.
+    const form = async (token: string, method: string, body: Record<string, string>) =>
+      (await (
+        await fetch(`${sim.endpoint}/_run/${PEOPLE}/api/${method}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: new URLSearchParams(body),
+        })
+      ).json()) as Json
+    const tada = { channel: 'C1', timestamp: String(hello.ts), name: 'tada' }
+    const tadas = async (): Promise<JsonValue> =>
+      (((await ask(ana, 'reactions.get', tada)).message as Json).reactions as Json[] | undefined)
+        ?.filter((r) => r.name === 'tada')
+        .map((r) => [r.users!, r.count!]) ?? []
+    await results([send(ana, 'reactions.add', tada), send(bot, 'reactions.add', tada)])
+    eq(
+      'a reaction is removed by the person who made it',
+      [
+        (await send(ben, 'reactions.remove', tada)).error!,
+        (await send(ana, 'reactions.remove', tada)).ok!,
+        await tadas(),
+        (await send(ana, 'reactions.remove', tada)).error!,
+        (await form(bot, 'reactions.remove', tada)).ok!,
+        await tadas(),
+        await found(ana, 'hello has::tada:'),
+      ],
+      ['no_reaction', true, [[['UBOT'], 1]], 'no_reaction', true, [], 0],
+    )
+    eq(
+      'a reaction is removed from a message the caller sees',
+      await results([
+        send(ana, 'reactions.remove', { name: 'tada' }),
+        send(ana, 'reactions.remove', { ...tada, channel: 'C4' }),
+        send(ana, 'reactions.remove', { ...tada, timestamp: '1.000000' }),
+        send(ana, 'reactions.remove', { ...tada, name: 'eyes' }),
+        send(ana, 'reactions.remove', { ...tada, name: '' }),
+        send(ana, 'reactions.add', { ...tada, name: '' }),
+      ]),
+      [
+        'no_item_specified',
+        'channel_not_found',
+        'message_not_found',
+        'no_reaction',
+        'invalid_name',
+        'invalid_name',
+      ],
+    )
+    // Slack's `users` may leave out some whom `count` counts, and a world may
+    // list an emoji twice.
+    const kept = beep.ts!
+    const heldReactions = [
+      { name: 'tada', users: ['U3'], count: 1 },
+      { name: 'tada', users: ['U1'], count: 12 },
+      { name: 'eyes', users: ['U2'], count: 5 },
+    ]
+    peopleDb
+      .prepare('UPDATE Message SET reactionsJson = ? WHERE tenant = ? AND ts = ?')
+      .run(JSON.stringify(heldReactions), PEOPLE, String(kept))
+    const party = { channel: 'C1', timestamp: String(kept), name: 'tada' }
+    eq(
+      'a reaction moves its own count by one and no other',
+      [
+        (await send(ana, 'reactions.add', party)).error ?? null,
+        (await send(ana, 'reactions.remove', party)).ok ?? null,
+        (await send(cam, 'reactions.remove', party)).ok ?? null,
+        (await send(ana, 'reactions.add', { ...party, name: 'eyes' })).ok ?? null,
+        ((await ask(ana, 'reactions.get', party)).message as Json).reactions!,
+      ],
+      [
+        'already_reacted',
+        true,
+        true,
+        true,
+        [
+          { name: 'tada', users: [], count: 11 },
+          { name: 'eyes', users: ['U2', 'U1'], count: 6 },
+        ],
+      ],
+    )
     eq(
       'the bot reacts and lists files only in a channel it is in',
       await results([
@@ -1525,7 +1639,7 @@ async function main(): Promise<void> {
     )
     peopleDb.prepare("UPDATE Channel SET isArchived = 1 WHERE id = 'C3'").run()
     eq(
-      'only a public channel there is, and not archived, is joined',
+      'only a public channel there is, and not archived, is joined, nor is an archived one reacted in',
       await results([
         join(ana, 'C4'),
         join(cam, dm),
@@ -1533,6 +1647,7 @@ async function main(): Promise<void> {
         join(ana, dm),
         join(ben, 'C3'),
         send(ana, 'conversations.join', {}),
+        send(ana, 'reactions.add', { ...wave, name: 'eyes' }),
       ]),
       [
         'channel_not_found',
@@ -1541,6 +1656,326 @@ async function main(): Promise<void> {
         'method_not_supported_for_channel_type',
         'is_archived',
         'invalid_arguments',
+        'is_archived',
+      ],
+    )
+    const create = async (token: string, body: Json): Promise<Json> =>
+      await send(token, 'conversations.create', body)
+    const launch = await create(ana, { name: 'launch-2' })
+    const channel = (launch.channel ?? {}) as Json
+    eq(
+      'a person creates a public channel and is in it, as its history says',
+      [
+        launch.error ?? null,
+        ...['name', 'is_private', 'is_member', 'creator', 'num_members', 'created'].map(
+          (k) => channel[k]!,
+        ),
+        (await ask(ana, 'conversations.members', { channel: String(channel.id) })).members!,
+        await read(ben, channel.id!),
+        (await speak(ana, channel.id!, 'first')).ok!,
+        (await speak(ben, channel.id!, 'x')).error!,
+      ],
+      [
+        null,
+        'launch-2',
+        false,
+        true,
+        'U1',
+        1,
+        1775000000,
+        ['U1'],
+        ['U1: <@U1> has joined the channel'],
+        true,
+        'not_in_channel',
+      ],
+    )
+    const hush = await form(ana, 'conversations.create', { name: 'hush', is_private: 'true' })
+    const hushed = String(((hush.channel ?? {}) as Json).id)
+    eq(
+      'a private channel is found by its creator alone',
+      [
+        ((hush.channel ?? {}) as Json).is_private!,
+        ...((await results(
+          [ana, ben, bot].map((t) => ask(t, 'conversations.info', { channel: hushed })),
+        )) as string[]),
+      ],
+      [true, true, 'channel_not_found', 'channel_not_found'],
+    )
+    const secret = [
+      await create(ana, { name: 'secret-json', is_private: true }),
+      await form(ana, 'conversations.create', { name: 'secret-form', is_private: '1' }),
+    ]
+    eq(
+      'a channel is private however the call says so',
+      secret.map((made) => (made.channel as Json).is_private!),
+      [true, true],
+    )
+    const beeps = ((await create(bot, { name: 'beeps' })).channel ?? {}) as Json
+    eq(
+      'the bot posts in a channel it creates, and a person outside does not',
+      await results([speak(bot, beeps.id!, 'beep'), speak(ana, beeps.id!, 'x')]),
+      [true, 'not_in_channel'],
+    )
+    eq(
+      'a channel name follows the rules of Slack',
+      await results(
+        ['', 'a'.repeat(81), 'Launch', 'a b', 'a.b', '--_', 'launch-2', 'hush', 'quiet'].map(
+          (name) => create(ben, { name }),
+        ),
+      ),
+      [
+        'invalid_name_required',
+        'invalid_name_maxlength',
+        'invalid_name_specials',
+        'invalid_name_specials',
+        'invalid_name_specials',
+        'invalid_name_punctuation',
+        'name_taken',
+        'name_taken',
+        'name_taken',
+      ],
+    )
+    const addRows = async (rows: Json): Promise<Response> =>
+      await fetch(`${sim.endpoint}/_run/${PEOPLE}/_world/rows`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${bot}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(rows),
+      })
+    const addUsers = (users: Json[]): Promise<Response> => addRows({ users })
+    const taken = `CNEW${String(Number(String(beeps.id).slice(4)) + 1)}`
+    eq(
+      'a row may hold any channel id',
+      (await addRows({ channels: [{ id: taken, name: 'held', kind: 'channel', created: 1 }] }))
+        .status,
+      200,
+    )
+    eq(
+      'and a new channel, its name as long as may be, takes a free one',
+      (await create(ana, { name: 'a'.repeat(80) })).ok ?? null,
+      true,
+    )
+    const dee = { id: 'U7', name: 'dee', realName: 'Dee Lin', email: 'dee@x.com' }
+    await addUsers([{ ...dee, displayName: 'Dee', tz: 'America/Los_Angeles', isAdmin: true }])
+    const who = async (user: string): Promise<Json> =>
+      (await ask(bot, 'users.info', { user })).user as Json
+    const deeNow = await who('U7')
+    const summer = deeNow.tz_label === 'Pacific Daylight Time'
+    eq(
+      'a user says their display name, time zone and whether they are an admin',
+      [
+        (deeNow.profile as Json).display_name!,
+        deeNow.name!,
+        deeNow.tz!,
+        deeNow.tz_label!,
+        deeNow.tz_offset!,
+        deeNow.is_admin!,
+      ],
+      [
+        'Dee',
+        'dee',
+        'America/Los_Angeles',
+        summer ? 'Pacific Daylight Time' : 'Pacific Standard Time',
+        summer ? -25200 : -28800,
+        true,
+      ],
+    )
+    const anaNow = await who('U1')
+    eq(
+      'a user whose row states none of them has an empty name, no zone and no rights',
+      [(anaNow.profile as Json).display_name!, anaNow.tz ?? null, anaNow.is_admin!],
+      ['', null, false],
+    )
+    eq(
+      'a row with a zone there is none of is refused',
+      [
+        (await addUsers([{ ...dee, id: 'U8', tz: 'Mars/Base' }])).status,
+        (await ask(bot, 'users.info', { user: 'U8' })).error!,
+      ],
+      [400, 'user_not_found'],
+    )
+    // As live Slack links a thread's first message and its replies, 2026-12-22.
+    const threadLinks = async (query: string): Promise<JsonValue> =>
+      (
+        ((await ask(ana, 'search.messages', { query, sort_dir: 'asc' })).messages as Json)
+          .matches as Json[]
+      ).map((m) => new URL(String(m.permalink)).search)
+    const root = String((await speak(ana, 'C1', 'rootword')).ts)
+    const alone = await threadLinks('rootword')
+    await send(ben, 'chat.postMessage', { channel: 'C1', text: 'rootword too', thread_ts: root })
+    eq(
+      "a permalink names its thread, once there is one, for the thread's first message too",
+      [alone, await threadLinks('rootword'), await threadLinks('rootword from:<@U1>')],
+      [[''], [`?thread_ts=${root}`, `?thread_ts=${root}`], [`?thread_ts=${root}`]],
+    )
+    const boss = `xoxp-${PEOPLE}.U7`
+    const theirs = await speak(ben, 'C1', 'by ben')
+    const direct = await speak(ben, await opened(ben, 'U7'), 'to dee')
+    const postOf = (said: Json): Json => ({ channel: said.channel!, ts: said.ts! })
+    eq(
+      'an admin deletes what others posted, though not in a DM, and edits none of it',
+      await results([
+        send(ana, 'chat.delete', postOf(theirs)),
+        send(boss, 'chat.update', { ...postOf(theirs), text: 'x' }),
+        send(boss, 'chat.delete', postOf(direct)),
+        send(boss, 'chat.delete', { channel: hushed, ts: '1.000000' }),
+      ]),
+      ['cant_delete_message', 'cant_update_message', 'cant_delete_message', 'channel_not_found'],
+    )
+    eq(
+      'an admin deletes a post only in a channel they are in',
+      await (async () => [
+        (await send(boss, 'chat.delete', postOf(theirs))).error ?? null,
+        (await join(boss, 'C1')).ok!,
+        (await send(boss, 'chat.delete', postOf(theirs))).ok!,
+      ])(),
+      ['cant_delete_message', true, true],
+    )
+    peopleDb
+      .prepare(
+        'INSERT INTO Channel (tenant, id, name, kind, created, membersJson, seq) ' +
+          "VALUES (?, 'G9', 'mpdm-ben--dee-1', 'mpim', 1, ?, 900)",
+      )
+      .run(PEOPLE, JSON.stringify(['U2', 'U7']))
+    eq(
+      'and in a group DM they are in',
+      (await send(boss, 'chat.delete', postOf(await speak(ben, 'G9', 'to both')))).ok ?? null,
+      true,
+    )
+    // A world whose own clock says when now is: posts, joins, scheduled messages
+    // and `during:` all follow it.
+    const clocked = async (path: string, body: Json, token = `xoxp-${CLOCK}.U1`): Promise<Json> => {
+      const response = await fetch(`${sim.endpoint}/_run/${CLOCK}/${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      return (await response.json()) as Json
+    }
+    const restart = async (epoch?: string): Promise<void> => {
+      await clocked('reset', {
+        tenants: [CLOCK],
+        ...(epoch === undefined ? {} : { epoch }),
+        world: {
+          tables: {
+            users: [
+              { id: 'U1', name: 'ana', realName: 'Ana', email: '', tz: 'Europe/London' },
+              { id: 'U2', name: 'ben', realName: 'Ben', email: '', tz: 'Asia/Kolkata' },
+            ],
+            channels: [
+              { id: 'C1', name: 'general', kind: 'channel', created: 1, membersJson: ['U1'] },
+              { id: 'C2', name: 'quiet', kind: 'channel', created: 1 },
+            ],
+            messages: [
+              { channelId: 'C1', ts: `${String(NOON)}.000001`, userId: 'U1', text: 'seeded' },
+            ],
+          },
+        },
+      })
+    }
+    const at12 = async (path: string, body: Json): Promise<JsonValue> => {
+      const reply = await clocked(`api/${path}`, body)
+      return reply.error ?? Math.floor(Number(reply.ts))
+    }
+    const seen12 = async (): Promise<JsonValue[]> =>
+      ((await clocked('api/conversations.history?channel=C1', {})).messages as Json[]).map(
+        (m) => m.text!,
+      )
+    const search12 = async (query: string): Promise<JsonValue[]> => {
+      const form = new URLSearchParams({ query }).toString()
+      const found = (await clocked(`api/search.messages?${form}`, {})).messages as Json
+      return (found.matches as Json[]).map((m) => m.text!)
+    }
+    await restart()
+    eq(
+      'a post is stamped from the fixed base when no world sets a clock',
+      await at12('chat.postMessage', { channel: 'C1', text: 'unclocked' }),
+      1775000000,
+    )
+    await restart()
+    await clocked('_world/clock', { now: new Date(NOON * 1000).toISOString() })
+    const first12 = await clocked('api/chat.postMessage', { channel: 'C1', text: 'posted' })
+    const late = Number(first12.ts) - NOON
+    check('a post is stamped by the running clock', late > 0 && late < 5, String(first12.error))
+    eq(
+      'the clock says when a scheduled message is due',
+      [
+        await at12('chat.scheduleMessage', { channel: 'C1', text: 'past', post_at: NOON - 1 }),
+        (
+          await clocked('api/chat.scheduleMessage', {
+            channel: 'C1',
+            text: 'due',
+            post_at: NOON + 3600,
+          })
+        ).ok!,
+        await seen12(),
+        ((await clocked('api/chat.scheduledMessages.list', {})).scheduled_messages as Json[])
+          .length,
+      ],
+      ['time_in_past', true, ['posted', 'seeded'], 1],
+    )
+    const pending = await clocked('api/chat.scheduleMessage', {
+      channel: 'C1',
+      text: 'pending',
+      thread_ts: first12.ts!,
+      post_at: NOON + 3600,
+    })
+    const thread12 = await clocked(
+      `api/conversations.replies?channel=C1&ts=${String(first12.ts)}`,
+      {},
+    )
+    const newest = (await clocked('api/conversations.history?channel=C1', {})).messages as Json[]
+    const undone = { channel: 'C1', scheduled_message_id: pending.scheduled_message_id! }
+    eq(
+      'until then it is in no search or thread, and can be taken back',
+      [
+        await search12('pending'),
+        (thread12.messages as Json[]).length,
+        newest[0]!.reply_count ?? null,
+        (await clocked('api/chat.deleteScheduledMessage', undone)).ok ?? null,
+      ],
+      [[], 1, null, true],
+    )
+    await clocked('_world/clock', { now: new Date((NOON + 3600) * 1000).toISOString() })
+    await clocked('api/chat.postMessage', { channel: 'C1', text: 'beside' })
+    eq('a scheduled message appears once the clock reaches it', await seen12(), [
+      'beside',
+      'due',
+      'posted',
+      'seeded',
+    ])
+    eq(
+      'a search reads its days off the clock',
+      [(await search12('on:2024-02-10')).length, (await search12('during:february')).length],
+      [4, 4],
+    )
+    await clocked('api/conversations.join', { channel: 'C2' })
+    const joinedAt = (
+      (await clocked('api/conversations.history?channel=C2', {})).messages as Json[]
+    )[0]!
+    check('a join is stamped by the clock', Number(joinedAt.ts) - NOON < 3610)
+    await restart(new Date(NOON * 1000).toISOString())
+    const pinnedTs = [
+      await at12('chat.postMessage', { channel: 'C1', text: 'one' }),
+      (await seen12()).length,
+      await at12('chat.postMessage', { channel: 'C1', text: 'two' }),
+    ]
+    eq('an epoch sets the clock, a second on at each post and no read', pinnedTs, [
+      NOON + 1,
+      2,
+      NOON + 2,
+    ])
+    const zoneAt = async (iso: string): Promise<JsonValue[]> => {
+      await clocked('_world/clock', { now: iso })
+      const user = (await clocked('api/users.info?user=U1', {})).user as Json
+      const all = (await clocked('api/users.list', {})).members as Json[]
+      return [user.tz_label!, user.tz_offset!, ...all.map((u) => u.tz_offset!)]
+    }
+    eq(
+      'the clock decides daylight saving',
+      [await zoneAt('2024-02-10T12:00:00Z'), await zoneAt('2024-07-10T12:00:00Z')],
+      [
+        ['Greenwich Mean Time', 0, 0, 19800],
+        ['British Summer Time', 3600, 3600, 19800],
       ],
     )
     process.stdout.write(`slack selftest: ${String(checks)} checks passed\n`)

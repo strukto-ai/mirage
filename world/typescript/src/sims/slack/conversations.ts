@@ -24,7 +24,7 @@ import {
   userById,
 } from './store.ts'
 import { cursorFor, cursorStart, pageSize, personOf } from './reads.ts'
-import { authed, fail, isIn, obj, peerOf, seenBy, str } from './wire.ts'
+import { authed, fail, isIn, nowSeconds, obj, peerOf, seenBy, str } from './wire.ts'
 import type { ChannelRow } from './wire.ts'
 
 const DAY_SECONDS = 86_400
@@ -99,7 +99,7 @@ export async function scheduleMessage(ctx: Ctx): Promise<Reply> {
   const payload = obj(ctx.json())
   const text = str(payload.text)
   const postAt = Number(payload.post_at)
-  const now = Math.floor(Date.now() / 1000)
+  const now = nowSeconds(ctx)
   if (text === '') return fail('no_text')
   if (!Number.isInteger(postAt)) return fail('invalid_arguments')
   if (postAt <= now) return fail('time_in_past')
@@ -139,7 +139,7 @@ export async function scheduledList(ctx: Ctx): Promise<Reply> {
     return fail('invalid_channel')
   }
   const writer = await personOf(ctx)
-  const now = Math.floor(Date.now() / 1000)
+  const now = nowSeconds(ctx)
   const rows = await scheduledIn(ctx.sql, ctx.tenant, writer ?? BOT_USER_ID, channel, now)
   const start = cursorStart(
     args,
@@ -174,7 +174,7 @@ export async function scheduledDelete(ctx: Ctx): Promise<Reply> {
   const writer = await personOf(ctx)
   const row = await targetOf(ctx, writer, str(payload.channel))
   if (row === null) return fail('channel_not_found')
-  const until = Math.floor(Date.now() / 1000) + SENDING_SECONDS
+  const until = nowSeconds(ctx) + SENDING_SECONDS
   const held = await scheduledIn(ctx.sql, ctx.tenant, writer ?? BOT_USER_ID, row.id, until)
   if (!held.some((message) => message.id === id)) return fail('invalid_scheduled_message_id')
   await deleteScheduled(ctx.sql, ctx.tenant, id)

@@ -40,7 +40,7 @@
       "command": "slack member-info --user U8",
       "expect": {
         "exit": 0,
-        "stdout": "{\"id\":\"U8\",\"name\":\"marcus\",\"real_name\":\"Marcus Webb\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Marcus Webb\",\"display_name\":\"marcus\",\"email\":\"marcus@kestrel.example.com\"}}",
+        "stdout": "{\"id\":\"U8\",\"name\":\"marcus\",\"real_name\":\"Marcus Webb\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Marcus Webb\",\"display_name\":\"\",\"email\":\"marcus@kestrel.example.com\"},\"is_admin\":false}",
         "stderr": ""
       }
     },
@@ -51,7 +51,7 @@
       "command": "slack list-members --query priya",
       "expect": {
         "exit": 0,
-        "stdout": "[{\"id\":\"U7\",\"name\":\"priya\",\"real_name\":\"Priya Nair\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Priya Nair\",\"display_name\":\"priya\",\"email\":\"priya@kestrel.example.com\"}}]",
+        "stdout": "[{\"id\":\"U7\",\"name\":\"priya\",\"real_name\":\"Priya Nair\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Priya Nair\",\"display_name\":\"\",\"email\":\"priya@kestrel.example.com\"},\"is_admin\":false}]",
         "stderr": ""
       }
     },

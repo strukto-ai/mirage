@@ -15,11 +15,11 @@
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { matchesWords, parseQuery, withinDates } from './query.ts'
 import type { ParsedQuery, Place } from './query.ts'
-import { personOf } from './reads.ts'
-import { channels, filesSharedIn, messagesBy, sharesOf, users } from './store.ts'
+import { isReply, personOf, workspaceUrl } from './reads.ts'
+import { channels, filesSharedIn, messagesOf, sharesOf, users } from './store.ts'
 import type { MessageRow } from './store.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
-import { argsOf, fail, peerOf, reactionsOf, requestToken, seenBy } from './wire.ts'
+import { argsOf, fail, nowSeconds, peerOf, reactionsOf, requestToken, seenBy } from './wire.ts'
 
 interface Scope {
   parsed: ParsedQuery
@@ -52,7 +52,7 @@ function searchPage(ctx: Ctx, matches: JsonValue[], count: number): JsonValue {
       page,
       page_count: pages,
       per_page: count,
-      first: total ? start + 1 : 0,
+      first: start + 1,
       last: Math.min(start + count, total),
     },
     paging: { count, total, page, pages },
@@ -61,7 +61,7 @@ function searchPage(ctx: Ctx, matches: JsonValue[], count: number): JsonValue {
 }
 
 async function scopeOf(ctx: Ctx): Promise<Scope> {
-  const parsed = parseQuery(argsOf(ctx).get('query') ?? '')
+  const parsed = parseQuery(argsOf(ctx).get('query') ?? '', new Date(nowSeconds(ctx) * 1000))
   const person = await personOf(ctx)
   const chans: ChannelRow[] = await channels(ctx.sql, ctx.tenant)
   const people: UserRow[] = await users(ctx.sql, ctx.tenant)
@@ -137,10 +137,15 @@ export async function searchMessages(ctx: Ctx): Promise<Reply> {
   const s = await scopeOf(ctx)
   const rows: MessageRow[] = s.fromMissing
     ? []
-    : await messagesBy(ctx.sql, ctx.tenant, s.fromUserId)
+    : await messagesOf(ctx.sql, nowSeconds(ctx), ctx.tenant)
+  const threads = new Set(rows.filter(isReply).map((m) => `${m.channelId}/${m.threadTs ?? ''}`))
+  // Once it has a reply, a message is in the thread it starts.
+  const threadOf = (m: MessageRow): string | null =>
+    threads.has(`${m.channelId}/${m.ts}`) ? m.ts : m.threadTs
   const matches = rows
     .filter(
       (m) =>
+        (s.fromUserId === undefined || m.userId === s.fromUserId) &&
         s.seen(m.channelId) &&
         matchesWords([m.text], s.parsed) &&
         !s.parsed.notFrom.some((who) => who === m.userId || who === s.userName.get(m.userId)) &&
@@ -158,8 +163,8 @@ export async function searchMessages(ctx: Ctx): Promise<Reply> {
       type: 'message',
       ...(m.subtype ? { subtype: m.subtype } : {}),
       permalink:
-        `${ctx.url.origin}/archives/${m.channelId}/p${m.ts.replace('.', '')}` +
-        (m.threadTs ? `?thread_ts=${m.threadTs}` : ''),
+        `${workspaceUrl(ctx)}/archives/${m.channelId}/p${m.ts.replace('.', '')}` +
+        (threadOf(m) ? `?thread_ts=${threadOf(m) ?? ''}` : ''),
       user: m.userId,
       username: s.userName.get(m.userId) ?? m.userId,
       ts: m.ts,

@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `313e576dfeaa4dda8cd443d3cdda9116f060413c39985d2f05a5659d30a9f27d`. A world that holds another digest in a
+Schema sha256: `04e9641d83721541ca2226a8f4f4efb8cd10507ac80fbe878f511f0f8c9fe54b`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -59,6 +59,9 @@ Table `User`; key `id`.
 | `email` | string | yes |  |  |
 | `isBot` | bool | no | `false` |  |
 | `deleted` | bool | no | `false` |  |
+| `displayName` | string | no |  |  |
+| `tz` | string | no |  |  |
+| `isAdmin` | bool | no | `false` |  |
 | `seq` | int64 | no |  | its line number unless stated |
 
 ## `messages.jsonl`
@@ -224,6 +227,12 @@ dataset_info:
       - name: isBot
         dtype: bool
       - name: deleted
+        dtype: bool
+      - name: displayName
+        dtype: string
+      - name: tz
+        dtype: string
+      - name: isAdmin
         dtype: bool
       - name: seq
         dtype: int64

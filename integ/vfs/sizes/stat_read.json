@@ -355,7 +355,7 @@
       "command": "stat -c %s /slack/users/priya__U7.json",
       "expect": {
         "exit": 0,
-        "stdout": "178\n",
+        "stdout": "190\n",
         "stderr": ""
       }
     },
@@ -368,7 +368,7 @@
       "command": "cat /slack/users/priya__U7.json | wc -c",
       "expect": {
         "exit": 0,
-        "stdout": "178\n",
+        "stdout": "190\n",
         "stderr": ""
       }
     },
