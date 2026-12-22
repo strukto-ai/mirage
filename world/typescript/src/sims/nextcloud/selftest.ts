@@ -13,11 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { createInterface } from 'node:readline'
-import { ANNOUNCE_RE } from '../../engine/announce.ts'
-import { PACKAGE, TSX, serveArgv } from '../../paths.ts'
+import { check, passed, serving, simOf } from '../../testkit.ts'
 
 const TENANT = 'selftest-nextcloud'
 const AUTH = `Basic ${Buffer.from('admin:admin123').toString('base64')}`
@@ -29,8 +25,6 @@ const FENCE_MS = 2000
 const XML = { 'Content-Type': 'application/xml' }
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
 const QUOTA_PROPS = '<d:prop><d:quota-used-bytes/><d:quota-available-bytes/></d:prop>'
-
-let checks = 0
 
 class Client {
   constructor(readonly endpoint: string) {}
@@ -51,7 +45,7 @@ class Client {
     const message = await response.text()
     const label = `${method} ${path} returns ${String(expected)}`
     assert.equal(response.status, expected, `${label}: ${message}`)
-    process.stdout.write(`  ok ${String(++checks).padStart(2, '0')} ${label}\n`)
+    check(label, true)
     return { headers: response.headers, body: message }
   }
 
@@ -416,22 +410,9 @@ async function runIsolation(client: Client): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const child = spawn(TSX, serveArgv('nextcloud', '--port', '0'), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
-  const output = createInterface({ input: child.stdout })
-  const closed = once(child, 'close')
+  const sim = await simOf(serving('nextcloud'))
   try {
-    const [line] = await Promise.race([
-      once(output, 'line', { signal: AbortSignal.timeout(10000) }),
-      closed.then(([code]) => {
-        throw new Error(`nextcloud exited before announcing: ${String(code)}`)
-      }),
-    ])
-    assert.ok(typeof line === 'string')
-    assert.match(line, ANNOUNCE_RE)
-    const client = new Client(line.slice(line.indexOf('=') + 1))
+    const client = new Client(sim.endpoint)
     await client.reset()
     await readOnly(client)
     await files(client)
@@ -439,11 +420,9 @@ async function main(): Promise<void> {
     await chunks(client)
     await fence(client)
     await runIsolation(client)
-    process.stdout.write(`nextcloud selftest: ${String(checks)} HTTP checks passed\n`)
+    passed('nextcloud')
   } finally {
-    output.close()
-    child.kill('SIGTERM')
-    await closed
+    sim.child.kill('SIGTERM')
   }
 }
 

@@ -84,8 +84,7 @@ async function dropState(deps: CloseDeps): Promise<void> {
 
 /**
  * Release everything the workspace owns, exactly once (the caller
- * guards re-entry). Mirrors the Python `close_async` in
- * `workspace/lifecycle.py`.
+ * guards re-entry). Mirrors Python's `close_workspace`.
  *
  * Order matters: the event runtime goes first (it reads mounts), then
  * background jobs, then the runtime closers (their journals still write

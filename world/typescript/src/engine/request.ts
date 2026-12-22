@@ -14,6 +14,7 @@
 
 import { debuglog } from 'node:util'
 import type { JsonValue } from './types.ts'
+import { isObject } from './json.ts'
 
 export const REQUESTS_PATH = '/_world/requests'
 
@@ -88,21 +89,20 @@ export class RequestsBodyError extends Error {}
 // refused so typos fail loudly.
 export function parseRequestsBody(raw: Buffer): string[] {
   if (raw.length === 0) return []
-  let body: unknown
+  let body: JsonValue
   try {
-    body = JSON.parse(raw.toString('utf8'))
+    body = JSON.parse(raw.toString('utf8')) as JsonValue
   } catch {
     throw new RequestsBodyError('body is not JSON')
   }
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+  if (!isObject(body)) {
     throw new RequestsBodyError('body must be a JSON object')
   }
-  const obj = body as Record<string, unknown>
-  const unknown = Object.keys(obj).filter((k) => !BODY_FIELDS.has(k))
+  const unknown = Object.keys(body).filter((k) => !BODY_FIELDS.has(k))
   if (unknown.length > 0) {
     throw new RequestsBodyError(`unknown requests fields: ${unknown.sort().join(', ')}`)
   }
-  const names = obj.headers === undefined ? [] : obj.headers
+  const names = body.headers === undefined ? [] : body.headers
   if (!Array.isArray(names) || names.some((name) => typeof name !== 'string' || name === '')) {
     throw new RequestsBodyError('headers must be a list of header names')
   }

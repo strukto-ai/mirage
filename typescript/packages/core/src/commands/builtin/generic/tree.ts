@@ -653,8 +653,6 @@ interface Drawing {
   unopened: number
 }
 
-// One directory's own entries, in the order they are drawn. Mirrors Python's
-// `_open_dir`.
 /** The mount roots on a directory reached through a followed link, named as
  * the walk draws them, null for one that was not. A mount holds where the link
  * leads, not at the name it is drawn under. They only mark a boundary: such an
@@ -671,6 +669,8 @@ function linkedMounts(treeOpts: TreeOpts, directory: string): string[] | null {
   )
 }
 
+// One directory's own entries, in the order they are drawn. Mirrors Python's
+// `_open_dir`.
 async function openDir(
   readdir: ReaddirFn<[p: PathSpec, nofollow?: boolean, limit?: number]>,
   stat: StatFn,

@@ -1,8 +1,7 @@
 import pytest
 
 from mirage.io import IOResult
-from mirage.io.stream import materialize
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, materialize
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import JobConsole
 from mirage.types import MountMode

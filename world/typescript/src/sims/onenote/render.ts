@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Json } from './odata.ts'
+import { escapeHtml, type Json } from '../graph.ts'
 import type { GroupRow, NotebookRow, PageRow, SectionRow } from './store.ts'
 
 const WEB = 'https://onenote.fake'
@@ -91,10 +91,6 @@ export function pageJson(base: string, row: PageRow, order: number | null): Json
     json.order = order
   }
   return json
-}
-
-function escapeHtml(text: string): string {
-  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
 // OneNote stamps a page's creation in local time to the ten-millionth of a

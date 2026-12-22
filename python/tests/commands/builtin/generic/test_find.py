@@ -1,4 +1,4 @@
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
@@ -16,7 +16,16 @@ from mirage.context.session_context import (
     reset_caller,
 )
 from mirage.core.generic.find import walk_find
-from mirage.core.generic.types import FindArgs, Mtime, Name, Not, Or
+from mirage.core.generic.types import (
+    Empty,
+    FindArgs,
+    Mtime,
+    Name,
+    Not,
+    Or,
+    TrueNode,
+    Type,
+)
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.types import IOResult, materialize
 from mirage.types import (
@@ -42,46 +51,30 @@ async def find_generic(*args, **kwargs):
     return await materialize(out), io
 
 
-def _defaults() -> dict:
-    return asdict(FindArgs())
-
-
-def test_parse_find_args_empty_returns_defaults():
-    args = parse_find_args(())
-    assert asdict(args) == _defaults()
+def test_parse_find_args_empty_matches_everything():
+    assert parse_find_args(()) == FindArgs(tree=TrueNode())
 
 
 @pytest.mark.parametrize(
-    "kwargs,expected,filled",
+    "texts,expected,filled",
     [
-        ({"name": "*.txt"}, {"name": "*.txt", "or_names": None}, ()),
         (
-            {"iname": "HELLO.*", "path": "**/sub/*"},
-            {"iname": "HELLO.*", "path_pattern": "**/sub/*"},
-            (),
-        ),
-        (
-            {"maxdepth": "3", "mindepth": "1"},
+            ("-maxdepth", "3", "-mindepth", "1"),
             {"maxdepth": 3, "mindepth": 1},
             (),
         ),
-        ({"size": "+500c"}, {"min_size": 501, "max_size": None}, ()),
-        ({"size": "-1k"}, {"min_size": None, "max_size": 0}, ()),
-        ({"size": "1k"}, {"min_size": 1, "max_size": 1024}, ()),
-        ({"mtime": "-1"}, {"mtime_max": None}, ("mtime_min",)),
-        ({"mtime": "+7"}, {"mtime_min": None}, ("mtime_max",)),
-        ({"type": "d"}, {"type": "d"}, ()),
-        ({"type": "f"}, {"type": "f"}, ()),
-        ({"type": "symlink"}, {"type": "symlink"}, ()),
+        (("-size", "+500c"), {"min_size": 501, "max_size": None}, ()),
+        (("-size", "-1k"), {"min_size": None, "max_size": 0}, ()),
+        (("-size", "1k"), {"min_size": 1, "max_size": 1024}, ()),
+        (("-mtime", "-1"), {"mtime_max": None}, ("mtime_min",)),
+        (("-mtime", "+7"), {"mtime_min": None}, ("mtime_max",)),
+        (("-type", "d"), {"tree": Type("d")}, ()),
+        (("-iname", "HELLO.*"), {"tree": Name("HELLO.*", True)}, ()),
     ],
 )
-def test_parse_find_args_reads_each_flag(kwargs, expected, filled):
-    args = parse_find_args((), **kwargs)
-    got = {field: getattr(args, field) for field in expected}
-    assert got == expected
-    assert [type(v) for v in got.values()] == [
-        type(v) for v in expected.values()
-    ]
+def test_parse_find_args_reads_each_test(texts, expected, filled):
+    args = parse_find_args(texts)
+    assert {field: getattr(args, field) for field in expected} == expected
     assert all(getattr(args, field) is not None for field in filled)
 
 
@@ -116,7 +109,7 @@ def _root_spec() -> PathSpec:
         ),
         pytest.param(
             AsyncMock(return_value=["/mystery"]),
-            FindArgs(type="f"),
+            FindArgs(tree=Type("f")),
             ["/mystery"],
             id="type-stat-falls-back-to-file",
         ),
@@ -224,7 +217,7 @@ async def test_walk_find_records_an_entry_whose_stat_fails_and_walks_on():
         _root_spec(),
         readdir=readdir,
         stat=stat,
-        args=FindArgs(type="f"),
+        args=FindArgs(tree=Type("f")),
         unstatted=unstatted,
     )
     assert results == ["/a.json", "/b.json", "/c.json"]
@@ -371,29 +364,29 @@ async def test_walk_find_time_test_before_prune_gates_it():
 
 
 @pytest.mark.parametrize(
-    "kwargs,message",
+    "texts,message",
     [
         (
-            {"maxdepth": "abc"},
+            ("-maxdepth", "abc"),
             "find: Expected a positive decimal integer argument to "
             "-maxdepth, but got 'abc'",
         ),
         (
-            {"mindepth": "xx"},
+            ("-mindepth", "xx"),
             "find: Expected a positive decimal integer argument to "
             "-mindepth, but got 'xx'",
         ),
-        ({"size": ""}, "find: invalid null argument to -size"),
-        ({"size": "abc"}, "find: Invalid argument `abc' to -size"),
-        ({"size": "5x"}, "find: invalid -size type `x'"),
-        ({"mtime": "abc"}, "find: invalid argument `abc' to `-mtime'"),
+        (("-size", ""), "find: invalid null argument to -size"),
+        (("-size", "abc"), "find: Invalid argument `abc' to -size"),
+        (("-size", "5x"), "find: invalid -size type `x'"),
+        (("-mtime", "abc"), "find: invalid argument `abc' to `-mtime'"),
     ],
 )
 def test_parse_find_args_invalid_numeric_raises_find_parse_error(
-    kwargs, message
+    texts, message
 ):
     with pytest.raises(UsageError) as exc:
-        parse_find_args((), **kwargs)
+        parse_find_args(texts)
     assert str(exc.value) == message
 
 
@@ -407,7 +400,7 @@ def test_parse_find_args_maxdepth_zero():
 
 def test_parse_find_args_empty_predicate():
     args = parse_find_args(("-empty",))
-    assert args.empty is True
+    assert args.tree == Empty()
 
 
 def _file_spec(virtual: str = "/mnt/a.txt", key: str = "a.txt") -> PathSpec:
@@ -450,12 +443,11 @@ async def _walk(
     stat_path=None,
     readdir=_unreached,
     stat=_unreached,
-    **flags,
 ):
     return await find_generic(
         paths,
         list(texts),
-        Context(flags=flags, vfs=_files(stat_path)),
+        Context(vfs=_files(stat_path)),
         readdir=readdir,
         stat=stat,
     )
@@ -474,33 +466,26 @@ def _stats(stats: dict[str, FileStat]) -> AsyncMock:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "texts,flags,expected",
+    "texts,expected",
     [
-        ((), {}, b"/mnt/a.txt\n"),
-        (("-type", "f"), {}, b"/mnt/a.txt\n"),
-        (("-type", "d"), {}, b""),
-        (("-type", "l"), {}, b""),
-        ((), {"maxdepth": "0"}, b"/mnt/a.txt\n"),
-        ((), {"mindepth": "1"}, b""),
-        ((), {"size": "+1c"}, b"/mnt/a.txt\n"),
-        ((), {"size": "+99c"}, b""),
-        ((), {"name": "a.txt"}, b"/mnt/a.txt\n"),
-        ((), {"name": "nope"}, b""),
-        ((), {"type": "f"}, b"/mnt/a.txt\n"),
-        ((), {"type": "d"}, b""),
-        ((), {"type": "l"}, b""),
+        ((), b"/mnt/a.txt\n"),
+        (("-type", "f"), b"/mnt/a.txt\n"),
+        (("-type", "d"), b""),
+        (("-type", "l"), b""),
+        (("-maxdepth", "0"), b"/mnt/a.txt\n"),
+        (("-mindepth", "1"), b""),
+        (("-size", "+1c"), b"/mnt/a.txt\n"),
+        (("-size", "+99c"), b""),
+        (("-name", "a.txt"), b"/mnt/a.txt\n"),
+        (("-name", "nope"), b""),
     ],
 )
-async def test_find_file_start_point_is_tested_not_walked(
-    texts, flags, expected
-):
+async def test_find_file_start_point_is_tested_not_walked(texts, expected):
     """A start point that is not a directory never reaches the backend.
 
     Every backend answered a walk of one differently: an object store
     listed the key as a prefix and returned nothing, Graph 404'd on the
-    children of a file, and Box raised ENOTDIR. The flag form passes the
-    value through, so `-type l` (a namespace symlink, which no backend
-    entry ever is) filters instead of reading as "no filter".
+    children of a file, and Box raised ENOTDIR.
     """
     stdout, io = await _walk(
         [_file_spec()],
@@ -513,7 +498,6 @@ async def test_find_file_start_point_is_tested_not_walked(
                 content=ContentType.TEXT,
             )
         ),
-        **flags,
     )
     assert io.exit_code == 0
     assert stdout == expected
@@ -909,10 +893,10 @@ async def test_start_point_with_a_known_mtime_streams_before_the_walk():
 async def test_empty_file_start_requires_known_zero_size(size, expected):
     stdout, _ = await _walk(
         [PathSpec.from_str_path("/mnt/a.txt", "a.txt")],
+        ("-empty",),
         stat_path=_stat_path(
             FileStat(name="a.txt", type=FileType.FILE, size=size)
         ),
-        empty=True,
     )
     assert stdout == expected
 
@@ -929,7 +913,7 @@ async def test_empty_walk_does_not_treat_unknown_size_as_zero():
         PathSpec.from_str_path("/records.jsonl", "records.jsonl"),
         readdir=readdir,
         stat=stat,
-        args=FindArgs(empty=True),
+        args=FindArgs(tree=Empty()),
     )
     assert result == []
 

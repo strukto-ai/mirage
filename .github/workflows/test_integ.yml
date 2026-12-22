@@ -3061,6 +3061,13 @@ jobs:
         working-directory: world/typescript
         run: pnpm run selftest github --fixture-root ../../integ/fixtures
 
+      - name: Assert the databricks, dify, discord, mem0 and trello fakes
+        working-directory: world/typescript
+        run: |
+          for service in databricks dify discord mem0 trello; do
+            pnpm run selftest "$service" --fixture-root ../../integ/fixtures
+          done
+
       # The launcher hosts several fakes in ONE process, each still on its own
       # port. What it can quietly break is exactly what this asserts: two
       # instances of one fake holding one world instead of two, a non-HTTP arm

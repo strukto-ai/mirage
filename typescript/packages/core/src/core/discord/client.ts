@@ -15,9 +15,10 @@
 import { eacces, enoent } from '../../errors/fs.ts'
 import type { PathSpec } from '../../types.ts'
 import { mimeTypeFor } from '../../utils/filetype.ts'
+import { pickString } from '../../utils/records.ts'
 import { NO_RETRY, apiRequest, type RetryPolicy } from '../api/client.ts'
 import { DISCORD_API, GONE_STATUS, MAX_RETRIES, REFUSED_STATUSES } from './constants.ts'
-import { ApiError } from '../api/errors.ts'
+import { ApiError, errorBody } from '../api/errors.ts'
 
 const RATE_LIMIT_RETRY: RetryPolicy = {
   ...NO_RETRY,
@@ -63,18 +64,12 @@ export async function refusalsDenied<T>(pathSpec: PathSpec, run: () => Promise<T
 }
 
 function discordError(endpoint: string, response: Response, body: string): DiscordApiError {
-  let parsed: unknown = null
-  try {
-    parsed = body === '' ? null : JSON.parse(body)
-  } catch {
-    // a non-JSON error body: fall through to the bare status code
-  }
-  if (response.status === 429) {
-    return new DiscordApiError(endpoint, 429, 'rate_limited', parsed ?? {})
-  }
+  const payload = errorBody(body)
   const message =
-    (parsed as { message?: string } | null)?.message ?? `http_${String(response.status)}`
-  return new DiscordApiError(endpoint, response.status, message, parsed)
+    response.status === 429
+      ? 'rate_limited'
+      : (pickString(payload, 'message') ?? `http_${String(response.status)}`)
+  return new DiscordApiError(endpoint, response.status, message, payload)
 }
 
 export interface DiscordFile {

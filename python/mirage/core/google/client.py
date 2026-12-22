@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import replace
@@ -29,7 +28,7 @@ from mirage.core.api.client import (
     api_request,
     api_stream,
 )
-from mirage.core.api.errors import ApiError
+from mirage.core.api.errors import ApiError, error_body
 from mirage.core.api.oauth import TokenManager as OAuthTokenManager
 from mirage.core.google.config import GoogleConfig
 from mirage.core.google.constants import (
@@ -56,6 +55,7 @@ from mirage.io.types import ByteSource
 from mirage.types import JsonValue
 from mirage.utils.clock import Clock
 from mirage.utils.ranges import ByteWindow
+from mirage.utils.records import as_object, pick_string, records, string_of
 from mirage.vfs.secrets import reveal_secret
 
 
@@ -72,21 +72,14 @@ def google_error_message(body: str, status: int, reason: str | None) -> str:
         status (int): HTTP status code.
         reason (str | None): HTTP reason phrase, the last resort.
     """
-    try:
-        parsed = json.loads(body)
-    except json.JSONDecodeError:
-        parsed = None
-    if isinstance(parsed, dict):
-        error = parsed.get("error")
-        if isinstance(error, dict) and isinstance(error.get("message"), str):
-            return str(error["message"])
-        if isinstance(error, str):
-            description = parsed.get("error_description")
-            return (
-                f"{error}: {description}"
-                if isinstance(description, str) and description
-                else error
-            )
+    said = error_body(body)
+    error = said.get("error")
+    if isinstance(error, str):
+        description = string_of(said, "error_description")
+        return f"{error}: {description}" if description else error
+    message = pick_string(as_object(error), "message")
+    if message is not None:
+        return message
     return body.strip() or reason or f"HTTP {status}"
 
 
@@ -107,19 +100,11 @@ def transient(status: int, text: str) -> bool:
 
 
 def _error_reasons(text: str) -> list[str]:
-    try:
-        parsed = json.loads(text)
-    except json.JSONDecodeError:
-        return []
-    error = parsed.get("error") if isinstance(parsed, dict) else None
-    errors = error.get("errors") if isinstance(error, dict) else None
-    if not isinstance(errors, list):
-        return []
+    error = as_object(error_body(text).get("error"))
     return [
         reason
-        for item in errors
-        if isinstance(item, dict)
-        and isinstance(reason := item.get("reason"), str)
+        for item in records(error.get("errors"))
+        if (reason := pick_string(item, "reason")) is not None
     ]
 
 

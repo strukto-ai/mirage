@@ -13,8 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue } from '../../engine/index.ts'
-import { compareIsoTime, type Json, type Order } from './odata.ts'
-import { baseName, dirName, joinPath, norm } from './paths.ts'
+import type { Json } from '../graph.ts'
+import { compareIsoTime, type Order } from './odata.ts'
+import { joinPath, norm } from './paths.ts'
 import {
   childNames,
   createdAt,
@@ -30,6 +31,7 @@ import {
   versionsOf,
 } from './store.ts'
 import type { Db, DirStamps, FileRow } from './store.ts'
+import { basename, dirname, encodePath } from '../../engine/index.ts'
 
 // A type rather than an interface: it goes into a JsonValue, whose index
 // signature an interface does not satisfy.
@@ -59,11 +61,7 @@ interface FileMeta {
 }
 
 function parentOf(drive: string, path: string): JsonValue {
-  return { id: folderId(drive, dirName(norm(path))), driveId: drive }
-}
-
-function encodePath(path: string): string {
-  return path.split('/').map(encodeURIComponent).join('/')
+  return { id: folderId(drive, dirname(norm(path))), driveId: drive }
 }
 
 // The download URL is absolute and points back at the host the caller actually
@@ -80,7 +78,7 @@ function fileJson(
   const encodedTenant = encodeURIComponent(tenant)
   return {
     id: fileId(row.drive, row.seq),
-    name: baseName(row.path),
+    name: basename(row.path),
     parentReference: parentOf(row.drive, row.path),
     createdDateTime: created,
     size: row.size,
@@ -110,7 +108,7 @@ function folderJson(
 ): Json {
   return {
     id: folderId(drive, p),
-    name: p === '' ? 'root' : baseName(p),
+    name: p === '' ? 'root' : basename(p),
     size,
     createdDateTime: stamps.created,
     lastModifiedDateTime: stamps.modified,
@@ -192,9 +190,9 @@ async function readDrive(db: Db, tenant: string, drive: string): Promise<Drive> 
   const names = new Map<string, Set<string>>()
   const sizes = new Map<string, number>()
   const name = (path: string): void => {
-    const parent = dirName(path)
+    const parent = dirname(path)
     const set = names.get(parent) ?? new Set<string>()
-    set.add(baseName(path))
+    set.add(basename(path))
     names.set(parent, set)
   }
   const files = new Map<string, FileMeta>()
@@ -204,7 +202,7 @@ async function readDrive(db: Db, tenant: string, drive: string): Promise<Drive> 
     // folderSize counts a file toward the root, toward a path equal to its own
     // and toward every folder above it.
     sizes.set('', (sizes.get('') ?? 0) + row.size)
-    for (let cur = row.path; cur !== ''; cur = dirName(cur)) {
+    for (let cur = row.path; cur !== ''; cur = dirname(cur)) {
       sizes.set(cur, (sizes.get(cur) ?? 0) + row.size)
     }
   }
@@ -234,7 +232,7 @@ interface ChildEntry {
   file: FileMeta | null
 }
 
-function compareText(a: string, b: string): number {
+export function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 

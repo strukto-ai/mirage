@@ -23,7 +23,7 @@ from mirage.commands.builtin.generic.xxd import (
 from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
 from mirage.io.memory import MemoryBudget, run_with_memory
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

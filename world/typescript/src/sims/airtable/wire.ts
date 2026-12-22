@@ -14,6 +14,7 @@
 
 import type { Ctx, Headers, JsonValue, Handler, Reply } from '../../engine/index.ts'
 import { JSON_TYPE } from './config.ts'
+import { headerOf, isObject } from '../../engine/index.ts'
 
 export interface JsonObject {
   [key: string]: JsonValue
@@ -46,7 +47,7 @@ export function guard(fn: Handler): Handler {
   }
 }
 
-export function json(status: number, body: JsonValue): Reply {
+function json(status: number, body: JsonValue): Reply {
   return { status, body, headers: { 'Content-Type': JSON_TYPE } }
 }
 
@@ -91,7 +92,7 @@ export function invalidRequest(): Reply {
   )
 }
 
-export function badBody(): Reply {
+function badBody(): Reply {
   return apiError(422, 'INVALID_REQUEST_BODY', 'Could not parse request body')
 }
 
@@ -196,16 +197,6 @@ const ID_BODY_RE = /^[0-9A-Za-z]{14}$/
 
 export function isId(prefix: string, value: string): boolean {
   return value.length === 17 && value.startsWith(prefix) && ID_BODY_RE.test(value.slice(3))
-}
-
-export function isObject(value: JsonValue | undefined): value is JsonObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-export function headerOf(headers: Headers, name: string): string | undefined {
-  const raw = headers[name]
-  const one = Array.isArray(raw) ? raw[0] : raw
-  return one === undefined || one === '' ? undefined : one
 }
 
 export function bearerOf(headers: Headers): string | undefined {

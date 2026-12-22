@@ -162,7 +162,7 @@ describe('toStateDict', () => {
     } finally {
       await ws.close()
     }
-    const saved = state.tools?.[0]
+    const saved = state.tools[0]
     if (!saved) throw new Error('missing fruit tool')
     expect(saved.mcp_only).toBe(true)
     expect(saved.shell_enabled).toBeUndefined()
@@ -186,7 +186,7 @@ describe('toStateDict', () => {
         profile: SessionProfile({ commands: { fx: { 'list-items': 'deny' } } }),
       })
       state = await toStateDict(ws)
-      const saved = state.tools?.[0]
+      const saved = state.tools[0]
       expect(saved?.shell_enabled).toBe(false)
       expect(saved?.mcp_only).toBeUndefined()
       expect(saved).not.toHaveProperty('command_tree')
@@ -219,11 +219,11 @@ describe('toStateDict', () => {
       await src.shell('true &')
       await src.jobTable.wait(1, src.defaultSessionId)
       const state = await toStateDict(src)
-      const [line] = state[StateKey.LINES] ?? []
+      const [line] = state[StateKey.LINES]
       expect([line?.command, line?.state]).toEqual(['true &', 'exited'])
       const [job] = state[StateKey.JOBS]
       expect(job?.[JobKey.LINE]).toBe(line?.id)
-      const saved = (state[StateKey.PROCESS_RECORDS] ?? [])
+      const saved = state[StateKey.PROCESS_RECORDS]
         .map((p) => Number(String(p.id).split(':').at(-1)))
         .sort((a, b) => a - b)
       expect(saved.length).toBeGreaterThan(0)
@@ -279,11 +279,11 @@ describe('a functions CLI and the code mode', () => {
     } finally {
       await src.close()
     }
-    expect(state.tools?.[0]?.functions).toBe(source)
-    expect(state.tools?.[0]?.code_mode ?? true).toBe(codeMode)
-    expect(state.tools?.[0]?.mcp_enabled ?? false).toBe(mcp)
-    expect(state.tools?.[0]?.shell_enabled ?? true).toBe(shell)
-    expect(state.tools?.[0]?.mcp).toBeUndefined()
+    expect(state.tools[0]?.functions).toBe(source)
+    expect(state.tools[0]?.code_mode ?? true).toBe(codeMode)
+    expect(state.tools[0]?.mcp_enabled ?? false).toBe(mcp)
+    expect(state.tools[0]?.shell_enabled ?? true).toBe(shell)
+    expect(state.tools[0]?.mcp).toBeUndefined()
     expect(state.code_mode).toBe('claude_code')
     const restored = await Workspace.fromState(state)
     try {

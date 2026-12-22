@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import { all, exec, one } from '../../engine/index.ts'
+import { all, exec, isObject, one } from '../../engine/index.ts'
 import type { Ctx, JsonValue } from '../../engine/index.ts'
 import { DEFAULT_FS_ID, DEFAULT_TOKEN } from './config.ts'
 import { basename, canonicalize, Drive9Error, header, parentPath } from './path.ts'
@@ -302,7 +302,7 @@ export function jsonObject(ctx: Ctx): Record<string, JsonValue> {
     if (!(cause instanceof SyntaxError)) throw cause
     throw new Drive9Error(400, 'invalid JSON')
   }
-  if (value === null || Array.isArray(value) || typeof value !== 'object') {
+  if (!isObject(value)) {
     throw new Drive9Error(400, 'invalid JSON object')
   }
   return value

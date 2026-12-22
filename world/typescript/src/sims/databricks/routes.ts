@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply, route } from '../../engine/index.ts'
+import { basename, rangeReply, route } from '../../engine/index.ts'
 import type { Ctx, Route, Reply } from '../../engine/index.ts'
 import { SIZELESS_IN_LISTINGS } from './config.ts'
 import {
@@ -23,7 +23,6 @@ import {
   isDir,
   listChildrenPage,
   makeDir,
-  nameOf,
   norm,
   putFile,
 } from './store.ts'
@@ -158,7 +157,7 @@ async function removeFile(ctx: Ctx): Promise<Reply> {
 }
 
 function entryJson(row: ChildMeta): Record<string, string | number | boolean> {
-  const name = nameOf(row.path)
+  const name = basename(row.path)
   if (row.isDirectory) {
     return { path: row.path, name, is_directory: true, last_modified: row.lastModified }
   }

@@ -16,14 +16,7 @@ import assert from 'node:assert/strict'
 import { start } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import { difySim } from './sim.ts'
-
-let checks = 0
-
-function check(name: string, fn: () => void): void {
-  fn()
-  checks += 1
-  process.stdout.write(`  ok   ${String(checks).padStart(2, '0')} ${name}\n`)
-}
+import { asserts, passed } from '../../testkit.ts'
 
 async function getJson(
   url: string,
@@ -53,27 +46,27 @@ export async function selftest(fixtureRoot: string): Promise<void> {
 
     // 1. Legacy v1 fixture compatibility and bogus dataset isolation.
     const v1Docs = await getJson(`${base}/datasets/kb-7f3a/documents`)
-    check('legacy v1 fixture serves 5 documents on kb-7f3a', () => {
+    asserts('legacy v1 fixture serves 5 documents on kb-7f3a', () => {
       assert.equal(v1Docs.status, 200)
       assert.equal((v1Docs.body.data as JsonValue[]).length, 5)
     })
 
     const bogusDocs = await getJson(`${base}/datasets/nonexistent-dataset-xyz/documents`)
-    check('unknown datasetId returns 0 documents instead of leaking legacy rows', () => {
+    asserts('unknown datasetId returns 0 documents instead of leaking legacy rows', () => {
       assert.equal(bogusDocs.status, 200)
       assert.deepEqual(bogusDocs.body.data, [])
       assert.equal(bogusDocs.body.total, 0)
     })
 
     const bogusDoc = await getJson(`${base}/datasets/nonexistent-dataset-xyz/documents/doc-auth`)
-    check('unknown datasetId returns 404 for document detail', () => {
+    asserts('unknown datasetId returns 404 for document detail', () => {
       assert.equal(bogusDoc.status, 404)
     })
 
     const bogusRet = await postJson(`${base}/datasets/nonexistent-dataset-xyz/retrieve`, {
       query: 'rate limit',
     })
-    check('unknown datasetId returns empty records on retrieve', () => {
+    asserts('unknown datasetId returns empty records on retrieve', () => {
       assert.equal(bogusRet.status, 200)
       assert.deepEqual(bogusRet.body.records, [])
     })
@@ -88,7 +81,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
         score_threshold: 0.9,
       },
     })
-    check('v1 retrieve with top_k=1 and threshold=0.90 returns only 0.92 hit', () => {
+    asserts('v1 retrieve with top_k=1 and threshold=0.90 returns only 0.92 hit', () => {
       assert.equal(v1Narrow.status, 200)
       const records = v1Narrow.body.records as Array<{ score: number }>
       assert.deepEqual(
@@ -102,7 +95,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     const resetUnit = await postJson(`${unitRun}/reset`, { fixture: 'unit' })
     assert.equal(resetUnit.status, 200)
     const unitDocs = await getJson(`${unitRun}/datasets/dataset-1/documents`)
-    check('legacy unit fixture serves 7 documents on dataset-1', () => {
+    asserts('legacy unit fixture serves 7 documents on dataset-1', () => {
       assert.equal(unitDocs.status, 200)
       assert.equal((unitDocs.body.data as JsonValue[]).length, 7)
     })
@@ -161,7 +154,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     const crossDoc = await getJson(`${run}/datasets/ds-a/documents/db-1`)
     const crossSeg = await getJson(`${run}/datasets/ds-a/documents/db-1/segments`)
     const legacyOnScoped = await getJson(`${run}/datasets/kb-7f3a/documents`)
-    check('multi-dataset documents and segments are strictly isolated', () => {
+    asserts('multi-dataset documents and segments are strictly isolated', () => {
       assert.deepEqual(
         (dsADocs.body.data as Array<{ id: string }>).map((d) => d.id),
         ['da-1', 'da-2', 'da-3'],
@@ -188,7 +181,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       `${run}/datasets/ds-a/documents/da-1/segments?status=indexing`,
     )
     const badEnabled = await getJson(`${run}/datasets/ds-a/documents/da-1/segments?enabled=yes`)
-    check('listSegments filters by status and enabled and paginates filtered totals', () => {
+    asserts('listSegments filters by status and enabled and paginates filtered totals', () => {
       assert.equal((allSegs.body.data as JsonValue[]).length, 5)
       assert.deepEqual(
         (liveSegsP1.body.data as Array<{ content: string }>).map((s) => s.content),
@@ -217,7 +210,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       query: 'alpha',
       retrieval_model: { search_method: 'semantic_search', reranking_enable: false },
     })
-    check('retrieve skips disabled/cross-dataset docs and sorts by score desc', () => {
+    asserts('retrieve skips disabled/cross-dataset docs and sorts by score desc', () => {
       assert.equal(retAll.status, 200)
       const recs = retAll.body.records as Array<{ segment: { content: string }; score: number }>
       assert.deepEqual(
@@ -248,7 +241,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
         top_k: 1,
       },
     })
-    check('retrieve enforces score_threshold only when enabled and caps by top_k', () => {
+    asserts('retrieve enforces score_threshold only when enabled and caps by top_k', () => {
       assert.equal((retDisabledThresh.body.records as JsonValue[]).length, 3)
       const recs = retEnabledThresh.body.records as Array<{
         segment: { content: string }
@@ -272,7 +265,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       query: 'alpha',
       retrieval_model: { search_method: 'bogus_method' },
     })
-    check(
+    asserts(
       'retrieve skips method-pinned rules when method is omitted and honors explicit pin',
       () => {
         const omittedRecs = retOmittedMethod.body.records as Array<{
@@ -352,7 +345,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
         },
       },
     })
-    check(
+    asserts(
       'retrieve enforces metadata_filtering_conditions (in, or/and, empty, unknown field, bad op)',
       () => {
         assert.deepEqual(
@@ -376,7 +369,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
 
     // Dataset B retrieve sees only ds-b.
     const retB = await postJson(`${run}/datasets/ds-b/retrieve`, { query: 'alpha' })
-    check('ds-b retrieve returns only ds-b hits', () => {
+    asserts('ds-b retrieve returns only ds-b hits', () => {
       const recs = retB.body.records as Array<{ segment: { content: string } }>
       assert.deepEqual(
         recs.map((r) => r.segment.content),
@@ -416,7 +409,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
         },
       },
     })
-    check('metadataName=document_name matches slug when title differs', () => {
+    asserts('metadataName=document_name matches slug when title differs', () => {
       const recs = retCustomSlug.body.records as Array<{ segment: { document_id: string } }>
       assert.deepEqual(
         recs.map((r) => r.segment.document_id),
@@ -424,7 +417,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       )
     })
 
-    process.stdout.write(`dify selftest: ${String(checks)} checks passed\n`)
+    passed('dify')
   } finally {
     await started.close()
   }

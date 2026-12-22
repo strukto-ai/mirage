@@ -15,9 +15,9 @@
 import asyncio
 import logging
 from abc import ABC
-from collections.abc import Awaitable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
-from typing import Any, Callable, ClassVar, Generic, cast
+from typing import Any, ClassVar, Generic, cast
 
 from mirage.commands.config import Context
 from mirage.context.session_context import (

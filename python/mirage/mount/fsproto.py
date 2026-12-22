@@ -32,6 +32,7 @@ from mirage.context.session_context import (
 )
 from mirage.errors.fs import eacces, ebadf, eexist, efbig, enoent, erofs
 from mirage.machine.sync.upper import run_lower_only
+from mirage.mount.changes import overlaps
 from mirage.mount.constants import (
     FSPROTO_FRAME_BYTES,
     FSPROTO_LOWER_OPS,
@@ -161,17 +162,6 @@ def child(folder: str, name: str) -> str:
     return folder + name if folder.endswith("/") else f"{folder}/{name}"
 
 
-def overlaps(path: str, prefix: str) -> bool:
-    """Whether a change at ``path`` reaches what is under ``prefix``.
-
-    Args:
-        path (str): the changed path.
-        prefix (str): the served prefix.
-    """
-    a, b = path.rstrip("/"), prefix.rstrip("/")
-    return a == b or b.startswith(a + "/") or a.startswith(b + "/")
-
-
 def under(path: str, prefix: str) -> bool:
     """Whether ``path`` is ``prefix`` or inside it.
 
@@ -278,8 +268,6 @@ class FsprotoServer:
         self._served = served
         self._writer: PipeWriter | None = None
         self._requests: asyncio.Queue[Frame | None] = asyncio.Queue()
-        self._lost: dict[int, tuple[str, Exception]] = {}
-        self._told: set[int] = set()
         # The host's requests to the client waiting for their replies, by
         # ``hid``: a barrier and every read of the upper layer share them.
         self._pending: dict[int, asyncio.Future[Frame | None]] = {}
@@ -451,13 +439,7 @@ class FsprotoServer:
             list[tuple[str, Exception]]: the path and error of each
             landing that failed since the last sync, at a release or here.
         """
-        failed = await self._core.sync()
-        lost, self._lost = self._lost, {}
-        for fh, path, err in failed:
-            if fh not in self._told:
-                self._told.add(fh)
-                lost[fh] = (path, err)
-        return list(lost.values())
+        return await self._core.sync()
 
     def _heard(self, path: str, by: str | None) -> None:
         served = self._served
@@ -900,8 +882,7 @@ class FsprotoServer:
             try:
                 await core.release(fh)
             except Exception as err:
-                if fh not in self._told:
-                    self._lost[fh] = (held, err)
+                core.lose(fh, held, err)
                 raise
             return {}, EMPTY
         if op == "mkdir":

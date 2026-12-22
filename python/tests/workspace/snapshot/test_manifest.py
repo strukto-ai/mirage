@@ -23,10 +23,10 @@ from mirage.workspace.snapshot.tar_io import read_tar, write_tar
 from mirage.workspace.snapshot.utils import BLOB_REF_KEY, FORMAT_VERSION
 
 
-@pytest.fixture(params=[2, FORMAT_VERSION])
-def state(request: pytest.FixtureRequest) -> dict[str, Any]:
+@pytest.fixture
+def state() -> dict[str, Any]:
     return {
-        StateKey.VERSION: request.param,
+        StateKey.VERSION: FORMAT_VERSION,
         StateKey.MIRAGE_VERSION: "0.0.0",
         StateKey.DEFAULT_SESSION_ID: "s1",
         StateKey.SESSIONS: [],
@@ -57,7 +57,6 @@ def test_a_key_the_splitter_never_heard_of_rides_through(state):
 
 
 def test_known_keys_keep_their_captured_values(state):
-    version = state[StateKey.VERSION]
     state[StateKey.TOOLS] = [
         {"name": "pager", "spec": "pager", "config": None}
     ]
@@ -71,7 +70,7 @@ def test_known_keys_keep_their_captured_values(state):
     assert manifest[StateKey.NODES] == state[StateKey.NODES]
     assert manifest[StateKey.FINGERPRINTS] == state[StateKey.FINGERPRINTS]
     assert manifest[StateKey.LIVE_ONLY_MOUNTS] == ["/gmail"]
-    assert manifest[StateKey.VERSION] == version
+    assert manifest[StateKey.VERSION] == FORMAT_VERSION
     assert manifest[StateKey.SESSIONS] == []
 
 

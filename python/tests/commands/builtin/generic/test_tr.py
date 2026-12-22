@@ -5,8 +5,7 @@ import pytest
 import mirage.commands.builtin.generic.tr as tr_module
 from mirage.commands.builtin.generic.tr import tr_engine, tr_generic
 from mirage.commands.spec import SPECS
-from mirage.io.stream import materialize
-from mirage.io.types import IOResult
+from mirage.io.types import IOResult, materialize
 from mirage.workspace.executor.command.flags import parse_flags
 from mirage.workspace.lookup.constants import line_stream
 

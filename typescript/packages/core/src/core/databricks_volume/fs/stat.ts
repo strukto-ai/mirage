@@ -17,16 +17,12 @@ import { enoent } from '../../../errors/fs.ts'
 import { FileStat, FileType, type PathSpec } from '../../../types.ts'
 import { toIsoZ } from '../../../utils/dates.ts'
 import { contentTypeForPath } from '../../../utils/filetype.ts'
+import { entryName } from '../../../utils/remnants.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { getDirectoryMetadata, getMetadata } from '../client.ts'
 import { isNotFound } from '../errors.ts'
 import { backendPath } from '../path.ts'
 import type { FileMetadata } from '../types.ts'
-
-function nameFromBackendPath(remotePath: string): string {
-  const stripped = stripSlash(remotePath)
-  return stripped.split('/').pop() ?? stripped
-}
 
 /**
  * A Databricks time as ISO UTC to the second.
@@ -58,7 +54,7 @@ async function directoryStatOrRaise(
     if (isNotFound(exc)) throw enoent(path.virtual)
     throw exc
   }
-  return new FileStat({ name: nameFromBackendPath(remotePath), type: FileType.DIRECTORY })
+  return new FileStat({ name: entryName(remotePath), type: FileType.DIRECTORY })
 }
 
 export async function stat(accessor: DatabricksVolumeAccessor, path: PathSpec): Promise<FileStat> {
@@ -76,7 +72,7 @@ export async function stat(accessor: DatabricksVolumeAccessor, path: PathSpec): 
     }
     throw exc
   }
-  const name = nameFromBackendPath(remotePath)
+  const name = entryName(remotePath)
   const size = metadata.contentLength
   const modified = modifiedToIso(metadata.lastModified)
   return new FileStat({

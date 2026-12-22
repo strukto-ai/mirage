@@ -23,7 +23,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from mirage.fuse.backend import MountBackend
 from mirage.fuse.constants import UTIME_NOW, UTIME_OMIT
 from mirage.fuse.fs import MirageFS
 from mirage.fuse.mount import (
@@ -38,7 +37,7 @@ from mirage.fuse.mount import (
     unmount_with_fusermount,
 )
 from mirage.machine.program import SERVED
-from mirage.types import MountMode
+from mirage.types import MountBackend, MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 

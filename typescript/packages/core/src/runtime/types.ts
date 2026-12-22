@@ -32,6 +32,7 @@ export type FunctionCall = (
 export interface RuntimeIdentity {
   readonly name: string
   readonly captures: readonly string[]
+  readonly reach: RuntimeReach
 }
 
 /**

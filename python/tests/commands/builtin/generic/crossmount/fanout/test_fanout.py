@@ -19,7 +19,7 @@ import pytest
 from mirage.commands.builtin.generic.crossmount.fanout import run_fanout
 from mirage.errors.fs import enoent
 from mirage.io import IOResult
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.types import PathSpec
 
 

@@ -37,8 +37,6 @@ RUN_ROWS = 128
 
 
 def modified_ts(modified: str | None) -> float | None:
-    # Missing or unparseable timestamps exclude the entry from -mtime
-    # matching, mirroring the TS implementation's NaN handling.
     return iso_timestamp(modified)
 
 
@@ -382,10 +380,7 @@ async def walk_find(
         search_path.virtual.rstrip("/") if search_path.virtual != "/" else "/"
     )
     tree = find_eval.bind_tree(
-        find_eval.args_to_tree(args),
-        "",
-        search_path.virtual,
-        search_path.raw_path,
+        args.tree, "", search_path.virtual, search_path.raw_path
     )
     quits = find_eval.tree_has(tree, (find_types.Quit,))
     regexes = find_eval.tree_has(tree, (find_types.Regex,))
@@ -715,16 +710,15 @@ def folder_test(
         searches (list[PathSpec]): the start points.
         args (find_types.FindArgs): parsed find expression.
     """
-    expression = find_eval.args_to_tree(args)
     if find_eval.tree_has(
-        expression, (find_types.Empty, find_types.Regex)
-    ) or find_eval.tree_reads_link(expression):
+        args.tree, (find_types.Empty, find_types.Regex)
+    ) or find_eval.tree_reads_link(args.tree):
         return None
-    timed = find_eval.tree_has_time(expression)
+    timed = find_eval.tree_has_time(args.tree)
     trees: dict[str, list[tuple[find_types.PredNode, ...]]] = {}
     for search in searches:
         tree = find_eval.bind_tree(
-            expression, "", search.virtual, search.raw_path
+            args.tree, "", search.virtual, search.raw_path
         )
         trees.setdefault(search.virtual.rstrip("/"), []).append(
             (tree, find_eval.time_tests_failing(tree))

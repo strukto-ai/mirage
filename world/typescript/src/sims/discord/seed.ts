@@ -13,20 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { all, exec, insert, one, update } from '../../engine/index.ts'
+import { all, exec, insert, obj, one, str, update } from '../../engine/index.ts'
 import type { RowsWritten } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/types.ts'
-import { BASE_TOKEN, isObject } from './wire.ts'
-
-type Row = { [key: string]: JsonValue }
-
-function asRow(v: JsonValue | undefined): Row {
-  return v !== undefined && isObject(v) ? v : {}
-}
-
-function asText(v: JsonValue | undefined, fallback = ''): string {
-  return typeof v === 'string' ? v : fallback
-}
+import { BASE_TOKEN } from './wire.ts'
 
 function asBigInt(text: string): bigint {
   return /^[+-]?\d+$/.test(text.trim()) ? BigInt(text.trim()) : 0n
@@ -47,7 +37,7 @@ function userFor(db: DatabaseSync, tenant: string, userId: string): JsonValue {
   )
   if (hit === null) return { id: userId, username: 'unknown', bot: false }
   const payload = JSON.parse(hit.payloadJson) as JsonValue
-  return asRow(asRow(payload).user)
+  return obj(obj(payload).user)
 }
 
 const UTF8 = new TextEncoder()
@@ -66,14 +56,14 @@ function wireAttachments(raws: JsonValue): Wired {
   const out: Wired = { wire: [], blobs: [] }
   if (!Array.isArray(raws)) return out
   for (const item of raws) {
-    const att = asRow(item)
-    const id = asText(att.id)
-    const filename = asText(att.filename)
+    const att = obj(item)
+    const id = str(att.id)
+    const filename = str(att.filename)
     if (att.tombstoned === true) {
       out.wire.push({ id, filename })
       continue
     }
-    const body = new Uint8Array(UTF8.encode(asText(att.body)))
+    const body = new Uint8Array(UTF8.encode(str(att.body)))
     out.blobs.push({ id, body })
     out.wire.push({
       id,
@@ -81,7 +71,7 @@ function wireAttachments(raws: JsonValue): Wired {
       size: body.length,
       url: `${BASE_TOKEN}/attachments/${id}/${filename}`,
       proxy_url: `${BASE_TOKEN}/attachments/${id}/${filename}`,
-      content_type: asText(att.content_type, 'application/octet-stream'),
+      content_type: str(att.content_type, 'application/octet-stream'),
     })
   }
   return out
@@ -89,12 +79,6 @@ function wireAttachments(raws: JsonValue): Wired {
 
 function bump(counts: Record<string, number>, model: string): void {
   counts[model] = (counts[model] ?? 0) + 1
-}
-
-function resort(counts: Record<string, number>): void {
-  const sorted = Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1))
-  for (const key of Object.keys(counts)) delete counts[key]
-  for (const [key, value] of sorted) counts[key] = value
 }
 
 function seedMembers(
@@ -107,16 +91,16 @@ function seedMembers(
   const parsed = raw === null ? [] : (JSON.parse(raw) as JsonValue)
   const rows = Array.isArray(parsed) ? parsed : []
   rows.forEach((item, seq) => {
-    const member = asRow(item)
-    const user = asRow(member.user)
-    const userId = asText(user.id)
+    const member = obj(item)
+    const user = obj(member.user)
+    const userId = str(user.id)
     insert(db, 'DiscordMember', {
       tenant,
       guildId,
       seq,
       userId,
       userIdNum: asBigInt(userId),
-      username: asText(user.username),
+      username: str(user.username),
       nick: typeof member.nick === 'string' ? member.nick : null,
       payloadJson: JSON.stringify(member),
     })
@@ -132,18 +116,18 @@ function seedChannelMessages(
   raws: JsonValue,
   counts: Record<string, number>,
 ): string | null {
-  const list = Array.isArray(raws) ? raws.map(asRow) : []
+  const list = Array.isArray(raws) ? raws.map(obj) : []
   // Stored in snowflake order, which is what the positional window and the
   // channel's last_message_id both read.
   list.sort((a, b) => {
-    const x = asBigInt(asText(a.id))
-    const y = asBigInt(asText(b.id))
+    const x = asBigInt(str(a.id))
+    const y = asBigInt(str(b.id))
     return x < y ? -1 : x > y ? 1 : 0
   })
   let last: string | null = null
   list.forEach((raw, seq) => {
-    const id = asText(raw.id)
-    const author = userFor(db, tenant, asText(raw.author))
+    const id = str(raw.id)
+    const author = userFor(db, tenant, str(raw.author))
     const att = wireAttachments(raw.attachments ?? [])
     for (const blob of att.blobs) {
       const kept = update(db, 'DiscordBlob', { body: blob.body }, { tenant, id: blob.id })
@@ -157,8 +141,8 @@ function seedChannelMessages(
       idNum: asBigInt(id),
       channelId,
       guildId,
-      content: asText(raw.content),
-      timestamp: asText(raw.timestamp),
+      content: str(raw.content),
+      timestamp: str(raw.timestamp),
       editedTimestamp: null,
       authorJson: JSON.stringify(author),
       attachmentsJson: JSON.stringify(att.wire),
@@ -197,7 +181,7 @@ export function materialize(db: DatabaseSync, tenant: string, written: RowsWritt
     }
     seedMembers(db, tenant, guild.id, guild.members, counts)
     const parsed = guild.messages === null ? {} : (JSON.parse(guild.messages) as JsonValue)
-    const byChannel = asRow(parsed)
+    const byChannel = obj(parsed)
     const channels = all<{ id: string }>(
       db,
       'SELECT id FROM DiscordChannel WHERE tenant = ? AND guildId = ? ORDER BY seq',
@@ -220,5 +204,4 @@ export function materialize(db: DatabaseSync, tenant: string, written: RowsWritt
     }
     update(db, 'DiscordGuild', { members: null, messages: null }, where)
   }
-  resort(counts)
 }

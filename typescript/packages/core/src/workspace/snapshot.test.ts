@@ -818,7 +818,7 @@ describe('cli registry snapshot', () => {
       { width: 80 },
     )
     const state = await toStateDict(ws)
-    const entry = state.tools?.[0]
+    const entry = state.tools[0]
     expect(entry?.spec).toBe('pager')
     expect(entry?.script?.source).toBe("print('hi')")
     expect(entry?.script?.language).toBe('python')
@@ -848,9 +848,9 @@ describe('cli registry snapshot', () => {
       null,
     )
     const state = await toStateDict(ws)
-    expect(state.tools?.[0]?.machine).toBe('in_process')
-    expect(state.tools?.[0]?.runtime).toBe('quickjs')
-    expect(state.tools?.[0]?.script?.module).toBe(true)
+    expect(state.tools[0]?.machine).toBe('in_process')
+    expect(state.tools[0]?.runtime).toBe('quickjs')
+    expect(state.tools[0]?.script?.module).toBe(true)
     const restored = await Workspace.fromState(state, {})
     const install = restored.clis().get('pager')
     expect(install?.cli.machine).toBe('in_process')
@@ -897,6 +897,7 @@ describe('savedVfsBuild', () => {
       write: 'unconditional',
       vfs_class: type,
       vfs_ref: ref,
+      index_config: null,
       vfs_state: config === undefined ? { type } : { type, config },
     }
   }
@@ -911,10 +912,6 @@ describe('savedVfsBuild', () => {
 
   it('falls back to the type only for a mount constructed in code', () => {
     expect(savedVfsBuild(saved('redis', null), known)?.name).toBe('redis')
-    // A v3 snapshot from before the key carries no ref at all.
-    const preKey: Partial<MountSnapshot> = { ...saved('redis', null) }
-    delete preKey.vfs_ref
-    expect(savedVfsBuild(preKey as MountSnapshot, known)?.name).toBe('redis')
   })
 
   it('does not guess from the type when the recorded ref cannot be resolved', () => {
@@ -936,7 +933,7 @@ describe('savedVfsBuild', () => {
   // cachesReads false, so the mount-time verdict refused the policy long
   // before the snapshot was written. A backend that became both
   // readRevalidatable and restores-as-fresh-RAM would make a restore
-  // that used to succeed throw, so the invariant is pinned rather than
+  // throw, so the invariant is pinned rather than
   // left to a comment.
   it('only lets a backend that cannot carry fresh reach the RAM stand-in', () => {
     expect(restoresAsFreshRAM(saved('ram', null))).toBe(true)
@@ -1012,7 +1009,7 @@ describe('applyStateDict and the deployment', () => {
       { '/data': new RAMVFS() },
       {
         mode: MountMode.WRITE,
-        ...(state.default_session_id !== undefined ? { sessionId: state.default_session_id } : {}),
+        sessionId: state.default_session_id,
       },
     )
     try {

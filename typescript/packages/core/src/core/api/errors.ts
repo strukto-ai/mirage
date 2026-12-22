@@ -12,6 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { JsonObject } from '../../types.ts'
+import { getLogger } from '../../utils/log.ts'
+import { asObject } from '../../utils/records.ts'
+
+const logger = getLogger('mirage.core.api.errors')
+
 /**
  * A service answered a call with an error: the one base every backend's
  * service error shares, so a caller catches any of them by one type and
@@ -28,6 +34,16 @@ export class ApiError extends Error {
     super(message)
     this.name = 'ApiError'
     this.status = status
+  }
+}
+
+/** The JSON object an error answer carries, else an empty one. */
+export function errorBody(text: string): JsonObject {
+  try {
+    return asObject(JSON.parse(text))
+  } catch {
+    logger.debug?.('an error body is not JSON')
+    return {}
   }
 }
 

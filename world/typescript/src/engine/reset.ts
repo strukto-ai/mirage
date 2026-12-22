@@ -24,11 +24,12 @@ import {
   loadFixture,
   worldOf,
 } from './fixture.ts'
-import { seedFixture } from './seed.ts'
+import { seedFixture, sortedCounts } from './seed.ts'
 import { checkName, DEFAULT_RUN, DEFAULT_TENANT } from './tenant.ts'
 import type { Sim, RunState } from './base.ts'
 import type { RunPool } from './db.ts'
 import type { JsonValue, ResetRequest, ResetResponse, SeedReport } from './types.ts'
+import { isObject } from './json.ts'
 
 const KNOWN = new Set(['run', 'epoch', 'tenants', 'fixture', 'world', 'extras'])
 
@@ -43,7 +44,7 @@ export function parseResetBody(
   fallbackTenants: string[],
   fallback: Pick<ResetRequest, 'fixture' | 'world'> = { fixture: DEFAULT_FIXTURE },
 ): ResetRequest {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new ResetBodyError('reset body must be a JSON object')
   }
   const unknown = Object.keys(raw).filter((k) => !KNOWN.has(k))
@@ -83,10 +84,7 @@ export function parseResetBody(
     }
   }
   const extras = raw.extras
-  if (
-    extras !== undefined &&
-    (typeof extras !== 'object' || extras === null || Array.isArray(extras))
-  ) {
+  if (extras !== undefined && !isObject(extras)) {
     throw new ResetBodyError('/reset extras must be an object')
   }
   const out: ResetRequest = {
@@ -172,7 +170,7 @@ export async function applyReset(
         epoch: req.epoch,
         files: account?.files ?? beside,
       })
-      out.push({ tenant, rows })
+      out.push({ tenant, rows: sortedCounts(rows) })
     }
     return out
   }
@@ -279,8 +277,8 @@ function templateKey(req: ResetRequest): string {
 // keeps its own copy of the request flow, reaches the same rule.
 export function withPathRun(body: JsonValue, pathRun: string | undefined): JsonValue {
   if (pathRun === undefined) return body
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return body
-  const named = (body as Record<string, JsonValue>).run
+  if (!isObject(body)) return body
+  const named = body.run
   if (named !== undefined) {
     // A non-empty string that differs is a caller contradicting itself. Every
     // other present value (a number, an empty string) is malformed, and is
@@ -294,7 +292,7 @@ export function withPathRun(body: JsonValue, pathRun: string | undefined): JsonV
     }
     return body
   }
-  return { ...(body as Record<string, JsonValue>), run: pathRun }
+  return { ...body, run: pathRun }
 }
 
 export function defaultTenantsOf(sim: Sim): string[] {

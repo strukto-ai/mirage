@@ -141,7 +141,7 @@ export function runsOnMachine(
   routing: RouteDecision<Runtime>,
 ): boolean {
   const runtime = programRuntime(registry, words, session, routing)
-  return runtime !== null && runtime !== undefined && runtime.reach !== 'workspace'
+  return runtime != null && runtime.reach !== 'workspace'
 }
 
 /**
@@ -219,10 +219,10 @@ export function picksMachine(words: readonly string[]): boolean {
  * Whether a line's placement runs programs anywhere past the workspace: a
  * machine, or the host. Mirrors Python's `runs_programs`.
  */
-export function runsPrograms(bindings: Readonly<Record<string, unknown>>): boolean {
-  return Object.values(bindings).some(
-    (runtime) => ((runtime as { reach?: string } | null)?.reach ?? 'workspace') !== 'workspace',
-  )
+export function runsPrograms(
+  bindings: Readonly<Record<string, Runtime | null | undefined>>,
+): boolean {
+  return Object.values(bindings).some((runtime) => runtime != null && runtime.reach !== 'workspace')
 }
 
 /**

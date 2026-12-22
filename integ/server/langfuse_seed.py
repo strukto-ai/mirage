@@ -401,7 +401,7 @@ def nanos(stamp: str) -> str:
     Returns:
         str: unix nanoseconds as a decimal string.
     """
-    moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    moment = datetime.fromisoformat(stamp)
     return str(int(moment.timestamp() * 1000) * 1_000_000)
 
 

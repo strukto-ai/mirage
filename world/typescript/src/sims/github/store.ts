@@ -14,10 +14,13 @@
 
 import type { DatabaseSync } from 'node:sqlite'
 import {
+  arr,
   count,
   exec,
   first,
   insert,
+  isObject,
+  obj,
   readSchema,
   select,
   stripSlash,
@@ -143,15 +146,14 @@ export async function nextCommentId(db: Db, tenant: string, repo: RepoRow): Prom
 }
 
 export function metaOf(repo: RepoRow): Record<string, JsonValue> {
-  const parsed = JSON.parse(repo.metaJson) as JsonValue
-  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : {}
+  return obj(JSON.parse(repo.metaJson) as JsonValue)
 }
 
 // The logins a fixture states for a repository's `stargazers` or
 // `subscribers`, in its order.
 export function loginsOf(repo: RepoRow, key: string): string[] {
   const value = metaOf(repo)[key]
-  return Array.isArray(value) ? value.map(String) : []
+  return arr(value).map(String)
 }
 
 // Its star count: the one its fixture states, or else how many it lists.
@@ -169,7 +171,7 @@ export async function repoLanguages(
   repo: RepoRow,
 ): Promise<Array<[string, number]>> {
   const stated = metaOf(repo).languages
-  if (typeof stated === 'object' && stated !== null && !Array.isArray(stated)) {
+  if (isObject(stated)) {
     return Object.entries(stated)
       .flatMap(([name, size]): Array<[string, number]> =>
         typeof size === 'number' ? [[name, size]] : [],
@@ -287,7 +289,7 @@ export async function treeOfBranch(
 // A tree's content, as `path:blob` and `path@commit` rows in path order. This
 // is the tree's whole identity, so it is what both the sha and any equality
 // test are derived from.
-export function treeFingerprint(files: Tree, links: Links = new Map()): string {
+function treeFingerprint(files: Tree, links: Links = new Map()): string {
   return fingerprintOf([
     ...[...files].map(([p, d]): [string, string] => [p, `${p}:${blobSha(d)}`]),
     ...[...links].map(([p, c]): [string, string] => [p, `${p}@${c}`]),
@@ -352,7 +354,7 @@ export async function forkOwnedBy(
 // holds identical content and therefore the same sha.
 // `mode` narrows the read to blobs or to gitlinks, for a caller that needs
 // only one of them.
-export async function stagedSnapshot(
+async function stagedSnapshot(
   db: Db,
   tenant: string,
   repo: RepoRow,
@@ -416,7 +418,7 @@ export async function stagedTree(
 
 // The gitlinks a fixture seeds, which a branch carries while nothing has
 // moved it.
-export async function rootLinks(db: Db, tenant: string, repo: RepoRow): Promise<Links> {
+async function rootLinks(db: Db, tenant: string, repo: RepoRow): Promise<Links> {
   return new Map((await submodulesOf(db, tenant, repo)).map((path) => [path, commitSha(path)]))
 }
 
@@ -1013,7 +1015,7 @@ export async function snapshotOf(
 
 // The sha a tree's synthesized root takes, derived from its content so that a
 // mirror of a repository has the same root as its source.
-export function rootOf(tree: Tree): string {
+function rootOf(tree: Tree): string {
   return rootSha([...tree.entries()].map(([p, d]): [string, string] => [p, blobSha(d)]))
 }
 
@@ -1060,7 +1062,7 @@ export async function commitsBySha(
 // Walk first parents from a sha, newest first. Bounded by the map's size
 // because a chain cannot visit a commit twice: `seen` is what stops a cycle,
 // which a hand-built parent can always describe.
-export function chainFrom(head: string, byId: Map<string, CommitRow>): CommitRow[] {
+function chainFrom(head: string, byId: Map<string, CommitRow>): CommitRow[] {
   const out: CommitRow[] = []
   const seen = new Set<string>()
   let at = head
@@ -1218,7 +1220,7 @@ export async function branchCommits(
 
 // A commit's history, newest first: the first-parent chain from it and the
 // synthesized root under that chain, or the root alone when the sha is one.
-export function historyFrom(head: string, byId: Map<string, CommitRow>): CommitRow[] {
+function historyFrom(head: string, byId: Map<string, CommitRow>): CommitRow[] {
   const walked = chainFrom(head, byId)
   const last = walked.at(-1)
   if (last === undefined) return [rootCommit(head)]
@@ -1350,7 +1352,7 @@ export function directoriesOf(files: Tree): Set<string> {
   return dirs
 }
 
-export async function submodulesOf(db: Db, tenant: string, repo: RepoRow): Promise<string[]> {
+async function submodulesOf(db: Db, tenant: string, repo: RepoRow): Promise<string[]> {
   const rows = select<GithubSubmodule>(
     db,
     'GithubSubmodule',

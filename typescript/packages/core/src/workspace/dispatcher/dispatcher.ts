@@ -141,6 +141,7 @@ import {
   type CapacityResult,
   CapacityState,
   DEFAULT_READ_TTL,
+  Effect,
   FileChangeKind,
   type FileEntry,
   FileStat,
@@ -151,6 +152,8 @@ import {
   PathSpec,
   ReadPolicy,
   type SearchQuery,
+  Target,
+  type VfsCall,
   VFSName,
   WritePolicy,
 } from '../../types.ts'
@@ -170,7 +173,6 @@ import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import { declared } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
-import { Effect, Target, type VfsCall } from '../../vfs/types.ts'
 import { mergeReaddir, namespaceListing } from '../../view/namespace_view.ts'
 import { WALK_METADATA_FIELDS, WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import { type OpKwargs, type SessionAccess, WalkRows } from '../../view/types.ts'
@@ -481,8 +483,6 @@ async function collected(data: unknown, limit: number, path: PathSpec): Promise<
   return concat(chunks)
 }
 
-// The id of the session this dispatcher serves, empty for the unbound host
-// view; the same binding the hides and modes above read.
 /** The stats of the files the caller's redirects and its session's `exec`
  * opened to read. Mirrors Python's _opened. */
 function opened(caller: Caller): OpenedStat[] {
@@ -537,6 +537,8 @@ function carryOpened(
   }
 }
 
+// The id of the session this dispatcher serves, empty for the unbound host
+// view; the same binding the hides and modes above read.
 function sessionId(): string {
   return getCurrentSession()?.sessionId ?? ''
 }

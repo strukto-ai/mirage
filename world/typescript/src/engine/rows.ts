@@ -15,7 +15,7 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { clearTables, clearTenants } from './clear.ts'
 import { SeedError } from './errors.ts'
-import { tablesOf } from './schema.ts'
+import { quoted, tablesOf } from './schema.ts'
 import type { Column, Table } from './schema.ts'
 import { SEQ_FIELD, cell, int64, planFixture, rootTable, writePlan } from './seed.ts'
 import type { SeedPlan } from './seed.ts'
@@ -33,10 +33,6 @@ interface Scope {
   sim: Sim
   sql: DatabaseSync
   tenant: string
-}
-
-function quoted(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`
 }
 
 function scopeOf(rt: Runtime, run: string, tenant: string): Scope {

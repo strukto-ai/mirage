@@ -512,7 +512,7 @@ function parseProfiles(raw: unknown): Record<string, SessionProfile> {
     // entry point validates shape only, and runs before `absolutizeScripts`
     // has rebased the path onto the config file's directory, so reading
     // it here would resolve against the process cwd. The workspace entry point
-    // (`toWorkspaceOptions`) loads it, the python loader's split.
+    // (`configToWorkspaceArgs`) loads it, the python loader's split.
     out[name] = SessionProfile(block, `profile \`${name}\``)
   }
   return out

@@ -280,9 +280,6 @@ import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.workspace.workspace')
 
-export { ExecuteResult } from './types.ts'
-export type { ExecuteOptions, MountSpec, SessionExecuteOptions, WorkspaceOptions } from './types.ts'
-
 /** The grammar a command tree reads a line with. Mirrors Python's `_tree_grammar`. */
 function treeGrammar(cli: CLI): Grammar {
   let { spec } = cli
@@ -3610,7 +3607,7 @@ export class Workspace {
       systemTime: args.systemTime,
       codeMode: args.codeMode,
       ...(args.cache !== null ? { cache: args.cache } : {}),
-      ...(args.defaultSessionId !== undefined ? { sessionId: args.defaultSessionId } : {}),
+      sessionId: args.defaultSessionId,
       ...(args.tools !== undefined ? { tools: args.tools } : {}),
       commandLimits: args.commandLimits,
       processes: args.processes,
@@ -3726,8 +3723,8 @@ export class Workspace {
   async close(): Promise<void> {
     // Re-entry is guarded by the in-flight promise, not by flipping `closed`
     // up front. A runtime still replaying its journal has to see an open
-    // workspace or its final writes fail, which is how an interrupted python
-    // program used to lose its last mutations. Python guards the same way,
+    // workspace or its final writes fail, and an interrupted python program
+    // loses its last mutations. Python guards the same way,
     // with `_close_lock`, and sets its flags once teardown is done.
     // Awaiting the memoized attempt rather than short-circuiting on `closed`
     // keeps every caller told: teardown runs once, and if it raised, each

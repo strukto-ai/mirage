@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.shell.variable import VarAttr
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins.declare.declare import mark_names

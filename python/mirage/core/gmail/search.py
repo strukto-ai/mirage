@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import asyncio
 import logging
 import re
 
@@ -25,7 +24,7 @@ from mirage.core.google.client import GoogleApiError
 from mirage.core.hierarchy.probe import row_at, rows_of
 from mirage.core.hierarchy.scope import ROOT
 from mirage.types import FileStat, PathSpec
-from mirage.utils.key_prefix import mounted_path
+from mirage.utils.key_prefix import child_spec, mounted_path
 
 logger = logging.getLogger(__name__)
 
@@ -54,12 +53,6 @@ SYSTEM_LABELS = frozenset(
     }
 )
 USER_LABEL = re.compile(r"[label_]*\d*")
-
-
-def _child_of(directory: PathSpec, name: str) -> PathSpec:
-    return mounted_path(
-        directory, f"{directory.mount_path.rstrip('/')}/{name}"
-    )
 
 
 async def _label_ids(accessor: GmailAccessor, scope: PathSpec) -> set[str]:
@@ -123,7 +116,7 @@ async def files_containing(
         while pending:
             current, row = pending.pop()
             for child_row in rows_of(await readdir(accessor, current, row)):
-                child = _child_of(current, child_row.name)
+                child = child_spec(current, child_row.name)
                 kind = detect_scope(child).kind
                 if kind in WALKED:
                     pending.append((child, child_row))
@@ -133,7 +126,7 @@ async def files_containing(
                         return None
                     if needle in kept:
                         found.append(child)
-    except (aiohttp.ClientError, GoogleApiError, asyncio.TimeoutError) as exc:
+    except (aiohttp.ClientError, GoogleApiError, TimeoutError) as exc:
         logger.debug("gmail listing failed (%s); reading every file", exc)
         return None
     return found

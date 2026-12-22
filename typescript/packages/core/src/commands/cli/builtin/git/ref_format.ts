@@ -267,11 +267,6 @@ export class ValueTable {
   }
 }
 
-/** How many terminal columns a name takes. */
-export function displayWidth(text: string): number {
-  return textWidth(text)
-}
-
 function asciiFolded(text: string): string {
   return text.replace(/[A-Z]/g, (c) => c.toLowerCase())
 }

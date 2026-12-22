@@ -12,26 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue, Reply } from '../../engine/index.ts'
+import type { Reply } from '../../engine/index.ts'
+import { count, QueryError, selected, type Json } from '../graph.ts'
 import { DEFAULT_TOP, MAX_TOP } from './config.ts'
 
 // The OData query options the mail routes read, and the refusals Graph sends
 // for the ones they do not. A sim that silently ignored a `$filter` it could
 // not read would answer the whole folder, and a client relying on the filter
 // would never find out.
-
-export class QueryError extends Error {
-  readonly code: string
-
-  constructor(code: string, message: string) {
-    super(message)
-    this.code = code
-  }
-}
-
-export function badRequest(err: QueryError): Reply {
-  return { status: 400, body: { error: { code: err.code, message: err.message } } }
-}
 
 export function notFound(): Reply {
   return {
@@ -45,18 +33,6 @@ export function notFound(): Reply {
   }
 }
 
-export type Json = Record<string, JsonValue>
-
-// `$select=a,b`: the fields an item keeps beyond its id and etag, null for
-// every field.
-export function selected(raw: string | null): string[] | null {
-  if (raw === null || raw.trim() === '') return null
-  return raw
-    .split(',')
-    .map((f) => f.trim())
-    .filter((f) => f !== '')
-}
-
 // An item cut to `$select`, its own key order kept, as Graph answers it.
 export function pick(item: Json, fields: string[] | null): Json {
   if (fields === null) return item
@@ -65,21 +41,7 @@ export function pick(item: Json, fields: string[] | null): Json {
 }
 
 export function pageSize(raw: string | null): number {
-  if (raw === null) return DEFAULT_TOP
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < 1) {
-    throw new QueryError('BadRequest', `Invalid $top value '${raw}'.`)
-  }
-  return Math.min(n, MAX_TOP)
-}
-
-export function skipped(raw: string | null): number {
-  if (raw === null) return 0
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < 0) {
-    throw new QueryError('BadRequest', `Invalid $skip value '${raw}'.`)
-  }
-  return n
+  return raw === null ? DEFAULT_TOP : Math.min(count(raw, '$top', 1), MAX_TOP)
 }
 
 export interface Bound {

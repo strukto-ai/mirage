@@ -246,7 +246,7 @@ describe('browser VFS registry', () => {
   })
 
   it('builds a NotionVFS via buildVfs', async () => {
-    const { MemoryOAuthClientProvider } = await import('@struktoai/mirage-core/core/notion/client')
+    const { MemoryOAuthClientProvider } = await import('@struktoai/mirage-core/core/api/oauth')
     const clientMetadata: OAuthClientMetadata = {
       redirect_uris: ['http://example.com/cb'],
     } as OAuthClientMetadata

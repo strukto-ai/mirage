@@ -22,7 +22,7 @@ import typer
 import yaml
 
 from mirage.cli.client import make_client
-from mirage.cli.output import emit, fail, handle_response
+from mirage.cli.output import emit, fail, handle_response, write_body
 from mirage.utils.yaml import parse_yaml
 
 
@@ -148,10 +148,7 @@ def api_cmd(
                 if r.read():
                     emit(r.json())
                 return
-            out = sys.stdout.buffer
-            for chunk in r.iter_bytes():
-                out.write(chunk)
-                out.flush()
+            write_body(r)
 
 
 def _query_text(value: Any) -> str:

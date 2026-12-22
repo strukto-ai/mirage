@@ -27,14 +27,14 @@ const ITEM =
   'SELECT tenant, id, type, name, parentId, modified, content, sha1, version, url, ' +
   'extractedText, seq FROM BoxItem'
 
-export function sha1Of(content: Uint8Array): string {
+function sha1Of(content: Uint8Array): string {
   return createHash('sha1').update(content).digest('hex')
 }
 
 // One mint per row, used for BOTH the id and the seq: the minter shares one
 // counter across kinds, so minting twice per row made every id skip a number
 // and the vendor's ids are consecutive.
-export function mintRow(minter: Minter): { id: string; seq: number } {
+function mintRow(minter: Minter): { id: string; seq: number } {
   const n = minter.next('item')
   return { id: String(ID_BASE + n), seq: n }
 }
@@ -84,7 +84,7 @@ async function insertItem(db: Db, tenant: string, row: NewItem): Promise<Item> {
 // would mean an account could only be used after a /reset that named it,
 // which on a server shared by two hosts is a reset that drops the other's
 // data.
-export async function ensureRoot(db: Db, tenant: string, modified: string): Promise<Item> {
+async function ensureRoot(db: Db, tenant: string, modified: string): Promise<Item> {
   const found = await itemById(db, tenant, ROOT_ID)
   if (found !== null) return found
   return insertItem(db, tenant, {

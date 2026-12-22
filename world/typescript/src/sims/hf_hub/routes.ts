@@ -13,7 +13,18 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { load as yamlLoad } from 'js-yaml'
-import { RUN_QUERY, TENANT_QUERY, rangeReply, route, stripSlash } from '../../engine/index.ts'
+import {
+  arr,
+  hasBearer,
+  headerOf,
+  obj,
+  RUN_QUERY,
+  str,
+  TENANT_QUERY,
+  rangeReply,
+  route,
+  stripSlash,
+} from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { DEFAULT_LIMIT, DEFAULT_REVISION, KINDS, MAX_LIMIT, MAX_LIMIT_EXPANDED } from './config.ts'
 import {
@@ -50,22 +61,9 @@ import {
   type Blob as HfBlobRow,
   type Repo,
 } from './wire.ts'
+import { truthy } from '../hf/wire.ts'
 
 const DEC = new TextDecoder()
-
-function authed(ctx: Ctx): boolean {
-  const raw = ctx.headers.authorization
-  const one = Array.isArray(raw) ? raw[0] : raw
-  return one !== undefined && one.startsWith('Bearer ') && one.length > 'Bearer '.length
-}
-
-function obj(v: JsonValue | undefined): Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : {}
-}
-
-function str(v: JsonValue | undefined, fallback = ''): string {
-  return typeof v === 'string' ? v : fallback
-}
 
 /** The origin this request arrived on, so links point back at the sim. */
 function origin(ctx: Ctx): string {
@@ -161,7 +159,7 @@ interface Ranked {
  * one field no `expand` can remove.
  */
 async function listRepos(kind: string, ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const search = (ctx.query.get('search') ?? '').toLowerCase()
   const author = ctx.query.get('author') ?? ''
   const filters = ctx.query.getAll('filter')
@@ -441,16 +439,6 @@ function impliedDirs(paths: string[], under: string): Set<string> {
   return dirs
 }
 
-// The vendor's own client sends PYTHON bools: `list_repo_tree(recursive=True)`
-// reaches the wire as `?recursive=True`, capital T, because requests stringifies
-// the bool. A `=== 'true'` test reads that as false, so a recursive listing came
-// back one level deep and `hf repo-files delete '<dir>/*'` matched nothing and
-// reported "No files have been modified since last commit" instead of deleting.
-// Probed against huggingface_hub 0.35.3.
-function truthy(value: string | null): boolean {
-  return value !== null && ['true', '1'].includes(value.toLowerCase())
-}
-
 async function tree(ctx: Ctx): Promise<Reply> {
   const found = await locate(ctx)
   if (isReply(found)) return found
@@ -534,12 +522,6 @@ async function blobFor(ctx: Ctx): Promise<Found | Reply> {
 // 2026-09-24: a text/plain JSON body and a form without `paths` both get it.
 const INVALID_PATHS = '✖ Invalid input\n  → at paths'
 
-function contentType(ctx: Ctx): string {
-  const raw = ctx.headers['content-type']
-  const one = Array.isArray(raw) ? raw[0] : raw
-  return one ?? ''
-}
-
 /**
  * One row per requested path that exists, in the tree's own row shape.
  *
@@ -556,7 +538,8 @@ async function pathsInfo(ctx: Ctx): Promise<Reply> {
   const revision = ctx.params.rev ?? DEFAULT_REVISION
   const sha = await resolveRevision(ctx.sql, ctx.tenant, key, revision)
   if (sha === null) return revisionNotFound(revision)
-  if (!contentType(ctx).includes('json')) return { status: 400, body: { error: INVALID_PATHS } }
+  if (!headerOf(ctx.headers, 'content-type')?.includes('json'))
+    return { status: 400, body: { error: INVALID_PATHS } }
   let body: Record<string, JsonValue> | null
   try {
     body = ctx.json() as Record<string, JsonValue> | null
@@ -675,7 +658,7 @@ async function raw(ctx: Ctx): Promise<Reply> {
 // ------------------------------------------------------------------ writes
 
 async function preupload(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const found = await locate(ctx)
   if (isReply(found)) return found
   const revision = ctx.params.rev ?? DEFAULT_REVISION
@@ -685,7 +668,7 @@ async function preupload(ctx: Ctx): Promise<Reply> {
     (await blobsAt(ctx.sql, ctx.tenant, found.key, sha)).map((blob) => [blob.path, blob]),
   )
   const body = obj(ctx.json())
-  const files = Array.isArray(body.files) ? body.files : []
+  const files = arr(body.files)
   return {
     status: 200,
     body: {
@@ -716,7 +699,7 @@ async function preupload(ctx: Ctx): Promise<Reply> {
  * instead would pass a client that never learned the real shape.
  */
 async function commit(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const found = await locate(ctx)
   if (isReply(found)) return found
   const { key } = found
@@ -827,7 +810,7 @@ function cardError(message: string): Reply {
 }
 
 function validateYaml(ctx: Ctx): Reply {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const body = obj(ctx.json())
   const content = str(body.content)
   const block = FRONTMATTER.exec(content)
@@ -884,7 +867,7 @@ function validateYaml(ctx: Ctx): Reply {
 }
 
 async function createRepoRoute(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const body = obj(ctx.json())
   const name = str(body.name)
   const namespace = str(body.organization) || ctx.tenant
@@ -938,7 +921,7 @@ async function createRepoRoute(ctx: Ctx): Promise<Reply> {
 }
 
 async function deleteRepoRoute(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const body = obj(ctx.json())
   const name = str(body.name)
   const namespace = str(body.organization) || ctx.tenant
@@ -950,7 +933,7 @@ async function deleteRepoRoute(ctx: Ctx): Promise<Reply> {
 }
 
 async function createTag(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const found = await locate(ctx)
   if (isReply(found)) return found
   const { key } = found
@@ -967,7 +950,7 @@ async function createTag(ctx: Ctx): Promise<Reply> {
 }
 
 async function deleteTag(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const found = await locate(ctx)
   if (isReply(found)) return found
   const tag = ctx.params.rev ?? ''
@@ -979,7 +962,7 @@ async function deleteTag(ctx: Ctx): Promise<Reply> {
 }
 
 function whoami(ctx: Ctx): Reply {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   return {
     status: 200,
     body: {

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { matched, update } from '../../engine/index.ts'
+import { isObject, matched, update } from '../../engine/index.ts'
 import { type Db } from './store.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN, REPO_DATE } from './config.ts'
@@ -118,7 +118,7 @@ async function edited(
   }
   if (body.source !== undefined) {
     const source = body.source
-    if (typeof source !== 'object' || source === null || Array.isArray(source)) return null
+    if (!isObject(source)) return null
     const branch = typeof source.branch === 'string' ? source.branch : ''
     if (branch === '' || (await branchFor(ctx.sql, ctx.tenant, repo, branch)) === null) return null
     const path = source.path ?? '/'

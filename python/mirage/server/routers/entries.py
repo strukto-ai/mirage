@@ -31,6 +31,7 @@ from mirage.server.routers.templates import (
     require_one_account,
     store_refusal,
 )
+from mirage.server.routers.vfs import json_body
 from mirage.types import JsonValue
 
 # Each kind's route.
@@ -128,18 +129,6 @@ def check_name(kind: EntryKind, name: str) -> str:
             param="name",
         )
     return name
-
-
-async def json_body(request: Request) -> dict[str, JsonValue]:
-    try:
-        body = await request.json()
-    except ValueError:
-        raise HttpError(ErrorCode.INVALID_JSON, "body must be JSON") from None
-    if not isinstance(body, dict):
-        raise HttpError(
-            ErrorCode.INVALID_REQUEST, "body must be a JSON object"
-        )
-    return body
 
 
 async def entry_named(

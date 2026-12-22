@@ -14,8 +14,9 @@
 
 import type { Reply } from '../../engine/index.ts'
 import { DEFAULT_CONTENT_TYPE, DEFAULT_SEARCH_LIMIT, SPACE_UNLIMITED } from './config.ts'
-import { basename, quota, subtreeSize } from './store.ts'
+import { quota, subtreeSize } from './store.ts'
 import type { DavNode, FileSpace } from './store.ts'
+import { basename } from '../../engine/index.ts'
 
 const DAV = 'DAV:'
 const OC = 'http://owncloud.org/ns'
@@ -45,7 +46,7 @@ const UNESCAPED: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(ENTITIES).map(([character, entity]) => [entity, character]),
 )
 
-export function escapeXml(value: string): string {
+function escapeXml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ENTITIES[character] ?? character)
 }
 
@@ -77,7 +78,7 @@ export function encodeDavHref(
   return runPrefix + basePrefix + suffix + (isDir ? '/' : '')
 }
 
-export function xmlReply(status: number, body: string): Reply {
+function xmlReply(status: number, body: string): Reply {
   return {
     status,
     body: Buffer.from(XML_DECLARATION + body),
@@ -284,7 +285,7 @@ function response(href: string, found: string[], missing: string[] = []): string
   return `<d:response><d:href>${escapeXml(href)}</d:href>${propstat(found, '200 OK')}${propstat(missing, '404 Not Found')}</d:response>`
 }
 
-export function multistatus(responses: string[]): Reply {
+function multistatus(responses: string[]): Reply {
   return xmlReply(
     207,
     `<d:multistatus xmlns:d="DAV:" xmlns:oc="${OC}">${responses.join('')}</d:multistatus>`,

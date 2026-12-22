@@ -16,7 +16,7 @@ import type { JsonValue, Reply } from '../../../engine/index.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailLabel, GmailMessage } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { googleError, ok } from '../wire/reply.ts'
+import { invalidArgument, ok } from '../wire/reply.ts'
 import { messageRef } from './message.ts'
 
 const DEFAULT_HISTORY_RESULTS = 100
@@ -44,7 +44,7 @@ export function profile(st: GwsState): Reply {
 export function listHistory(st: GwsState, query: URLSearchParams): Reply {
   const raw = query.get('startHistoryId') ?? ''
   if (!/^\d+$/.test(raw)) {
-    return googleError(400, 'Invalid startHistoryId', 'INVALID_ARGUMENT')
+    return invalidArgument('Invalid startHistoryId')
   }
   const after = Number(raw)
   const parsedMax = parseInt(query.get('maxResults') ?? '', 10)
@@ -55,7 +55,7 @@ export function listHistory(st: GwsState, query: URLSearchParams): Reply {
   const rawToken = query.get('pageToken')
   const start = rawToken === null ? 0 : parseInt(rawToken, 10)
   if (Number.isNaN(start) || start < 0) {
-    return googleError(400, `Invalid page token: ${rawToken ?? ''}`, 'INVALID_ARGUMENT')
+    return invalidArgument(`Invalid page token: ${rawToken ?? ''}`)
   }
   const changes = st.gmailChanges.filter((c) => c.seq > after)
   const page = changes.slice(start, start + maxResults)

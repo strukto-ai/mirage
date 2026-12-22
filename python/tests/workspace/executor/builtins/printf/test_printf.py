@@ -2,7 +2,7 @@ import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.context import reset_caller, set_program_invocation
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.shell.array import ShellArray, make_array
 from mirage.shell.variable import VarAttr
 from mirage.types import Limit

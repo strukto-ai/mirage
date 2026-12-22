@@ -67,7 +67,7 @@ const cp: CommandFn = async (_accessor, paths, _texts, ctx) => {
     for await (const run of walkFind(
       src,
       { readdir, stat, ...(options.unreadable === undefined ? {} : { unreadable: refused }) },
-      { type: options.type },
+      { tree: { op: 'type', kind: options.type } },
     )) {
       found.push(...run)
     }

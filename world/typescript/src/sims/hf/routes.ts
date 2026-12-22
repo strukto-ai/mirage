@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import { parseRange, rangeHeaderOf, route } from '../../engine/index.ts'
+import { headerOf, parseRange, route, stripSlash } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import {
   deleteFolder,
@@ -31,9 +31,9 @@ import {
   fileEntry,
   notFound,
   selfUrl,
-  strip,
   treeEntries,
   treeFiles,
+  truthy,
 } from './wire.ts'
 import { SERVE_CHUNK_SIZE, serializeChunks, serializedOffsetOf, serveHash } from './xet.ts'
 
@@ -45,16 +45,6 @@ function bucketOf(ctx: Ctx): string {
 
 function stamp(ctx: Ctx): string {
   return ctx.clock.nowIso(false)
-}
-
-function headerOf(ctx: Ctx, name: string): string {
-  const raw = ctx.headers[name]
-  const one = Array.isArray(raw) ? raw[0] : raw
-  return one ?? ''
-}
-
-function truthy(value: string | null): boolean {
-  return value !== null && ['true', '1'].includes(value.toLowerCase())
 }
 
 async function tree(ctx: Ctx): Promise<Reply> {
@@ -91,14 +81,14 @@ function resolveHead(row: { content: Uint8Array }): Reply {
 }
 
 async function resolveStat(ctx: Ctx): Promise<Reply> {
-  const row = await objectAt(ctx.sql, ctx.tenant, bucketOf(ctx), strip(ctx.params.path ?? ''))
+  const row = await objectAt(ctx.sql, ctx.tenant, bucketOf(ctx), stripSlash(ctx.params.path ?? ''))
   return row === null ? notFound() : resolveHead(row)
 }
 
 // The real Hub 302s to its CDN bridge and the client follows; serving the bytes
 // from here instead would leave the redirect path untested.
 async function resolveGet(ctx: Ctx): Promise<Reply> {
-  const row = await objectAt(ctx.sql, ctx.tenant, bucketOf(ctx), strip(ctx.params.path ?? ''))
+  const row = await objectAt(ctx.sql, ctx.tenant, bucketOf(ctx), stripSlash(ctx.params.path ?? ''))
   if (row === null) return notFound()
   const head = resolveHead(row)
   const hash = serveHash(row.content)
@@ -118,7 +108,7 @@ async function cdn(ctx: Ctx): Promise<Reply> {
   const hash = ctx.params.hash ?? ''
   const content = await xetFile(ctx.sql, hash)
   if (content === null) return { status: 404 }
-  const header = rangeHeaderOf(ctx.headers)
+  const header = headerOf(ctx.headers, 'range')
   if (header?.startsWith('bytes=') === true) {
     const first = header.slice('bytes='.length).split('-')[0] ?? ''
     if (first !== '' && Number(first) >= content.length) return { status: 416 }
@@ -146,7 +136,7 @@ const INVALID_PATHS = '✖ Invalid input\n  → at paths'
  */
 function requestedPaths(ctx: Ctx): string[] | null {
   if (ctx.body.length === 0) return []
-  if (headerOf(ctx, 'content-type').includes('json')) {
+  if (headerOf(ctx.headers, 'content-type')?.includes('json')) {
     const body = ctx.json()
     const named = Array.isArray(body) ? body : ((body as Record<string, JsonValue>).paths ?? [])
     if (!Array.isArray(named)) return null
@@ -201,7 +191,7 @@ async function batch(ctx: Ctx): Promise<Reply> {
   for (const line of ctx.body.toString('utf8').split('\n')) {
     if (line.trim() === '') continue
     const op = JSON.parse(line) as Record<string, JsonValue>
-    const path = strip(String(op.path ?? ''))
+    const path = stripSlash(String(op.path ?? ''))
     if (op.type === 'addFile') {
       const hash = String(op.xetHash ?? '')
       const content = await xetFile(ctx.sql, hash)
@@ -251,7 +241,7 @@ async function casReconstruction(ctx: Ctx): Promise<Reply> {
   const hash = ctx.params.hash ?? ''
   const content = await xetFile(ctx.sql, hash)
   if (content === null) return { status: 404 }
-  const header = rangeHeaderOf(ctx.headers)
+  const header = headerOf(ctx.headers, 'range')
   const window = parseRange(header, content.length)
   if (window === 'unsatisfiable') {
     // An over-EOF segment probe is end-of-file to the client, which reads the

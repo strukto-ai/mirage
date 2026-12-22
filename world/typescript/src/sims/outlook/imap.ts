@@ -18,7 +18,7 @@ import type { Identity, MailBackend, MailStore, Voice } from '../mail/backend.ts
 import type { MailboxRow, MessageRow as MailRow } from '../mail/store.ts'
 import { INBOX } from '../mail/config.ts'
 import { receive, renderRfc822, type Received } from './mime.ts'
-import type { Json } from './odata.ts'
+import type { Json } from '../graph.ts'
 import { attachmentsOf, type Db, type FolderRow, type MessageRow } from './store.ts'
 
 // The Outlook mailbox through IMAP and SMTP, over the same rows its Graph
@@ -272,7 +272,7 @@ function dropFolder(db: Db, tenant: string, row: FolderRow): void {
   exec(db, 'DELETE FROM OutlookFolder WHERE tenant = ? AND id = ?', tenant, row.id)
 }
 
-export const OUTLOOK_STORE: MailStore = {
+const OUTLOOK_STORE: MailStore = {
   mailboxOf: async (db, tenant, name) => {
     const found = named(db, tenant).find((one) => one.name === canonical(name))
     return found === undefined ? null : mailbox(db, tenant, found.row, found.name)

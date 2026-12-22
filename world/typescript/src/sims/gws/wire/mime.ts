@@ -17,7 +17,3 @@ export const DOC_MIME = 'application/vnd.google-apps.document'
 export const SHEET_MIME = 'application/vnd.google-apps.spreadsheet'
 export const SLIDE_MIME = 'application/vnd.google-apps.presentation'
 export const FORM_MIME = 'application/vnd.google-apps.form'
-
-export function isNativeMime(mime: string): boolean {
-  return mime === DOC_MIME || mime === SHEET_MIME || mime === SLIDE_MIME
-}

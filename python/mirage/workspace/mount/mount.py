@@ -20,6 +20,7 @@ import logging
 from collections.abc import (
     AsyncIterator,
     Awaitable,
+    Callable,
     Iterable,
     Iterator,
     Mapping,
@@ -34,7 +35,6 @@ from contextlib import (
 )
 from typing import (
     Any,
-    Callable,
     Literal,
     TypeVar,
     cast,
@@ -142,6 +142,7 @@ from mirage.shell.voice import shell_voice
 from mirage.types import (
     DEFAULT_READ_SPEC,
     DirListing,
+    Effect,
     FileChangeKind,
     FileEntry,
     FileRead,
@@ -167,6 +168,7 @@ from mirage.utils.hidden import path_visible
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import norm
+from mirage.utils.path import parent as folder_of
 from mirage.utils.ranges import (
     ByteWindow,
     is_unsatisfiable_range,
@@ -178,7 +180,6 @@ from mirage.vfs.call import declared, declared_calls
 from mirage.vfs.constants import WRITE_EFFECTS
 from mirage.vfs.ram import RAMVFS
 from mirage.vfs.types import (
-    Effect,
     FileSearchControls,
     MountCommand,
     ReadDirOptions,
@@ -205,7 +206,6 @@ from mirage.workspace.mount.constants import (
 from mirage.workspace.mount.listing import (
     beyond_window,
     entry_at,
-    folder_of,
     index_key,
     keep_listing,
     keep_tree,

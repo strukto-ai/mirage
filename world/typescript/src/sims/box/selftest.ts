@@ -22,20 +22,12 @@ import { fileURLToPath } from 'node:url'
 import { ANNOUNCE_RE } from '../../engine/announce.ts'
 import { open } from '../../engine/sql.ts'
 import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
+import { check, passed } from '../../testkit.ts'
 
 const FIXTURES = fixtures()
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const TENANT = 'selftest-box'
-
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`box selftest failed: ${name} ${detail}`)
-}
 
 interface Sim {
   stop: () => Promise<void>
@@ -746,7 +738,7 @@ async function main(): Promise<void> {
 
     await checkFieldsAndPagination(sim.endpoint)
 
-    process.stdout.write(`box selftest: ${String(checks)} checks passed\n`)
+    passed('box')
   } finally {
     await sim.stop()
   }

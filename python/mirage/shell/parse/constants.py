@@ -89,7 +89,7 @@ NAMEREF_HEADS = frozenset({"declare", "typeset", "local"})
 # Names a builtin reads with no ``$NAME`` in the text: ``read`` splits
 # its input on ``$IFS``; ``getopts`` resumes from ``$OPTIND`` and
 # consults ``$OPTERR`` before printing a diagnostic. ``cd``'s names
-# depend on the operand shape (``cd_reads``).
+# depend on the operand shape (``_cd_reads``).
 IMPLICIT_HEAD_READS: dict[str, frozenset[str]] = {
     "read": frozenset({"IFS"}),
     "getopts": frozenset({"OPTIND", "OPTERR"}),

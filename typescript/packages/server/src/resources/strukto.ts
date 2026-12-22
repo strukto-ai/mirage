@@ -16,6 +16,7 @@ import type { WorkspaceConfig } from '@struktoai/mirage-core/config'
 import { resolveConnections } from '@struktoai/mirage-core/connections/config'
 import { InvalidConnection } from '@struktoai/mirage-core/connections/errors'
 import type { Connection } from '@struktoai/mirage-core/connections/types'
+import { valueText } from '@struktoai/mirage-core/core/render/json'
 import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
 import { ENTRY_KINDS, NAME, STRUKTO } from '@struktoai/mirage-core/resources/constants'
 import { ResourceError } from '@struktoai/mirage-core/resources/errors'
@@ -39,11 +40,6 @@ export function fetchStrukto(config: StruktoSourceConfig, ref: string): Promise<
   const fields = Object.hasOwn(config.entries, ref) ? config.entries[ref] : undefined
   if (fields === undefined) return Promise.reject(new SecretsError(`no saved entry named '${ref}'`))
   return Promise.resolve({ fields })
-}
-
-/** A saved value as a secret's field holds it: a string as it is, anything else as JSON. */
-function flat(value: JsonValue): string {
-  return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
 /** `value` with each `{from: strukto, ref, key}` that names a plain field replaced by the field's value, its type kept. */
@@ -148,7 +144,7 @@ export async function openEntries(
     const entry = await savedEntry(store, ref)
     plain.set(ref, entry.fields)
     const every = { ...entry.fields, ...entry.sealed }
-    opened[ref] = Object.fromEntries(Object.entries(every).map(([k, v]) => [k, flat(v)]))
+    opened[ref] = Object.fromEntries(Object.entries(every).map(([k, v]) => [k, valueText(v)]))
   }
   return {
     inlined: inline(written, plain) as Record<string, JsonValue>,

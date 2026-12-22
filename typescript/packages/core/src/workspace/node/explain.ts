@@ -1584,7 +1584,7 @@ export async function lineJudgments(
  * needs the hold for a computed path states it in a policy script
  * rather than here.
  *
- * The pass is read-only (`explainWords`), so it spends no grant and
+ * The pass is read-only (`explainLine`), so it spends no grant and
  * records no request; a command it refuses on is then put through the
  * real gate, which is where an ask is recorded, exactly once, for a line
  * that will not run. That admission hands off: a grant the host gives

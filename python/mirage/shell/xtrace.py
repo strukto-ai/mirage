@@ -16,6 +16,7 @@ import re
 from collections.abc import Iterable
 
 from mirage.shell.bytes import encode_text
+from mirage.utils.quote import single_quote
 
 _META = re.compile(r"[ \t\n!\"$&'()*;<>?\[\\\]^`{|}]|^[#~]|[=:]~")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -27,10 +28,6 @@ _CONTROL_ESCAPES = {
     "\r": "\\r",
     "\x1b": "\\E",
 }
-
-
-def _quoted(word: str) -> str:
-    return "'" + word.replace("'", "'\\''") + "'"
 
 
 def _control_escape(match: re.Match[str]) -> str:
@@ -49,7 +46,7 @@ def _trace_quote(word: str) -> str:
         word (str): the expanded word.
     """
     if not word or _META.search(word):
-        return _quoted(word)
+        return single_quote(word)
     if _CONTROL.search(word):
         return "$'" + _CONTROL.sub(_control_escape, word) + "'"
     return word
@@ -101,7 +98,9 @@ def trace_array(key: str, items: Iterable[str], append: bool) -> bytes:
         sub, eq, val = item[1:].partition("]=")
         keyed = item.startswith("[") and eq
         shown.append(
-            f"[{_quoted(sub)}]={_quoted(val)}" if keyed else _quoted(item)
+            f"[{single_quote(sub)}]={single_quote(val)}"
+            if keyed
+            else single_quote(item)
         )
     op = "+=" if append else "="
     return encode_text(f"+ {key}{op}({' '.join(shown)})\n")

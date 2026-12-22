@@ -14,29 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 import { parseIdName } from '../../utils/naming.ts'
-import { formatSegment, sanitizeName } from './pathing.ts'
+import { formatSegment } from './pathing.ts'
 import { NAME_MAX_BYTES, byteLength } from '../../utils/sanitize.ts'
-
-describe('sanitizeName', () => {
-  it('replaces spaces with underscores', () => {
-    expect(sanitizeName('Hello World')).toBe('Hello_World')
-  })
-  it('replaces unsafe characters with underscores and collapses runs', () => {
-    expect(sanitizeName("a/b's c")).toBe('a_b_s_c')
-  })
-  it('keeps dashes and dots', () => {
-    expect(sanitizeName('v1.2-final')).toBe('v1.2-final')
-  })
-  it('strips leading and trailing underscores', () => {
-    expect(sanitizeName('!keep!')).toBe('keep')
-  })
-  it('returns "unknown" for blank input', () => {
-    expect(sanitizeName('   ')).toBe('unknown')
-  })
-  it('truncates to 100 characters', () => {
-    expect(sanitizeName('x'.repeat(150))).toHaveLength(100)
-  })
-})
 
 describe('formatSegment', () => {
   it('joins sanitized title and raw id with double underscore', () => {

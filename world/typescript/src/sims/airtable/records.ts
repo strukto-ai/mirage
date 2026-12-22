@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all } from '../../engine/index.ts'
+import { all, isObject } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { authenticate, baseFor, onlyQuery, requireIds, tableOf } from './access.ts'
 import { cellValue, compileIn, formulaInput, isEmpty, renderRecord, scalar } from './cells.ts'
@@ -33,7 +33,6 @@ import {
   intParam,
   invalidRequest,
   isListKey,
-  isObject,
   listParam,
   modelNotFound,
   offsetToken,
@@ -111,7 +110,7 @@ function sortFromQuery(query: URLSearchParams): SortSpec[] | undefined {
     })
 }
 
-export function queryParams(ctx: Ctx): ListParams {
+function queryParams(ctx: Ctx): ListParams {
   const q = ctx.query
   onlyQuery(
     ctx,
@@ -159,7 +158,7 @@ function optStrings(value: JsonValue | undefined): string[] | undefined {
 
 // POST .../listRecords: the same parameters, in a JSON body, for a formula or
 // field list too long for a URL.
-export function bodyParams(ctx: Ctx): ListParams {
+function bodyParams(ctx: Ctx): ListParams {
   onlyQuery(ctx, () => false)
   const body = bodyOf(ctx)
   onlyKeys(body, [...SCALAR_PARAMS, 'fields', 'sort', 'recordMetadata'], invalidRequest)
@@ -188,7 +187,7 @@ export function bodyParams(ctx: Ctx): ListParams {
   }
 }
 
-export function compileFilter(table: TableRow, src: string): Compiled {
+function compileFilter(table: TableRow, src: string): Compiled {
   try {
     return compileIn(table, src)
   } catch (err: unknown) {
@@ -200,7 +199,7 @@ export function compileFilter(table: TableRow, src: string): Compiled {
   }
 }
 
-export function passes(world: World, table: TableRow, rec: RecordRow, formula: Compiled): boolean {
+function passes(world: World, table: TableRow, rec: RecordRow, formula: Compiled): boolean {
   return truthy(
     evaluate(formula, {
       record: rec,
@@ -251,7 +250,7 @@ function compareCells(
   return compareScalar(scalar(world, field, a, 1), scalar(world, field, b, 1))
 }
 
-export function sortRecords(
+function sortRecords(
   world: World,
   table: TableRow,
   rows: readonly RecordRow[],

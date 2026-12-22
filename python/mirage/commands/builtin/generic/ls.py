@@ -2277,8 +2277,8 @@ async def ls_generic(
 
     The wiring resolves globs, defaults the operands from the cwd, and
     binds the backend ops (including the stat overlay); flag semantics
-    live here, and the namespace facts (links, child mounts), the
-    and the identity the owner columns render ride ``ctx``. GNU looks at
+    live here, and the namespace facts (links, child mounts) and the
+    identity the owner columns render ride ``ctx``. GNU looks at
     every operand before it lists one, so what it reports comes before
     what it lists (``ls d missing 2>&1``), all but a directory it does
     not list (one that will not open, one ``-L`` already listed),

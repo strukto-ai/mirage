@@ -18,8 +18,9 @@ import { FormulaSyntaxError, UnknownFieldsError, compile, evaluate, toText } fro
 import type { FValue } from './formula.ts'
 import { fieldById, fieldByRef, optString, recordIn, tableById } from './store.ts'
 import type { FieldRow, RecordRow, TableRow, World } from './store.ts'
-import { badChoice, badValue, computedField, isId, isObject, refuse } from './wire.ts'
+import { badChoice, badValue, computedField, isId, refuse } from './wire.ts'
 import type { JsonObject } from './wire.ts'
+import { arr, isObject } from '../../engine/index.ts'
 
 // The read-only field types. A write naming one is refused whatever the value.
 export const COMPUTED = new Set([
@@ -266,7 +267,7 @@ export interface WriteCtx {
 
 function choose(w: WriteCtx, field: FieldRow, name: string): string {
   const choices = field.options?.choices
-  const list = Array.isArray(choices) ? choices : []
+  const list = arr(choices)
   for (const c of list) if (isObject(c) && c.name === name) return name
   if (!w.typecast) return refuse(badChoice(name))
   const options: JsonObject = field.options ?? {}
@@ -320,7 +321,7 @@ function attachments(
   current: JsonValue | undefined,
 ): JsonValue | undefined {
   if (!Array.isArray(value)) return refuse(badValue(field.name))
-  const existing = Array.isArray(current) ? current.filter(isObject) : []
+  const existing = arr(current).filter(isObject)
   const out: JsonValue[] = []
   for (const item of value) {
     if (!isObject(item)) return refuse(badValue(field.name))

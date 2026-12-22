@@ -4,7 +4,7 @@ import pytest
 
 from mirage.context import get_current_evaluation
 from mirage.io import IOResult
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.shell.console import Channel, JobConsole
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS

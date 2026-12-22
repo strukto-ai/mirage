@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply, unroutedLine } from '../../../engine/index.ts'
+import { headerOf, rangeReply, unroutedLine } from '../../../engine/index.ts'
 import type { Headers, JsonValue, Reply } from '../../../engine/index.ts'
 
 export function ok(body: JsonValue): Reply {
@@ -25,6 +25,10 @@ export function noContent(): Reply {
 
 export function googleError(code: number, message: string, status: string): Reply {
   return { status: code, body: { error: { code, message, status } } }
+}
+
+export function invalidArgument(message: string): Reply {
+  return googleError(400, message, 'INVALID_ARGUMENT')
 }
 
 export function unauthenticated(): Reply {
@@ -56,9 +60,7 @@ export function isReply<T extends object>(v: T | Reply): v is Reply {
 }
 
 export function header(headers: Headers, name: string): string {
-  const raw = headers[name]
-  if (raw === undefined) return ''
-  return Array.isArray(raw) ? (raw[0] ?? '') : raw
+  return headerOf(headers, name) ?? ''
 }
 
 // Serve `content` for an `alt=media` read, honoring an HTTP `Range`.

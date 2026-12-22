@@ -35,6 +35,7 @@ import {
   formatTable,
   handleList,
   handleResponse,
+  writeBody,
 } from './output.ts'
 import { WORKSPACE_FLAGS, WORKSPACE_HELP } from './vfs.ts'
 
@@ -656,7 +657,8 @@ function deletedBody(text: string): Record<string, unknown> {
   let body: unknown
   try {
     body = JSON.parse(text)
-  } catch {
+  } catch (err) {
+    logger.debug?.('delete answer is not JSON', err)
     return {}
   }
   return typeof body === 'object' && body !== null && !Array.isArray(body)
@@ -741,16 +743,7 @@ async function logsCmd(opts: {
     `/v1/workspaces/${encodeURIComponent(id)}/logs?${params.toString()}`,
   )
   if (opts.jsonl === true && response.status < 400) {
-    if (response.body === null) return
-    const chunks: AsyncIterable<Uint8Array> = response.body
-    for await (const chunk of chunks) {
-      await new Promise<void>((resolve, reject) => {
-        process.stdout.write(chunk, (error) => {
-          if (error === null || error === undefined) resolve()
-          else reject(error)
-        })
-      })
-    }
+    await writeBody(response)
     return
   }
   emit((await handleResponse(response)) as LogPage, formatLogs)

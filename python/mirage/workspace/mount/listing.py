@@ -22,6 +22,7 @@ from mirage.core.object_store.fs.readdir import walk_key
 from mirage.errors.types import WalkDeclinedError
 from mirage.io.stream import close_quietly
 from mirage.types import DirListing, FileStat, FileType, PathSpec
+from mirage.utils.path import parent
 from mirage.workspace.planner.constants import WALK_ROWS
 
 
@@ -40,15 +41,6 @@ def index_key(prefix: str, path: PathSpec) -> str:
     return f"{root}/{key}" if key else root or "/"
 
 
-def folder_of(key: str) -> str:
-    """The key of the directory holding ``key``; the root holds itself.
-
-    Args:
-        key (str): an index key.
-    """
-    return key.rsplit("/", 1)[0] or "/"
-
-
 async def beyond_window(index: IndexCacheStore, key: str) -> bool:
     """Whether ``key``'s folder holds a window that does not name it.
 
@@ -59,7 +51,7 @@ async def beyond_window(index: IndexCacheStore, key: str) -> bool:
         index (IndexCacheStore): the mount's index.
         key (str): the path's key, below the mount root.
     """
-    listing = await index.list_dir(folder_of(key), key)
+    listing = await index.list_dir(parent(key), key)
     return (
         listing.window
         and listing.entries is not None
@@ -186,7 +178,7 @@ async def unproven_miss(index: IndexCacheStore, key: str) -> bool:
         index (IndexCacheStore): the mount's index.
         key (str): the path's key, below the mount root.
     """
-    folder = folder_of(key)
+    folder = parent(key)
     listing = await index.list_dir(folder, key)
     return (
         listing.entries is not None

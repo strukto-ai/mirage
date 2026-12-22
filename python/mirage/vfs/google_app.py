@@ -18,7 +18,7 @@ from typing import Any, Generic, TypeVar
 
 from mirage.accessor.google_api import GoogleApiAccessor
 from mirage.core.google.client import TokenManager
-from mirage.core.google.config import GoogleAppConfig
+from mirage.core.google.config import GoogleConfig
 from mirage.core.google.events import app_delta_hook
 from mirage.core.google.search import files_containing
 from mirage.events.base import DeltaHook
@@ -26,7 +26,7 @@ from mirage.types import DirListing, FileStat, PathSpec
 from mirage.vfs.base import BaseVFS
 
 _A = TypeVar("_A", bound=GoogleApiAccessor)
-_C = TypeVar("_C", bound=GoogleAppConfig)
+_C = TypeVar("_C", bound=GoogleConfig)
 
 
 @dataclass(frozen=True, slots=True)

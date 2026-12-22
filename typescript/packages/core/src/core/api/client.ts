@@ -20,9 +20,8 @@ import { CHUNK_SIZE, chunks } from '../../io/cooperative.ts'
 import { bodyLimit, checkMemory, memoryRoom } from '../../io/memory.ts'
 import { MemoryExhausted } from '../../io/errors.ts'
 import { DEFAULT_TIMEOUT } from './constants.ts'
-import { ResponseTooLargeError } from './errors.ts'
+import { errorBody, ResponseTooLargeError } from './errors.ts'
 
-export { MAX_BODY_BYTES } from '../../io/memory.ts'
 export const ERROR_BODY_BYTES = 64 * 1024
 
 // How a >= 400 API response and its body text become the backend's own
@@ -401,16 +400,7 @@ export function headerDelay(response: Response, attempt: number, retry: RetryPol
 }
 
 export function bodyDelay(text: string, retry: RetryPolicy): number {
-  let data: unknown = {}
-  try {
-    data = JSON.parse(text) as unknown
-  } catch {
-    data = {}
-  }
-  const value =
-    typeof data === 'object' && data !== null
-      ? (data as { retry_after?: unknown }).retry_after
-      : undefined
+  const value = errorBody(text).retry_after
   // JSON.parse rejects a bare NaN literal but overflows 1e999 to Infinity,
   // so a body delay needs the same guard as a header one.
   return typeof value === 'number' && usableDelay(value)

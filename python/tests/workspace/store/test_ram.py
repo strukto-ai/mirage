@@ -72,7 +72,7 @@ async def test_cas_set_meta_stale_generation_conflicts():
 
 
 @pytest.mark.asyncio
-async def test_cas_set_meta_legacy_record_counts_as_generation_zero():
+async def test_cas_set_meta_record_without_generation_counts_as_zero():
     store = RAMWorkspaceStateStore()
     await store.cas_set_meta("a", {"workspace_id": "a"}, 0)
     fields = {"workspace_id": "a", "default_session_id": "s", "generation": 1}

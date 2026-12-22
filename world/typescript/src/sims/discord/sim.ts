@@ -15,7 +15,7 @@
 import type { SQLInputValue } from 'node:sqlite'
 import { parseConfig } from '../../engine/config.ts'
 import { schemaBeside } from '../../engine/fixture.ts'
-import { rangeReply } from '../../engine/index.ts'
+import { arr, headerOf, isObject, rangeReply } from '../../engine/index.ts'
 import { route } from '../../engine/route.ts'
 import type { Ctx, Route } from '../../engine/route.ts'
 import { BYTES, all, bytes, exec, one, transaction } from '../../engine/sql.ts'
@@ -39,7 +39,6 @@ import {
   pyInt,
   cursor,
   invalidFormBody,
-  isObject,
   missingAccess,
   postSnowflake,
   requireBody,
@@ -58,9 +57,7 @@ const config = parseConfig({
 })
 
 function authed(ctx: Ctx): boolean {
-  const raw = ctx.headers.authorization
-  const one = Array.isArray(raw) ? raw[0] : raw
-  return typeof one === 'string' && one.startsWith('Bot ')
+  return headerOf(ctx.headers, 'authorization')?.startsWith('Bot ') === true
 }
 
 // The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
@@ -319,7 +316,7 @@ function prepareAttachments(
   payload: { [key: string]: JsonValue },
   parts: Awaited<ReturnType<typeof readMultipart>>,
 ): { wire: JsonValue[]; blobs: PreparedAttachment[] } {
-  const declared = Array.isArray(payload.attachments) ? payload.attachments : []
+  const declared = arr(payload.attachments)
   const wire: JsonValue[] = []
   const blobs: PreparedAttachment[] = []
   for (const entry of declared) {

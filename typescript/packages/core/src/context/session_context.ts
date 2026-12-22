@@ -1189,28 +1189,6 @@ export function redirectRunnerFor(node: object): RedirectRunner | null {
 }
 
 /**
- * Whether a path is a redirect target command admission already judged
- * for the statement writing it now.
- *
- * The dispatcher asks this, and unlike `redirectPathsFor` it takes no node,
- * because by the time the shell writes the file the node has returned
- * and the dispatcher sees only a path. The binding is what keeps that honest: it
- * exists only while one statement's targets are being written, and a
- * statement whose targets a rule refused never reaches the write at all.
- * So a bound target is one the line was admitted with, and re-deriving a
- * verdict for it from the dispatcher, which knows neither the line nor the nod it
- * holds, can only get it wrong. Every live binding counts, because a
- * target is only ever bound after its own line's admission judged it: on the
- * fallback storage a concurrent statement's frame must not shadow this
- * one's targets into a re-derived refusal.
- */
-export function redirectTargetJudged(virtual: string): boolean {
-  return liveCallers().some(
-    (caller) => caller.redirects?.[1].some((p) => p.virtual === virtual) === true,
-  )
-}
-
-/**
  * The mount mode after narrowing by the owner's profile, or the live
  * sessions' when no owner is supplied. The mount's own mode is the
  * strongest one available; a profile's mode can only weaken it (a READ

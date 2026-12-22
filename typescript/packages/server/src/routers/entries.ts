@@ -22,8 +22,8 @@ import { typesOf } from '../resources/fields.ts'
 import { checkValues, storesOf } from '../resources/values.ts'
 import { HttpError } from '../errors.ts'
 import type { RouteApp, ServerHost } from '../routes.ts'
-import { requireOneAccount, storeRefusal } from './templates.ts'
-import { queryFlag } from './vfs.ts'
+import { stored } from './templates.ts'
+import { jsonBody, queryFlag } from './vfs.ts'
 
 /** Each kind's route. */
 export const ROUTES = {
@@ -123,14 +123,6 @@ function checkName(kind: EntryKind, name: string): string {
   return name
 }
 
-function jsonBody(body: unknown): Record<string, unknown> {
-  if (body === undefined) throw new HttpError('invalid_json', 'body must be JSON')
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
-    throw new HttpError('invalid_request', 'body must be a JSON object')
-  }
-  return body as Record<string, unknown>
-}
-
 /** The entry of `kind` named `ref`; a missing one is a 404. */
 async function entryNamed(store: ResourceStore, kind: EntryKind, ref: string): Promise<Entry> {
   try {
@@ -167,17 +159,6 @@ function removedBy(given: unknown): Set<string> {
   )
 }
 
-/** Run a call; a store's refusal answers by its code, anything else propagates. */
-async function answered<T>(registry: WorkspaceRegistry, run: () => Promise<T>): Promise<T> {
-  requireOneAccount(registry)
-  try {
-    return await run()
-  } catch (e) {
-    if (!(e instanceof ResourceError)) throw e
-    throw storeRefusal(e)
-  }
-}
-
 /**
  * The routes of one kind of entry. The route sets
  * the kind, so an entry answers only under its own. Sealed fields are
@@ -194,7 +175,7 @@ export function registerEntryRoutes(
     kind === 'connection' ? registry.connectionUsage(account) : new Map<string, string[]>()
 
   app.get<{ Querystring: ListQuery }>(route, (req) =>
-    answered(registry, async () => {
+    stored(registry, async () => {
       const entries = await resources.listEntries(kind)
       const used = entries.length ? await usage(req.account) : new Map<string, string[]>()
       const type = req.query.type ?? ''
@@ -207,10 +188,10 @@ export function registerEntryRoutes(
     }),
   )
 
-  app.get(`${route}/${TYPES_ROUTE}`, () => answered(registry, () => typesOf(kind, host)))
+  app.get(`${route}/${TYPES_ROUTE}`, () => stored(registry, () => typesOf(kind, host)))
 
   app.post(route, (req, reply) =>
-    answered(registry, async () => {
+    stored(registry, async () => {
       const body = jsonBody(req.body)
       const type = requiredString(body, 'type')
       const checked = checkValues(kind, type, body.fields, await typesOf(kind, host))
@@ -228,14 +209,14 @@ export function registerEntryRoutes(
   )
 
   app.get<{ Params: RefParams }>(`${route}/:ref`, (req) =>
-    answered(registry, async () => {
+    stored(registry, async () => {
       const entry = await entryNamed(resources, kind, req.params.ref)
       return present(kind, entry, await usage(req.account), true)
     }),
   )
 
   app.put<{ Params: RefParams }>(`${route}/:ref`, (req) =>
-    answered(registry, async () => {
+    stored(registry, async () => {
       const body = jsonBody(req.body)
       const current = await entryNamed(resources, kind, req.params.ref)
       if (kind === 'connection' && 'type' in body && body.type !== current.type) {
@@ -263,7 +244,7 @@ export function registerEntryRoutes(
   )
 
   app.delete<{ Params: RefParams; Querystring: DeleteQuery }>(`${route}/:ref`, (req, reply) =>
-    answered(registry, async () => {
+    stored(registry, async () => {
       const { force } = queryFlag(req.query, 'force')
       // A failed delete can leave a connection without its sealed
       // credential. A forced retry must not need to open it.

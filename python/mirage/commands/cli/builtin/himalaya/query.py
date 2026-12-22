@@ -12,14 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, Callable
+from typing import Any
 
 from mirage.commands.builtin.utils.constants import MONTHS
-from mirage.commands.cli.builtin.git.ref_format import display_width
 from mirage.core.email.client import quote_string
+from mirage.utils.width import text_width
 
 # himalaya's search DSL: 3 operators (and, or, not) and 7 conditions
 # (date, after, from, to, subject, body, flag), optionally followed by
@@ -443,7 +444,7 @@ def _drawn(line: str) -> tuple[str, list[int]]:
             cells = 1
             shown.append(" ")
         else:
-            cells = display_width(char)
+            cells = text_width(char)
             shown.append(char)
         columns.append(column + cells)
     return "".join(shown), columns
@@ -566,9 +567,12 @@ def parse_query(source: str) -> Query:
 
 def _sent_at(header: dict[str, Any]) -> float:
     try:
-        return parsedate_to_datetime(header.get("date", "")).timestamp()
+        sent = parsedate_to_datetime(header.get("date", ""))
     except (TypeError, ValueError):
         return 0.0
+    if sent.tzinfo is None:
+        sent = sent.replace(tzinfo=timezone.utc)
+    return sent.timestamp()
 
 
 def _uid_number(header: dict[str, Any]) -> int:

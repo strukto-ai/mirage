@@ -16,10 +16,8 @@ import { encodeText } from '../../../shell/bytes.ts'
 
 // Records to output bytes, one per line, smuggled bytes put back. A line
 // that came through `decodeText` holds a byte that is not valid UTF-8 as a
-// sentinel, and GNU grep and ripgrep print that byte as itself; a plain
-// TextEncoder turned it into U+FFFD, and the `printable` step that used to
-// stand in front of it did the same on purpose. Ordinary text encodes
-// exactly as before. Mirrors Python's `format_records`.
+// sentinel, and GNU grep and ripgrep print that byte as itself, where a plain
+// TextEncoder would turn it into U+FFFD. Mirrors Python's `format_records`.
 export function formatRecords(records: readonly string[]): Uint8Array {
   if (records.length === 0) {
     return new Uint8Array(0)

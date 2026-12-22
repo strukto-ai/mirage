@@ -17,6 +17,8 @@ import {
   all,
   DEFAULT_RUN,
   DEFAULT_TENANT,
+  encodePath,
+  isObject,
   RUN_QUERY,
   TENANT_QUERY,
   exec,
@@ -95,7 +97,7 @@ function presign(ctx: Ctx, path: string): URL {
 }
 
 export function objectUrl({ ctx, fsId }: Drive9Request, storageRef: string): URL {
-  const key = storageRef.split('/').map(encodeURIComponent).join('/')
+  const key = encodePath(storageRef)
   return presign(ctx, `/s3/${encodeURIComponent(fsId)}/objects/${key}`)
 }
 
@@ -227,7 +229,7 @@ export function initiateUpload(request: Drive9Request): Reply {
 }
 
 function asObject(value: JsonValue): Record<string, JsonValue> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isObject(value)) {
     throw new Drive9Error(400, 'invalid part')
   }
   return value

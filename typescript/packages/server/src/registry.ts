@@ -507,7 +507,7 @@ export class WorkspaceRegistry {
     run: (admitted: boolean) => Promise<T>,
   ): Promise<T> {
     // A stopped workspace being deleted takes no build under its id.
-    if (this.forgets.has(id)) return run(false)
+    if (this.forgetting(id)) return run(false)
     for (
       let pending = this.creates.get(id);
       pending !== undefined;
@@ -757,7 +757,7 @@ export class WorkspaceRegistry {
     config: Record<string, JsonValue> | null,
     store: WorkspaceStateStore,
   ): Promise<Forget> {
-    if (this.entries.has(id) || this.creates.has(id) || this.removing(id) || this.forgets.has(id)) {
+    if (this.entries.has(id) || this.creates.has(id) || this.removing(id) || this.forgetting(id)) {
       return Forget.Busy
     }
     this.forgets.add(id)
@@ -818,7 +818,7 @@ export class WorkspaceRegistry {
     ephemeral = false,
   ): WorkspaceEntry {
     const wid = id ?? newWorkspaceId()
-    if (this.entries.has(wid) || this.removals.has(wid) || this.forgets.has(wid))
+    if (this.entries.has(wid) || this.removing(wid) || this.forgetting(wid))
       throw new Error(`workspace id already exists: ${wid}`)
     for (const policy of restoredWith) ws.policies.remove(policy)
     for (const policy of this.policies) ws.policies.add(policy)

@@ -19,7 +19,14 @@ import { inMtimeWindow, isoTimestamp } from '../../utils/dates.ts'
 import { fnmatch } from '../../utils/fnmatch.ts'
 import { CycleError, respellOne } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
-import { DIR_SIZE, TYPE_CHARS, idNumber, linkCount, posixMode } from '../../utils/stat_view.ts'
+import {
+  DIR_SIZE,
+  type PrintfKind,
+  TYPE_CHARS,
+  idNumber,
+  linkCount,
+  posixMode,
+} from '../../utils/stat_view.ts'
 import { ELSE_PLACE, QUIT_PLACE } from './types.ts'
 import type {
   Effects,
@@ -31,7 +38,6 @@ import type {
   Owner,
   Path,
   PredNode,
-  PrintfKind,
   Regex,
 } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -668,74 +674,6 @@ export function emitStartPath(
   }
   results.push(startKey)
   opts.reached?.push(...found)
-}
-
-interface BuildTreeOptions {
-  name?: string | null | undefined
-  iname?: string | null | undefined
-  pathPattern?: string | null | undefined
-  type?: string | null | undefined
-  nameExclude?: string | null | undefined
-  orNames?: string[] | null | undefined
-  empty?: boolean | null | undefined
-}
-
-export function buildTree(opts: BuildTreeOptions): PredNode {
-  const kids: PredNode[] = []
-  if (opts.orNames !== null && opts.orNames !== undefined && opts.orNames.length > 0) {
-    kids.push({
-      op: 'or',
-      kids: opts.orNames.map((pat) => ({ op: 'name', pattern: pat, icase: false })),
-    })
-  } else if (opts.name !== null && opts.name !== undefined) {
-    kids.push({ op: 'name', pattern: opts.name, icase: false })
-  }
-  if (opts.iname !== null && opts.iname !== undefined) {
-    kids.push({ op: 'name', pattern: opts.iname, icase: true })
-  }
-  if (opts.pathPattern !== null && opts.pathPattern !== undefined) {
-    kids.push({ op: 'path', pattern: opts.pathPattern })
-  }
-  if (opts.type !== null && opts.type !== undefined) {
-    kids.push({ op: 'type', kind: opts.type })
-  }
-  if (opts.nameExclude !== null && opts.nameExclude !== undefined) {
-    kids.push({ op: 'not', kid: { op: 'name', pattern: opts.nameExclude, icase: false } })
-  }
-  if (opts.empty === true) {
-    kids.push({ op: 'empty' })
-  }
-  const [first, ...rest] = kids
-  if (first === undefined) return { op: 'true' }
-  if (rest.length === 0) return first
-  return { op: 'and', kids }
-}
-
-// The predicate tree for a FindArgs bag: the pre-built expression tree
-// when present, otherwise the flag-form fields. Single source of truth for
-// the fallback every backend find op used to hand-roll.
-export function argsToTree(options: {
-  name?: string | null
-  iname?: string | null
-  pathPattern?: string | null
-  type?: string | null
-  nameExclude?: string | null
-  orNames?: string[] | null
-  empty?: boolean | null
-  tree?: PredNode | null
-}): PredNode {
-  return (
-    options.tree ??
-    buildTree({
-      name: options.name,
-      iname: options.iname,
-      pathPattern: options.pathPattern,
-      type: options.type,
-      nameExclude: options.nameExclude,
-      orNames: options.orNames,
-      empty: options.empty,
-    })
-  )
 }
 
 // Map one respelled display row back to its virtual path: the inverse of

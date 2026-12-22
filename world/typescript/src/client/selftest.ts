@@ -30,21 +30,13 @@ import { HFHub, Slack, Trello } from './services.ts'
 import { World } from './task.ts'
 import { workflows } from './workflows.ts'
 import { Data, Dataset, documentOf } from './world.ts'
+import { check, passed } from '../testkit.ts'
 
 // What a caller gets from `start`: a sim that answers until its `stop`, and a
 // failure that says why for one that never announced. And what a world's
 // `start` does: a run of its own on each service's sim, loaded with its world,
 // on a sim this process runs or one it starts, which ends with this process;
 // and what its snapshot holds, which a load puts back.
-
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`client selftest failed: ${name} ${detail}`)
-}
 
 // What a start that must fail said, '' for one that started.
 async function refusal(starting: Promise<{ stop: () => Promise<void> }>): Promise<string> {
@@ -980,4 +972,4 @@ await tasks()
 await workflows()
 check('Jira, Confluence, Salesforce, Teams and Stripe API workflows', true)
 await endsWithItsOwner()
-process.stdout.write(`client selftest: ${String(checks)} checks passed\n`)
+passed('client')

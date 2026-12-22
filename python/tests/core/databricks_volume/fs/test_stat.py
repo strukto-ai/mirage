@@ -4,11 +4,7 @@ import pytest
 
 from mirage.core.databricks_volume.errors import DatabricksVolumeApiError
 from mirage.core.databricks_volume.fs.readdir import readdir
-from mirage.core.databricks_volume.fs.stat import (
-    _name_from_backend_path,
-    modified_to_iso,
-    stat,
-)
+from mirage.core.databricks_volume.fs.stat import modified_to_iso, stat
 from mirage.types import FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 from tests.fixtures.databricks_volume import (
@@ -45,24 +41,6 @@ def test_modified_treats_small_int_as_epoch_milliseconds():
 
 def test_modified_drops_the_milliseconds_http_dates_cannot_name():
     assert modified_to_iso(1_700_000_000_750) == "2023-11-14T22:13:20Z"
-
-
-def test_name_from_backend_path_file():
-    assert (
-        _name_from_backend_path(
-            "/Volumes/main/default/agent_files/root/latest.md"
-        )
-        == "latest.md"
-    )
-
-
-def test_name_from_backend_path_directory_with_trailing_slash():
-    assert (
-        _name_from_backend_path(
-            "/Volumes/main/default/agent_files/root/reports/"
-        )
-        == "reports"
-    )
 
 
 def spec(virtual: str) -> PathSpec:

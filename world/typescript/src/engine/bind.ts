@@ -18,8 +18,8 @@
 // response, while a healthcheck running inside the container sees a healthy
 // server. Set SIMWORLD_BIND_HOST=0.0.0.0 wherever the client is outside the
 // container.
-export const DEFAULT_BIND_HOST = '127.0.0.1'
-export const DEFAULT_ADVERTISE_HOST = '127.0.0.1'
+const DEFAULT_BIND_HOST = '127.0.0.1'
+const DEFAULT_ADVERTISE_HOST = '127.0.0.1'
 const WILDCARDS = new Set(['0.0.0.0', '::', '[::]'])
 
 export function bindHost(): string {

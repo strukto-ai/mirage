@@ -38,7 +38,7 @@ import { isReply } from './wire/reply.ts'
 // here any more: it is ordinary fixture rows, at integ/fixtures/gws/v1/,
 // which is what a sim states declaratively. Only the two states the API
 // cannot produce are left.
-export function seedCalendars(st: GwsState, entries: JsonObj[]): void {
+function seedCalendars(st: GwsState, entries: JsonObj[]): void {
   for (const entry of entries) {
     const id = asStr(entry.id) ?? ''
     const timeZone = asStr(entry.timeZone) ?? DEFAULT_CALENDAR_TZ
@@ -116,7 +116,7 @@ function docTabsFrom(entries: JsonObj[], mint: () => string): DocTab[] {
 // of these cannot be built by driving the same API a backend speaks. It
 // therefore rides `extras`, for the same reason a secondary calendar and a
 // submitted form response do.
-export function seedDocs(st: GwsState, entries: JsonObj[]): void {
+function seedDocs(st: GwsState, entries: JsonObj[]): void {
   for (const entry of entries) {
     const name = asStr(entry.name) ?? ''
     // Through the Drive table because the documentId IS the Drive file id,
@@ -140,7 +140,7 @@ export function seedDocs(st: GwsState, entries: JsonObj[]): void {
   }
 }
 
-export function seedForms(st: GwsState, entries: JsonObj[]): void {
+function seedForms(st: GwsState, entries: JsonObj[]): void {
   for (const entry of entries) {
     const title = asStr(entry.title) ?? ''
     const documentTitle = asStr(entry.documentTitle) ?? title
@@ -176,7 +176,7 @@ function listField(name: string, value: JsonValue | undefined): JsonObj[] {
 
 // A contact could be created through the API, but not the profile people/me
 // is, a directory profile or an Other contact, so people seed here together.
-export function seedPeople(st: GwsState, entries: JsonObj[]): void {
+function seedPeople(st: GwsState, entries: JsonObj[]): void {
   for (const entry of entries) {
     const source = entry.source ?? 'CONTACT'
     if (!hasSource(source)) {

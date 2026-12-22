@@ -141,11 +141,6 @@ export function registerVfs(name: string, factory: VFSFactory): void {
   CUSTOM[name] = factory
 }
 
-// The members a mount reaches for whatever the backend is: `close` on the
-// lifecycle, `getState`/`loadState` on save and load. Checking a subset only
-// moves the failure later and into a frame the author never wrote, which is
-// the very thing this guard exists to prevent: `close` alone accepted a
-// class whose missing `getState` crashed `Workspace.save()` instead.
 /**
  * The reason a loaded export cannot serve as a VFS, or null when it
  * can.

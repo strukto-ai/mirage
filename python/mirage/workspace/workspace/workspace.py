@@ -107,8 +107,7 @@ from mirage.io import IOResult
 from mirage.io.config import IOConfig
 from mirage.io.memory import MAX_BODY_BYTES, MAX_MEMORY, MemoryBudget
 from mirage.io.network import NetworkSetting, network_rule, run_with_network
-from mirage.io.stream import materialize
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, materialize
 from mirage.io.yield_budget import YieldBudget
 from mirage.machine.program import (
     host_resources,
@@ -443,9 +442,8 @@ def _declared_sources(
     # sync. `_secret_sources` builds them once, before the first
     # fetch.
     # Named for what it holds: the source *declarations*, never a
-    # secret. Spelling it `secret_blocks` made every reader (and
-    # CodeQL's name heuristic, which flagged the instance name in a
-    # log line as a credential) believe otherwise.
+    # secret, so neither a reader nor CodeQL's name heuristic takes an
+    # instance name in a log line for a credential.
     # Checked here, so every caller-supplied route is covered at
     # once: a list arrives from an untyped REST override, and
     # `Object.entries`/`.items()` on one yields nothing, so the
@@ -3065,7 +3063,7 @@ class Workspace:
                 ws._registry,
                 ws._cache,
                 ws._drift,
-                state.get(StateKey.FINGERPRINTS) or [],
+                state[StateKey.FINGERPRINTS],
                 drift_policy,
             )
         except BaseException:
@@ -3074,7 +3072,7 @@ class Workspace:
             except Exception as exc:
                 logger.debug("restore not closed: %s", exc)
             raise
-        live_only = state.get(StateKey.LIVE_ONLY_MOUNTS) or []
+        live_only = state[StateKey.LIVE_ONLY_MOUNTS]
         if live_only:
             logger.warning(
                 "Workspace.from_state: %s mount(s) opt out of snapshot "

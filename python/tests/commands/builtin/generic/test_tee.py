@@ -9,7 +9,7 @@ from mirage.commands.builtin.generic.tee import (
     parse_flags,
     tee_generic,
 )
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

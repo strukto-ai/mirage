@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { apiRequest } from '../api/client.ts'
+import { errorBody } from '../api/errors.ts'
 import type { LinearConfig } from './config.ts'
 import { LinearApiError } from './errors.ts'
 
@@ -32,14 +33,9 @@ function errorMessage(errors: { message?: string }[] | undefined): string | null
 }
 
 function errorOf(response: Response, text: string): LinearApiError {
-  let errors: { message?: string }[] = []
-  try {
-    errors = (JSON.parse(text) as GraphQLResponse).errors ?? []
-  } catch {
-    // a non-JSON error body: fall through to the bare status code
-  }
+  const { errors } = errorBody(text) as GraphQLResponse
   const msg = errorMessage(errors) ?? `Linear API error: HTTP ${String(response.status)}`
-  return new LinearApiError(msg, errors, response.status)
+  return new LinearApiError(msg, errors ?? [], response.status)
 }
 
 export class HttpLinearTransport implements LinearTransport {

@@ -44,7 +44,7 @@ export type GwsHandler = (ctx: GwsCtx) => Promise<Reply> | Reply
 //    the path.
 //
 // So a route names the class per parameter and the default is the engine's.
-export type ParamClass = 'id' | 'seg' | 'rest'
+type ParamClass = 'id' | 'seg' | 'rest'
 
 const CLASSES: Record<ParamClass, string> = {
   id: '([^/:]+)',

@@ -57,6 +57,22 @@ def _typed_texts(
     ]
 
 
+def typed_values(
+    occurrences: Sequence[tuple[str, FlagValue]],
+) -> list[tuple[str, str]]:
+    """The values an option loop checks, in the order typed, a count as
+    its digits: an option typed with no word has none to check.
+
+    Args:
+        occurrences (Sequence[tuple[str, FlagValue]]): the occurrences.
+    """
+    return [
+        (name, typed_text(value))
+        for name, value in occurrences
+        if not isinstance(value, bool)
+    ]
+
+
 class FlagBag(dict[str, T], Generic[T]):
     """Flag values with a separate tape of occurrences in scan order.
 

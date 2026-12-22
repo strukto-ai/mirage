@@ -31,7 +31,7 @@ import type {
   SearchQuery,
   SetAttrFields,
 } from '../types.ts'
-import { CapacityState, FileType, ListingVersion } from '../types.ts'
+import { CapacityState, Effect, FileType, ListingVersion, Target } from '../types.ts'
 import { methodName, vfsCall } from './call.ts'
 import type { StorageUsage } from './capacity.ts'
 import { UNSEARCHABLE, WALK_LIMIT } from './constants.ts'
@@ -39,12 +39,14 @@ import type { RedactedSchema } from './secrets.ts'
 import { redactedConfigDump } from './secrets.ts'
 import type {
   BatchStream,
+  ConfigState,
   FileSearchControls,
+  Handed,
   MountCommand,
+  ReadDirOptions,
   VFSStateBase,
   WriteResult,
 } from './types.ts'
-import { type ConfigState, Effect, type Handed, type ReadDirOptions, Target } from './types.ts'
 
 // The accessor a driver that brings none runs over: the default Python's
 // `BaseVFS.accessor` class attribute carries too, so a mount and a caller

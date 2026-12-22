@@ -27,11 +27,8 @@ import type { ByteSource } from '../io/types.ts'
 import type { Handed } from '../vfs/types.ts'
 import { READ_CHUNK } from '../runtime/handles/constants.ts'
 import { openMode } from '../runtime/handles/index.ts'
-import {
-  Workspace as CoreWorkspace,
-  type MountSpec,
-  type WorkspaceOptions,
-} from '../workspace/workspace/workspace.ts'
+import { Workspace as CoreWorkspace } from '../workspace/workspace/workspace.ts'
+import type { MountSpec, WorkspaceOptions } from '../workspace/workspace/types.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { render } from '../test-utils.ts'
 import { LISTING_CONCURRENCY } from './constants.ts'
@@ -429,11 +426,17 @@ describe('MountCore', () => {
     await core.write('/data/big.bin', big, new Uint8Array(50), 0)
     await core.write('/data/small.txt', small, new TextEncoder().encode('ok'), 0)
     const failed = await core.sync()
-    expect(failed.map(([fd, path, err]) => [fd, path, strerrorOf(err)])).toEqual([
-      [big, '/data/big.bin', 'Disk quota exceeded'],
+    expect(failed.map(([path, err]) => [path, strerrorOf(err)])).toEqual([
+      ['/data/big.bin', 'Disk quota exceeded'],
     ])
     expect(new TextDecoder().decode(await ws.vfs.read('/data/small.txt'))).toBe('ok')
     await expect(core.release(big)).rejects.toThrow()
+    // A release's failure its caller keeps is told once, and not again for a
+    // handle a sync already named.
+    const kept = new Error('kept')
+    core.lose(big, '/data/big.bin', kept)
+    core.lose(small, '/data/small.txt', kept)
+    expect(await core.sync()).toEqual([['/data/small.txt', kept]])
     expect(await core.sync()).toEqual([])
   })
 

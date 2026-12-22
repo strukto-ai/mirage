@@ -22,7 +22,7 @@ import { DOC_MIME, FOLDER_MIME, FORM_MIME, SHEET_MIME, SLIDE_MIME } from '../wir
 import { audienceOf } from './access.ts'
 import { ROOT } from './parents.ts'
 
-export function md5(data: Buffer): string {
+function md5(data: Buffer): string {
   return createHash('md5').update(data).digest('hex')
 }
 
@@ -81,7 +81,7 @@ export function pushRevision(st: GwsState, item: DriveItem): void {
 // Creating a Drive file with a google-apps MIME type auto-creates the
 // linked Docs/Sheets/Slides resource under the same id, mirroring the real
 // coupling between Drive and the editors.
-export function autoLink(st: GwsState, item: DriveItem): void {
+function autoLink(st: GwsState, item: DriveItem): void {
   if (item.mimeType === DOC_MIME && !st.docs.has(item.id)) {
     st.docs.set(item.id, { title: item.name, tabs: [initialDocTab()], revision: 0 })
   } else if (item.mimeType === SHEET_MIME && !st.sheets.has(item.id)) {
@@ -91,7 +91,7 @@ export function autoLink(st: GwsState, item: DriveItem): void {
   }
 }
 
-export function unlinkEntity(st: GwsState, id: string): void {
+function unlinkEntity(st: GwsState, id: string): void {
   st.docs.delete(id)
   st.sheets.delete(id)
   st.presentations.delete(id)

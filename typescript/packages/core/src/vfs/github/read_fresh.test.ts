@@ -510,9 +510,9 @@ describe('github snapshot pins', () => {
 
   it('pins the sha and a changed file drifts', async () => {
     const state = await pinnedState()
-    const pins = (state.fingerprints ?? []).filter((f) => f.path === PATH)
+    const pins = state.fingerprints.filter((f) => f.path === PATH)
     expect(pins.map((p) => p.fingerprint)).toEqual([blobSha(OLD)])
-    expect(state.live_only_mounts ?? []).not.toContain('/gh/')
+    expect(state.live_only_mounts).not.toContain('/gh/')
     await load(state, await vfsOf())
     await repo.commit({ 'docs/a.txt': NEW })
     const err = await load(state, await vfsOf()).catch((e: unknown) => e)
@@ -557,7 +557,7 @@ describe('github snapshot pins', () => {
 
   it('still loads a snapshot from before github pinned', async () => {
     const state = await pinnedState()
-    state.fingerprints = (state.fingerprints ?? []).filter((f) => !f.path.startsWith('/gh/'))
+    state.fingerprints = state.fingerprints.filter((f) => !f.path.startsWith('/gh/'))
     state.live_only_mounts = ['/gh/']
     // No pin, so nothing is checked and nothing raises under STRICT; the
     // override mount reads bounded and serves the restored copy.

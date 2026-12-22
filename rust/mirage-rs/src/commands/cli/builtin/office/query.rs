@@ -617,7 +617,9 @@ fn resolve(node: &Node, key: &str) -> (bool, String) {
     (false, String::new())
 }
 
-fn same(a: &str, b: &str) -> bool {
+/// Whether two values are equal, whatever their case and with or without
+/// a color's leading `#`.
+pub(super) fn same(a: &str, b: &str) -> bool {
     if a.eq_ignore_ascii_case(b) {
         return true;
     }

@@ -3,13 +3,14 @@ use std::collections::{HashMap, HashSet};
 
 use mirage_rs::view::namespace_view::namespace_stat;
 use mirage_rs::workspace::dispatcher::{
-    self, Checked, Entry, Errno, Event, Held, Op, PathSpec, StatAnswer, Subject, VisibilityMatcher,
-    Walk, Which,
+    self, Checked, Entry, Event, Held, Op, PathSpec, StatAnswer, Subject, VisibilityMatcher, Walk,
+    Which,
 };
 use mirage_rs::workspace::executor::codec::{Args, Item, one};
 use mirage_rs::workspace::mount::namespace::{Change, Namespace, Node, NodeMeta, Owner, Patch};
 
 use crate::ARGS;
+use crate::wire::{Wire, read_float, read_maybe_text, read_texts, text};
 
 type Reply = Result<Item, String>;
 
@@ -22,16 +23,6 @@ struct Tables {
 
 thread_local! {
     static TABLES: RefCell<Tables> = RefCell::new(Tables::default());
-}
-
-/// Text as the host holds it: UTF-8, a lone surrogate written as its own
-/// three bytes, so a string crosses whole. Valid UTF-8 goes as text, which
-/// the host decodes natively; the rest as bytes it decodes itself.
-fn text(bytes: &[u8]) -> Item {
-    match std::str::from_utf8(bytes) {
-        Ok(_) => Item::Text(bytes.to_vec()),
-        Err(_) => Item::Raw(bytes.to_vec()),
-    }
 }
 
 fn maybe_text(bytes: Option<&[u8]>) -> Item {
@@ -50,33 +41,12 @@ fn read_text(args: &mut Args) -> Result<Vec<u8>, String> {
     args.bytes()
 }
 
-fn read_float(args: &mut Args) -> Result<Option<f64>, String> {
-    args.maybe()?
-        .map(|item| {
-            let bytes = one(item, Args::bytes)?;
-            let bytes: [u8; 8] = bytes.try_into().map_err(|_| "a float is not 8 bytes")?;
-            Ok::<_, String>(f64::from_le_bytes(bytes))
-        })
-        .transpose()
-}
-
-fn read_maybe_text(args: &mut Args) -> Result<Option<Vec<u8>>, String> {
-    args.maybe()?.map(|item| one(item, read_text)).transpose()
-}
-
 fn read_owner(args: &mut Args) -> Result<Option<Owner>, String> {
     Ok(match args.maybe()? {
         None => None,
         Some(Item::Int(id) | Item::Big(id)) => Some(Owner::Id(id)),
         Some(item) => Some(Owner::Name(one(item, read_text)?)),
     })
-}
-
-fn read_texts(args: &mut Args) -> Result<Vec<Vec<u8>>, String> {
-    args.list()?
-        .into_iter()
-        .map(|item| one(item, read_text))
-        .collect()
 }
 
 fn owner(value: &Option<Owner>) -> Item {
@@ -449,35 +419,7 @@ fn lay_text(reply: &mut Vec<u8>, text: Option<&[u8]>) {
     reply.extend_from_slice(text);
 }
 
-/// The walk's arguments in the args buffer, read in order: numbers little
-/// endian, a text as its `u32` length then its bytes, a missing text as
-/// the length `u32::MAX`.
-struct Wire<'a> {
-    bytes: &'a [u8],
-}
-
 impl<'a> Wire<'a> {
-    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
-        let (head, rest) = self.bytes.split_at_checked(len)?;
-        self.bytes = rest;
-        Some(head)
-    }
-
-    fn byte(&mut self) -> Option<u8> {
-        self.take(1).map(|byte| byte[0])
-    }
-
-    fn word(&mut self) -> Option<u32> {
-        self.take(4)
-            .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
-    }
-
-    fn float(&mut self) -> Option<f64> {
-        self.take(8)
-            .and_then(|bytes| bytes.try_into().ok())
-            .map(f64::from_le_bytes)
-    }
-
     /// The places of the mounts a callback keeps from the caller's
     /// session: a count, then each.
     fn hidden(&mut self) -> Option<Vec<usize>> {
@@ -485,18 +427,6 @@ impl<'a> Wire<'a> {
         (0..count)
             .map(|_| self.word().map(|at| at as usize))
             .collect()
-    }
-
-    fn text(&mut self) -> Option<&'a [u8]> {
-        let len = self.word()?;
-        self.take(len as usize)
-    }
-
-    fn maybe_text(&mut self) -> Option<Option<&'a [u8]>> {
-        match self.word()? {
-            u32::MAX => Some(None),
-            len => self.take(len as usize).map(Some),
-        }
     }
 
     /// A path operand: its path, as typed, its dotted spelling, and
@@ -557,21 +487,6 @@ fn lay_subject(reply: &mut Vec<u8>, subject: &Subject) {
     }
 }
 
-fn errno_code(errno: Errno) -> u8 {
-    match errno {
-        Errno::Enoent => 0,
-        Errno::Eacces => 1,
-        Errno::Eisdir => 2,
-        Errno::Enotdir => 3,
-        Errno::Einval => 4,
-        Errno::Eexist => 5,
-        Errno::Eloop => 6,
-        Errno::DotEnoent => 7,
-        Errno::DotEnotdir => 8,
-        Errno::Walk => 9,
-    }
-}
-
 /// The walk's events, each a tag byte and what it names.
 fn lay_events(reply: &mut Vec<u8>, events: &[Event]) {
     for event in events {
@@ -590,7 +505,7 @@ fn lay_events(reply: &mut Vec<u8>, events: &[Event]) {
             }
             Event::Refuse(errno, subject) => {
                 reply.push(2);
-                reply.push(errno_code(*errno));
+                reply.push(errno.code());
                 lay_subject(reply, subject);
             }
             Event::Walked(which, path) | Event::Followed(which, path) => {

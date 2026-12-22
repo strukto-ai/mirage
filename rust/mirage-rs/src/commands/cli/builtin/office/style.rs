@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use super::node::{Node, Value, number_text};
-use super::xml::{Kind, Tag, tags};
+use super::xml::{Kind, Tag, tags, truthy};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Color {
@@ -152,10 +152,6 @@ pub(super) struct Book {
     fills: Vec<Fill>,
     borders: Vec<Border>,
     xfs: Vec<Xf>,
-}
-
-fn truthy(v: &str) -> bool {
-    matches!(v, "1" | "true")
 }
 
 fn attrs_of(tag: &Tag<'_>) -> Vec<(String, String)> {

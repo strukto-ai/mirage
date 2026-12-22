@@ -44,6 +44,9 @@ class RuntimeIdentity(Protocol):
     def captures(self) -> Sequence[str]: ...
 
     @property
+    def reach(self) -> "RuntimeReach": ...
+
+    @property
     def machine(self) -> MachineName | None: ...
 
 

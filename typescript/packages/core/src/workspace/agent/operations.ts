@@ -175,7 +175,17 @@ export function batchResult(
 // The edit tool's fields for one edit, which its list form replaces.
 const ONE_EDIT = ['path', 'old_string', 'new_string', 'replace_all']
 
-export async function ensureParents(vfs: Files, path: string): Promise<void> {
+/**
+ * Make a path's missing parents, as `mkdir -p` would, tolerating a racing
+ * creator.
+ *
+ * @param vfs the calls to make them with.
+ * @param path the path whose parents must exist.
+ */
+export async function ensureParents(
+  vfs: Pick<Files, 'exists' | 'mkdir'>,
+  path: string,
+): Promise<void> {
   const parent = gnuDirname(path)
   if (parent === '/' || parent === '' || parent === '.') return
   if (await vfs.exists(parent)) return

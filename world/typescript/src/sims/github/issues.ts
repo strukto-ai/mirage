@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { first, insert, select, update } from '../../engine/index.ts'
+import { arr, first, insert, select, update } from '../../engine/index.ts'
 import { type Db } from './store.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN } from './config.ts'
@@ -66,13 +66,13 @@ export interface IssueRow {
 
 function names(json: string): string[] {
   const parsed = JSON.parse(json) as JsonValue
-  return Array.isArray(parsed) ? parsed.map((v) => String(v)) : []
+  return arr(parsed).map((v) => String(v))
 }
 
 // The vendor takes a label or assignee list as bare names and reports it as a
 // list of objects, so the column stores the names and each render wraps them.
 function nameList(value: JsonValue | undefined): string {
-  return JSON.stringify(Array.isArray(value) ? value.map((v) => String(v)) : [])
+  return JSON.stringify(arr(value).map((v) => String(v)))
 }
 
 export function issueJson(repo: RepoRow, row: IssueRow): JsonValue {

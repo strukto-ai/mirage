@@ -15,8 +15,6 @@
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { eisdir, enoent, enotdir } from '@struktoai/mirage-core/errors/fs'
 
-export { gnuBasename as basename, norm, parent } from '@struktoai/mirage-core/utils/path'
-
 export function dirname(p: string): string {
   const i = p.lastIndexOf('/')
   if (i < 0) return ''

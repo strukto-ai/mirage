@@ -13,11 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
-import type { ChildProcessByStdio } from 'node:child_process'
-import type { Readable } from 'node:stream'
-import { ANNOUNCE_RE } from '../../engine/announce.ts'
 import { start } from '../../engine/serve.ts'
 import { count, select } from '../../engine/sql.ts'
 import { DEFAULT_RUN, DEFAULT_TENANT } from '../../engine/tenant.ts'
@@ -45,7 +41,9 @@ import { CELL_DATA, CELL_FORMAT, canonical } from './sheets/fields.ts'
 import { badField, parseMask } from './sheets/mask.ts'
 import { formatNumber } from './sheets/number.ts'
 import { formatEventTime, slotMs } from './calendar/zone.ts'
-import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
+import { fixtures } from '../../paths.ts'
+import { check, eq, passed, serving, simOf } from '../../testkit.ts'
+import { arr, obj } from '../../engine/json.ts'
 
 const FIXTURES = fixtures()
 
@@ -65,63 +63,7 @@ const FIXTURES = fixtures()
 const EPOCH = '2026-02-01T00:00:00Z'
 const OTHER_EPOCH = '2031-07-04T00:00:00Z'
 
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`gws selftest failed: ${name} ${detail}`)
-}
-
-function eq(name: string, got: JsonValue, want: JsonValue): void {
-  const a = JSON.stringify(got)
-  const b = JSON.stringify(want)
-  check(name, a === b, a === b ? a : `got ${a} want ${b}`)
-}
-
-interface Sim {
-  child: ChildProcessByStdio<null, Readable, Readable>
-  endpoint: string
-  stderr: () => string
-}
-
-async function launch(): Promise<Sim> {
-  const child = spawn(TSX, serveArgv('gws', '--port', '0'), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env },
-  })
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
-  const first = await new Promise<string>((ok, bad) => {
-    let out = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
-      out += d
-      const nl = out.indexOf('\n')
-      if (nl !== -1) ok(out.slice(0, nl))
-    })
-    child.on('exit', (code) => {
-      bad(new Error(`sim exited ${String(code)} before announcing\n${err}`))
-    })
-  })
-  check('announce line matches ANNOUNCE_RE', ANNOUNCE_RE.test(first), first)
-  return { child, endpoint: first.split('=').slice(1).join('='), stderr: () => err }
-}
-
 type Obj = Record<string, JsonValue>
-
-function obj(value: JsonValue | undefined): Obj {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Obj) : {}
-}
-
-function arr(value: JsonValue | undefined): JsonValue[] {
-  return Array.isArray(value) ? value : []
-}
 
 function field(rows: JsonValue | undefined, name: string): string[] {
   return arr(rows).map((row) => String(obj(row)[name] ?? ''))
@@ -2089,7 +2031,7 @@ async function main(): Promise<void> {
   searchesAsGoogle()
   sheetsFormatsDirect()
   formulaLimitsDirect()
-  const sim = await launch()
+  const sim = await simOf(serving('gws'))
   const at = sim.endpoint
   const seed = { tenants: ['t1'], epoch: EPOCH, extras: { forms: FORMS } }
   try {
@@ -2934,7 +2876,6 @@ async function main(): Promise<void> {
       !sim.stderr().includes('read route advanced'),
       sim.stderr().slice(0, 200),
     )
-    process.stdout.write(`gws selftest: ${String(checks)} checks passed\n`)
   } finally {
     sim.child.kill('SIGTERM')
   }
@@ -3918,3 +3859,4 @@ await testSharedWorld()
 await testMailboxes()
 await testAuthentication()
 await testDocsRevisions()
+passed('gws')

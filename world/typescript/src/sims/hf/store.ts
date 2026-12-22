@@ -142,7 +142,7 @@ export async function deleteFolder(
   )
 }
 
-export async function putXetFile(db: Db, hash: string, content: Uint8Array): Promise<void> {
+async function putXetFile(db: Db, hash: string, content: Uint8Array): Promise<void> {
   exec(
     db,
     `INSERT INTO HfXetFile (tenant, hash, content) VALUES (?, ?, ${BYTES}) ` +

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { RUN_QUERY, rangeHeaderOf, stripSlash } from '../../engine/index.ts'
+import { headerOf, RUN_QUERY, stripSlash } from '../../engine/index.ts'
 import type { Ctx, Headers, JsonValue, Reply } from '../../engine/index.ts'
 import { serveHash } from './xet.ts'
 
@@ -21,10 +21,6 @@ export interface HfObject {
   content: Uint8Array
   etag: string
   modified: string
-}
-
-export function strip(path: string): string {
-  return stripSlash(path)
 }
 
 // The Hub names a missing file EntryNotFound, and that code is what tells
@@ -57,7 +53,7 @@ export function notFound(): Reply {
  *   contentRange (boolean): whether to answer a `Content-Range` header.
  */
 export function clampedReply(headers: Headers, content: Uint8Array, contentRange: boolean): Reply {
-  const header = rangeHeaderOf(headers)
+  const header = headerOf(headers, 'range')
   if (header === undefined || !header.startsWith('bytes=')) {
     return { status: 200, body: Buffer.from(content) }
   }
@@ -99,7 +95,7 @@ export function fileEntry(row: HfObject): Record<string, JsonValue> {
   }
 }
 
-export function dirEntry(path: string, modified: string): Record<string, JsonValue> {
+function dirEntry(path: string, modified: string): Record<string, JsonValue> {
   return { type: 'directory', path, uploadedAt: modified }
 }
 
@@ -126,7 +122,7 @@ function placeOf(row: TreeRow, baseSlash: string, recursive: boolean): Place {
 }
 
 function baseOf(prefix: string): string {
-  const base = strip(prefix)
+  const base = stripSlash(prefix)
   return base === '' ? '' : `${base}/`
 }
 
@@ -179,4 +175,14 @@ export function treeEntries(
   return [...entries.values()].sort((a, b) =>
     String(a.path) < String(b.path) ? -1 : String(a.path) > String(b.path) ? 1 : 0,
   )
+}
+
+// The vendor's own client sends PYTHON bools: `list_repo_tree(recursive=True)`
+// reaches the wire as `?recursive=True`, capital T, because requests stringifies
+// the bool. A `=== 'true'` test reads that as false, so a recursive listing came
+// back one level deep and `hf repo-files delete '<dir>/*'` matched nothing and
+// reported "No files have been modified since last commit" instead of deleting.
+// Probed against huggingface_hub 0.35.3.
+export function truthy(value: string | null): boolean {
+  return value !== null && ['true', '1'].includes(value.toLowerCase())
 }

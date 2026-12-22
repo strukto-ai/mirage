@@ -110,7 +110,7 @@ export interface MailBackend {
   submit(identity: Identity, raw: Buffer, recipients: string[]): Promise<void>
 }
 
-export const MAIL_STORE: MailStore = {
+const MAIL_STORE: MailStore = {
   mailboxOf,
   mailboxesOf,
   createMailbox,
@@ -134,7 +134,7 @@ const MAIL_CAPABILITIES =
 // Gmail's XOAUTH2 protocol documents, base64 of a JSON status the client
 // answers with an empty line, before its NO; a refusal says why, so a harness
 // that seeded the wrong run reads it.
-export const MAIL_VOICE: Voice = {
+const MAIL_VOICE: Voice = {
   greeting: `[CAPABILITY ${MAIL_CAPABILITIES}] simworld mail sim ready`,
   capabilities: MAIL_CAPABILITIES,
   flags: '\\Answered \\Flagged \\Deleted \\Seen \\Draft',

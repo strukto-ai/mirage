@@ -13,10 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import {
+  arr,
   count,
   create,
   first,
   insert,
+  isObject,
   matched,
   remove,
   select,
@@ -94,7 +96,7 @@ export function accountId(login: string): number {
  * One account as `/users/{login}` reports it. `public_repos` counts the
  * repositories the account owns here.
  */
-export function accountJson(account: AccountRow, repos: RepoRow[]): JsonValue {
+function accountJson(account: AccountRow, repos: RepoRow[]): JsonValue {
   const login = account.login
   const api = `https://api.github.com/users/${login}`
   const text = (value: string): string | null => (value === '' ? null : value)
@@ -290,7 +292,7 @@ export async function repositoryNode(
   const email = `${DEFAULT_LOGIN}@users.noreply.github.com`
   const where = '"tenant" = ? AND "repo" = ?'
   const at = [ctx.tenant, repo.fullName]
-  const topics = Array.isArray(meta.topics) ? meta.topics.map(String) : []
+  const topics = arr(meta.topics).map(String)
   const owned = repo.owner === DEFAULT_LOGIN
   const user = { id: nodeId('04:User', DEFAULT_LOGIN), login: DEFAULT_LOGIN, name: DEFAULT_LOGIN }
   // A fork records its source by seq, the identity a rename keeps, so the
@@ -840,9 +842,7 @@ const VISIBILITIES = ['public', 'private', 'internal']
 
 function editType(kind: string, value: JsonValue): string | null {
   if (kind === 'boolean') return typeof value === 'boolean' ? null : 'boolean'
-  if (kind === 'object') {
-    return typeof value === 'object' && value !== null && !Array.isArray(value) ? null : 'object'
-  }
+  if (kind === 'object') return isObject(value) ? null : 'object'
   if (typeof value === 'string' || (kind === 'nullable' && value === null)) return null
   return kind === 'nullable' ? 'string or null' : 'string'
 }
@@ -909,7 +909,7 @@ const updateRepo: Handler = authed(
 const repoTopics: Handler = authed(
   withRepo((_ctx, repo) => {
     const topics = metaOf(repo).topics
-    return { status: 200, body: { names: Array.isArray(topics) ? topics : [] } }
+    return { status: 200, body: { names: arr(topics) } }
   }),
 )
 

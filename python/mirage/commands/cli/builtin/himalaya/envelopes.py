@@ -187,7 +187,7 @@ def _flags_cell(flags: list[EnvelopeFlag]) -> str:
 def _date_cell(value: str | None) -> str:
     if not value:
         return ""
-    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    stamp = datetime.fromisoformat(value)
     offset = stamp.utcoffset() or timedelta(0)
     sign = "-" if offset < timedelta(0) else "+"
     minutes = abs(int(offset.total_seconds())) // 60

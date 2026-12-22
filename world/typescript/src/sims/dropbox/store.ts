@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { DatabaseSync } from 'node:sqlite'
-import { BYTES, all, bytes, exec, one } from '../../engine/index.ts'
+import { BYTES, all, bytes, dirname, exec, one } from '../../engine/index.ts'
 import type { Minter } from '../../engine/index.ts'
-import { dirname, type Item } from './wire.ts'
+import type { Item } from './wire.ts'
 
 // The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
 // declares. A BOOLEAN column holds 0 or 1.
@@ -87,12 +87,7 @@ export async function itemAt(db: Db, tenant: string, path: string): Promise<Item
 // /a and /a/b as folder objects, and a later list_folder on /a has to see /a/b.
 // The rows are created rather than upserted per level so an existing folder
 // keeps its seq, which is what makes a re-upload leave a listing unchanged.
-export async function addAncestors(
-  db: Db,
-  tenant: string,
-  path: string,
-  minter: Minter,
-): Promise<void> {
+async function addAncestors(db: Db, tenant: string, path: string, minter: Minter): Promise<void> {
   const parts = path.split('/').slice(1, -1)
   let cur = ''
   for (const part of parts) {

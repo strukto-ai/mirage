@@ -46,7 +46,7 @@ from mirage.errors.fs import fs_strerror
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import BadDescriptorError, FsCondition
 from mirage.io.spool import ByteSpool
-from mirage.io.stream import OutputStream, close_quietly, drain
+from mirage.io.stream import OutputStream, close_quietly, counted, drain
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import (
     JsonValue,
@@ -518,17 +518,6 @@ def _renamed(path: str, ending: str, addition: str) -> str:
     return path[: len(path) - len(ending)] + addition
 
 
-async def _counted(
-    source: AsyncIterator[bytes], count: list[int]
-) -> AsyncIterator[bytes]:
-    try:
-        async for chunk in source:
-            count[0] += len(chunk)
-            yield chunk
-    finally:
-        await close_quietly(source)
-
-
 async def _leading(
     first: bytes | None, rest: AsyncIterator[bytes], size: int
 ) -> bytes | None:
@@ -834,8 +823,8 @@ async def compress_files(
                 read_in = [0]
                 written = [0]
                 heard: list[CodecNotes] = []
-                source_bytes = _counted(_resumed(first, reading), read_in)
-                coded = _counted(
+                source_bytes = counted(_resumed(first, reading), read_in)
+                coded = counted(
                     decode_stream(
                         source_bytes,
                         tool.codec,

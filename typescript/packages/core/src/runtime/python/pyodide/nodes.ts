@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DIR_MODE } from './constants.ts'
+import { DIR_MODE } from '../../../utils/stat_view.ts'
 import type { FSNode, NodeHost, NodeOps, StreamOps } from './types.ts'
 
 /**

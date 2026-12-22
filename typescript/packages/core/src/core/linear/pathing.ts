@@ -16,8 +16,6 @@ import { fitIdName, SEPARATOR } from '../../utils/naming.ts'
 import { firstText as pickString, requireId } from '../../utils/records.ts'
 import { sanitizeName } from '../../utils/sanitize.ts'
 
-export { sanitizeName } from '../../utils/sanitize.ts'
-
 export function teamDirname(team: Record<string, unknown>): string {
   const parts: string[] = []
   const key = pickString(team, 'key')

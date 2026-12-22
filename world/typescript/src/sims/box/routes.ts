@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply, route } from '../../engine/index.ts'
+import { hasBearer, obj, rangeReply, route, str, wholeWordHit } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import {
   DEFAULT_LIMIT,
@@ -51,7 +51,6 @@ import {
   encodeMarker,
   etagOf,
   eventEntry,
-  listOrder,
   nameInUse,
   notFound,
   parseFields,
@@ -60,29 +59,11 @@ import {
   render,
   sortKey,
   unauthorized,
-  wholeWordHit,
   type Item,
   type ItemSortKey,
 } from './wire.ts'
 
 const DEC = new TextDecoder()
-
-function obj(v: JsonValue | undefined): Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : {}
-}
-
-function str(v: JsonValue | undefined, fallback = ''): string {
-  return typeof v === 'string' ? v : fallback
-}
-
-// The tenant is resolved from this same header by the engine, but a MISSING one
-// still has to be the vendor's 401 rather than a silent fall back to the
-// default account: a client that forgot to authenticate must be told.
-function authed(ctx: Ctx): boolean {
-  const raw = ctx.headers.authorization
-  const one = Array.isArray(raw) ? raw[0] : raw
-  return one !== undefined && one.startsWith('Bearer ') && one.length > 'Bearer '.length
-}
 
 // Kept for /2.0/events whose clamping semantics are outside read pagination.
 function intQuery(ctx: Ctx, name: string, fallback: number): number {
@@ -137,7 +118,7 @@ function token(ctx: Ctx): Reply {
 }
 
 async function listItems(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const useMarker = parseUseMarker(ctx)
   if (!useMarker.ok) return useMarker.reply
   const offset = parseIntParam(ctx, 'offset', {
@@ -211,7 +192,7 @@ async function listItems(ctx: Ctx): Promise<Reply> {
 }
 
 async function folderInfo(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const item = await folderItem(
     ctx.sql,
     ctx.tenant,
@@ -231,7 +212,7 @@ async function folderInfo(ctx: Ctx): Promise<Reply> {
 // The user's storage: the bytes every stored file holds against a Personal
 // account's amount.
 async function me(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const items = await allItems(ctx.sql, ctx.tenant)
   const used = items.reduce((n, item) => n + (item.content?.length ?? 0), 0)
   return {
@@ -241,7 +222,7 @@ async function me(ctx: Ctx): Promise<Reply> {
 }
 
 async function fileInfo(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const item = await typedItem(ctx.sql, ctx.tenant, ctx.params.file_id ?? '', 'file')
   if (item === null) return notFound('file')
   // The vendor places a file with its live ancestry and status, which is
@@ -279,7 +260,7 @@ async function fileInfo(ctx: Ctx): Promise<Reply> {
 // rather than off a field the server set at listen time: that is the host the
 // caller actually reached, which is what its redirect has to point back at.
 async function download(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const item = await typedItem(ctx.sql, ctx.tenant, ctx.params.file_id ?? '', 'file')
   if (item === null) return notFound('file')
   return { status: 302, headers: { Location: `${ctx.url.origin}${ctx.runPrefix}/dl/${item.id}` } }
@@ -324,7 +305,7 @@ function isReply(v: Placement | Reply): v is Reply {
 }
 
 async function createFolder(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const body = obj(ctx.json())
   const at = await placement(ctx, str(obj(body.parent).id), str(body.name))
   if (isReply(at)) return at
@@ -341,7 +322,7 @@ async function createFolder(ctx: Ctx): Promise<Reply> {
 }
 
 async function createWebLink(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const body = obj(ctx.json())
   const at = await placement(ctx, str(obj(body.parent).id), str(body.name))
   if (isReply(at)) return at
@@ -362,7 +343,7 @@ async function createWebLink(ctx: Ctx): Promise<Reply> {
 // JSON part and a `file` part; the sim serves the same shape from the API
 // host, which is what the endpoint override in the config points at.
 async function upload(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const parts = await readMultipart(ctx)
   const attributes = obj(
     parts.attributes === undefined ? null : (JSON.parse(parts.attributes.text) as JsonValue),
@@ -392,7 +373,7 @@ function staleIfMatch(ctx: Ctx, item: Item): Reply | null {
 }
 
 async function uploadVersion(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const item = await typedItem(ctx.sql, ctx.tenant, ctx.params.file_id ?? '', 'file')
   if (item === null) return notFound('file')
   const refused = staleIfMatch(ctx, item)
@@ -411,7 +392,7 @@ async function uploadVersion(ctx: Ctx): Promise<Reply> {
 
 function deleteOf(kind: string, param: string) {
   return async (ctx: Ctx): Promise<Reply> => {
-    if (!authed(ctx)) return unauthorized()
+    if (!hasBearer(ctx.headers)) return unauthorized()
     const item = await typedItem(ctx.sql, ctx.tenant, ctx.params[param] ?? '', kind)
     if (item === null) return notFound(kind)
     const refused = staleIfMatch(ctx, item)
@@ -434,7 +415,7 @@ function deleteOf(kind: string, param: string) {
 // and deletes do (the vendor's reference for updating a file and a folder).
 function updateOf(kind: string, param: string) {
   return async (ctx: Ctx): Promise<Reply> => {
-    if (!authed(ctx)) return unauthorized()
+    if (!hasBearer(ctx.headers)) return unauthorized()
     const item = await typedItem(ctx.sql, ctx.tenant, ctx.params[param] ?? '', kind)
     if (item === null) return notFound(kind)
     const refused = staleIfMatch(ctx, item)
@@ -465,7 +446,7 @@ function updateOf(kind: string, param: string) {
 
 function copyOf(kind: string, param: string) {
   return async (ctx: Ctx): Promise<Reply> => {
-    if (!authed(ctx)) return unauthorized()
+    if (!hasBearer(ctx.headers)) return unauthorized()
     const item = await typedItem(ctx.sql, ctx.tenant, ctx.params[param] ?? '', kind)
     if (item === null) return notFound(kind)
     const body = obj(ctx.json())
@@ -491,7 +472,7 @@ function copyOf(kind: string, param: string) {
 }
 
 async function search(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const offset = parseIntParam(ctx, 'offset', {
     fallback: 0,
     min: 0,
@@ -570,7 +551,7 @@ async function search(ctx: Ctx): Promise<Reply> {
 // and `sync` read the same rows; a short read is not the end of the stream
 // and the client keeps going until a page comes back empty, as on the vendor.
 async function events(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   const head = await streamHead(ctx.sql, ctx.tenant)
   const raw = ctx.query.get('stream_position')
   if (raw === 'now') {
@@ -596,7 +577,7 @@ async function events(ctx: Ctx): Promise<Reply> {
 // serves no long poll at that URL: nothing in Mirage follows it, only a
 // consumer of the event stream would.
 function realtime(ctx: Ctx): Reply {
-  if (!authed(ctx)) return unauthorized()
+  if (!hasBearer(ctx.headers)) return unauthorized()
   return {
     status: 200,
     body: {
@@ -642,5 +623,3 @@ export function boxRoutes(): Route[] {
     route('GET', '/rep/:file_id/extracted_text', repText),
   ]
 }
-
-export { listOrder }

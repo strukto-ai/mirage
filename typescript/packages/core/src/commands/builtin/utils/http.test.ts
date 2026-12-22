@@ -14,8 +14,16 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HttpConnectError, HttpTimeoutError } from '../errors.ts'
-import { materialize } from '../../../io/types.ts'
-import { httpFormRequest, httpRequest, isHttpError, registerHostFetch } from './http.ts'
+import { closeQuietly } from '../../../io/stream.ts'
+import { type ByteSource, materialize } from '../../../io/types.ts'
+import {
+  delivered,
+  httpFormRequest,
+  httpRequest,
+  type HttpResponse,
+  isHttpError,
+  registerHostFetch,
+} from './http.ts'
 import { CookieJar } from './cookie.ts'
 import { setCurrentEvaluation } from '../../../context/session_context.ts'
 import { EvaluationContext } from '../../../workspace/evaluation.ts'
@@ -476,5 +484,43 @@ describe('cookies across hops', () => {
       cookies: new CookieJar(false, 'y=2'),
     })
     expect([cookieSent(away, 0), cookieSent(away, 1)]).toEqual(['y=2; x=1', 'y=2'])
+  })
+})
+
+describe('delivered', () => {
+  const answer = (body: ByteSource): HttpResponse => ({
+    status: 200,
+    reason: 'OK',
+    body,
+    url: 'http://x.test/',
+    method: 'GET',
+    headers: [],
+    history: [],
+  })
+
+  it('keeps what came of a body that breaks off', async () => {
+    const lost = new HttpConnectError('x.test', 80)
+    async function* body(): AsyncGenerator<Uint8Array> {
+      await Promise.resolve()
+      yield ENC.encode('abc')
+      throw lost
+    }
+    const received: [number] = [0]
+    const cut: HttpConnectError[] = []
+    expect(await materialize(delivered(answer(body()), received, cut))).toEqual(ENC.encode('abc'))
+    expect([received, cut]).toEqual([[3], [lost]])
+  })
+
+  it('lets the connection go when nobody read the body', async () => {
+    const closed = vi.fn(() => Promise.resolve({ done: true as const, value: undefined }))
+    const body: AsyncIterableIterator<Uint8Array> = {
+      [Symbol.asyncIterator]() {
+        return this
+      },
+      next: () => Promise.reject(new Error('read a body nobody asked for')),
+      return: closed,
+    }
+    await closeQuietly(delivered(answer(body), [0], []))
+    expect(closed).toHaveBeenCalled()
   })
 })

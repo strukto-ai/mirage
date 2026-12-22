@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Channel } from '../../shell/console/index.ts'
-import { PipeClosed } from '../../shell/errors.ts'
+import { PipeClosed } from '../../io/errors.ts'
 import { ProcessInput, ProcessOutput } from './stdio.ts'
 
 const dec = new TextDecoder()

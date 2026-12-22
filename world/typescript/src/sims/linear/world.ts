@@ -88,7 +88,7 @@ export function byTeamThenSeq<T extends TeamScoped>(rows: T[], teamSeq: Map<stri
   return [...rows].sort((a, b) => rank(a) - rank(b) || a.seq - b.seq)
 }
 
-export function indexById<T extends { id: string }>(rows: T[]): Map<string, T> {
+function indexById<T extends { id: string }>(rows: T[]): Map<string, T> {
   const out = new Map<string, T>()
   for (const row of rows) out.set(row.id, row)
   return out

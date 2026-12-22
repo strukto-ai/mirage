@@ -55,6 +55,7 @@ import {
   withRepo,
 } from './http.ts'
 import {
+  basename,
   create,
   first,
   insert,
@@ -69,7 +70,7 @@ import type { GithubCommit, GithubFile } from './rows.ts'
 function fileJson(path: string, data: Buffer): JsonValue {
   return {
     type: 'file',
-    name: path.slice(path.lastIndexOf('/') + 1),
+    name: basename(path),
     path,
     sha: blobSha(data),
     size: data.length,
@@ -530,5 +531,3 @@ export function contentRoutes(): Route[] {
     ),
   ])
 }
-
-export { fileJson, dirJson }

@@ -15,7 +15,7 @@
 import { MONTHS } from '../../../builtin/utils/constants.ts'
 import type { fetchMessage } from '../../../../core/email/client.ts'
 import { quoteString } from '../../../../core/email/client.ts'
-import { displayWidth } from '../git/ref_format.ts'
+import { textWidth } from '../../../../utils/width.ts'
 
 // himalaya's search DSL: 3 operators (and, or, not) and 7 conditions
 // (date, after, from, to, subject, body, flag), optionally followed by
@@ -160,7 +160,7 @@ function drawn(line: readonly string[]): [string, number[]] {
     } else if (WHITE_SPACE.includes(char)) {
       shown += ' '
     } else {
-      cells = displayWidth(char)
+      cells = textWidth(char)
       shown += char
     }
     column += cells

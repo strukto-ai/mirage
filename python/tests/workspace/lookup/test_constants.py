@@ -29,10 +29,9 @@ from mirage.commands.spec.constants import PARSES_KEPT
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.parser import ParsedArgs
 from mirage.rs.stream import open_stream
-from mirage.types import Follow, MountMode, PathSpec
-from mirage.vfs.call import VfsCall, declared_calls
+from mirage.types import Effect, Follow, MountMode, PathSpec, VfsCall
+from mirage.vfs.call import declared_calls
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.types import Effect
 from mirage.workspace import Workspace
 from mirage.workspace.lookup import constants
 from mirage.workspace.lookup.constants import line_facts

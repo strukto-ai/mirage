@@ -305,12 +305,6 @@ impl Store {
         self.line = line;
     }
 
-    /// A finished statement's status as `PIPESTATUS`.
-    pub fn stamp_pipe_status(&mut self, status: i32) {
-        self.pipe_status.clear();
-        self.pipe_status.push(status);
-    }
-
     /// A finished pipeline's statuses, a stage's each, as `PIPESTATUS`.
     pub fn stamp_pipe_statuses(&mut self, statuses: Vec<i32>) {
         self.pipe_status = statuses;

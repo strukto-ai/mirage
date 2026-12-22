@@ -40,7 +40,7 @@ export interface RunData {
   singleStepHistoryEmpty?: boolean
   files: Record<string, FileData>
 }
-export interface ProjectData {
+interface ProjectData {
   internalId: string
   createdAt: string
   readOnly: boolean

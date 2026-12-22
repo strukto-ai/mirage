@@ -33,6 +33,7 @@ import type { MountResolver } from '../runtime/resolver.ts'
 import type { DispatchFn, RunResult } from '../runtime/types.ts'
 import {
   DEFAULT_READ_TTL,
+  Effect,
   FileStat,
   FileType,
   MountMode,
@@ -44,7 +45,6 @@ import { BaseVFS } from '../vfs/base.ts'
 import { vfsCall } from '../vfs/call.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import type { Handed } from '../vfs/types.ts'
-import { Effect } from '../vfs/types.ts'
 import { expandOperands } from './executor/builtins/shared.ts'
 import { Mount } from './mount/spec.ts'
 import { Workspace } from './workspace/workspace.ts'
@@ -552,9 +552,6 @@ describe('Workspace custom cache option', () => {
       return Promise.resolve(keys.map(() => null))
     }
     isFresh(): Promise<boolean> {
-      return Promise.resolve(false)
-    }
-    isUnbounded(): Promise<boolean> {
       return Promise.resolve(false)
     }
     clear(): Promise<void> {

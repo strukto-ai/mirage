@@ -57,14 +57,7 @@ import {
 } from './refs.ts'
 import { filterWords, refFilter, withoutFilterValues, type RefFilter } from './ref_filter.ts'
 import { parseField } from './ref_fields.ts'
-import {
-  displayWidth,
-  formatRefs,
-  listingFormat,
-  sortRefs,
-  usedFields,
-  ValueTable,
-} from './ref_format.ts'
+import { formatRefs, listingFormat, sortRefs, usedFields, ValueTable } from './ref_format.ts'
 import {
   configuredSort,
   headDescription,
@@ -115,6 +108,7 @@ import {
 } from './util.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { GLOB_CHARS } from '../../../../utils/glob_walk.ts'
+import { textWidth } from '../../../../utils/width.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -695,7 +689,7 @@ export function branchRows(
   try {
     const ordered = keys ? sortRefs(items, keys, table, ctx, icase, true) : [...items]
     const labels = ordered.map((item) => rowLabel(item, ctx, prefix))
-    const width = Math.max(0, ...labels.map(displayWidth))
+    const width = Math.max(0, ...labels.map(textWidth))
     ordered.forEach((item, at) => {
       const label = labels[at] ?? ''
       const current = item.kind === RefKind.DETACHED || item.name === ctx.head
@@ -706,7 +700,7 @@ export function branchRows(
         rows.push(`${marker}${label}${target ? ` -> ${target}` : ''}\n`)
         return
       }
-      const padded = label + ' '.repeat(width - displayWidth(label))
+      const padded = label + ' '.repeat(width - textWidth(label))
       if (target && item.kind === RefKind.REMOTE) {
         rows.push(`${marker}${padded} -> ${target}\n`)
         return

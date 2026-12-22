@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { first, select } from '../../engine/index.ts'
+import { first, hasBearer, headerOf, select } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { DEFAULT_API_VERSION, MAX_PAGE_SIZE } from './config.ts'
 import { databaseRows, filterRefusal, keepProperties, propByRef, searchResults } from './search.ts'
@@ -41,9 +41,7 @@ import type { NotionBlock, NotionDatabase, NotionPage, NotionUser } from './rows
 // the sim this replaces answered that. So presence is checked here rather
 // than in the engine, where a fallback is the right answer for every other sim.
 export function unauthorized(ctx: Ctx): Reply | null {
-  const raw = ctx.headers.authorization
-  const auth = Array.isArray(raw) ? (raw[0] ?? '') : (raw ?? '')
-  if (auth.startsWith('Bearer ') && auth.slice(7) !== '') return null
+  if (hasBearer(ctx.headers)) return null
   return apiError(401, 'unauthorized', 'API token is invalid.')
 }
 
@@ -51,9 +49,7 @@ export function unauthorized(ctx: Ctx): Reply | null {
 // two generations disagree about where a database's column schema lives, so
 // the header has to reach the renderer rather than being read once at startup.
 export function apiVersion(ctx: Ctx): string {
-  const raw = ctx.headers['notion-version']
-  const value = Array.isArray(raw) ? raw[0] : raw
-  return value === undefined || value === '' ? DEFAULT_API_VERSION : value
+  return headerOf(ctx.headers, 'notion-version') ?? DEFAULT_API_VERSION
 }
 
 function markdownReply(id: string, lines: string[]): Reply {

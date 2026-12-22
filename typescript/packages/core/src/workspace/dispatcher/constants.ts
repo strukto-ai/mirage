@@ -15,7 +15,7 @@
 import { BaseVFS } from '../../vfs/base.ts'
 import { callNames, declaredCalls } from '../../vfs/call.ts'
 import { WRITE_EFFECTS } from '../../vfs/constants.ts'
-import { Effect, Target, type VfsCall } from '../../vfs/types.ts'
+import { Effect, Target, type VfsCall } from '../../types.ts'
 
 // The ops the namespace answers itself, declared the way `vfsCall` declares
 // a VFS function: a link and an extended attribute live on the path's node,

@@ -12,15 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// The modes every translator reports for a directory, a file and a link,
-// shared rather than restated so a guest's stat reads what a shell's does.
-export { DIR_MODE, FILE_MODE, LINK_MODE } from '../../../utils/stat_view.ts'
-
 // What a create's mode loses, as a process's default umask takes it off:
 // Emscripten asks 0o666 for a file and 0o777 for a directory.
 export const UMASK = 0o022
-
-export { BLKSIZE, BLOCK_UNIT } from '../../../utils/stat_view.ts'
 
 // The open flags, as Emscripten numbers them.
 export const FLAGS = {

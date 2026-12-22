@@ -10,7 +10,7 @@ from mirage.execution.constants import (
     HISTORY_SECONDS,
     LOCAL_MACHINE,
 )
-from mirage.execution.process.config import ProcessPermissions, ProcessScope
+from mirage.execution.process.config import ProcessPermissions
 from mirage.execution.process.constants import FIRST_PID, KEPT_SIGNALS
 from mirage.execution.process.handle import ExecutionBind, ProcessHandle
 from mirage.execution.process.session import SessionProcesses
@@ -28,7 +28,7 @@ from mirage.execution.types import (
     ProcessId,
 )
 from mirage.shell.constants import SIGCHLD, SIGCONT, SIGHUP, SIGKILL, SIGSTOP
-from mirage.types import PathSpec, under_ceiling
+from mirage.types import PathSpec, ProcessScope, under_ceiling
 from mirage.utils.clock import system_now
 
 logger = logging.getLogger(__name__)

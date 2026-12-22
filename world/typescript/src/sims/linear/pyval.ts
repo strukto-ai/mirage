@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue } from '../../engine/types.ts'
+import { isObject } from '../../engine/json.ts'
 
 // The live sim put every variable straight into a Python expression and never
 // checked its type, so Python's own rules ARE the sim's contract for anything
@@ -44,7 +45,7 @@ function pyTypeName(value: JsonValue | undefined): string {
 }
 
 export function pyDict(value: JsonValue | undefined): Record<string, JsonValue> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (!isObject(value)) {
     throw new PyError(`'${pyTypeName(value)}' object has no attribute 'get'`)
   }
   return value

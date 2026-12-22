@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from functools import partial
 
 from mirage.commands.builtin.constants import GZIP_SUFFIX
+from mirage.commands.builtin.generic.compressor import last_typed
 from mirage.commands.builtin.generic.decompress import (
     SetAttrsFn,
     ask_before_walks,
@@ -46,7 +47,7 @@ from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.io.spool import ByteSpool
-from mirage.io.stream import OutputStream, close_quietly, drain
+from mirage.io.stream import OutputStream, close_quietly, counted, drain
 from mirage.io.types import ByteSource, IOResult
 from mirage.runtime.types import DispatchFn
 from mirage.types import (
@@ -78,30 +79,8 @@ def extract_level(fl: FlagView) -> int:
     Args:
         fl (FlagView): Flag view constructed with the gzip spec.
     """
-    last = _last_of(fl, *LEVELS)
+    last = last_typed(fl, *LEVELS)
     return LEVELS[last] if last is not None else zlib.Z_DEFAULT_COMPRESSION
-
-
-def _last_of(fl: FlagView, *names: str) -> str | None:
-    """Of a family where the last one typed wins, that one's key.
-
-    Args:
-        fl (FlagView): the line's flags.
-        names (str): the family's flags.
-    """
-    typed = [name for name in fl.typed_order(*names) if fl.as_bool(name)]
-    return typed[-1] if typed else None
-
-
-async def _counted(
-    source: AsyncIterator[bytes], count: list[int]
-) -> AsyncIterator[bytes]:
-    try:
-        async for chunk in source:
-            count[0] += len(chunk)
-            yield chunk
-    finally:
-        await close_quietly(source)
 
 
 async def gzip(
@@ -270,9 +249,9 @@ async def gzip(
                 )
                 read_in = [0]
                 written = [0]
-                compressed = _counted(
+                compressed = counted(
                     gzip_compress_stream(
-                        _counted(input_source, read_in),
+                        counted(input_source, read_in),
                         level=level,
                         name=name,
                         mtime=0 if seconds is None or undated else seconds,
@@ -411,8 +390,8 @@ def parse_flags(
     """
     fl = FlagView(flags, spec=SPECS[command])
     suffix = fl.as_str("suffix")
-    loud = _last_of(fl, "quiet", "verbose")
-    name = _last_of(fl, "no_name", "name")
+    loud = last_typed(fl, "quiet", "verbose")
+    name = last_typed(fl, "no_name", "name")
     return GzipFlags(
         decompress=command != "gzip" or fl.as_bool("decompress"),
         keep=fl.as_bool("keep"),

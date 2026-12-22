@@ -22,13 +22,12 @@ from mirage.commands.spec.types import CommandSpec
 from mirage.context import current_caller
 from mirage.execution.job import JobTable
 from mirage.io import IOResult
-from mirage.io.errors import LineEnded
+from mirage.io.errors import LineEnded, PipeClosed
 from mirage.io.types import materialize
 from mirage.machine.constants import stop_signal
 from mirage.policy import CommandResultContext
 from mirage.shell.console import Channel, JobConsole
 from mirage.shell.console.pipe import PipeConsole
-from mirage.shell.errors import PipeClosed
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

@@ -119,6 +119,7 @@ import {
   type SearchQuery,
   type SetAttrFields,
   WritePolicy,
+  Effect,
 } from '../../types.ts'
 import { Activity } from '../../utils/activity.ts'
 import { concat } from '../../utils/bytes.ts'
@@ -127,7 +128,7 @@ import { getExtension } from '../../utils/filetype.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
-import { norm } from '../../utils/path.ts'
+import { norm, parent as folderOf } from '../../utils/path.ts'
 import {
   type ByteWindow,
   isUnsatisfiableRange,
@@ -143,7 +144,6 @@ import { DevVFS } from '../../vfs/dev/dev.ts'
 import { HistoryViewVFS } from '../../vfs/history/history.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import {
-  Effect,
   type Handed,
   type MountCommand,
   type MountCommandSpec,
@@ -166,7 +166,6 @@ import { HANDED, STAGED_COPIES, STORED_OPS } from './constants.ts'
 import {
   beyondWindow,
   entryAt,
-  folderOf,
   indexKey,
   keepListing,
   keepTree,

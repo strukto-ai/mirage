@@ -57,9 +57,6 @@ def _dirs(names: list[str]) -> list[FileStat]:
     return [FileStat(name=name, type=FileType.DIRECTORY) for name in names]
 
 
-# A trace listing is never the directory: it is one page of root
-# observations, and a trace whose root never arrived has none. Cached as
-# complete it would prove such a trace absent while read fetches it by id.
 def _trace_rows(roots: list[dict[str, Any]]) -> list[FileStat]:
     """One file per trace, dated by ``latest_start``, so ``ls -lt`` and
     ``find -newermt`` read a trace's time from the listing; a trace can
@@ -124,6 +121,9 @@ async def _list_traces(
     # whole trace with its observations and scores, so a size here would
     # cost one fetch_trace per entry. Traces and prompts stay size-unknown
     # until a read hydrates them.
+    # Always partial: it is one page of root observations, and a trace
+    # whose root never arrived has none. Cached as complete it would prove
+    # such a trace absent while read fetches it by id.
     return DirListing(entries=_trace_rows(traces), partial=True)
 
 

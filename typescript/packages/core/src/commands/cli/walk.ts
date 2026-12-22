@@ -463,7 +463,7 @@ export function subcommandRows(node: CommandSpec): [string, string][] {
 // registered option everywhere (argparse add_help, click add_help_option,
 // withHelpSupport for leaves), so the listing shows it unless the node
 // declares its own or answers the flag itself (ownsArgv), where advertising it
-// would promise a page mirage no longer renders. A refusal renders the same
+// would promise a page mirage does not render. A refusal renders the same
 // node a help page would, or its usage line would disagree with `--help`'s.
 // It is the grammar alone: a rebuilt CommandSpec is validated again, and the
 // added `--help` would collide with a child that declares its own.

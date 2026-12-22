@@ -23,10 +23,9 @@ const ENC = new TextEncoder()
 async function runFind(
   vfs: RAMVFS,
   paths: PathSpec[],
-  flags: Record<string, string | boolean | number | string[]> = {},
-  texts: string[] = [],
+  texts: string[],
 ): Promise<{ lines: string[]; exitCode: number; records: PathRecord[] | null }> {
-  const io = await runRamCommand('find', vfs, { paths, texts, flags })
+  const io = await runRamCommand('find', vfs, { paths, texts })
   const text = await io.stdoutStr()
   const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n')
   return { lines, exitCode: io.exitCode, records: io.records }
@@ -49,7 +48,6 @@ describe('find -printf', () => {
         PathSpec.fromStrPath('/nope'),
         PathSpec.fromStrPath('/data/sub'),
       ],
-      {},
       ['-type', 'f', '-printf', '%f %s\\n'],
     )
     expect(lines).toEqual(['/data/a.txt', '/data/sub/b.txt', '/data/sub/b.txt'])

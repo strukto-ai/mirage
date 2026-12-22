@@ -28,7 +28,8 @@ import { IOResult, materialize, type ByteSource, type PathRecord } from '../../.
 import type { PathSpec } from '../../../../types.ts'
 import type { FileStat } from '../../../../types.ts'
 import type { Context } from '../../../config.ts'
-import type { DispatchFn, OperandRun, RunSingle } from './types.ts'
+import type { OperandRun, RunSingle } from './types.ts'
+import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import { readFailExitCode } from '../../../spec/usage.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
@@ -45,17 +46,6 @@ import { getLogger } from '../../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic.crossmount.utils')
 
-// Run one native single-mount command per operand, in operand order. Each
-// operand executes on its owning mount through `runSingle` (which also
-// expands the operand's glob natively). Output is materialized and the lazy
-// exit code synced, so combiners see final values.
-/**
- * What sets one run's grep or rg output off from the next's. Both print a
- * separator between one file's context and the next file's (rg's own, or
- * none under --no-context-separator), and rg a blank line between --heading
- * groups, so the runs a line splits into join the way one run would. Nothing
- * for any other output, a plain line stream.
- */
 // A path with the links above its final name followed and the name kept as it
 // is, where a call on the name itself lands; a loop above it leaves the path
 // as typed, for the call to meet. Mirrors Python's parent_followed.
@@ -69,6 +59,13 @@ export function parentFollowed(reader: NamespaceReader, virtual: string): string
   }
 }
 
+/**
+ * What sets one run's grep or rg output off from the next's. Both print a
+ * separator between one file's context and the next file's (rg's own, or
+ * none under --no-context-separator), and rg a blank line between --heading
+ * groups, so the runs a line splits into join the way one run would. Nothing
+ * for any other output, a plain line stream.
+ */
 export function runSeparator(
   cmdName: string,
   flagKwargs: Readonly<Record<string, FlagValue>>,
@@ -110,6 +107,10 @@ export async function* operandOutput(
   }
 }
 
+// Run one native single-mount command per operand, in operand order. Each
+// operand executes on its owning mount through `runSingle` (which also
+// expands the operand's glob natively). Output is materialized and the lazy
+// exit code synced, so combiners see final values.
 export async function runOperands(
   runSingle: RunSingle,
   cmdName: string,

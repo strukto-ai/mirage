@@ -18,7 +18,12 @@ from typing import Protocol, TypeVar
 from mirage.accessor.base import Accessor
 from mirage.errors.fs import eisdir, enoent
 from mirage.types import DirListing, FileStat, FileType, PathSpec
-from mirage.utils.key_prefix import mount_key, mount_prefix_of, mounted_path
+from mirage.utils.key_prefix import (
+    child_spec,
+    mount_key,
+    mount_prefix_of,
+    mounted_path,
+)
 
 A = TypeVar("A", bound=Accessor)
 A_contra = TypeVar("A_contra", bound=Accessor, contravariant=True)
@@ -105,7 +110,5 @@ async def row_at(
         if row is None:
             return None, entry
         entry, parent = row, entry
-        current = mounted_path(
-            path, f"{current.mount_path.rstrip('/')}/{name}"
-        )
+        current = child_spec(current, name)
     return entry, parent

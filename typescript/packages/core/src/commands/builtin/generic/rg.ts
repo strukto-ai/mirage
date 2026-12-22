@@ -185,8 +185,6 @@ export interface RgValues {
   readonly field_context_separator: string
 }
 
-export type { RgFlags } from '../rg_search.ts'
-
 // The name ripgrep prints for an operand. `-` is `<stdin>`; `/dev/stdin`
 // reads the same bytes, but ripgrep opens it as the path it is and names it
 // as typed.

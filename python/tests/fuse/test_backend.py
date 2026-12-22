@@ -17,7 +17,6 @@ from pydantic import SecretStr
 
 from mirage.fuse.backend import (
     FSKIT_MOUNT_ROOT,
-    MountBackend,
     check_mountpoint,
     check_platform,
     check_sizes,
@@ -26,7 +25,7 @@ from mirage.fuse.backend import (
     require_kernel_backend,
     resolve_backend,
 )
-from mirage.types import MountMode
+from mirage.types import MountBackend, MountMode
 from mirage.vfs.notion import NotionConfig, NotionVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

@@ -12,18 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compactJsonText } from '../render/json.ts'
+import { valueText } from '../render/json.ts'
 import { FORM_MEDIA } from './constants.ts'
 import type { JsonValue } from '../../types.ts'
 
 /** Whether a body of this media type is sent as a form; `media` may carry parameters. */
 export function isForm(media: string | null): boolean {
   return media !== null && (media.split(';')[0] ?? '').trim().toLowerCase() === FORM_MEDIA
-}
-
-/** One value as a query, header or form string: a string as it is, anything else as compact JSON. */
-export function scalar(value: JsonValue): string {
-  return typeof value === 'string' ? value : compactJsonText(value)
 }
 
 /**
@@ -46,5 +41,5 @@ function entriesOf(key: string, value: JsonValue): [string, string][] {
   if (Array.isArray(value))
     return value.flatMap((item, index) => entriesOf(`${key}[${String(index)}]`, item))
   if (typeof value === 'object') return formPairs(value, key)
-  return [[key, scalar(value)]]
+  return [[key, valueText(value)]]
 }

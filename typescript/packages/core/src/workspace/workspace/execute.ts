@@ -14,7 +14,7 @@
 
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { LINE_NAME, lineTimeout } from '../../policy/builtin/output_cap.ts'
-import { LineEnded, MemoryExhausted } from '../../io/errors.ts'
+import { LineEnded, MemoryExhausted, PipeClosed } from '../../io/errors.ts'
 import { runWithMemory } from '../../io/memory.ts'
 import { runWithEgress } from '../../io/gateway.ts'
 import { runWithNetwork } from '../../io/network.ts'
@@ -64,7 +64,7 @@ import {
 import { STOP_WAIT_SECONDS } from '../../execution/job/constants.ts'
 import { type JobTable, JobWaits } from '../../execution/job/index.ts'
 import { syntaxRefusal } from '../../shell/parse/index.ts'
-import { DiscardSignal, ExitSignal, PipeClosed } from '../../shell/errors.ts'
+import { DiscardSignal, ExitSignal } from '../../shell/errors.ts'
 import { formatFsError } from '../../errors/render.ts'
 import { isFsError } from '../../errors/fs.ts'
 import {
@@ -691,7 +691,7 @@ function recurse(
       // line.
       session.parseHead = `${voiceName(session)}: command substitution: `
       // A `$( )` or `<( )` body is read again as bash prints it, a
-      // backtick's as typed (`rereadRows`).
+      // backtick's as typed (`rereadLines`).
       session.reread =
         opts.node !== undefined && opts.span === undefined && !getText(opts.node).startsWith('`')
       innerOpts.session = session

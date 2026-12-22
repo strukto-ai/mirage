@@ -151,8 +151,8 @@ async function stopCmd(opts: { timeout: string }): Promise<void> {
       process.kill(pid, 'SIGTERM')
       emit({ stopped: true, via: 'sigterm', pid }, formatStop)
       return
-    } catch {
-      // fall through to fail
+    } catch (err: unknown) {
+      logger.debug('the daemon exited before the signal: %s', err)
     }
   }
   fail(`daemon did not exit within ${opts.timeout}s and no live PID found`, 2)
@@ -164,16 +164,16 @@ async function restartCmd(opts: { timeout: string; eager?: boolean }): Promise<v
   const timeoutMs = Number(opts.timeout) * 1000
   try {
     await c.request('POST', '/v1/daemon/shutdown')
-  } catch {
-    // already unreachable; fall through to pid cleanup
+  } catch (err: unknown) {
+    logger.debug('the daemon did not answer the shutdown: %s', err)
   }
   if (!(await waitForUnreachable(c, timeoutMs))) {
     const pid = readPid()
     if (pid !== null && processAlive(pid)) {
       try {
         process.kill(pid, 'SIGTERM')
-      } catch {
-        // process may have exited between checks
+      } catch (err: unknown) {
+        logger.debug('the daemon exited before the signal: %s', err)
       }
     }
   }

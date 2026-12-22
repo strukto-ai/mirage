@@ -48,13 +48,9 @@ export function norm(path: string): string {
   return `/${out.join('/')}`.replace(/\/$/, '') || '/'
 }
 
-export function parentOf(path: string): string {
+function parentOf(path: string): string {
   const cut = path.lastIndexOf('/')
   return cut <= 0 ? '/' : path.slice(0, cut)
-}
-
-export function nameOf(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1)
 }
 
 // The run's file over node:sqlite (engine sql.ts), on the table schema.sql
@@ -74,7 +70,7 @@ function toNode(row: Row): NodeRow {
   return { ...row, isDirectory: row.isDirectory === 1 }
 }
 
-export async function nodeAt(db: Db, tenant: string, path: string): Promise<NodeRow | null> {
+async function nodeAt(db: Db, tenant: string, path: string): Promise<NodeRow | null> {
   const row = one<Row>(db, `${NODE} WHERE tenant = ? AND path = ?`, tenant, path)
   return row === null ? null : toNode(row)
 }
@@ -93,7 +89,7 @@ export async function isDir(db: Db, tenant: string, path: string): Promise<boole
 // python store's _add_ancestors did on both put_file and make_dir. A databricks
 // volume has no mkdir -p, so a file written three levels down has to leave the
 // two directories above it listable.
-export async function addAncestors(db: Db, tenant: string, path: string): Promise<void> {
+async function addAncestors(db: Db, tenant: string, path: string): Promise<void> {
   let current = parentOf(path)
   for (;;) {
     exec(

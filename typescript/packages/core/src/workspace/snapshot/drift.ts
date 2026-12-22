@@ -26,7 +26,7 @@ import { DriftPolicy } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import type { MountEntry } from '../mount/mount.ts'
-import type { FingerprintEntrySnapshot } from './types.ts'
+import type { FingerprintEntrySnapshot, WorkspaceStateDict } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.workspace.snapshot.drift')
@@ -136,11 +136,11 @@ export async function installFingerprints(
   registry: RegistryLike,
   cache: Pick<FileCacheMixin, 'remove'>,
   drift: DriftQueue,
-  state: { fingerprints?: FingerprintEntrySnapshot[]; live_only_mounts?: string[] },
+  state: Pick<WorkspaceStateDict, 'fingerprints' | 'live_only_mounts'>,
   policy: DriftPolicy,
 ): Promise<void> {
   drift.clear()
-  const entries = state.fingerprints ?? []
+  const entries = state.fingerprints
   if (entries.length === 0) return
   if (policy === DriftPolicy.OFF) {
     for (const e of entries) await cache.remove(e.path)
@@ -162,7 +162,7 @@ export async function installFingerprints(
       drift.queue(e.path, e.fingerprint, mount.mountId)
     }
   }
-  const liveOnly = state.live_only_mounts ?? []
+  const liveOnly = state.live_only_mounts
   if (liveOnly.length > 0) {
     logger.warn?.(
       `Workspace.load: ${String(liveOnly.length)} mount(s) opt out of snapshot replay; ` +

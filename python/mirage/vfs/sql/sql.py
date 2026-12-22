@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from functools import partial
 from typing import Any, overload
@@ -158,13 +158,17 @@ class SqlVFS(BaseVFS):
             partial(_count, self.accessor),
         )
 
-    async def _land(
-        self, path: PathSpec, data: ByteSource, append: bool, atomic: bool
-    ) -> None:
-        # A capped write walks its path once: the walk that measures the
-        # file before the write is the one the write lands through, and
-        # the bytes it took say what the file holds after. The write takes
-        # that walk only while no entry has gone or moved since it was read.
+    def _measured(
+        self, path: PathSpec
+    ) -> tuple[SizeOf, Callable[[], Walk | None]]:
+        """What a capped write measures its file by, and the walk it
+        measured by, which the write lands through, so it walks its path
+        once. The write takes that walk only while no entry has gone or
+        moved since it was read.
+
+        Args:
+            path (PathSpec): the file.
+        """
         found: list[tuple[int, Walk]] = []
 
         async def size_of(_: PathSpec) -> int:
@@ -172,6 +176,18 @@ class SqlVFS(BaseVFS):
             found.append((mark, await _walk(self.accessor, path)))
             return await _size_of(self.accessor, path, found[-1][1])
 
+        def walked() -> Walk | None:
+            if found and found[-1][0] == self.accessor.structure():
+                return found[-1][1]
+            return None
+
+        return size_of, walked
+
+    async def _land(
+        self, path: PathSpec, data: ByteSource, append: bool, atomic: bool
+    ) -> None:
+        # The bytes the write took say what the file holds after.
+        size_of, walked = self._measured(path)
         async with self._charge(path, size_of) as held:
             await _write(
                 self.accessor,
@@ -179,9 +195,7 @@ class SqlVFS(BaseVFS):
                 held.stream(data, append=append),
                 append=append,
                 atomic=atomic,
-                walked=found[0][1]
-                if found and found[0][0] == self.accessor.structure()
-                else None,
+                walked=walked(),
             )
             held.after = (held.before if append else 0) + held.written
 
@@ -330,15 +344,8 @@ class SqlVFS(BaseVFS):
             await _batch_write(self.accessor, files)
 
     async def pwrite(self, path: PathSpec, data: bytes, offset: int) -> None:
-        # As a capped write does, a capped pwrite walks its path once, and
-        # the size it answers is what the file holds after.
-        found: list[tuple[int, Walk]] = []
-
-        async def size_of(_: PathSpec) -> int:
-            mark = self.accessor.structure()
-            found.append((mark, await _walk(self.accessor, path)))
-            return await _size_of(self.accessor, path, found[-1][1])
-
+        # The size the pwrite answers is what the file holds after.
+        size_of, walked = self._measured(path)
         async with self._charge(path, size_of) as held:
             if data:
                 held.grow_to(offset + len(data))
@@ -347,9 +354,7 @@ class SqlVFS(BaseVFS):
                 path,
                 data,
                 offset,
-                walked=found[0][1]
-                if found and found[0][0] == self.accessor.structure()
-                else None,
+                walked=walked(),
             )
 
     async def create(self, path: PathSpec) -> None:

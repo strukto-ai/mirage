@@ -14,13 +14,11 @@
 
 import type { HubSpotAccessor } from '../../accessor/hubspot.ts'
 import type { JsonObject } from '../../types.ts'
-import { isRecord } from '../../utils/records.ts'
+import { stringOf } from '../../utils/records.ts'
 import { apiRequest, type RetryPolicy } from '../api/client.ts'
+import { errorBody } from '../api/errors.ts'
 import { MAX_BATCH, PAGE_SIZE } from './constants.ts'
 import { HubSpotApiError } from './errors.ts'
-import { getLogger } from '../../utils/log.ts'
-
-const logger = getLogger('mirage.core.hubspot.client')
 
 export type Row = JsonObject
 
@@ -36,13 +34,7 @@ export const RETRY: RetryPolicy = {
 export const WRITE_RETRY: RetryPolicy = { ...RETRY, statuses: new Set([429]) }
 
 function errorOf(response: Response, text: string): Error {
-  let said = response.statusText
-  try {
-    const body = JSON.parse(text) as unknown
-    if (isRecord(body) && typeof body.message === 'string') said = body.message
-  } catch (err) {
-    logger.debug?.(`HubSpot error body has no message: ${String(err)}`)
-  }
+  const said = stringOf(errorBody(text), 'message') || response.statusText
   return new HubSpotApiError(
     `HubSpot API error: ${String(response.status)} ${said}`,
     response.status,

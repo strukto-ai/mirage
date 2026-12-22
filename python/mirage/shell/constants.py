@@ -17,7 +17,6 @@ from collections.abc import Mapping
 
 from mirage.shell.types import (
     BuiltinGroup,
-    BuiltinTier,
     NodeType,
     ShellBuiltin,
 )
@@ -322,28 +321,9 @@ SET_OPTION_DEFAULTS: dict[str, bool] = {
     for name in sorted(SET_OPTION_NAMES)
 }
 
-GROUP_TIER: Mapping[BuiltinGroup, BuiltinTier] = {
-    BuiltinGroup.WORKING_DIRECTORY: BuiltinTier.GRAMMAR,
-    BuiltinGroup.VARIABLES: BuiltinTier.GRAMMAR,
-    BuiltinGroup.SHELL_STATE: BuiltinTier.GRAMMAR,
-    BuiltinGroup.CONDITIONS: BuiltinTier.GRAMMAR,
-    BuiltinGroup.OUTPUT: BuiltinTier.GRAMMAR,
-    BuiltinGroup.RUNNING_LINES: BuiltinTier.GRAMMAR,
-    BuiltinGroup.NAME_LOOKUP: BuiltinTier.GRAMMAR,
-    BuiltinGroup.CONTROL_FLOW: BuiltinTier.GRAMMAR,
-    BuiltinGroup.ENVIRONMENT: BuiltinTier.TOOL,
-    BuiltinGroup.MANUALS_AND_HISTORY: BuiltinTier.TOOL,
-    BuiltinGroup.JOB_CONTROL: BuiltinTier.TOOL,
-    BuiltinGroup.CLOCK: BuiltinTier.TOOL,
-    BuiltinGroup.NESTED_SHELLS: BuiltinTier.TOOL,
-    BuiltinGroup.INTERPRETERS: BuiltinTier.TOOL,
-    BuiltinGroup.COMMAND_RUNNERS: BuiltinTier.TOOL,
-}
-
-# One row per ShellBuiltin. tests/shell/test_types.py pins that the rows
-# cover the enum, that every group is used, and that the tier sets below
-# are the rows' partition, so a new member has to be filed here on
-# purpose.
+# One row per ShellBuiltin. tests/shell/test_constants.py pins that the
+# rows cover the enum and that every group is used, so a new member has to
+# be filed here on purpose.
 BUILTIN_GROUP: Mapping[ShellBuiltin, BuiltinGroup] = {
     ShellBuiltin.PWD: BuiltinGroup.WORKING_DIRECTORY,
     ShellBuiltin.CD: BuiltinGroup.WORKING_DIRECTORY,

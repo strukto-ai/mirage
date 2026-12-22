@@ -50,13 +50,8 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import fs_error_line
 from mirage.io import IOResult
 from mirage.io.cooperative import chunks as byte_chunks
-from mirage.io.stream import (
-    close_quietly,
-    discard_streams,
-    ensure_stream,
-    materialize,
-)
-from mirage.io.types import ByteSource, PathRecord
+from mirage.io.stream import close_quietly, discard_streams, ensure_stream
+from mirage.io.types import ByteSource, PathRecord, materialize
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.types import PathSpec, PrimitiveCopy

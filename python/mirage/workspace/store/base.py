@@ -132,8 +132,8 @@ class WorkspaceStateStore(ABC):
         """Write the metadata record iff its stored generation matches.
 
         Same optimistic-concurrency contract as NamespaceStore.cas_set: a
-        missing record (and a legacy record without the field) counts as
-        generation 0, so create-if-absent is ``expected_generation=0``.
+        missing record, or one without the field, counts as generation 0,
+        so create-if-absent is ``expected_generation=0``.
         Returns True when the write landed, False on conflict.
         """
         target = self._sessions_override or self

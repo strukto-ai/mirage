@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from mirage.commands.builtin.general import COMMANDS as GENERAL_COMMANDS
 from mirage.commands.builtin.generic.crossmount.detect import strategy_for
 from mirage.commands.builtin.generic.crossmount.types import Strategy
 from mirage.commands.builtin.generic_bind import generic
@@ -34,7 +35,6 @@ from mirage.view.types import SessionView
 from mirage.workspace import Workspace
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.files import Files
-from mirage.workspace.mount.registry import GENERAL_COMMANDS
 
 DISPATCHED: ContextVar[bool] = ContextVar("dispatched", default=False)
 

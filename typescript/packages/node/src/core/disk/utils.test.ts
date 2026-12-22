@@ -17,7 +17,6 @@ import { chmod, mkdir, realpath, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
-import { gnuBasename as basename, norm, parent } from '@struktoai/mirage-core/utils/path'
 import { resolveInside, shownTarget } from './utils.ts'
 import { onLog } from '@struktoai/mirage-core/test-utils'
 
@@ -31,45 +30,6 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     open: vi.fn(actual.open),
     lstat: vi.fn(actual.lstat),
   }
-})
-
-describe('norm', () => {
-  it('always returns leading slash', () => {
-    expect(norm('foo')).toBe('/foo')
-  })
-  it('strips trailing slashes', () => {
-    expect(norm('/foo///')).toBe('/foo')
-  })
-  it('handles empty string', () => {
-    expect(norm('')).toBe('/')
-  })
-  it('handles root', () => {
-    expect(norm('/')).toBe('/')
-  })
-})
-
-describe('parent', () => {
-  it('returns the parent directory', () => {
-    expect(parent('/a/b/c')).toBe('/a/b')
-  })
-  it('returns / for top-level paths', () => {
-    expect(parent('/x')).toBe('/')
-  })
-  it('returns / for /', () => {
-    expect(parent('/')).toBe('/')
-  })
-})
-
-describe('basename', () => {
-  it('returns the last segment', () => {
-    expect(basename('/a/b/c')).toBe('c')
-  })
-  it('returns / for /', () => {
-    expect(basename('/')).toBe('/')
-  })
-  it('handles single-segment paths', () => {
-    expect(basename('/x')).toBe('x')
-  })
 })
 
 describe('resolveInside', () => {

@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { compareCodePoints } from '../utils/sort.ts'
-import { Effect, Target, type VfsCall } from './types.ts'
+import { Effect, Target, type VfsCall } from '../types.ts'
 
 const MARK = Symbol.for('mirage.vfsCall')
 

@@ -70,6 +70,11 @@ describe('requestOf', () => {
     expect(requestOf(operation('list-items'), { limit: null }).query).toEqual([])
   })
 
+  it('spells a number as JavaScript does', () => {
+    const request = requestOf(operation('list-items'), { limit: [2.0, 1e-7, 1.5] })
+    expect(request.query.map(([, value]) => value)).toEqual(['2', '1e-7', '1.5'])
+  })
+
   it.each([
     [{ nope: 1 }, "unknown argument 'nope'"],
     [{}, "missing 'id__path'"],

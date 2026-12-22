@@ -16,7 +16,7 @@ import { readFile } from 'node:fs/promises'
 import { buffer } from 'node:stream/consumers'
 import type { Command } from 'commander'
 import { makeClient } from './client.ts'
-import { emit, fail, handleResponse } from './output.ts'
+import { emit, fail, handleResponse, writeBody } from './output.ts'
 
 interface ApiOptions {
   method?: string
@@ -170,15 +170,6 @@ export function registerApiCommand(program: Command): void {
         if (answer !== '') emit(JSON.parse(answer))
         return
       }
-      if (r.body === null) return
-      const chunks: AsyncIterable<Uint8Array> = r.body
-      for await (const chunk of chunks) {
-        await new Promise<void>((resolve, reject) => {
-          process.stdout.write(chunk, (err) => {
-            if (err === null || err === undefined) resolve()
-            else reject(err)
-          })
-        })
-      }
+      await writeBody(r)
     })
 }

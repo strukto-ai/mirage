@@ -51,6 +51,7 @@ from mirage.shell.console import (
 from mirage.types import (
     CapacityResult,
     CapacityState,
+    Effect,
     FileStat,
     FileType,
     MountMode,
@@ -59,7 +60,6 @@ from mirage.types import (
 from mirage.utils.abort import MirageAbortError
 from mirage.vfs.call import vfs_call
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.types import Effect
 from mirage.workspace import Workspace
 from mirage.workspace.executor.builtins.shared import expand_operands
 from mirage.workspace.mount.namespace import RAMNamespaceStore

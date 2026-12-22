@@ -13,9 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { testMcpRuns } from './runs.ts'
-import { spawn } from 'node:child_process'
-import type { ChildProcessByStdio } from 'node:child_process'
-import type { Readable } from 'node:stream'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { ANNOUNCE_RE } from '../../engine/announce.ts'
@@ -25,7 +22,8 @@ import { start } from '../../engine/serve.ts'
 import type { Started } from '../../engine/serve.ts'
 import { hfHubSim } from './sim.ts'
 import { loadToolDoc } from './mcp.ts'
-import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
+import { fixtures } from '../../paths.ts'
+import { announced, check, eq, passed, serving, simOf, urlIn } from '../../testkit.ts'
 
 // Both arms in this process on ephemeral ports: the REST arm and the MCP arm
 // the sim opens beside it, torn down together.
@@ -48,15 +46,6 @@ async function startHfMcpServer(): Promise<{
 
 const TENANT = 'selftest-hf-hub'
 
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`hf_hub selftest failed: ${name} ${detail}`)
-}
-
 // JSON with every object's keys sorted, so two documents that differ only in
 // key order compare equal.
 function canonical(v: JsonValue): string {
@@ -70,48 +59,10 @@ function canonical(v: JsonValue): string {
   return JSON.stringify(v)
 }
 
-function eq(name: string, got: JsonValue, want: JsonValue): void {
-  const a = JSON.stringify(got)
-  const b = JSON.stringify(want)
-  check(name, a === b, a === b ? a : `got ${a} want ${b}`)
-}
-
 // A 1x1 PNG. Written out rather than generated so the bytes in the fixture
 // are the bytes an image decoder accepts, signature included.
 const PNG_1X1 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
-
-interface Sim {
-  child: ChildProcessByStdio<null, Readable, Readable>
-  endpoint: string
-}
-
-async function launch(): Promise<Sim> {
-  const child = spawn(TSX, serveArgv('hf-hub', '--port', '0'), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env },
-  })
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
-  const first = await new Promise<string>((ok, bad) => {
-    let out = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
-      out += d
-      const nl = out.indexOf('\n')
-      if (nl !== -1) ok(out.slice(0, nl))
-    })
-    child.on('exit', (code) => {
-      bad(new Error(`sim exited ${String(code)} before announcing\n${err}`))
-    })
-  })
-  check('announce line matches ANNOUNCE_RE', ANNOUNCE_RE.test(first), first)
-  return { child, endpoint: first.split('=').slice(1).join('=') }
-}
 
 async function get(endpoint: string, path: string): Promise<JsonValue> {
   const r = await fetch(`${endpoint}${path}`, { headers: { Authorization: `Bearer ${TENANT}` } })
@@ -1551,28 +1502,8 @@ async function mcpChecks(): Promise<void> {
 // -- so what it needs from mirage is a process that prints a URL. This spawns
 // `main.ts` exactly as a harness would and drives the announced URL.
 async function launchChecks(): Promise<void> {
-  const child = spawn(TSX, serveArgv('hf-hub', '--port', '0', '--mcp-port', '0'), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env },
-  })
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
-  const lines = await new Promise<string[]>((ok, bad) => {
-    let out = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
-      out += d
-      const found = out.split('\n').filter((l) => l !== '')
-      if (found.length >= 2) ok(found)
-    })
-    child.on('exit', (code) => {
-      bad(new Error(`hf_hub exited ${String(code)} before announcing both arms\n${err}`))
-    })
-  })
+  const child = serving('hf-hub', '--mcp-port', '0')
+  const { lines } = await announced(child, 2)
   try {
     check(
       'the REST arm announces first',
@@ -1582,7 +1513,7 @@ async function launchChecks(): Promise<void> {
     const mcpLine = lines[1] ?? ''
     check('the MCP arm announces its own token', mcpLine.startsWith('HF_MCP_URL='), mcpLine)
     check('and both announce lines are announce-shaped', ANNOUNCE_RE.test(mcpLine), mcpLine)
-    const url = mcpLine.split('=').slice(1).join('=')
+    const url = urlIn(lines, 'HF_MCP_URL')
     check('the announced URL carries the vendor path', url.endsWith('/mcp'), url)
     // A harness pointed at the wrong path must be told, not quietly served.
     const stray = await fetch(url.replace(/\/mcp$/, '/nope'))
@@ -1603,7 +1534,7 @@ async function launchChecks(): Promise<void> {
       // account), while the MCP arm is bound to the default tenant when it is
       // constructed -- so the bearer here has to name that same tenant for the
       // two reads to be comparable at all.
-      const rest = (lines[0] ?? '').split('=').slice(1).join('=')
+      const rest = urlIn(lines, 'HF_HUB_URL')
       const viaRest = (await (
         await fetch(`${rest}/api/models?search=card`, {
           headers: { Authorization: 'Bearer default' },
@@ -1628,7 +1559,7 @@ async function launchChecks(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const sim = await launch()
+  const sim = await simOf(serving('hf-hub'))
   try {
     const reset = await fetch(`${sim.endpoint}/reset`, {
       method: 'POST',
@@ -2467,8 +2398,6 @@ async function main(): Promise<void> {
 
     await mcpChecks()
     await launchChecks()
-
-    process.stdout.write(`hf_hub selftest: ${String(checks)} checks passed\n`)
   } finally {
     sim.child.kill('SIGTERM')
   }
@@ -2476,3 +2405,4 @@ async function main(): Promise<void> {
 
 await main()
 await testMcpRuns()
+passed('hf-hub')

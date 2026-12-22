@@ -21,6 +21,7 @@ import type { Instance } from './launcher/registry.ts'
 import { BUILT } from './paths.ts'
 import { knownSims, loadService, staleReadmes } from './launcher/registry.ts'
 import { scaffold } from './scaffold.ts'
+import { isObject } from './engine/json.ts'
 
 const SHUTDOWN_TIMEOUT_MS = 3_000
 
@@ -80,7 +81,7 @@ async function launchAll(argv: string[]): Promise<void> {
     throw new SimworldError('--config <path> is required, naming a JSON map of instances')
   }
   const raw = JSON.parse(readFileSync(path, 'utf8')) as JsonValue
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+  if (!isObject(raw)) {
     throw new SimworldError('config must be a JSON object mapping instance names to specs')
   }
   const ac = new AbortController()

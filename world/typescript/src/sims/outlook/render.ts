@@ -12,9 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { JsonValue } from '../../engine/index.ts'
 import { FILE_ATTACHMENT, PREVIEW_CHARS } from './config.ts'
-import type { Json } from './odata.ts'
+import { escapeHtml, type Json } from '../graph.ts'
 import {
   foldersUnder,
   messagesIn,
@@ -23,18 +22,11 @@ import {
   type FolderRow,
   type MessageRow,
 } from './store.ts'
+import { str } from '../../engine/index.ts'
 
 // The id Graph gives the folder above the top-level ones, the mailbox's
 // "Top of Information Store", which a top-level folder names as its parent.
-export const TOP_OF_STORE = 'AAMkTopOfInformationStore'
-
-function textOf(value: JsonValue | undefined): string {
-  return typeof value === 'string' ? value : ''
-}
-
-function escapeHtml(text: string): string {
-  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-}
+const TOP_OF_STORE = 'AAMkTopOfInformationStore'
 
 // A seeded body is plain text. Graph answers HTML unless the caller's
 // `Prefer` asks for text, and its HTML for a plain-text message is a
@@ -76,7 +68,7 @@ export function folderJson(db: Db, tenant: string, row: FolderRow): Json {
 export function messageJson(row: MessageRow, attachments: AttachmentRow[], asText: boolean): Json {
   const seeded = JSON.parse(row.payload) as Json
   const body = seeded.body as Json | undefined
-  const text = textOf(body?.content)
+  const text = str(body?.content)
   const from = seeded.from ?? null
   return {
     '@odata.etag': `W/"CQAAABYAAAA${String(row.seq)}"`,

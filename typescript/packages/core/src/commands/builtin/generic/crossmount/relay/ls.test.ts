@@ -21,7 +21,7 @@ import { mountKey } from '../../../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../../../utils/slash.ts'
 import type { SessionView } from '../../../../../view/types.ts'
 import type { FlagValue } from '../../../../spec/types.ts'
-import type { DispatchFn } from '../types.ts'
+import type { DispatchFn } from '../../../../../runtime/types.ts'
 import { runLs } from './ls.ts'
 import { readers } from '../../../../../test-utils.ts'
 

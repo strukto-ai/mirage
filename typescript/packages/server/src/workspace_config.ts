@@ -14,7 +14,7 @@
 
 import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/types'
 import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
 import type { AskHandler, Connection, Workspace } from '@struktoai/mirage-node'
 
@@ -76,13 +76,11 @@ export async function buildWorkspaceFromConfig(
     await import('@struktoai/mirage-node')
   const config = loadWorkspaceConfigFile(configPath)
   const args = await configToWorkspaceArgs(config, options.connections)
-  // The Mounts ride through whole. Flattening them to [vfs, mode] here is
-  // what would drop the read policy -- and used to mean re-lifting
-  // commandLimits by hand, which core's normalizeMounts now does.
+  // The Mounts ride through whole: flattened to [vfs, mode], each would
+  // lose its read policy and limits.
   const mounts: Record<string, MountSpec> = { ...args.mounts }
   // Every option the config produced rides through, so a new config
-  // knob needs no edit here (the hand-written list is what dropped
-  // `tools` on the daemon's own create route).
+  // knob needs no edit here.
   const workspace = new Workspace(mounts, {
     ...args.options,
     workspaceId: args.options.workspaceId ?? newWorkspaceId(),

@@ -17,7 +17,7 @@ import type { GwsState } from '../store/state.ts'
 import type { Person, PersonSource } from '../store/types.ts'
 import { asObj, asObjArr, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { googleError, ok, unknownRoute, verbOf } from '../wire/reply.ts'
+import { googleError, invalidArgument, ok, unknownRoute, verbOf } from '../wire/reply.ts'
 import { route } from '../wire/route.ts'
 import {
   SINGLETONS,
@@ -25,7 +25,6 @@ import {
   etagOf,
   fmtPerson,
   groupsOf,
-  invalid,
   isMask,
   otherMask,
   peopleOf,
@@ -69,11 +68,11 @@ function page<T>(ctx: GwsCtx, all: T[], size: number, most: number): [T[], JsonO
 function connections(ctx: GwsCtx): Reply {
   const mask = readMask(ctx.query, 'personFields')
   if (!isMask(mask)) return mask
-  if (ctx.params.id !== 'me') return invalid('Only "people/me" resource is supported.')
+  if (ctx.params.id !== 'me') return invalidArgument('Only "people/me" resource is supported.')
   const order = ctx.query.get('sortOrder') ?? 'LAST_MODIFIED_ASCENDING'
   const key = Object.hasOwn(SORTS, order) ? SORTS[order] : undefined
   if (key === undefined) {
-    return invalid(
+    return invalidArgument(
       `Invalid value at 'sort_order' (type.googleapis.com/google.people.v1.ListConnectionsRequest.SortOrder), "${order}"`,
     )
   }
@@ -102,7 +101,7 @@ function search(ctx: GwsCtx, source: PersonSource): Reply {
 function directory(ctx: GwsCtx, searching: boolean): Reply {
   const mask = readMask(ctx.query, 'readMask')
   if (!isMask(mask)) return mask
-  if (!ctx.query.has('sources')) return invalid('Must request at least one source.')
+  if (!ctx.query.has('sources')) return invalidArgument('Must request at least one source.')
   const all = peopleOf(ctx.db, 'DOMAIN_PROFILE')
   const people = searching ? searchPeople(all, ctx.query.get('query') ?? '') : all
   if (people.length === 0) return ok({})
@@ -131,7 +130,7 @@ function batchGet(ctx: GwsCtx): Reply {
   const mask = readMask(ctx.query, 'personFields')
   if (!isMask(mask)) return mask
   const names = ctx.query.getAll('resourceNames')
-  if (names.length === 0) return invalid('Request must contain at least one resource name.')
+  if (names.length === 0) return invalidArgument('Request must contain at least one resource name.')
   return ok({
     responses: names.map((name): JsonObj => {
       const person = personAt(ctx.db, name)
@@ -168,7 +167,7 @@ function tooMany(fields: JsonObj): Reply | null {
   const field = SINGLETONS.find((name) => asObjArr(fields[name]).length > 1)
   return field === undefined
     ? null
-    : invalid(`Cannot have more than one person.${field} per source.`)
+    : invalidArgument(`Cannot have more than one person.${field} per source.`)
 }
 
 function createContact(ctx: GwsCtx): Reply {
@@ -183,7 +182,7 @@ function updateContact(ctx: GwsCtx, person: Person): Reply {
   const body = asObj(ctx.json())
   const etag = sentEtag(body)
   if (etag === undefined) {
-    return invalid(
+    return invalidArgument(
       'Request must set person.etag or person.metadata.sources.etag for the source that is being updated.',
     )
   }
@@ -254,7 +253,7 @@ function nameTaken(st: GwsState, name: string, id?: string): boolean {
 
 function writeGroup(ctx: GwsCtx, id: string): Reply {
   const name = asStr(asObj(asObj(ctx.json()).contactGroup).name) ?? ''
-  if (name === '') return invalid('Contact group name is empty, expected to be non empty.')
+  if (name === '') return invalidArgument('Contact group name is empty, expected to be non empty.')
   if (nameTaken(ctx.db, name, id)) {
     return googleError(409, 'Contact group name already exists.', 'ALREADY_EXISTS')
   }
@@ -265,7 +264,8 @@ function writeGroup(ctx: GwsCtx, id: string): Reply {
 // What refuses a change to a group the caller does not own.
 function ownGroup(ctx: GwsCtx): Reply | null {
   const id = ctx.params.id ?? ''
-  if (SYSTEM_GROUPS.some(([name]) => name === id)) return invalid('Cannot modify a system group.')
+  if (SYSTEM_GROUPS.some(([name]) => name === id))
+    return invalidArgument('Cannot modify a system group.')
   return ctx.db.contactGroups.has(id) ? null : NO_ENTITY
 }
 
@@ -319,7 +319,7 @@ function copyOther(ctx: GwsCtx, person: Person): Reply {
   const body = asObj(ctx.json())
   const mask = asStr(body.copyMask)
   if (mask === undefined)
-    return invalid('copyMask is required. Please specify one or more valid paths.')
+    return invalidArgument('copyMask is required. Please specify one or more valid paths.')
   const kept = mask.split(',').map((field) => field.trim())
   const fields = Object.fromEntries(
     Object.entries(person.fields).filter(([field]) => kept.includes(field)),

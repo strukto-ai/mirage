@@ -24,6 +24,7 @@ from mirage.commands.cli.builtin.git.changes import (
     head_entries,
     staged_entries,
 )
+from mirage.commands.cli.builtin.git.constants import HEAD_REF
 from mirage.commands.cli.builtin.git.diff_output import commit_summary
 from mirage.commands.cli.builtin.git.errors import (
     AllWithPathsError,
@@ -38,7 +39,6 @@ from mirage.commands.cli.builtin.git.io import take_lock
 from mirage.commands.cli.builtin.git.objects import abbrev_for
 from mirage.commands.cli.builtin.git.reflog import record
 from mirage.commands.cli.builtin.git.refs import (
-    HEAD_REF,
     detach_head,
     read_head,
     safe_ref_name,

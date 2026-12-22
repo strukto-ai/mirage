@@ -27,7 +27,7 @@ EXPIRED_PATHS = 128
 EXPIRED_PATH_BYTES = 64 * 1024
 
 
-def _overlaps(path: str, prefix: str) -> bool:
+def overlaps(path: str, prefix: str) -> bool:
     """Whether a change at ``path`` reaches what is under ``prefix``: it
     is the prefix, under it, or above it.
 
@@ -120,10 +120,10 @@ class RecentChanges:
         for _, _, path, number in reversed(self._changes):
             if number <= count:
                 return False
-            if any(_overlaps(path, p) for p in wanted):
+            if any(overlaps(path, p) for p in wanted):
                 return True
         return any(
-            number > count and any(_overlaps(path, p) for p in wanted)
+            number > count and any(overlaps(path, p) for p in wanted)
             for path, (number, _) in self._expired.items()
         )
 
@@ -173,7 +173,7 @@ class RecentChanges:
                 for at, by, path, _ in self._changes
                 if by != machine
                 and any(
-                    at >= since and _overlaps(path, prefix)
+                    at >= since and overlaps(path, prefix)
                     for prefix, since in served.items()
                 )
             ),

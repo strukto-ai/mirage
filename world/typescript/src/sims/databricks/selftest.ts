@@ -15,6 +15,7 @@
 import assert from 'node:assert/strict'
 import { start } from '../../engine/index.ts'
 import { databricksSim } from './sim.ts'
+import { asserts, passed } from '../../testkit.ts'
 
 const AUTH = { Authorization: 'Bearer selftest-databricks' }
 const ROOT = '/Volumes/main/default/test'
@@ -30,14 +31,6 @@ interface DirEntry {
 interface DirListing {
   contents: DirEntry[]
   next_page_token: string
-}
-
-let checks = 0
-
-function check(name: string, fn: () => void): void {
-  fn()
-  checks += 1
-  process.stdout.write(`  ok   ${String(checks).padStart(2, '0')} ${name}\n`)
 }
 
 async function putFile(endpoint: string, path: string, content: string): Promise<void> {
@@ -102,7 +95,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       token = body.next_page_token
       if (token === '') break
     }
-    check('listDir paginates 6 items into [2, 2, 2] with files before directories', () => {
+    asserts('listDir paginates 6 items into [2, 2, 2] with files before directories', () => {
       assert.deepEqual(sizes, [2, 2, 2])
       assert.deepEqual(seen, ['a.txt', 'b.txt', 'c.txt', 'sub1', 'sub2', 'other'])
       assert.ok(firstToken !== '')
@@ -111,7 +104,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     // Narrower page_size=1 returns 1 item and a non-empty continuation token.
     const oneRes = await listDir(base, ROOT, 'page_size=1')
     const oneBody = (await oneRes.json()) as DirListing
-    check('listDir page_size=1 returns single entry with next_page_token', () => {
+    asserts('listDir page_size=1 returns single entry with next_page_token', () => {
       assert.equal(oneRes.status, 200)
       assert.deepEqual(
         oneBody.contents.map((e) => e.name),
@@ -132,7 +125,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       `page_size=2&page_token=${encodeURIComponent(oneBody.next_page_token)}`,
     )
     const afterDelBody = (await afterDelRes.json()) as DirListing
-    check('keyset cursor stays stable when an earlier entry is deleted', () => {
+    asserts('keyset cursor stays stable when an earlier entry is deleted', () => {
       assert.equal(afterDelRes.status, 200)
       assert.deepEqual(
         afterDelBody.contents.map((e) => e.name),
@@ -143,7 +136,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     // Unrecognized legacy token (e.g. injected "next" from unit tests) serves page 1.
     const legacyRes = await listDir(base, ROOT, 'page_size=2&page_token=next')
     const legacyBody = (await legacyRes.json()) as DirListing
-    check('unrecognized page_token falls back to page 1', () => {
+    asserts('unrecognized page_token falls back to page 1', () => {
       assert.equal(legacyRes.status, 200)
       assert.deepEqual(
         legacyBody.contents.map((e) => e.name),
@@ -158,7 +151,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       `page_token=${encodeURIComponent(firstToken)}`,
     )
     const wrongDirBody = (await wrongDirRes.json()) as { error_code: string }
-    check('cross-directory page_token returns 400 INVALID_PARAMETER_VALUE', () => {
+    asserts('cross-directory page_token returns 400 INVALID_PARAMETER_VALUE', () => {
       assert.equal(wrongDirRes.status, 400)
       assert.equal(wrongDirBody.error_code, 'INVALID_PARAMETER_VALUE')
     })
@@ -167,7 +160,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     for (const valid of ['0', '9007199254740992']) {
       const okRes = await listDir(base, ROOT, `page_size=${valid}`)
       const okBody = (await okRes.json()) as DirListing
-      check(`valid page_size=${valid} clamps to max and returns remaining entries`, () => {
+      asserts(`valid page_size=${valid} clamps to max and returns remaining entries`, () => {
         assert.equal(okRes.status, 200)
         assert.deepEqual(
           okBody.contents.map((e) => e.name),
@@ -181,7 +174,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     for (const bad of ['-1', 'abc', '1.5', '9223372036854775808']) {
       const badRes = await listDir(base, ROOT, `page_size=${bad}`)
       const badBody = (await badRes.json()) as { error_code: string }
-      check(`invalid page_size=${bad} returns 400`, () => {
+      asserts(`invalid page_size=${bad} returns 400`, () => {
         assert.equal(badRes.status, 400)
         assert.equal(badBody.error_code, 'INVALID_PARAMETER_VALUE')
       })
@@ -192,7 +185,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
 
     const bounded = await getFile(base, filePath, { Range: 'bytes=1-3' })
     const boundedText = await bounded.text()
-    check('bounded range bytes=1-3 returns 206 with Content-Range and Last-Modified', () => {
+    asserts('bounded range bytes=1-3 returns 206 with Content-Range and Last-Modified', () => {
       assert.equal(bounded.status, 206)
       assert.equal(boundedText, '123')
       assert.equal(bounded.headers.get('content-range'), 'bytes 1-3/10')
@@ -201,7 +194,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
 
     const open = await getFile(base, filePath, { Range: 'bytes=7-' })
     const openText = await open.text()
-    check('open range bytes=7- returns tail to EOF', () => {
+    asserts('open range bytes=7- returns tail to EOF', () => {
       assert.equal(open.status, 206)
       assert.equal(openText, '789')
       assert.equal(open.headers.get('content-range'), 'bytes 7-9/10')
@@ -209,7 +202,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
 
     const clamped = await getFile(base, filePath, { Range: 'bytes=7-99' })
     const clampedText = await clamped.text()
-    check('range past end clamps end to EOF', () => {
+    asserts('range past end clamps end to EOF', () => {
       assert.equal(clamped.status, 206)
       assert.equal(clampedText, '789')
       assert.equal(clamped.headers.get('content-range'), 'bytes 7-9/10')
@@ -217,7 +210,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
 
     const suffix = await getFile(base, filePath, { Range: 'bytes=-3' })
     const suffixText = await suffix.text()
-    check('suffix range bytes=-3 returns last 3 bytes', () => {
+    asserts('suffix range bytes=-3 returns last 3 bytes', () => {
       assert.equal(suffix.status, 206)
       assert.equal(suffixText, '789')
       assert.equal(suffix.headers.get('content-range'), 'bytes 7-9/10')
@@ -225,7 +218,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
 
     const malformed = await getFile(base, filePath, { Range: 'bytes=nope' })
     const malformedText = await malformed.text()
-    check('malformed Range header returns 200 full body', () => {
+    asserts('malformed Range header returns 200 full body', () => {
       assert.equal(malformed.status, 200)
       assert.equal(malformedText, '0123456789')
       assert.equal(malformed.headers.get('content-range'), null)
@@ -234,7 +227,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
 
     const reversed = await getFile(base, filePath, { Range: 'bytes=5-2' })
     const reversedText = await reversed.text()
-    check('reversed Range bytes=5-2 returns 200 full body', () => {
+    asserts('reversed Range bytes=5-2 returns 200 full body', () => {
       assert.equal(reversed.status, 200)
       assert.equal(reversedText, '0123456789')
       assert.equal(reversed.headers.get('content-range'), null)
@@ -242,7 +235,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
 
     const pastEof = await getFile(base, filePath, { Range: 'bytes=99-100' })
     const pastEofText = await pastEof.text()
-    check('past-EOF Range bytes=99-100 returns 416 with Content-Range */10', () => {
+    asserts('past-EOF Range bytes=99-100 returns 416 with Content-Range */10', () => {
       assert.equal(pastEof.status, 416)
       assert.equal(pastEofText, '')
       assert.equal(pastEof.headers.get('content-range'), 'bytes */10')
@@ -253,7 +246,7 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     await putFile(base, `${ROOT}/other/empty.txt`, '')
     const emptySuffix = await getFile(base, `${ROOT}/other/empty.txt`, { Range: 'bytes=-1' })
     const emptySuffixText = await emptySuffix.text()
-    check('suffix range bytes=-1 on empty file returns 416 with Content-Range */0', () => {
+    asserts('suffix range bytes=-1 on empty file returns 416 with Content-Range */0', () => {
       assert.equal(emptySuffix.status, 416)
       assert.equal(emptySuffixText, '')
       assert.equal(emptySuffix.headers.get('content-range'), 'bytes */0')
@@ -264,13 +257,13 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       method: 'HEAD',
       headers: { ...AUTH, Range: 'bytes=1-3' },
     })
-    check('HEAD ignores Range and returns 200 with full Content-Length', () => {
+    asserts('HEAD ignores Range and returns 200 with full Content-Length', () => {
       assert.equal(head.status, 200)
       assert.equal(head.headers.get('content-length'), '10')
       assert.ok(head.headers.get('last-modified'))
     })
 
-    process.stdout.write(`databricks selftest: ${String(checks)} checks passed\n`)
+    passed('databricks')
   } finally {
     await started.close()
   }

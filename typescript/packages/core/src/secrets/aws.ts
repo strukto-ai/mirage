@@ -12,10 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { getLogger } from '../utils/log.ts'
 import { compareCodePoints } from '../utils/sort.ts'
 import type { AWSSMConfig } from './config.ts'
 import { SecretsError } from './errors.ts'
 import type { ResolvedSecret } from './types.ts'
+
+const logger = getLogger('mirage.secrets.aws')
 
 /**
  * Shape one `SecretString` into secret fields.
@@ -183,7 +186,7 @@ export async function fetchAwsSmSigned(
   try {
     answer = JSON.parse(text) as Record<string, unknown>
   } catch {
-    // Not JSON: the status alone names the failure below.
+    logger.debug?.('the aws-sm answer is not JSON')
   }
   if (!response.ok) {
     // `__type` is `com.amazonaws...#ResourceNotFoundException`; the

@@ -18,7 +18,7 @@ from dulwich.refs import DictRefsContainer
 
 from mirage.accessor.base import Accessor
 from mirage.commands.cli.builtin.git.commit import identity
-from mirage.commands.cli.builtin.git.constants import HEAD
+from mirage.commands.cli.builtin.git.constants import HEAD, LOGS_DIR
 from mirage.commands.cli.builtin.git.errors import (
     BadRefNameUpdateError,
     DeleteHeadError,
@@ -38,13 +38,7 @@ from mirage.commands.cli.builtin.git.io import (
     write_file,
 )
 from mirage.commands.cli.builtin.git.ref_fields import shorten_ref
-from mirage.commands.cli.builtin.git.reflog import (
-    LOGS_DIR,
-    ZERO,
-    append,
-    entry,
-    logged,
-)
+from mirage.commands.cli.builtin.git.reflog import ZERO, append, entry, logged
 from mirage.commands.cli.builtin.git.refs import (
     SYMREF_PREFIX,
     blocking_ref,

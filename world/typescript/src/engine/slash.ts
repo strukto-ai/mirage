@@ -25,3 +25,18 @@ export function stripSlash(s: string): string {
   while (end > start && s.charCodeAt(end - 1) === 47) end--
   return s.slice(start, end)
 }
+
+/** The last segment of `path`. */
+export function basename(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+
+/** What stands before the last segment of `path`, empty for a top-level one. */
+export function dirname(path: string): string {
+  return path.slice(0, Math.max(0, path.lastIndexOf('/')))
+}
+
+/** `path` with each segment percent-encoded and its slashes kept. */
+export function encodePath(path: string): string {
+  return path.split('/').map(encodeURIComponent).join('/')
+}

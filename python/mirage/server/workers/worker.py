@@ -167,7 +167,7 @@ class ProcessWorker(Worker):
             await asyncio.wait_for(
                 process.wait(), graceful_timeout + EXIT_SECONDS
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             process.kill()
             await process.wait()
         if self._watcher is not None:

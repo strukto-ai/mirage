@@ -17,7 +17,7 @@ import type { Server, Socket } from 'node:net'
 import { bindHost } from '../../engine/index.ts'
 import type { MailBackend, Mechanism } from './backend.ts'
 import { queue } from './queue.ts'
-import { DEFAULT_MAILBOXES, INBOX } from './config.ts'
+import { INBOX } from './config.ts'
 import { SearchError, inSet, searchMessages, tokenize, type SearchMsg } from './search.ts'
 import { canonicalName, withSequence } from './store.ts'
 
@@ -62,7 +62,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 // `05-Jan-2026 09:30:00 +0000`, which is the INTERNALDATE wire form. It is
 // rendered in UTC with an explicit +0000 rather than in local time, because a
 // golden that moves with the runner's timezone is not a golden.
-export function internalDateOf(ms: number): string {
+function internalDateOf(ms: number): string {
   const d = new Date(ms)
   const two = (n: number): string => String(n).padStart(2, '0')
   return (
@@ -72,7 +72,7 @@ export function internalDateOf(ms: number): string {
 }
 
 // The reverse, for APPEND's optional date argument.
-export function parseInternalDate(raw: string): number {
+function parseInternalDate(raw: string): number {
   const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4}) (\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})$/.exec(
     raw,
   )
@@ -1024,5 +1024,3 @@ async function expungeDeleted(
     }
   })
 }
-
-export { DEFAULT_MAILBOXES }

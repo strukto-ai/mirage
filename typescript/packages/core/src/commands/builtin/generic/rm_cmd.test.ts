@@ -30,6 +30,7 @@ it('loads rm first under native ESM without the Vitest module runner', async () 
     export async function load(url, context, nextLoad) {
       if (url.endsWith('.ts') && !url.includes('/node_modules/')) {
         const source = ts.transpileModule(await readFile(new URL(url), 'utf8'), {
+          fileName: url,
           compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
         }).outputText;
         return { format: 'module', source, shortCircuit: true };

@@ -35,7 +35,7 @@ const PLACES: Record<string, string> = { drafts: 'DRAFT', draft: 'DRAFT' }
 const ELSEWHERE = ['INBOX', 'SENT', 'DRAFT', 'TRASH', 'SPAM']
 const TOKEN_RE = /\s*(-?)(?:([a-z_\d]+):)?(?:([({])|"([^"]*)"?|([^\s(){}"]+)|([)}]))/giuy
 
-export function gmailDateMs(text: string): number {
+function gmailDateMs(text: string): number {
   if (/^\d+$/.test(text)) return parseInt(text, 10) * 1000
   const year = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(text)
   if (year !== null) return Date.UTC(+year[1]!, +year[2]! - 1, +year[3]!) + PST_MS

@@ -12,7 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from mirage.io import IOResult
 from mirage.io.yield_budget import YieldBudget

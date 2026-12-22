@@ -15,12 +15,13 @@
 import { advertiseHost, authorityHost } from '../../engine/bind.ts'
 import { DEFAULT_RUN, DEFAULT_TENANT, RUN_QUERY, TENANT_QUERY } from '../../engine/tenant.ts'
 import type { JsonValue, Reply } from '../../engine/types.ts'
+import { isObject } from '../../engine/index.ts'
 
-export const DISCORD_EPOCH = 1420070400000n
+const DISCORD_EPOCH = 1420070400000n
 // 2026-06-03T00:00:00Z, one day past the newest fixture message and the day
 // POST_TIMESTAMP names, so a posted message files under the day it is
 // stamped, after every fixture day.
-export const POST_SNOWFLAKE_BASE = 1780444800000n
+const POST_SNOWFLAKE_BASE = 1780444800000n
 export const MESSAGES_MAX_LIMIT = 100
 export const MEMBERS_MAX_LIMIT = 1000
 // Discord answers a message search 25 hits at a time.
@@ -38,7 +39,7 @@ const INT64_MIN = -9223372036854775808n
 
 export class BodyError extends Error {}
 
-export function snowflakeAt(ms: bigint): string {
+function snowflakeAt(ms: bigint): string {
   // Python shifts an arbitrary-precision int; JavaScript's `<<` is 32-bit, so
   // this has to be BigInt or every posted id comes back truncated.
   return ((ms - DISCORD_EPOCH) << 22n).toString()
@@ -64,7 +65,7 @@ function digitsOf(s: string): string {
 // The cursors are compared as integers, and python raised on anything that is
 // not one, which aiohttp answered as a 500. BigInt('') is 0n, so the check has
 // to be explicit or an empty ?after= silently becomes "from the beginning".
-export function pyBigInt(raw: string): bigint {
+function pyBigInt(raw: string): bigint {
   const s = raw.trim()
   if (!PY_INT_RE.test(s)) throw new BodyError(`not an integer: ${JSON.stringify(raw)}`)
   return BigInt(digitsOf(s))
@@ -86,10 +87,6 @@ export function clamp(raw: string | null, fallback: number, maximum: number): nu
   const parsed = raw === null ? fallback : pyInt(raw)
   if (parsed === null) return fallback
   return Math.max(1, Math.min(parsed, maximum))
-}
-
-export function isObject(v: JsonValue): v is { [key: string]: JsonValue } {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 // aiohttp's request.json() raises on an empty body and on a non-object top

@@ -80,7 +80,3 @@ class GoogleConfig(TimeoutConfig):
             "GoogleConfig needs either access_token (a token or a provider "
             "callable) or both client_id and refresh_token"
         )
-
-
-class GoogleAppConfig(GoogleConfig):
-    pass

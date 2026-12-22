@@ -26,7 +26,8 @@ import { specOf } from '../../../../spec/builtins.ts'
 import { FlagView } from '../../../../spec/flag_view.ts'
 import { linkLocation, linkView, mountView } from '../../../utils/links.ts'
 import { lsGeneric } from '../../ls.ts'
-import type { CrossResult, DispatchFn } from '../types.ts'
+import type { CrossResult } from '../types.ts'
+import type { DispatchFn } from '../../../../../runtime/types.ts'
 import { crossOpts, flatScopes, readdirOp } from '../utils.ts'
 
 // lstat one entry on the mount that owns it, named by its own path.

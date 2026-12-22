@@ -17,16 +17,10 @@ import { generationOf, type RecordFields } from '../workspace/record/types.ts'
 import { compareCodePoints } from '../utils/sort.ts'
 import { ExecutionStore } from './base.ts'
 import { HISTORY_MAX_RECORDS, HISTORY_SECONDS } from './constants.ts'
+import { consoleNames } from './serde.ts'
 import type { Line } from './line/types.ts'
 import type { Process } from './process/types.ts'
 import { type LineId, ProcessId } from './types.ts'
-
-/** The consoles a job list names, its disowned jobs' included. */
-function consoleNames(fields: RecordFields | undefined): Set<string> {
-  const jobs = (fields?.jobs ?? {}) as Record<string, { console: string }>
-  const disowned = (fields?.disowned ?? {}) as Record<string, unknown>
-  return new Set([...Object.values(jobs).map((job) => job.console), ...Object.keys(disowned)])
-}
 
 /**
  * Put a record in place of the one before, and drop the ended ones past the
@@ -86,7 +80,7 @@ export class RAMExecutionStore extends ExecutionStore {
     if (generationOf(stored) !== expectedGeneration) return Promise.resolve(false)
     this.lists.set(sessionId, structuredClone(fields))
     const kept = consoleNames(fields)
-    this.drop([...consoleNames(stored)].filter((name) => !kept.has(name)))
+    this.drop([...consoleNames(stored ?? null)].filter((name) => !kept.has(name)))
     return Promise.resolve(true)
   }
 
@@ -94,7 +88,7 @@ export class RAMExecutionStore extends ExecutionStore {
     const stored = this.lists.get(sessionId)
     if (generationOf(stored) !== expectedGeneration) return Promise.resolve(false)
     this.lists.delete(sessionId)
-    this.drop([...consoleNames(stored)])
+    this.drop([...consoleNames(stored ?? null)])
     return Promise.resolve(true)
   }
 

@@ -23,8 +23,7 @@ import pytest
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.spool import ByteSpool
-from mirage.io.stream import materialize
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, materialize
 from mirage.shell.console import Channel, JobConsole
 from mirage.shell.descriptors import FileDescription, Recorder
 from mirage.types import FileStat, PathSpec

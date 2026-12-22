@@ -58,7 +58,7 @@ export const INBOX = 'INBOX'
 // the domain is not dropped, it is CHECKED: one domain is served, a login from
 // any other is refused by name, and the collision cannot happen. `--mail-domain`
 // moves it, which is what a deployment addressing `@mcp.com` needs.
-export const DEFAULT_MAIL_DOMAIN = 'example.com'
+const DEFAULT_MAIL_DOMAIN = 'example.com'
 
 // Who a manifest entry belongs to when it does not say. The manifest is shared
 // with the seeder this sim replaces, and there `account` defaulted to the

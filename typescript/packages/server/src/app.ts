@@ -32,7 +32,6 @@ import {
 import { configStateStore } from '@struktoai/mirage-node/config'
 import { CONFIG_SCHEMAS } from '@struktoai/mirage-node/vfs/registry'
 import { watchNetwork } from '@struktoai/mirage-node/io/network'
-import { quoteName } from '@struktoai/mirage-node/workspace/record/disk'
 import type { Policy } from '@struktoai/mirage-core/policy/base'
 import { registerMetrics } from './metrics.ts'
 import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
@@ -397,7 +396,6 @@ export function buildApp(options: BuildAppOptions = {}) {
       (cfg === undefined ? undefined : configStateStore(cfg)) ??
       new DiskWorkspaceStateStore({ root: stateRoot }),
     daemonId: () => loadDaemonId(stateRoot),
-    quoteName,
     reservedIds: DOT_IDS,
     watchNetwork,
     mountKernel: async (ws, prefix, mountpoint, backend) => {

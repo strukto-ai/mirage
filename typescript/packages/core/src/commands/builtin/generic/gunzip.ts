@@ -32,5 +32,3 @@ export async function gunzipGeneric(
 ): Promise<CommandFnResult> {
   return gzipGeneric(paths, ctx, stream, write, unlink, stat, readdir, setAttrs, 'gunzip')
 }
-
-export { facts } from './gzip.ts'

@@ -517,6 +517,7 @@ describe('installFingerprints under DriftPolicy.OFF', () => {
           { path: '/d/a.txt', mount_prefix: '/d', fingerprint: 'f1' },
           { path: '/d/b.txt', mount_prefix: '/d', fingerprint: 'f2' },
         ],
+        live_only_mounts: [],
       },
       DriftPolicy.OFF,
     )

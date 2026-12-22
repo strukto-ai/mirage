@@ -58,7 +58,6 @@ from mirage.io.stream import (
     close_quietly,
     drain,
     ensure_stream,
-    materialize,
 )
 from mirage.io.types import (
     ByteSource,
@@ -67,6 +66,7 @@ from mirage.io.types import (
     OutputState,
     PathRecord,
     UnreadableInput,
+    materialize,
 )
 from mirage.rs.find import FindExpr
 from mirage.rs.stream import OpenStream, close_stream

@@ -326,7 +326,7 @@ export function captureHold(
  * the one judged; `command -v` only looks it up. A word an expansion
  * spells, or one still quoting a character (`e\val`), is not known before
  * it runs, and words that run commands of their own (`$( )`) run them as
- * the job, so neither is one. Mirrors Python's `_one_program`.
+ * the job, so neither is one. Mirrors Python's `one_program`.
  */
 export function oneProgram(left: TSNodeLike, session: SessionState): boolean {
   return programWord(left, session) !== null
@@ -405,11 +405,7 @@ function onAMachine(left: TSNodeLike, context: EvaluationContext): boolean {
   if (context.frame.runsOnMachine !== undefined)
     return context.frame.runsOnMachine(words, session, routing)
   const runtime = Object.hasOwn(routing.bindings, head) ? routing.bindings[head] : routing.fallback
-  return (
-    runtime !== null &&
-    runtime !== undefined &&
-    (runtime as { reach?: string }).reach !== 'workspace'
-  )
+  return runtime != null && runtime.reach !== 'workspace'
 }
 
 /**

@@ -14,13 +14,14 @@
 
 import type { Client, OAuthClientProvider } from '@modelcontextprotocol/client'
 import type { JsonObject } from '../../types.ts'
-import { asObject, isRecord } from '../../utils/records.ts'
+import { getLogger } from '../../utils/log.ts'
+import { asObject, isRecord, pickString, stringOf } from '../../utils/records.ts'
 import { apiRequest, type RetryPolicy } from '../api/client.ts'
-import { ApiError } from '../api/errors.ts'
+import { ApiError, errorBody } from '../api/errors.ts'
 import type { NotionConfig } from './config.ts'
 import { API_VERSION, DEFAULT_API_BASE_URL } from './constants.ts'
 
-export { MemoryOAuthClientProvider } from '../api/oauth.ts'
+const logger = getLogger('mirage.core.notion.client')
 
 const RATE_LIMIT_RETRY: RetryPolicy = {
   statuses: new Set([429, 529]),
@@ -81,8 +82,8 @@ export class MCPNotionTransport implements NotionTransport {
     } catch (error) {
       try {
         await (client as unknown as { close?: () => Promise<void> }).close?.()
-      } catch {
-        // Preserve the original connection failure.
+      } catch (closeError) {
+        logger.debug?.(`MCP client close failed: ${String(closeError)}`)
       } finally {
         this.client = null
       }
@@ -143,21 +144,10 @@ export class NotionAPIError extends ApiError {
 }
 
 function errorOf(response: Response, body: string): NotionAPIError {
-  let data: Record<string, unknown> = {}
-  try {
-    const parsed: unknown = JSON.parse(body)
-    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      data = parsed as Record<string, unknown>
-    }
-  } catch {
-    // a non-JSON error body: report the status instead
-  }
+  const payload = errorBody(body)
   const message =
-    typeof data.message === 'string' && data.message !== ''
-      ? data.message
-      : `Notion API error: HTTP ${String(response.status)}`
-  const code = typeof data.code === 'string' ? data.code : null
-  return new NotionAPIError(message, response.status, code)
+    stringOf(payload, 'message') || `Notion API error: HTTP ${String(response.status)}`
+  return new NotionAPIError(message, response.status, pickString(payload, 'code'))
 }
 
 /** Refuse a list response Notion marked incomplete. */

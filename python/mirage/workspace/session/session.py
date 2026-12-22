@@ -1487,8 +1487,7 @@ class SessionState:
         # run `cd` still has one. Seeding here rather than at lookup time
         # is what makes it an ordinary variable: assignable, unsettable,
         # and listed by `env`. "Exports" is literal -- it carries the
-        # attribute, which is what keeps it in `env` now that the
-        # process view is the exported set rather than every string.
+        # attribute, and `env` lists only the exported set.
         self.vars.setdefault(
             "PWD", ShellVar(self.cwd, frozenset({VarAttr.EXPORT}))
         )

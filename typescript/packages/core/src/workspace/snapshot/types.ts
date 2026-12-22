@@ -34,11 +34,10 @@ export interface MountSnapshot {
   ttl: number
   write: string
   vfs_class: string
-  // Absent from a v3 snapshot written before the key existed (the format
-  // version did not move), as from a mount constructed in code.
-  vfs_ref?: string | null
+  // Null for a mount constructed in code.
+  vfs_ref: string | null
   sync?: MountSyncInput
-  index_config?: IndexConfigSnapshot | null
+  index_config: IndexConfigSnapshot | null
   vfs_state: VFSState
   // Set on the scratch root: one the workspace added because no mount claims `/`, or restored.
   anchor?: true
@@ -70,7 +69,7 @@ export interface SessionSnapshot {
 }
 
 export interface JobSnapshot {
-  process?: string | null
+  process: string | null
   id: number
   command: string
   cwd: string
@@ -81,8 +80,8 @@ export interface JobSnapshot {
   created_at: number
   ended_at: number | null
   session_id: string
-  line?: string | null
-  group?: number | null
+  line: string | null
+  group: number | null
 }
 
 /**
@@ -160,71 +159,60 @@ export interface CLISnapshot {
 }
 
 export interface WorkspaceStateDict {
-  io?: { buffer_bytes: number }
+  io: { buffer_bytes: number }
   version: number
   mirage_version: string
   /** The workspace's default write policy, which a mount added later takes. */
   write: string
-  // Undefined when the state came from an older commit meta that
-  // predates the pointer; the live default is kept in that case.
-  default_session_id: string | undefined
+  default_session_id: string
   sessions: SessionSnapshot[]
   mounts: MountSnapshot[]
   cache: CacheSnapshot
   history: JsonObject[]
   jobs: JobSnapshot[]
   /** The finished lines, as their store keeps them. */
-  lines?: RecordFields[]
+  lines: RecordFields[]
   /** The finished processes, as their store keeps them. */
-  process_records?: RecordFields[]
-  /**
-   * Per-path fingerprint/revision pairs captured at snapshot time.
-   * Optional for backwards compatibility with v1 snapshots that
-   * predate drift detection.
-   */
-  fingerprints?: FingerprintEntrySnapshot[]
+  process_records: RecordFields[]
+  /** Per-path fingerprint/revision pairs captured at snapshot time. */
+  fingerprints: FingerprintEntrySnapshot[]
   /**
    * Mount prefixes whose VFS opts out of snapshot replay
    * (e.g. Gmail, Slack). Replay logs a warning naming these.
    */
-  live_only_mounts?: string[]
+  live_only_mounts: string[]
   /**
    * Namespace node table: path -> per-path metadata (symlink target and
-   * attribute overlay). Only non-null fields are serialized. Optional for
-   * backwards compatibility with snapshots that predate the table.
+   * attribute overlay). Only non-null fields are serialized.
    */
-  nodes?: Record<string, NodeMetaSnapshot>
-  /**
-   * Installed CLIs (name, spec registry key, config with schema-declared
-   * secrets redacted). Optional for snapshots that predate the registry.
-   */
-  tools?: CLISnapshot[]
+  nodes: Record<string, NodeMetaSnapshot>
+  /** Installed CLIs (name, spec registry key, config with schema-declared secrets redacted). */
+  tools: CLISnapshot[]
   /**
    * The workspace env template (`varsToFields` shape): the vars a
    * created session starts from, constructor state a rebuilt workspace
    * is never given. Managed entries carry pointers, never values.
-   * Optional for snapshots that predate the env plane.
    */
-  env?: VarFields
+  env: VarFields
   /**
    * The profile table (`profileToDict` documents), its default profile's
    * name and the workspace's command limits, which a load builds the
-   * workspace under. Optional for snapshots that predate them.
+   * workspace under.
    */
-  profiles?: Record<string, Record<string, unknown>>
-  profile?: string | null
+  profiles: Record<string, Record<string, unknown>>
+  profile: string | null
   /** The workspace's processes block, as stated; null when it states none. */
-  processes?: Partial<ProcessPermissions> | null
-  command_limits?: Record<string, unknown>
+  processes: Partial<ProcessPermissions> | null
+  command_limits: Record<string, unknown>
   /** The workspace's max_memory in bytes, null for no cap. */
-  max_memory?: number | null
+  max_memory: number | null
   /** The workspace's max_env in bytes, null for no cap. */
-  max_env?: number | null
-  max_body_bytes?: number
+  max_env: number | null
+  max_body_bytes: number
   /** The workspace's network setting, as written. */
-  network?: NetworkSetting
+  network: NetworkSetting
   /** The workspace's system_time, as written; null for the host's time. */
-  system_time?: string | null
+  system_time: string | null
   /** Whose code mode a program's functions answer as. */
-  code_mode?: CodeMode
+  code_mode: CodeMode
 }

@@ -19,7 +19,7 @@ import type { GwsState } from '../store/state.ts'
 import type { SlidePage } from '../store/types.ts'
 import { asBool, asNum, asObj, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { NOT_FOUND, googleError, ok } from '../wire/reply.ts'
+import { invalidArgument, NOT_FOUND, ok } from '../wire/reply.ts'
 import { newSlide } from './page.ts'
 
 function renamedId(map: JsonObj, key: string): string | undefined {
@@ -44,10 +44,10 @@ export function slidesBatchUpdate(st: GwsState, id: string, requests: JsonObj[])
       const page = pres.slides.find((s) => s.objectId === pageObjectId)
       const objectId = asStr(r.objectId) ?? st.nextId('shape')
       if (page === undefined) {
-        return googleError(400, 'Invalid pageObjectId.', 'INVALID_ARGUMENT')
+        return invalidArgument('Invalid pageObjectId.')
       }
       if (pres.slides.some((s) => s.objectId === objectId || s.texts.has(objectId))) {
-        return googleError(400, `Object id already exists: ${objectId}`, 'INVALID_ARGUMENT')
+        return invalidArgument(`Object id already exists: ${objectId}`)
       }
       page.texts.set(objectId, '')
       replies.push({ createShape: { objectId } })
@@ -56,7 +56,7 @@ export function slidesBatchUpdate(st: GwsState, id: string, requests: JsonObj[])
       const objectId = asStr(r.objectId) ?? ''
       const page = pres.slides.find((s) => s.texts.has(objectId))
       if (page === undefined) {
-        return googleError(400, 'Invalid insertText objectId.', 'INVALID_ARGUMENT')
+        return invalidArgument('Invalid insertText objectId.')
       }
       page.texts.set(objectId, (page.texts.get(objectId) ?? '') + (asStr(r.text) ?? ''))
       replies.push({})
@@ -65,7 +65,7 @@ export function slidesBatchUpdate(st: GwsState, id: string, requests: JsonObj[])
       const objectId = asStr(r.objectId) ?? ''
       const page = pres.slides.find((s) => s.texts.has(objectId))
       if (page === undefined) {
-        return googleError(400, 'Invalid deleteText objectId.', 'INVALID_ARGUMENT')
+        return invalidArgument('Invalid deleteText objectId.')
       }
       const text = page.texts.get(objectId) ?? ''
       const textRange = asObj(r.textRange)
@@ -110,7 +110,7 @@ export function slidesBatchUpdate(st: GwsState, id: string, requests: JsonObj[])
       const r = asObj(request.duplicateObject)
       const source = pres.slides.find((s) => s.objectId === asStr(r.objectId))
       if (source === undefined) {
-        return googleError(400, 'Invalid duplicateObject objectId.', 'INVALID_ARGUMENT')
+        return invalidArgument('Invalid duplicateObject objectId.')
       }
       const objectIds = asObj(r.objectIds)
       // Object ids are unique across a whole presentation, so every copied
@@ -132,7 +132,7 @@ export function slidesBatchUpdate(st: GwsState, id: string, requests: JsonObj[])
       const ids = new Set(asStrArr(r.slideObjectIds) ?? [])
       const moving = pres.slides.filter((s) => ids.has(s.objectId))
       if (moving.length !== ids.size) {
-        return googleError(400, 'Invalid slideObjectIds.', 'INVALID_ARGUMENT')
+        return invalidArgument('Invalid slideObjectIds.')
       }
       const rest = pres.slides.filter((s) => !ids.has(s.objectId))
       const at = asNum(r.insertionIndex) ?? rest.length
@@ -145,11 +145,7 @@ export function slidesBatchUpdate(st: GwsState, id: string, requests: JsonObj[])
       for (const slide of pres.slides) slide.texts.delete(objectId)
       replies.push({})
     } else {
-      return googleError(
-        400,
-        `Unsupported request: ${Object.keys(request).join(',')}`,
-        'INVALID_ARGUMENT',
-      )
+      return invalidArgument(`Unsupported request: ${Object.keys(request).join(',')}`)
     }
   }
   touchNative(st, id)

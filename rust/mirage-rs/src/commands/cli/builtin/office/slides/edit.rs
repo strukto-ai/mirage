@@ -11,6 +11,7 @@ use super::super::media::{self, Media};
 use super::super::package::{Pkg, relative, resolve_target};
 use super::super::tree::{self, A, Id, Kid, P, R, Tree, insert_at, set_attr, set_attr_ns};
 use super::super::types::{Added, Place};
+use super::super::xml::escape;
 use super::deck::Deck;
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -41,13 +42,6 @@ fn truthy(v: &str) -> bool {
         v.trim().to_ascii_lowercase().as_str(),
         "true" | "1" | "yes" | "on"
     )
-}
-
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 /// A length in EMU, as OfficeCLI's `ParseEmu` reads one: `mm`, `cm`,

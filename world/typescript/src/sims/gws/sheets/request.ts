@@ -16,7 +16,7 @@ import type { JsonValue, Reply } from '../../../engine/index.ts'
 import type { SheetTab, Spreadsheet } from '../store/types.ts'
 import { asNum, asObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { googleError, isReply } from '../wire/reply.ts'
+import { invalidArgument, isReply } from '../wire/reply.ts'
 import { GRID_RANGE, ordered } from './fields.ts'
 import type { Fields } from './fields.ts'
 import { tabGrid } from './grid.ts'
@@ -32,11 +32,7 @@ export interface At {
 }
 
 export function invalid(at: At, message: string): Reply {
-  return googleError(
-    400,
-    `Invalid requests[${String(at.index)}].${at.kind}: ${message}`,
-    'INVALID_ARGUMENT',
-  )
+  return invalidArgument(`Invalid requests[${String(at.index)}].${at.kind}: ${message}`)
 }
 
 export function gridOf(sheet: Spreadsheet, sheetId: number, at: At): SheetTab | Reply {

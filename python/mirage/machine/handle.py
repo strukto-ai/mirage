@@ -66,6 +66,7 @@ from mirage.machine.constants import (
     MACHINE_STOP_WAIT_SECONDS,
     NOT_RUNNING_STATUS,
     PIPE_SIGNAL,
+    PROCESS,
     RESOURCE_WAIT_SECONDS,
     RUN_DRAIN_SECONDS,
     RUN_PID_HOLD,
@@ -383,6 +384,10 @@ class MachineHandle:
     # Mirage starts, one paused), which the doctor never does: it checks
     # such a machine only while this handle is connected to it.
     starts_on_connect: ClassVar[bool] = False
+    # Whether cancelling a line stops only the shell the machine's exec
+    # started (E2B, a Cloudflare container), so a line whose caller gave
+    # no ``PROCESS`` tag runs under one of its own, which stops it.
+    stops_by_tag: ClassVar[bool] = False
     config: MachineConfig
 
     def __init__(
@@ -1435,18 +1440,27 @@ class MachineHandle:
             bounded (bool): hold what it keeps to the workspace's memory
                 room, for a line that reads a file's content.
         """
-        async with self._idle.at_work():
-            return await answer_of(
-                lambda output, errors: self._exec_argv(
-                    ("/bin/sh", "-c", line),
-                    stdin,
-                    {**env, "PWD": cwd},
-                    cwd,
-                    output,
-                    errors,
-                ),
-                bounded=bounded,
-            )
+        tag = None
+        if self.stops_by_tag and PROCESS not in env:
+            tag = uuid.uuid4().hex
+            env = {**env, PROCESS: tag}
+        try:
+            async with self._idle.at_work():
+                return await answer_of(
+                    lambda output, errors: self._exec_argv(
+                        ("/bin/sh", "-c", line),
+                        stdin,
+                        {**env, "PWD": cwd},
+                        cwd,
+                        output,
+                        errors,
+                    ),
+                    bounded=bounded,
+                )
+        except asyncio.CancelledError:
+            if tag is not None:
+                await asyncio.shield(self.stop(tag, 15))
+            raise
 
     async def stream_line(
         self,

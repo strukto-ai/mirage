@@ -84,7 +84,7 @@ async def read_file_versioned(
     requests, in whichever order they are answered, drops the token and
     the revision with it, and a request that fails cancels the other. A
     window cannot be checked against the md5, so a partial read asks for
-    the capture first and keeps the revision it named, as before.
+    the capture first and keeps the revision it named.
 
     Args:
         drive (DriveApi): the Drive client.

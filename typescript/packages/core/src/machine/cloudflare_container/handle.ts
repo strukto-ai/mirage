@@ -34,7 +34,7 @@ import { PIPE_TRANSPORT, type PipeTransport } from '../mixin.ts'
 import { registerMachine } from '../registry.ts'
 import type { MachinePipe } from '../types.ts'
 import { answerOf } from '../../runtime/binding.ts'
-import type { OutputFn, RunAnswer, RunResult } from '../../runtime/types.ts'
+import type { OutputFn, RunResult } from '../../runtime/types.ts'
 import { abortable, makeAbortError, settledWithin, sleep } from '../../utils/abort.ts'
 import { concat } from '../../utils/bytes.ts'
 import type { ConfigFields } from '../../runtime/config.ts'
@@ -125,6 +125,7 @@ async function drain(
 export class ContainerMachine extends MachineHandle<ContainerConfig> implements PipeTransport {
   static override readonly provider = 'cloudflare_container'
   override readonly startsOnConnect = true
+  protected override readonly stopsByTag = true
   static override readonly configFields: ConfigFields = ContainerConfig
   readonly [PIPE_TRANSPORT] = true as const
   // Settles once the container the last connect reached has exited.
@@ -387,35 +388,6 @@ export class ContainerMachine extends MachineHandle<ContainerConfig> implements 
         this.disconnected()
         await errors(ENC.encode(`cloudflare_container: ${error.message}\n`))
       }
-      throw error
-    }
-  }
-
-  /**
-   * Execute one shell line, under a `PROCESS` tag of its own when the
-   * caller gave none: an abort kills only the shell exec started, so an
-   * aborted line is stopped by that tag.
-   *
-   * @param line the raw shell line.
-   * @param stdin bytes piped into the line.
-   * @param env the merged environment.
-   * @param cwd the working directory, passed through verbatim.
-   * @param signal stops the line.
-   */
-  override async execLine(
-    line: string,
-    stdin: ByteSource | null,
-    env: Record<string, string>,
-    cwd: string,
-    signal?: AbortSignal,
-    bounded = false,
-  ): Promise<RunAnswer> {
-    if (env[PROCESS] !== undefined) return super.execLine(line, stdin, env, cwd, signal, bounded)
-    const tag = crypto.randomUUID().replaceAll('-', '')
-    try {
-      return await super.execLine(line, stdin, { ...env, [PROCESS]: tag }, cwd, signal, bounded)
-    } catch (error) {
-      if (signal?.aborted === true) await this.stop(tag, 15)
       throw error
     }
   }

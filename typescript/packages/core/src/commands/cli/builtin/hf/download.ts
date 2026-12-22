@@ -85,17 +85,6 @@ async function writeFile(
   return target
 }
 
-/** Whether anything is at a virtual path. */
-async function pathExists(vfs: Files, path: PathSpec): Promise<boolean> {
-  try {
-    await vfs.stat(path)
-  } catch (err) {
-    if (isMissingPath(err)) return false
-    throw err
-  }
-  return true
-}
-
 /**
  * Put one file in the cache and link it into the snapshot.
  *
@@ -116,7 +105,7 @@ async function cacheFile(
 ): Promise<PathSpec> {
   const etag = etagOf(entry)
   const blob = blobPath(cacheDir, folder, etag)
-  if (force || !(await pathExists(vfs, blob))) {
+  if (force || !(await vfs.exists(blob))) {
     const url = resolveUrl(
       accessor.endpoint,
       accessor.repoType,
@@ -129,7 +118,7 @@ async function cacheFile(
     await vfs.write(blob, data)
   }
   const link = snapshotPath(cacheDir, folder, sha, entry.path)
-  if (force || !(await pathExists(vfs, link))) {
+  if (force || !(await vfs.exists(link))) {
     await ensureDir(vfs, link.parent)
     try {
       await vfs.unlink(link)

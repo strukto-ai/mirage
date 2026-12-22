@@ -5,7 +5,7 @@ use pyo3::types::{PyDict, PyList, PyTuple};
 use streams::cache::index::ram::{Listed, RAMIndex as Inner};
 use streams::cache::index::view::{Ask, Stored, Tree, View};
 
-use crate::text::{from_utf8, utf8_of};
+use crate::text::{from_utf8, maybe_text, texts_of, utf8_of};
 
 /// A row the host keeps, and whether it is a directory.
 type Held = (Py<PyAny>, bool);
@@ -16,26 +16,12 @@ const ABSENT: u8 = 2;
 const ASK: u8 = 3;
 const OVER: u8 = 4;
 
-fn texts_of(values: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<u8>>> {
-    values
-        .try_iter()?
-        .map(|value| Ok(utf8_of(&value?)?.into_owned()))
-        .collect()
-}
-
 fn keys_py<'py>(py: Python<'py>, keys: &[Vec<u8>]) -> PyResult<Bound<'py, PyList>> {
     let list = PyList::empty(py);
     for key in keys {
         list.append(from_utf8(py, key)?)?;
     }
     Ok(list)
-}
-
-fn maybe_text<'py>(py: Python<'py>, value: Option<&[u8]>) -> PyResult<Bound<'py, PyAny>> {
-    match value {
-        Some(value) => from_utf8(py, value),
-        None => Ok(py.None().into_bound(py)),
-    }
 }
 
 fn ask_py<'py>(

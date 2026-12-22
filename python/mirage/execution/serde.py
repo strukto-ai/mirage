@@ -143,3 +143,15 @@ def process_from_fields(fields: RecordFields) -> Process:
         niceness=fields.get("niceness") or 0,
         leader=fields.get("leader"),
     )
+
+
+def console_names(fields: RecordFields | None) -> set[str]:
+    """The consoles a job list names, its disowned jobs' included.
+
+    Args:
+        fields (RecordFields | None): the list, or None.
+    """
+    if fields is None:
+        return set()
+    listed = {job["console"] for job in fields.get("jobs", {}).values()}
+    return listed | set(fields.get("disowned", {}))

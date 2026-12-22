@@ -18,7 +18,8 @@ import pytest
 
 from mirage.commands.builtin.generic.crossmount.stream import run_stream
 from mirage.io import IOResult
-from mirage.io.stream import close_quietly, materialize
+from mirage.io.stream import close_quietly
+from mirage.io.types import materialize
 from mirage.types import PathSpec
 
 

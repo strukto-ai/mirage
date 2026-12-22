@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from mirage.io import IOResult
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.shell.console import JobConsole
 from mirage.shell.constants import DEFAULT_PATH
 from mirage.shell.variable import ManagedRef, ShellVar, VarAttr

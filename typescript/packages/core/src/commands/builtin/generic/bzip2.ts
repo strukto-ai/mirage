@@ -18,6 +18,7 @@ import { concat } from '../../../utils/bytes.ts'
 import type { GzipDataError } from '../../../utils/compress.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
+import { SPELLED } from '../../spec/constants.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { LinkResolver } from '../utils/links.ts'
 import {
@@ -94,11 +95,13 @@ const EMPTY_STREAM_END = Uint8Array.of(0x17, 0x72, 0x45, 0x38, 0x50, 0x90, 0, 0,
 const EMPTY_STREAM_TRACE = '    final combined CRC = 0x00000000\n   '
 
 /** bzip2's options as `command` reads them; `-z`, `-d` and `-t` are a family
- * where the last typed wins, and the name sets where each starts. */
+ * where the last typed wins, and the name sets where each starts. `--fast` and
+ * `--best` are read after every digit, wherever they are typed. */
 function parseFlags(fl: FlagView, command: string): CompressorFlags {
   const [decompress, toStdout] = NAMES[command] ?? [false, false]
   const mode = lastTyped(fl, 'compress', 'decompress', 'test')
-  const level = lastTyped(fl, ...Object.keys(LEVELS))
+  const spelled = fl.texts(SPELLED).at(-1)?.[1].slice(2)
+  const level = spelled ?? lastTyped(fl, ...Object.keys(LEVELS))
   return {
     decompress: mode === 'decompress' || (mode === null && decompress),
     test: mode === 'test',

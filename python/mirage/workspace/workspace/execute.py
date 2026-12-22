@@ -374,7 +374,7 @@ async def recurse(
         # the substitution, as bash's does; a `$( )` was read with its line.
         session._parse_head = f"{voice_name(session)}: command substitution: "
         # A `$( )` or `<( )` body is read again as bash prints it, a
-        # backtick's as typed (`reread_rows`).
+        # backtick's as typed (`reread_lines`).
         session._reread = (
             node is not None
             and span is None
@@ -615,8 +615,8 @@ async def execute_line(
     # an embedder callback fired mid-line) continues in the live ambient
     # session unless it names a different one. An id cannot say that: it
     # names a registered session, never the ephemeral per-call fork the
-    # outer line actually runs in, and re-resolving through the manager
-    # is how a nested line used to escape the fork and its confinement.
+    # outer line actually runs in, so re-resolving through the manager
+    # would let a nested line escape the fork and its confinement.
     # Only this workspace's own binding counts: a session carries one
     # workspace's cwd, env and mount grants, so a callback reaching a
     # second workspace must resolve that workspace's session instead.

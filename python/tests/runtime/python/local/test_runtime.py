@@ -25,7 +25,8 @@ import pytest
 
 from mirage import RAMVFS, DiskVFS, MountMode, Workspace
 from mirage.commands.config import Context
-from mirage.machine.program import FAKETIME_LIBRARIES, serve, unserve
+from mirage.machine.constants import FAKETIME_LIBRARIES
+from mirage.machine.program import serve, unserve
 from mirage.runtime.binding import answer_of
 from mirage.runtime.python import LocalRuntime
 from mirage.runtime.types import Program, RunAnswer, RunResult

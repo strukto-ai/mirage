@@ -19,7 +19,7 @@ import { concat } from '@struktoai/mirage-core/utils/bytes'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { chunks } from '@struktoai/mirage-core/io/cooperative'
-import { closeQuietly } from '@struktoai/mirage-core/io/stream'
+import { closeQuietly, counted } from '@struktoai/mirage-core/io/stream'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import type {
   ChildEntry,
@@ -147,15 +147,9 @@ async function upload(
   source: AsyncIterable<Uint8Array>,
 ): Promise<ObjectMeta> {
   const stream = (await bucket(conn)).openUploadStream(key)
-  let size = 0
-  async function* counted(): AsyncGenerator<Uint8Array> {
-    for await (const part of source) {
-      size += part.byteLength
-      yield part
-    }
-  }
+  const size: [number] = [0]
   try {
-    await pipeline(Readable.from(counted()), stream)
+    await pipeline(Readable.from(counted(source, size)), stream)
   } catch (error) {
     try {
       await stream.abort()
@@ -167,7 +161,7 @@ async function upload(
   // A key's revisions, live and trashed, each counted per filename.
   await prune(conn, { filename: { $in: [key, trashed(key)] } })
   const revision = stream.id.toString()
-  return { size, fingerprint: revision, revision }
+  return { size: size[0], fingerprint: revision, revision }
 }
 
 /**

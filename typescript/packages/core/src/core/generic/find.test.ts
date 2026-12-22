@@ -25,15 +25,20 @@ import {
   walkFind,
   type WalkFindDeps,
 } from './find.ts'
-import type { PredNode } from './types.ts'
+import type { FindArgs, PredNode } from './types.ts'
 import { eacces, isEnoent } from '../../errors/fs.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { parseFindExpression } from '../../rs/find.ts'
 import { collected } from '../../test-utils.ts'
 import { stripSlash } from '../../utils/slash.ts'
 
-const walk = async (...args: Parameters<typeof walkFind>): Promise<string[]> =>
-  (await collected(walkFind(...args))).flat()
+const walk = async (
+  path: PathSpec,
+  deps: WalkFindDeps,
+  options: Partial<FindArgs> = {},
+): Promise<string[]> =>
+  (await collected(walkFind(path, deps, { tree: { op: 'true' }, ...options }))).flat()
+
 function enoent(p: string): Error {
   const e = new Error(`ENOENT: ${p}`) as Error & { code: string }
   e.code = 'ENOENT'
@@ -83,8 +88,10 @@ describe('walkFind', () => {
         [readme]: { size: 256 },
       },
     )
-    expect(await walk(ROOT, deps, { name: '*.json' })).toEqual([owned, shared])
-    expect(await walk(ROOT, deps, { pathPattern: '/owned/*' })).toEqual([owned])
+    expect(
+      await walk(ROOT, deps, { tree: { op: 'name', pattern: '*.json', icase: false } }),
+    ).toEqual([owned, shared])
+    expect(await walk(ROOT, deps, { tree: { op: 'path', pattern: '/owned/*' } })).toEqual([owned])
     expect(await walk(ROOT, deps, { minSize: 101, maxSize: 1023 })).toEqual([readme])
   })
 
@@ -141,7 +148,11 @@ describe('walkFind', () => {
       return tree.readdir(path)
     }
     const seen: [string[], string[]][] = []
-    for await (const run of walkFind(ROOT, { ...tree, readdir }, { empty: true, depthFirst }))
+    for await (const run of walkFind(
+      ROOT,
+      { ...tree, readdir },
+      { tree: { op: 'empty' }, depthFirst },
+    ))
       seen.push([run, [...listed]])
     expect(seen.slice(0, expected.length)).toEqual(expected)
   })
@@ -153,7 +164,9 @@ describe('walkFind', () => {
     )
     const stats = Object.fromEntries(names.map((name) => [name, { size: 1 }]))
     const runs = await collected(
-      walkFind(ROOT, makeDeps({ '/': names }, { '/': {}, ...stats }), { type: 'f' }),
+      walkFind(ROOT, makeDeps({ '/': names }, { '/': {}, ...stats }), {
+        tree: { op: 'type', kind: 'f' },
+      }),
     )
     expect(runs.map((run) => run.length)).toEqual([RUN_ROWS, RUN_ROWS, 1])
     expect(runs.flat()).toEqual(names)
@@ -224,7 +237,9 @@ describe('walkFind', () => {
       stat: () =>
         Promise.resolve(new FileStat({ name: 'records.jsonl', type: FileType.FILE, size: null })),
     }
-    expect(await walk(PathSpec.fromStrPath('/records.jsonl'), deps, { empty: true })).toEqual([])
+    expect(
+      await walk(PathSpec.fromStrPath('/records.jsonl'), deps, { tree: { op: 'empty' } }),
+    ).toEqual([])
   })
 
   it('walks recursively and sorts by codepoint', async () => {
@@ -244,13 +259,13 @@ describe('walkFind', () => {
       { '/': ['/dir', '/file.txt'], '/dir': [] },
       { '/dir': {}, '/file.txt': { size: 1 } },
     )
-    expect(await walk(ROOT, deps, { type: 'd' })).toEqual(['/dir'])
-    expect(await walk(ROOT, deps, { type: 'f' })).toEqual(['/file.txt'])
+    expect(await walk(ROOT, deps, { tree: { op: 'type', kind: 'd' } })).toEqual(['/dir'])
+    expect(await walk(ROOT, deps, { tree: { op: 'type', kind: 'f' } })).toEqual(['/file.txt'])
   })
 
   it('treats entries whose stat fails as files', async () => {
     const deps = makeDeps({ '/': ['/phantom'] })
-    expect(await walk(ROOT, deps, { type: 'f' })).toEqual(['/phantom'])
+    expect(await walk(ROOT, deps, { tree: { op: 'type', kind: 'f' } })).toEqual(['/phantom'])
   })
 
   it('swallows ENOENT from readdir but propagates other errors', async () => {
@@ -305,7 +320,7 @@ describe('walkFind', () => {
   it('emits the start path at depth 0 when it exists', async () => {
     const deps = makeDeps({ '/': ['/a.txt'] }, { '/': {}, '/a.txt': { size: 1 } })
     expect(await walk(ROOT, deps)).toEqual(['/', '/a.txt'])
-    expect(await walk(ROOT, deps, { type: 'd' })).toEqual(['/'])
+    expect(await walk(ROOT, deps, { tree: { op: 'type', kind: 'd' } })).toEqual(['/'])
     expect(await walk(ROOT, deps, { minDepth: 1 })).toEqual(['/a.txt'])
   })
 
@@ -315,7 +330,9 @@ describe('walkFind', () => {
       { '/mnt/x': {}, '/mnt/x/a.txt': { size: 1 } },
     )
     const root = new PathSpec({ virtual: '/mnt/x', directory: '/mnt/x', vfsPath: 'mnt/x' })
-    expect(await walk(root, deps, { name: 'x' })).toEqual(['/mnt/x'])
+    expect(await walk(root, deps, { tree: { op: 'name', pattern: 'x', icase: false } })).toEqual([
+      '/mnt/x',
+    ])
   })
 
   it('matches empty files and dirs for -empty', async () => {
@@ -334,7 +351,7 @@ describe('walkFind', () => {
         '/full-dir/a.txt': { size: 1 },
       },
     )
-    expect(await walk(ROOT, deps, { empty: true })).toEqual(['/empty-dir', '/empty.txt'])
+    expect(await walk(ROOT, deps, { tree: { op: 'empty' } })).toEqual(['/empty-dir', '/empty.txt'])
   })
 
   it('returns virtual paths under a mounted start point', async () => {
@@ -363,7 +380,9 @@ describe('walkFind', () => {
   it('propagates non-ENOENT stat errors from the dir-classification fallback', async () => {
     const base = makeDeps({ '/': ['/mystery'] })
     const deps: WalkFindDeps = { ...base, stat: () => Promise.reject(new Error('rate limited')) }
-    await expect(walk(ROOT, deps, { type: 'f' })).rejects.toThrow('rate limited')
+    await expect(walk(ROOT, deps, { tree: { op: 'type', kind: 'f' } })).rejects.toThrow(
+      'rate limited',
+    )
   })
 
   it('propagates non-ENOENT stat errors during size filtering', async () => {
@@ -405,7 +424,11 @@ describe('walkFind', () => {
     const err = new Error('socket hang up')
     const unstatted = new Map<string, unknown>()
     const deps = { ...flaky(err), unstatted }
-    expect(await walk(ROOT, deps, { type: 'f' })).toEqual(['/a.json', '/b.json', '/c.json'])
+    expect(await walk(ROOT, deps, { tree: { op: 'type', kind: 'f' } })).toEqual([
+      '/a.json',
+      '/b.json',
+      '/c.json',
+    ])
     expect([...unstatted]).toEqual([['/b.json', err]])
   })
 

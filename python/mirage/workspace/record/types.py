@@ -61,8 +61,8 @@ class RecordBulkWriter(Protocol):
 
 
 def generation_of(fields: RecordFields | None) -> int:
-    """A stored record's CAS generation; a missing record or a legacy
-    record without the field counts as 0.
+    """A stored record's CAS generation; a missing record, or one
+    without the field, counts as 0.
 
     Args:
         fields (RecordFields | None): the stored record, or None.

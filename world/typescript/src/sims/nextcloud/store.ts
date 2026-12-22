@@ -113,10 +113,6 @@ export function parentPath(path: string): string {
   return path.slice(0, path.lastIndexOf('/')) || '/'
 }
 
-export function basename(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1)
-}
-
 export function childPrefix(path: string): string {
   return path === '/' ? '/' : path + '/'
 }

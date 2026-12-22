@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { route } from '../../engine/index.ts'
+import { obj, route } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { unifiedDiff } from './diff.ts'
 import type { FileChange } from './diff.ts'
@@ -172,7 +172,7 @@ export function jsonBodyOf(ctx: Ctx): Record<string, JsonValue> {
   } catch {
     return {}
   }
-  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : {}
+  return obj(parsed)
 }
 
 export function str(body: Record<string, JsonValue>, key: string, fallback = ''): string {

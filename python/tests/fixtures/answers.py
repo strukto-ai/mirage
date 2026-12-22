@@ -21,7 +21,7 @@ from mirage.commands.config import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.errors.fs import enotsup
 from mirage.io import IOResult
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.types import ContentType, FileStat, FileType, MountMode, PathSpec
 from mirage.workspace.files import Files
 from mirage.workspace.types import MountRow

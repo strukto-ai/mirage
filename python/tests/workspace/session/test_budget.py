@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.shell.array import ShellArray
 from mirage.shell.constants import (
     BASH_VERSINFO,

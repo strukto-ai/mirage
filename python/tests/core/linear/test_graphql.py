@@ -15,6 +15,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from aioresponses import aioresponses
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.core.linear.config import LinearConfig
@@ -34,3 +35,22 @@ async def test_invalid_graphql_response_is_a_service_error(body):
         ):
             with pytest.raises(LinearAPIError, match="no data object"):
                 await graphql_request(accessor, "query { viewer { id } }")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ('{"errors": [{"message": "Entity not found"}]}', "Entity not found"),
+        ("<html>bad gateway</html>", "Linear API error: HTTP 400"),
+    ],
+)
+async def test_an_http_failure_says_linear_s_message_else_its_status(
+    body, message
+):
+    async with LinearAccessor(LinearConfig(api_key="token")) as accessor:
+        with aioresponses() as m:
+            m.post(accessor.config.base_url, status=400, body=body)
+            with pytest.raises(LinearAPIError) as refused:
+                await graphql_request(accessor, "query { viewer { id } }")
+    assert (str(refused.value), refused.value.status) == (message, 400)

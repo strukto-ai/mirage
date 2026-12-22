@@ -75,15 +75,15 @@ function killWorker(pid: number | undefined): void {
   if (typeof proc?.kill !== 'function') return
   try {
     proc.kill(pid, 'SIGKILL')
-  } catch {
-    // the worker may already have exited; nothing left to reclaim
+  } catch (error) {
+    logger.debug?.(`monty worker ${String(pid)} already exited`, error)
   }
 }
 
 /**
  * Stop a monty worker for as long as a `kill -STOP` holds the process running
  * it, which holds a program between its calls too. Answers what lets the
- * worker go. Mirrors Python's `_held_worker`.
+ * worker go. Mirrors Python's `hold_worker`.
  */
 function holdWorker(pid: number | undefined): () => void {
   const proc = (globalThis as { process?: { kill?: (pid: number, signal?: string) => void } })
@@ -95,7 +95,7 @@ function holdWorker(pid: number | undefined): () => void {
     try {
       proc.kill?.(pid, held ? 'SIGSTOP' : 'SIGCONT')
     } catch (error) {
-      logger.debug?.(`monty worker already exited ${String(error)}`)
+      logger.debug?.(`monty worker ${String(pid)} already exited`, error)
     }
   })
 }

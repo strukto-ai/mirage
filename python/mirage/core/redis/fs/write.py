@@ -17,10 +17,10 @@ from contextlib import aclosing
 
 from mirage.accessor.redis import RedisAccessor
 from mirage.core.redis.fs.dest import check_dest_parents, check_write_target
-from mirage.errors.fs import FsCondition, fs_error
+from mirage.errors.fs import fs_error
+from mirage.errors.types import FsCondition
 from mirage.io.cooperative import chunks
-from mirage.io.stream import materialize
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, materialize
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
 from mirage.utils.dates import now_iso

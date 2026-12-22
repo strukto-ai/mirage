@@ -25,8 +25,8 @@ from mirage.context.session_context import (
 from mirage.io import IOResult
 from mirage.io.errors import PipeClosed
 from mirage.io.pipe import BytePipe
-from mirage.io.stream import async_chain, materialize
-from mirage.io.types import ByteSource
+from mirage.io.stream import async_chain
+from mirage.io.types import ByteSource, materialize
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.observe.context import active_records
 from mirage.shell.bytes import decode_text, encode_text

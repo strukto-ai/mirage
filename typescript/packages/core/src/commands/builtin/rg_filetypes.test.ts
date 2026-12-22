@@ -13,13 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import {
-  DEFAULT_TYPES,
-  FileTypes,
-  INVALID_DEFINITION,
-  addDefinition,
-  typeListing,
-} from './rg_filetypes.ts'
+import { FileTypes, INVALID_DEFINITION, addDefinition, typeListing } from './rg_filetypes.ts'
+import { DEFAULT_TYPES } from '../../utils/generated/rg_types.ts'
 import { Verdict } from './rg_glob.ts'
 
 describe('FileTypes', () => {

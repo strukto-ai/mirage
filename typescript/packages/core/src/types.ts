@@ -577,7 +577,7 @@ const LIMIT_FIELDS: readonly (keyof NonNullable<ConstructorParameters<typeof Lim
  *
  * The mapped type is what makes this a table rather than a second copy of the
  * field list: declaring a new bound on Limit without adding its rule here is a
- * compile error, where the old inline literal would have silently dropped it.
+ * compile error.
  */
 const LIMIT_AGGR: {
   [K in Exclude<keyof Limit, 'kind' | 'fieldsSet'>]: (present: readonly Limit[]) => Limit[K]

@@ -75,10 +75,6 @@ export function gitOid(content: Uint8Array): string {
     .digest('hex')
 }
 
-export function sha256Of(content: Uint8Array): string {
-  return createHash('sha256').update(Buffer.from(content)).digest('hex')
-}
-
 /**
  * The Hub's error shape, and the header the client actually reads.
  *

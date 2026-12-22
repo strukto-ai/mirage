@@ -457,6 +457,26 @@ async def test_a_permission_403_is_final(method, url, call):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("errors", "reason"),
+    [
+        ('[{"domain": "global"}]', "unknown"),
+        ('[{"domain": "global"}, {"reason": "notFound"}]', "notFound"),
+    ],
+)
+async def test_an_error_entry_without_a_reason_is_skipped(errors, reason):
+    tm = _signed_in([])
+    with aioresponses() as mock:
+        mock.get(
+            FILES, status=404, body=f'{{"error": {{"errors": {errors}}}}}'
+        )
+        with pytest.raises(GoogleApiError) as raised:
+            await google_get(tm, FILES)
+    assert raised.value.reason == reason
+    await tm.pool.close()
+
+
+@pytest.mark.asyncio
 async def test_a_persistent_5xx_surfaces_after_the_budget():
     waits: list[float] = []
     tm = _signed_in(waits)

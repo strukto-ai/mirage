@@ -13,20 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue } from '../../types.ts'
+import { percentEncoded } from '../../utils/encoding.ts'
 import { isRecord } from '../../utils/records.ts'
-import { compactJsonText } from '../render/json.ts'
+import { compactJsonText, valueText } from '../render/json.ts'
 import { JSON_MEDIA, OCTET_MEDIA } from './constants.ts'
-import { formPairs, isForm, scalar } from './form.ts'
+import { formPairs, isForm } from './form.ts'
 import { bodyKind } from './media.ts'
 import type { OpenAPIBinding, OpenAPIOperation, OpenAPIPart, OpenAPIRequest } from './types.ts'
-
-/** Percent-encode every byte but letters, digits and `-._~`, RFC 3986's unreserved characters. */
-export function percentEncoded(value: string): string {
-  return encodeURIComponent(value).replace(
-    /[!'()*]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  )
-}
 
 /** Whether the operation takes workspace files or standard input. */
 export function requiresCli(operation: OpenAPIOperation): boolean {
@@ -198,11 +191,12 @@ function partsOf(
       continue
     }
     if (Array.isArray(value) && !value.some((item) => item !== null && typeof item === 'object')) {
-      for (const item of value) if (item !== null) parts.push(text(binding.name, scalar(item), own))
+      for (const item of value)
+        if (item !== null) parts.push(text(binding.name, valueText(item), own))
     } else if (typeof value === 'object') {
       parts.push(text(binding.name, compactJsonText(value), own ?? JSON_MEDIA))
     } else {
-      parts.push(text(binding.name, scalar(value), own))
+      parts.push(text(binding.name, valueText(value), own))
     }
   }
   return parts
@@ -228,13 +222,13 @@ function flat(
   explode: boolean,
   encode: (text: string) => string = (text) => text,
 ): string {
-  if (Array.isArray(value)) return value.map((item) => encode(scalar(item))).join(sep)
+  if (Array.isArray(value)) return value.map((item) => encode(valueText(item))).join(sep)
   if (value !== null && typeof value === 'object') {
     const entries = Object.entries(value)
-    if (explode) return entries.map(([k, v]) => `${encode(k)}=${encode(scalar(v))}`).join(sep)
-    return entries.flatMap(([k, v]) => [encode(k), encode(scalar(v))]).join(sep)
+    if (explode) return entries.map(([k, v]) => `${encode(k)}=${encode(valueText(v))}`).join(sep)
+    return entries.flatMap(([k, v]) => [encode(k), encode(valueText(v))]).join(sep)
   }
-  return encode(scalar(value))
+  return encode(valueText(value))
 }
 
 /**
@@ -246,11 +240,11 @@ function flat(
 function cookiePairs(binding: OpenAPIBinding, value: JsonValue): string[] {
   if (binding.style === 'json') return [`${binding.name}=${percentEncoded(compactJsonText(value))}`]
   if (binding.explode && Array.isArray(value)) {
-    return value.map((item) => `${binding.name}=${percentEncoded(scalar(item))}`)
+    return value.map((item) => `${binding.name}=${percentEncoded(valueText(item))}`)
   }
   if (binding.explode && value !== null && typeof value === 'object' && !Array.isArray(value)) {
     return Object.entries(value).map(
-      ([key, item]) => `${percentEncoded(key)}=${percentEncoded(scalar(item))}`,
+      ([key, item]) => `${percentEncoded(key)}=${percentEncoded(valueText(item))}`,
     )
   }
   return [`${binding.name}=${flat(value, ',', false, percentEncoded)}`]
@@ -265,9 +259,9 @@ function queryPairs(binding: OpenAPIBinding, value: JsonValue): [string, string]
   let pairs: [string, string][]
   if (binding.style === 'deepObject' && isObject) pairs = formPairs({ [binding.name]: value })
   else if (binding.style === 'form' && binding.explode) {
-    if (Array.isArray(value)) pairs = value.map((item) => [binding.name, scalar(item)])
-    else if (isObject) pairs = Object.entries(value).map(([k, v]) => [k, scalar(v)])
-    else pairs = [[binding.name, scalar(value)]]
+    if (Array.isArray(value)) pairs = value.map((item) => [binding.name, valueText(item)])
+    else if (isObject) pairs = Object.entries(value).map(([k, v]) => [k, valueText(v)])
+    else pairs = [[binding.name, valueText(value)]]
   } else {
     const sep =
       binding.style === 'spaceDelimited' ? '%20' : binding.style === 'pipeDelimited' ? '%7C' : ','

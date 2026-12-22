@@ -7,7 +7,10 @@ from collections.abc import (
 )
 from dataclasses import dataclass
 
-from mirage.commands.builtin.utils.operands import split_readable
+from mirage.commands.builtin.utils.operands import (
+    names_output,
+    split_readable,
+)
 from mirage.commands.builtin.utils.stream import (
     resolve_source,
     stdin_stat,
@@ -18,7 +21,7 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.constants import OPERAND, REFUSED
-from mirage.commands.spec.flag_view import FlagView, typed_text
+from mirage.commands.spec.flag_view import FlagView, typed_values
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import word_refusal_error
 from mirage.commands.spec.word_choice import WordMatch, match_word
@@ -76,24 +79,6 @@ def _method_word(option: str, value: str, allowed: tuple[str, ...]) -> str:
     return match.word
 
 
-def _typed_words(
-    occurrences: Sequence[tuple[str, FlagValue]],
-) -> list[tuple[str, str]]:
-    """The words uniq's option loop checks, in the order typed, a count
-    as its digits: a method option with no word (``-D``, a bare
-    ``--group``) has none to check.
-
-    Args:
-        occurrences (Sequence[tuple[str, FlagValue]]): the options and
-            operands read.
-    """
-    return [
-        (name, typed_text(value))
-        for name, value in occurrences
-        if not isinstance(value, bool)
-    ]
-
-
 def _engine_refusal(typed: Sequence[tuple[str, str]]) -> StreamRefusal | None:
     """What the uniq engine refuses of the typed words, read in order.
 
@@ -129,7 +114,7 @@ async def loop_refusal(
             when nothing before the word is refused.
     """
     fl = FlagView(ctx.flags, spec=SPECS["uniq"])
-    typed = _typed_words(fl.occurrences_before(refusals[0][0], *_TYPED))
+    typed = typed_values(fl.occurrences_before(refusals[0][0], *_TYPED))
     refusal = _engine_refusal([*typed, (REFUSED, "")])
     if refusal is None:
         return None
@@ -144,7 +129,7 @@ def _words(fl: FlagView, operands: Sequence[str]) -> list[tuple[str, str]]:
         fl (FlagView): the uniq flag view.
         operands (Sequence[str]): the operands as typed.
     """
-    typed = _typed_words(fl.occurrences(*_TYPED))
+    typed = typed_values(fl.occurrences(*_TYPED))
     if all(name != OPERAND for name, _ in typed):
         typed += [(OPERAND, word) for word in operands]
     return typed
@@ -304,21 +289,14 @@ async def uniq_generic(
     return output, IOResult()
 
 
-def _names_output(operands: Sequence[str | PathSpec]) -> bool:
-    return len(operands) > 1 or any(
-        isinstance(w, PathSpec) and w.pattern is not None for w in operands
-    )
-
-
 def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
-    """A uniq line writes its second operand, which a pattern the
-    backend expands may name too; a quoted name is no pattern.
+    """A uniq line writes its second operand.
 
     Args:
         fl (FlagView): spec-validated view over the raw flag kwargs.
         operands (Sequence[str | PathSpec]): the line's operands.
     """
-    return LineFacts(writes=_names_output(operands))
+    return LineFacts(writes=names_output(operands))
 
 
 __all__ = ["facts", "engine_config", "uniq_flags", "uniq_generic"]

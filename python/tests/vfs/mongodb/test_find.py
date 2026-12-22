@@ -78,12 +78,12 @@ def _fake_cluster():
         yield
 
 
-async def _run(paths: list[PathSpec], *texts: str, **flags) -> list[str]:
+async def _run(paths: list[PathSpec], *texts: str) -> list[str]:
     accessor = MongoDBAccessor(
         config=MongoDBConfig(uri="mongodb://localhost:27017")
     )
     ws = Workspace({MOUNT + "/": vfs_over(MongoDBVFS, accessor)})
-    data, _io = await run_on_mount(ws, "find", paths, texts, flags)
+    data, _io = await run_on_mount(ws, "find", paths, texts)
     return data.decode().splitlines()
 
 
@@ -93,11 +93,11 @@ async def test_sizeless_rendered_files_count_as_size_zero():
     # -size (what find sees over FUSE, which reports 0 before a file is
     # opened), while a directory is DIR_SIZE bytes: +1 keeps only the
     # directories and -1k only the files.
-    assert await _run([_spec(MOUNT)], size="+1") == await _run(
-        [_spec(MOUNT)], type="d"
+    assert await _run([_spec(MOUNT)], "-size", "+1") == await _run(
+        [_spec(MOUNT)], "-type", "d"
     )
-    assert await _run([_spec(MOUNT)], size="-1k") == await _run(
-        [_spec(MOUNT)], type="f"
+    assert await _run([_spec(MOUNT)], "-size", "-1k") == await _run(
+        [_spec(MOUNT)], "-type", "f"
     )
 
 

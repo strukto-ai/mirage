@@ -12,10 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, one, route } from '../../engine/index.ts'
+import { all, isObject, obj, one, route } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Handler, Route, Reply } from '../../engine/index.ts'
 import { DEFAULT_PAGE_SIZE } from './config.ts'
-import { asObject, floatOf, intOf, memoryJson, scoredJson } from './wire.ts'
+import { floatOf, intOf, memoryJson, scoredJson } from './wire.ts'
 import type { MemoryRow } from './wire.ts'
 
 const MEMORY =
@@ -32,10 +32,6 @@ interface SqlPredicate {
 }
 
 type ParsedFilter = { kind: 'empty' } | { kind: 'invalid' } | { kind: 'sql'; where: SqlPredicate }
-
-function isRecord(value: JsonValue | undefined): value is Record<string, JsonValue> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function invalidFilters(): Reply {
   return { status: 400, body: { detail: 'Invalid filters' } }
@@ -60,7 +56,7 @@ function compileFilterNode(
   params: string[],
 ): string | null {
   budget.nodes += 1
-  if (depth > MAX_FILTER_DEPTH || budget.nodes > MAX_FILTER_NODES || !isRecord(raw)) return null
+  if (depth > MAX_FILTER_DEPTH || budget.nodes > MAX_FILTER_NODES || !isObject(raw)) return null
   const entries = Object.entries(raw)
   if (entries.length === 0) return null
   const clauses: string[] = []
@@ -88,7 +84,7 @@ function compileFilterNode(
 
 function parseFilters(raw: JsonValue | undefined): ParsedFilter {
   if (raw === undefined || raw === null) return { kind: 'empty' }
-  if (!isRecord(raw)) return { kind: 'invalid' }
+  if (!isObject(raw)) return { kind: 'invalid' }
   if (Object.keys(raw).length === 0) return { kind: 'empty' }
   const params: string[] = []
   const clause = compileFilterNode(raw, 0, { nodes: 0 }, params)
@@ -127,7 +123,7 @@ function ping(): Reply {
 }
 
 async function listMemories(ctx: Ctx): Promise<Reply> {
-  const body = asObject(ctx.json())
+  const body = obj(ctx.json())
   const page = parsePositiveIntParam(ctx.query.get('page'), 1)
   const size = parsePositiveIntParam(ctx.query.get('page_size'), DEFAULT_PAGE_SIZE)
   if (page === null || size === null) return invalidPagination()
@@ -145,7 +141,7 @@ async function listMemories(ctx: Ctx): Promise<Reply> {
 }
 
 async function searchMemories(ctx: Ctx): Promise<Reply> {
-  const body = asObject(ctx.json())
+  const body = obj(ctx.json())
   const rows = scoped(ctx, body)
   if (!Array.isArray(rows)) return rows
   const query = typeof body.query === 'string' ? body.query.toLowerCase() : ''

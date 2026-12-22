@@ -26,7 +26,6 @@ from mirage.core.generic.types import (
     Count,
     Effects,
     Empty,
-    FindArgs,
     FindEntry,
     Ids,
     Lname,
@@ -844,54 +843,6 @@ def emit_start_path(
     results.append(start_key)
     if reached is not None:
         reached.extend(found)
-
-
-def build_tree(
-    *,
-    name: str | None = None,
-    iname: str | None = None,
-    path_pattern: str | None = None,
-    type: str | None = None,
-    name_exclude: str | None = None,
-    or_names: list[str] | None = None,
-    empty: bool = False,
-) -> PredNode:
-    kids: list[PredNode] = []
-    if or_names:
-        kids.append(Or([Name(pat) for pat in or_names]))
-    elif name is not None:
-        kids.append(Name(name))
-    if iname is not None:
-        kids.append(Name(iname, icase=True))
-    if path_pattern is not None:
-        kids.append(Path(path_pattern))
-    if type in ("file", "directory"):
-        type = "f" if type == "file" else "d"
-    if type is not None:
-        kids.append(Type(type))
-    if name_exclude is not None:
-        kids.append(Not(Name(name_exclude)))
-    if empty:
-        kids.append(Empty())
-    if not kids:
-        return TrueNode()
-    if len(kids) == 1:
-        return kids[0]
-    return And(kids)
-
-
-def args_to_tree(args: FindArgs) -> PredNode:
-    if args.tree is not None:
-        return args.tree
-    return build_tree(
-        name=args.name,
-        iname=args.iname,
-        path_pattern=args.path_pattern,
-        type=args.type,
-        name_exclude=args.name_exclude,
-        or_names=args.or_names,
-        empty=args.empty,
-    )
 
 
 def unrespell_raw(row: str, virtual: str, raw: str) -> str:

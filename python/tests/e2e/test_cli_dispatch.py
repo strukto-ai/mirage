@@ -32,10 +32,9 @@ from mirage.policy.match import Outcome
 from mirage.runtime.js.quickjs import QUICKJS_HOME_ENV
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.runtime.types import ScriptSource
-from mirage.types import MountMode, PathSpec
+from mirage.types import Effect, MountMode, PathSpec
 from mirage.vfs.call import vfs_call
 from mirage.vfs.ram import RAMVFS
-from mirage.vfs.types import Effect
 
 
 class TokenConfig(BaseModel):

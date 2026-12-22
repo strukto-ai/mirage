@@ -20,7 +20,6 @@ KEYLESS_CLIENT_SOURCE = "mirage-keyless"
 # that may sit this long without a byte needs a pool that waits as long.
 DEFAULT_TIMEOUT = 150.0
 SEARCH_TIMEOUT = 60.0
-SEARCH_MAX_TIMEOUT = 120.0
 EXTRACT_TIMEOUT = 30.0
 SITE_TIMEOUT = 150.0
 RESEARCH_GET_TIMEOUT = 60.0

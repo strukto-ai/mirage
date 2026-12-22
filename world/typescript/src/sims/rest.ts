@@ -12,7 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { create, first, one, remove, route, select, transaction, update } from '../engine/index.ts'
+import {
+  create,
+  first,
+  isObject,
+  one,
+  remove,
+  route,
+  select,
+  transaction,
+  update,
+} from '../engine/index.ts'
 import type { Ctx, Cell, JsonValue, Reply, Route } from '../engine/index.ts'
 
 export type Fields = Record<string, JsonValue>
@@ -53,8 +63,7 @@ export function api(error: ErrorReply) {
 }
 
 export function fields(value: JsonValue | undefined): Fields {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    fail(400, 'Expected a JSON object')
+  if (!isObject(value)) fail(400, 'Expected a JSON object')
   return value
 }
 

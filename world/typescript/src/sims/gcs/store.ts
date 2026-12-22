@@ -67,7 +67,7 @@ function changeOne(db: Db, sql: string, ...params: (string | number | Uint8Array
 // client sends it straight back as `?generation=` on a delete, so it only has
 // to be stable and to look like a number. Minted off the engine clock rather than
 // Date.now() so a /reset that pins an epoch pins these too.
-export function nextGeneration(clock: Clock): string {
+function nextGeneration(clock: Clock): string {
   return String(clock.nowMs() * 1000)
 }
 

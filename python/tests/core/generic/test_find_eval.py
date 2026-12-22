@@ -1,7 +1,5 @@
 from mirage.core.generic.find_eval import (
-    args_to_tree,
     bind_tree,
-    build_tree,
     display_path,
     emit_start_path,
     evaluate,
@@ -22,7 +20,6 @@ from mirage.core.generic.types import (
     And,
     Effects,
     Empty,
-    FindArgs,
     FindEntry,
     Mtime,
     Name,
@@ -169,19 +166,6 @@ def test_empty_node():
     assert evaluate(Empty(), _entry(is_empty=True), Effects()) is True
     assert evaluate(Empty(), _entry(is_empty=False), Effects()) is False
     assert evaluate(Empty(), _entry(is_empty=None), Effects()) is False
-
-
-def test_build_tree_empty_adds_empty_node():
-    tree = build_tree(empty=True)
-    assert evaluate(tree, _entry(is_empty=True), Effects()) is True
-    assert evaluate(tree, _entry(is_empty=False), Effects()) is False
-
-
-def test_build_tree_empty_combined_with_type():
-    tree = build_tree(type="d", empty=True)
-    assert evaluate(tree, _entry(kind="d", is_empty=True), Effects()) is True
-    assert evaluate(tree, _entry(kind="d", is_empty=False), Effects()) is False
-    assert evaluate(tree, _entry(kind="f", is_empty=True), Effects()) is False
 
 
 def test_name_matches_glob():
@@ -338,55 +322,6 @@ def test_keep_applies_mindepth():
     assert keep(e, TrueNode(), min_depth=None) is True
     assert keep(e, TrueNode(), min_depth=1) is True
     assert keep(e, TrueNode(), min_depth=2) is False
-
-
-def test_args_to_tree_empty_args_is_true():
-    tree = args_to_tree(FindArgs())
-    assert evaluate(tree, _entry(), Effects()) is True
-
-
-def test_args_to_tree_name_and_type():
-    tree = args_to_tree(FindArgs(name="*.txt", type="f"))
-    assert evaluate(tree, _entry(kind="f"), Effects()) is True
-    assert evaluate(tree, _entry(name="a.md", kind="f"), Effects()) is False
-    assert evaluate(tree, _entry(kind="d"), Effects()) is False
-
-
-def test_args_to_tree_name_exclude_is_negated():
-    tree = args_to_tree(FindArgs(name_exclude="*.txt"))
-    assert evaluate(tree, _entry(name="a.txt"), Effects()) is False
-    assert evaluate(tree, _entry(name="a.md"), Effects()) is True
-
-
-def test_args_to_tree_or_names():
-    tree = args_to_tree(FindArgs(or_names=["*.md", "*.txt"]))
-    assert evaluate(tree, _entry(name="a.txt"), Effects()) is True
-    assert evaluate(tree, _entry(name="a.md"), Effects()) is True
-    assert evaluate(tree, _entry(name="a.rst"), Effects()) is False
-
-
-def test_args_to_tree_iname():
-    tree = args_to_tree(FindArgs(iname="*.txt"))
-    assert evaluate(tree, _entry(name="A.TXT"), Effects()) is True
-
-
-def test_build_tree_from_params_matches_args_to_tree():
-    tree = build_tree(name="*.txt", type="f")
-    assert evaluate(tree, _entry(kind="f"), Effects()) is True
-    assert evaluate(tree, _entry(kind="d"), Effects()) is False
-
-
-def test_build_tree_file_directory_string_aliases():
-    assert (
-        evaluate(build_tree(type="file"), _entry(kind="f"), Effects()) is True
-    )
-    assert (
-        evaluate(build_tree(type="file"), _entry(kind="d"), Effects()) is False
-    )
-    assert (
-        evaluate(build_tree(type="directory"), _entry(kind="d"), Effects())
-        is True
-    )
 
 
 def test_path_matches_display_path():

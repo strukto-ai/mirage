@@ -21,7 +21,6 @@ export const config = parseConfig({
   tenantKind: 'pk-column',
 })
 
-export const DEFAULT_BRANCH = 'main'
 export const DEFAULT_LOGIN = 'integ-user'
 // The account the one GitHub App installation is on. Not DEFAULT_LOGIN, so a
 // line that reads its owner off the installation shows it did not ask /user.

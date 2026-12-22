@@ -24,7 +24,14 @@ from mirage.core.dev.constants import ZERO_CHUNK_SIZE
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import is_aborting
 from mirage.io.cooperative import chunks
-from mirage.io.stream import OutputStream, close_quietly, drain, slice_stream
+from mirage.io.stream import (
+    OutputStream,
+    async_chain,
+    close_quietly,
+    counted,
+    drain,
+    slice_stream,
+)
 from mirage.io.types import ByteSource, OpenedStat, OpReport
 from mirage.machine.sync.errors import SyncModeNotImplementedError
 from mirage.runtime.types import DispatchFn
@@ -190,16 +197,8 @@ async def write_description(
             file.source.lines.position if file.source is not None else 0
         )
         parts = chunks(data)
-        step = await anext(parts, None)
-        moved = 0
-
-        async def counted() -> AsyncIterator[bytes]:
-            nonlocal step, moved
-            while step is not None:
-                moved += len(step)
-                yield step
-                step = await anext(parts, None)
-
+        first = await anext(parts, None)
+        moved = [0]
         report = OpReport()
         try:
             if isinstance(data, bytes):
@@ -211,22 +210,22 @@ async def write_description(
                         offset=start,
                         report=report,
                     )
-                moved = len(data)
-            elif step is not None:
+                moved = [len(data)]
+            elif first is not None:
                 await dispatch(
                     "pwrite",
                     file.where,
-                    data=counted(),
+                    data=counted(async_chain([first, parts]), moved),
                     offset=start,
                     report=report,
                 )
         except BaseException:
-            moved = min(moved, report.bytes or 0)
+            moved = [min(moved[0], report.bytes or 0)]
             raise
         finally:
             await parts.aclose()
-            if moved:
-                file.offset = start + moved
+            if moved[0]:
+                file.offset = start + moved[0]
                 if file.source is not None:
                     content, _ = await dispatch(
                         "read", file.where, stream=True
@@ -477,20 +476,14 @@ async def create_counted(
     if isinstance(data, bytes):
         await create_file(dispatch, session, scope, data, append=append)
         return len(data)
-    size = 0
-
-    async def counted() -> AsyncIterator[bytes]:
-        nonlocal size
-        async with aclosing(chunks(data)) as source:
-            async for part in source:
-                size += len(part)
-                yield part
-
+    size = [0]
     await create_file(
         dispatch,
         session,
         scope,
-        OutputStream(counted(), partial(close_quietly, data)),
+        OutputStream(
+            counted(chunks(data), size), partial(close_quietly, data)
+        ),
         append=append,
     )
-    return size
+    return size[0]

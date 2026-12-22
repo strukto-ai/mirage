@@ -21,8 +21,7 @@ T = TypeVar("T")
 class FileTable(Generic[T]):
     """Open handles by integer id.
 
-    The table every encoder used to hand-roll beside its handle type:
-    ids are dense from ``first_id`` upward and never reused within a
+    Ids are dense from ``first_id`` upward and never reused within a
     run. Generic because the entries differ (a wasi fd table holds
     directory and stdio entries beside file handles, a FUSE core holds
     its kernel-dialect handle), while the bookkeeping never does.

@@ -35,7 +35,7 @@ import { OP_LOG_RECORDS } from './constants.ts'
 // backends that record one stamp no token.
 // `truncate` would also need its record's `bytes` corrected before it
 // could join: it reports 0 while its token describes `length` bytes, so
-// the size check in `writtenVerdict` would refuse every one.
+// the size check in the dispatcher's `keepWritten` would refuse every one.
 export const READ_FINGERPRINT_OPS: ReadonlySet<string> = new Set(['read'])
 export const WRITE_FINGERPRINT_OPS: ReadonlySet<string> = new Set(['write'])
 

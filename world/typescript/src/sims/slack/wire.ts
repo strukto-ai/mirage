@@ -12,8 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Ctx, JsonValue } from '../../engine/index.ts'
+import type { Ctx, Headers, JsonValue } from '../../engine/index.ts'
 import { BOT_USER_ID } from './config.ts'
+import { hasBearer, headerOf, obj } from '../../engine/index.ts'
 
 export interface Reaction {
   name: string
@@ -67,9 +68,7 @@ export interface FileRow {
 // mirage's own client reads with the first, so a read method takes both.
 export function argsOf(ctx: Ctx): URLSearchParams {
   const out = new URLSearchParams(ctx.query)
-  const raw = ctx.headers['content-type']
-  const type = Array.isArray(raw) ? raw[0] : raw
-  if (type !== undefined && type.startsWith('application/x-www-form-urlencoded')) {
+  if (isFormUrlEncoded(ctx.headers)) {
     for (const [key, value] of new URLSearchParams(ctx.body.toString('utf8'))) {
       out.append(key, value)
     }
@@ -80,36 +79,24 @@ export function argsOf(ctx: Ctx): URLSearchParams {
 // A write's arguments, which Slack also takes as a JSON body.
 export function fieldsOf(ctx: Ctx): Record<string, JsonValue> {
   const out: Record<string, JsonValue> = Object.fromEntries(argsOf(ctx))
-  const raw = ctx.headers['content-type']
-  const type = Array.isArray(raw) ? raw[0] : raw
+  const type = headerOf(ctx.headers, 'content-type')
   return type?.startsWith('application/json') === true ? { ...out, ...obj(ctx.json()) } : out
 }
 
-function isFormUrlEncoded(headers: Record<string, string | string[] | undefined>): boolean {
-  const type = headers['content-type']
-  const contentType = Array.isArray(type) ? type[0] : type
-  return contentType?.startsWith('application/x-www-form-urlencoded') ?? false
+function isFormUrlEncoded(headers: Headers): boolean {
+  const type = headerOf(headers, 'content-type')
+  return type?.startsWith('application/x-www-form-urlencoded') ?? false
 }
 
-export function requestTokenReadsBody(
-  headers: Record<string, string | string[] | undefined>,
-  url: URL,
-): boolean {
-  const auth = headers.authorization
-  const header = Array.isArray(auth) ? auth[0] : auth
-  if (header?.startsWith('Bearer ')) return false
+export function requestTokenReadsBody(headers: Headers, url: URL): boolean {
+  if (headerOf(headers, 'authorization')?.startsWith('Bearer ')) return false
   if (url.searchParams.get('token') !== null) return false
   return isFormUrlEncoded(headers)
 }
 
-export function requestToken(
-  headers: Record<string, string | string[] | undefined>,
-  url: URL,
-  body: Buffer,
-): string | undefined {
-  const auth = headers.authorization
-  const header = Array.isArray(auth) ? auth[0] : auth
-  if (header?.startsWith('Bearer ')) return header.slice(7)
+export function requestToken(headers: Headers, url: URL, body: Buffer): string | undefined {
+  const auth = headerOf(headers, 'authorization')
+  if (auth?.startsWith('Bearer ')) return auth.slice(7)
   return (
     url.searchParams.get('token') ??
     (isFormUrlEncoded(headers)
@@ -289,20 +276,10 @@ export const CUSTOM_EMOJI: Record<string, JsonValue> = {
   partyparrot: 'alias:parrot',
 }
 
-export function obj(v: JsonValue | undefined): Record<string, JsonValue> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : {}
-}
-
-export function str(v: JsonValue | undefined): string {
-  return typeof v === 'string' ? v : ''
-}
-
 // Every write refuses an anonymous caller, which is what the vendor does and
 // what makes the mount's token configuration load-bearing.
 export function authed(ctx: Ctx): boolean {
-  const raw = ctx.headers.authorization
-  const one = Array.isArray(raw) ? raw[0] : raw
-  return one !== undefined && one.startsWith('Bearer ') && one.slice(7) !== ''
+  return hasBearer(ctx.headers)
 }
 
 // As `authed`, for a write that also takes its arguments as a form, whose token

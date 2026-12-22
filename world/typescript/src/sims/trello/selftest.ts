@@ -16,15 +16,7 @@ import { deepStrictEqual } from 'node:assert'
 import { start } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import { trelloSim } from './sim.ts'
-
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`trello selftest failed: ${name} ${detail}`)
-}
+import { check, passed } from '../../testkit.ts'
 
 async function getRaw(endpoint: string, path: string): Promise<{ status: number; text: string }> {
   const response = await fetch(`${endpoint}${path}`)
@@ -481,7 +473,7 @@ async function main(): Promise<void> {
     await checkFilters(started.endpoint)
     await checkCardActions(started.endpoint)
     await checkSearch(started.endpoint)
-    process.stdout.write(`trello selftest: ${String(checks)} checks passed\n`)
+    passed('trello')
   } finally {
     await started.close()
   }

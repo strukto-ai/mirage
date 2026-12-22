@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.vfs.types import Effect
+from mirage.types import Effect
 
 WALK_LIMIT = 1000
 

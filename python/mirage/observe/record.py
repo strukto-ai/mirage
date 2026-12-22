@@ -36,7 +36,8 @@ from mirage.utils.key_prefix import under_path
 # backends that record one stamp no token.
 # `truncate` would also need its record's `bytes` corrected before it
 # could join: it reports 0 while its token describes `length` bytes, so
-# the size check in `written_verdict` would refuse every one.
+# the size check in the dispatcher's `_keep_written` would refuse every
+# one.
 READ_FINGERPRINT_OPS = frozenset({"read"})
 WRITE_FINGERPRINT_OPS = frozenset({"write"})
 

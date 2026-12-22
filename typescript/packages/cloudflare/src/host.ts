@@ -194,11 +194,6 @@ export function cloudflareHost(): ServerHost {
     loadProfile: (profile) => loadProfilePolicy(profile, CONFIG),
     stateStore: () => state,
     daemonId: () => Promise.resolve(daemon),
-    quoteName: (name) =>
-      encodeURIComponent(name).replace(
-        /[!'()*]/g,
-        (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-      ),
     reservedIds: new Set(['', '.', '..']),
     watchNetwork,
     mountKernel: () => Promise.reject(new Error('a Cloudflare host has no kernel mounts')),

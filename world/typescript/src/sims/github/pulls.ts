@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { first, insert, select, update } from '../../engine/index.ts'
+import { arr, first, insert, obj, select, update } from '../../engine/index.ts'
 import { type Db } from './store.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { API_PREFIXES, DEFAULT_LOGIN } from './config.ts'
@@ -149,7 +149,7 @@ function headBranch(row: PullRow): string {
 // The repository a pull request's head lives in: this one, or the fork in its
 // network the row names by seq, or whose owner an `owner:` head names. Null
 // when that repository is gone, as GitHub then reports the head's repo.
-export async function headRepoOf(
+async function headRepoOf(
   ctx: { sql: Db; tenant: string },
   repo: RepoRow,
   row: PullRow,
@@ -231,8 +231,7 @@ export async function pullJson(
     ref,
     sha,
     user: { login: owner },
-    repo:
-      at === null ? null : { id: at.seq + 1, ...record(await repoJson(ctx.sql, ctx.tenant, at)) },
+    repo: at === null ? null : { id: at.seq + 1, ...obj(await repoJson(ctx.sql, ctx.tenant, at)) },
   })
   return {
     number: row.number,
@@ -256,7 +255,7 @@ export async function pullJson(
 async function pullDetail(ctx: Ctx, repo: RepoRow, row: PullRow): Promise<JsonValue> {
   const { range } = await pullState(ctx, repo, row)
   return {
-    ...record(await pullJson(ctx, repo, row)),
+    ...obj(await pullJson(ctx, repo, row)),
     merged: row.merged,
     mergeable: true,
     commits: range.ahead.length,
@@ -264,10 +263,6 @@ async function pullDetail(ctx: Ctx, repo: RepoRow, row: PullRow): Promise<JsonVa
     deletions: range.changes.reduce((n, c) => n + c.deletions, 0),
     changed_files: range.changes.length,
   }
-}
-
-function record(value: JsonValue): Record<string, JsonValue> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {}
 }
 
 export async function pullRow(
@@ -806,12 +801,12 @@ async function createReview(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const refusal = row.user === DEFAULT_LOGIN ? OWN_REVIEW_REFUSALS[event] : undefined
   if (refusal !== undefined) return unprocessable(refusal)
   const pull = await pullState(ctx, repo, row)
-  const asked = Array.isArray(body.comments) ? body.comments : []
+  const asked = arr(body.comments)
   const comments: Array<Placement & { body: string; inReplyTo: number }> = []
   for (const spec of asked) {
-    const placed = place(pull, record(spec))
+    const placed = place(pull, obj(spec))
     if (placed === null) return unprocessable(OFF_THE_DIFF)
-    comments.push({ ...placed, body: str(record(spec), 'body'), inReplyTo: 0 })
+    comments.push({ ...placed, body: str(obj(spec), 'body'), inReplyTo: 0 })
   }
   const commitId = reviewedCommit(pull, body)
   if (commitId === null) {
@@ -842,7 +837,7 @@ async function requestReviewers(ctx: Ctx, repo: RepoRow): Promise<Reply> {
   const row = await found(ctx, repo)
   if (row === null) return fail(404, 'Not Found')
   const asked = jsonBodyOf(ctx).reviewers
-  const logins = Array.isArray(asked) ? asked.filter((l): l is string => typeof l === 'string') : []
+  const logins = arr(asked).filter((l): l is string => typeof l === 'string')
   if (logins.includes(row.user)) {
     return fail(422, 'Review cannot be requested from pull request author.')
   }

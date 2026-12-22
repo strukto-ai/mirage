@@ -16,6 +16,7 @@ import { createHmac } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
 import { resolve } from 'node:path'
+import type * as Ssh2Mod from 'ssh2'
 import type {
   AnyAuthMethod,
   BaseAgent,
@@ -40,6 +41,15 @@ const HOST_KEY_ALGORITHMS: ServerHostKeyAlgorithm[] = [
   'ssh-rsa',
   'ssh-dss',
 ]
+
+/**
+ * ssh2's whole export. It is CommonJS, and Node names only some of what it
+ * exports (`Client`, `createAgent`, not `utils`); `default` holds all of it.
+ */
+async function loadSsh2(): Promise<typeof Ssh2Mod> {
+  const mod = await import('ssh2')
+  return 'default' in mod ? mod.default : mod
+}
 
 /**
  * Shared SSH connection and authentication options for the VFS and runtime.
@@ -155,8 +165,7 @@ async function knownHostKeys(
   name: string,
   port: number,
 ): Promise<{ trusted: Buffer[]; revoked: Buffer[] }> {
-  const ssh2 = await import('ssh2')
-  const { utils } = 'default' in ssh2 ? (ssh2.default as typeof ssh2) : ssh2
+  const { utils } = await loadSsh2()
   const entries = (await readFile(path))
     .toString()
     .split(/\r?\n/)
@@ -232,7 +241,7 @@ async function agentFor(socket: string, publicPath: string): Promise<string | Ba
     logger.debug?.(`offering every agent key, no ${publicPath}`)
     return socket
   }
-  const ssh2 = await import('ssh2')
+  const ssh2 = await loadSsh2()
   const own = ssh2.utils.parseKey(text)
   if (own instanceof Error) throw new Error(`${publicPath}: ${own.message}`)
   const blob = own.getPublicSSH()

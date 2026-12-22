@@ -14,17 +14,8 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { BUILTIN_GROUP, GROUP_TIER } from './constants.ts'
-import { BuiltinGroup, BuiltinTier, ShellBuiltin } from './types.ts'
-
-describe('BuiltinTier', () => {
-  it('names the two tiers', () => {
-    expect(BuiltinTier.GRAMMAR).toBe('grammar')
-    expect(BuiltinTier.TOOL).toBe('tool')
-    expect(GROUP_TIER.get(BuiltinGroup.WORKING_DIRECTORY)).toBe(BuiltinTier.GRAMMAR)
-    expect(GROUP_TIER.get(BuiltinGroup.INTERPRETERS)).toBe(BuiltinTier.TOOL)
-  })
-})
+import { BUILTIN_GROUP } from './constants.ts'
+import { BuiltinGroup, ShellBuiltin } from './types.ts'
 
 describe('BuiltinGroup', () => {
   it('has one row per ShellBuiltin', () => {
@@ -33,8 +24,7 @@ describe('BuiltinGroup', () => {
     for (const g of BUILTIN_GROUP.values()) expect(groups.has(g)).toBe(true)
   })
 
-  it('gives every group a tier and a member', () => {
-    expect(new Set(GROUP_TIER.keys())).toEqual(new Set(Object.values(BuiltinGroup)))
+  it('gives every group a member', () => {
     expect(new Set(BUILTIN_GROUP.values())).toEqual(new Set(Object.values(BuiltinGroup)))
   })
 
@@ -42,7 +32,5 @@ describe('BuiltinGroup', () => {
     expect(BuiltinGroup.WORKING_DIRECTORY).toBe('working-directory')
     expect(BUILTIN_GROUP.get(ShellBuiltin.CD)).toBe(BuiltinGroup.WORKING_DIRECTORY)
     expect(BUILTIN_GROUP.get(ShellBuiltin.KILL)).toBe(BuiltinGroup.JOB_CONTROL)
-    expect(GROUP_TIER.get(BuiltinGroup.JOB_CONTROL)).toBe(BuiltinTier.TOOL)
-    expect(GROUP_TIER.get(BuiltinGroup.OUTPUT)).toBe(BuiltinTier.GRAMMAR)
   })
 })

@@ -19,7 +19,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode } from '@struktoai/mirage-core/types'
 import { DiskRecordClient, loadPolicyFile, Workspace } from '@struktoai/mirage-node'
-import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
 import { DaemonConfigError } from './daemon_config.ts'
 import { MAX_SESSIONS } from './constants.ts'
 import {
@@ -46,13 +45,6 @@ import type { Policy } from '@struktoai/mirage-core/policy/base'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
 import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
 import type { CommandContext, VfsContext } from '@struktoai/mirage-core/policy/types'
-
-describe('newWorkspaceId', () => {
-  it('mints canonical UUIDv7 ids', () => {
-    const id = newWorkspaceId()
-    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
-  })
-})
 
 describe('resolvePolicyFile', () => {
   it('reads an absolute policy_file as written, a relative one next to config.toml', async () => {

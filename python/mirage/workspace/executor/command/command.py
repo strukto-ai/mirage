@@ -70,8 +70,7 @@ from mirage.context.session_context import (
 )
 from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
-from mirage.io.stream import materialize
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, materialize
 from mirage.rs.find import FindExpr, parse_find
 from mirage.runtime.types import DispatchFn, RuntimeIdentity
 from mirage.shell.bytes import encode_text, utf8_locale
@@ -145,7 +144,6 @@ from mirage.workspace.executor.command.run import (
     follow_settled,
     nested_shell,
     run_on_mount,
-    scalar_find_flags,
 )
 from mirage.workspace.executor.command.types import (
     ExecuteNodeFn,
@@ -930,7 +928,6 @@ async def _run_single_mount(
 
     if find_expr is not None:
         texts = raw_argv[find_expr.start :]
-        flag_kwargs = scalar_find_flags(flag_kwargs)
         # The start points are the path words before the expression;
         # the spec's rest slot would otherwise read an -exec word as one.
         paths = find_start_points(
@@ -1337,7 +1334,6 @@ async def handle_command(
     def cli_context() -> CLIContext:
         return CLIContext(
             shell=nested_shell(execute_fn, session.session_id),
-            command_limits=registry.command_limits,
             ids=registry.ids,
             vfs=files,
             session=view,

@@ -549,5 +549,3 @@ export async function download(ctx: Ctx): Promise<Reply> {
   }
   return rangeReply(ctx.headers, fileBytes(file), file.mimetype)
 }
-
-export { channelById, channels }

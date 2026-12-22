@@ -557,13 +557,11 @@ class CacheManager:
         fabricates one ("assumed root-mounted") for any caller that
         does not know its mount, and ~50 sites take that default.
 
-        The earlier version inferred which convention had arrived by
-        comparing the two strings, which cannot be done: under a ``/d``
-        mount a mount-relative ``/d`` and an absolute ``/d`` are the
-        same characters naming different files. Inferring wrong is
-        quiet rather than loud -- a key one level off simply evicts
-        nothing -- which is why it survived. Deriving asks no question
-        that has no answer.
+        Which convention arrived cannot be told by comparing the two
+        strings: under a ``/d`` mount a mount-relative ``/d`` and an
+        absolute ``/d`` are the same characters naming different files,
+        and a wrong guess is quiet -- a key one level off simply evicts
+        nothing.
 
         Args:
             path (PathSpec): Path to key; only ``virtual`` is read.

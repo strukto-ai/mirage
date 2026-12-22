@@ -16,10 +16,16 @@ import asyncio
 import errno
 import logging
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Iterable, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import Any, Callable, overload
+from typing import Any, overload
 
 from mirage.commands.builtin.utils.backup import backup_control, backup_target
 from mirage.commands.builtin.utils.constants import DEFAULT_BACKUP_SUFFIX
@@ -3114,8 +3120,7 @@ async def _mirror_dirs(
     # Shortest first so a parent is created before its children. The name is
     # the tiebreak because `sorted` is stable and set iteration over strings
     # is PYTHONHASHSEED-dependent, so sibling directories of equal length
-    # used to come out in a different order run to run -- and in a different
-    # order from TypeScript, whose Set keeps insertion order.
+    # would otherwise come out in a different order run to run.
     for entry_mount in sorted(set(mounts), key=lambda p: (len(p), p)):
         if any(within(entry_mount, root) for root in blocked):
             continue

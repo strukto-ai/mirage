@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { NOT_FOUND_TYPES } from './constants.ts'
-import { ApiError } from '../api/errors.ts'
+import { ApiError, errorBody } from '../api/errors.ts'
+import { asObject, pickString } from '../../utils/records.ts'
 
 /** A >= 400 answer from the Airtable API, with its status and error type. */
 export class AirtableApiError extends ApiError {
@@ -42,18 +43,8 @@ export class AirtableApiError extends ApiError {
  * bare `{"error": "NOT_FOUND"}` for an unmatched route or a malformed id.
  */
 export function errorParts(text: string): [string | null, string | null] {
-  let data: unknown
-  try {
-    data = JSON.parse(text) as unknown
-  } catch {
-    return [null, null]
-  }
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) return [null, null]
-  const error = (data as { error?: unknown }).error
+  const { error } = errorBody(text)
   if (typeof error === 'string') return [error, null]
-  if (typeof error === 'object' && error !== null) {
-    const { type, message } = error as { type?: unknown; message?: unknown }
-    return [typeof type === 'string' ? type : null, typeof message === 'string' ? message : null]
-  }
-  return [null, null]
+  const fields = asObject(error)
+  return [pickString(fields, 'type'), pickString(fields, 'message')]
 }

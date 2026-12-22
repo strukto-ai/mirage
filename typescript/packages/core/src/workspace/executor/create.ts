@@ -23,7 +23,14 @@ import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { ZERO_CHUNK_SIZE } from '../../core/dev/constants.ts'
 import { isAborting, isFsError } from '../../errors/fs.ts'
 import { SyncModeNotImplementedError } from '../../machine/sync/errors.ts'
-import { closeQuietly, drain, OutputStream, sliceStream } from '../../io/stream.ts'
+import {
+  asyncChain,
+  closeQuietly,
+  counted,
+  drain,
+  OutputStream,
+  sliceStream,
+} from '../../io/stream.ts'
 import type { SessionState } from '../session/session.ts'
 import { hasAborted, makeAbortError } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -154,29 +161,24 @@ export async function writeDescription(
     }
     const start = file.offset + (file.source?.lines.position ?? 0)
     const parts = chunks(data)
-    let step = await parts.next()
-    let moved = 0
-    async function* counted(): AsyncGenerator<Uint8Array> {
-      while (step.done !== true) {
-        moved += step.value.byteLength
-        yield step.value
-        step = await parts.next()
-      }
-    }
+    const first = await parts.next()
+    const moved: [number] = [0]
     const report = new OpReport()
     try {
       if (data instanceof Uint8Array) {
         if (data.byteLength > 0) await dispatch('pwrite', file.where, [data, start], {}, report)
-        moved = data.byteLength
-      } else if (step.done !== true)
-        await dispatch('pwrite', file.where, [counted(), start], {}, report)
+        moved[0] = data.byteLength
+      } else if (first.done !== true) {
+        const body = counted(asyncChain([first.value, parts]), moved)
+        await dispatch('pwrite', file.where, [body, start], {}, report)
+      }
     } catch (err) {
-      moved = Math.min(moved, report.bytes ?? 0)
+      moved[0] = Math.min(moved[0], report.bytes ?? 0)
       throw err
     } finally {
       await parts.return?.()
-      if (moved > 0) {
-        file.offset = start + moved
+      if (moved[0] > 0) {
+        file.offset = start + moved[0]
         if (file.source !== null) {
           const content = (
             await dispatch('read', file.where, [], { stream: true })
@@ -333,21 +335,15 @@ async function createCounted(
     await createFile(dispatch, session, scope, data, append)
     return data.byteLength
   }
-  let size = 0
-  async function* counted(): AsyncGenerator<Uint8Array> {
-    for await (const part of chunks(data)) {
-      size += part.byteLength
-      yield part
-    }
-  }
+  const size: [number] = [0]
   await createFile(
     dispatch,
     session,
     scope,
-    new OutputStream(counted(), () => closeQuietly(data)),
+    new OutputStream(counted(chunks(data), size), () => closeQuietly(data)),
     append,
   )
-  return size
+  return size[0]
 }
 
 /** The stat of the file a redirect opened, as fstat answers it, null when

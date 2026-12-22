@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { singleQuote } from '../utils/quote.ts'
 import { encodeText } from './bytes.ts'
 
 const META = /[ \t\n!"$&'()*;<>?[\\\]^`{|}]|^[#~]|[=:]~/
@@ -26,10 +27,6 @@ const CONTROL_ESCAPES: Record<string, string> = {
   '\x1b': '\\E',
 }
 
-function quoted(word: string): string {
-  return "'" + word.replaceAll("'", "'\\''") + "'"
-}
-
 function controlEscape(char: string): string {
   return CONTROL_ESCAPES[char] ?? `\\${char.charCodeAt(0).toString(8).padStart(3, '0')}`
 }
@@ -42,7 +39,7 @@ function controlEscape(char: string): string {
  * letters included.
  */
 function traceQuote(word: string): string {
-  if (word === '' || META.test(word)) return quoted(word)
+  if (word === '' || META.test(word)) return singleQuote(word)
   const escaped = word.replace(CONTROL, controlEscape)
   return escaped === word ? word : `$'${escaped}'`
 }
@@ -77,8 +74,8 @@ export function traceArray(key: string, items: readonly string[], append: boolea
   const shown = items.map((item) => {
     const eq = item.indexOf(']=')
     return item.startsWith('[') && eq > 0
-      ? `[${quoted(item.slice(1, eq))}]=${quoted(item.slice(eq + 2))}`
-      : quoted(item)
+      ? `[${singleQuote(item.slice(1, eq))}]=${singleQuote(item.slice(eq + 2))}`
+      : singleQuote(item)
   })
   return encodeText(`+ ${key}${append ? '+=' : '='}(${shown.join(' ')})\n`)
 }

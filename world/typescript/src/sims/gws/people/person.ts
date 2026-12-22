@@ -17,7 +17,7 @@ import type { GwsState } from '../store/state.ts'
 import type { Person, PersonSource } from '../store/types.ts'
 import { asObj, asObjArr, asStr, isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { googleError } from '../wire/reply.ts'
+import { invalidArgument } from '../wire/reply.ts'
 
 const DOCS = 'https://developers.google.com/people/api/rest/v1'
 const MY_CONTACTS = 'contactGroups/myContacts'
@@ -90,13 +90,13 @@ export function readMask(
   const where = `Valid paths are documented at ${DOCS}/people/${updating ? 'updateContact' : 'get'}.`
   if (raw === '') {
     const what = name === 'readMask' ? name : `${name} mask`
-    return invalid(`${what} is required. Please specify one or more valid paths. ${where}`)
+    return invalidArgument(`${what} is required. Please specify one or more valid paths. ${where}`)
   }
   const paths = raw.split(',').map((p) => p.trim())
   const unknown = paths.find((p) => !(updating ? UPDATABLE : FIELDS).has(p))
   if (unknown !== undefined) {
     const mask = updating ? name : 'personFields'
-    return invalid(`Invalid ${mask} mask path: "${unknown}". ${where}`)
+    return invalidArgument(`Invalid ${mask} mask path: "${unknown}". ${where}`)
   }
   return new Set(paths)
 }
@@ -104,18 +104,14 @@ export function readMask(
 // The mask of a read of Other contacts, which hold few of the fields.
 export function otherMask(query: URLSearchParams): ReadonlySet<string> | Reply {
   if ((query.get('readMask') ?? '') === '') {
-    return invalid('readMask is required. Please specify one or more valid paths.')
+    return invalidArgument('readMask is required. Please specify one or more valid paths.')
   }
   const mask = readMask(query, 'readMask')
   if (!isMask(mask)) return mask
   const refused = [...mask].find((field) => !OTHER.has(field))
   return refused === undefined
     ? mask
-    : invalid(`Request field '${refused}' not allowed for other contacts read requests.`)
-}
-
-export function invalid(message: string): Reply {
-  return googleError(400, message, 'INVALID_ARGUMENT')
+    : invalidArgument(`Request field '${refused}' not allowed for other contacts read requests.`)
 }
 
 export function isMask(v: ReadonlySet<string> | Reply): v is ReadonlySet<string> {
@@ -235,7 +231,7 @@ export function writable(body: JsonObj): JsonObj {
   )
 }
 
-export function membership(group: string): JsonObj {
+function membership(group: string): JsonObj {
   return {
     contactGroupMembership: {
       contactGroupId: group.split('/')[1] ?? '',

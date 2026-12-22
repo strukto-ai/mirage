@@ -12,10 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import Enum, StrEnum
-from typing import Callable, NamedTuple
+from typing import NamedTuple
 
 from mirage.commands.config import AggregateFn, WalkScopeCharge
 from mirage.io import IOResult

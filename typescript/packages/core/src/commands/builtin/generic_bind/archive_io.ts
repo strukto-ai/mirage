@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { walkFind, type WalkFindDeps } from '../../../core/generic/find.ts'
+import type { PredNode } from '../../../core/generic/types.ts'
 import type { ChildMounts, MountView } from '../../../view/types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { FileType, type PathSpec, type StatFn } from '../../../types.ts'
@@ -45,8 +46,9 @@ function walkWith(
     if (findType === 'f') await beforeFullWalk(dispatch, p, command)
     const unreadable: string[] = []
     const paths: string[] = []
+    const tree: PredNode = { op: 'type', kind: findType }
     try {
-      for await (const run of walkFind(p, { unreadable, readdir, stat }, { type: findType })) {
+      for await (const run of walkFind(p, { unreadable, readdir, stat }, { tree })) {
         paths.push(...run)
       }
     } finally {

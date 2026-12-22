@@ -79,7 +79,7 @@ export function isIanaZone(name: string): boolean {
   }
 }
 
-export function zoneOffsetMs(instant: number, timeZone: string): number {
+function zoneOffsetMs(instant: number, timeZone: string): number {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     hour12: false,
@@ -106,12 +106,12 @@ export function zoneOffsetMs(instant: number, timeZone: string): number {
 // absolute instant. Two passes because the offset itself depends on the
 // instant: on a DST boundary the first guess lands in the wrong offset and
 // corrects on retry.
-export function wallClockMs(wall: number, timeZone: string): number {
+function wallClockMs(wall: number, timeZone: string): number {
   const once = wall - zoneOffsetMs(wall, timeZone)
   return wall - zoneOffsetMs(once, timeZone)
 }
 
-export function zonedMidnight(date: string, timeZone: string): number {
+function zonedMidnight(date: string, timeZone: string): number {
   const wall = parseDate(date)
   if (wall === null) throw new Error(`a stored all-day event is not a calendar date: ${date}`)
   return wallClockMs(wall, timeZone)

@@ -18,7 +18,14 @@ import type { Route } from '../../../engine/index.ts'
 import { createDriveItem, isWellFormedId } from '../drive/item.ts'
 import { asObj, asObjArr } from '../wire/json.ts'
 import { SLIDE_MIME } from '../wire/mime.ts'
-import { NOT_FOUND, googleError, idVerbOf, ok, unknownRoute } from '../wire/reply.ts'
+import {
+  googleError,
+  idVerbOf,
+  invalidArgument,
+  NOT_FOUND,
+  ok,
+  unknownRoute,
+} from '../wire/reply.ts'
 import { slidesBatchUpdate } from './batch.ts'
 import { fmtPage, fmtPresentation } from './page.ts'
 
@@ -39,7 +46,7 @@ export function slidesRoutes(): Route[] {
         // [A-Za-z0-9_-], which can hold the `__` a mount's filename uses.
         const given = typeof body.presentationId === 'string' ? body.presentationId : ''
         if (given !== '' && !isWellFormedId(given)) {
-          return googleError(400, 'Invalid presentation id.', 'INVALID_ARGUMENT')
+          return invalidArgument('Invalid presentation id.')
         }
         // A taken id is refused, as files.create refuses a pinned one, and a
         // minted id steps over one a caller pinned, so neither replaces a file.

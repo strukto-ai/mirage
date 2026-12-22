@@ -15,7 +15,8 @@
 import importlib
 import inspect
 import pkgutil
-from typing import Any, Callable, Iterator
+from collections.abc import Callable, Iterator
+from typing import Any
 
 import mirage.commands
 from mirage.commands.builtin.generic_bind.builders import BUILDERS

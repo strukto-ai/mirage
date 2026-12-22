@@ -17,19 +17,20 @@ import type { Evicted } from '../cache/index/config.ts'
 import { ListingCheckStore } from '../cache/index/ram.ts'
 import { enoent, isEnoent, isEnotdir, isMissingOp } from '../errors/fs.ts'
 import {
+  Effect,
   FileChangeKind,
   FileStat,
   FileType,
   ListingVersion,
   PathSpec,
   ReadPolicy,
+  Target,
 } from '../types.ts'
 import { mountKey } from '../utils/key_prefix.ts'
 import { ancestors } from '../utils/path.ts'
 import { rstripSlash } from '../utils/slash.ts'
 import { BaseVFS } from '../vfs/base.ts'
 import { callNames, declaredCalls } from '../vfs/call.ts'
-import { Effect, Target } from '../vfs/types.ts'
 import type { MountEntry } from './mount/mount.ts'
 import type { Namespace } from './mount/namespace/namespace.ts'
 import { getLogger } from '../utils/log.ts'
@@ -209,30 +210,14 @@ export class Reconciler {
   // fingerprint at all -- or no stat at all -- cannot be verified, so the
   // copy is dropped and the caller re-reads.
   //
-  // supportsSnapshot deliberately does not appear here. It used to
-  // short-circuit this function, dropping every cached copy on a resource
-  // that declares it false. That is a proxy for "the stat carries no content
-  // token", and it is the wrong one: box and dropbox stamp a fingerprint
-  // without setting the flag (as does ssh on the python side, whose roster
-  // differs here), so the shortcut threw away entries this probe can
-  // verify. The backends that really cannot be checked are answered by
-  // probe's own UNKNOWN arm, one stat later.
+  // supportsSnapshot deliberately does not appear here: it is no proxy for
+  // "the stat carries no content token", since box and dropbox stamp a
+  // fingerprint without setting the flag (as does ssh on the python side,
+  // whose roster differs here). The backends that really cannot be checked
+  // are answered by probe's own UNKNOWN arm, one stat later.
   async mayServeCached(mount: MountEntry, path: string): Promise<boolean> {
-    if (mount.read.policy !== ReadPolicy.FRESH) {
-      // Bounded: the store expires the entry on its own, except for one
-      // population it cannot. Nothing stamped a ttl before this policy
-      // existed, and setCachedLocked short-circuits a warm read rather
-      // than re-setting it, so a bound-less entry would never acquire one
-      // and never expire. Removing it -- not merely declining to serve it
-      // -- is what makes the cold read that follows stamp the bound;
-      // refusing alone would leave the entry in place and refetch on
-      // every read forever.
-      if (await this.cache.isUnbounded(path)) {
-        await this.cache.remove(path)
-        return false
-      }
-      return true
-    }
+    // Bounded: the store expires the entry at the bound it was stored with.
+    if (mount.read.policy !== ReadPolicy.FRESH) return true
     const verdict = await this.probeOrUnknown(mount, path)
     if (verdict === Verdict.GONE) throw enoent(path)
     return verdict === Verdict.FRESH

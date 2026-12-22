@@ -15,21 +15,21 @@
 import type { JsonValue, Reply } from '../../../engine/index.ts'
 import { touchNative } from '../drive/item.ts'
 import type { GwsState } from '../store/state.ts'
-import { asGrid, asObj, asStr } from '../wire/json.ts'
+import { asGrid, asStr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { NOT_FOUND, googleError, ok } from '../wire/reply.ts'
+import { invalidArgument, NOT_FOUND, ok } from '../wire/reply.ts'
 import { parseA1, rangeLabel } from './a1.ts'
 import { clearRange, rangeLabelFor, rangeValues, writeValues } from './grid.ts'
 
 export function unparseable(rangeStr: string): Reply {
-  return googleError(400, `Unable to parse range: ${rangeStr}`, 'INVALID_ARGUMENT')
+  return invalidArgument(`Unable to parse range: ${rangeStr}`)
 }
 
 // Google has no default for how written values are read.
 export function noInputOption(option: string | null): Reply | null {
   if (option !== null) return null
   const message = "'valueInputOption' is required but not specified"
-  return googleError(400, message, 'INVALID_ARGUMENT')
+  return invalidArgument(message)
 }
 
 // What a range holds; an empty one has no `values` at all.
@@ -130,8 +130,4 @@ export function batchClearValues(st: GwsState, id: string, ranges: string[]): Re
   for (const range of cleared) clearRange(range)
   touchNative(st, id)
   return ok({ spreadsheetId: id, clearedRanges })
-}
-
-export function valuesData(body: JsonObj): JsonObj[] {
-  return Array.isArray(body.data) ? body.data.map(asObj) : []
 }

@@ -63,7 +63,7 @@ describe('RAMWorkspaceStateStore', () => {
     expect((await store.loadMeta('a'))?.generation).toBe(2)
   })
 
-  it('casSetMeta treats a legacy record as generation 0', async () => {
+  it('casSetMeta treats a record without the field as generation 0', async () => {
     const store = new RAMWorkspaceStateStore()
     await store.casSetMeta('a', { workspace_id: 'a' }, 0)
     expect(

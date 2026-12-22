@@ -26,7 +26,7 @@ from mirage.commands.cli.builtin.gws.gmail.triage import triage
 from mirage.commands.config import Context
 from mirage.core.gmail.send import Extras
 from mirage.core.google.config import GoogleConfig
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 
 CONFIG = GoogleConfig(client_id="cid", refresh_token="rt")
 GMAIL = google_api_accessor(CONFIG)

@@ -20,12 +20,14 @@ from dulwich.objects import Blob
 from dulwich.repo import Repo
 
 from mirage.commands.cli.builtin.git.add import (
-    EXECUTABLE,
-    REGULAR,
-    SYMLINK,
     entry_mode,
     keep_addable,
     staged_entry,
+)
+from mirage.commands.cli.builtin.git.constants import (
+    EXECUTABLE,
+    REGULAR,
+    SYMLINK,
 )
 from mirage.commands.cli.builtin.git.ignore import IgnoreStack
 from mirage.policy import Deny, Policy, VfsContext

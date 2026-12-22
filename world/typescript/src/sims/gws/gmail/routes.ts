@@ -19,7 +19,7 @@ import type { GwsState } from '../store/state.ts'
 import type { GmailDraft, GmailLabel, GmailMessage } from '../store/types.ts'
 import { asObj, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { googleError, isReply, noContent, ok } from '../wire/reply.ts'
+import { googleError, invalidArgument, isReply, noContent, ok } from '../wire/reply.ts'
 import { listGmailDrafts, listGmailMessages } from './list.ts'
 import { namesAsker, sendMail, stampHeaders } from './deliver.ts'
 import { fmtLabel, listHistory, profile, relabel } from './history.ts'
@@ -45,7 +45,7 @@ function notFound(): Reply {
 function insert(ctx: GwsCtx): Reply {
   const body = asObj(ctx.json())
   const raw = asStr(body.raw)
-  if (raw === undefined) return googleError(400, MISSING_RAW, 'INVALID_ARGUMENT')
+  if (raw === undefined) return invalidArgument(MISSING_RAW)
   const threadId = asStr(body.threadId)
   const refused = refuseThread(ctx.db, threadId)
   if (refused !== null) return refused
@@ -77,7 +77,7 @@ function sentReply(msg: GmailMessage | Reply): Reply {
 function send(ctx: GwsCtx): Reply {
   const body = asObj(ctx.json())
   const raw = asStr(body.raw)
-  if (raw === undefined) return googleError(400, MISSING_RAW, 'INVALID_ARGUMENT')
+  if (raw === undefined) return invalidArgument(MISSING_RAW)
   const threadId = asStr(body.threadId)
   if (ctx.db.viewer !== undefined) {
     return sentReply(sendMail(ctx.db, parseRfc822(b64urlDecode(raw)), threadId))
@@ -108,7 +108,7 @@ function draftOf(st: GwsState, id: string): { draft: GmailDraft; msg: GmailMessa
 function draftMessage(st: GwsState, body: JsonObj): GmailMessage | Reply {
   const message = asObj(body.message)
   const raw = asStr(message.raw)
-  if (raw === undefined) return googleError(400, MISSING_RAW, 'INVALID_ARGUMENT')
+  if (raw === undefined) return invalidArgument(MISSING_RAW)
   const threadId = asStr(message.threadId)
   const refused = refuseThread(st, threadId)
   if (refused !== null) return refused
@@ -165,7 +165,7 @@ function sendOwnDraft(
 ): Reply {
   const raw = asStr(message?.raw)
   if (message !== undefined && raw === undefined) {
-    return googleError(400, MISSING_RAW, 'INVALID_ARGUMENT')
+    return invalidArgument(MISSING_RAW)
   }
   const mail = raw === undefined ? msg : parseRfc822(b64urlDecode(raw))
   const sent = sendMail(st, mail, message === undefined ? msg.threadId : asStr(message.threadId))
@@ -208,7 +208,7 @@ function labelOr404(ctx: GwsCtx): GmailLabel | Reply {
 // case, as Gmail checks it.
 function createLabel(ctx: GwsCtx): Reply {
   const name = asStr(asObj(ctx.json()).name) ?? ''
-  if (name.trim() === '') return googleError(400, 'Invalid label name', 'INVALID_ARGUMENT')
+  if (name.trim() === '') return invalidArgument('Invalid label name')
   if (labelByName(ctx.db, name) !== undefined) {
     return googleError(409, NAME_TAKEN, 'ALREADY_EXISTS')
   }
@@ -223,7 +223,7 @@ function renameLabel(ctx: GwsCtx): Reply {
   const label = labelOr404(ctx)
   if (isReply(label)) return label
   if (SYSTEM_LABELS.includes(label.id)) {
-    return googleError(400, 'Invalid update request', 'INVALID_ARGUMENT')
+    return invalidArgument('Invalid update request')
   }
   const name = asStr(asObj(ctx.json()).name)
   if (name !== undefined) {
@@ -241,7 +241,7 @@ function deleteLabel(ctx: GwsCtx): Reply {
   const label = labelOr404(ctx)
   if (isReply(label)) return label
   if (SYSTEM_LABELS.includes(label.id)) {
-    return googleError(400, 'Invalid delete request', 'INVALID_ARGUMENT')
+    return invalidArgument('Invalid delete request')
   }
   for (const msg of ctx.db.messages.values()) {
     msg.labelIds = msg.labelIds.filter((id) => id !== label.id)

@@ -171,9 +171,9 @@ class MirageFS:
         # macFUSE prefers this single entry point over chmod/chown/
         # truncate/utimens whenever it is implemented, and the FSKit shim
         # depends on it: createItem/createDirectory finalize the new item
-        # with a SETATTR (mode|uid|gid|crtime|flags), which used to hit a
-        # NULL slot and fail the whole create with ENOSYS after the file
-        # had already landed. Size changes route to truncate, mode, owner
+        # with a SETATTR (mode|uid|gid|crtime|flags), and a NULL slot
+        # fails the whole create with ENOSYS after the file has already
+        # landed. Size changes route to truncate, mode, owner
         # and times to setattr as chmod, chown and utimens do.
         size = changes.get("size")
         if isinstance(size, int):

@@ -1,4 +1,4 @@
-use crate::link::{Failure, Link, REPLY_WAIT, Sent};
+use crate::link::{Failure, Link, REPLY_WAIT, Sent, locked};
 use crate::proto::Frame;
 use crate::upper::Upper;
 use fuser::{
@@ -687,12 +687,6 @@ pub fn attrs_of(meta: &Metadata) -> Attrs {
 
 fn os(err: std::io::Error) -> Errno {
     Errno::from_i32(err.raw_os_error().unwrap_or(libc::EIO))
-}
-
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// `name` under `dir`, both workspace paths.

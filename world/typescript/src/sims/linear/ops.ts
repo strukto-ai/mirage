@@ -92,13 +92,13 @@ export function errorsReply(message: string, userPresentableMessage?: string): R
   return { status: 400, body: { errors: [{ message, ...extensions }] } }
 }
 
-export function asString(value: JsonValue | undefined): string | null {
+function asString(value: JsonValue | undefined): string | null {
   return typeof value === 'string' ? value : null
 }
 
 // An id read off the line. The old sim hashed it into a dict, so a list or a
 // dict raises and everything else that is not a string simply misses.
-export function idOf(value: JsonValue | undefined): string | null {
+function idOf(value: JsonValue | undefined): string | null {
   return asString(pyKey(value))
 }
 
@@ -106,13 +106,13 @@ export function idOf(value: JsonValue | undefined): string | null {
 // The old sim stored whatever it was handed and hashed each element only when
 // it rendered, so a list holding a number renders short and one holding a list
 // raises; both are the overlay's job, not the link table's.
-export function plainLabels(labelIds: JsonValue[]): string[] | null {
+function plainLabels(labelIds: JsonValue[]): string[] | null {
   return labelIds.every((v) => typeof v === 'string') ? (labelIds as string[]) : null
 }
 
 // Stage a supplied label list against both stores: the link table gets it when
 // every element is a string, and the overlay gets it otherwise.
-export async function applyLabels(
+async function applyLabels(
   ctx: Ctx,
   raw: RawMap,
   issueId: string,

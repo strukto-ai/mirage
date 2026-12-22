@@ -14,19 +14,9 @@
 
 import { route } from '../../engine/index.ts'
 import type { Ctx, Handler, Route, Reply } from '../../engine/index.ts'
+import { guarded, nextLink, selected, skipped, type Json } from '../graph.ts'
 import { PAGES_MAX_TOP, PAGES_TOP } from './config.ts'
-import {
-  QueryError,
-  badRequest,
-  expanded,
-  notFound,
-  pageOrder,
-  pageSize,
-  pick,
-  selected,
-  skipped,
-  type Json,
-} from './odata.ts'
+import { expanded, notFound, pageOrder, pageSize, pick } from './odata.ts'
 import { groupJson, notebookJson, pageHtml, pageJson, sectionJson } from './render.ts'
 import {
   groupById,
@@ -64,23 +54,9 @@ function page(ctx: Ctx, items: Json[], fallback: number | null, most: number | n
   const end = top === null ? items.length : skip + top
   const body: Json = { value: items.slice(skip, end) }
   if (end < items.length && ctx.query.get('$top') === null) {
-    const next = new URL(ctx.url.href)
-    next.pathname = `${ctx.runPrefix}${ctx.url.pathname}`
-    next.searchParams.set('$skip', String(end))
-    body['@odata.nextLink'] = next.toString()
+    body['@odata.nextLink'] = nextLink(ctx, end)
   }
   return { status: 200, body }
-}
-
-function guarded(handler: Handler): Handler {
-  return async (ctx) => {
-    try {
-      return await handler(ctx)
-    } catch (err: unknown) {
-      if (err instanceof QueryError) return badRequest(err)
-      throw err
-    }
-  }
 }
 
 // A notebook's or section group's children, expanded when asked.

@@ -12,17 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { spawn } from 'node:child_process'
-import type { ChildProcessByStdio } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Readable } from 'node:stream'
-import { ANNOUNCE_RE } from '../../engine/announce.ts'
 import { loadFixture, writeFixture } from '../../engine/fixture.ts'
 import type { JsonValue } from '../../engine/types.ts'
-import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
+import { fixtures } from '../../paths.ts'
 import { TOKEN } from './config.ts'
+import { eq, passed, serving, simOf } from '../../testkit.ts'
 
 type Obj = Record<string, JsonValue>
 
@@ -117,21 +114,6 @@ const PROBED: [string, string, Record<string, string>][] = [
   ],
 ]
 
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`hubspot selftest failed: ${name} ${detail}`)
-}
-
-function eq(name: string, got: JsonValue | undefined, want: JsonValue): void {
-  const a = JSON.stringify(got)
-  const b = JSON.stringify(want)
-  check(name, a === b, a === b ? '' : `got ${a} want ${b}`)
-}
-
 // The shared fixture with its first contact, Rosa Valdez, made last: a search
 // that answers in the order records were stored would still name her first.
 function fixtureRoot(): string {
@@ -145,43 +127,6 @@ function fixtureRoot(): string {
     records.push({ kind, id, properties, createdAt: at, updatedAt: at })
   writeFixture('hubspot', 'v1', root, { ...tables, records })
   return root
-}
-
-interface Sim {
-  child: ChildProcessByStdio<null, Readable, Readable>
-  endpoint: string
-}
-
-async function launch(root: string): Promise<Sim> {
-  const child = spawn(TSX, serveArgv('hubspot', '--port', '0', '--fixture-root', root), {
-    cwd: PACKAGE,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env },
-  })
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
-  const first = await new Promise<string>((ok, bad) => {
-    let out = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
-      out += d
-      const nl = out.indexOf('\n')
-      if (nl !== -1) ok(out.slice(0, nl))
-    })
-    child.on('exit', (code) => {
-      bad(new Error(`sim exited ${String(code)} before announcing\n${err}`))
-    })
-  })
-  try {
-    check('the sim announces its endpoint', ANNOUNCE_RE.test(first), first)
-  } catch (error) {
-    child.kill()
-    throw error
-  }
-  return { child, endpoint: first.split('=').slice(1).join('=') }
 }
 
 // The IDs a search's text finds, in the order the sim answers them.
@@ -558,13 +503,13 @@ async function activities(at: string): Promise<void> {
 }
 
 const root = fixtureRoot()
-const sim = await launch(root)
+const sim = await simOf(serving('hubspot', '--fixture-root', root))
 try {
   await text(sim.endpoint)
   await numbers(sim.endpoint)
   await phones(sim.endpoint)
   await activities(sim.endpoint)
-  process.stdout.write(`hubspot selftest: ${String(checks)} checks passed\n`)
+  passed('hubspot')
 } finally {
   sim.child.kill()
   rmSync(root, { recursive: true, force: true })

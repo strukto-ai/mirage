@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { compareCodePoints } from '../utils/sort.ts'
-import { BuiltinGroup, BuiltinTier, NodeType, ShellBuiltin } from './types.ts'
+import { BuiltinGroup, NodeType, ShellBuiltin } from './types.ts'
 
 // A word that reads as itself in an argument list: no quoting, expansion,
 // glob, brace or tilde character, ASCII only. Its fields are its text, so the
@@ -320,30 +320,9 @@ export const SHOPT_DEFAULTS: ReadonlyMap<string, boolean> = new Map([
   ['xpg_echo', false],
 ])
 
-export const GROUP_TIER: ReadonlyMap<BuiltinGroup, BuiltinTier> = new Map<
-  BuiltinGroup,
-  BuiltinTier
->([
-  [BuiltinGroup.WORKING_DIRECTORY, BuiltinTier.GRAMMAR],
-  [BuiltinGroup.VARIABLES, BuiltinTier.GRAMMAR],
-  [BuiltinGroup.SHELL_STATE, BuiltinTier.GRAMMAR],
-  [BuiltinGroup.CONDITIONS, BuiltinTier.GRAMMAR],
-  [BuiltinGroup.OUTPUT, BuiltinTier.GRAMMAR],
-  [BuiltinGroup.RUNNING_LINES, BuiltinTier.GRAMMAR],
-  [BuiltinGroup.NAME_LOOKUP, BuiltinTier.GRAMMAR],
-  [BuiltinGroup.CONTROL_FLOW, BuiltinTier.GRAMMAR],
-  [BuiltinGroup.ENVIRONMENT, BuiltinTier.TOOL],
-  [BuiltinGroup.MANUALS_AND_HISTORY, BuiltinTier.TOOL],
-  [BuiltinGroup.JOB_CONTROL, BuiltinTier.TOOL],
-  [BuiltinGroup.CLOCK, BuiltinTier.TOOL],
-  [BuiltinGroup.NESTED_SHELLS, BuiltinTier.TOOL],
-  [BuiltinGroup.INTERPRETERS, BuiltinTier.TOOL],
-  [BuiltinGroup.COMMAND_RUNNERS, BuiltinTier.TOOL],
-])
-
-// One row per ShellBuiltin. shell/types.test.ts pins that the rows cover
-// the enum, that every group is used, and that the tier sets below are
-// the rows' partition, so a new member has to be filed here on purpose.
+// One row per ShellBuiltin. constants.test.ts pins that the rows cover the
+// enum and that every group is used, so a new member has to be filed here
+// on purpose.
 export const BUILTIN_GROUP: ReadonlyMap<ShellBuiltin, BuiltinGroup> = new Map<
   ShellBuiltin,
   BuiltinGroup

@@ -20,6 +20,7 @@ import { insert, transaction } from './sql.ts'
 import type { Cell } from './sql.ts'
 import { TENANT_FIELD } from './tenant.ts'
 import type { JsonValue, TenantKind } from './types.ts'
+import { isObject } from './json.ts'
 
 export const SEQ_FIELD = 'seq'
 
@@ -38,10 +39,6 @@ export interface SeedOptions {
 }
 
 type Row = Record<string, JsonValue>
-
-function isRow(v: JsonValue): v is Row {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
 
 // A fixture's top-level key names a table, and the two spellings differ only
 // by case and an English plural, so the mapping is derived rather than
@@ -232,7 +229,7 @@ function add(
     })
     const rows = Array.isArray(value) ? value : [value]
     rows.forEach((item, at) => {
-      if (!isRow(item)) {
+      if (!isObject(item)) {
         throw new SeedError(`${table.name}.${key}[${String(at)}] is not an object`)
       }
       add(plan, child, item, at, under)
@@ -247,7 +244,7 @@ export function planFixture(
   fixture: JsonValue,
   opts: SeedOptions,
 ): SeedPlan {
-  if (!isRow(fixture)) throw new SeedError('fixture root must be an object')
+  if (!isObject(fixture)) throw new SeedError('fixture root must be an object')
   const roots = opts.roots ?? {}
   const plan: Building = {
     nests: nestsOf(tables),
@@ -262,18 +259,22 @@ export function planFixture(
     plan.named.add(table.name)
     const rows = Array.isArray(value) ? value : [value]
     rows.forEach((row, at) => {
-      if (!isRow(row)) throw new SeedError(`fixture ${key}[${String(at)}] is not an object`)
+      if (!isObject(row)) throw new SeedError(`fixture ${key}[${String(at)}] is not an object`)
       add(plan, table, row, at, {})
     })
   }
   return { inserts: plan.inserts, counts: plan.counts, named: [...plan.named] }
 }
 
-// How many rows of each table the plan made, sorted so the /reset response is
-// byte-stable.
+// Rows by table, in name order so the answer that lists them is byte-stable.
+export function sortedCounts(counts: Record<string, number>): Record<string, number> {
+  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1)))
+}
+
+// How many rows of each table the plan made.
 export function writePlan(db: DatabaseSync, plan: SeedPlan): Record<string, number> {
   for (const [table, row] of plan.inserts) insert(db, table, row)
-  return Object.fromEntries(Object.entries(plan.counts).sort(([a], [b]) => (a < b ? -1 : 1)))
+  return sortedCounts(plan.counts)
 }
 
 // The whole seeder: no per-entity code anywhere. A fixture is tables of rows,

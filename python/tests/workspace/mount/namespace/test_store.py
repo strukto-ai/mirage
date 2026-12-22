@@ -338,7 +338,7 @@ async def test_cas_stale_generation_rejected(store):
 
 
 @pytest.mark.asyncio
-async def test_cas_legacy_record_counts_as_generation_zero(store):
+async def test_cas_record_without_generation_counts_as_zero(store):
     await store.set("s", {"session_id": "s"})
     assert (
         await store.cas_set("s", {"session_id": "s", "generation": 1}, 0)

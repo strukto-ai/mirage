@@ -31,3 +31,11 @@ export function bomOf(data: Uint8Array): readonly [Uint8Array, string] | null {
   }
   return null
 }
+
+/** Percent-encode every byte but letters, digits and `-._~`, RFC 3986's unreserved characters. */
+export function percentEncoded(text: string): string {
+  return encodeURIComponent(text).replace(
+    /[!'()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  )
+}

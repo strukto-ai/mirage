@@ -114,8 +114,8 @@ export function handleSet(
       // `-o` takes a name rather than a letter, and a name bash does not
       // have is the one thing it refuses: exit 2, and the settings already
       // applied stay applied while the rest of the line is dropped.
-      // Without this a typo — or an option mirage has yet to wire, as
-      // `physical` once was — reads as success.
+      // Without this a typo, or an option mirage has yet to wire, reads as
+      // success.
       if (!SET_OPTION_NAMES.has(option)) {
         const err = encodeText(`${shellVoice()}set: ${option}: invalid option name\n`)
         return [

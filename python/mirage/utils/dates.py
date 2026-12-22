@@ -476,16 +476,15 @@ def epoch_of_local(seconds: int, zone: tzinfo) -> int:
 def iso_to_epoch(iso: str) -> int:
     """Convert an ISO-8601 string to whole unix epoch seconds.
 
-    The inverse of epoch_to_iso; a naive stamp (no offset, e.g. a
-    ``touch -t`` overlay time) is read as UTC so Python and TypeScript
-    agree. Floored to whole seconds (matching the TypeScript
+    The inverse of epoch_to_iso; a stamp that names no zone is UTC.
+    Floored to whole seconds (matching the TypeScript
     ``Math.floor``) so a negative fractional epoch yields the same value
     in both languages.
 
     Args:
         iso (str): ISO-8601 timestamp, with or without a ``Z``/offset.
     """
-    dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    dt = datetime.fromisoformat(iso)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return math.floor(dt.timestamp())

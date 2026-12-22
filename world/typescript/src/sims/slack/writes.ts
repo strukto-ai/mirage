@@ -12,7 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { DEFAULT_RUN, DEFAULT_TENANT, RUN_QUERY, TENANT_QUERY } from '../../engine/index.ts'
+import {
+  DEFAULT_RUN,
+  DEFAULT_TENANT,
+  obj,
+  RUN_QUERY,
+  str,
+  TENANT_QUERY,
+} from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { BOT_USER_ID, POST_TS_BASE } from './config.ts'
 import {
@@ -49,10 +56,8 @@ import {
   hasClock,
   isIn,
   nowSeconds,
-  obj,
   reactionsOf,
   seenBy,
-  str,
 } from './wire.ts'
 import type { ChannelRow, Reaction } from './wire.ts'
 

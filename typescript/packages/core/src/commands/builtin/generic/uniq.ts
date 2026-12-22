@@ -14,7 +14,7 @@ import { ByteSpool, IO_BUFFER_SIZE } from '../../../io/spool.ts'
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { stdinStat, stdinStream, streamOutput } from '../utils/stream.ts'
-import { splitReadable } from '../utils/operands.ts'
+import { namesOutput, splitReadable } from '../utils/operands.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import { closeQuietly } from '../../../io/stream.ts'
 import { LineFacts, type FileStat, type PathSpec } from '../../../types.ts'
@@ -23,7 +23,7 @@ import { wordRefusalError } from '../../spec/usage.ts'
 import { matchWord } from '../../spec/word_choice.ts'
 import type { FlagValue, ParsedFlagValue } from '../../spec/types.ts'
 import { OPERAND, REFUSED } from '../../spec/constants.ts'
-import { FlagView, typedText } from '../../spec/flag_view.ts'
+import { FlagView, typedValues } from '../../spec/flag_view.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { resolveSource } from '../utils/stream.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
@@ -51,20 +51,11 @@ const GROUP_ARGS = ['prepend', 'append', 'separate', 'both'] as const
 // words and the operands, which uniq's getopt hands over in turn.
 const TYPED = [OPERAND, 'skip_fields', 'skip_chars', 'check_chars', 'all_repeated', 'group']
 
-// The words uniq's option loop checks, in the order typed, a count as its
-// digits: a method option with no word (`-D`, a bare `--group`) has none to
-// check. Mirrors Python's `_typed_words`.
-function typedWords(occurrences: readonly [string, ParsedFlagValue][]): [string, string][] {
-  return occurrences
-    .filter(([, value]) => typeof value !== 'boolean')
-    .map(([name, value]): [string, string] => [name, typedText(value)])
-}
-
 // Every word uniq's option loop checks, in the order typed; a call whose flags
 // carry no tape reads the operands after every option. Mirrors Python's
 // `_words`.
 function words(fl: FlagView, operands: readonly string[]): [string, string][] {
-  const typed = typedWords(fl.occurrences(...TYPED))
+  const typed = typedValues(fl.occurrences(...TYPED))
   if (typed.every(([name]) => name !== OPERAND)) {
     typed.push(...operands.map((word): [string, string] => [OPERAND, word]))
   }
@@ -111,7 +102,7 @@ export function loopRefusal(
   refusals: readonly (readonly [number, string])[],
 ): [Uint8Array, number] | null {
   const fl = new FlagView(ctx.flags, specOf('uniq'))
-  const typed = typedWords(fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...TYPED))
+  const typed = typedValues(fl.occurrencesBefore(refusals[0]?.[0] ?? 0, ...TYPED))
   const refusal = engineRefusal([...typed, [REFUSED, '']])
   return refusal === null ? null : [fromByteView(`${refusal.message}\n`), refusal.status]
 }
@@ -272,15 +263,7 @@ export async function uniqGeneric(
   return [output, new IOResult()]
 }
 
-function namesOutput(operands: readonly (string | PathSpec)[]): boolean {
-  return operands.length > 1 || operands.some((w) => typeof w !== 'string' && w.pattern !== null)
-}
-
-/**
- * A uniq line writes its second operand, which a pattern the backend
- * expands may name too; a quoted name is no pattern. Mirrors Python's
- * `facts`.
- */
+/** A uniq line writes its second operand. Mirrors Python's `facts`. */
 export function facts(fl: FlagView, operands: readonly (string | PathSpec)[]): LineFacts {
   return new LineFacts({ writes: namesOutput(operands) })
 }

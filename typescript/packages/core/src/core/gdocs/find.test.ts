@@ -39,7 +39,7 @@ import { collected } from '../../test-utils.ts'
 async function find(
   accessor: GDocsAccessor,
   path: PathSpec,
-  options: FindArgs = {},
+  options: Partial<FindArgs> = {},
 ): Promise<string[]> {
   const runs = await collected(
     walkFind(
@@ -53,7 +53,7 @@ async function find(
         },
         stat: (spec) => statMod.stat(accessor, spec),
       },
-      options,
+      { tree: { op: 'true' }, ...options },
     ),
   )
   return runs.flat()
@@ -128,9 +128,9 @@ describe('gdocs core find', () => {
   })
 
   it('classifies rendered docs as files and folders as dirs via stat', async () => {
-    const files = await find(makeAccessor(), ROOT, { type: 'f' })
+    const files = await find(makeAccessor(), ROOT, { tree: { op: 'type', kind: 'f' } })
     expect(files).toEqual(['/owned/Big__d2.gdoc.json', '/owned/Doc_A__d1.gdoc.json'])
-    const dirs = await find(makeAccessor(), ROOT, { type: 'd' })
+    const dirs = await find(makeAccessor(), ROOT, { tree: { op: 'type', kind: 'd' } })
     expect(dirs).toEqual(['/owned', '/shared'])
   })
 
@@ -150,8 +150,8 @@ describe('gdocs core find', () => {
     expect(out).toEqual(['/owned/Doc_A__d1.gdoc.json'])
   })
 
-  it('matches pathPattern against the full path', async () => {
-    const out = await find(makeAccessor(), ROOT, { pathPattern: '/owned/*' })
+  it('matches -path against the full path', async () => {
+    const out = await find(makeAccessor(), ROOT, { tree: { op: 'path', pattern: '/owned/*' } })
     expect(out).toEqual(['/owned/Big__d2.gdoc.json', '/owned/Doc_A__d1.gdoc.json'])
   })
 })

@@ -14,13 +14,12 @@
 
 import type { GmailAccessor } from '../../accessor/gmail.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
-import { mountedPath } from '../../utils/key_prefix.ts'
+import { childSpec, mountedPath } from '../../utils/key_prefix.ts'
 import { GoogleApiError } from '../google/client.ts'
 import { rowAt, rowsOf } from '../hierarchy/probe.ts'
 import { ROOT } from '../hierarchy/scope.ts'
 import { readdir } from './fs/readdir.ts'
 import { detectScope } from './scope.ts'
-import { rstripSlash } from '../../utils/slash.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.core.gmail.search')
@@ -48,10 +47,6 @@ export const SYSTEM_LABELS: ReadonlySet<string> = new Set([
   'category_forums',
 ])
 export const USER_LABEL = /^[label_]*\d*$/
-
-function childOf(directory: PathSpec, name: string): PathSpec {
-  return mountedPath(directory, `${rstripSlash(directory.mountPath)}/${name}`)
-}
 
 // The account's label ids, lowercased, from the mount root's listing.
 async function labelIds(accessor: GmailAccessor, scope: PathSpec): Promise<Set<string>> {
@@ -103,7 +98,7 @@ export async function filesContaining(
     for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
       const [current, row] = next
       for (const childRow of rowsOf(await readdir(accessor, current, row))) {
-        const child = childOf(current, childRow.name)
+        const child = childSpec(current, childRow.name)
         const kind = detectScope(child).kind
         if (WALKED.has(kind)) pending.push([child, childRow])
         else if (kind === 'message') {

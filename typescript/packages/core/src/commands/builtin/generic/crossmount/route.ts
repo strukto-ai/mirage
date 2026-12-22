@@ -31,11 +31,10 @@ import {
   Strategy,
   type Cmd,
   type CrossResult,
-  type DispatchFn,
   type RunSingle,
   type OperandOrigin,
 } from './types.ts'
-import type { ShellFn } from '../../../../runtime/types.ts'
+import type { DispatchFn, ShellFn } from '../../../../runtime/types.ts'
 import { runRelay } from './relay/index.ts'
 import { runStream } from './stream/index.ts'
 import { runSearch } from './search.ts'

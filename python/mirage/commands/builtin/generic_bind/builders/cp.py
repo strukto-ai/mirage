@@ -13,12 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from functools import partial
+from typing import Literal
 
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.cp import cp_generic as generic_cp
 from mirage.commands.builtin.generic.cp import facts, parse_flags
 from mirage.commands.builtin.generic.crossmount.utils import transfer_links_of
-from mirage.commands.builtin.generic.find import parse_find_args
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import (
@@ -34,6 +34,7 @@ from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.context import session_umask
 from mirage.core.generic.find import walk_find
+from mirage.core.generic.types import FindArgs, Type
 from mirage.errors.fs import enotsup
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import NativeCopy, PathSpec, PrimitiveCopy
@@ -84,7 +85,7 @@ async def cp(
 
     async def find(
         src: PathSpec,
-        type: str | None = None,
+        type: Literal["f", "d"],
         unreadable: list[str] | None = None,
     ) -> list[str]:
         refused: list[str] | None = None if unreadable is None else []
@@ -92,7 +93,7 @@ async def cp(
             src,
             readdir=walk_readdir,
             stat=walk_stat,
-            args=parse_find_args((), type=type),
+            args=FindArgs(tree=Type(type)),
             unreadable=refused,
         )
         results = sorted([row async for run in rows for row in run])

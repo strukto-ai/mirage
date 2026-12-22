@@ -12,23 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
 from typing import Any, TypedDict
 
 import aiohttp
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.core.api.client import api_request
+from mirage.core.api.errors import error_body
 from mirage.core.linear.errors import LinearAPIError
 from mirage.vfs.secrets import reveal_secret
 
 
 def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
-    try:
-        data = json.loads(text)
-    except ValueError:
-        data = None
-    errors = data.get("errors") if isinstance(data, dict) else None
+    errors = error_body(text).get("errors")
     message = _error_message(errors) or f"Linear API error: HTTP {resp.status}"
     return LinearAPIError(message, errors=errors, status=resp.status)
 

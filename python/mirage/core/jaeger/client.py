@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
 import re
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -22,7 +21,7 @@ import aiohttp
 
 from mirage.accessor.jaeger import JaegerAccessor
 from mirage.core.api.client import api_request
-from mirage.core.api.errors import ApiError
+from mirage.core.api.errors import ApiError, error_body
 from mirage.utils.records import as_object, records, string_of
 
 TRACE_ID_RE = re.compile(r"^[0-9a-f]{16}$|^[0-9a-f]{32}$", re.IGNORECASE)
@@ -62,11 +61,7 @@ def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
             supplies one, the HTTP status otherwise.
     """
     message = f"Jaeger API error: HTTP {resp.status}"
-    try:
-        body = json.loads(text)
-    except ValueError:
-        body = None
-    error = as_object(as_object(body).get("error"))
+    error = as_object(error_body(text).get("error"))
     return JaegerApiError(string_of(error, "message") or message, resp.status)
 
 

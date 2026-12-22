@@ -13,9 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.policy.constants import METADATA_OPS
+from mirage.types import Effect
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import call_names, declared_calls
-from mirage.vfs.types import Effect
 
 _CALLS = declared_calls(BaseVFS)
 

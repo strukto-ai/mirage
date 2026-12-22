@@ -17,10 +17,9 @@ import { PolicyDenied, PolicyError } from './errors.ts'
 import { Policies } from './policies.ts'
 import type { Policy } from './base.ts'
 import type { VfsContext } from './types.ts'
-import { Limit, MountMode, PathSpec } from '../types.ts'
+import { Limit, MountMode, PathSpec, type VfsCall } from '../types.ts'
 import { Boundary } from './boundary.ts'
 import { CALLS } from '../workspace/dispatcher/constants.ts'
-import type { VfsCall } from '../vfs/types.ts'
 
 function callOf(name: string): VfsCall {
   const call = CALLS.get(name)

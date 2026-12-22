@@ -167,14 +167,9 @@ export function openErrorLine(shown: string, err: unknown): string {
   return `rg: ${shown}: ${osErrorText(err)}`
 }
 
-// An entry's path without the folder mark some backends append.
-function entryName(entry: string): string {
-  return rstripSlash(entry)
-}
-
 function byName(a: string, b: string): number {
-  const x = entryName(a)
-  const y = entryName(b)
+  const x = rstripSlash(a)
+  const y = rstripSlash(b)
   return x < y ? -1 : x > y ? 1 : 0
 }
 
@@ -462,7 +457,7 @@ class Walker {
     named: string,
   ): Promise<IgnoreStack | null> {
     if (stack === null || this.reader === null) return stack
-    const names = new Set(entries.map((entry) => gnuBasename(entryName(entry) || entry)))
+    const names = new Set(entries.map((entry) => gnuBasename(rstripSlash(entry) || entry)))
     const own = await dirRules(here, names, stack.sources, this.reader)
     if (own === null) return stack
     const said = ignoreErrors(own, named, stack.sources.custom)
@@ -530,7 +525,7 @@ class Walker {
     )
     for (const entry of entries) {
       // box/dropbox readdir marks folders with a trailing slash.
-      const child = entryName(entry) || entry
+      const child = rstripSlash(entry) || entry
       const shown = respellOne(child, base, shownBase)
       const ruled = respellOne(child, base, walked)
       if (this.isLink(child)) {

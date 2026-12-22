@@ -24,6 +24,7 @@ import type { JsonObj } from '../wire/json.ts'
 import { DOC_MIME, FOLDER_MIME, FORM_MIME, SHEET_MIME, SLIDE_MIME } from '../wire/mime.ts'
 import { driveError, ok } from '../wire/reply.ts'
 import { reportedParent } from './parents.ts'
+import { isObj } from '../wire/json.ts'
 
 // Each Drive resource as live Drive renders it, every field `fields=*` returns
 // with the values a file, a folder or an editor file carries, so a selection
@@ -377,7 +378,7 @@ const OFFICE_EDITORS: Readonly<Record<string, string>> = {
 }
 
 /** The link Drive hands out for opening an item in a browser. */
-export function webViewLink(item: DriveItem): string {
+function webViewLink(item: DriveItem): string {
   if (item.mimeType === FOLDER_MIME) return `https://drive.google.com/drive/folders/${item.id}`
   const editor = EDITORS[item.mimeType]
   if (editor !== undefined)
@@ -678,9 +679,7 @@ export function fileResource(st: GwsState, item: DriveItem): JsonObj {
 }
 
 function listUser(user: JsonValue | undefined): JsonValue {
-  return user !== null && typeof user === 'object' && !Array.isArray(user)
-    ? ordered(user, LIST_USER_ORDER)
-    : (user ?? null)
+  return isObj(user) ? ordered(user, LIST_USER_ORDER) : (user ?? null)
 }
 
 /** An item as a list (files.list, changes.list) renders its members. */

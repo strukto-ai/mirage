@@ -22,7 +22,7 @@ from mirage.commands.builtin.utils.identity import (
     owner_label,
 )
 from mirage.core.generic.find_eval import printf_kind
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.rs.stream import OpenStream, open_stream, stream_output_chunks
 from mirage.shell.bytes import byte_view
 from mirage.types import FileStat, JsonValue, PathSpec

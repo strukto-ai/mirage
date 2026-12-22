@@ -12,7 +12,6 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncIterator
 
 from mirage.accessor.dropbox import DropboxAccessor
 from mirage.cache.context import (
@@ -28,7 +27,7 @@ from mirage.core.dropbox.constants import CONDITION_SUPPORT
 from mirage.core.dropbox.fingerprint import live_of
 from mirage.core.dropbox.fs.readdir import stat_from_entry
 from mirage.core.dropbox.paths import check_path, dropbox_path_of
-from mirage.io.stream import close_quietly, ensure_stream
+from mirage.io.stream import close_quietly, counted, ensure_stream
 from mirage.io.types import ByteSource
 from mirage.observe.context import record, start_op
 from mirage.types import FileStat, PathSpec
@@ -90,14 +89,7 @@ async def upload_prepared(
 ) -> FileStat | None:
     tm = accessor.token_manager
     api_path = dropbox_path_of(accessor, path)
-    size = 0
-
-    async def counted() -> AsyncIterator[bytes]:
-        nonlocal size
-        async for part in ensure_stream(data):
-            size += len(part)
-            yield part
-
+    size = [0]
     try:
         rev = None
         if condition_version(cond):
@@ -106,7 +98,11 @@ async def upload_prepared(
         timer = start_op()
         try:
             entry = await dropbox_upload(
-                tm, api_path, counted(), rev, add=isinstance(cond, AbsentWrite)
+                tm,
+                api_path,
+                counted(ensure_stream(data), size),
+                rev,
+                add=isinstance(cond, AbsentWrite),
             )
         except DropboxApiError as exc:
             raise (await refused(path, exc, cond, rev)) or exc
@@ -117,7 +113,7 @@ async def upload_prepared(
         "write",
         path.virtual,
         "dropbox",
-        size,
+        size[0],
         timer,
         fingerprint=None if stored is None else stored.fingerprint,
     )

@@ -20,7 +20,7 @@ import type { JsonObj } from '../wire/json.ts'
 // The flat text string is authoritative; the Document body JSON is rebuilt
 // from it on read with real index arithmetic (offset 1 sits right after the
 // sectionBreak slot, each paragraph carries its trailing newline).
-export function buildDocBody(text: string): { content: JsonValue[] } {
+function buildDocBody(text: string): { content: JsonValue[] } {
   const content: JsonValue[] = [
     {
       startIndex: 1,

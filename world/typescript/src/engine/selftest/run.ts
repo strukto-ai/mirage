@@ -26,11 +26,8 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createConnection } from 'node:net'
-import type { ChildProcessByStdio } from 'node:child_process'
-import type { Readable } from 'node:stream'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ANNOUNCE_RE } from '../announce.ts'
 import { HEALTH_PATH, KEEP_ALIVE_TIMEOUT_MS } from '../http.ts'
 import { clearTenants, untenanted } from '../clear.ts'
 import { SCHEMA_PIN, schemaDigest, writeFixture } from '../fixture.ts'
@@ -44,31 +41,11 @@ import * as core from '@struktoai/mirage-core/utils/slash'
 import type { JsonValue } from '../types.ts'
 import { PACKAGE, TSX } from '../../paths.ts'
 import { FIXTURES } from './sim.ts'
+import { check, eq, passed, type Sim, simOf } from '../../testkit.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
-let checks = 0
-
-function check(name: string, ok: boolean, detail = ''): void {
-  checks += 1
-  const line = `  ${ok ? 'ok  ' : 'FAIL'} ${String(checks).padStart(2, '0')} ${name}`
-  process.stdout.write(detail === '' ? `${line}\n` : `${line}  [${detail}]\n`)
-  if (!ok) throw new Error(`selftest failed: ${name} ${detail}`)
-}
-
-function eq(name: string, got: JsonValue, want: JsonValue): void {
-  const a = JSON.stringify(got)
-  const b = JSON.stringify(want)
-  check(name, a === b, a === b ? a : `got ${a} want ${b}`)
-}
-
-interface Sim {
-  child: ChildProcessByStdio<null, Readable, Readable>
-  endpoint: string
-  stderr: () => string
-}
-
-async function launch(env: Record<string, string> = {}, argv: string[] = []): Promise<Sim> {
+function launch(env: Record<string, string> = {}, argv: string[] = []): Promise<Sim> {
   const child = spawn(
     TSX,
     [
@@ -80,25 +57,7 @@ async function launch(env: Record<string, string> = {}, argv: string[] = []): Pr
     ],
     { cwd: PACKAGE, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } },
   )
-  let err = ''
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => {
-    err += d
-  })
-  const first = await new Promise<string>((ok, bad) => {
-    let out = ''
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (d: string) => {
-      out += d
-      const nl = out.indexOf('\n')
-      if (nl !== -1) ok(out.slice(0, nl))
-    })
-    child.on('exit', (code) => {
-      bad(new Error(`sim exited ${String(code)} before announcing\n${err}`))
-    })
-  })
-  check('announce line matches ANNOUNCE_RE', ANNOUNCE_RE.test(first), first)
-  return { child, endpoint: first.split('=').slice(1).join('='), stderr: () => err }
+  return simOf(child)
 }
 
 // The Keep-Alive header, read off the wire. It is hop-by-hop, so whether a
@@ -1221,8 +1180,6 @@ async function main(): Promise<void> {
 
     sqlRoundTrip()
     linksAsWritten()
-
-    process.stdout.write(`\nselftest: ${String(checks)} checks passed\n`)
   } finally {
     sim.child.kill('SIGTERM')
   }
@@ -1239,3 +1196,4 @@ await runRowsTests()
 await runHoldTests()
 await runSnapshotTests()
 await runWorldTests()
+passed('engine')

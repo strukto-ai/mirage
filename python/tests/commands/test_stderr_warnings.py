@@ -18,7 +18,7 @@ import pytest
 
 from mirage.commands.builtin.generic.rg import rg_generic
 from mirage.commands.config import Context
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.types import ContentType, FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace

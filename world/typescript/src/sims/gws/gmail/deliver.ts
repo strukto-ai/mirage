@@ -18,7 +18,7 @@ import { addressKey, domainOf, mailboxKey } from '../store/mailbox.ts'
 import type { Mailbox } from '../store/mailbox.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailHeader, GmailMessage } from '../store/types.ts'
-import { googleError } from '../wire/reply.ts'
+import { invalidArgument } from '../wire/reply.ts'
 import { newestFirst } from './list.ts'
 import { addMessage, gmailHeader, gmailHeaders } from './message.ts'
 import type { ParsedMessage } from './mime.ts'
@@ -205,7 +205,7 @@ export function sendMail(
 ): GmailMessage | Reply {
   const recipients = [...recipientsOf(mail).values()]
   if (recipients.length === 0) {
-    return googleError(400, 'Recipient address required', 'INVALID_ARGUMENT')
+    return invalidArgument('Recipient address required')
   }
   const refused = refuseThread(st, threadId)
   if (refused !== null) return refused

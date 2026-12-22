@@ -32,7 +32,7 @@ const TABLE = (() => {
   return t
 })()
 
-export function crc32c(data: Uint8Array): string {
+function crc32c(data: Uint8Array): string {
   let crc = 0xffffffff
   for (const byte of data) crc = (crc >>> 8) ^ (TABLE[(crc ^ byte) & 0xff] ?? 0)
   crc = (crc ^ 0xffffffff) >>> 0
@@ -42,7 +42,7 @@ export function crc32c(data: Uint8Array): string {
   return out.toString('base64')
 }
 
-export function md5(data: Uint8Array): string {
+function md5(data: Uint8Array): string {
   return createHash('md5').update(data).digest('base64')
 }
 

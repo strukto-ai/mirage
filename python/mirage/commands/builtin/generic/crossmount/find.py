@@ -33,8 +33,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.concurrency.limiter import bounded_map
 from mirage.io import IOResult
-from mirage.io.stream import materialize
-from mirage.io.types import ByteSource, PathRecord
+from mirage.io.types import ByteSource, PathRecord, materialize
 from mirage.rs.find import FindExpr, parse_find_expression
 from mirage.runtime.types import DispatchFn
 from mirage.types import PathSpec

@@ -51,7 +51,7 @@ const PARAM_RE = /:([A-Za-z_][A-Za-z0-9_]*)/g
 const SPLAT_RE = /\\\*([A-Za-z_][A-Za-z0-9_]*)/g
 const ESCAPE_RE = /[.*+?^${}()|[\]\\]/g
 
-export function compilePath(path: string): { pattern: RegExp; params: string[] } {
+function compilePath(path: string): { pattern: RegExp; params: string[] } {
   if (!path.startsWith('/')) throw new RouteError(`route path must start with /: ${path}`)
   const params: string[] = []
   // Escaping runs first, so a `*` in the source is `\\*` by the time the

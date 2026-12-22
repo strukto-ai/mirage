@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.stdio import ProcessInput, ProcessOutput
 from mirage.execution.process.types import Process
-from mirage.io.stream import materialize
-from mirage.shell.errors import PipeClosed
+from mirage.io.errors import PipeClosed
+from mirage.io.types import materialize
 
 logger = logging.getLogger(__name__)
 

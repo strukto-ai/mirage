@@ -28,8 +28,7 @@ from mirage.core.ram.fs.dest import (
 )
 from mirage.errors.types import QuotaExceededError
 from mirage.io.cooperative import chunks
-from mirage.io.stream import materialize
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, materialize
 from mirage.observe.context import OpTimer, record, start_op
 from mirage.types import PathSpec
 from mirage.utils.dates import now_iso, stamp_iso

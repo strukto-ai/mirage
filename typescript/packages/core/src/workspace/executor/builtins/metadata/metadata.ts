@@ -241,13 +241,6 @@ export function followOperand(
   return PathSpec.fromStrPath(virtual)
 }
 
-// A subtree as [path, stat] pairs, parents before children. Each entry's
-// stat is captured during the walk because chmod's symbolic clauses (u+x)
-// build on the entry's own current mode. Symlinks are skipped by name:
-// the dispatcher's readdir reports them (they are namespace structure), GNU
-// chmod -R changes neither a traversed link nor its referent, and the
-// skip must come before the stat because stat follows a link and would
-// descend through a directory link.
 /**
  * Follow symlinks and stat one operand, collecting GNU's errors: the dots
  * the operand was typed with walk first, then the links, then the stat.

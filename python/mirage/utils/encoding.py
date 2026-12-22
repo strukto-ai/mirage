@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from urllib.parse import quote
+
 # The byte-order marks, each with the encoding it names.
 BOMS = (
     (b"\xef\xbb\xbf", "UTF-8"),
@@ -30,3 +32,13 @@ def bom_of(data: bytes) -> tuple[bytes, str] | None:
         if data.startswith(mark):
             return mark, name
     return None
+
+
+def percent_encoded(text: str) -> str:
+    """Percent-encode every byte but letters, digits and ``-._~``, RFC
+    3986's unreserved characters.
+
+    Args:
+        text (str): the text.
+    """
+    return quote(text, safe="")

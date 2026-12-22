@@ -21,8 +21,7 @@ import mirage.commands.config as command_config
 from mirage.commands.builtin.generic_bind.factory import GENERIC_COMMANDS
 from mirage.commands.config import Command, Context
 from mirage.commands.spec.types import FlagValue
-from mirage.io.stream import materialize
-from mirage.io.types import IOResult
+from mirage.io.types import IOResult, materialize
 from mirage.types import PathSpec
 from mirage.vfs.base import BaseVFS
 from mirage.workspace import Workspace

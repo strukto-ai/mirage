@@ -29,11 +29,8 @@ import { Limit, MountMode, type PathSpec, type PolicyDecision } from '@struktoai
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
 import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
-import type {
-  MountSpec,
-  Workspace,
-  WorkspaceOptions,
-} from '@struktoai/mirage-core/workspace/workspace/workspace'
+import type { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import type { MountSpec, WorkspaceOptions } from '@struktoai/mirage-core/workspace/workspace/types'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { parseCommandLimits } from '@struktoai/mirage-core/policy/builtin/output_cap'
 import { classify } from '@struktoai/mirage-core/errors/classify'

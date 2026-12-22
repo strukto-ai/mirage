@@ -109,8 +109,8 @@ export abstract class WorkspaceStateStore {
    * Write the metadata record iff its stored generation matches.
    *
    * Same optimistic-concurrency contract as NamespaceStore.casSet: a
-   * missing record (and a legacy record without the field) counts as
-   * generation 0, so create-if-absent is `expectedGeneration = 0`.
+   * missing record, or one without the field, counts as generation 0, so
+   * create-if-absent is `expectedGeneration = 0`.
    * Resolves true when the write landed, false on conflict.
    */
   casSetMeta(

@@ -33,7 +33,7 @@ import {
 import { rfc3339Of } from '@struktoai/mirage-core/utils/dates'
 import { CALLS } from '@struktoai/mirage-core/workspace/dispatcher/constants'
 import type { Session } from '@struktoai/mirage-core/workspace/workspace/workspace'
-import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/workspace'
+import type { ExecuteResult } from '@struktoai/mirage-core/workspace/workspace/types'
 import { RESERVED_KWARGS, STAT_TIMES } from './constants.ts'
 import { HttpError, paramOf, type ErrorCode } from './errors.ts'
 import { BYTES, schemaOf, type Args, type VfsCall } from './vfs_calls.ts'

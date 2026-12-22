@@ -13,16 +13,15 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from mirage.commands.builtin.general.interpreter import run_output
 from mirage.commands.cli.cobra import COBRA_EXIT, cobra_refusal, leaf_message
-from mirage.commands.cli.constants import CLI_CONFIG_ENV
+from mirage.commands.cli.constants import CLAP_EXIT, CLI_CONFIG_ENV
 from mirage.commands.cli.refusal import (
     ARGPARSE_EXIT,
-    CLAP_EXIT,
     clap_missing_operands,
     clap_stray_operand,
     directory_refusal,
@@ -41,9 +40,7 @@ from mirage.commands.spec.types import (
 from mirage.errors.types import FsCondition
 from mirage.execution.process.session import SessionProcesses
 from mirage.io import IOResult
-from mirage.io.stream import materialize
-from mirage.io.types import ByteSource, CommandOutput
-from mirage.policy import resolve_limit
+from mirage.io.types import ByteSource, CommandOutput, materialize
 from mirage.policy.match.grammar import flag_facts
 from mirage.policy.types import FlagFact
 from mirage.runtime.base import Runtime
@@ -53,7 +50,7 @@ from mirage.runtime.types import OutputFn, RunResult, ScriptSource, ShellFn
 from mirage.runtime.workspace import WorkspaceRuntime
 from mirage.shell.bytes import encode_text
 from mirage.shell.constants import NOT_FOUND_STATUS
-from mirage.types import FileType, Limit, PathSpec, Producer, word_text
+from mirage.types import FileType, PathSpec, Producer, word_text
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.view.types import FollowOperands, SessionView
 from mirage.workspace.executor.command.external import execute_program
@@ -252,7 +249,6 @@ class CLIContext:
     """
 
     shell: ShellFn | None = None
-    command_limits: Mapping[str, Limit] | None = None
     entries: list[Runtime[Any]] | None = None
     vfs: Files | None = None
     session: SessionView | None = None
@@ -603,13 +599,6 @@ async def handle_mount_cli(
     )
     if not isinstance(walked, LeafCall):
         return walked
-    limit = resolve_limit(
-        walked.prog,
-        command_default=walked.handler.limit,
-        mount_override=mount.command_limits.get(walked.prog),
-        workspace_limits=context.command_limits,
-        profile_limits=session.command_limits,
-    )
     paths = walked.paths
     if follow is not None:
         followed = await follow(list(paths))
@@ -646,7 +635,7 @@ async def handle_mount_cli(
             walked.handler.writes(walked.options),
         )
 
-    return await run_walked(walked, session, stdin, context, limit, run)
+    return await run_walked(walked, session, stdin, context, run)
 
 
 async def _run_cli(
@@ -693,13 +682,6 @@ async def _run_cli(
 
     # The line's deadline cancels the runtime task as well as the caller;
     # TypeScript forwards the line's abort signal instead.
-    limit = resolve_limit(
-        prog,
-        command_default=binding.limit,
-        workspace_limits=context.command_limits,
-        profile_limits=session.command_limits,
-    )
-
     async def run(ctx: Context) -> CommandFnResult:
         body: Awaitable[CommandOutput]
         if install.cli.program is not None:
@@ -750,7 +732,7 @@ async def _run_cli(
             vfs=ctx.vfs,
         )
 
-    return await run_walked(walked, session, stdin, context, limit, run)
+    return await run_walked(walked, session, stdin, context, run)
 
 
 async def run_walked(
@@ -758,21 +740,18 @@ async def run_walked(
     session: SessionState,
     stdin: ByteSource | None,
     context: CLIContext,
-    limit: Limit | None,
     run: Callable[[Context], Awaitable[CommandFnResult]],
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a walked leaf with the one Context a leaf gets, and record it.
 
-    The leaf's declared limit caps its output, exactly like mount
-    dispatch. A failure the runner framed is recorded as it is; an answer
-    gets the parse's warnings ahead of its stderr.
+    A failure the runner framed is recorded as it is; an answer gets the
+    parse's warnings ahead of its stderr.
 
     Args:
         walked (LeafCall): the leaf the walk resolved.
         session (SessionState): the session running the line.
         stdin (ByteSource | None): stdin data, carried on the context.
         context (CLIContext): the workspace facts on offer.
-        limit (Limit | None): the resolved limit.
         run (Callable[[Context], Awaitable[CommandFnResult]]): runs the
             leaf's handler with its context.
     """

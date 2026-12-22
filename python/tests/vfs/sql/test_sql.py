@@ -38,7 +38,7 @@ from mirage.core.sql.constants import (
 )
 from mirage.core.sql.fs.pwrite import pwrite
 from mirage.core.sql.path import walk
-from mirage.io.stream import materialize
+from mirage.io.types import materialize
 from mirage.observe.context import RecordingScope
 from mirage.types import (
     CapacityState,

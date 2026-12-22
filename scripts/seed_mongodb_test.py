@@ -15,11 +15,14 @@
 import asyncio
 import datetime as dt
 import os
-from typing import Any
+from typing import Any, TypeAlias
 
 from bson import Binary, Decimal128, Int64, ObjectId, Regex, Timestamp
 from dotenv import load_dotenv
-from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
+from pymongo import AsyncMongoClient
+from pymongo.asynchronous.database import AsyncDatabase
+
+Database: TypeAlias = AsyncDatabase[dict[str, Any]]
 
 DB_NAME = "mirage_test"
 
@@ -131,26 +134,24 @@ def _view_source_doc(i: int) -> dict[str, Any]:
     }
 
 
-async def seed_bson_types(db: AsyncIOMotorDatabase) -> int:
+async def seed_bson_types(db: Database) -> int:
     await db.bson_types.insert_many(BSON_TYPE_DOCS)
     return len(BSON_TYPE_DOCS)
 
 
-async def seed_heterogeneous(db: AsyncIOMotorDatabase, n: int = 500) -> int:
+async def seed_heterogeneous(db: Database, n: int = 500) -> int:
     docs = [_heterogeneous_doc(i) for i in range(n)]
     await db.heterogeneous.insert_many(docs)
     return len(docs)
 
 
-async def seed_embeddings(
-    db: AsyncIOMotorDatabase, n: int = 100, dim: int = 1024
-) -> int:
+async def seed_embeddings(db: Database, n: int = 100, dim: int = 1024) -> int:
     docs = [_embedding_doc(i, dim) for i in range(n)]
     await db.embeddings.insert_many(docs)
     return len(docs)
 
 
-async def seed_with_validator(db: AsyncIOMotorDatabase) -> int:
+async def seed_with_validator(db: Database) -> int:
     await db.create_collection(
         "with_validator",
         validator={
@@ -173,7 +174,7 @@ async def seed_with_validator(db: AsyncIOMotorDatabase) -> int:
     return len(docs)
 
 
-async def seed_text_indexed(db: AsyncIOMotorDatabase, n: int = 200) -> int:
+async def seed_text_indexed(db: Database, n: int = 200) -> int:
     docs = [_text_doc(i) for i in range(n)]
     await db.text_indexed.insert_many(docs)
     await db.text_indexed.create_index(
@@ -182,9 +183,7 @@ async def seed_text_indexed(db: AsyncIOMotorDatabase, n: int = 200) -> int:
     return len(docs)
 
 
-async def seed_view_source_and_view(
-    db: AsyncIOMotorDatabase, n: int = 100
-) -> int:
+async def seed_view_source_and_view(db: Database, n: int = 100) -> int:
     docs = [_view_source_doc(i) for i in range(n)]
     await db.view_source.insert_many(docs)
     await db.command(
@@ -200,7 +199,7 @@ async def seed_view_source_and_view(
     return len(docs)
 
 
-async def seed_streaming_large(db: AsyncIOMotorDatabase, n: int = 5000) -> int:
+async def seed_streaming_large(db: Database, n: int = 5000) -> int:
     batch_size = 1000
     total = 0
     for start in range(0, n, batch_size):
@@ -218,7 +217,7 @@ async def main() -> None:
     uri = os.environ.get("MONGODB_URI")
     if not uri:
         raise SystemExit("MONGODB_URI not set. Check .env.development.")
-    client = AsyncIOMotorClient(uri)
+    client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(uri)
     db = client[DB_NAME]
     print(f"Dropping {DB_NAME}...")
     await client.drop_database(DB_NAME)
@@ -245,7 +244,7 @@ async def main() -> None:
     print(f"\nFinal collections in {DB_NAME}:")
     for name, kind in summary:
         print(f"  {name:<22} ({kind})")
-    client.close()
+    await client.close()
 
 
 if __name__ == "__main__":

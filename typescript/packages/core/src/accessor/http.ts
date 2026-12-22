@@ -16,8 +16,9 @@ import { type ApiResponse, apiRequest } from '../core/api/client.ts'
 import type { HTTPConfig } from '../core/api/config.ts'
 import { MAX_REPLY } from '../core/api/constants.ts'
 import { ApiError } from '../core/api/errors.ts'
-import { GrantTokenManager, encoded } from '../core/api/grant.ts'
+import { GrantTokenManager } from '../core/api/grant.ts'
 import { encodeBase64 } from '../utils/base64.ts'
+import { percentEncoded } from '../utils/encoding.ts'
 import { Accessor } from './base.ts'
 
 /** Only a service's first HTTP 401 authorizes a replay. */
@@ -96,7 +97,10 @@ export abstract class HTTPAccessor<Config extends HTTPConfig> extends Accessor {
     const url = new URL(raw)
     if (url.origin !== new URL(this.config.baseUrl).origin)
       throw new Error(`${raw} is outside base_url`)
-    const authPairs = authQuery.map(([k, v]): [string, string] => [encoded(k), encoded(v)])
+    const authPairs = authQuery.map(([k, v]): [string, string] => [
+      percentEncoded(k),
+      percentEncoded(v),
+    ])
     const taken = new Set(authPairs.map(([name]) => name))
     url.search = joined([...query.filter(([name]) => !taken.has(name)), ...authPairs])
     const answer = (await apiRequest(method, url.toString(), {

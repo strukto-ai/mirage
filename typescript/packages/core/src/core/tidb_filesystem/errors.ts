@@ -12,10 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import * as z from 'zod'
-import { ApiError } from '../api/errors.ts'
-
-const ErrorBody = z.object({ error: z.string().nullish() })
+import { ApiError, errorBody } from '../api/errors.ts'
+import { stringOf } from '../../utils/records.ts'
 
 export class TiDBFilesystemApiError extends ApiError {
   declare readonly status: number
@@ -26,16 +24,11 @@ export class TiDBFilesystemApiError extends ApiError {
 }
 
 export function errorOf(response: Response, text: string): TiDBFilesystemApiError {
-  let payload: unknown = null
-  try {
-    payload = JSON.parse(text)
-  } catch {
-    payload = null
-  }
-  const parsed = ErrorBody.safeParse(payload)
-  const message =
-    (parsed.success ? parsed.data.error : null) ?? (text || `HTTP ${String(response.status)}`)
-  return new TiDBFilesystemApiError(message, response.status)
+  const message = stringOf(errorBody(text), 'error')
+  return new TiDBFilesystemApiError(
+    message || text || `HTTP ${String(response.status)}`,
+    response.status,
+  )
 }
 
 export function hasStatus(exc: unknown, status: number): boolean {

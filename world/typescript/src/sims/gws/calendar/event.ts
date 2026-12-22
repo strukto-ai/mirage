@@ -18,7 +18,7 @@ import type { CalendarEntry, CalendarEvent, EventTime } from '../store/types.ts'
 import { asObj, asObjArr, asStr } from '../wire/json.ts'
 import { holdsPhrase, termsOf } from '../wire/words.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { googleError, ok } from '../wire/reply.ts'
+import { invalidArgument, ok } from '../wire/reply.ts'
 import {
   eventEndMs,
   eventStartMs,
@@ -152,7 +152,7 @@ export function listCalendarEvents(
   // token carries it beside the next row's index, so an event edited between
   // pages stays after that token and reaches the next pull.
   const paging = /^(\d+)\.(\d+)$/.exec(query.get('pageToken') ?? `${syncTokenOf(st)}.0`)
-  if (paging === null) return googleError(400, 'Bad Request', 'INVALID_ARGUMENT')
+  if (paging === null) return invalidArgument('Bad Request')
   const [, bound = '0', offset = '0'] = paging
   const max = Number(query.get('maxResults') ?? String(DEFAULT_MAX_RESULTS))
   const start = Number(offset)
@@ -183,10 +183,6 @@ const EMPTY_RANGE = 'The specified time range is empty.'
 // Google's refusal for an end that falls strictly before its start. Equal
 // ends are ACCEPTED, for a timed event and an all-day one alike (probed
 // live 2026-09-15), so the comparison here is `<`, never `<=`.
-
-function invalidArgument(message: string): Reply {
-  return googleError(400, message, 'INVALID_ARGUMENT')
-}
 
 // Google's answer for a value its parser cannot read at all: a bare
 // `Bad Request`, with no mention of the field or the value. Probed live
@@ -311,7 +307,7 @@ function freeEventId(st: GwsState): string {
 }
 
 // The sync token an events listing hands out: the last event change recorded.
-export function syncTokenOf(st: GwsState): string {
+function syncTokenOf(st: GwsState): string {
   return String(st.counters.get('calendarChange') ?? 0)
 }
 
@@ -331,10 +327,10 @@ function syncedEvents(
   token: string,
   tz: string,
 ): Reply {
-  if (!/^\d+$/.test(token)) return googleError(400, 'Invalid sync token value.', 'INVALID_ARGUMENT')
+  if (!/^\d+$/.test(token)) return invalidArgument('Invalid sync token value.')
   const after = Number(token)
   const page = /^(\d+)\.(\d+)$/.exec(query.get('pageToken') ?? `${syncTokenOf(st)}.${after}`)
-  if (page === null) return googleError(400, 'Bad Request', 'INVALID_ARGUMENT')
+  if (page === null) return invalidArgument('Bad Request')
   const bound = Number(page[1])
   const from = Number(page[2])
   const latest = new Map<string, number>()

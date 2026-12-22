@@ -16,10 +16,9 @@ import asyncio
 import struct
 from array import array
 from bisect import bisect_right
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from io import BytesIO
-from typing import Iterator
 
 from dulwich.object_format import SHA1
 from dulwich.object_store import PackCapableObjectStore

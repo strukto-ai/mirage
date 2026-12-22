@@ -16,7 +16,8 @@ import { IOResult, type ByteSource } from '../../../../../io/types.ts'
 import type { PathSpec } from '../../../../../types.ts'
 import type { FlagValue } from '../../../../spec/types.ts'
 import { teeGeneric } from '../../tee.ts'
-import type { CrossResult, DispatchFn } from '../types.ts'
+import type { CrossResult } from '../types.ts'
+import type { DispatchFn } from '../../../../../runtime/types.ts'
 import { crossOpts, flatScopes, relayWrite, statOp } from '../utils.ts'
 
 // Copy stdin to outputs on several mounts with one tee. One run sees every

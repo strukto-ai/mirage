@@ -17,7 +17,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _allow_asgi_test_host(monkeypatch, request):
-    # Existing server tests drive the app through httpx.ASGITransport
+    # Server tests drive the app through httpx.ASGITransport
     # with base_url="http://test", which sends Host=test. We extend
     # the allowlist to include that synthetic host rather than disabling
     # enforcement entirely, so the middleware still rejects anything
@@ -30,13 +30,12 @@ def _allow_asgi_test_host(monkeypatch, request):
 
 
 @pytest.fixture(autouse=True)
-def _disable_auth_for_legacy_tests(monkeypatch, request, tmp_path_factory):
-    # Existing server tests don't send Authorization headers. With the
-    # auth middleware now installed by build_app, we keep them passing
-    # by forcing the daemon into mode=local with no token configured
-    # (env unset + MIRAGE_HOME pointed at an empty temp dir, so the
-    # default token file does not exist), which the middleware treats
-    # as "no auth" and lets every request through with a startup
+def _disable_auth(monkeypatch, request, tmp_path_factory):
+    # Server tests send no Authorization header, so the daemon runs in
+    # mode=local with no token configured (env unset + MIRAGE_HOME
+    # pointed at an empty temp dir, so the default token file does not
+    # exist), which the middleware treats as "no auth" and lets every
+    # request through with a startup
     # warning. Redirecting MIRAGE_HOME also keeps these tests from
     # touching the real ~/.mirage tree. Tests that exercise auth paths
     # opt out with the @pytest.mark.no_auth_override marker.
