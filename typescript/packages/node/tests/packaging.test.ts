@@ -41,6 +41,7 @@ const HAS_BUILT_DIST =
   existsSync(join(NODE_DIST, 'index.js')) &&
   existsSync(join(CORE_NODE, 'index.js')) &&
   existsSync(join(CORE_DIST, 'index.js'))
+const HAS_SERVER_DIST = existsSync(join(SERVER_ROOT, 'dist/errors.js'))
 
 // Matches both formatted (`from '...'`) and minified (`from"..."`, `import"..."`, `import("...")`) relative specs.
 const REL_IMPORT_RE = /(?:from\s*|import\s*\(\s*|import\s+)['"](\.[^'"]+)['"]/g
@@ -116,6 +117,7 @@ function assertPureAscii(filePath: string): void {
 
 describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM packaging', () => {
   it('preserves canonical class identity across root, node, core, and server subpaths', () => {
+    const checkServer = HAS_SERVER_DIST || REQUIRE_PACKAGED_DIST
     const result = runNodeJson(`
       import { readFileSync } from 'node:fs'
       const pkg = JSON.parse(readFileSync(${JSON.stringify(join(NODE_ROOT, 'package.json'))}, 'utf8'))
@@ -132,7 +134,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       const nodeVersion = await import('@struktoai/mirage-node/version')
       const redisExec = await import('@struktoai/mirage-node/execution/redis')
       const redisNs = await import('@struktoai/mirage-node/workspace/mount/namespace/redis')
-      const serverErrors = await import('@struktoai/mirage-server/errors')
+      const serverErrors = ${String(checkServer)} ? await import('@struktoai/mirage-server/errors') : null
 
       const ram = new root.RAMVFS()
       const ws = new root.Workspace({ '/work': [ram, root.MountMode.EXEC] })
@@ -154,8 +156,12 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
           PathSpec: root.PathSpec === coreRoot.PathSpec && root.PathSpec === coreTypes.PathSpec,
           MountMode: root.MountMode === coreTypes.MountMode,
           PolicyDenied: root.PolicyDenied === corePolicyErrors.PolicyDenied,
-          ServerInstanceOfPolicyDenied:
-            serverErrors.fsError(new root.PolicyDenied('denied', '/work/a')).code === 'policy_refused',
+          ...(serverErrors === null
+            ? {}
+            : {
+                ServerInstanceOfPolicyDenied:
+                  serverErrors.fsError(new root.PolicyDenied('denied', '/work/a')).code === 'policy_refused',
+              }),
         },
         versionMatch: nodeVersion.VERSION === pkg.version,
         echoStdout: echoed.stdoutText,
@@ -326,6 +332,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
     // and does not prematurely freeze mount OWNER UID/GID before privilege drop.
     const leafIsolation = runNodeJson(`
       import fs from 'node:fs'
+      import { syncBuiltinESMExports } from 'node:module'
       const origReadFileSync = fs.readFileSync
       const luaReads = []
       fs.readFileSync = function (p, ...args) {
@@ -338,6 +345,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         }
         return origReadFileSync.call(this, p, ...args)
       }
+      syncBuiltinESMExports()
       process.getuid = () => 0
       process.getgid = () => 0
       await import('@struktoai/mirage-node/vfs/disk/disk')
@@ -349,6 +357,42 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
 
     expect(leafIsolation.luaReads).toEqual([])
     expect(leafIsolation.owner).toEqual({ uid: 501, gid: 20 })
+
+    // Verify DevVFS backend command registration stays dormant on direct vfs/dev/dev
+    // import and installs only once workspace/core root is imported (preserving ===).
+    const devRegistration = runNodeJson(`
+      const BACKENDS = Symbol.for('mirage.backendCommands')
+      const devMod = await import('@struktoai/mirage-core/vfs/dev/dev')
+      const beforeRoot = Object.hasOwn(devMod.DevVFS, BACKENDS)
+      const coreRoot = await import('@struktoai/mirage-core')
+      const afterRoot = Object.hasOwn(devMod.DevVFS, BACKENDS)
+      console.log(JSON.stringify({
+        beforeRoot,
+        afterRoot,
+        sameClass: devMod.DevVFS === coreRoot.DevVFS,
+      }))
+    `) as { beforeRoot: boolean; afterRoot: boolean; sameClass: boolean }
+
+    expect(devRegistration).toEqual({ beforeRoot: false, afterRoot: true, sameClass: true })
+
+    // Verify standalone shell/voice does not install session voice reader or load Wasm.
+    const voiceIsolation = runNodeJson(`
+      import { registerHooks } from 'node:module'
+      const urls = []
+      registerHooks({ load(u, c, next) { urls.push(u); return next(u, c) } })
+      const voiceMod = await import('@struktoai/mirage-core/shell/voice')
+      const prev = voiceMod.useVoice(() => 'probe: ')
+      voiceMod.useVoice(prev)
+      console.log(JSON.stringify({
+        prevName: prev.name,
+        defaultVoice: voiceMod.shellVoice(),
+        badUrls: urls.filter((u) => u.includes('/_chunks/') || u.includes('/generated/mirage_')),
+      }))
+    `) as { prevName: string; defaultVoice: string; badUrls: string[] }
+
+    expect(voiceIsolation.prevName).not.toBe('runningVoice')
+    expect(voiceIsolation.defaultVoice).toBe('bash: ')
+    expect(voiceIsolation.badUrls).toEqual([])
 
     const singleCli = runNodeJson(`
       const specs = await import('@struktoai/mirage-core/commands/cli/specs')
@@ -490,9 +534,21 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         forbid: ['/_chunks/', '/node_modules/zod/', '/generated/mirage_'],
       },
       {
+        spec: '@struktoai/mirage-core/shell/voice',
+        rootMarker: '/packages/core/dist-node/',
+        maxBytes: 4 * 1024,
+        forbid: ['/_chunks/', '/node_modules/zod/', '/generated/mirage_'],
+      },
+      {
         spec: '@struktoai/mirage-node/version',
         rootMarker: '/packages/node/dist/',
         maxBytes: 4 * 1024,
+        forbid: ['/_chunks/', '/node_modules/zod/', '/generated/mirage_'],
+      },
+      {
+        spec: '@struktoai/mirage-node/workspace/record/disk',
+        rootMarker: '/packages/node/dist/',
+        maxBytes: 24 * 1024,
         forbid: ['/_chunks/', '/node_modules/zod/', '/generated/mirage_'],
       },
     ]

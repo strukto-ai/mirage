@@ -36,6 +36,7 @@ const NARROW_ENTRIES = [
   'shell/console/types.ts',
   'shell/constants.ts',
   'shell/parse/index.ts',
+  'shell/voice.ts',
   'utils/ids.ts',
   'utils/log.ts',
   'utils/records.ts',
@@ -44,6 +45,7 @@ const NARROW_ENTRIES = [
   'utils/text.ts',
   'utils/yaml.ts',
   'workspace/agent/io_text.ts',
+  'workspace/record/types.ts',
   'zod.ts',
 ]
 
@@ -99,6 +101,9 @@ await bundleEager({
   outDir: resolve(pkgRoot, 'dist-node'),
   eagerEntries: ['index.ts'],
   extraEagerEntries: nodeCoreEntries(),
+  // Keep DevVFS backend command registration at the workspace/entry points that
+  // previously loaded it so direct vfs/dev/dev imports do not mutate DevVFS.
+  deferredEntries: ['workspace/mount/backends.ts'],
   narrowEntries: NARROW_ENTRIES,
   workerEntries: WORKER_ENTRIES,
   excludeDirs: ['generated'],

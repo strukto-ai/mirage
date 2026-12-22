@@ -166,7 +166,9 @@ function replaceImportMetaUrl(ts, text, filePath, outfile, finalFile, replacemen
       node.arguments[0].text.startsWith('.') &&
       isImportMetaUrl(ts, node.arguments[1])
     ) {
-      const rebased = relImport(outfile, resolve(dirname(finalFile), node.arguments[0].text))
+      const raw = node.arguments[0].text
+      let rebased = relImport(outfile, resolve(dirname(finalFile), raw))
+      if (raw.endsWith('/') && !rebased.endsWith('/')) rebased += '/'
       edits.push([
         node.arguments[0].getStart(sf),
         node.arguments[0].getEnd(),
@@ -414,6 +416,7 @@ export async function bundleEager({
   const baseSet = closure(eagerEntries, narrowSet)
   const extraSkip = new Set([...narrowSet, ...baseSet])
   const extraFull = closure(extraEagerEntries, extraSkip)
+  const allEager = new Set([...baseSet, ...extraFull])
   const explicitDeferred = new Set(
     deferredEntries.map((r) => {
       const f = resolve(srcDir, r)
@@ -421,16 +424,17 @@ export async function bundleEager({
       return f
     }),
   )
-  // Keep opt-in registration and top-level I/O/OS-state modules outside the shared
-  // eager chunk so importing the base entry or a leaf subpath never triggers them,
-  // while still bundling their pure dependencies in the chunk.
-  const deferredSet = new Set(
-    [...extraFull].filter((f) => sideEffects.has(f) || explicitDeferred.has(f)),
-  )
+  // Keep opt-in registration (from extraFull) and explicitly deferred side-effect
+  // modules (across baseSet and extraFull) outside the shared eager chunk so
+  // importing sibling subpaths never triggers them, while keeping pure deps bundled.
+  const deferredSet = new Set([
+    ...[...extraFull].filter((f) => sideEffects.has(f)),
+    ...[...allEager].filter((f) => explicitDeferred.has(f)),
+  ])
   let propagated = true
   while (propagated) {
     propagated = false
-    for (const f of extraFull) {
+    for (const f of allEager) {
       if (deferredSet.has(f)) continue
       for (const dep of statEdges.get(f)) {
         if (deferredSet.has(dep)) {
@@ -441,10 +445,7 @@ export async function bundleEager({
       }
     }
   }
-  const eagerSet = new Set(baseSet)
-  for (const f of extraFull) {
-    if (!deferredSet.has(f)) eagerSet.add(f)
-  }
+  const eagerSet = new Set([...allEager].filter((f) => !deferredSet.has(f)))
   const eagerEntryFiles = [...new Set([...eagerEntries, ...extraEagerEntries])]
     .map((r) => resolve(srcDir, r))
     .filter((f) => eagerSet.has(f))

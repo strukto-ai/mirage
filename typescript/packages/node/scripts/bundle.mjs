@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import * as esbuild from 'esbuild'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -25,7 +25,6 @@ import {
 
 const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const coreSrcDir = resolve(pkgRoot, '..', 'core', 'src')
-const coreFileSideEffectCache = new Map()
 
 // Node modules with top-level FS reads (.lua assets) or OS-state capture
 // (process.getuid/getgid) stay outside the shared eager chunk so unrelated
@@ -38,6 +37,20 @@ const DEFERRED_ENTRIES = [
   'workspace/mount/namespace/redis.ts',
 ]
 
+// Explicit core deferred entries (must match core/scripts/bundle-node.mjs).
+const CORE_EXPLICIT_DEFERRED = ['workspace/mount/backends.ts']
+
+function walkCoreTs(dir, out = []) {
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    if (name === 'generated') continue
+    if (statSync(full).isDirectory()) walkCoreTs(full, out)
+    else if (full.endsWith('.ts') && !full.endsWith('.test.ts') && !full.endsWith('.d.ts'))
+      out.push(full)
+  }
+  return out
+}
+
 function resolveCoreLocal(fromFile, spec) {
   const base = resolve(dirname(fromFile), spec)
   return (
@@ -47,47 +60,56 @@ function resolveCoreLocal(fromFile, spec) {
   )
 }
 
-// Mirror core's base closure (core/src/index.ts): modules already in core's
-// base eager chunk are never deferred, whereas opt-in modules outside it are.
-function buildCoreBaseSet() {
-  const seen = new Set()
+// Cycle-safe fixpoint over core/src mirroring core/scripts/bundle-node.mjs:
+// modules outside core/src/index.ts with top-level side effects plus explicit
+// core deferred entries (and all transitive importers) are deferred externals.
+function buildCoreDeferredSet() {
+  const files = walkCoreTs(coreSrcDir)
+  const edges = new Map()
+  const sideEffects = new Set()
+  for (const f of files) {
+    const text = readFileSync(f, 'utf8')
+    if (hasTopLevelSideEffect(ts, f, text)) sideEffects.add(f)
+    edges.set(
+      f,
+      new Set(
+        readRuntimeImports(ts, f, text)
+          .filter((s) => s.startsWith('.'))
+          .map((s) => resolveCoreLocal(f, s))
+          .filter(Boolean),
+      ),
+    )
+  }
+  const coreBaseSet = new Set()
   const stack = [join(coreSrcDir, 'index.ts')]
   while (stack.length > 0) {
     const f = stack.pop()
-    if (seen.has(f)) continue
-    seen.add(f)
-    for (const spec of readRuntimeImports(ts, f, readFileSync(f, 'utf8'))) {
-      if (!spec.startsWith('.')) continue
-      const next = resolveCoreLocal(f, spec)
-      if (next !== null) stack.push(next)
-    }
+    if (coreBaseSet.has(f)) continue
+    coreBaseSet.add(f)
+    for (const dep of edges.get(f) ?? []) stack.push(dep)
   }
-  return seen
-}
-
-const coreBaseSet = buildCoreBaseSet()
-
-function coreFileHasSideEffect(filePath, visiting = new Set()) {
-  if (coreBaseSet.has(filePath)) return false
-  if (coreFileSideEffectCache.has(filePath)) return coreFileSideEffectCache.get(filePath)
-  if (visiting.has(filePath)) return false
-  visiting.add(filePath)
-  const text = readFileSync(filePath, 'utf8')
-  let result = hasTopLevelSideEffect(ts, filePath, text)
-  if (!result) {
-    for (const spec of readRuntimeImports(ts, filePath, text)) {
-      if (!spec.startsWith('.')) continue
-      const next = resolveCoreLocal(filePath, spec)
-      if (next !== null && coreFileHasSideEffect(next, visiting)) {
-        result = true
-        break
+  const deferred = new Set([
+    ...[...sideEffects].filter((f) => !coreBaseSet.has(f)),
+    ...CORE_EXPLICIT_DEFERRED.map((r) => resolve(coreSrcDir, r)),
+  ])
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const f of files) {
+      if (deferred.has(f)) continue
+      for (const dep of edges.get(f) ?? []) {
+        if (deferred.has(dep)) {
+          deferred.add(f)
+          changed = true
+          break
+        }
       }
     }
   }
-  visiting.delete(filePath)
-  coreFileSideEffectCache.set(filePath, result)
-  return result
+  return deferred
 }
+
+const coreDeferredSet = buildCoreDeferredSet()
 
 function isExternalSideEffect(spec) {
   // Importing undici initializes a process-wide global dispatcher.
@@ -100,7 +122,7 @@ function isExternalSideEffect(spec) {
   if (target === undefined) {
     throw new Error(`@struktoai/mirage-node: unresolved core import ${spec}`)
   }
-  return coreFileHasSideEffect(target)
+  return coreDeferredSet.has(target)
 }
 
 await bundleEager({
@@ -111,7 +133,7 @@ await bundleEager({
   eagerEntries: [],
   extraEagerEntries: ['index.ts'],
   deferredEntries: DEFERRED_ENTRIES,
-  narrowEntries: ['utils/yaml.ts', 'version.ts'],
+  narrowEntries: ['utils/yaml.ts', 'version.ts', 'workspace/record/disk.ts'],
   isExternalSideEffect,
   label: '@struktoai/mirage-node',
 })

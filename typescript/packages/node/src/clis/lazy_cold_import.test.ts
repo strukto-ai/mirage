@@ -13,26 +13,17 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { execFile } from 'node:child_process'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 
 const execFileAsync = promisify(execFile)
-const NODE_ENTRY = pathToFileURL(
-  fileURLToPath(new URL('../../dist/index.js', import.meta.url)),
-).href
-const NODE_WS = pathToFileURL(
-  fileURLToPath(new URL('../../dist/workspace.js', import.meta.url)),
-).href
-const CORE_RAM = pathToFileURL(
-  fileURLToPath(new URL('../../../core/dist/vfs/ram/ram.js', import.meta.url)),
-).href
-const CORE_GIT = pathToFileURL(
-  fileURLToPath(new URL('../../../core/dist/clis/git.js', import.meta.url)),
-).href
-const CORE_GH = pathToFileURL(
-  fileURLToPath(new URL('../../../core/dist/clis/gh.js', import.meta.url)),
-).href
+const NODE_PKG_DIR = fileURLToPath(new URL('../..', import.meta.url))
+const NODE_ENTRY = '@struktoai/mirage-node'
+const NODE_WS = '@struktoai/mirage-node/workspace'
+const CORE_RAM = '@struktoai/mirage-core/vfs/ram/ram'
+const CORE_GIT = '@struktoai/mirage-core/clis/git'
+const CORE_GH = '@struktoai/mirage-core/clis/gh'
 
 const ALLOWED_CLI_NON_INDEX = [
   'ast_grep/config.js',
@@ -58,6 +49,7 @@ const ALLOWED_CLI_NON_INDEX = [
 
 async function probe(script: string): Promise<Record<string, unknown>> {
   const { stdout } = await execFileAsync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: NODE_PKG_DIR,
     timeout: 60_000,
   })
   return JSON.parse(stdout.trim()) as Record<string, unknown>
@@ -130,7 +122,11 @@ it('keeps built-in CLI implementations and optional transports out of RAM echo o
   expect(report.buffer).toBe(0)
   expect(report.octokit).toBe(0)
   expect(report.ntnPagesGet).toBe(0)
-  expect(report.cliNonIndex).toEqual(ALLOWED_CLI_NON_INDEX)
+  // Under bundled core/dist-node, allowed eager helpers live in _chunks/eager.js,
+  // so every separately parsed CLI non-index file must belong to ALLOWED_CLI_NON_INDEX.
+  for (const file of report.cliNonIndex as string[]) {
+    expect(ALLOWED_CLI_NON_INDEX).toContain(file)
+  }
 }, 60_000)
 
 it('does not load isomorphic-git when pre_command denies git init, and loads it when allowed', async () => {
