@@ -40,6 +40,7 @@ import {
   fileMeta,
   holderOf,
   messageJson,
+  nowSeconds,
   peerOf,
   reactionsOf,
   seenBy,
@@ -48,7 +49,7 @@ import {
 import type { UserRow } from './wire.ts'
 
 // The user the token names, null when it names no one.
-async function holderRow(ctx: Ctx): Promise<UserRow | null> {
+export async function holderRow(ctx: Ctx): Promise<UserRow | null> {
   const holder = holderOf(ctx)
   return holder === undefined ? null : await userById(ctx.sql, ctx.tenant, holder)
 }
@@ -196,7 +197,9 @@ export async function filesList(ctx: Ctx): Promise<Reply> {
   const later = await sharesOf(ctx.sql, ctx.tenant)
   const kept: JsonValue[] = []
   for (const file of rows.sort((a, b) => b.timestamp - a.timestamp)) {
-    const author = (await messageAt(ctx.sql, ctx.tenant, file.channelId, file.messageTs))?.userId
+    const author = (
+      await messageAt(ctx.sql, nowSeconds(ctx), ctx.tenant, file.channelId, file.messageTs)
+    )?.userId
     if (user !== null && author !== user) continue
     const shared = later.filter((share) => share.fileId === file.id).map((s) => s.channelId)
     const where = [...new Set([file.channelId, ...shared])].filter((id) => seen.has(id))
@@ -237,7 +240,7 @@ function threadSummary(root: string, replies: MessageRow[]): Record<string, Json
 // to the channel holds the parent itself.
 async function renderer(ctx: Ctx, channel: string): Promise<(m: MessageRow) => Promise<JsonValue>> {
   const files = await filesIn(ctx.sql, ctx.tenant, channel)
-  const replies = await repliesIn(ctx.sql, ctx.tenant, channel)
+  const replies = await repliesIn(ctx.sql, nowSeconds(ctx), ctx.tenant, channel)
   const plain = (m: MessageRow): Record<string, JsonValue> => ({
     ...(messageJson(
       m,
@@ -251,7 +254,7 @@ async function renderer(ctx: Ctx, channel: string): Promise<(m: MessageRow) => P
   })
   return async (m) => {
     if (!isReply(m)) return plain(m)
-    const parent = await messageAt(ctx.sql, ctx.tenant, channel, m.threadTs ?? '')
+    const parent = await messageAt(ctx.sql, nowSeconds(ctx), ctx.tenant, channel, m.threadTs ?? '')
     if (parent === null) return plain(m)
     return m.subtype === 'thread_broadcast'
       ? { ...plain(m), root: plain(parent) }
@@ -259,7 +262,7 @@ async function renderer(ctx: Ctx, channel: string): Promise<(m: MessageRow) => P
   }
 }
 
-function isReply(m: MessageRow): boolean {
+export function isReply(m: MessageRow): boolean {
   return m.threadTs !== null && m.threadTs !== '' && m.threadTs !== m.ts
 }
 
@@ -280,13 +283,13 @@ export async function conversationsReplies(ctx: Ctx): Promise<Reply> {
   const person = await personOf(ctx)
   if (row === null || !seenBy(person, row)) return fail('channel_not_found')
   if (person === undefined && !row.isMember) return fail('not_in_channel')
-  const asked = await messageAt(ctx.sql, ctx.tenant, channel, args.get('ts') ?? '')
+  const asked = await messageAt(ctx.sql, nowSeconds(ctx), ctx.tenant, channel, args.get('ts') ?? '')
   if (asked === null) return fail('thread_not_found')
   const inclusive = ['true', '1'].includes(args.get('inclusive') ?? '')
   const oldest = Number(args.get('oldest') ?? 0)
   const latest = Number(args.get('latest') ?? Infinity)
   const replies = (
-    isReply(asked) ? [] : await threadOf(ctx.sql, ctx.tenant, channel, asked.ts)
+    isReply(asked) ? [] : await threadOf(ctx.sql, nowSeconds(ctx), ctx.tenant, channel, asked.ts)
   ).filter((m) => {
     const ts = Number(m.ts)
     return (
@@ -324,6 +327,16 @@ function workspace(ctx: Ctx): { id: string; name: string } {
   return ctx.tenant === DEFAULT_TENANT
     ? { id: TEAM_ID, name: TEAM_NAME }
     : { id: ctx.tenant, name: ctx.tenant }
+}
+
+// The workspace's own address, which a message's permalink is under. A name is
+// written as a host's label is, `Acme_Corp` as `acme-corp`.
+export function workspaceUrl(ctx: Ctx): string {
+  const label = workspace(ctx)
+    .name.toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-$/, '')
+  return `https://${label}.slack.com`
 }
 
 // Who holds the token, and the workspace URL every later call is made under.
@@ -409,7 +422,16 @@ export async function conversationsHistory(ctx: Ctx): Promise<Reply> {
   if (from === null) return fail('invalid_cursor')
   const size = pageSize(args, 100, 1000)
   const forward = readsForward(args)
-  const rows = await historyOf(ctx.sql, ctx.tenant, channel, ts, from, size + 1, forward)
+  const rows = await historyOf(
+    ctx.sql,
+    nowSeconds(ctx),
+    ctx.tenant,
+    channel,
+    ts,
+    from,
+    size + 1,
+    forward,
+  )
   if (from !== '' && rows[0]?.ts !== from) return fail('invalid_cursor')
   const next = rows[size]
   const page = rows.slice(0, size)
@@ -445,7 +467,7 @@ export async function usersList(ctx: Ctx): Promise<Reply> {
     status: 200,
     body: {
       ok: true,
-      members: rows.slice(start, start + size).map(userJson),
+      members: rows.slice(start, start + size).map((row) => userJson(row, nowSeconds(ctx))),
       response_metadata: { next_cursor: next === undefined ? '' : cursorFor('user', next.id) },
     },
   }
@@ -455,12 +477,13 @@ export async function usersInfo(ctx: Ctx): Promise<Reply> {
   const id = argsOf(ctx).get('user') ?? ''
   if (id === BOT_USER_ID) {
     const profile = { real_name: BOT_USER_NAME, display_name: '' }
-    const user = { id, name: BOT_USER_NAME, real_name: BOT_USER_NAME, is_bot: true, profile }
+    const names = { id, name: BOT_USER_NAME, real_name: BOT_USER_NAME, profile }
+    const user = { ...names, is_bot: true, deleted: false, is_admin: false }
     return { status: 200, body: { ok: true, user } }
   }
   const row = await userById(ctx.sql, ctx.tenant, id)
   if (row === null) return fail('user_not_found')
-  return { status: 200, body: { ok: true, user: userJson(row) } }
+  return { status: 200, body: { ok: true, user: userJson(row, nowSeconds(ctx)) } }
 }
 
 export async function pinsList(ctx: Ctx): Promise<Reply> {
@@ -469,7 +492,7 @@ export async function pinsList(ctx: Ctx): Promise<Reply> {
   const pinned = await pinsIn(ctx.sql, ctx.tenant, channel)
   const items: JsonValue[] = []
   for (const pin of pinned) {
-    const m = await messageAt(ctx.sql, ctx.tenant, channel, pin.ts)
+    const m = await messageAt(ctx.sql, nowSeconds(ctx), ctx.tenant, channel, pin.ts)
     if (m === null) continue
     items.push({
       type: 'message',
@@ -485,7 +508,7 @@ export async function reactionsGet(ctx: Ctx): Promise<Reply> {
   const channel = args.get('channel') ?? ''
   const timestamp = args.get('timestamp') ?? ''
   if (await hiddenFrom(ctx, await personOf(ctx), channel)) return fail('channel_not_found')
-  const m = await messageAt(ctx.sql, ctx.tenant, channel, timestamp)
+  const m = await messageAt(ctx.sql, nowSeconds(ctx), ctx.tenant, channel, timestamp)
   if (m === null) return fail('message_not_found')
   const message: Record<string, JsonValue> = {
     type: m.type,

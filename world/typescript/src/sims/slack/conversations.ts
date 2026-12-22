@@ -20,11 +20,14 @@ import {
   channelById,
   channels,
   deleteScheduled,
+  scheduledIdTaken,
   scheduledIn,
+  tsAt,
+  tsTaken,
   userById,
 } from './store.ts'
 import { cursorFor, cursorStart, pageSize, personOf } from './reads.ts'
-import { authed, fail, isIn, obj, peerOf, seenBy, str } from './wire.ts'
+import { authed, fail, isIn, nowSeconds, obj, peerOf, seenBy, str } from './wire.ts'
 import type { ChannelRow } from './wire.ts'
 
 const DAY_SECONDS = 86_400
@@ -99,7 +102,7 @@ export async function scheduleMessage(ctx: Ctx): Promise<Reply> {
   const payload = obj(ctx.json())
   const text = str(payload.text)
   const postAt = Number(payload.post_at)
-  const now = Math.floor(Date.now() / 1000)
+  const now = nowSeconds(ctx)
   if (text === '') return fail('no_text')
   if (!Number.isInteger(postAt)) return fail('invalid_arguments')
   if (postAt <= now) return fail('time_in_past')
@@ -109,7 +112,13 @@ export async function scheduleMessage(ctx: Ctx): Promise<Reply> {
   if (row === null) return fail('channel_not_found')
   if (!isIn(writer, row)) return fail('not_in_channel')
   if (row.isArchived) return fail('is_archived')
-  const n = ctx.minter.next('scheduled')
+  let n = ctx.minter.next('scheduled')
+  while (
+    tsTaken(ctx.sql, ctx.tenant, row.id, tsAt(postAt, n)) ||
+    scheduledIdTaken(ctx.sql, ctx.tenant, `Q${String(n)}`)
+  ) {
+    n = ctx.minter.next('scheduled')
+  }
   const id = `Q${String(n)}`
   const threadTs = str(payload.thread_ts) === '' ? null : str(payload.thread_ts)
   const userId = writer ?? BOT_USER_ID
@@ -139,7 +148,7 @@ export async function scheduledList(ctx: Ctx): Promise<Reply> {
     return fail('invalid_channel')
   }
   const writer = await personOf(ctx)
-  const now = Math.floor(Date.now() / 1000)
+  const now = nowSeconds(ctx)
   const rows = await scheduledIn(ctx.sql, ctx.tenant, writer ?? BOT_USER_ID, channel, now)
   const start = cursorStart(
     args,
@@ -174,9 +183,10 @@ export async function scheduledDelete(ctx: Ctx): Promise<Reply> {
   const writer = await personOf(ctx)
   const row = await targetOf(ctx, writer, str(payload.channel))
   if (row === null) return fail('channel_not_found')
-  const until = Math.floor(Date.now() / 1000) + SENDING_SECONDS
-  const held = await scheduledIn(ctx.sql, ctx.tenant, writer ?? BOT_USER_ID, row.id, until)
+  const until = nowSeconds(ctx) + SENDING_SECONDS
+  const author = writer ?? BOT_USER_ID
+  const held = await scheduledIn(ctx.sql, ctx.tenant, author, row.id, until)
   if (!held.some((message) => message.id === id)) return fail('invalid_scheduled_message_id')
-  await deleteScheduled(ctx.sql, ctx.tenant, id)
+  await deleteScheduled(ctx.sql, ctx.tenant, author, row.id, id)
   return { status: 200, body: { ok: true } }
 }

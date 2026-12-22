@@ -28,6 +28,9 @@ export interface UserRow {
   email: string
   isBot: boolean
   deleted: boolean
+  displayName: string | null
+  tz: string | null
+  isAdmin: boolean
 }
 
 export interface ChannelRow {
@@ -72,6 +75,14 @@ export function argsOf(ctx: Ctx): URLSearchParams {
     }
   }
   return out
+}
+
+// A write's arguments, which Slack also takes as a JSON body.
+export function fieldsOf(ctx: Ctx): Record<string, JsonValue> {
+  const out: Record<string, JsonValue> = Object.fromEntries(argsOf(ctx))
+  const raw = ctx.headers['content-type']
+  const type = Array.isArray(raw) ? raw[0] : raw
+  return type?.startsWith('application/json') === true ? { ...out, ...obj(ctx.json()) } : out
 }
 
 function isFormUrlEncoded(headers: Record<string, string | string[] | undefined>): boolean {
@@ -136,24 +147,73 @@ export function peerOf(holder: string | undefined, c: ChannelRow): string | null
   return other ?? (c.isMember ? BOT_USER_ID : holder)
 }
 
+// Whether the world says when now is: its clock runs, or an epoch started it.
+export function hasClock(ctx: Ctx): boolean {
+  return ctx.clock.running || ctx.clock.pinned
+}
+
+// Now in seconds: the world's, which reading it does not move on, or real time
+// when it sets no clock.
+export function nowSeconds(ctx: Ctx): number {
+  return Math.floor((hasClock(ctx) ? Date.parse(ctx.clock.lastIso()) : Date.now()) / 1000)
+}
+
 // Slack answers 200 for a refused call and puts the failure in the body, so
 // `ok: false` is a normal reply here and never an HTTP error.
 export function fail(error: string): { status: number; body: JsonValue } {
   return { status: 200, body: { ok: false, error } }
 }
 
+// A message's reactions. A world's row may leave out how many reacted, which is
+// then the users it lists.
 export function reactionsOf(json: string | null): Reaction[] {
-  return json !== null && json !== '' ? (JSON.parse(json) as Reaction[]) : []
+  if (json === null || json === '') return []
+  return (JSON.parse(json) as (Partial<Reaction> & { name: string })[]).map((r) => {
+    const users = r.users ?? []
+    return { name: r.name, users, count: r.count ?? users.length }
+  })
 }
 
-export function userJson(u: UserRow): JsonValue {
+function zoneName(tz: string, now: number, timeZoneName: 'long' | 'longOffset'): string {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName })
+  const named = parts.formatToParts(now * 1000).find((part) => part.type === 'timeZoneName')
+  return named?.value ?? ''
+}
+
+// Whether `tz` names a time zone, which Intl throws for when it does not.
+export function isZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz })
+    return true
+  } catch {
+    return false
+  }
+}
+
+// How many seconds ahead of UTC a zone's clocks are at a moment, which moves with
+// daylight saving.
+export function zoneOffset(tz: string, at: number): number {
+  const [, sign, hours, minutes] = /([+-])(\d\d):(\d\d)/.exec(zoneName(tz, at, 'longOffset')) ?? []
+  const ahead = Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60
+  return sign === '-' ? -ahead : ahead
+}
+
+// A user's zone as Slack spells it; nothing for a user whose row states none.
+function zoneJson(tz: string | null, now: number): Record<string, JsonValue> {
+  if (tz === null) return {}
+  return { tz, tz_label: zoneName(tz, now, 'long'), tz_offset: zoneOffset(tz, now) }
+}
+
+export function userJson(u: UserRow, now: number): JsonValue {
   return {
     id: u.id,
     name: u.name,
     real_name: u.realName,
+    ...zoneJson(u.tz, now),
     is_bot: u.isBot,
     deleted: u.deleted,
-    profile: { real_name: u.realName, display_name: u.name, email: u.email },
+    profile: { real_name: u.realName, display_name: u.displayName ?? '', email: u.email },
+    is_admin: u.isAdmin,
   }
 }
 
@@ -243,4 +303,10 @@ export function authed(ctx: Ctx): boolean {
   const raw = ctx.headers.authorization
   const one = Array.isArray(raw) ? raw[0] : raw
   return one !== undefined && one.startsWith('Bearer ') && one.slice(7) !== ''
+}
+
+// As `authed`, for a write that also takes its arguments as a form, whose token
+// may be one of them.
+export function formAuthed(ctx: Ctx): boolean {
+  return (requestToken(ctx.headers, ctx.url, ctx.body) ?? '') !== ''
 }

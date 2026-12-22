@@ -38,7 +38,8 @@ export const config = parseConfig({
 // chat.postMessage assigns synthetic, deterministic ts values so the write
 // commands produce byte-identical output on both hosts. The counter is the
 // run's minter, so it resets with /reset exactly as the old module-level
-// postSeq did.
+// postSeq did. A world that sets its clock gets that clock's time instead of the
+// base, as real Slack stamps the time of posting.
 export const POST_TS_BASE = 1775000000
 export const BOT_USER_ID = 'UBOT'
 // Who auth.test says holds a token that names no user, whose writes are made as

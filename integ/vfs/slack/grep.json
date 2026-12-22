@@ -48,7 +48,7 @@
       "command": "grep -rn Anderson /slack/users/",
       "expect": {
         "exit": 0,
-        "stdout": "/slack/users/alice__U1.json:1:{\"id\":\"U1\",\"name\":\"alice\",\"real_name\":\"Alice Anderson\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Alice Anderson\",\"display_name\":\"alice\",\"email\":\"alice@kestrel.example.com\"}}\n",
+        "stdout": "/slack/users/alice__U1.json:1:{\"id\":\"U1\",\"name\":\"alice\",\"real_name\":\"Alice Anderson\",\"is_bot\":false,\"deleted\":false,\"profile\":{\"real_name\":\"Alice Anderson\",\"display_name\":\"\",\"email\":\"alice@kestrel.example.com\"},\"is_admin\":false}\n",
         "stderr": ""
       }
     },
