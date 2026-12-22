@@ -110,9 +110,8 @@ export interface S3Config {
   presignedUrlProvider?: S3BrowserPresignedUrlProvider
   /**
    * Runtime-supplied transport agents (Node proxy support). Called once per
-   * client so each client owns its own agents: every S3 op destroys its
-   * client when it finishes, and a shared agent pair would tear down sockets
-   * that concurrent ops are still using.
+   * client, which owns the agents and destroys them with itself, so each call
+   * returns a new pair.
    */
   httpAgentProvider?: () => S3HttpAgents | Promise<S3HttpAgents>
   defaultContentType?: string

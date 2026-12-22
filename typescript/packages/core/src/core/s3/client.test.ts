@@ -68,9 +68,9 @@ describe('S3 client', () => {
     client.destroy()
   })
 
-  // Every S3 op destroys its own client when it finishes. Agents must therefore
-  // be per-client: a shared pair would let one op's cleanup tear down sockets a
-  // concurrent op is still using (e.g. `ls -l`, which stats entries in parallel).
+  // A client destroys its agents with itself, and a mount can have two at once
+  // (the environment changed while an op ran), so a shared pair would let one
+  // client's end tear down sockets the other is still using.
   it('asks the provider for fresh agents per client so destroy() stays scoped', async () => {
     const seen: unknown[] = []
     const provider = (): S3HttpAgents => {

@@ -47,7 +47,12 @@ export async function snapshot(
     return writeSnapshotTar(manifest, blobs)
   })
   if (target !== undefined && options.s3 !== undefined && typeof tar !== 'number') {
-    await writeObject(new S3Accessor(options.s3), keyPath(target), tar)
+    const accessor = new S3Accessor(options.s3)
+    try {
+      await writeObject(accessor, keyPath(target), tar)
+    } finally {
+      await accessor.close()
+    }
   }
   return tar
 }
@@ -66,9 +71,15 @@ export async function readSnapshot(
 ): Promise<unknown> {
   if (typeof source !== 'string') return readSnapshotTar(source, null, options.maxBytes)
   if (options.s3 !== undefined) {
-    const data = await readObject(new S3Accessor(options.s3), keyPath(source), {
-      ...(options.maxEncodedBytes !== undefined ? { size: options.maxEncodedBytes + 1 } : {}),
-    })
+    const accessor = new S3Accessor(options.s3)
+    let data: Uint8Array
+    try {
+      data = await readObject(accessor, keyPath(source), {
+        ...(options.maxEncodedBytes !== undefined ? { size: options.maxEncodedBytes + 1 } : {}),
+      })
+    } finally {
+      await accessor.close()
+    }
     if (options.maxEncodedBytes !== undefined && data.byteLength > options.maxEncodedBytes) {
       throw new Error('snapshot exceeds encoded size limit')
     }

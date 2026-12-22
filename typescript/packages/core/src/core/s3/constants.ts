@@ -43,6 +43,10 @@ export const PART_SIZE = 8 * 1024 * 1024
 export const PART_DOUBLING = 1024
 export const MAX_PARTS = 10000
 
+// From this size on, the SDK sends an upload with `Expect: 100-continue`, on a
+// connection of its own.
+export const EXPECT_CONTINUE_SIZE = 2 * 1024 * 1024
+
 // The stores whose ETag is an object's MD5 for a single-part upload kept
 // unencrypted, so md5sum can take it instead of reading the object.
 export const MD5_ETAG_STORES: ReadonlySet<string> = new Set([

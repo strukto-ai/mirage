@@ -142,7 +142,7 @@ export async function* readStream(
 
   const { config } = accessor
   const { GetObjectCommand } = await loadS3Module(config)
-  const client = await createS3Client(config)
+  const { client, release } = await accessor.borrow(() => createS3Client(config))
   const send = (
     client as unknown as {
       send: (cmd: unknown, options?: { abortSignal?: AbortSignal }) => Promise<GetAnswer>
@@ -313,7 +313,7 @@ export async function* readStream(
     if (rec !== null) rec.complete = true
   } finally {
     if (ahead !== null) await letGo(ahead, abortAhead)
-    ;(client as unknown as { destroy?: () => void }).destroy?.()
+    release()
   }
 }
 

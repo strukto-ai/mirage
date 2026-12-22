@@ -87,7 +87,7 @@ export async function read(
   const { config } = accessor
   const key = s3Key(rawPath, config)
   const { GetObjectCommand } = await loadS3Module(config)
-  const client = await createS3Client(config)
+  const { client, release } = await accessor.borrow(() => createS3Client(config))
   const input: Record<string, unknown> = { Bucket: config.bucket, Key: key }
   const pinnedRevision = revisionFor(virtual)
   if (pinnedRevision !== null) {
@@ -144,7 +144,7 @@ export async function read(
     if (isDenied(err)) throw eacces(path)
     throw err
   } finally {
-    ;(client as unknown as { destroy?: () => void }).destroy?.()
+    release()
   }
 }
 

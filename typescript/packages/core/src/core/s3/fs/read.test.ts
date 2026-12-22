@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { S3Accessor } from '../../../accessor/s3.ts'
 import { recordingScope } from '../../../observe/context.ts'
 import { type FileRead, PathSpec } from '../../../types.ts'
@@ -116,7 +116,10 @@ afterEach(() => {
 })
 
 describe('S3 byte ranges', () => {
-  const accessor = new S3Accessor({ bucket: 'b' })
+  let accessor: S3Accessor
+  beforeEach(() => {
+    accessor = new S3Accessor({ bucket: 'b' })
+  })
 
   function reply(response: unknown) {
     const send = vi.fn((_command: { input: Get }) => Promise.resolve(response))

@@ -1084,11 +1084,26 @@
     "Handed": "Python hands the stats as keyword arguments a backend function declares; TypeScript has no keyword arguments, so they ride in one object."
    }
   },
+  "accessor/s3": {
+   "typescript_only": {
+    "BorrowedClient": "TypeScript counts who is using a mount's client, so it closes after the last one; Python's LoopClientCache keeps one per event loop until the accessor closes.",
+    "CLIENT_ENV": "A TypeScript mount follows AWS variables changed after it was built, as it did when each operation built its client; Python keeps the client it opened.",
+    "SharedClient": "TypeScript counts who is using a mount's client, so it closes after the last one; Python's LoopClientCache keeps one per event loop until the accessor closes.",
+    "clientEnv": "Reads CLIENT_ENV, on a host that may have no process environment."
+   }
+  },
+  "core/s3/constants": {
+   "typescript_only": {
+    "EXPECT_CONTINUE_SIZE": "The size from which the JavaScript SDK sends an upload on a connection of its own, which decides what TypeScript holds in memory; botocore replays a body itself."
+   }
+  },
   "core/s3/client": {
    "python_only": {
     "is_key_gone": "Python reads a conditioned request's 404 off the botocore response (status and code) beside is_not_found; TypeScript composes isNotFoundError with isMissingBucket inline in the driver's lostCondition."
    },
    "typescript_only": {
+    "openHttpAgent": "The JavaScript SDK makes its plain HTTP agent on the first request, one for each that runs together; botocore opens its pool with the client.",
+    "retryRequestsApart": "The JavaScript SDK draws a client's retries from one allowance, sized for one operation; Python leaves retries to botocore.",
     "discardBody": "Python stops an unread body with the closing_body context manager; TypeScript has no async with, so a reader that gives up on a body calls discardBody, which cancels whichever stream the transport gave."
    }
   },

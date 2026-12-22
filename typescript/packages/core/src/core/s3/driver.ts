@@ -53,6 +53,7 @@ import {
 import type { CopyReceipt, S3Conn, S3SendClient } from './types.ts'
 import {
   CONDITION_LOST_CODES,
+  EXPECT_CONTINUE_SIZE,
   MAX_PARTS,
   PART_DOUBLING,
   PART_SIZE,
@@ -102,12 +103,12 @@ function keyPrefixOf(accessor: S3Accessor): string {
 async function connect(accessor: S3Accessor): Promise<ObjectStoreConnection<S3Conn>> {
   const { config } = accessor
   const mod = await loadS3Module(config)
-  const client = await createS3Client(config)
+  const { client, release } = await accessor.borrow(() => createS3Client(config))
   const send = (client as unknown as S3SendClient).send.bind(client)
   return {
     conn: { send, mod, config },
     close: () => {
-      ;(client as unknown as { destroy?: () => void }).destroy?.()
+      release()
       return Promise.resolve()
     },
   }
@@ -365,7 +366,9 @@ async function putStream(
     conn.config.presignedUrlProvider !== undefined ||
     (cond.kind !== 'any' && conn.config.endpoint !== undefined && conn.config.endpoint !== '')
   ) {
-    const spool = new ByteSpool()
+    // The SDK cannot send a stream again when a kept connection turns out
+    // closed, so a body too short for its `Expect: 100-continue` goes as bytes.
+    const spool = new ByteSpool(EXPECT_CONTINUE_SIZE)
     try {
       await spool.fill(data)
       if (spool.size > 5 * 1024 ** 3) throw new Error('s3: single PUT exceeds 5 GiB')

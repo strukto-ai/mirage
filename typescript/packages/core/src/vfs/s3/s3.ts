@@ -237,4 +237,9 @@ export class S3VFS extends BaseVFS<S3Accessor> {
   override truncate(path: PathSpec, length: number, noCreate = false): Promise<FileStat | null> {
     return s3Truncate(this.accessor, path, length, noCreate)
   }
+
+  override async close(): Promise<void> {
+    await this.accessor.close()
+    await super.close()
+  }
 }

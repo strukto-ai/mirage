@@ -28,6 +28,43 @@ export function s3Key(path: string, config: S3Config): string {
 let cachedModule: Promise<S3Module> | null = null
 
 /**
+ * Give each request the retries a client of its own would have. The SDK draws
+ * a client's retries from one allowance, which many throttled requests at once
+ * would use up. Adaptive mode shares its rate limit on purpose and is left as
+ * it is.
+ */
+function retryRequestsApart(client: S3Client): void {
+  const { config } = client
+  const shared = config.retryStrategy
+  config.retryStrategy = async () => {
+    const strategy = await shared()
+    if (!('mode' in strategy) || strategy.mode !== 'standard') return strategy
+    return Object.assign(
+      Object.create(Object.getPrototypeOf(strategy) as object) as typeof strategy,
+      strategy,
+    )
+  }
+}
+
+/**
+ * Have the SDK make its plain HTTP agent now, by handing it a request that is
+ * already aborted, so nothing is sent. Otherwise each of the first requests
+ * running together makes one, and `destroy()` closes only the last.
+ */
+async function openHttpAgent(client: S3Client): Promise<void> {
+  const request = { protocol: 'http:', method: 'GET', path: '/', headers: {} }
+  try {
+    await client.config.requestHandler.handle(request as never, {
+      abortSignal: AbortSignal.abort(),
+    })
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') return
+    client.destroy()
+    throw err
+  }
+}
+
+/**
  * Load the S3 "command module" (GetObjectCommand etc.). When `config`
  * has a presignedUrlProvider — the browser runtime path — skip the AWS
  * SDK entirely and return a set of tagged data-only shim classes that
@@ -76,9 +113,15 @@ export async function createS3Client(config: S3Config): Promise<S3Client> {
   options.requestHandler = {
     connectionTimeout: (config.timeout ?? DEFAULT_TIMEOUT) * 1000,
     requestTimeout: (config.timeout ?? DEFAULT_TIMEOUT) * 1000,
-    ...(config.httpAgentProvider !== undefined ? await config.httpAgentProvider() : {}),
+    // Operations share a client, and each may hold a connection open.
+    ...(config.httpAgentProvider !== undefined
+      ? await config.httpAgentProvider()
+      : { httpAgent: { maxSockets: Infinity }, httpsAgent: { maxSockets: Infinity } }),
   }
-  return new mod.S3Client(options)
+  const client = new mod.S3Client(options)
+  retryRequestsApart(client)
+  await openHttpAgent(client)
+  return client
 }
 
 export function isNotFound(err: unknown): boolean {
