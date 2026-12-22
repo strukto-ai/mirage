@@ -39,6 +39,7 @@ export const CORE_NARROW_ENTRIES = [
   'shell/constants.ts',
   'shell/parse/index.ts',
   'shell/voice.ts',
+  'utils/encoding.ts',
   'utils/ids.ts',
   'utils/log.ts',
   'utils/records.ts',
