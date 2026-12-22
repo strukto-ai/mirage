@@ -22,12 +22,20 @@ import tempfile
 from pathlib import Path
 from urllib.parse import unquote
 
+import yaml
 from check_cli_cold_start import isolated_cli_env
 
 ROOT = Path(__file__).resolve().parent.parent
 NODE_PKG = ROOT / "typescript" / "packages" / "node"
 NODE_ENTRY = NODE_PKG / "dist" / "index.js"
+LOCKFILE = ROOT / "typescript" / "pnpm-lock.yaml"
 PYTHON_DIR = ROOT / "python"
+
+SINGLE_VERSION_PACKAGES = (
+    "zod",
+    "yaml",
+    "@opentelemetry/api",
+)
 
 # Optional third-party packages that must stay out of `@struktoai/mirage-node`
 # cold import, RAM workspace construction, and `echo ok`. Matched as an exact
@@ -248,6 +256,122 @@ def run_python_probe(
     return list(payload["loaded"]), dict(payload["identity"])
 
 
+def find_duplicate_package_versions(
+    urls: list[str], packages: tuple[str, ...] = SINGLE_VERSION_PACKAGES
+) -> dict[str, list[str]]:
+    """Return packages resolved from more than one ``node_modules`` root.
+
+    Matches the innermost ``/node_modules/<pkg>/`` segment in each decoded
+    URL so both pnpm virtual stores and flat or nested ``node_modules``
+    layouts are checked uniformly.
+
+    Args:
+        urls (list[str]): Loaded module URLs from ``module.registerHooks``.
+        packages (tuple[str, ...]): Package names expected to be single-copy.
+
+    Returns:
+        dict[str, list[str]]: Package name to sorted distinct resolved roots
+            for packages with more than one root loaded.
+    """
+    roots: dict[str, set[str]] = {}
+    for url in urls:
+        decoded = unquote(url)
+        for pkg in packages:
+            marker = f"/node_modules/{pkg}/"
+            idx = decoded.rfind(marker)
+            if idx != -1:
+                root = decoded[: idx + len(marker) - 1]
+                roots.setdefault(pkg, set()).add(root)
+                break
+    return {
+        pkg: sorted(pkg_roots)
+        for pkg, pkg_roots in sorted(roots.items())
+        if len(pkg_roots) > 1
+    }
+
+
+def find_duplicate_lockfile_importers(
+    lockfile: Path = LOCKFILE,
+    packages: tuple[str, ...] = SINGLE_VERSION_PACKAGES,
+) -> dict[str, list[str]]:
+    """Return guarded packages resolving to >1 version across lockfile importers.
+
+    Reads ``typescript/pnpm-lock.yaml`` offline via PyYAML and strips pnpm
+    peer-dependency suffixes (``4.6.7(...)`` -> ``4.6.7``). Fails closed if
+    ``importers`` is missing or if any guarded package appears in no importer.
+
+    Args:
+        lockfile (Path): Path to ``pnpm-lock.yaml``.
+        packages (tuple[str, ...]): Package names expected to resolve to one
+            version across workspace importers.
+
+    Returns:
+        dict[str, list[str]]: Package name to sorted versions for packages
+            with more than one version across workspace importers.
+
+    Raises:
+        RuntimeError: If the lockfile structure is unexpected or a guarded
+            package is absent from all importers.
+    """
+    data = yaml.safe_load(lockfile.read_text())
+    if not isinstance(data, dict) or not isinstance(
+        data.get("importers"), dict
+    ):
+        raise RuntimeError(f"{lockfile}: missing or invalid `importers` map")
+    importers = data["importers"]
+    seen: dict[str, set[str]] = {pkg: set() for pkg in packages}
+    for importer_data in importers.values():
+        if not isinstance(importer_data, dict):
+            continue
+        for section in (
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+        ):
+            deps = importer_data.get(section)
+            if not isinstance(deps, dict):
+                continue
+            for pkg in packages:
+                entry = deps.get(pkg)
+                if not isinstance(entry, dict) or "version" not in entry:
+                    continue
+                version = str(entry["version"]).split("(", 1)[0]
+                seen[pkg].add(version)
+    missing = sorted(pkg for pkg, versions in seen.items() if not versions)
+    if missing:
+        raise RuntimeError(
+            f"{lockfile}: guarded package(s) absent from all importers: "
+            f"{', '.join(missing)}"
+        )
+    return {
+        pkg: sorted(versions)
+        for pkg, versions in sorted(seen.items())
+        if len(versions) > 1
+    }
+
+
+def check_lockfile_importers(lockfile: Path = LOCKFILE) -> list[str]:
+    """Check workspace importers in ``pnpm-lock.yaml`` for split core versions.
+
+    Args:
+        lockfile (Path): Path to ``pnpm-lock.yaml``.
+
+    Returns:
+        list[str]: Diagnostic strings; empty when clean.
+    """
+    if not lockfile.is_file():
+        return [f"lockfile check: {lockfile} is missing"]
+    try:
+        dups = find_duplicate_lockfile_importers(lockfile)
+    except RuntimeError as err:
+        return [str(err)]
+    return [
+        f"{lockfile.name} resolves multiple versions of `{pkg}` across "
+        f"workspace importers: {', '.join(versions)}"
+        for pkg, versions in dups.items()
+    ]
+
+
 def check_node_sdk(
     entry: Path = NODE_ENTRY, node_pkg: Path = NODE_PKG
 ) -> list[str]:
@@ -279,6 +403,11 @@ def check_node_sdk(
                 f"@struktoai/mirage-node cold RAM shell loaded excluded package "
                 f"`{pkg}` ({url})"
             )
+    for pkg, roots in find_duplicate_package_versions(urls).items():
+        problems.append(
+            f"@struktoai/mirage-node cold RAM shell loaded multiple copies of "
+            f"`{pkg}` ({', '.join(roots)})"
+        )
     for name, ok in sorted(identity.items()):
         if not ok:
             problems.append(
@@ -364,11 +493,97 @@ def selftest() -> int:
         "yaml",
     ], f"unexpected python matcher hits: {py_hits}"
 
+    dup_urls = [
+        "file:///repo/node_modules/.pnpm/yaml@2.8.3/node_modules/yaml/dist/index.js",
+        "file:///repo/node_modules/.pnpm/yaml@2.9.0/node_modules/yaml/dist/index.js",
+        "file:///repo/node_modules/.pnpm/@opentelemetry+api@1.9.0/node_modules/@opentelemetry/api/build/src/index.js",
+        "file:///repo/node_modules/.pnpm/@opentelemetry+api@1.10.0/node_modules/@opentelemetry/api/build/src/index.js",
+        "file:///app/node_modules/zod/index.js",
+        "file:///app/node_modules/foo/node_modules/zod/index.js",
+    ]
+    dup_hits = find_duplicate_package_versions(dup_urls)
+    assert list(dup_hits.keys()) == [
+        "@opentelemetry/api",
+        "yaml",
+        "zod",
+    ], f"unexpected duplicate package hits: {dup_hits}"
+
+    clean_urls = [
+        "file:///repo/node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/index.js",
+        "file:///repo/node_modules/.pnpm/yaml@2.9.1/node_modules/yaml/dist/parse/parser.js",
+        "file:///repo/node_modules/.pnpm/zod@4.6.7/node_modules/zod/index.js",
+        "file:///repo/node_modules/.pnpm/@opentelemetry+api@1.10.0/node_modules/@opentelemetry/api/index.js",
+    ]
+    assert find_duplicate_package_versions(clean_urls) == {}, (
+        f"unexpected duplicate hits on clean URLs: {clean_urls}"
+    )
+
     with tempfile.TemporaryDirectory() as tmp:
-        missing = Path(tmp) / "dist" / "index.js"
-        errs = check_node_sdk(missing, Path(tmp))
+        tmp_path = Path(tmp)
+        missing = tmp_path / "dist" / "index.js"
+        errs = check_node_sdk(missing, tmp_path)
         assert errs and "missing" in errs[0], (
             f"expected missing-entry error, got {errs}"
+        )
+
+        dup_lock = tmp_path / "dup-lock.yaml"
+        dup_lock.write_text(
+            "importers:\n"
+            "  packages/core:\n"
+            "    dependencies:\n"
+            "      zod:\n"
+            "        version: 4.6.7(typescript@6.0.3)\n"
+            "      yaml:\n"
+            "        version: 2.8.3\n"
+            "      '@opentelemetry/api':\n"
+            "        version: 1.10.0\n"
+            "  packages/node:\n"
+            "    dependencies:\n"
+            "      yaml:\n"
+            "        version: 2.9.0\n"
+        )
+        lock_errs = check_lockfile_importers(dup_lock)
+        assert len(lock_errs) == 1 and "yaml" in lock_errs[0], (
+            f"expected yaml duplicate lockfile error, got {lock_errs}"
+        )
+
+        clean_lock = tmp_path / "clean-lock.yaml"
+        clean_lock.write_text(
+            "importers:\n"
+            "  packages/core:\n"
+            "    dependencies:\n"
+            "      zod:\n"
+            "        version: 4.6.7\n"
+            "      yaml:\n"
+            "        version: 2.9.1\n"
+            "      '@opentelemetry/api':\n"
+            "        version: 1.10.0\n"
+            "  packages/node:\n"
+            "    dependencies:\n"
+            "      zod:\n"
+            "        version: 4.6.7(typescript@6.0.3)\n"
+            "      yaml:\n"
+            "        version: 2.9.1\n"
+        )
+        assert check_lockfile_importers(clean_lock) == []
+
+        bad_lock = tmp_path / "bad-lock.yaml"
+        bad_lock.write_text("lockfileVersion: '9.0'\n")
+        assert check_lockfile_importers(bad_lock), (
+            "expected error on missing importers map"
+        )
+
+        absent_lock = tmp_path / "absent-lock.yaml"
+        absent_lock.write_text(
+            "importers:\n"
+            "  packages/core:\n"
+            "    dependencies:\n"
+            "      zod:\n"
+            "        version: 4.6.7\n"
+        )
+        absent_errs = check_lockfile_importers(absent_lock)
+        assert absent_errs and "absent" in absent_errs[0], (
+            f"expected missing guarded package error, got {absent_errs}"
         )
 
     return 0
@@ -388,7 +603,9 @@ def main(argv: list[str]) -> int:
     if argv:
         sys.stderr.write("usage: check_sdk_cold_start.py [--selftest]\n")
         return 2
-    problems = check_node_sdk() + check_python_sdk()
+    problems = (
+        check_lockfile_importers() + check_node_sdk() + check_python_sdk()
+    )
     if problems:
         for problem in problems:
             sys.stderr.write(f"FAIL: {problem}\n")

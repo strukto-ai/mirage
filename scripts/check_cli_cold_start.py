@@ -150,6 +150,13 @@ STATIC_IMPORT_RE = re.compile(
     r"""(?:[^'"]*?\bfrom[ \t\n]*)?['"](?P<spec>[^'"]+)['"]""",
     re.S,
 )
+DYNAMIC_IMPORT_RE = re.compile(
+    r"""\bimport\s*\(\s*['"](?P<spec>[^'"]+)['"]\s*\)"""
+)
+BOOTSTRAP_IMPORTS = frozenset({"module", "node:module"})
+CLI_BINARY_ENTRIES = frozenset(
+    {"mirage (cli binary)", "mirage-bash (cli binary)"}
+)
 
 
 class UnresolvedImport(Exception):
@@ -237,6 +244,57 @@ def gated_entries() -> dict[str, Path]:
     return out
 
 
+def bootstrap_target(bin_path: Path) -> Path:
+    """Resolve the single relative dynamic import inside a CLI bin bootstrap.
+
+    CLI bin entrypoints enable Node's compile cache before dynamically
+    importing their compiled module graph. Requiring only ``module`` (or
+    ``node:module``) as a static import keeps that ordering intact, and
+    requiring exactly one relative dynamic import prevents silent empty
+    walks when the bundler output shape changes.
+
+    Args:
+        bin_path (Path): Built CLI bin entrypoint script.
+
+    Returns:
+        Path: Resolved target module file imported by ``bin_path``.
+
+    Raises:
+        UnresolvedImport: If a non-``module`` static import is present, if
+            there is not exactly one dynamic import, if that import is not
+            relative (``./`` or ``../``), or if the target file is missing.
+    """
+    source = bin_path.read_text()
+    for spec, type_only in static_imports(source):
+        if type_only:
+            continue
+        if spec not in BOOTSTRAP_IMPORTS:
+            raise UnresolvedImport(
+                f"{bin_path.name} statically imports {spec!r} before "
+                f"enabling the compile cache; allow only "
+                f"{sorted(BOOTSTRAP_IMPORTS)}"
+            )
+    targets = [m.group("spec") for m in DYNAMIC_IMPORT_RE.finditer(source)]
+    if len(targets) != 1:
+        raise UnresolvedImport(
+            f"{bin_path.name} must contain exactly one dynamic import(), "
+            f"found {len(targets)}: {targets!r}"
+        )
+    spec = targets[0]
+    if not (spec.startswith("./") or spec.startswith("../")):
+        raise UnresolvedImport(
+            f"{bin_path.name} dynamic import {spec!r} is not relative "
+            f"('./' or '../')"
+        )
+    resolved = (bin_path.parent / spec).resolve()
+    if not resolved.is_file():
+        raise UnresolvedImport(
+            f"{bin_path.name} dynamically imports {spec}, which resolves to "
+            f"no file ({resolved}); the walk below it would be silent"
+        )
+    return resolved
+
+
 def check_entries() -> list[str]:
     """Fail an entry whose static graph reaches a heavy package.
 
@@ -252,7 +310,10 @@ def check_entries() -> list[str]:
             )
             continue
         try:
-            bare, walked = bare_specifiers(path)
+            walk_entry = (
+                bootstrap_target(path) if name in CLI_BINARY_ENTRIES else path
+            )
+            bare, walked = bare_specifiers(walk_entry)
         except UnresolvedImport as err:
             problems.append(f"{name}: {err}")
             continue
@@ -585,11 +646,100 @@ def selftest(tmp: Path) -> int:
     ):
         failures += 1
         print(f"  isolated env kept polluted settings: {isolated!r}")
+    boot_root = tmp / "boot"
+    bin_dir = boot_root / "bin"
+    bin_dir.mkdir(parents=True)
+    main_chunk = boot_root / "main-HASH.js"
+    reexport_chunk = boot_root / "chunk-REEXPORT.js"
+    reexport_chunk.write_text("import { a } from '@struktoai/mirage-node'\n")
+    main_chunk.write_text("export { a } from './chunk-REEXPORT.js'\n")
+    local_chunk = bin_dir / "local.js"
+    local_chunk.write_text("export const ok = true\n")
+    boot_file = bin_dir / "mirage.js"
+    bootstrap_cases = 0
+
+    for label, source, want_target in (
+        (
+            "tsup stripped module + ../ chunk",
+            "import { enableCompileCache } from 'module'\n"
+            "enableCompileCache()\n"
+            "const { main } = await import('../main-HASH.js')\n",
+            main_chunk.resolve(),
+        ),
+        (
+            "node:module + ./ chunk",
+            "import { enableCompileCache } from 'node:module'\n"
+            "enableCompileCache()\n"
+            "const { main } = await import('./local.js')\n",
+            local_chunk.resolve(),
+        ),
+    ):
+        bootstrap_cases += 1
+        boot_file.write_text(source)
+        got_target = bootstrap_target(boot_file)
+        if got_target != want_target:
+            failures += 1
+            print(f"  bootstrap {label}: got {got_target}, want {want_target}")
+        if label == "tsup stripped module + ../ chunk":
+            bare, _ = bare_specifiers(got_target)
+            if not any(spec.startswith(HEAVY) for spec in bare):
+                failures += 1
+                print(
+                    "  bootstrap: heavy package behind re-export chunk was "
+                    "not caught"
+                )
+
+    for label, source in (
+        (
+            "zero targets",
+            "import { enableCompileCache } from 'module'\n"
+            "enableCompileCache()\n",
+        ),
+        (
+            "two targets",
+            "import { enableCompileCache } from 'module'\n"
+            "await import('../main-HASH.js')\n"
+            "await import('./local.js')\n",
+        ),
+        (
+            "missing target",
+            "import { enableCompileCache } from 'module'\n"
+            "await import('../missing.js')\n",
+        ),
+        (
+            "non-relative target",
+            "import { enableCompileCache } from 'module'\n"
+            "await import('@struktoai/mirage-node')\n",
+        ),
+        (
+            "static bare package",
+            "import { enableCompileCache } from 'module'\n"
+            "import { Command } from 'commander'\n"
+            "await import('../main-HASH.js')\n",
+        ),
+        (
+            "static chunk import",
+            "import { enableCompileCache } from 'module'\n"
+            "import '../chunk-REEXPORT.js'\n"
+            "await import('../main-HASH.js')\n",
+        ),
+    ):
+        bootstrap_cases += 1
+        boot_file.write_text(source)
+        try:
+            bootstrap_target(boot_file)
+        except UnresolvedImport:
+            pass
+        else:
+            failures += 1
+            print(f"  bootstrap {label}: expected UnresolvedImport")
+
     total = (
         len(SELFTEST_IMPORTS)
         + len(SELFTEST_BARREL)
         + len(SELFTEST_PYTHON)
         + len(SELFTEST_PYTHON_VERB)
+        + bootstrap_cases
         + 4
     )
     if failures:
