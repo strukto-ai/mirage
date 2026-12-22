@@ -411,10 +411,9 @@ mounts:
 
 ### `search_limit`
 
-To block blind walks, set `walk_limit = 0` and give `search_limit` a finite
-value (`walkLimit`, `searchLimit`). Named files stay readable. A search that
-needs to walk the tree can still hit the zero limit, even after returning
-matches. Only declare `search_covers_tree` (`searchCoversTree`) if your
+To block directory walks, set `walk_limit = 0` and give `search_limit` a finite
+value (`walkLimit`, `searchLimit`). Named files stay readable. If a search still
+needs to list folders, it can hit the walk limit after printing matches. Only declare `search_covers_tree` (`searchCoversTree`) if your
 index meets the [coverage requirements](#search_files).
 
 Indexed searches inherit `walk_limit` by default. An explicit, finite
