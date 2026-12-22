@@ -1110,16 +1110,11 @@ function nestedRam(files: Record<string, string>): Record<string, RAMVFS> {
 
 // One line over the nested mounts: its exit, stdout and stderr, the paths rg
 // ran on by itself, and the mount calls as `<call> <path>`. `denied` is a mount
-// call to refuse, `walkLimit` rg's walk limit. `record` collects the runs, through
-// a user command on each mount that passes on to the builtin.
+// call to refuse, `walkLimit` rg's walk limit.
 async function nestedRg(
   files: Record<string, string>,
   line: string,
-  {
-    denied,
-    walkLimit,
-    record = false,
-  }: { denied?: string; walkLimit?: number; record?: boolean } = {},
+  { denied, walkLimit }: { denied?: string; walkLimit?: number } = {},
 ): Promise<{ got: [number, string, string]; runs: string[]; calls: string[] }> {
   const calls: string[] = []
   const runs: string[] = []
@@ -1139,7 +1134,7 @@ async function nestedRg(
   })
   const builtin = generic('rg')
   try {
-    for (const root of record ? ['/db', '/db/team/old'] : [])
+    for (const root of ['/db', '/db/team/old'])
       ws.mount(root).registerCommands(
         registerCommand({
           name: 'rg',
@@ -1179,7 +1174,7 @@ describe('rg split over a nested mount', () => {
 
   it('hands kept subtrees over whole and skips ignored ones', async () => {
     const files = { ...tree, '/db/.ignore': 'skip/\na.txt\n' }
-    const { got, runs, calls } = await nestedRg(files, 'rg -l invoice /db', { record: true })
+    const { got, runs, calls } = await nestedRg(files, 'rg -l invoice /db')
     expect(got).toEqual([
       0,
       '/db/other/deep/d.txt\n/db/other/e.txt\n/db/team/b.txt\n/db/team/old/z.txt\n',
@@ -1208,10 +1203,7 @@ describe('rg split over a nested mount', () => {
       ...Object.fromEntries([0, 1, 2, 3].map((n) => [`/db/team/${String(n)}.txt`, 'invoice\n'])),
       '/db/team/old/z.txt': 'invoice\n',
     }
-    const { got, runs, calls } = await nestedRg(files, 'rg -l invoice /db/team', {
-      walkLimit: 1,
-      record: true,
-    })
+    const { got, runs, calls } = await nestedRg(files, 'rg -l invoice /db/team', { walkLimit: 1 })
     expect(got).toEqual([
       2,
       '/db/team/0.txt\n/db/team/old/z.txt\n',
@@ -1254,9 +1246,7 @@ describe('rg split over a nested mount', () => {
     ['rg -l invoice /db/team', 2, 2],
     ['rg --no-ignore -l invoice /db/team', 0, 1],
   ])('lists the directories above its operand once a run: %s', async (line, db, team) => {
-    const { got, runs, calls } = await nestedRg({ '/db/team/old/z.txt': 'invoice\n' }, line, {
-      record: true,
-    })
+    const { got, runs, calls } = await nestedRg({ '/db/team/old/z.txt': 'invoice\n' }, line)
     expect(got).toEqual([0, '/db/team/old/z.txt\n', ''])
     expect(runs).toEqual(['/db/team/old'])
     const listed = (path: string): number => calls.filter((c) => c === `readdir ${path}`).length
@@ -1287,8 +1277,8 @@ describe('rg split over a nested mount', () => {
   it.each([
     ['cd /db && rg -l invoice', 1],
     ['rg -l nothere /db', 1],
-    ['cd /db && rg -l nothere', 2],
-  ])('looks for a kept file only when nothing matched: %s', async (line, listed) => {
+    ['cd /db && rg -l nothere', 1],
+  ])('walks once where a run searched a file: %s', async (line, listed) => {
     const files = Object.fromEntries(
       Object.entries(tree).filter(([path]) => !/^\/db\/team\/[ab]/.test(path)),
     )
@@ -1341,6 +1331,30 @@ describe('rg split over a nested mount', () => {
       )
       const result = await ws.shell('cd /db && rg nothere')
       expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([1, '', ''])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it("leaves the builtin's answer where a user rg declines", async () => {
+    const files = {
+      '/db/hit.txt': 'invoice\n',
+      '/db/team/old/.ignore': '[\n',
+      '/db/team/old/plain.txt': 'other\n',
+    }
+    const ws = new Workspace(nestedRam(files), { mode: MountMode.WRITE })
+    try {
+      ws.mount('/db/team/old').registerCommands(
+        registerCommand({
+          name: 'rg',
+          spec: generic('rg').spec,
+          vfs: null,
+          fn: () => Promise.resolve(null),
+        }),
+      )
+      const result = await ws.shell('rg -l invoice /db')
+      expect([result.exitCode, result.stdoutText]).toEqual([0, '/db/hit.txt\n'])
+      expect(result.stderrText.match(/error parsing glob/g)).toHaveLength(1)
     } finally {
       await ws.close()
     }

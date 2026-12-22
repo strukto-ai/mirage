@@ -64,33 +64,18 @@ _TRAVERSAL_CMDS = frozenset({"find", "du"})
 _COMPOSED = _TRAVERSAL_CMDS | {"ls", "dir", "vdir", "grep", "rg"}
 
 
-def _visible_owner(
-    registry: MountRegistry, files: Files | None, virtual: str
-) -> MountEntry | None:
-    """The mount that owns a path the session sees, None for any other."""
-    if files is None:
-        return None
-    reader = reader_of(files)
-    owner = reader.mount_of(virtual) if reader.visible(virtual) else None
-    if owner is None:
-        return None
-    return registry.try_mount_for_prefix(owner, include_hidden=True)
-
-
 def requires_file_scopes(
     registry: MountRegistry, files: Files | None, name: str, virtual: str
 ) -> bool:
     """Whether a directory's visible owner can route by filetype."""
-    owner = _visible_owner(registry, files, virtual)
-    return owner is not None and owner.requires_file_scopes(name)
-
-
-def runs_own_handler(
-    registry: MountRegistry, files: Files | None, name: str, virtual: str
-) -> bool:
-    """Whether a path's visible owner answers with a user command."""
-    owner = _visible_owner(registry, files, virtual)
-    return owner is not None and owner.runs_own_handler(name)
+    if files is None:
+        return False
+    reader = reader_of(files)
+    owner = reader.mount_of(virtual) if reader.visible(virtual) else None
+    if owner is None:
+        return False
+    entry = registry.try_mount_for_prefix(owner, include_hidden=True)
+    return entry is not None and entry.requires_file_scopes(name)
 
 
 async def _own_part(
@@ -266,9 +251,6 @@ async def _fan_out_traversal(
                 follow=follow,
                 requires_file_scopes=functools.partial(
                     requires_file_scopes, registry, vfs, cmd_name
-                ),
-                runs_own_handler=functools.partial(
-                    runs_own_handler, registry, vfs, cmd_name
                 ),
                 operand_origin=operand_origin,
             )

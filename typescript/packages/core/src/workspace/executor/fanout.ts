@@ -56,18 +56,6 @@ const COMPOSED: ReadonlySet<string> = new Set([
   'rg',
 ])
 
-/** The mount that owns a path the session sees, null for any other. */
-function visibleOwner(
-  registry: MountRegistry,
-  files: Files | undefined,
-  virtual: string,
-): MountEntry | null {
-  if (files === undefined) return null
-  const reader = readerOf(files)
-  const owner = reader.visible(virtual) ? reader.mountOf(virtual) : null
-  return owner === null ? null : registry.tryMountForPrefix(owner, true)
-}
-
 /** Whether a directory's visible owner can route by filetype. */
 export function requiresFileScopes(
   registry: MountRegistry,
@@ -75,17 +63,11 @@ export function requiresFileScopes(
   name: string,
   virtual: string,
 ): boolean {
-  return visibleOwner(registry, files, virtual)?.requiresFileScopes(name) ?? false
-}
-
-/** Whether a path's visible owner answers with a user command. */
-export function runsOwnHandler(
-  registry: MountRegistry,
-  files: Files | undefined,
-  name: string,
-  virtual: string,
-): boolean {
-  return visibleOwner(registry, files, virtual)?.runsOwnHandler(name) ?? false
+  if (files === undefined) return false
+  const reader = readerOf(files)
+  const owner = reader.visible(virtual) ? reader.mountOf(virtual) : null
+  if (owner === null) return false
+  return registry.tryMountForPrefix(owner, true)?.requiresFileScopes(name) ?? false
 }
 
 /**
@@ -243,7 +225,6 @@ export async function fanOutTraversal(
         signal,
         undefined,
         (virtual) => requiresFileScopes(registry, vfs, cmdName, virtual),
-        (virtual) => runsOwnHandler(registry, vfs, cmdName, virtual),
         operandOrigin,
       )
     }

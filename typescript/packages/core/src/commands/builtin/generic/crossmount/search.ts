@@ -32,6 +32,7 @@ import {
   rgTypeListing,
   isImplicitCwd,
   NOTHING_SEARCHED,
+  RgResult,
 } from '../rg.ts'
 import type { GrepFlags } from '../../grep_binary.ts'
 import { patternArg, compilePattern } from '../../grep_pattern.ts'
@@ -78,7 +79,6 @@ export interface SearchContext {
   readonly utf8: boolean
   readonly signal: AbortSignal | undefined
   readonly requiresFileScopes?: ((virtual: string) => boolean) | undefined
-  readonly runsOwnHandler?: ((virtual: string) => boolean) | undefined
   readonly operandOrigin?: OperandOrigin | undefined
 }
 
@@ -348,8 +348,8 @@ export async function runSearch(
     )
   }
 
-  // Whether rg's walk of the operands, directories all, has a file to search:
-  // what a run over a whole directory does not say when it matches nothing.
+  // Whether rg's walk of the operands, directories all, has a file to search,
+  // asked where no run had one: an index may have ruled the files out unseen.
   const keepsAFile = async (): Promise<boolean> => {
     for (const operand of paths) for await (const _ of walkOperand(operand)) return true
     return false
@@ -559,16 +559,12 @@ export async function runSearch(
           // Recorded even when the reader stops inside this run, so what it
           // already found is reported.
           codes.push(run.exitCode)
-          // The builtin rg fails with 2, so output and an exit 1 mean no match,
-          // and what it says then is an ignore file's bad line. A user command
-          // promises neither.
-          const unmatched =
-            rg !== null &&
-            run.exitCode === 1 &&
-            out !== null &&
-            context.runsOwnHandler?.((scope.resolveHint ?? scope.path).virtual) !== true
+          // Mirage's own rg fails with 2, so what it says beside a 1 is an ignore
+          // file's bad line. A user command promises neither that nor what it
+          // searched.
+          const unmatched = run instanceof RgResult && run.exitCode === 1
           errored.push(run.exitCode !== 0 && run.stderr !== null && !unmatched)
-          searched ||= !(unmatched && scope.stat?.type === FileType.DIRECTORY)
+          searched ||= !(run instanceof RgResult) || run.searchedFiles
           if (run.stderr !== null) {
             const err = await materialize(run.stderr)
             said.push(

@@ -1003,14 +1003,6 @@ class MountEntry:
             is_builtin_grammar(cmd_name, cmd.spec) for cmd in directory
         )
 
-    def runs_own_handler(self, cmd_name: str) -> bool:
-        """Whether a user command, not mirage's own, can answer here.
-
-        Args:
-            cmd_name (str): command name.
-        """
-        return any(name == cmd_name for name, _filetype in self._user_keys)
-
     def resolve_command(
         self,
         cmd_name: str,

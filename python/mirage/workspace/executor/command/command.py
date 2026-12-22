@@ -156,7 +156,6 @@ from mirage.workspace.executor.fanout import (
     _should_fan_out,
     requires_file_scopes,
     run_with_fanout,
-    runs_own_handler,
 )
 from mirage.workspace.executor.find_action_dispatch import (
     _apply_find_actions,
@@ -804,11 +803,6 @@ async def _run_cross_mount(
             else nested_shell(execute_fn, session.session_id),
             requires_file_scopes=functools.partial(
                 requires_file_scopes, registry, files, cmd_name
-            )
-            if builtin_search
-            else None,
-            runs_own_handler=functools.partial(
-                runs_own_handler, registry, files, cmd_name
             )
             if builtin_search
             else None,

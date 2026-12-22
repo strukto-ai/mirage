@@ -438,6 +438,16 @@ export async function ignoreRules(
 
 // Read ignore files through the dispatcher and bound parent discovery.
 // Mirrors Python's _DispatchReader.
+/**
+ * What mirage's own rg answers with, so a search composed of several runs can
+ * tell a run that found no match from one that failed, and from one with no
+ * file to search. Settled, as the status is, once the output drains.
+ */
+export class RgResult extends IOResult {
+  /** Whether the run had a file to search. */
+  searchedFiles = true
+}
+
 class DispatchReader implements IgnoreReader {
   constructor(
     private readonly vfs: Files,
@@ -738,7 +748,7 @@ export async function rgGeneric(
       for await (const h of found) listed.push(h)
       found = replay(sortHaystacks(listed, f))
     }
-    const io = new IOResult({ closedStdout: { stderr: new Uint8Array(), exitCode: null } })
+    const io = new RgResult({ closedStdout: { stderr: new Uint8Array(), exitCode: null } })
     const out =
       pat === null
         ? listFiles(found, f, warnings, io, notes)
@@ -866,7 +876,7 @@ async function searchSingle(
   }
   const name = printedPath(operandName(p), f)
   const label = (f.withFilename || f.vimgrep) && !f.noFilename ? name : null
-  const io = new IOResult({
+  const io = new RgResult({
     exitCode: 1,
     closedStdout: { stderr: new Uint8Array(), exitCode: null },
   })
@@ -1282,7 +1292,7 @@ async function* searchAll(
   // The session's working directory, which --pre-glob's globs are rooted at.
   cwd: string,
   // Receives the exit status and the warnings, however the output ends.
-  io: IOResult,
+  io: RgResult,
   // Collects each directory whose walk a read stopped at its mount's
   // `walkLimit`.
   stopped: Set<string>,
@@ -1477,6 +1487,7 @@ async function* searchAll(
       if (!f.noMessages) shown.push(NOTHING_SEARCHED)
       code = 2
     }
+    io.searchedFiles = searched > 0
     io.exitCode = code
     if (shown.length > 0) io.stderr = concat([await materialize(io.stderr), formatRecords(shown)])
   }

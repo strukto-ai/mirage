@@ -1215,7 +1215,6 @@ async def _nested_rg(
     *,
     denied: str | None = None,
     walk_limit: int | None = None,
-    record: bool = False,
 ) -> tuple[tuple[int, str, str], list[str], list[str]]:
     """One line over the nested mounts: its exit, stdout and stderr, the
     paths rg ran on by itself, and the mount calls.
@@ -1225,8 +1224,6 @@ async def _nested_rg(
         line (str): the line.
         denied (str | None): a mount call to refuse, as ``<call> <path>``.
         walk_limit (int | None): rg's walk limit.
-        record (bool): collect the runs, through a user command on each
-            mount that passes on to the builtin.
     """
     calls = _Calls(denied)
     ws = Workspace(
@@ -1245,7 +1242,7 @@ async def _nested_rg(
         return await builtin.fn(accessor, paths, texts, ctx)
 
     try:
-        for root in ("/db", "/db/team/old") if record else ():
+        for root in ("/db", "/db/team/old"):
             ws.mount(root).register(
                 Command(
                     "rg", spec=builtin.spec, vfs=None, filetype=None, fn=native
@@ -1291,9 +1288,7 @@ NESTED_TREE = {
 @pytest.mark.asyncio
 async def test_split_rg_hands_kept_subtrees_over_whole_and_skips_ignored_ones():
     files = {**NESTED_TREE, "/db/.ignore": "skip/\na.txt\n"}
-    got, runs, calls = await _nested_rg(
-        files, "rg -l invoice /db", record=True
-    )
+    got, runs, calls = await _nested_rg(files, "rg -l invoice /db")
     assert got == (
         0,
         "/db/other/deep/d.txt\n/db/other/e.txt\n/db/team/b.txt\n"
@@ -1324,7 +1319,7 @@ async def test_split_rg_stops_at_the_walk_limit_and_still_reaches_the_child():
         "/db/team/old/z.txt": "invoice\n",
     }
     got, runs, calls = await _nested_rg(
-        files, "rg -l invoice /db/team", walk_limit=1, record=True
+        files, "rg -l invoice /db/team", walk_limit=1
     )
     assert got == (
         2,
@@ -1386,7 +1381,7 @@ async def test_split_rg_lists_the_directories_above_its_operand_once_a_run(
     line, listings
 ):
     files = {"/db/team/old/z.txt": "invoice\n"}
-    got, runs, calls = await _nested_rg(files, line, record=True)
+    got, runs, calls = await _nested_rg(files, line)
     assert got == (0, "/db/team/old/z.txt\n", "")
     assert runs == ["/db/team/old"]
     assert {
@@ -1421,12 +1416,12 @@ async def test_a_nested_mounts_failed_rg_run_outranks_a_match_beside_it():
 
 
 @pytest.mark.asyncio
-async def test_split_rg_looks_for_a_kept_file_only_when_nothing_matched():
+async def test_split_rg_walks_once_where_a_run_searched_a_file():
     lists = "readdir /db/other"
     for line, listed in (
         ("cd /db && rg -l invoice", 1),
         ("rg -l nothere /db", 1),
-        ("cd /db && rg -l nothere", 2),
+        ("cd /db && rg -l nothere", 1),
     ):
         files = {
             path: body
@@ -1497,5 +1492,34 @@ async def test_a_user_rg_with_its_own_filters_counts_as_a_search():
             b"",
             b"",
         )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_user_rg_that_declines_leaves_the_builtins_answer():
+    files = {
+        "/db/hit.txt": "invoice\n",
+        "/db/team/old/.ignore": "[\n",
+        "/db/team/old/plain.txt": "other\n",
+    }
+    ws = Workspace(_nested_ram(files), mode=MountMode.WRITE)
+
+    async def declines(accessor, paths, texts, ctx):
+        return None
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command(
+                "rg",
+                spec=generic("rg").spec,
+                vfs=None,
+                filetype=None,
+                fn=declines,
+            )
+        )
+        result = await ws.shell("rg -l invoice /db")
+        assert (result.exit_code, result.stdout) == (0, b"/db/hit.txt\n")
+        assert (await result.stderr_str()).count("error parsing glob") == 1
     finally:
         await ws.close()

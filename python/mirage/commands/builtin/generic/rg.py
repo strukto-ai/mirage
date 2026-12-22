@@ -560,6 +560,19 @@ async def ignore_rules(
     return IgnoreRules(lines)
 
 
+class RgResult(IOResult):
+    """What mirage's own rg answers with, so a search composed of several
+    runs can tell a run that found no match from one that failed, and from
+    one with no file to search. Settled, as the status is, once the output
+    drains.
+
+    Args:
+        searched_files (bool): whether the run had a file to search.
+    """
+
+    searched_files: bool = True
+
+
 class _DispatchReader:
     """Read ignore files through the dispatcher and bound parent discovery.
 
@@ -947,7 +960,7 @@ async def rg_generic(
         ):
             listed = [h async for h in found]
             found = _replay(sort_haystacks(listed, f))
-        io = IOResult(closed_stdout=ClosedPipe())
+        io = RgResult(closed_stdout=ClosedPipe())
         out = (
             _list_files(found, f, warnings, io, notes)
             if pat is None
@@ -1088,7 +1101,7 @@ async def _search_single(
     label = (
         name if (f.with_filename or f.vimgrep) and not f.no_filename else None
     )
-    io = IOResult(exit_code=1, closed_stdout=ClosedPipe())
+    io = RgResult(exit_code=1, closed_stdout=ClosedPipe())
     tally = Tally()
     return _written(
         _settled(
@@ -1599,7 +1612,7 @@ async def _search_all(
     warnings: list[str],
     implicit: bool,
     cwd: str,
-    io: IOResult,
+    io: RgResult,
     stopped: set[str],
     shell: ShellFn | None = None,
     notes: Sequence[str] = (),
@@ -1624,7 +1637,7 @@ async def _search_all(
             search that found nothing to search.
         cwd (str): the session's working directory, which --pre-glob's
             globs are rooted at.
-        io (IOResult): receives the exit status and the warnings, however
+        io (RgResult): receives the exit status and the warnings, however
             the output ends.
         stopped (set[str]): collects each directory whose walk a read
             stopped at its mount's ``walk_limit``.
@@ -1837,6 +1850,7 @@ async def _search_all(
             if not f.no_messages:
                 shown.append(NOTHING_SEARCHED)
             code = 2
+        io.searched_files = searched > 0
         io.exit_code = code
         if shown:
             io.stderr = await materialize(io.stderr) + format_records(shown)

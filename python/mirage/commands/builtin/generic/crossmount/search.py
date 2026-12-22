@@ -52,6 +52,7 @@ from mirage.commands.builtin.generic.grep import (
 )
 from mirage.commands.builtin.generic.rg import (
     NOTHING_SEARCHED,
+    RgResult,
     filters_files,
     haystacks,
     headed,
@@ -130,7 +131,6 @@ class SearchContext:
     cwd: str
     utf8: bool
     requires_file_scopes: Callable[[str], bool] | None = None
-    runs_own_handler: Callable[[str], bool] | None = None
     operand_origin: OperandOrigin | None = None
 
 
@@ -458,8 +458,8 @@ async def run_search(
 
     async def keeps_a_file() -> bool:
         """Whether rg's walk of the operands, directories all, has a file
-        to search: what a run over a whole directory does not say when it
-        matches nothing."""
+        to search, asked where no run had one: an index may have ruled the
+        files out unseen."""
         for operand in paths:
             found = walk_operand(operand)
             try:
@@ -740,28 +740,21 @@ async def run_search(
                     # Recorded even when the reader stops inside this run,
                     # so what it already found is reported.
                     codes.append(run.exit_code)
-                    # The builtin rg fails with 2, so output and an exit 1
-                    # mean no match, and what it says then is an ignore
-                    # file's bad line. A user command promises neither.
-                    owned = scope.resolve_hint or scope.path
-                    unmatched = (
-                        rg is not None
-                        and run.exit_code == 1
-                        and out is not None
-                        and not (
-                            context.runs_own_handler is not None
-                            and context.runs_own_handler(owned.virtual)
-                        )
+                    # Mirage's own rg fails with 2, so what it says beside
+                    # a 1 is an ignore file's bad line. A user command
+                    # promises neither that nor what it searched.
+                    unmatched = isinstance(run, RgResult) and (
+                        run.exit_code == 1
                     )
                     errored.append(
                         run.exit_code != 0
                         and run.stderr is not None
                         and not unmatched
                     )
-                    searched = searched or not (
-                        unmatched
-                        and scope.stat is not None
-                        and scope.stat.type == FileType.DIRECTORY
+                    searched = (
+                        searched
+                        or not isinstance(run, RgResult)
+                        or run.searched_files
                     )
                     if run.stderr is not None:
                         err = await materialize(run.stderr)
