@@ -349,7 +349,9 @@ may require a full read.
 
 Searches count files checked. Listings count directories too.
 The default is 1,000, or 5,000 on GitHub and 10,000 on disk, RAM, OPFS
-and SQL. Set `0` to block walks or `-1` for no limit.
+and SQL. Set `0` to stop at the first
+entry that counts toward the limit, or `-1` for no limit. A command may
+still list folders before it stops.
 
 This caps `grep` at 100 files per directory operand.
 
@@ -435,10 +437,15 @@ Now set `walk_limit = 1000` and `search_limit = 1`.
 ```bash
 rg invoice /db
 # Prints the first match, then reports the search limit (exit 2).
+
+rg -i invoice /db
+# The SQL search declines. rg scans under walk_limit instead.
+# Prints both matches (exit 0).
 ```
 
-The search limit counts files the command checks. The database may scan
-more rows. On overflow, `grep` and `rg` keep earlier output and exit 2.
+`search_limit` caps the candidates checked from an index. It does not
+limit folder listings or rows scanned by the database. On overflow,
+`grep` and `rg` keep earlier output and exit 2.
 
 By default, indexed searches inherit `walk_limit`. If you set a finite
 `search_limit`, a command or `@all` can lower it but cannot raise it.
