@@ -1390,6 +1390,29 @@ describe('concurrent cold reads of one file', () => {
     expect(await cache.get('/data/a')).toEqual(ENC.encode('live'))
   })
 
+  it.each(['live', 'listed'])(
+    'keep the newest live read when the second private stream is %s',
+    async (source) => {
+      const [manager, cache, bodies] = listingManager()
+      async function* newer(): AsyncGenerator<Uint8Array> {
+        await Promise.resolve()
+        yield bodies.find('a') ?? ENC.encode('new')
+      }
+      await commandScope(async () => {
+        const [older] = await manager.fillStream(spec(), new Chunks(['old']).open)
+        if (source === 'listed') bodies.collector()('a', ENC.encode('listed'))
+        const [second, , joined] = await manager.fillStream(spec(), () =>
+          Promise.resolve([newer(), []] as const),
+        )
+        expect(joined).toBe(false)
+        expect(await drain(second)).toBe(source === 'listed' ? 'listed' : 'new')
+        expect(await cache.get('/data/a')).toEqual(source === 'listed' ? null : ENC.encode('new'))
+        expect(await drain(older)).toBe('old')
+        expect(await cache.get('/data/a')).toEqual(ENC.encode(source === 'listed' ? 'old' : 'new'))
+      })
+    },
+  )
+
   it("keep a stream joiner reading when the leader's file signal aborts", async () => {
     const [manager] = managed()
     async function* checked(): AsyncGenerator<Uint8Array> {

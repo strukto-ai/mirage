@@ -112,6 +112,7 @@ export interface PinnedHead {
 /** Whether this read may use a listing and whether it did. */
 export interface ListingRead {
   readonly direct: boolean
+  readonly path?: string
   reused: boolean
 }
 

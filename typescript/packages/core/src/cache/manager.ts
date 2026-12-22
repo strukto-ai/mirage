@@ -53,6 +53,18 @@ interface Opening {
   readonly flight: Promise<StreamFlight>
 }
 
+/** Overlapping fills of one file, ordered by when they started. */
+class ReadOrder {
+  readonly active = new Set<number>()
+  private latest = 0
+
+  admit(sent: number): boolean {
+    if (!this.active.has(sent) || sent < this.latest) return false
+    this.latest = sent
+    return true
+  }
+}
+
 /**
  * Post-mutation cache coherence for one mount.
  *
@@ -95,6 +107,7 @@ export class CacheManager {
   // The cold reads in progress per cache key, which later readers share.
   private readonly fills = new Map<string, Fill>()
   private readonly streams = new Map<string, Opening>()
+  private readonly orders = new Map<string, ReadOrder>()
 
   constructor(
     fileCache: FileCacheMixin | null,
@@ -666,9 +679,10 @@ export class CacheManager {
     const start = records?.length ?? 0
     const flight = new Fill(generation, tick())
     this.fills.set(key, flight)
+    this.startFill(key, flight.sent)
     try {
       const listing: ListingRead | null = this.listingBodies
-        ? { direct: false, reused: false }
+        ? { direct: false, path: path.virtual, reused: false }
         : null
       const [data, facts] = await captureRead(key, fetch, listing)
       if (!(data instanceof Uint8Array) || listing?.reused === true) {
@@ -681,13 +695,14 @@ export class CacheManager {
             ? (facts[0] ?? null)
             : null
           : latestFingerprint(records?.slice(start), key)
-      await this.keep(key, data, () => token, this.admits(generation, keep))
+      await this.keep(key, data, () => token, this.admits(key, flight.sent, generation, keep))
       flight.done(data, token)
       return data
     } catch (err) {
       flight.fail(isAborting(err) ? new Unshared() : err)
       throw err
     } finally {
+      this.endFill(key, flight.sent)
       if (this.fills.get(key) === flight) this.fills.delete(key)
     }
   }
@@ -746,10 +761,11 @@ export class CacheManager {
     }
     const generation = this.readGeneration
     const sent = tick()
+    this.startFill(key, sent)
     const stop = new AbortController()
     const listing: ListingRead | null =
       this.listingBodies && (!asyncContextIsolatesTasks || commandStarted() !== null)
-        ? { direct: false, reused: false }
+        ? { direct: false, path: path.virtual, reused: false }
         : null
     const current = currentCaller()
     const caller = {
@@ -759,6 +775,7 @@ export class CacheManager {
       listingRead: listing ?? current.listingRead,
     }
     const leave = (): void => {
+      this.endFill(key, sent)
       if (this.streams.get(key) === opening) this.streams.delete(key)
     }
     const opening: Opening = {
@@ -778,7 +795,7 @@ export class CacheManager {
                 key,
                 data,
                 () => latestFingerprint(records, key),
-                this.admits(generation, keep),
+                this.admits(key, sent, generation, keep),
               )
             },
             leave,
@@ -795,9 +812,32 @@ export class CacheManager {
     return [flight.reader(options.signal), flight.records, false]
   }
 
-  // A cold read's last say: no write landed since it began, and `keep` agrees.
-  private admits(generation: number, keep: (() => boolean) | undefined): () => boolean {
-    return () => generation === this.readGeneration && (keep === undefined || keep())
+  private startFill(key: string, sent: number): void {
+    if (!this.listingBodies) return
+    const order = this.orders.get(key) ?? new ReadOrder()
+    order.active.add(sent)
+    this.orders.set(key, order)
+  }
+
+  private endFill(key: string, sent: number): void {
+    const order = this.orders.get(key)
+    if (order === undefined) return
+    order.active.delete(sent)
+    if (order.active.size === 0) this.orders.delete(key)
+  }
+
+  /** An independent stream must not overwrite a newer live fill. Only
+   * fills eligible to publish advance the order under the mutation lock. */
+  private admits(
+    key: string,
+    sent: number,
+    generation: number,
+    keep: (() => boolean) | undefined,
+  ): () => boolean {
+    return () =>
+      generation === this.readGeneration &&
+      (keep === undefined || keep()) &&
+      (!this.listingBodies || this.orders.get(key)?.admit(sent) === true)
   }
 
   /**

@@ -1574,6 +1574,32 @@ async def test_listing_stream_is_private_even_when_pulled_after_the_command():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("from_listing", [False, True], ids=["live", "listed"])
+async def test_private_streams_keep_the_newest_live_read(from_listing):
+    manager, cache, bodies = _listing_manager()
+    path = _spec("/data/a")
+
+    async def newer() -> AsyncIterator[bytes]:
+        body = bodies.find("a")
+        yield body if body is not None else b"new"
+
+    async with command_scope():
+        first, _, _ = manager.fill_stream(path, _Chunks(b"old").open)
+        if from_listing:
+            bodies.collector()("a", b"listed")
+        second, _, joined = manager.fill_stream(path, lambda: (newer(), []))
+        assert not joined
+        assert await _drain(second) == (b"listed" if from_listing else b"new")
+        assert await cache.get(path.virtual) == (
+            None if from_listing else b"new"
+        )
+        assert await _drain(first) == b"old"
+        assert await cache.get(path.virtual) == (
+            b"old" if from_listing else b"new"
+        )
+
+
+@pytest.mark.asyncio
 async def test_a_shared_stream_keeps_the_token_its_backend_recorded():
     cache = RAMFileCacheStore()
     manager = CacheManager(cache, RAMIndexCacheStore(ttl=600), "/data/", True)

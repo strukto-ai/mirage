@@ -149,6 +149,19 @@ class ListingBodies(ResponseCache[str, bytes]):
 
         return keep
 
+    def has(self, key: str) -> bool:
+        """Check membership without attributing bytes to a read.
+
+        Args:
+            key (str): the file's identity within this mount.
+        """
+        started = sole_command_started()
+        return (
+            started is not None
+            and self._started == started
+            and self._kept(key) is not None
+        )
+
     def find(self, key: str) -> bytes | None:
         """Read a body from this command's listing, if still trusted.
 

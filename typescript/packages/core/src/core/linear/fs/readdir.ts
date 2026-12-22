@@ -174,7 +174,7 @@ async function listIssue(
   const body = jsonlBytesByCreatedAt(rendered)
   // The issue key on a cached directory can predate this command.
   const folder = rstripSlash(match.vfsPath)
-  if (issueKey !== '' && accessor.bodies.find(`${folder}/issue.json`) !== undefined) {
+  if (issueKey !== '' && accessor.bodies.has(`${folder}/issue.json`)) {
     keep(`${folder}/comments.jsonl`, body)
   }
   let commentsTime = ''
