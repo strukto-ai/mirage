@@ -140,8 +140,7 @@ function batchModify(ctx: GwsCtx): Reply {
   return noContent()
 }
 
-export function threadRoutes(): Route[] {
-  const base = '/gmail/v1/users/me'
+export function threadRoutes(base: string): Route[] {
   return [
     route('POST', `${base}/messages/batchModify`, batchModify, { write: true }),
     route('GET', `${base}/threads`, listThreads),

@@ -65,7 +65,8 @@ function anyText(value: string): Test {
 }
 
 function operator(st: GwsState, name: string, value: string): Test {
-  const header = Object.hasOwn(HEADERS, name) ? HEADERS[name] : undefined
+  const delivered = name === 'deliveredto' && st.viewer !== undefined ? 'Delivered-To' : undefined
+  const header = Object.hasOwn(HEADERS, name) ? HEADERS[name] : delivered
   if (header !== undefined) {
     const wanted =
       value.toLowerCase() === 'me' && name !== 'subject' ? st.account().emailAddress : value

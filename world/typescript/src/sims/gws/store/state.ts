@@ -14,6 +14,8 @@
 
 import { TICK_MS } from '../../../engine/index.ts'
 import type { Clock } from '../../../engine/index.ts'
+import { mailboxKey, newMailbox } from './mailbox.ts'
+import type { Mailbox } from './mailbox.ts'
 import type {
   CalendarEntry,
   CalendarEvent,
@@ -56,23 +58,6 @@ export function nameOf(address: string): string {
   const words = (address.split('@')[0] ?? '').split('.')
   return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
 }
-
-export const SYSTEM_LABELS = [
-  'INBOX',
-  'SENT',
-  'DRAFT',
-  'UNREAD',
-  'TRASH',
-  'SPAM',
-  'STARRED',
-  'IMPORTANT',
-  'CHAT',
-  'CATEGORY_PERSONAL',
-  'CATEGORY_SOCIAL',
-  'CATEGORY_PROMOTIONS',
-  'CATEGORY_UPDATES',
-  'CATEGORY_FORUMS',
-]
 
 // Non-UTC on purpose: a UTC default would hide exactly the day-bucketing
 // bugs this mock exists to catch. /reset can pin a different one.
@@ -127,9 +112,9 @@ export class GwsState {
   docs = new Map<string, DocBody>()
   sheets = new Map<string, Spreadsheet>()
   presentations = new Map<string, Presentation>()
-  messages = new Map<string, GmailMessage>()
-  labels = new Map<string, GmailLabel>()
-  drafts = new Map<string, GmailDraft>()
+  // The world's own account's mail, and each declared person's by mailboxKey.
+  readonly ownMailbox = newMailbox(null)
+  readonly mailboxes = new Map<string, Mailbox>()
   calendars = new Map<string, CalendarEntry>()
   events = new Map<string, Map<string, CalendarEvent>>()
   forms = new Map<string, FormDoc>()
@@ -139,7 +124,6 @@ export class GwsState {
   // Each Drive change: its seq, the file, when it happened, and for a
   // removal, who could read the file as it went.
   changes: [number, string, string, Permission[]?][] = []
-  gmailChanges: GmailChange[] = []
   calendarChanges: [number, string, string][] = []
   readonly epochMs: number
   ticks: number
@@ -335,6 +319,45 @@ export class GwsState {
     }
   }
 
+  declareMailbox(address: string): void {
+    this.mailboxes.set(mailboxKey(address), newMailbox(address))
+  }
+
+  // Whose mailbox mail to an address lands in, if this world holds it.
+  mailboxOf(address: string): Mailbox | undefined {
+    const key = mailboxKey(address)
+    return key === mailboxKey(this.defaultAccount().emailAddress)
+      ? this.ownMailbox
+      : this.mailboxes.get(key)
+  }
+
+  allMailboxes(): Mailbox[] {
+    return [this.ownMailbox, ...this.mailboxes.values()]
+  }
+
+  // The mailbox a call acts on, and through it all the mail a call can reach.
+  get mailbox(): Mailbox {
+    const box = this.viewer === undefined ? this.ownMailbox : this.mailboxOf(this.viewer)
+    if (box === undefined) throw new Error(`gws store: no mailbox for ${String(this.viewer)}`)
+    return box
+  }
+
+  get messages(): Map<string, GmailMessage> {
+    return this.mailbox.messages
+  }
+
+  get labels(): Map<string, GmailLabel> {
+    return this.mailbox.labels
+  }
+
+  get drafts(): Map<string, GmailDraft> {
+    return this.mailbox.drafts
+  }
+
+  get gmailChanges(): GmailChange[] {
+    return this.mailbox.changes
+  }
+
   // The account a call acts as: the request's person, or the world's own.
   account(): Account {
     if (this.viewer !== undefined) {
@@ -367,9 +390,14 @@ export class GwsState {
 
   // Record a change to a mailbox, for history.list; its seq is the history id
   // the profile then reports.
-  noteGmail(kind: GmailChangeKind, msg: GmailMessage, labelIds: string[] = []): void {
+  noteGmail(
+    kind: GmailChangeKind,
+    msg: GmailMessage,
+    labelIds: string[] = [],
+    box = this.mailbox,
+  ): void {
     if ((kind === 'labelsAdded' || kind === 'labelsRemoved') && labelIds.length === 0) return
-    this.gmailChanges.push({
+    box.changes.push({
       seq: this.next('history'),
       kind,
       messageId: msg.id,

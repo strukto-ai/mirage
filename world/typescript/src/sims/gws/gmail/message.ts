@@ -17,10 +17,11 @@ import type { GwsState } from '../store/state.ts'
 import type { GmailLabel, GmailMessage } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { b64url, parseRfc822 } from './mime.ts'
+import type { ParsedMessage } from './mime.ts'
 
 const SNIPPET_LIMIT = 100
 
-export function gmailHeader(msg: GmailMessage, name: string): string {
+export function gmailHeader(msg: ParsedMessage, name: string): string {
   const found = msg.headers.find((h) => h.name.toLowerCase() === name.toLowerCase())
   return found === undefined ? '' : found.value
 }
@@ -126,19 +127,48 @@ export function fmtGmailMessage(msg: GmailMessage, format: string | null = null)
   }
 }
 
-export function labelByName(st: GwsState, name: string): GmailLabel | undefined {
+export function labelByName(st: GwsState, name: string, box = st.mailbox): GmailLabel | undefined {
   const lower = name.toLowerCase()
-  return [...st.labels.values()].find(
+  return [...box.labels.values()].find(
     (label) => label.name.toLowerCase() === lower || label.id.toLowerCase() === lower,
   )
 }
 
-export function ensureLabel(st: GwsState, name: string): GmailLabel {
-  const existing = labelByName(st, name)
+export function ensureLabel(st: GwsState, name: string, box = st.mailbox): GmailLabel {
+  const existing = labelByName(st, name, box)
   if (existing !== undefined) return existing
   const label: GmailLabel = { id: st.nextId('label'), name, type: 'user' }
-  st.labels.set(label.id, label)
+  box.labels.set(label.id, label)
   return label
+}
+
+/** Put a mail in a mailbox under a new id, the asker's unless one is named. */
+export function addMessage(
+  st: GwsState,
+  mail: ParsedMessage,
+  labels: string[],
+  threadId: string | undefined,
+  internalDate: number,
+  box = st.mailbox,
+): GmailMessage {
+  const id = st.nextId('msg')
+  const msg: GmailMessage = {
+    id,
+    threadId: threadId !== undefined && threadId !== '' ? threadId : id,
+    labelIds: labels.map((name) => ensureLabel(st, name, box).id),
+    internalDate,
+    headers: mail.headers,
+    bodyText: mail.bodyText,
+    attachments: mail.attachments.map((att) => ({
+      attachmentId: st.nextId('att'),
+      filename: att.filename,
+      mimeType: att.mimeType,
+      data: att.data,
+    })),
+  }
+  box.messages.set(id, msg)
+  st.noteGmail('messagesAdded', msg, [], box)
+  return msg
 }
 
 export function insertGmailMessage(
@@ -148,25 +178,14 @@ export function insertGmailMessage(
   threadId: string | undefined,
   useDateHeader: boolean,
 ): GmailMessage {
-  const parsed = parseRfc822(raw)
-  const id = st.nextId('msg')
-  const dateHeader = parsed.headers.find((h) => h.name === 'Date')?.value
+  const mail = parseRfc822(raw)
+  const dateHeader = mail.headers.find((h) => h.name === 'Date')?.value
   const headerMs = dateHeader === undefined ? NaN : Date.parse(dateHeader)
-  const msg: GmailMessage = {
-    id,
-    threadId: threadId !== undefined && threadId !== '' ? threadId : id,
-    labelIds: labelIds.map((name) => ensureLabel(st, name).id),
-    internalDate: useDateHeader && !Number.isNaN(headerMs) ? headerMs : st.nowMs(),
-    headers: parsed.headers,
-    bodyText: parsed.bodyText,
-    attachments: parsed.attachments.map((att) => ({
-      attachmentId: st.nextId('att'),
-      filename: att.filename,
-      mimeType: att.mimeType,
-      data: att.data,
-    })),
-  }
-  st.messages.set(id, msg)
-  st.noteGmail('messagesAdded', msg)
-  return msg
+  return addMessage(
+    st,
+    mail,
+    labelIds,
+    threadId,
+    useDateHeader && !Number.isNaN(headerMs) ? headerMs : st.nowMs(),
+  )
 }

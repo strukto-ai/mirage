@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { rangeReply } from '../../../engine/index.ts'
+import { rangeReply, unroutedLine } from '../../../engine/index.ts'
 import type { Headers, JsonValue, Reply } from '../../../engine/index.ts'
 
 export function ok(body: JsonValue): Reply {
@@ -25,6 +25,10 @@ export function noContent(): Reply {
 
 export function googleError(code: number, message: string, status: string): Reply {
   return { status: code, body: { error: { code, message, status } } }
+}
+
+export function unauthenticated(): Reply {
+  return googleError(401, 'Request had invalid authentication credentials.', 'UNAUTHENTICATED')
 }
 
 export const NOT_FOUND: Reply = googleError(404, 'File not found.', 'NOT_FOUND')
@@ -73,6 +77,12 @@ export function media(content: Buffer, range: string): Reply {
 // that matched a route whose in-segment verb suffix is not one gws serves.
 export function unknownRoute(method: string, path: string): Reply {
   return googleError(404, `Unknown route: ${method} ${path}`, 'NOT_FOUND')
+}
+
+// A path no route serves, said on stderr too, where CI greps for the engine's line.
+export function noRoute(method: string, path: string): Reply {
+  process.stderr.write(`${unroutedLine('gws', method, path)}\n`)
+  return unknownRoute(method, path)
 }
 
 // A verb spelled as a suffix inside the last path segment

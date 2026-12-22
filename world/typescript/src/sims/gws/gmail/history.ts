@@ -21,10 +21,10 @@ import { googleError, ok } from '../wire/reply.ts'
 const DEFAULT_HISTORY_RESULTS = 100
 const MAX_HISTORY_RESULTS = 500
 
-// The history id the mailbox is at: the last change recorded, which is where
-// a sync starts from.
+// Where a sync starts from; the counter is the whole world's, so a person gets their own last change.
 export function historyId(st: GwsState): string {
-  return String(st.counters.get('history') ?? 0)
+  const own = st.viewer === undefined ? st.counters.get('history') : st.gmailChanges.at(-1)?.seq
+  return String(own ?? 0)
 }
 
 export function profile(st: GwsState): Reply {

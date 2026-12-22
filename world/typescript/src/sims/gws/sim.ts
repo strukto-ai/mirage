@@ -12,12 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import {
-  parseConfig,
-  route as engineRoute,
-  schemaBeside,
-  unroutedLine,
-} from '../../engine/index.ts'
+import { parseConfig, route as engineRoute, schemaBeside } from '../../engine/index.ts'
 import type { Ctx, Sim, SimConfig, Route } from '../../engine/index.ts'
 import { calendarRoutes } from './calendar/routes.ts'
 import { docsRoutes } from './docs/routes.ts'
@@ -31,7 +26,7 @@ import { applyExtras } from './seed.ts'
 import { dropTenants, prepareRows } from './store/cache.ts'
 import { loadState } from './store/load.ts'
 import { saveState } from './store/save.ts'
-import { googleError, header, ok, unknownRoute } from './wire/reply.ts'
+import { googleError, header, noRoute, ok, unauthenticated } from './wire/reply.ts'
 import { route } from './wire/route.ts'
 import type { RouteOpts } from './wire/route.ts'
 import { refreshToken, refreshTokenReadsBody } from './wire/token.ts'
@@ -72,15 +67,7 @@ export const gwsConfig: SimConfig = parseConfig({
 function catchAllRoutes(): Route[] {
   const REST: RouteOpts = { classes: { rest: 'rest' } }
   return ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((method) =>
-    route(
-      method,
-      '/:rest',
-      (ctx) => {
-        process.stderr.write(`${unroutedLine('gws', method, ctx.url.pathname)}\n`)
-        return unknownRoute(method, ctx.url.pathname)
-      },
-      REST,
-    ),
+    route(method, '/:rest', (ctx) => noRoute(method, ctx.url.pathname), REST),
   )
 }
 
@@ -137,6 +124,11 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //   - a file open to a domain, or to anyone, is found by all its searches, as
 //     `allowFileDiscovery` lets it be; and everyone's My Drive has every top
 //     folder they may see
+//   - a mail sent with a key naming a person reaches each recipient the world
+//     holds a mailbox for. Another address bounces only where the world holds
+//     others of that domain, gmail.com aside; no mail is marked important,
+//     filtered or sorted by its content
+//   - a key naming no person sends mail that reaches no one
 //   - Gmail search matches whole words, not their stems, and knows no AROUND,
 //     size or list operators
 //
@@ -206,11 +198,7 @@ export function gwsRoutes(runTokenPattern = gwsConfig.runTokenPattern): Route[] 
           token === undefined ||
           (token !== FIXTURE_TOKEN && !issued.has(credentialKey(ctx, token)))
         ) {
-          return googleError(
-            401,
-            'Request had invalid authentication credentials.',
-            'UNAUTHENTICATED',
-          )
+          return unauthenticated()
         }
         return r.handler(ctx)
       },

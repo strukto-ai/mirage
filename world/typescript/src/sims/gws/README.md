@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `6d50a404e76ffecc0744d78e4dd34a5e0aaaec2175d340d59bc0485fffe46ed2`. A world that holds another digest in a
+Schema sha256: `c6338fde85339cdacd040999e62ffbfd500476931705e549b59cb8c724bc09b4`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -24,6 +24,7 @@ Schema sha256: `6d50a404e76ffecc0744d78e4dd34a5e0aaaec2175d340d59bc0485fffe46ed2
 | `drives.jsonl` | `Drive` | `id` |
 | `driveFiles.jsonl` | `DriveFile` | `id` |
 | `driveChanges.jsonl` | `DriveChange` | `seq` |
+| `gmailUsers.jsonl` | `GmailUser` | `email` |
 | `gmailChanges.jsonl` | `GmailChange` | `seq` |
 | `calendarChanges.jsonl` | `CalendarChange` | `seq` |
 | `driveParents.jsonl` | `DriveParent` | `pk` |
@@ -116,6 +117,14 @@ Table `DriveChange`; key `seq`.
 | `time` | string | no | `""` |  |
 | `audience` | string | no | `""` |  |
 
+## `gmailUsers.jsonl`
+
+Table `GmailUser`; key `email`.
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `email` | string | yes |  |  |
+
 ## `gmailChanges.jsonl`
 
 Table `GmailChange`; key `seq`.
@@ -127,6 +136,7 @@ Table `GmailChange`; key `seq`.
 | `messageId` | string | yes |  |  |
 | `threadId` | string | yes |  |  |
 | `labelIds` | string | no | `""` |  |
+| `mailbox` | string | no |  |  |
 
 ## `calendarChanges.jsonl`
 
@@ -307,6 +317,7 @@ Table `Label`; key `id`.
 | `id` | string | yes |  |  |
 | `name` | string | yes |  |  |
 | `type` | string | yes |  |  |
+| `mailbox` | string | no |  |  |
 | `seq` | int64 | no | `0` | its line number unless stated |
 
 A row may nest `messages` (`messageLabels.jsonl`).
@@ -321,6 +332,7 @@ Table `Message`; key `id`.
 | `threadId` | string | yes |  |  |
 | `internalDate` | int64 | yes |  |  |
 | `bodyText` | string | no | `""` |  |
+| `mailbox` | string | no |  |  |
 | `seq` | int64 | no | `0` | its line number unless stated |
 
 A row may nest `headers` (`messageHeaders.jsonl`), `labels` (`messageLabels.jsonl`), `attachments` (`attachments.jsonl`), `drafts` (`drafts.jsonl`).
@@ -488,6 +500,8 @@ configs:
     data_files: driveFiles.jsonl
   - config_name: driveChanges
     data_files: driveChanges.jsonl
+  - config_name: gmailUsers
+    data_files: gmailUsers.jsonl
   - config_name: gmailChanges
     data_files: gmailChanges.jsonl
   - config_name: calendarChanges
@@ -603,6 +617,10 @@ dataset_info:
         dtype: string
       - name: audience
         dtype: string
+  - config_name: gmailUsers
+    features:
+      - name: email
+        dtype: string
   - config_name: gmailChanges
     features:
       - name: seq
@@ -614,6 +632,8 @@ dataset_info:
       - name: threadId
         dtype: string
       - name: labelIds
+        dtype: string
+      - name: mailbox
         dtype: string
   - config_name: calendarChanges
     features:
@@ -787,6 +807,8 @@ dataset_info:
         dtype: string
       - name: type
         dtype: string
+      - name: mailbox
+        dtype: string
       - name: seq
         dtype: int64
   - config_name: messages
@@ -798,6 +820,8 @@ dataset_info:
       - name: internalDate
         dtype: int64
       - name: bodyText
+        dtype: string
+      - name: mailbox
         dtype: string
       - name: seq
         dtype: int64

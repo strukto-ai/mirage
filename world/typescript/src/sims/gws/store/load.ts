@@ -12,12 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { select } from '../../../engine/index.ts'
+import { SeedError, select } from '../../../engine/index.ts'
 import type { JsonValue } from '../../../engine/index.ts'
 import { isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import type { Db } from './client.ts'
 import type * as Model from './rows.ts'
+import type { Mailbox } from './mailbox.ts'
 import { DEFAULT_CALENDAR_TZ, GwsState } from './state.ts'
 import type {
   CalendarEvent,
@@ -121,6 +122,13 @@ function rowsOf<T>(db: Db, model: string, tenant: string, bySeq: boolean): T[] {
   return select<T>(db, model, bySeq ? 'tenant = ? ORDER BY seq' : 'tenant = ?', tenant)
 }
 
+// The mailbox a row states, the world's own when it states none.
+function ownerOf(st: GwsState, address: string | null): Mailbox {
+  const box = address === null ? st.ownMailbox : st.mailboxOf(address)
+  if (box === undefined) throw new SeedError(`a row names a mailbox gmailUsers lacks: ${address}`)
+  return box
+}
+
 // `epochMs` is for the one caller that KNOWS the epoch and is writing the Meta
 // row rather than reading it: a seed. Every request leaves it out and resumes
 // the stored clock.
@@ -128,6 +136,7 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
   const meta = rowsOf<Model.Meta>(db, 'Meta', tenant, false)[0] ?? null
   const counters = rowsOf<Model.Counter>(db, 'Counter', tenant, false)
   const changes = rowsOf<Model.DriveChange>(db, 'DriveChange', tenant, true)
+  const gmailUsers = rowsOf<Model.GmailUser>(db, 'GmailUser', tenant, false)
   const gmailChanges = rowsOf<Model.GmailChange>(db, 'GmailChange', tenant, true)
   const calendarChanges = rowsOf<Model.CalendarChange>(db, 'CalendarChange', tenant, true)
   const drives = rowsOf<Model.Drive>(db, 'Drive', tenant, true)
@@ -171,15 +180,6 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
     st.changes.push(
       row.audience === '' ? [...at] : [...at, JSON.parse(row.audience) as Permission[]],
     )
-  }
-  for (const row of gmailChanges) {
-    st.gmailChanges.push({
-      seq: row.seq,
-      kind: row.kind as GmailChangeKind,
-      messageId: row.messageId,
-      threadId: row.threadId,
-      labelIds: row.labelIds === '' ? [] : row.labelIds.split(','),
-    })
   }
   for (const row of calendarChanges) {
     st.calendarChanges.push([row.seq, row.calendarId, row.eventId])
@@ -300,30 +300,6 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
     } satisfies Presentation)
   }
 
-  for (const row of labels) st.labels.set(row.id, { id: row.id, name: row.name, type: row.type })
-
-  const headersOf = groupBy(headers, (r) => r.messageId)
-  const labelsOf = groupBy(messageLabels, (r) => r.messageId)
-  const attachmentsOf = groupBy(attachments, (r) => r.messageId)
-  for (const row of messages) {
-    const msg: GmailMessage = {
-      id: row.id,
-      threadId: row.threadId,
-      labelIds: (labelsOf.get(row.id) ?? []).map((l) => l.labelId),
-      internalDate: Number(row.internalDate),
-      headers: (headersOf.get(row.id) ?? []).map((h) => ({ name: h.name, value: h.value })),
-      bodyText: row.bodyText,
-      attachments: (attachmentsOf.get(row.id) ?? []).map((a) => ({
-        attachmentId: a.attachmentId,
-        filename: a.filename,
-        mimeType: a.mimeType,
-        data: bytes(a.data),
-      })),
-    }
-    st.messages.set(msg.id, msg)
-  }
-  for (const row of drafts) st.drafts.set(row.id, { id: row.id, messageId: row.messageId })
-
   for (const row of calendars) {
     st.calendars.set(row.id, {
       id: row.id,
@@ -356,6 +332,49 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
       updated: row.updated,
     }
     bucket.set(ev.id, ev)
+  }
+
+  // After the calendars, which name the world's own account.
+  for (const row of gmailUsers) st.declareMailbox(row.email)
+  for (const row of gmailChanges) {
+    ownerOf(st, row.mailbox).changes.push({
+      seq: row.seq,
+      kind: row.kind as GmailChangeKind,
+      messageId: row.messageId,
+      threadId: row.threadId,
+      labelIds: row.labelIds === '' ? [] : row.labelIds.split(','),
+    })
+  }
+  for (const row of labels) {
+    ownerOf(st, row.mailbox).labels.set(row.id, { id: row.id, name: row.name, type: row.type })
+  }
+
+  const headersOf = groupBy(headers, (r) => r.messageId)
+  const labelsOf = groupBy(messageLabels, (r) => r.messageId)
+  const attachmentsOf = groupBy(attachments, (r) => r.messageId)
+  const holder = new Map<string, Mailbox>()
+  for (const row of messages) {
+    const msg: GmailMessage = {
+      id: row.id,
+      threadId: row.threadId,
+      labelIds: (labelsOf.get(row.id) ?? []).map((l) => l.labelId),
+      internalDate: Number(row.internalDate),
+      headers: (headersOf.get(row.id) ?? []).map((h) => ({ name: h.name, value: h.value })),
+      bodyText: row.bodyText,
+      attachments: (attachmentsOf.get(row.id) ?? []).map((a) => ({
+        attachmentId: a.attachmentId,
+        filename: a.filename,
+        mimeType: a.mimeType,
+        data: bytes(a.data),
+      })),
+    }
+    const box = ownerOf(st, row.mailbox)
+    box.messages.set(msg.id, msg)
+    holder.set(msg.id, box)
+  }
+  for (const row of drafts) {
+    const box = holder.get(row.messageId) ?? st.ownMailbox
+    box.drafts.set(row.id, { id: row.id, messageId: row.messageId })
   }
 
   const itemsOf = groupBy(formItems, (r) => r.formId)

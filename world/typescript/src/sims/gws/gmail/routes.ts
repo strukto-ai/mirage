@@ -14,13 +14,14 @@
 
 import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import { route } from '../wire/route.ts'
-import { SYSTEM_LABELS } from '../store/state.ts'
+import { SYSTEM_LABELS } from '../store/mailbox.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailDraft, GmailLabel, GmailMessage } from '../store/types.ts'
 import { asObj, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { googleError, isReply, noContent, ok } from '../wire/reply.ts'
 import { listGmailDrafts, listGmailMessages } from './list.ts'
+import { fromAsker, sendMail } from './deliver.ts'
 import { fmtLabel, listHistory, profile, relabel } from './history.ts'
 import {
   ensureLabel,
@@ -29,7 +30,7 @@ import {
   insertGmailMessage,
   labelByName,
 } from './message.ts'
-import { b64url, b64urlDecode } from './mime.ts'
+import { b64url, b64urlDecode, parseRfc822 } from './mime.ts'
 import { editLabels, labelEdit, threadRoutes, trash, untrash } from './threads.ts'
 import type { GwsCtx } from '../wire/route.ts'
 
@@ -51,23 +52,35 @@ function insert(ctx: GwsCtx): Reply {
     asStr(body.threadId),
     ctx.query.get('internalDateSource') === 'dateHeader',
   )
-  return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
+  if (ctx.db.viewer !== undefined && fromAsker(ctx.db, msg)) {
+    msg.labelIds = [...new Set([...msg.labelIds, ensureLabel(ctx.db, 'SENT').id])]
+  }
+  return sentReply(msg)
 }
 
-// Gmail sends a message that names no sender as the account's own.
+// A mail sent with a key naming no person gets the world's address if it has no From.
 function fromOwner(st: GwsState, msg: GmailMessage): void {
   if (gmailHeader(msg, 'From') === '') {
     msg.headers.unshift({ name: 'From', value: st.account().emailAddress })
   }
 }
 
+function sentReply(msg: GmailMessage | Reply): Reply {
+  if (isReply(msg)) return msg
+  return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
+}
+
 function send(ctx: GwsCtx): Reply {
   const body = asObj(ctx.json())
   const raw = asStr(body.raw)
   if (raw === undefined) return googleError(400, MISSING_RAW, 'INVALID_ARGUMENT')
-  const msg = insertGmailMessage(ctx.db, b64urlDecode(raw), ['SENT'], asStr(body.threadId), false)
+  const threadId = asStr(body.threadId)
+  if (ctx.db.viewer !== undefined) {
+    return sentReply(sendMail(ctx.db, parseRfc822(b64urlDecode(raw)), threadId))
+  }
+  const msg = insertGmailMessage(ctx.db, b64urlDecode(raw), ['SENT'], threadId, false)
   fromOwner(ctx.db, msg)
-  return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
+  return sentReply(msg)
 }
 
 // A draft as drafts.get gives it, its message in `format`, or with ids only
@@ -123,21 +136,43 @@ function updateDraft(ctx: GwsCtx): Reply {
   return isReply(msg) ? msg : ok(fmtDraft(found.draft, msg))
 }
 
+function dropDraft(st: GwsState, draft: GmailDraft, msg: GmailMessage): void {
+  st.messages.delete(msg.id)
+  st.noteGmail('messagesDeleted', msg)
+  st.drafts.delete(draft.id)
+}
+
 function deleteDraft(ctx: GwsCtx): Reply {
   const found = draftOf(ctx.db, ctx.params.id ?? '')
   if (found === null) return notFound()
-  ctx.db.messages.delete(found.msg.id)
-  ctx.db.noteGmail('messagesDeleted', found.msg)
-  ctx.db.drafts.delete(found.draft.id)
+  dropDraft(ctx.db, found.draft, found.msg)
   return noContent()
 }
 
-// The draft's message is sent as it stands, or as the body's message has it,
-// and the draft is gone.
+// A person's draft goes out as a new message, in the draft's thread.
+function sendOwnDraft(
+  st: GwsState,
+  { draft, msg }: { draft: GmailDraft; msg: GmailMessage },
+  message: JsonObj | undefined,
+): Reply {
+  const raw = asStr(message?.raw)
+  if (message !== undefined && raw === undefined) {
+    return googleError(400, MISSING_RAW, 'INVALID_ARGUMENT')
+  }
+  const mail = raw === undefined ? msg : parseRfc822(b64urlDecode(raw))
+  const sent = sendMail(st, mail, message === undefined ? msg.threadId : asStr(message.threadId))
+  if (!isReply(sent)) dropDraft(st, draft, msg)
+  return sentReply(sent)
+}
+
+// The draft's message, or the body's in its place, is sent and the draft is gone.
 function sendDraft(ctx: GwsCtx): Reply {
   const body = asObj(ctx.json())
   const found = draftOf(ctx.db, asStr(body.id) ?? '')
   if (found === null) return notFound()
+  if (ctx.db.viewer !== undefined) {
+    return sendOwnDraft(ctx.db, found, body.message === undefined ? undefined : asObj(body.message))
+  }
   let msg = found.msg
   if (body.message !== undefined) {
     const replaced = replaceDraft(ctx.db, found.draft, body)
@@ -152,7 +187,7 @@ function sendDraft(ctx: GwsCtx): Reply {
   ])
   msg.internalDate = ctx.db.nowMs()
   ctx.db.drafts.delete(found.draft.id)
-  return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
+  return sentReply(msg)
 }
 
 const NAME_TAKEN = 'Label name exists or conflicts'
@@ -238,10 +273,10 @@ function deleteMessage(ctx: GwsCtx): Reply {
   return noContent()
 }
 
-export function gmailRoutes(): Route[] {
+function userRoutes(base: string): Route[] {
   return [
-    ...threadRoutes(),
-    route('GET', '/gmail/v1/users/me/labels', (ctx) =>
+    ...threadRoutes(base),
+    route('GET', `${base}/labels`, (ctx) =>
       ok({
         labels: [...ctx.db.labels.values()].map((label): JsonValue => ({
           id: label.id,
@@ -250,43 +285,48 @@ export function gmailRoutes(): Route[] {
         })),
       }),
     ),
-    route('POST', '/gmail/v1/users/me/labels', createLabel, { write: true }),
-    route('GET', '/gmail/v1/users/me/labels/:id', (ctx) => {
+    route('POST', `${base}/labels`, createLabel, { write: true }),
+    route('GET', `${base}/labels/:id`, (ctx) => {
       const label = labelOr404(ctx)
       return isReply(label) ? label : ok(fmtLabel(label))
     }),
-    route('PATCH', '/gmail/v1/users/me/labels/:id', renameLabel, { write: true }),
-    route('PUT', '/gmail/v1/users/me/labels/:id', renameLabel, { write: true }),
-    route('DELETE', '/gmail/v1/users/me/labels/:id', deleteLabel, { write: true }),
-    route('GET', '/gmail/v1/users/me/profile', (ctx) => profile(ctx.db)),
-    route('GET', '/gmail/v1/users/me/history', (ctx) => listHistory(ctx.db, ctx.query)),
-    route('GET', '/gmail/v1/users/me/drafts', (ctx) => listGmailDrafts(ctx.db, ctx.query)),
-    route('POST', '/gmail/v1/users/me/drafts', createDraft, { write: true }),
-    route('POST', '/gmail/v1/users/me/drafts/send', sendDraft, { write: true }),
-    route('GET', '/gmail/v1/users/me/drafts/:id', (ctx) => {
+    route('PATCH', `${base}/labels/:id`, renameLabel, { write: true }),
+    route('PUT', `${base}/labels/:id`, renameLabel, { write: true }),
+    route('DELETE', `${base}/labels/:id`, deleteLabel, { write: true }),
+    route('GET', `${base}/profile`, (ctx) => profile(ctx.db)),
+    route('GET', `${base}/history`, (ctx) => listHistory(ctx.db, ctx.query)),
+    route('GET', `${base}/drafts`, (ctx) => listGmailDrafts(ctx.db, ctx.query)),
+    route('POST', `${base}/drafts`, createDraft, { write: true }),
+    route('POST', `${base}/drafts/send`, sendDraft, { write: true }),
+    route('GET', `${base}/drafts/:id`, (ctx) => {
       const found = draftOf(ctx.db, ctx.params.id ?? '')
       if (found === null) return notFound()
       return ok(fmtDraft(found.draft, found.msg, ctx.query.get('format')))
     }),
-    route('PUT', '/gmail/v1/users/me/drafts/:id', updateDraft, { write: true }),
-    route('DELETE', '/gmail/v1/users/me/drafts/:id', deleteDraft, { write: true }),
-    route('GET', '/gmail/v1/users/me/messages', (ctx) => listGmailMessages(ctx.db, ctx.query)),
-    route('POST', '/gmail/v1/users/me/messages', insert, { write: true }),
-    route('POST', '/gmail/v1/users/me/messages/send', send, { write: true }),
-    route('POST', '/gmail/v1/users/me/messages/:id/trash', onMessage(trash), { write: true }),
-    route('POST', '/gmail/v1/users/me/messages/:id/untrash', onMessage(untrash), { write: true }),
-    route('POST', '/gmail/v1/users/me/messages/:id/modify', modifyMessage, { write: true }),
-    route('DELETE', '/gmail/v1/users/me/messages/:id', deleteMessage, { write: true }),
-    route('GET', '/gmail/v1/users/me/messages/:id/attachments/:attachmentId', (ctx) => {
+    route('PUT', `${base}/drafts/:id`, updateDraft, { write: true }),
+    route('DELETE', `${base}/drafts/:id`, deleteDraft, { write: true }),
+    route('GET', `${base}/messages`, (ctx) => listGmailMessages(ctx.db, ctx.query)),
+    route('POST', `${base}/messages`, insert, { write: true }),
+    route('POST', `${base}/messages/send`, send, { write: true }),
+    route('POST', `${base}/messages/:id/trash`, onMessage(trash), { write: true }),
+    route('POST', `${base}/messages/:id/untrash`, onMessage(untrash), { write: true }),
+    route('POST', `${base}/messages/:id/modify`, modifyMessage, { write: true }),
+    route('DELETE', `${base}/messages/:id`, deleteMessage, { write: true }),
+    route('GET', `${base}/messages/:id/attachments/:attachmentId`, (ctx) => {
       const msg = ctx.db.messages.get(ctx.params.id ?? '')
       const att = msg?.attachments.find((a) => a.attachmentId === ctx.params.attachmentId)
       if (msg === undefined || att === undefined) return notFound()
       return ok({ size: att.data.length, data: b64url(att.data) })
     }),
-    route('GET', '/gmail/v1/users/me/messages/:id', (ctx) => {
+    route('GET', `${base}/messages/:id`, (ctx) => {
       const msg = ctx.db.messages.get(ctx.params.id ?? '')
       if (msg === undefined) return notFound()
       return ok(fmtGmailMessage(msg, ctx.query.get('format')))
     }),
   ]
+}
+
+// `me` has routes of its own, since a fault plan names a route as declared.
+export function gmailRoutes(): Route[] {
+  return ['me', ':userId'].flatMap((user) => userRoutes(`/gmail/v1/users/${user}`))
 }

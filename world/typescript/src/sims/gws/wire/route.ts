@@ -15,6 +15,7 @@
 import { RouteError } from '../../../engine/index.ts'
 import type { Ctx, Handler, Route, Reply } from '../../../engine/index.ts'
 import { refuseAccess } from '../drive/access.ts'
+import { refuseMailbox } from '../gmail/access.ts'
 import { dropState, flushedRows, installFlushed, withState } from '../store/cache.ts'
 import { loadState } from '../store/load.ts'
 import { saveState } from '../store/save.ts'
@@ -93,7 +94,9 @@ function stateful(
     st.viewer = KEY_HOLDER.exec(header(ctx.headers, 'authorization'))?.[1]
     st.clock = ctx.clock.running ? ctx.clock : undefined
     const named = ctx.params.id ?? ctx.params.target ?? ''
-    const refused = refuseAccess(st, method, path, named, write)
+    const refused =
+      refuseAccess(st, method, path, named, write) ??
+      refuseMailbox(st, method, path, ctx.params.userId ?? 'me', ctx.url.pathname)
     if (refused !== null) return refused
     const before = write ? 0 : fingerprint(st)
     try {
@@ -143,8 +146,7 @@ function fingerprint(st: GwsState): number {
     st.docs.size,
     st.sheets.size,
     st.presentations.size,
-    st.messages.size,
-    st.labels.size,
+    ...st.allMailboxes().flatMap((box) => [box.messages.size, box.labels.size]),
     st.calendars.size,
     st.events.size,
     st.forms.size,
