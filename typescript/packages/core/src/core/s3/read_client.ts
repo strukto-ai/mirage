@@ -15,6 +15,7 @@
 import type { S3Accessor } from '../../accessor/s3.ts'
 import { createS3Client, discardBody, openReadConnections } from './client.ts'
 import type { S3SendClient } from './types.ts'
+import type { S3Config } from '../../vfs/s3/config.ts'
 
 export interface ReadClient {
   readonly send: S3SendClient['send']
@@ -22,35 +23,50 @@ export interface ReadClient {
 }
 
 /**
- * `client.send`, with the unread body of an answer the SDK could not parse
- * discarded, so a shared connection is not left holding it.
+ * `client.send` over shared connections, with the unread body of an answer the
+ * SDK could not parse discarded, so it does not go on holding one.
  */
-function sending(client: S3SendClient): S3SendClient['send'] {
+function sendShared(client: S3SendClient): S3SendClient['send'] {
   return async (command, options) => {
     try {
       return await client.send(command, options)
     } catch (err) {
-      await discardBody((err as { $response?: { body?: unknown } }).$response?.body)
+      const answer = (err as { $response?: { body?: unknown } } | null)?.$response
+      // A body the SDK read for its error may refuse; the read's error stands.
+      await discardBody(answer?.body).catch(() => undefined)
       throw err
     }
   }
 }
 
 /**
- * A client for one read, over the connections the mount's reads share. A mount
- * whose requests go through agents or URLs of the host's own shares none.
+ * Whether a mount's reads may share connections. Not where they go through
+ * agents or URLs of the host's own, nor to a directory bucket, whose session
+ * the SDK renews in the background, past the read and the mount's close.
  */
+function sharesConnections(config: S3Config): boolean {
+  return (
+    config.presignedUrlProvider === undefined &&
+    config.httpAgentProvider === undefined &&
+    !config.bucket.endsWith('--x-s3')
+  )
+}
+
+/** A client for one read, over the connections the mount's reads share. */
 export async function openReadClient(accessor: S3Accessor): Promise<ReadClient> {
   const { config } = accessor
-  const borrowed =
-    config.presignedUrlProvider === undefined && config.httpAgentProvider === undefined
-      ? await accessor.borrowConnections(() => openReadConnections(config))
-      : null
+  const borrowed = sharesConnections(config)
+    ? await accessor.borrowConnections(() => openReadConnections(config))
+    : null
+  if (borrowed === null) {
+    const client = (await createS3Client(config)) as unknown as S3SendClient
+    return { send: client.send.bind(client), release: () => client.destroy?.() }
+  }
   try {
-    const client = (await createS3Client(config, borrowed?.connections)) as unknown as S3SendClient
-    return { send: sending(client), release: borrowed?.release ?? (() => client.destroy?.()) }
+    const client = await createS3Client(config, borrowed.connections)
+    return { send: sendShared(client as unknown as S3SendClient), release: borrowed.release }
   } catch (err) {
-    borrowed?.release()
+    borrowed.release()
     throw err
   }
 }

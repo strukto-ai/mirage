@@ -315,6 +315,16 @@ describe('S3 connections', () => {
     await accessor.close()
   })
 
+  it('shares none to a directory bucket', async () => {
+    vi.stubEnv('AWS_S3_DISABLE_EXPRESS_SESSION_AUTH', 'true')
+    const accessor = new S3Accessor({ ...config, bucket: 'b--use1-az4--x-s3' })
+    expect(await text(accessor)).toBe(BODY)
+    expect(await text(accessor)).toBe(BODY)
+    expect(s3.opened).toBe(2)
+    await allClosed()
+    await accessor.close()
+  })
+
   it('asks a host for agents at every read and pools none of them', async () => {
     const provider = vi.fn<NonNullable<S3Config['httpAgentProvider']>>(() => ({}) as never)
     const accessor = new S3Accessor({ ...config, httpAgentProvider: provider })

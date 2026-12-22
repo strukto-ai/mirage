@@ -78,6 +78,14 @@ describe('the connections an S3 mount shares', () => {
     expect(open).not.toHaveBeenCalled()
   })
 
+  it('lends none once closed', async () => {
+    const accessor = new S3Accessor({ bucket: 'b' })
+    const open = vi.fn(() => Promise.resolve<S3Connections>(connections()))
+    await accessor.close()
+    expect(await accessor.borrowConnections(open)).toBeNull()
+    expect(open).not.toHaveBeenCalled()
+  })
+
   it('destroys connections still opening at the close once their read is done', async () => {
     const made = connections()
     let ready = (_: S3Connections): void => undefined

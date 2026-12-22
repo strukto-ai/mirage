@@ -21,6 +21,7 @@ import { PipeClosed } from '../../../io/errors.ts'
 import { materialize } from '../../../io/types.ts'
 import { PathSpec } from '../../../types.ts'
 import { FIRST_WINDOW } from '../../../utils/ranges.ts'
+import { read } from './read.ts'
 import { readRange, readStream } from './stream.ts'
 
 // The SDK client a test stands in, or null for the real one.
@@ -535,6 +536,18 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     }
     await source.return?.(undefined)
     expect(stalled?.aborted).toBe(true)
+  })
+
+  it("keeps the store's error when its read body refuses to be cancelled", async () => {
+    const body = new ReadableStream()
+    body.getReader()
+    fake.send = () =>
+      Promise.reject(Object.assign(new Error('gone'), { name: 'NoSuchKey', $response: { body } }))
+    const accessor = new S3Accessor({ bucket: 'b' })
+    await expect(read(accessor, SPEC)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readStream(accessor, SPEC)[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
   })
 
   it('lets its connections go when a window asked ahead cannot be cancelled', async () => {
