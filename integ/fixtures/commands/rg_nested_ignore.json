@@ -1,0 +1,464 @@
+[
+  {
+    "name": "base",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "team/a.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []],
+      ["rg -l invoice /db", 0, ["/db/other/deep/d.txt", "/db/other/e.txt", "/db/team/b.txt", "/db/team/old/z.txt"], []],
+      ["rg --files /db", 0, ["/db/other/deep/d.txt", "/db/other/e.txt", "/db/team/b.txt", "/db/team/old/z.txt"], []],
+      ["rg -q invoice /db", 0, [], []],
+      ["rg --no-ignore invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []],
+      ["rg --no-ignore-parent invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []],
+      ["rg -j1 invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "no rules",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "rooted into sibling",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "other/deep/d.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "anchored",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "/other/e.txt\n/team/a.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "ignored sibling dir",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "other/\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "ignored dir holding mount",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "team/\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E"], []]
+    ]
+  },
+  {
+    "name": "ignored mount root",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "old/\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B"], []],
+      ["rg invoice /db/team/old", 0, ["/db/team/old/z.txt:invoice Z"], []],
+      ["rg invoice /db/team", 0, ["/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B"], []]
+    ]
+  },
+  {
+    "name": "parent rule inside mount",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "team/old/z.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B"], []]
+    ]
+  },
+  {
+    "name": "negation",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "*.txt\n!b.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/team/b.txt:invoice B"], []]
+    ]
+  },
+  {
+    "name": "child negates parent",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "*.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n",
+      "/db/team/old/.ignore": "!z.txt\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "nested dir negates",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "a.txt\n",
+      "/db/team/.ignore": "!a.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "sibling own rule",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/other/.ignore": "deep/\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "rgignore wins",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "a.txt\nb.txt\n",
+      "/db/.rgignore": "!a.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "gitignore without repo",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.gitignore": "a.txt\nd.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []],
+      ["rg --no-require-git invoice /db", 0, ["/db/other/e.txt:invoice E", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "gitignore in repo",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.gitignore": "a.txt\nd.txt\nz.txt\n",
+      "/db/.git/HEAD": "ref: x\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/e.txt:invoice E", "/db/team/b.txt:invoice B"], []],
+      ["rg --no-ignore-vcs invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "git exclude",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.git/info/exclude": "a.txt\nd.txt\n",
+      "/db/.git/HEAD": "ref: x\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/e.txt:invoice E", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []],
+      ["rg --no-ignore-exclude invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "gitignore child repo",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.gitignore": "z.txt\na.txt\n",
+      "/db/.git/HEAD": "ref: x\n",
+      "/db/team/old/z.txt": "invoice Z\n",
+      "/db/team/old/.git/HEAD": "ref: x\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "bad root line",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "[\nteam/a.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], ["rg: /db/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'"]],
+      ["rg --no-ignore-messages invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []],
+      ["rg nothere /db", 1, [], ["rg: /db/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'"]]
+    ]
+  },
+  {
+    "name": "bad team line",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/team/.ignore": "[\na.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], ["rg: /db/team/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'"]]
+    ]
+  },
+  {
+    "name": "bad sibling line",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/other/.ignore": "[\ne.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], ["rg: /db/other/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'"]]
+    ]
+  },
+  {
+    "name": "whitelisted dotfile",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "!.keep.txt\n",
+      "/db/.keep.txt": "invoice K\n",
+      "/db/team/.keep.txt": "invoice L\n",
+      "/db/other/.keep.txt": "invoice M\n",
+      "/db/.gone.txt": "invoice G\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 0, ["/db/.keep.txt:invoice K", "/db/other/.keep.txt:invoice M", "/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/.keep.txt:invoice L", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "ignore file flag",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "!a.txt\n",
+      "/db/team/rules": "a.txt\ne.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg --ignore-file /db/team/rules invoice /db", 0, ["/db/other/deep/d.txt:invoice D", "/db/team/a.txt:invoice A", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "cwd implicit",
+    "cwd": "/db",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "team/a.txt\nother/deep/d.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice", 0, ["other/e.txt:invoice E", "team/b.txt:invoice B", "team/old/z.txt:invoice Z"], []],
+      ["rg invoice .", 0, ["./other/e.txt:invoice E", "./team/b.txt:invoice B", "./team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "operand below rule",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "team/a.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db/team", 0, ["/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []],
+      ["rg invoice /db/team /db/other", 0, ["/db/other/deep/d.txt:invoice D", "/db/other/e.txt:invoice E", "/db/team/b.txt:invoice B", "/db/team/old/z.txt:invoice Z"], []]
+    ]
+  },
+  {
+    "name": "all ignored",
+    "cwd": "/",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "*\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice /db", 1, [], []]
+    ]
+  },
+  {
+    "name": "whole folder ignored inside",
+    "cwd": "/db",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "*.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice", 2, [], ["Running with --debug will show why files are being skipped.", "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect."]],
+      ["rg -q invoice", 2, [], ["Running with --debug will show why files are being skipped.", "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect."]],
+      ["rg --no-messages invoice", 2, [], []],
+      ["rg invoice .", 1, [], []],
+      ["rg --files", 1, [], []]
+    ]
+  },
+  {
+    "name": "no match in the cwd",
+    "cwd": "/db",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg nothere", 1, [], []]
+    ]
+  },
+  {
+    "name": "only hidden files",
+    "cwd": "/db",
+    "files": {
+      "/db/team/.a.txt": "invoice\n",
+      "/db/other/.e.txt": "invoice\n",
+      "/db/team/old/.z.txt": "invoice\n"
+    },
+    "cases": [
+      ["rg invoice", 2, [], ["Running with --debug will show why files are being skipped.", "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect."]]
+    ]
+  },
+  {
+    "name": "bad line where nothing matches",
+    "cwd": "/",
+    "files": {
+      "/db/hit.txt": "invoice\n",
+      "/db/team/a.txt": "nothing\n",
+      "/db/other/.ignore": "[\n",
+      "/db/other/e.txt": "nothing\n",
+      "/db/team/old/.ignore": "[\n",
+      "/db/team/old/z.txt": "nothing\n"
+    },
+    "cases": [
+      ["rg -l invoice /db", 0, ["/db/hit.txt"], ["rg: /db/other/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'", "rg: /db/team/old/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'"]],
+      ["rg -l nothere /db", 1, [], ["rg: /db/other/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'", "rg: /db/team/old/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'"]]
+    ]
+  }
+]

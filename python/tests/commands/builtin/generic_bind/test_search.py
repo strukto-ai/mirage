@@ -1536,3 +1536,32 @@ async def test_rg_honors_parent_ignore_before_stopping_nested_search(
         assert child.yielded == ["/a.txt", "/b.txt", "/c.txt"]
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_rg_asks_the_index_for_a_subtree_beside_a_nested_mount():
+    parent = SearchRAM(lines=None)
+    parent._store.dirs.update({"/other", "/skip", "/team"})
+    parent._store.files.update(
+        {
+            "/.ignore": b"other/gone.txt\nskip/\n",
+            "/other/gone.txt": b"needle\n",
+            "/other/kept.txt": b"needle\n",
+            "/other/plain.txt": b"nothing\n",
+            "/skip/s.txt": b"needle\n",
+        }
+    )
+    child = RAMVFS()
+    child._store.files["/z.txt"] = b"needle\n"
+    ws = Workspace({"/db": parent, "/db/team/old": child})
+    try:
+        result = await ws.shell("rg -l needle /db")
+        assert (result.stdout, result.stderr or b"", result.exit_code) == (
+            b"/db/other/kept.txt\n/db/team/old/z.txt\n",
+            b"",
+            0,
+        )
+        assert parent.asked == [("needle", False)]
+        assert not {"other/plain.txt", "skip/s.txt"} & set(parent.reads)
+    finally:
+        await ws.close()

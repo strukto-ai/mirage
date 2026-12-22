@@ -115,6 +115,7 @@ from mirage.types import (
 )
 from mirage.utils.compress import GzipDataError, decode_stream
 from mirage.utils.glob_walk import glob_level
+from mirage.utils.key_prefix import under_path
 from mirage.view.types import MountView
 from mirage.workspace.files import Files
 
@@ -559,13 +560,26 @@ async def ignore_rules(
     return IgnoreRules(lines)
 
 
+class RgResult(IOResult):
+    """What mirage's own rg answers with, so a search composed of several
+    runs can tell when none had a file to search. Settled, as the status
+    is, once the output drains.
+
+    Args:
+        searched_files (bool): whether the run searched a file. An index
+            that named none and spared the listing counts as a search.
+    """
+
+    searched_files: bool = True
+
+
 class _DispatchReader:
     """Read ignore files through the dispatcher and bound parent discovery.
 
     Args:
         vfs (Files): the session's files.
-        top (str | None): the root of the mount the search's operand is
-            on, for a run over a mount nested in it.
+        walk_root (str | None): the operand whose walk this run carries
+            on, None for a run that starts its own.
         retained_read (Callable | None): whole bytes already held by the
             search, subject to the usual read checks.
     """
@@ -573,20 +587,33 @@ class _DispatchReader:
     def __init__(
         self,
         vfs: Files,
-        top: str | None,
+        walk_root: str | None,
         retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None,
     ) -> None:
         self._vfs = vfs
-        self._top = top
+        self._walk_root = walk_root
         self._retained_read = retained_read
 
     def scope_root(self, path: str) -> str:
-        """The root of the mount the search started on.
+        """The root of the mount the walk started on.
 
         Args:
             path (str): the starting directory's virtual path.
         """
-        return self._top or self._vfs.mount_of(path) or "/"
+        return (
+            self._vfs.mount_of(self.walk_root(path))
+            or self._vfs.mount_of(path)
+            or "/"
+        )
+
+    def walk_root(self, path: str) -> str:
+        """The operand whose walk reached ``path``.
+
+        Args:
+            path (str): the starting directory's virtual path.
+        """
+        start = self._walk_root
+        return start if start is not None and under_path(path, start) else path
 
     async def read(self, path: str) -> bytes | None:
         """A file's bytes, None when it is not there.
@@ -624,18 +651,20 @@ class _DispatchReader:
 
 def ignore_reader(
     vfs: Files | None,
-    top: str | None = None,
+    walk_root: str | None = None,
     retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None = None,
 ) -> IgnoreReader | None:
     """How a walk reads ignore files, None without the session's files.
 
     Args:
         vfs (Files | None): the session's files.
-        top (str | None): the root of the mount the search's operand is
-            on, for a run over a mount nested in it.
+        walk_root (str | None): the operand whose walk a run carries on,
+            None for a run that starts its own.
         retained_read (Callable | None): a search's retained whole files.
     """
-    return None if vfs is None else _DispatchReader(vfs, top, retained_read)
+    return (
+        None if vfs is None else _DispatchReader(vfs, walk_root, retained_read)
+    )
 
 
 def filters_files(f: RgFlags) -> bool:
@@ -896,7 +925,7 @@ async def rg_generic(
                 boundary,
                 link_resolver(ctx),
                 stopped,
-                ignore_reader(ctx.vfs, ctx.scope_root, retained_read),
+                ignore_reader(ctx.vfs, ctx.walk_root, retained_read),
                 notes,
                 operand_readdir=readdir_fn,
                 refused_operands=refused_operands,
@@ -906,12 +935,12 @@ async def rg_generic(
                 else lambda path: concurrent_reads(path.virtual),
             )
 
-        async def holds_files() -> bool:
+        async def holds_files(
+            list_all: Callable[[PathSpec], Awaitable[list[str]]],
+            stat_all: Callable[[PathSpec], Awaitable[FileStat]],
+        ) -> bool:
             """Whether the walk has a file to search, asked where an index
             answer that named none stood in for the listing."""
-            if unpruned is None:
-                return False
-            list_all, stat_all = unpruned
             every = files_found(
                 lambda path: list_all(to_pathspec(path)),
                 mount_parent_stat(
@@ -931,7 +960,7 @@ async def rg_generic(
         ):
             listed = [h async for h in found]
             found = _replay(sort_haystacks(listed, f))
-        io = IOResult(closed_stdout=ClosedPipe())
+        io = RgResult(closed_stdout=ClosedPipe())
         out = (
             _list_files(found, f, warnings, io, notes)
             if pat is None
@@ -949,7 +978,9 @@ async def rg_generic(
                     stopped,
                     ctx.shell,
                     notes,
-                    holds_files,
+                    None
+                    if unpruned is None
+                    else partial(holds_files, *unpruned),
                 )
             )
         )
@@ -1072,7 +1103,7 @@ async def _search_single(
     label = (
         name if (f.with_filename or f.vimgrep) and not f.no_filename else None
     )
-    io = IOResult(exit_code=1, closed_stdout=ClosedPipe())
+    io = RgResult(exit_code=1, closed_stdout=ClosedPipe())
     tally = Tally()
     return _written(
         _settled(
@@ -1583,7 +1614,7 @@ async def _search_all(
     warnings: list[str],
     implicit: bool,
     cwd: str,
-    io: IOResult,
+    io: RgResult,
     stopped: set[str],
     shell: ShellFn | None = None,
     notes: Sequence[str] = (),
@@ -1608,7 +1639,7 @@ async def _search_all(
             search that found nothing to search.
         cwd (str): the session's working directory, which --pre-glob's
             globs are rooted at.
-        io (IOResult): receives the exit status and the warnings, however
+        io (RgResult): receives the exit status and the warnings, however
             the output ends.
         stopped (set[str]): collects each directory whose walk a read
             stopped at its mount's ``walk_limit``.
@@ -1821,6 +1852,7 @@ async def _search_all(
             if not f.no_messages:
                 shown.append(NOTHING_SEARCHED)
             code = 2
+        io.searched_files = searched > 0 or holds_files is not None
         io.exit_code = code
         if shown:
             io.stderr = await materialize(io.stderr) + format_records(shown)

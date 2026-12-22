@@ -32,6 +32,7 @@ import {
   rgTypeListing,
   isImplicitCwd,
   NOTHING_SEARCHED,
+  RgResult,
 } from '../rg.ts'
 import type { GrepFlags } from '../../grep_binary.ts'
 import { patternArg, compilePattern } from '../../grep_pattern.ts'
@@ -48,11 +49,12 @@ import { IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
 import { WalkBudget } from '../../../../workspace/planner/walk.ts'
-import { walkErrorLine, type Haystack } from '../../rg_scan.ts'
+import { walkErrorLine, walkHaystacks, type Haystack } from '../../rg_scan.ts'
 import { Totals, splitFooter, type RgFlags } from '../../rg_search.ts'
 import { formatTotals, openRg } from '../../rg_stream.ts'
 import { formatRecords } from '../../utils/output.ts'
 import { concat } from '../../../../utils/bytes.ts'
+import { stripSlash } from '../../../../utils/slash.ts'
 import { abortable, makeAbortError } from '../../../../utils/abort.ts'
 import { chunks } from '../../../../io/cooperative.ts'
 import { currentCaller, withCaller } from '../../../../context/session_context.ts'
@@ -216,15 +218,15 @@ export async function runSearch(
   const excluded = excludedBy(mountView(files, false, name))
   const walk = rg === null ? null : walkFilter(rg, undefined, ignores ?? undefined, excluded)
   const admit = (path: PathSpec, stat: FileStat): boolean => {
-    if (grep !== null) return admitGrep(grep, path, stat, excluded)
-    if (walk === null) throw new Error(`No traversal filter for ${name}`)
-    const base = path.virtual.split('/').at(-1) ?? ''
-    if (stat.type === FileType.DIRECTORY) return walk.admits(path.virtual, base, true)
-    return (
-      stat.type === FileType.FILE &&
-      walk.admitsFile(path.virtual, base, stat, undefined, path.virtual)
-    )
+    // rg's own walker filters what lies below its operands.
+    if (grep === null) throw new Error(`No traversal filter for ${name}`)
+    return admitGrep(grep, path, stat, excluded)
   }
+  // Whether an rg walk still enters a path once its budget is spent on the
+  // path's mount: only toward a mount with some left.
+  const enters = (budget: WalkBudget | undefined, virtual: string): boolean =>
+    budget?.stoppedAt(virtual) !== true ||
+    crossesOwners(virtual, files, rg?.follow === true, budget, linkNames)
   const readdir = async (virtual: string): Promise<string[]> => {
     const [data] = await dispatch('readdir', PathSpec.fromStrPath(virtual))
     return data as string[]
@@ -260,25 +262,14 @@ export async function runSearch(
     }
     return { ...scope, resolveHint: PathSpec.fromStrPath(haystack.virtual) }
   }
-  async function* plannedScopes(
-    roots: readonly PathSpec[],
-    sharedBudget?: WalkBudget,
-    scopeRoot?: string,
-  ): AsyncIterable<OwnedScope> {
+  async function* plannedScopes(roots: readonly PathSpec[]): AsyncIterable<OwnedScope> {
     if (rg === null || walk === null) throw new Error('Missing rg walk filters')
     const root = roots[0] ?? PathSpec.fromStrPath(cwd)
     const warnings: string[] = []
     const mounts = mountView(files) ?? null
-    const budgets = roots.map((p) => sharedBudget ?? new WalkBudget(p, mounts))
+    const budgets = roots.map((p) => new WalkBudget(p, mounts))
     const listingFiles = rg.listFiles
-    const follow = rg.follow
-    const visit = (index: number, virtual: string): boolean => {
-      const budget = budgets[index]
-      return (
-        budget?.stoppedAt(virtual) !== true ||
-        crossesOwners(virtual, files, follow, budget, linkNames)
-      )
-    }
+    const visit = (index: number, virtual: string): boolean => enters(budgets[index], virtual)
     const withCharge = async (h: Haystack): Promise<OwnedScope> => {
       const scope = await plannedScope(h)
       const budget = h.operandIndex === undefined ? undefined : budgets[h.operandIndex]
@@ -298,7 +289,7 @@ export async function runSearch(
       rg.oneFileSystem ? (mounts ?? null) : null,
       resolver,
       new Set(),
-      ignoreReader(files, scopeRoot),
+      ignoreReader(files),
       notes,
       { visit, ...(operandOrigin === undefined ? {} : { operandOrigin }) },
     )
@@ -319,6 +310,63 @@ export async function runSearch(
       yield await withCharge(h)
     }
     for (const message of warnings) yield { path: root, walked: false, diagnostic: message + '\n' }
+  }
+
+  // An rg operand no single run can search, a directory with a mount below it
+  // or with files their own handlers search, as the files and the largest whole
+  // directories rg's walk of it keeps. `budget` is absent where the line reads
+  // no file.
+  async function* splitScopes(
+    operand: PathSpec,
+    budget: WalkBudget | undefined,
+  ): AsyncIterable<OwnedScope> {
+    if (rg === null || walk === null) throw new Error('Missing rg walk filters')
+    const warnings: string[] = []
+    const reader = ignoreReader(files)
+    const oneRun = (directory: string): boolean =>
+      !crossesOwners(directory, files, false) && context.requiresFileScopes?.(directory) !== true
+    const diagnostics = (): OwnedScope[] =>
+      warnings
+        .splice(0)
+        .map((message) => ({ path: operand, walked: false, diagnostic: message + '\n' }))
+    const found = walkHaystacks(
+      readdir,
+      stat,
+      operand.virtual,
+      operand.rawPath,
+      cwd,
+      walk,
+      false,
+      warnings,
+      null,
+      null,
+      false,
+      runsParallel(rg),
+      reader === null ? null : { sources: rg.ignoreSources, reader },
+      notes,
+      undefined,
+      budget === undefined ? undefined : (virtual) => enters(budget, virtual),
+      undefined,
+      null,
+      oneRun,
+    )
+    for await (const h of found) {
+      yield* diagnostics()
+      yield {
+        path: new PathSpec({
+          virtual: h.virtual,
+          directory: h.virtual,
+          vfsPath: stripSlash(h.virtual),
+          rawPath: h.shown,
+        }),
+        walked: true,
+        ...(h.stat === null ? {} : { stat: h.stat }),
+        ...(budget !== undefined && h.stat?.type === FileType.FILE
+          ? { chargeWalkFile: budget.fileCharge(h.virtual) }
+          : {}),
+      }
+    }
+    yield* diagnostics()
   }
 
   async function* scopes(): AsyncIterable<OwnedScope> {
@@ -358,7 +406,6 @@ export async function runSearch(
         }
         const next = ahead !== null && asked.has(at) ? await ahead.next() : undefined
         const known = next === undefined || next.done === true ? undefined : next.value
-        const top = files?.mountOf(path) ?? undefined
         const mounts = mountView(files)
         const budget = rg?.listFiles === true ? undefined : new WalkBudget(path, mounts ?? null)
         const original = origins[at]
@@ -370,23 +417,14 @@ export async function runSearch(
           false,
           grep?.dereference === true,
           [],
-          grep === null ? undefined : requiresFiles,
+          requiresFiles,
           budget,
           linkNames,
           original === undefined ? undefined : path.virtual,
           known,
+          rg === null ? undefined : (operand) => splitScopes(operand, budget),
         )) {
           const target = scope.resolveHint ?? scope.path
-          if (
-            rg !== null &&
-            scope.stat?.type === FileType.DIRECTORY &&
-            requiresFiles?.(target.virtual) === true
-          ) {
-            for await (const file of plannedScopes([scope.path], budget, top)) {
-              yield top === undefined ? file : { ...file, scopeRoot: top }
-            }
-            continue
-          }
           // Siblings on the same mount share the operand's limit.
           // An unsplit rg mount root has its own full allowance.
           const chargeWalkRead =
@@ -398,7 +436,7 @@ export async function runSearch(
               : undefined
           yield {
             ...scope,
-            ...(top === undefined ? {} : { scopeRoot: top }),
+            walkRoot: path.virtual,
             ...(chargeWalkRead === undefined ? {} : { chargeWalkRead }),
           }
         }
@@ -407,7 +445,7 @@ export async function runSearch(
       await ahead?.return(undefined)
     }
   }
-  const footed = rg !== null && (rg.stats === true || rg.json === true)
+  const footed = rg !== null && !rg.listFiles && (rg.stats === true || jsonSummary(rg))
   const separator = runSeparator(name, flags)
   const separatesRecords = separatesGrepRecords(request, view)
   // Keep one copy of the startup diagnostics each native run repeats.
@@ -427,9 +465,9 @@ export async function runSearch(
     const errored: boolean[] = []
     const said: Uint8Array[] = []
     const totals = new Totals()
-    let footers = false
     let printed = false
     let openRecord = false
+    let searched = false
     let refusal = false
     try {
       for await (const scope of scopes()) {
@@ -472,7 +510,7 @@ export async function runSearch(
         const [out, run] = await runNative(name, [scope.path], [...texts], local, {
           ...(scope.resolveHint === undefined ? {} : { resolveHint: scope.resolveHint }),
           ...(signal === undefined ? {} : { signal }),
-          ...(scope.scopeRoot === undefined ? {} : { scopeRoot: scope.scopeRoot }),
+          ...(scope.walkRoot === undefined ? {} : { walkRoot: scope.walkRoot }),
           ...(scope.chargeWalkRead === undefined ? {} : { chargeWalkRead: scope.chargeWalkRead }),
           ...(scope.chargeWalkFile === undefined ? {} : { chargeWalkFile: scope.chargeWalkFile }),
         })
@@ -482,9 +520,7 @@ export async function runSearch(
             const parts: Uint8Array[] = []
             for await (const piece of pieces) parts.push(piece)
             const walked = scope.stat?.type === FileType.DIRECTORY
-            const [head, cut] = cutFooter(concat(parts), rg, walked, totals)
-            footers ||= cut
-            pieces = chunks(head, signal)
+            pieces = chunks(cutFooter(concat(parts), rg, walked, totals), signal)
           }
           let first = true
           for await (const data of pieces) {
@@ -501,6 +537,8 @@ export async function runSearch(
           // already found is reported.
           codes.push(run.exitCode)
           errored.push(run.exitCode !== 0 && run.stderr !== null)
+          // A user command or a refused run does not say.
+          searched ||= !(run instanceof RgResult) || run.searchedFiles
           if (run.stderr !== null) {
             const err = await materialize(run.stderr)
             said.push(
@@ -515,14 +553,17 @@ export async function runSearch(
         }
         if (stops && run.exitCode === 0) break
       }
-      if (rg !== null && !rg.listFiles && codes.length === 0) {
-        if (paths.some(isImplicitCwd)) {
-          codes.push(2)
-          if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
-        }
-        footers = rg.stats === true || jsonSummary(rg)
+      if (
+        rg !== null &&
+        !rg.listFiles &&
+        !searched &&
+        !codes.some((code) => code !== 1) &&
+        paths.some(isImplicitCwd)
+      ) {
+        codes.push(2)
+        if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
       }
-      if (footers && rg !== null) yield await totalFooter(rg, totals, printed, started)
+      if (footed) yield await totalFooter(rg, totals, printed, started)
     } catch (err) {
       if (!(err instanceof IncompatibleSearchGrammar)) throw err
       refusal = true
@@ -539,22 +580,17 @@ export async function runSearch(
 
 /**
  * One run's output with its --stats block or --json summary cut off and added
- * to `totals`, and whether it had one. A run that walked a directory on
+ * to `totals`. A run that walked a directory on
  * ripgrep's parallel searcher closed its last --heading group with a blank
  * line too; that line goes with its footer. Mirrors Python's `_cut_footer`.
  */
-function cutFooter(
-  data: Uint8Array,
-  f: RgFlags,
-  walked: boolean,
-  totals: Totals,
-): [Uint8Array, boolean] {
+function cutFooter(data: Uint8Array, f: RgFlags, walked: boolean, totals: Totals): Uint8Array {
   const summary = jsonSummary(f)
   const [head, part] = splitFooter(data, summary)
-  if (part === null) return [data, false]
+  if (part === null) return data
   totals.merge(part)
   const blank = !summary && headed(f) && runsParallel(f)
-  return [blank && head.length > 0 && walked ? head.subarray(0, -1) : head, true]
+  return blank && head.length > 0 && walked ? head.subarray(0, -1) : head
 }
 
 /**

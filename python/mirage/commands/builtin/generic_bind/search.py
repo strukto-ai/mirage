@@ -1465,6 +1465,19 @@ async def search_binding(
     return output, io
 
 
+def _walk_starts_on(ctx: Context, root: str) -> bool:
+    """Whether the walk a run over the mount at ``root`` belongs to began
+    on that mount, so no mount above it holds ignore files for the run.
+
+    Args:
+        ctx (Context): the run.
+        root (str): the directory the run searches.
+    """
+    if ctx.walk_root is None or ctx.vfs is None:
+        return True
+    return ctx.vfs.mount_of(ctx.walk_root) in (None, root)
+
+
 def _rule_files(f: GrepFlags | RgFlags) -> frozenset[str]:
     """The names of the files whose lines rg's walk leaves folders out by.
 
@@ -1787,7 +1800,7 @@ async def search_inputs(
     )
     # An ancestor mount can contribute ignore rules outside this cursor.
     local_rules = grep is not None or (
-        root is not None and ctx.scope_root in (None, root.virtual)
+        root is not None and _walk_starts_on(ctx, root.virtual)
     )
     batches = (
         await _search_batches(

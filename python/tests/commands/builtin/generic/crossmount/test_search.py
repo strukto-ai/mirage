@@ -13,8 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import aclosing
+from copy import copy
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -29,9 +33,10 @@ from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.errors.fs import enoent, enotdir
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.policy.base import Policy
 from mirage.policy.types import VfsContext
+from mirage.rs.errors import StreamRefusal
 from mirage.types import FileStat, FileType, Limit, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.dispatcher.reader import NamespaceReader
@@ -404,7 +409,7 @@ async def test_grep_applies_path_rules_inside_a_followed_directory(
             b"rg: /a/file: Not a directory\n",
         ),
         ("--messages --no-messages", "operand", 2, None),
-        ("--no-messages", "backend", 1, b"rg: search backend unavailable\n"),
+        ("--no-messages", "backend", 2, b"rg: search backend unavailable\n"),
     ],
 )
 async def test_rg_message_flags_for_native_errors(
@@ -1158,3 +1163,539 @@ async def test_a_reader_that_stops_after_the_separator_closes_the_next_run():
         assert await anext(output) == b"\n"
     assert closed == ["/m1/a", "/m2/b"]
     assert io.exit_code == 0
+
+
+# Outputs from ripgrep 14.1.1 (debian:stable-slim) over one disk tree holding
+# both mounts' files, stdout and stderr lines sorted.
+NESTED_IGNORES = json.loads(
+    (
+        Path(__file__).resolve().parents[6]
+        / "integ/fixtures/commands/rg_nested_ignore.json"
+    ).read_text()
+)
+
+
+def _nested_ram(files: dict[str, str]) -> dict[str, RAMVFS]:
+    """RAM mounts at /db and /db/team/old holding one tree's files.
+
+    Args:
+        files (dict[str, str]): file text by virtual path.
+    """
+    mounts = {"/db": RAMVFS(), "/db/team/old": RAMVFS()}
+    for path, body in files.items():
+        root = "/db/team/old" if path.startswith("/db/team/old/") else "/db"
+        parts = path[len(root) :].split("/")
+        store = mounts[root]._store
+        for end in range(2, len(parts)):
+            store.dirs.add("/".join(parts[:end]))
+        store.files["/".join(parts)] = body.encode()
+    return mounts
+
+
+class _Calls(Policy):
+    """Every mount call a line makes, as ``<call> <path>``.
+
+    Args:
+        denied (str | None): the call to refuse.
+    """
+
+    def __init__(self, denied: str | None) -> None:
+        self.denied = denied
+        self.seen: list[str] = []
+
+    async def pre_vfs(self, ctx: VfsContext) -> None:
+        call = f"{ctx.call.name} {ctx.path.virtual}"
+        self.seen.append(call)
+        if call == self.denied:
+            raise PermissionError(ctx.path.virtual)
+
+
+async def _nested_rg(
+    files: dict[str, str],
+    line: str,
+    *,
+    denied: str | None = None,
+    walk_limit: int | None = None,
+) -> tuple[tuple[int, str, str], list[str], list[str]]:
+    """One line over the nested mounts: its exit, stdout and stderr, the
+    paths rg ran on by itself, and the mount calls.
+
+    Args:
+        files (dict[str, str]): file text by virtual path.
+        line (str): the line.
+        denied (str | None): a mount call to refuse, as ``<call> <path>``.
+        walk_limit (int | None): rg's walk limit.
+    """
+    calls = _Calls(denied)
+    ws = Workspace(
+        _nested_ram(files),
+        mode=MountMode.WRITE,
+        policies=[calls],
+        command_limits={}
+        if walk_limit is None
+        else {"rg": Limit(walk_limit=walk_limit)},
+    )
+    builtin = generic("rg")
+    runs: list[str] = []
+
+    async def native(accessor, paths, texts, ctx):
+        runs.extend(path.virtual for path in paths)
+        return await builtin.fn(accessor, paths, texts, ctx)
+
+    try:
+        for root in ("/db", "/db/team/old"):
+            ws.mount(root).register(
+                Command(
+                    "rg", spec=builtin.spec, vfs=None, filetype=None, fn=native
+                )
+            )
+        result = await ws.shell(line)
+        said = (
+            result.exit_code,
+            await result.stdout_str(),
+            await result.stderr_str(),
+        )
+        return said, runs, calls.seen
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario", NESTED_IGNORES, ids=lambda scenario: scenario["name"]
+)
+async def test_rg_over_a_nested_mount_answers_as_one_tree(scenario):
+    for line, code, stdout, stderr in scenario["cases"]:
+        got, _, _ = await _nested_rg(
+            scenario["files"], f"cd {scenario['cwd']} && {line}"
+        )
+        assert (
+            got[0],
+            sorted(got[1].splitlines()),
+            sorted(got[2].splitlines()),
+        ) == (code, stdout, stderr), line
+
+
+NESTED_TREE = {
+    "/db/other/deep/d.txt": "invoice D\n",
+    "/db/other/e.txt": "invoice E\n",
+    "/db/skip/s.txt": "invoice S\n",
+    "/db/team/a.txt": "invoice A\n",
+    "/db/team/b.txt": "invoice B\n",
+    "/db/team/old/z.txt": "invoice Z\n",
+}
+
+
+@pytest.mark.asyncio
+async def test_split_rg_hands_kept_subtrees_over_whole_and_skips_ignored_ones():
+    files = {**NESTED_TREE, "/db/.ignore": "skip/\na.txt\n"}
+    got, runs, calls = await _nested_rg(files, "rg -l invoice /db")
+    assert got == (
+        0,
+        "/db/other/deep/d.txt\n/db/other/e.txt\n/db/team/b.txt\n"
+        "/db/team/old/z.txt\n",
+        "",
+    )
+    assert runs == ["/db/other", "/db/team/b.txt", "/db/team/old"]
+    assert not [call for call in calls if "/db/skip/" in call]
+    assert "readdir /db/skip" not in calls
+    assert "read /db/team/a.txt" not in calls
+
+
+@pytest.mark.asyncio
+async def test_split_rg_charges_no_ignored_file_to_the_walk_limit():
+    files = {
+        **{f"/db/team/{n}.txt": "invoice\n" for n in range(6)},
+        "/db/team/old/z.txt": "nothing\n",
+        "/db/.ignore": "[0-3].txt\n",
+    }
+    got, _, _ = await _nested_rg(files, "rg -l invoice /db", walk_limit=2)
+    assert got == (0, "/db/team/4.txt\n/db/team/5.txt\n", "")
+
+
+@pytest.mark.asyncio
+async def test_split_rg_stops_at_the_walk_limit_and_still_reaches_the_child():
+    files = {
+        **{f"/db/team/{n}.txt": "invoice\n" for n in range(4)},
+        "/db/team/old/z.txt": "invoice\n",
+    }
+    got, runs, calls = await _nested_rg(
+        files, "rg -l invoice /db/team", walk_limit=1
+    )
+    assert got == (
+        2,
+        "/db/team/0.txt\n/db/team/old/z.txt\n",
+        "rg: /db/team: stopped after 1 files (walk_limit); narrow the path\n",
+    )
+    assert runs == ["/db/team/0.txt", "/db/team/old"]
+    assert "stat /db/team/2.txt" not in calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("denied", "line", "expected"),
+    [
+        # ripgrep 14.1.1's wording: its parallel walker names a path once,
+        # and starts the implicit cwd's paths `./`.
+        (
+            "readdir /db/team",
+            "rg invoice /db/team",
+            (2, "", "rg: /db/team: Permission denied (os error 13)\n"),
+        ),
+        (
+            "stat /db/team/a.txt",
+            "cd /db/team && rg -l invoice",
+            (
+                2,
+                "b.txt\nold/z.txt\n",
+                "rg: ./a.txt: Permission denied (os error 13)\n",
+            ),
+        ),
+    ],
+)
+async def test_split_rg_words_a_path_it_cannot_read(denied, line, expected):
+    got, _, _ = await _nested_rg(NESTED_TREE, line, denied=denied)
+    assert got == expected
+
+
+@pytest.mark.asyncio
+async def test_split_rg_reports_no_ignored_path_it_cannot_read():
+    files = {**NESTED_TREE, "/db/.ignore": "other/\na.txt\nskip/\n"}
+    for denied in ("readdir /db/other", "read /db/team/a.txt"):
+        got, _, _ = await _nested_rg(files, "rg -l invoice /db", denied=denied)
+        assert got == (0, "/db/team/b.txt\n/db/team/old/z.txt\n", "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "listings"),
+    [
+        # The composing walk lists the operand; the directories above it are
+        # listed for their ignore files, by it and by the one run it starts
+        # on another mount.
+        ("rg -l invoice /db", {"/db": 2, "/db/team": 2}),
+        ("rg -l invoice /db/team", {"/db": 2, "/db/team": 2}),
+        ("rg --no-ignore -l invoice /db/team", {"/db": 0, "/db/team": 1}),
+    ],
+)
+async def test_split_rg_lists_the_directories_above_its_operand_once_a_run(
+    line, listings
+):
+    files = {"/db/team/old/z.txt": "invoice\n"}
+    got, runs, calls = await _nested_rg(files, line)
+    assert got == (0, "/db/team/old/z.txt\n", "")
+    assert runs == ["/db/team/old"]
+    assert {
+        path: calls.count(f"readdir {path}") for path in listings
+    } == listings
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error", [RuntimeError("backend down"), StreamRefusal("backend down", b"")]
+)
+async def test_a_nested_mounts_failed_rg_run_outranks_a_match_beside_it(error):
+    ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
+
+    async def broken(accessor, paths, texts, ctx):
+        raise error
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command(
+                "rg",
+                spec=generic("rg").spec,
+                vfs=None,
+                filetype=None,
+                fn=broken,
+            )
+        )
+        result = await ws.shell("rg -l 'invoice B' /db")
+        assert (result.exit_code, result.stdout) == (2, b"/db/team/b.txt\n")
+        assert "backend down" in await result.stderr_str()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_split_rg_walks_once_where_a_run_searched_a_file():
+    lists = "readdir /db/other"
+    for line, listed in (
+        ("cd /db && rg -l invoice", 1),
+        ("rg -l nothere /db", 1),
+        ("cd /db && rg -l nothere", 1),
+    ):
+        files = {
+            path: body
+            for path, body in NESTED_TREE.items()
+            if not path.startswith(("/db/team/a", "/db/team/b"))
+        }
+        _, _, calls = await _nested_rg(files, line)
+        assert (line, calls.count(lists)) == (line, listed)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("code", "status"), [(2, 2), (1, 0)])
+async def test_a_user_rgs_status_alone_says_whether_it_failed(code, status):
+    ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
+
+    async def reports(accessor, paths, texts, ctx):
+        return b"", IOResult(exit_code=code, stderr=b"rg: backend down\n")
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command(
+                "rg",
+                spec=generic("rg").spec,
+                vfs=None,
+                filetype=None,
+                fn=reports,
+            )
+        )
+        result = await ws.shell("rg -l 'invoice B' /db")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            status,
+            b"/db/team/b.txt\n",
+            b"rg: backend down\n",
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_nested_rg_outranks_a_match_beside_it():
+    ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
+    builtin = generic("rg")
+    try:
+        nested = ws.mount("/db/team/old")
+        nested.register(
+            Command(
+                "rg",
+                spec=builtin.spec,
+                vfs=None,
+                filetype=None,
+                fn=builtin.fn,
+                write=True,
+            )
+        )
+        nested.mode = MountMode.READ
+        result = await ws.shell("rg -l 'invoice B' /db")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            2,
+            b"/db/team/b.txt\n",
+            b"rg: read-only mount at /db/team/old/\n",
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_user_rg_with_its_own_filters_counts_as_a_search():
+    ws = Workspace(
+        _nested_ram(
+            {"/db/.ignore": "*.txt\n", "/db/team/old/z.txt": "invoice Z\n"}
+        ),
+        mode=MountMode.WRITE,
+    )
+    builtin = generic("rg")
+
+    async def unfiltered(accessor, paths, texts, ctx):
+        flags = copy(ctx.flags)
+        flags["no_ignore"] = True
+        return await builtin.fn(
+            accessor, paths, texts, replace(ctx, flags=flags)
+        )
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command(
+                "rg",
+                spec=builtin.spec,
+                vfs=None,
+                filetype=None,
+                fn=unfiltered,
+            )
+        )
+        result = await ws.shell("cd /db && rg nothere")
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            1,
+            b"",
+            b"",
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_appears_after_an_empty_run_changes_nothing():
+    ws = Workspace(_nested_ram({}), mode=MountMode.WRITE)
+    builtin = generic("rg")
+    store = ws.mount("/db/team/old").vfs._store
+
+    async def then_grows(accessor, paths, texts, ctx):
+        out, io = await builtin.fn(accessor, paths, texts, ctx)
+        data = await materialize(out)
+        store.files["/new.txt"] = b"other\n"
+        return data, io
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command(
+                "rg",
+                spec=builtin.spec,
+                vfs=None,
+                filetype=None,
+                fn=then_grows,
+            )
+        )
+        result = await ws.shell("cd /db && rg nothere")
+        assert result.exit_code == 2
+        assert "No files were searched" in await result.stderr_str()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_user_rg_that_declines_leaves_the_builtins_answer():
+    files = {
+        "/db/hit.txt": "invoice\n",
+        "/db/team/old/.ignore": "[\n",
+        "/db/team/old/plain.txt": "other\n",
+    }
+    ws = Workspace(_nested_ram(files), mode=MountMode.WRITE)
+
+    async def declines(accessor, paths, texts, ctx):
+        return None
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command(
+                "rg",
+                spec=generic("rg").spec,
+                vfs=None,
+                filetype=None,
+                fn=declines,
+            )
+        )
+        result = await ws.shell("rg -l invoice /db")
+        assert (result.exit_code, result.stdout) == (0, b"/db/hit.txt\n")
+        assert (await result.stderr_str()).count("error parsing glob") == 1
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_message_a_user_rg_adds_before_its_output_drains_is_shown():
+    ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
+    builtin = generic("rg")
+
+    async def warns(accessor, paths, texts, ctx):
+        out, io = await builtin.fn(accessor, paths, texts, ctx)
+        io.stderr = b"rg: backend slow\n"
+        return out, io
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command("rg", spec=builtin.spec, vfs=None, filetype=None, fn=warns)
+        )
+        result = await ws.shell("rg -l 'invoice B' /db")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            0,
+            b"/db/team/b.txt\n",
+            b"rg: backend slow\n",
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flag", ["--stats", "--json"])
+@pytest.mark.parametrize("run", ["none", "refused", "builtin", "user"])
+async def test_rg_ends_with_one_summary_whatever_ran(flag, run):
+    # The bad line is an error to report even where nothing ran.
+    files = {"/db/.ignore": "[\n", "/db/team/old/z.txt": "invoice\n"}
+    if run in ("none", "refused"):
+        files["/db/team/.ignore"] = "old/\n"
+    if run == "refused":
+        files["/db/team/a.txt"] = "invoice\n"
+    ws = Workspace(
+        _nested_ram(files),
+        mode=MountMode.WRITE,
+        command_limits={"rg": Limit(walk_limit=0 if run == "refused" else -1)},
+    )
+
+    async def silent(accessor, paths, texts, ctx):
+        return b"/db/team/old/z.txt:invoice\n", IOResult()
+
+    try:
+        if run == "user":
+            ws.mount("/db/team/old").register(
+                Command(
+                    "rg",
+                    spec=generic("rg").spec,
+                    vfs=None,
+                    filetype=None,
+                    fn=silent,
+                )
+            )
+        result = await ws.shell(f"rg {flag} invoice /db/team")
+        printed = await result.stdout_str()
+        summary = "files searched\n" if flag == "--stats" else '"summary"'
+        assert (result.exit_code, printed.count(summary)) == (2, 1)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_rg_files_lists_past_a_bad_ignore_line_in_an_emptied_mount():
+    files = {
+        "/db/hit.txt": "invoice\n",
+        "/db/team/old/.ignore": "[\n*.txt\n",
+        "/db/team/old/z.txt": "other\n",
+    }
+    got, _, _ = await _nested_rg(files, "rg --files /db")
+    assert got[:2] == (0, "/db/hit.txt\n")
+    assert got[2].count("error parsing glob") == 1
+
+
+class CoveringRAM(RAMVFS):
+    """A RAM mount whose index covers its tree and names no file."""
+
+    search_covers_tree = True
+
+    async def search_files(self, scope, query, *, controls):
+        for entry in ():
+            yield entry
+
+
+@pytest.mark.asyncio
+async def test_an_index_that_named_no_file_counts_as_a_search():
+    # No later run may change that: /db/z empties /db/a after its search.
+    index = CoveringRAM()
+    index._store.files["/miss.txt"] = b"other\n"
+    ws = Workspace(
+        {"/db": RAMVFS(), "/db/a": index, "/db/z": RAMVFS()},
+        mode=MountMode.WRITE,
+    )
+    builtin = generic("rg")
+    ran = []
+
+    async def deletes(accessor, paths, texts, ctx):
+        ran.append(index._store.files.pop("/miss.txt"))
+        return await builtin.fn(accessor, paths, texts, ctx)
+
+    try:
+        ws.mount("/db/z").register(
+            Command(
+                "rg", spec=builtin.spec, vfs=None, filetype=None, fn=deletes
+            )
+        )
+        result = await ws.shell("cd /db && rg nothere")
+        assert ran == [b"other\n"]
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            1,
+            b"",
+            b"",
+        )
+    finally:
+        await ws.close()

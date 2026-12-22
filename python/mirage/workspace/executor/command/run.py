@@ -28,6 +28,7 @@ from mirage.commands.errors import IncompatibleSearchGrammar, UsageError
 from mirage.commands.spec import SPECS, FlagView
 from mirage.commands.spec.types import CommandSpec, FlagValue
 from mirage.commands.spec.usage import (
+    failure_exit_code,
     input_fail_exit_code,
     read_fail_exit_code,
 )
@@ -283,7 +284,7 @@ async def run_on_mount(
     execute_fn: ExecuteFn | None = None,
     follow: FollowOperands | None = None,
     find: FindExpr | None = None,
-    scope_root: str | None = None,
+    walk_root: str | None = None,
     charge_walk_read: WalkScopeCharge | None = None,
     charge_walk_file: WalkFileCharge | None = None,
     builtin_search: bool = False,
@@ -322,9 +323,8 @@ async def run_on_mount(
             which the command's globs give their matches.
         find (FindExpr | None): find's expression, parsed once for the
             line, which its handler reads in place of ``texts``.
-        scope_root (str | None): the root of the mount a cross-mount
-            search's operand is on, which a run over a mount nested in
-            it looks for parent ignore files up to.
+        walk_root (str | None): the operand whose walk a run split out
+            of a cross-mount search carries on.
         charge_walk_read (WalkScopeCharge | None): native directory reads count
             against a walk the compositor already started.
         charge_walk_file (WalkFileCharge | None): account for a walked file
@@ -370,7 +370,10 @@ async def run_on_mount(
                 session_access(session),
             )
         except (MountCommandUnsupported, MountCommandAmbiguous) as exc:
-            return None, IOResult(exit_code=1, stderr=encode_text(f"{exc}\n"))
+            return None, IOResult(
+                exit_code=failure_exit_code(cmd_name),
+                stderr=encode_text(f"{exc}\n"),
+            )
         if mount is None:
             return None, IOResult(
                 exit_code=NOT_FOUND_STATUS,
@@ -511,7 +514,7 @@ async def run_on_mount(
                 shell=shell,
                 argv=argv,
                 find=find,
-                scope_root=scope_root,
+                walk_root=walk_root,
                 charge_walk_read=charge_read
                 if charge_walk_read is not None
                 else None,

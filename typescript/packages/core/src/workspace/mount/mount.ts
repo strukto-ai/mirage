@@ -49,6 +49,7 @@ import { STDIN_DASH_COMMANDS, STDIN_DASH_LEADING } from '../../commands/spec/con
 import { FlagView, flagOccurrences } from '../../commands/spec/flag_view.ts'
 import { hasInjectedHelp, hasInjectedVersion } from '../../commands/spec/standard.ts'
 import { CommandSpec, type CommandSpecInit, type FlagValue } from '../../commands/spec/types.ts'
+import { failureExitCode } from '../../commands/spec/usage.ts'
 import { boundedMap } from '../../concurrency/limiter.ts'
 import {
   awaitsAs,
@@ -2560,7 +2561,7 @@ export class MountEntry {
       strongestModeUnder(this.prefix, this.mode, access) === MountMode.READ
     ) {
       return new IOResult({
-        exitCode: 1,
+        exitCode: failureExitCode(cmdName),
         stderr: encodeText(`${cmdName}: read-only mount at ${this.prefix}\n`),
       })
     }

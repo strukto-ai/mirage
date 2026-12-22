@@ -95,6 +95,7 @@ from mirage.commands.spec.standard import (
     has_injected_version,
 )
 from mirage.commands.spec.types import FlagValue
+from mirage.commands.spec.usage import failure_exit_code
 from mirage.concurrency.limiter import bounded_map
 from mirage.context import (
     Caller,
@@ -1814,7 +1815,7 @@ class MountEntry:
             and strongest_mode_under(self.prefix, self.mode) == MountMode.READ
         ):
             return IOResult(
-                exit_code=1,
+                exit_code=failure_exit_code(cmd_name),
                 stderr=encode_text(
                     f"{cmd_name}: read-only mount at {self.prefix}\n"
                 ),

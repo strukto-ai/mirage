@@ -27,8 +27,12 @@ def test_combined_exit_grep_match_wins_over_no_match():
 
 def test_combined_exit_grep_failed_operand_forces_1():
     assert combined_exit("grep", [0, 1], [False, True]) == 1
-    assert combined_exit("rg", [0, 1], [False, True]) == 1
     assert combined_exit("grep", [0, 1], [False, False]) == 0
+
+
+def test_combined_exit_rg_fails_by_status_alone():
+    assert combined_exit("rg", [0, 1], [False, True]) == 0
+    assert combined_exit("rg", [0, 2], [False, False]) == 2
 
 
 def test_combined_exit_grep_quiet_match_wins_over_error():

@@ -96,12 +96,13 @@ export interface Context {
    */
   find?: FindExpr
   /**
-   * The root of the mount a cross-mount search's operand is on, for a run
-   * over one of the mounts nested in it: that run looks for parent ignore
-   * files up to here, not up to its own mount's root. Absent for a run that
-   * starts its own walk.
+   * The operand of a cross-mount search whose walk this run carries on over
+   * one part of its tree: the directories from here down to the run's own
+   * operand are ones that walk came through, so their ignore files govern the
+   * run, and it looks for parent ignore files up to the root of the mount this
+   * operand is on. Absent for a run that starts its own walk.
    */
-  scopeRoot?: string
+  walkRoot?: string
   /** Accounts for a delegated directory read with its scope, limit, and reads so far. */
   chargeWalkRead?: WalkCharge
   signal?: AbortSignal

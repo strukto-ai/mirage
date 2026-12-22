@@ -1195,6 +1195,20 @@
       }
     },
     {
+      "id": "nest_rg_reads_the_parents_ignore_files_beside_a_mount",
+      "seq": 950093,
+      "targets": [
+        "ram-nested"
+      ],
+      "command": "mkdir -p /data/rgn/deep /data/inner/rgn && for f in rgn/a rgn/b rgn/deep/d inner/rgn/y inner/rgn/z; do echo rgnest > /data/$f.txt; done && printf 'rgn/a.txt\\nrgn/deep/d.txt\\ninner/rgn/y.txt\\n' > /data/.ignore && rg -l rgnest /data | sort; echo --; rg -l rgnest /data/rgn | sort; echo --; rg --no-ignore -l rgnest /data | sort; rm -r /data/rgn /data/inner/rgn /data/.ignore",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/inner/rgn/z.txt\n/data/rgn/b.txt\n--\n/data/rgn/b.txt\n/data/rgn/deep/d.txt\n--\n/data/inner/rgn/y.txt\n/data/inner/rgn/z.txt\n/data/rgn/a.txt\n/data/rgn/b.txt\n/data/rgn/deep/d.txt\n",
+        "stderr": ""
+      },
+      "note": "The files beside a nested mount are searched under the ignore files of every directory the walk came through, as on one tree. Below /data/rgn no mount is nested and the parent's rooted lines match an entry by its name joined to the operand, so a.txt is left out and deep/d.txt is not (ripgrep 14.1.1)."
+    },
+    {
       "id": "nest_mv_onto_a_child_mount_root_is_busy",
       "seq": 950500,
       "targets": [

@@ -123,7 +123,7 @@ class OwnedScope:
     stat: FileStat | None = None
     error: OSError | None = None
     diagnostic: str | None = None
-    scope_root: str | None = None
+    walk_root: str | None = None
     warning: str | None = None
     resolve_hint: PathSpec | None = None
     charge_walk_read: WalkScopeCharge | None = None

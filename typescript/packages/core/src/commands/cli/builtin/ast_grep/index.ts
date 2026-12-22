@@ -502,6 +502,8 @@ export function walkOf(off: ReadonlySet<string>, vfs: Files, maxMemory: number):
     hidden: off.has('hidden'),
     reader: {
       scopeRoot: (path) => vfs.mountOf(path) ?? '/',
+      // Every walk starts its own.
+      walkRoot: (path) => path,
       // ast-grep's walker goes on past an ignore file it cannot read.
       read: async (path) => {
         const file = PathSpec.fromStrPath(path)

@@ -23,9 +23,12 @@ def combined_exit(
 ) -> int:
     # grep-style: ``-q`` with a match exits 0 whatever else failed (GNU
     # grep and ripgrep both), then a usage error (2) dominates, then a
-    # failed operand (a read error, seen as exit 1 with stderr) forces 1
+    # failed grep operand (a read error, seen as exit 1 with stderr) forces 1
     # even when another operand matched, then any match wins (0), then
     # no-match (1). Everything else: worst operand wins.
+    #
+    # rg's status alone says whether it failed: it exits 1 for no match
+    # whatever it warned about, such as a bad line in an ignore file.
     #
     # A read error is no longer one of the codes this has to invent: the
     # generics answer GNU's own number for a failed read, so a failed
@@ -37,7 +40,7 @@ def combined_exit(
             return 0
         if any(code > 1 for code in codes):
             return max(codes)
-        if errored is not None and any(errored):
+        if cmd_name == Cmd.GREP and errored is not None and any(errored):
             return 1
         if 0 in codes:
             return 0

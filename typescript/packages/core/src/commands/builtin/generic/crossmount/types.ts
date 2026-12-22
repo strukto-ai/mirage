@@ -105,8 +105,8 @@ export type RunSingle = (
     resolveHint?: PathSpec | null
     // find's expression, parsed once for the line.
     find?: FindExpr
-    // The root of the mount a cross-mount search's operand is on.
-    scopeRoot?: string
+    // The operand whose walk a run split out of a cross-mount search carries on.
+    walkRoot?: string
     chargeWalkRead?: WalkScopeCharge
     chargeWalkFile?: WalkFileCharge
   },
@@ -125,7 +125,7 @@ export interface OwnedScope {
   diagnostic?: string
   warning?: string
   error?: Error
-  scopeRoot?: string
+  walkRoot?: string
   resolveHint?: PathSpec
   chargeWalkRead?: WalkScopeCharge
   chargeWalkFile?: WalkFileCharge

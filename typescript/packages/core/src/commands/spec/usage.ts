@@ -29,6 +29,7 @@ import {
   OPERAND_EXIT,
   PYTHON_NAMES,
   PYTHON_USAGE,
+  FAILURE_EXIT,
   READ_FAIL_EXIT,
   READ_FAIL_EXIT_ISDIR,
   RG_FLAG_NAMES,
@@ -56,6 +57,11 @@ import { rstripNewlines } from '../../utils/text.ts'
  */
 export function usageExitCode(cmdName: string, builtin = true): number {
   return builtin ? (USAGE_EXIT[cmdName] ?? 1) : 1
+}
+
+/** Exit code of a failure that has no number of its own. */
+export function failureExitCode(cmdName: string): number {
+  return FAILURE_EXIT[cmdName] ?? 1
 }
 
 /** Exit code of a command refused on one operand before it ran. */
@@ -103,7 +109,7 @@ function readFailCode(cmdName: string, isDir: boolean): number {
 export function readFailExitCode(cmdName: string, err: unknown): number {
   const code = (err as { code?: string }).code
   const condition = code === undefined ? undefined : ERRNO_ARMS[code]
-  if (condition === undefined || !READ_FAIL_ERRORS.has(condition)) return 1
+  if (condition === undefined || !READ_FAIL_ERRORS.has(condition)) return failureExitCode(cmdName)
   return readFailCode(cmdName, condition === 'EISDIR')
 }
 

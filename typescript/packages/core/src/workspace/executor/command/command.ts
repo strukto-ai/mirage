@@ -44,6 +44,7 @@ import { FlagView, spreadOperands } from '../../../commands/spec/flag_view.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
 import { standardRequest } from '../../../commands/spec/standard.ts'
 import type { CommandSpec } from '../../../commands/spec/types.ts'
+import { failureExitCode } from '../../../commands/spec/usage.ts'
 import {
   ENOENT_REASON,
   missingProgram,
@@ -1420,7 +1421,7 @@ export async function handleCommand(
   } catch (err) {
     if (err instanceof MountCommandUnsupported || err instanceof MountCommandAmbiguous) {
       const errBytes = encodeText(`${err.message}\n`)
-      return failed(cmdStr, 1, errBytes)
+      return failed(cmdStr, failureExitCode(cmdName), errBytes)
     }
     throw err
   }
