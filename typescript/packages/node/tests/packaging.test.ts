@@ -195,10 +195,25 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
     expect(result.instanceOfRam).toBe(true)
   }, 60_000)
 
-  it('orders package exports conditions cleanly (types -> workerd -> browser -> node -> import)', () => {
+  it('orders package exports conditions cleanly (types -> workerd -> browser -> node -> import) and keeps esbuild dev-only', () => {
     const corePkg = JSON.parse(readFileSync(join(CORE_ROOT, 'package.json'), 'utf8')) as {
       exports: Record<string, string | Record<string, unknown>>
+      dependencies?: Record<string, string>
+      peerDependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
     }
+    const nodePkg = JSON.parse(readFileSync(join(NODE_ROOT, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>
+      peerDependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
+    }
+    expect(corePkg.dependencies?.esbuild).toBeUndefined()
+    expect(corePkg.peerDependencies?.esbuild).toBeUndefined()
+    expect(corePkg.devDependencies?.esbuild).toBeDefined()
+    expect(nodePkg.dependencies?.esbuild).toBeUndefined()
+    expect(nodePkg.peerDependencies?.esbuild).toBeUndefined()
+    expect(nodePkg.devDependencies?.esbuild).toBeDefined()
+
     const expectedOrder = ['types', 'workerd', 'browser', 'node', 'import']
     for (const [subpath, target] of Object.entries(corePkg.exports)) {
       if (typeof target === 'string') continue
@@ -208,6 +223,130 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       })
     }
   })
+
+  it('keeps opt-in CLI, runtime, machine, and pipe-server registrations dormant until explicitly imported', () => {
+    const coreOnly = runNodeJson(`
+      import { registerHooks } from 'node:module'
+      const urls = []
+      registerHooks({ load(u, c, next) { urls.push(u); return next(u, c) } })
+      const specs = await import('@struktoai/mirage-core/commands/cli/specs')
+      const table = await import('@struktoai/mirage-core/runtime/table')
+      const machines = await import('@struktoai/mirage-core/machine/registry')
+      await import('@struktoai/mirage-core')
+
+      const beforeClis = specs.knownCliNames()
+      const beforeRuntimes = table.knownRuntimes()
+      const beforeProviders = machines.knownProviders()
+
+      // A host importing core alone must be able to register its own 'git' CLI.
+      specs.registerCliSpec({
+        spec: { name: 'git', summary: 'custom git', commands: {} },
+        handler: async () => 0,
+      })
+      const afterCustom = specs.knownCliNames()
+      specs.unregisterCliSpec('git')
+
+      console.log(JSON.stringify({
+        beforeClis,
+        beforeRuntimes,
+        beforeProviders,
+        afterCustom,
+        pipeServerUrls: urls.filter((u) => u.endsWith('/mount/fsproto.js') || u.endsWith('/mount/sftp.js')),
+      }))
+    `) as {
+      beforeClis: string[]
+      beforeRuntimes: string[]
+      beforeProviders: string[]
+      afterCustom: string[]
+      pipeServerUrls: string[]
+    }
+
+    expect(coreOnly.beforeClis).toEqual([])
+    expect(coreOnly.beforeRuntimes).toEqual(['monty', 'remote', 'workspace'])
+    expect(coreOnly.beforeProviders).toEqual([])
+    expect(coreOnly.afterCustom).toEqual(['git'])
+    expect(coreOnly.pipeServerUrls).toEqual([])
+
+    const nodeLeaf = runNodeJson(`
+      import { registerHooks } from 'node:module'
+      const urls = []
+      registerHooks({ load(u, c, next) { urls.push(u); return next(u, c) } })
+      const specs = await import('@struktoai/mirage-core/commands/cli/specs')
+      const table = await import('@struktoai/mirage-core/runtime/table')
+      const machines = await import('@struktoai/mirage-core/machine/registry')
+      await import('@struktoai/mirage-node/vfs/disk/disk')
+      await import('@struktoai/mirage-node/workspace/record/disk')
+
+      const beforeClis = specs.knownCliNames()
+      const beforeRuntimes = table.knownRuntimes()
+      const beforeProviders = machines.knownProviders()
+
+      // A host importing node leaf subpaths must also be able to register its own 'git' CLI.
+      specs.registerCliSpec({
+        spec: { name: 'git', summary: 'custom git', commands: {} },
+        handler: async () => 0,
+      })
+      const afterCustom = specs.knownCliNames()
+      specs.unregisterCliSpec('git')
+
+      console.log(JSON.stringify({
+        beforeClis,
+        beforeRuntimes,
+        beforeProviders,
+        afterCustom,
+        pipeServerUrls: urls.filter((u) => u.endsWith('/mount/fsproto.js') || u.endsWith('/mount/sftp.js')),
+      }))
+    `) as {
+      beforeClis: string[]
+      beforeRuntimes: string[]
+      beforeProviders: string[]
+      afterCustom: string[]
+      pipeServerUrls: string[]
+    }
+
+    expect(nodeLeaf.beforeClis).toEqual([])
+    expect(nodeLeaf.beforeRuntimes).toEqual(['monty', 'remote', 'workspace'])
+    expect(nodeLeaf.beforeProviders).toEqual([])
+    expect(nodeLeaf.afterCustom).toEqual(['git'])
+    expect(nodeLeaf.pipeServerUrls).toEqual([])
+
+    const singleCli = runNodeJson(`
+      const specs = await import('@struktoai/mirage-core/commands/cli/specs')
+      const gitEntry = await import('@struktoai/mirage-core/clis/git')
+      const gitDef = await import('@struktoai/mirage-core/commands/cli/builtin/git/index')
+      const table = await import('@struktoai/mirage-core/runtime/table')
+      console.log(JSON.stringify({
+        clis: specs.knownCliNames(),
+        sameDef: gitEntry.GIT === gitDef.GIT,
+        runtimes: table.knownRuntimes(),
+      }))
+    `) as { clis: string[]; sameDef: boolean; runtimes: string[] }
+
+    expect(singleCli.clis).toEqual(['git'])
+    expect(singleCli.sameDef).toBe(true)
+    expect(singleCli.runtimes).toEqual(['monty', 'remote', 'workspace'])
+
+    const nodeFull = runNodeJson(`
+      await import('@struktoai/mirage-node')
+      const specs = await import('@struktoai/mirage-core/commands/cli/specs')
+      const table = await import('@struktoai/mirage-core/runtime/table')
+      const machines = await import('@struktoai/mirage-core/machine/registry')
+      console.log(JSON.stringify({
+        clis: specs.knownCliNames(),
+        runtimes: table.knownRuntimes(),
+        providers: machines.knownProviders(),
+      }))
+    `) as { clis: string[]; runtimes: string[]; providers: string[] }
+
+    expect(nodeFull.clis).toContain('git')
+    expect(nodeFull.clis).toContain('slack')
+    expect(nodeFull.runtimes).toEqual(
+      expect.arrayContaining(['local', 'monty', 'pyodide', 'quickjs', 'remote', 'sandlock']),
+    )
+    expect(nodeFull.providers).toEqual(
+      expect.arrayContaining(['cloudflare_container', 'docker', 'e2b']),
+    )
+  }, 60_000)
 
   it('matches tsc exports and .name across core/dist and core/dist-node with zero TDZ', () => {
     const workerOnly = new Set(['runtime/python/pyodide/worker.js', 'runtime/wasm/worker.js'])
@@ -434,8 +573,13 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       const files: Record<string, string> = {
         'leaf.ts': 'export const LEAF = 1\n',
         'shared.ts': "import { LEAF } from './leaf.ts'\nexport const SHARED = LEAF\n",
+        'registry.ts':
+          'export const ITEMS: string[] = []\nexport function registerItem(name: string) { ITEMS.push(name) }\n',
+        'opt_def.ts': "export const OPT_VALUE = { name: 'opt' }\n",
+        'opt_reg.ts':
+          "import { OPT_VALUE } from './opt_def.ts'\nimport { registerItem } from './registry.ts'\nregisterItem(OPT_VALUE.name)\nexport { OPT_VALUE }\n",
         'index.ts':
-          "import { SHARED } from './shared.ts'\nexport function run() { return SHARED }\nexport async function lazy() { return (await import('./lazy_entry.ts')).go() }\n",
+          "import { SHARED } from './shared.ts'\nimport { ITEMS } from './registry.ts'\nexport function run() { return SHARED }\nexport function registered() { return [...ITEMS] }\nexport async function lazy() { return (await import('./lazy_entry.ts')).go() }\n",
         'lazy_entry.ts':
           "import { SECRET } from './lazy_priv.ts'\nexport function go() { return SECRET }\n",
         'lazy_priv.ts': "import { SHARED } from './shared.ts'\nexport const SECRET = SHARED + 41\n",
@@ -459,23 +603,48 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         pkgRoot: tmp,
         outDir: out,
         eagerEntries: ['index.ts'],
+        extraEagerEntries: ['opt_reg.ts'],
         narrowEntries: ['leaf.ts'],
         label: 'synthetic',
       })
 
       const eagerText = readFileSync(join(out, '_chunks/eager.js'), 'utf8')
       expect(eagerText).not.toContain('SECRET')
+      expect(eagerText).not.toContain('opt_reg')
       expect(readFileSync(join(out, 'leaf.js'), 'utf8')).not.toContain('_chunks/eager.js')
+      expect(readFileSync(join(out, 'opt_reg.js'), 'utf8')).toContain('registerItem')
 
       const loaded = runNodeJson(
         `
         import { pathToFileURL } from 'node:url'
         const idx = await import(pathToFileURL(${JSON.stringify(join(out, 'index.js'))}).href)
-        console.log(JSON.stringify({ run: idx.run(), lazy: await idx.lazy() }))
+        const beforeOpt = idx.registered()
+        const reg = await import(pathToFileURL(${JSON.stringify(join(out, 'opt_reg.js'))}).href)
+        const def = await import(pathToFileURL(${JSON.stringify(join(out, 'opt_def.js'))}).href)
+        const afterOpt = idx.registered()
+        console.log(JSON.stringify({
+          run: idx.run(),
+          lazy: await idx.lazy(),
+          beforeOpt,
+          afterOpt,
+          sameOpt: reg.OPT_VALUE === def.OPT_VALUE,
+        }))
       `,
         tmp,
-      ) as { run: number; lazy: number }
-      expect(loaded).toEqual({ run: 1, lazy: 42 })
+      ) as {
+        run: number
+        lazy: number
+        beforeOpt: string[]
+        afterOpt: string[]
+        sameOpt: boolean
+      }
+      expect(loaded).toEqual({
+        run: 1,
+        lazy: 42,
+        beforeOpt: [],
+        afterOpt: ['opt'],
+        sameOpt: true,
+      })
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

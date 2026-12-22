@@ -221,15 +221,44 @@ function assertPureAscii(bytes, filePath, label) {
   }
 }
 
+export function hasTopLevelSideEffect(ts, filePath, text) {
+  const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.ES2022, false)
+  for (const st of sf.statements) {
+    if (ts.isImportDeclaration(st)) {
+      if (!st.importClause) return true
+      continue
+    }
+    if (ts.isClassDeclaration(st)) {
+      if (st.members.some((m) => ts.isClassStaticBlockDeclaration(m))) return true
+      continue
+    }
+    if (
+      !ts.isExportDeclaration(st) &&
+      !ts.isInterfaceDeclaration(st) &&
+      !ts.isTypeAliasDeclaration(st) &&
+      !ts.isFunctionDeclaration(st) &&
+      !ts.isVariableStatement(st) &&
+      !ts.isEnumDeclaration(st) &&
+      !ts.isExportAssignment(st) &&
+      !ts.isModuleDeclaration(st)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 export async function bundleEager({
   esbuild,
   ts,
   pkgRoot: rawPkgRoot,
   outDir: rawOutDir,
   eagerEntries,
+  extraEagerEntries = [],
   narrowEntries = [],
   workerEntries = [],
   excludeDirs = [],
+  isExternalSideEffect = () => false,
   target = 'node22.20',
   label = rawPkgRoot,
 }) {
@@ -306,17 +335,18 @@ export async function bundleEager({
 
   const statEdges = new Map()
   const exportInfo = new Map()
+  const sideEffects = new Set()
   for (const f of files) {
     const text = readFileSync(f, 'utf8')
     assertNoRelativeTemplateImport(ts, text, f, label)
-    statEdges.set(
-      f,
-      new Set(
-        readRuntimeImports(ts, f, text)
-          .map((s) => resolveLocal(f, s))
-          .filter(Boolean),
-      ),
-    )
+    const runtimeSpecs = readRuntimeImports(ts, f, text)
+    if (
+      hasTopLevelSideEffect(ts, f, text) ||
+      runtimeSpecs.some((s) => !s.startsWith('.') && isExternalSideEffect(s))
+    ) {
+      sideEffects.add(f)
+    }
+    statEdges.set(f, new Set(runtimeSpecs.map((s) => resolveLocal(f, s)).filter(Boolean)))
     const tscFile = tscOf(f)
     if (!existsSync(tscFile)) throw new Error(`${label}: missing tsc output ${tscFile}`)
     exportInfo.set(f, extractExports(ts, readFileSync(tscFile, 'utf8'), tscFile))
@@ -355,12 +385,36 @@ export async function bundleEager({
   }
 
   const narrowSet = closure(narrowEntries)
-  const eagerEntryFiles = eagerEntries
+  const baseSet = closure(eagerEntries, narrowSet)
+  const extraSkip = new Set([...narrowSet, ...baseSet])
+  const extraFull = closure(extraEagerEntries, extraSkip)
+  // Keep opt-in registration modules outside the shared eager chunk so importing
+  // the base entry never triggers extra-entry side effects, while still bundling
+  // their pure dependencies in the chunk.
+  const deferredSet = new Set([...extraFull].filter((f) => sideEffects.has(f)))
+  let propagated = true
+  while (propagated) {
+    propagated = false
+    for (const f of extraFull) {
+      if (deferredSet.has(f)) continue
+      for (const dep of statEdges.get(f)) {
+        if (deferredSet.has(dep)) {
+          deferredSet.add(f)
+          propagated = true
+          break
+        }
+      }
+    }
+  }
+  const eagerSet = new Set(baseSet)
+  for (const f of extraFull) {
+    if (!deferredSet.has(f)) eagerSet.add(f)
+  }
+  const eagerEntryFiles = [...new Set([...eagerEntries, ...extraEagerEntries])]
     .map((r) => resolve(srcDir, r))
-    .filter((f) => !narrowSet.has(f))
-  const eagerSet = closure(eagerEntries, narrowSet)
+    .filter((f) => eagerSet.has(f))
   for (const w of workerSet) {
-    if (eagerSet.has(w) || narrowSet.has(w))
+    if (eagerSet.has(w) || narrowSet.has(w) || deferredSet.has(w))
       throw new Error(`${label}: worker entry ${relOf(w)} is inside eager/narrow closure`)
   }
   const lazySet = new Set(
@@ -485,6 +539,17 @@ export async function bundleEager({
     if (fileSet.has(abs) && !eagerSet.has(abs))
       throw new Error(`${label}: non-eager leaked into eager chunk: ${relOf(abs)}`)
   }
+  const deferredOutFiles = new Set([...deferredSet].map((f) => finalOf(f)))
+  for (const spec of readRuntimeImports(ts, chunkFile, emittedJs.get(chunkFile))) {
+    if (!spec.startsWith('.')) {
+      if (isExternalSideEffect(spec))
+        throw new Error(`${label}: eager chunk statically imports side-effect external ${spec}`)
+      continue
+    }
+    const target = resolve(dirname(chunkFile), spec)
+    if (deferredOutFiles.has(target))
+      throw new Error(`${label}: eager chunk statically imports deferred module ${spec}`)
+  }
   for (const f of eagerList) {
     const { names, extStars } = exportInfo.get(f)
     const stub = finalOf(f)
@@ -574,11 +639,12 @@ export async function bundleEager({
     cpSync(src, dst)
   }
   console.log(
-    `bundle-eager (${label}): eager=${eagerList.length} (1 chunk, ${Math.round(Buffer.byteLength(emittedJs.get(chunkFile)) / 1024)} KB), narrow=${narrowSet.size}, lazy=${lazySet.size}, workers=${workerSet.size}, ascii=${asciiTargets.length}`,
+    `bundle-eager (${label}): eager=${eagerList.length} (1 chunk, ${Math.round(Buffer.byteLength(emittedJs.get(chunkFile)) / 1024)} KB), deferred=${deferredSet.size}, narrow=${narrowSet.size}, lazy=${lazySet.size}, workers=${workerSet.size}, ascii=${asciiTargets.length}`,
   )
   return {
     mode: 'eager',
     eager: eagerList.length,
+    deferred: deferredSet.size,
     narrow: narrowSet.size,
     lazy: lazySet.size,
     workers: workerSet.size,

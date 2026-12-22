@@ -13,19 +13,37 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import * as esbuild from 'esbuild'
-import { dirname, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import { bundleEager } from '../../core/scripts/bundle-eager.mjs'
+import { bundleEager, hasTopLevelSideEffect } from '../../core/scripts/bundle-eager.mjs'
 
 const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const coreSrcDir = resolve(pkgRoot, '..', 'core', 'src')
+const coreSideEffectCache = new Map()
+
+function isCoreSideEffect(spec) {
+  if (!spec.startsWith('@struktoai/mirage-core/')) return false
+  if (coreSideEffectCache.has(spec)) return coreSideEffectCache.get(spec)
+  const sub = spec.slice('@struktoai/mirage-core/'.length)
+  const target = [`${sub}.ts`, `${sub}/index.ts`]
+    .map((rel) => join(coreSrcDir, rel))
+    .find((p) => existsSync(p))
+  const result =
+    target !== undefined && hasTopLevelSideEffect(ts, target, readFileSync(target, 'utf8'))
+  coreSideEffectCache.set(spec, result)
+  return result
+}
 
 await bundleEager({
   esbuild,
   ts,
   pkgRoot,
   outDir: resolve(pkgRoot, 'dist'),
-  eagerEntries: ['index.ts'],
+  eagerEntries: [],
+  extraEagerEntries: ['index.ts'],
   narrowEntries: ['utils/yaml.ts', 'version.ts'],
+  isExternalSideEffect: isCoreSideEffect,
   label: '@struktoai/mirage-node',
 })
