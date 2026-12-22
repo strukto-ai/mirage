@@ -61,7 +61,8 @@ type Node =
 //                (names are case-insensitive)
 //
 // An unknown function or syntax error is refused as an invalid formula; a field
-// reference that names nothing is refused with the names it could not find.
+// reference that names nothing is refused with the names it could not find,
+// each once and in lower case.
 // Function semantics: https://support.airtable.com/docs/formula-field-reference.
 // Dates use UTC and Moment's format tokens, as Airtable does. Parsing accepts
 // ISO, RFC 2822 and the US/English dates in the reference, never host-local dates.
@@ -72,10 +73,10 @@ type Node =
 // IF and SWITCH only evaluate the selected result, while all branches are
 // validated at compile time.
 // Semantics follow Airtable where the subset reaches: a missing cell is BLANK,
-// which equals '', 0 and FALSE(); SEARCH is case-insensitive and answers
-// blank when it finds nothing, FIND is case-sensitive and answers 0; `=` on
-// two strings is exact; a record passes a filter unless its value is 0,
-// FALSE, '', BLANK or NaN.
+// which equals '', 0 and FALSE(); SEARCH and FIND are both case-sensitive
+// (SEARCH on live Airtable on 2026-12-22), and one that finds nothing answers
+// blank and 0 in turn; `=` on two strings is exact; a record passes a filter
+// unless its value is 0, FALSE, '', BLANK or NaN.
 const FUNCS: Record<string, readonly [number, number]> = {
   AND: [1, Number.POSITIVE_INFINITY],
   OR: [1, Number.POSITIVE_INFINITY],
@@ -355,13 +356,13 @@ export interface Compiled {
 export function compile(src: string, resolve: (ref: string) => string | undefined): Compiled {
   const node = new Parser(tokenize(src)).parse()
   const refs = new Map<string, string>()
-  const unknown: string[] = []
+  const unknown = new Set<string>()
   for (const ref of refsOf(node, [])) {
     const id = resolve(ref)
-    if (id === undefined) unknown.push(ref)
+    if (id === undefined) unknown.add(ref.toLowerCase())
     else refs.set(ref, id)
   }
-  if (unknown.length > 0) throw new UnknownFieldsError(unknown)
+  if (unknown.size > 0) throw new UnknownFieldsError([...unknown])
   return { node, refs }
 }
 
@@ -535,11 +536,9 @@ function regexOf(pattern: string): RegExp | null {
   }
 }
 
-function position(needle: FValue, hay: FValue, start: FValue, fold: boolean): number {
+function position(needle: FValue, hay: FValue, start: FValue): number {
   const from = start === null ? 0 : Math.max(0, (numeric(start) ?? 1) - 1)
-  const n = fold ? toText(needle).toLowerCase() : toText(needle)
-  const h = fold ? toText(hay).toLowerCase() : toText(hay)
-  return h.indexOf(n, from)
+  return toText(hay).indexOf(toText(needle), from)
 }
 
 function run(node: Node, env: Env, c: Compiled): FValue {
@@ -628,11 +627,11 @@ function run(node: Node, env: Env, c: Compiled): FValue {
         case 'RECORD_ID':
           return env.record.id
         case 'SEARCH': {
-          const at = position(arg(0), arg(1), arg(2), true)
+          const at = position(arg(0), arg(1), arg(2))
           return at === -1 ? null : at + 1
         }
         case 'FIND':
-          return position(arg(0), arg(1), arg(2), false) + 1
+          return position(arg(0), arg(1), arg(2)) + 1
         case 'LOWER':
           return toText(arg(0)).toLowerCase()
         case 'UPPER':

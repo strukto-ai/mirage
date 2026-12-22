@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `ab42d3a4142e5d856085245b015283e36bf3fd88bb3c3d214c85e90bfb8c229d`. A world that holds another digest in a
+Schema sha256: `a1f093055799109bca01d5cf96fca0ed30088bc3a55067e036810c9862e43c84`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -28,6 +28,7 @@ Schema sha256: `ab42d3a4142e5d856085245b015283e36bf3fd88bb3c3d214c85e90bfb8c229d
 | `views.jsonl` | `AirtableView` | `id` |
 | `records.jsonl` | `AirtableRecord` | `id` |
 | `comments.jsonl` | `AirtableComment` | `id` |
+| `airtableIterators.jsonl` | `AirtableIterator` | `id` |
 | `airtableWebhooks.jsonl` | `AirtableWebhook` | `id` |
 | `airtableWebhookPayloads.jsonl` | `AirtableWebhookPayload` | `webhookId`, `cursor` |
 
@@ -150,6 +151,17 @@ Table `AirtableComment`; key `id`.
 | `lastUpdatedTime` | string | no |  |  |
 | `seq` | int64 | no |  | its line number unless stated |
 
+## `airtableIterators.jsonl`
+
+Table `AirtableIterator`; key `id`.
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | string | yes |  |  |
+| `tableId` | string | yes |  |  |
+| `recordIds` | string | yes |  |  |
+| `fieldIds` | string | no |  |  |
+
 ## `airtableWebhooks.jsonl`
 
 Table `AirtableWebhook`; key `id`.
@@ -200,6 +212,8 @@ configs:
     data_files: records.jsonl
   - config_name: comments
     data_files: comments.jsonl
+  - config_name: airtableIterators
+    data_files: airtableIterators.jsonl
   - config_name: airtableWebhooks
     data_files: airtableWebhooks.jsonl
   - config_name: airtableWebhookPayloads
@@ -323,6 +337,16 @@ dataset_info:
         dtype: string
       - name: seq
         dtype: int64
+  - config_name: airtableIterators
+    features:
+      - name: id
+        dtype: string
+      - name: tableId
+        dtype: string
+      - name: recordIds
+        dtype: string
+      - name: fieldIds
+        dtype: string
   - config_name: airtableWebhooks
     features:
       - name: id

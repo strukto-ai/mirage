@@ -61,7 +61,7 @@ export {
   makeRuntime,
   parseBody,
 } from './http.ts'
-export { Minter } from './mint.ts'
+export { Minter, idBytes } from './mint.ts'
 export { checkArgv, parseFixture, parseFixtureRoot, parseFlagPort, parsePort } from './port.ts'
 export { DEFAULT_CHUNK_BYTES, PROFILE_PATH, Profile, parseProfileBody } from './profile.ts'
 export type {

@@ -29,7 +29,7 @@
         },
         {
           "method": "DELETE",
-          "path": "appRoadmapBase001/tblReleases000002/recNew00000000001"
+          "path": "appRoadmapBase001/tblReleases000002/recE29JRkBfrFABq8"
         }
       ],
       "expect": [
@@ -75,7 +75,7 @@
       "writes": [
         {
           "method": "DELETE",
-          "path": "bases/appRoadmapBase001/webhooks/achNew00000000001"
+          "path": "bases/appRoadmapBase001/webhooks/achWcRltPUknp8A24"
         }
       ],
       "expect": [

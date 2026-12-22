@@ -27,10 +27,11 @@ import {
   refuse,
 } from './wire.ts'
 
-// The order every handler checks in, which is the order Airtable answers in:
-// the path's shape (404 NOT_FOUND, before any token is read), then the token
-// (401), then the request's own parameters (422), then the base and table the
-// token may see (403), then everything that needs the table to decide.
+// The order Airtable answers in: the path's shape (404 NOT_FOUND, before any
+// token is read), then the token (401), then the base and table the token may
+// see (403), then the request's own parameters (422). POST listRecords reads
+// its body ahead of them all. The writes, comments and webhooks check their
+// parameters before the base, which was not measured.
 
 export interface Principal {
   token: string
@@ -103,8 +104,10 @@ export function requireComment(world: World): void {
   if (!['comment', 'edit', 'create'].includes(world.base.permissionLevel)) refuse(notPermitted())
 }
 
-// The query parameters a route documents, plus the engine's own run and tenant
-// selectors. Anything else fails validation rather than being ignored.
+// The query parameters a write, comment or webhook route documents, plus the
+// engine's own run and tenant selectors. Anything else fails validation. Live
+// Airtable ignores one on the routes that list and get, which skip this check;
+// the others were not measured.
 export function onlyQuery(ctx: Ctx, allowed: (key: string) => boolean): void {
   for (const key of ctx.query.keys()) {
     if (key === RUN_QUERY || key === TENANT_QUERY) continue

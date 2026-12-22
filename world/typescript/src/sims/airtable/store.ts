@@ -132,7 +132,7 @@ function parseSort(raw: string | null): SortSpec[] {
   return out
 }
 
-function stringList(raw: string | null): string[] | null {
+export function stringList(raw: string | null): string[] | null {
   const value = parseJson(raw)
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : null
 }

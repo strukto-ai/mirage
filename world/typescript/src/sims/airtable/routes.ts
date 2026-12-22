@@ -14,19 +14,19 @@
 
 import { all, route, unroutedLine } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
-import { authenticate, baseFor, granted, onlyQuery, requireIds } from './access.ts'
+import { authenticate, baseFor, granted, requireIds } from './access.ts'
 import { createComment, deleteComment, listComments, updateComment } from './comments.ts'
 import { BASES_PAGE, config } from './config.ts'
 import { getRecord, listRecordsGet, listRecordsPost } from './records.ts'
 import { createWebhook, deleteWebhook, listPayloads, listWebhooks } from './webhooks.ts'
 import type { FieldRow, TableRow, ViewRow } from './store.ts'
 import {
-  badOffset,
   guard,
   invalidRequest,
-  isListKey,
+  iteratorGone,
   listParam,
   notFound,
+  offsetParts,
   offsetToken,
   ok,
   parseOffset,
@@ -63,13 +63,11 @@ import {
 // email when the token holds user.email:read, which every token here does.
 const whoami = guard(async (ctx: Ctx): Promise<Reply> => {
   const who = await authenticate(ctx)
-  onlyQuery(ctx, () => false)
   return ok({ id: who.user.id, email: who.user.email })
 })
 
 const listBases = guard(async (ctx: Ctx): Promise<Reply> => {
   const who = await authenticate(ctx)
-  onlyQuery(ctx, (key) => key === 'offset')
   const rows = all<{ id: string; name: string; permissionLevel: string }>(
     ctx.sql,
     'SELECT tenant, id, name, permissionLevel, seq FROM AirtableBase WHERE tenant = ? ORDER BY seq',
@@ -78,8 +76,9 @@ const listBases = guard(async (ctx: Ctx): Promise<Reply> => {
   const visible = rows.filter((b) => granted(who, b.id))
   const raw = ctx.query.get('offset')
   let start = 0
-  if (raw !== null) {
-    const at = parseOffset(raw, 'app') ?? refuse(badOffset(raw))
+  if (raw !== null && raw !== '') {
+    if (offsetParts(raw, 'app') === null) refuse(invalidRequest())
+    const at = parseOffset(raw, 'app') ?? refuse(iteratorGone('BASES'))
     start = resumeAt(visible, at)
   }
   const stop = Math.min(start + BASES_PAGE, visible.length)
@@ -95,8 +94,7 @@ const listBases = guard(async (ctx: Ctx): Promise<Reply> => {
 
 // In live Airtable's key order, `type` and `options` ahead of the id and name
 // (MCP-Atlas's recorded list_tables, replayed by integ/airtable_atlas.ts, and
-// live Airtable on 2026-09-25). No live field read had a description, so
-// where one goes is the sim's own choice.
+// live Airtable on 2026-09-25), a description after them (2026-12-22).
 function fieldJson(field: FieldRow): JsonObject {
   const out: JsonObject = { type: field.type }
   if (field.options !== null) out.options = field.options
@@ -130,10 +128,9 @@ function tableJson(table: TableRow, withVisible: boolean): JsonObject {
 const baseSchema = guard(async (ctx: Ctx): Promise<Reply> => {
   requireIds(ctx, [['base', 'app']])
   const who = await authenticate(ctx)
-  onlyQuery(ctx, (key) => isListKey(key, 'include'))
+  const world = await baseFor(ctx, who, ctx.params.base ?? '')
   const include = listParam(ctx.query, 'include') ?? []
   if (include.some((v) => v !== 'visibleFieldIds')) return refuse(invalidRequest())
-  const world = await baseFor(ctx, who, ctx.params.base ?? '')
   const tables: JsonValue[] = world.tables.map((t) => tableJson(t, include.length > 0))
   return ok({ tables })
 })
@@ -163,8 +160,9 @@ export function airtableRoutes(): Route[] {
     route('POST', '/v0/bases/:base/webhooks', createWebhook, { write: true }),
     route('DELETE', '/v0/bases/:base/webhooks/:hook', deleteWebhook, { write: true }),
     route('GET', '/v0/bases/:base/webhooks/:hook/payloads', listPayloads),
-    route('GET', '/v0/:base/:table', listRecordsGet),
-    route('POST', '/v0/:base/:table/listRecords', listRecordsPost),
+    route('GET', '/v0/:base/:table', listRecordsGet, { write: true }),
+    route('GET', '/v0/:base/:table/', listRecordsGet, { write: true }),
+    route('POST', '/v0/:base/:table/listRecords', listRecordsPost, { write: true }),
     route('POST', '/v0/:base/:table', createRecords, { write: true }),
     route('PATCH', '/v0/:base/:table', patchRecords, { write: true }),
     route('PUT', '/v0/:base/:table', putRecords, { write: true }),

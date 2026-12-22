@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { idBytes } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { authenticate, baseFor, onlyQuery, requireIds, requireWrite, tableOf } from './access.ts'
 import type { Principal } from './access.ts'
@@ -43,10 +44,18 @@ import {
 } from './wire.ts'
 import type { JsonObject } from './wire.ts'
 
-// Ids a write creates: the kind, `New`, and the run's counter for that kind,
-// so the first record a run creates is recNew00000000001 on either host.
+const ID_LETTERS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+
+// The id of the nth of its kind a run creates: the kind and 14 letters and
+// digits, as `rec560UJdUtocSouk` in Airtable's docs, the same on either host.
+// `from` draws it from something other than the kind.
+export function mintedId(kind: string, n: number, from = kind): string {
+  const body = [...idBytes(from, n).subarray(0, 14)].map((byte) => ID_LETTERS[byte % 62])
+  return `${kind}${body.join('')}`
+}
+
 export function mintId(ctx: Ctx, kind: string): string {
-  return `${kind}New${String(ctx.minter.next(kind)).padStart(11, '0')}`
+  return mintedId(kind, ctx.minter.next(kind))
 }
 
 // The field types a performUpsert may merge on, which is the vendor's list:

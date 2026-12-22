@@ -21,8 +21,8 @@ import { parseConfig, schemaBeside } from '../../engine/index.ts'
 // gives every caller its own SQLite file; the tenant column is still here
 // because it is what makes a fresh run a copy of an already-seeded template.
 //
-// mintSharing is per kind so a created record and a created comment each
-// count from 1 (recNew00000000001, comNew00000000001) whatever the other did.
+// mintSharing is per kind so a created record's id does not depend on how many
+// comments were made before it.
 export const config = parseConfig({
   service: 'airtable',
   schema: schemaBeside(import.meta.url),

@@ -20,6 +20,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { ANNOUNCE_RE, loadFixture, start, writeFixture } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import { airtableSim } from './sim.ts'
+import { mintedId as NEW } from './writes.ts'
 import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
 
 const FIXTURES = fixtures()
@@ -43,7 +44,6 @@ const BEN = 'usrBenOrtiz000002'
 
 const F = (n: number): string => `recFeat${String(n).padStart(10, '0')}`
 const REL = (n: number): string => `recRel${String(n).padStart(11, '0')}`
-const NEW = (kind: string, n: number): string => `${kind}New${String(n).padStart(11, '0')}`
 
 const NOT_FOUND = { error: 'NOT_FOUND' }
 const AUTH = { error: { type: 'AUTHENTICATION_REQUIRED', message: 'Authentication required' } }
@@ -125,6 +125,19 @@ const badChoice = (v: string): Json => ({
 const badOffset = (v: string): Json => ({
   error: { type: 'INVALID_OFFSET_VALUE', message: `The value of offset ${v} is invalid` },
 })
+const NO_ITERATOR = { error: { type: 'LIST_RECORDS_ITERATOR_NOT_AVAILABLE' } }
+const PAGE_SIZE_RANGE = {
+  error: {
+    type: 'INVALID_PAGE_SIZE_ARGUMENT',
+    message: 'Page size argument should be between 0 and 100',
+  },
+}
+const STRING_FORMAT = {
+  error: {
+    type: 'INVALID_REQUEST',
+    message: 'timeZone and userLocale must be specified when using the string cellFormat',
+  },
+}
 const noView = (v: string): Json => ({
   error: { type: 'VIEW_NAME_NOT_FOUND', message: `View ${v} not found` },
 })
@@ -314,12 +327,34 @@ async function meta(origin: string): Promise<void> {
       bases: [{ id: ROADMAP, name: 'Product Roadmap', permissionLevel: 'create' }],
     },
   )
+  await expect('a garbage bases offset is refused', `${v0}/meta/bases?offset=zzz`, {}, 422, INVALID)
   await expect(
-    'a garbage bases offset is refused',
-    `${v0}/meta/bases?offset=zzz`,
+    'a bases offset never handed out names no iterator',
+    `${v0}/meta/bases${qs([['offset', 'itrZZZZZZZZZZZZZZ/appZZZZZZZZZZZZZZ']])}`,
     {},
     422,
-    badOffset('zzz'),
+    { error: { type: 'LIST_BASES_ITERATOR_NOT_AVAILABLE' } },
+  )
+  for (const path of ['bases?offset=', 'bases?x=1', 'whoami?x=1', `bases/${ROADMAP}/tables?x=1`]) {
+    eq(
+      `an unknown or empty parameter is ignored: ${path}`,
+      (await http(`${v0}/meta/${path}`)).status,
+      200,
+    )
+  }
+  await expect(
+    'the scheme is Bearer, in that case',
+    `${v0}/meta/bases`,
+    { auth: `bearer ${FULL}` },
+    401,
+    AUTH,
+  )
+  await expect(
+    'an unknown base comes before a bad include',
+    `${v0}/meta/bases/appZZZZZZZZZZZZZZ/tables?include[]=x`,
+    {},
+    403,
+    MODEL,
   )
 
   const r = await http(`${v0}/meta/bases`)
@@ -454,8 +489,10 @@ async function reads(origin: string): Promise<void> {
   eq('the last page carries no offset', all.lastOffset, undefined)
   const first = obj((await http(features)).body)
   check(
-    'a page offset is itr<14>/rec<14>',
-    /^itr[0-9A-Za-z]{14}\/rec[0-9A-Za-z]{14}$/.test(String(first.offset)),
+    "a page offset is an iterator and the page's last record",
+    /^itr[0-9A-Za-z]{14}\/rec[0-9A-Za-z]{14}$/.test(String(first.offset)) &&
+      String(first.offset).endsWith(`/${F(4)}`),
+    String(first.offset),
   )
   const byName = await listAll(`${v0}/${ROADMAP}/Features`)
   eq('a table is reachable by name', byName.ids, all.ids)
@@ -470,10 +507,39 @@ async function reads(origin: string): Promise<void> {
   eq('maxRecords below a page', [list(three.records).length, three.offset ?? null], [3, null])
   const small = await listAll(features, [['pageSize', '3']])
   eq('pageSize below the cap', small.sizes, [3, 3, 3, 1])
-  for (const bad of ['0', '101', 'x', '2.5']) {
-    await expect(`pageSize=${bad} is refused`, `${features}?pageSize=${bad}`, {}, 422, INVALID)
+  for (const bad of ['-1', '101', '100.5']) {
+    await expect(
+      `pageSize=${bad} is refused`,
+      `${features}?pageSize=${bad}`,
+      {},
+      422,
+      PAGE_SIZE_RANGE,
+    )
   }
-  await expect('maxRecords=0 is refused', `${features}?maxRecords=0`, {}, 422, INVALID)
+  await expect('pageSize=0 is an empty page', `${features}?pageSize=0`, {}, 200, { records: [] })
+  const sized: Array<[string, number]> = [
+    ['pageSize=x', 4],
+    ['pageSize=', 4],
+    ['pageSize=2&pageSize=3', 4],
+    ['pageSize=2.5', 2],
+    ['maxRecords=0', 0],
+    ['maxRecords=', 4],
+    ['maxRecords=x', 4],
+    ['maxRecords=2.9', 2],
+    ['maxRecords=-8', 2],
+    ['colour=red', 4],
+    ['view=', 4],
+    ['offset=', 4],
+    ['sort=', 4],
+    ['fields=', 4],
+    ['fields=Name&fields[]=Status', 4],
+    ['sort[][field]=Name', 4],
+    ['cellFormat=', 4],
+  ]
+  for (const [query, want] of sized) {
+    const page = obj((await http(`${features}?${query}`)).body)
+    eq(`${query} answers ${String(want)} records`, list(page.records).length, want)
+  }
   await expect('a garbage offset is refused', `${features}?offset=nope`, {}, 422, badOffset('nope'))
   await expect(
     'an offset of the wrong kind is refused',
@@ -482,8 +548,150 @@ async function reads(origin: string): Promise<void> {
     422,
     badOffset('itr00000000000004/appRoadmapBase001'),
   )
-  await expect('cellFormat=string is refused', `${features}?cellFormat=string`, {}, 422, INVALID)
-  await expect('an unknown parameter is refused', `${features}?colour=red`, {}, 422, INVALID)
+  await expect(
+    'an offset of an iterator never handed out',
+    `${features}${qs([['offset', 'itr00000000000004/recFeat0000000004']])}`,
+    {},
+    422,
+    NO_ITERATOR,
+  )
+  const [iterator = ''] = String(first.offset).split('/')
+  await expect(
+    'an offset past a record the listing never held',
+    `${features}${qs([['offset', `${iterator}/${MISSING_ID}`]])}`,
+    {},
+    422,
+    NO_ITERATOR,
+  )
+  await expect(
+    "an offset of another table's listing",
+    `${v0}/${ROADMAP}/Backlog${qs([['offset', String(first.offset)]])}`,
+    {},
+    422,
+    NO_ITERATOR,
+  )
+  const maybe = obj((await http(`${features}?returnFieldsByFieldId=maybe`)).body)
+  eq(
+    'a boolean that is neither true nor 1 is false',
+    fieldsOf(list(maybe.records)[0]).Name,
+    'Full-text search',
+  )
+  await http(`${features}?pageSize=1`)
+  const named = [
+    ['fields[]', 'Name'],
+    ['pageSize', '1'],
+  ] satisfies Array<[string, string]>
+  const start = obj((await http(`${features}${qs(named)}`)).body)
+  const next = obj(
+    (await http(`${features}${qs([['offset', String(start.offset)], ...named])}`)).body,
+  )
+  eq(
+    'two listings of the same records keep their own fields',
+    Object.keys(fieldsOf(list(next.records)[0])),
+    ['Name'],
+  )
+  const pinned = obj(
+    (
+      await http(
+        `${features}${qs([
+          ['view', 'Done'],
+          ['sort[0][field]', 'Name'],
+          ['fields[]', 'Name'],
+          ['maxRecords', '3'],
+          ['pageSize', '1'],
+        ])}`,
+      )
+    ).body,
+  )
+  const rest = (extra: Array<[string, string]>): Promise<Res> =>
+    http(`${features}${qs([['offset', String(pinned.offset)], ...extra])}`)
+  eq('an offset alone goes on with the first request', (await rest([])).body, {
+    records: [
+      { id: F(1), createdTime: '2026-04-01T09:00:00.000Z', fields: { Name: 'Full-text search' } },
+      { id: F(7), createdTime: '2026-04-07T09:00:00.000Z', fields: { Name: 'Onboarding tour' } },
+    ],
+  })
+  eq(
+    'a later page reads its own pageSize and returnFieldsByFieldId, and no other parameter',
+    list(
+      obj(
+        (
+          await rest([
+            ['view', 'By owner / priority'],
+            ['maxRecords', '1'],
+            ['filterByFormula', '0'],
+            ['fields[]', 'Status'],
+            ['pageSize', '1'],
+            ['returnFieldsByFieldId', '1'],
+          ])
+        ).body,
+      ).records,
+    ).map(fieldsOf),
+    [{ fldFeatName000001: 'Full-text search' }],
+  )
+  eq('a later page still checks them', (await rest([['view', 'Nope']])).body, noView('Nope'))
+  await expect(
+    'cellFormat=string needs a zone and a locale',
+    `${features}?cellFormat=string&timeZone=UTC`,
+    {},
+    422,
+    STRING_FORMAT,
+  )
+  await expect(
+    'cellFormat=string is not modelled',
+    `${features}?cellFormat=string&timeZone=UTC&userLocale=en`,
+    {},
+    422,
+    INVALID,
+  )
+  for (const bad of [
+    'fields=Name',
+    'fields[x]=Name',
+    'sort=Name',
+    'sort[field]=Name',
+    'sort[0][field]=Name&sort[0][x]=1',
+    'sort[0][field]=Name&sort[0][direction]=',
+    'sort[][field]=Name&sort[][field]=Status',
+    'view=Done&view=Done',
+    'offset=a&offset=b',
+    'filterByFormula=1&filterByFormula=1',
+    'cellFormat=json&cellFormat=json',
+  ]) {
+    await expect(`${bad} is refused`, `${features}?${bad}`, {}, 422, INVALID)
+  }
+  // What each pair answers says which of the two is checked first.
+  const both: Array<[string, Json]> = [
+    ['cellFormat=string&pageSize=101', STRING_FORMAT],
+    ['fields=Name&pageSize=101', INVALID],
+    ['pageSize=101&offset=x', PAGE_SIZE_RANGE],
+    ['offset=x&view=Nope', badOffset('x')],
+    ['view=Nope&sort[0][field]=Zip', noView('Nope')],
+    ['sort[0][field]=Zip&fields[]=Nope', unknownField('Zip')],
+    ['fields[]=Nope&filterByFormula=1%2B', unknownField('Nope')],
+  ]
+  for (const [query, want] of both) {
+    await expect(`the first refusal of ${query}`, `${features}?${query}`, {}, 422, want)
+  }
+  await expect(
+    'an unknown table comes before its parameters',
+    `${v0}/${ROADMAP}/Nope?pageSize=101&fields=x`,
+    {},
+    403,
+    MODEL,
+  )
+  await expect(
+    'but after cellFormat=string with no zone',
+    `${v0}/${ROADMAP}/Nope?cellFormat=string`,
+    {},
+    422,
+    STRING_FORMAT,
+  )
+  eq('a trailing slash lists too', ids(list(obj((await http(`${features}/`)).body).records)), [
+    F(1),
+    F(2),
+    F(3),
+    F(4),
+  ])
   await expect('an unknown table name is 403', `${v0}/${ROADMAP}/Nope`, {}, 403, MODEL)
   await expect('an unknown table id is 403', `${v0}/${ROADMAP}/tblZZZZZZZZZZZZZZ`, {}, 403, MODEL)
   await expect(
@@ -584,14 +792,17 @@ async function reads(origin: string): Promise<void> {
       await http(
         `${features}${qs([
           ['fields', 'Name'],
+          ['fields', 'Status'],
+          ['view', 'Done'],
           ['maxRecords', '1'],
         ])}`,
       )
     ).body,
   )
-  eq('a bare repeated fields= works too', list(plain.records).map(fieldsOf), [
-    { Name: 'Full-text search' },
-  ])
+  check(
+    'fields= twice over asks for every field',
+    Object.keys(fieldsOf(list(plain.records)[0])).length > 2,
+  )
   await expect(
     'fields[] naming nothing is refused',
     `${features}${qs([['fields[]', 'Nope']])}`,
@@ -705,20 +916,15 @@ async function reads(origin: string): Promise<void> {
 
   const withCounts = await listAll(features, [['recordMetadata[]', 'commentCount']])
   eq(
-    'commentCount appears only where there are comments',
-    withCounts.records
-      .filter((r) => r.commentCount !== undefined)
-      .map((r) => [r.id ?? null, r.commentCount ?? null]),
-    [
-      [F(1), 5],
-      [F(3), 2],
-    ],
+    'commentCount is on every record asked for it, 0 included',
+    withCounts.records.map((r) => r.commentCount ?? null),
+    [5, 0, 2, 0, 0, 0, 0, 0, 0, 0],
   )
-  eq('commentCount follows fields in key order', Object.keys(withCounts.records[0] ?? {}), [
+  eq('commentCount comes before fields', Object.keys(withCounts.records[0] ?? {}), [
     'id',
     'createdTime',
-    'fields',
     'commentCount',
+    'fields',
   ])
   await expect(
     'recordMetadata takes only commentCount',
@@ -763,11 +969,15 @@ async function formulas(origin: string): Promise<void> {
     ['{Priority} >= 4', [1, 4, 6, 8]],
     ['Priority = 4', [4, 6]],
     ["OR({Priority} = 5, {Status} = 'Todo')", [1, 4, 5, 8, 10]],
-    ["AND(SEARCH('o', {Name}), {Priority} >= 3)", [2, 4, 6, 7]],
+    ["AND(SEARCH('o', LOWER({Name})), {Priority} >= 3)", [2, 4, 6, 7]],
     ["RECORD_ID() = 'recFeat0000000004'", [4]],
     ["FIND('mode', {Name})", [3, 5]],
     ["FIND('Mode', {Name})", []],
-    ["SEARCH('MODE', {Name})", [3, 5]],
+    ["SEARCH('mode', {Name})", [3, 5]],
+    ["SEARCH('MODE', {Name})", []],
+    ["SEARCH('MODE', UPPER({Name}))", [3, 5]],
+    ['{nAME} = "CSV export"', [2]],
+    ['name = "CSV export"', [2]],
     ["LOWER({Name}) = 'csv export'", [2]],
     ["{Owner} = 'Ada Park'", [1, 4, 8]],
     ["{Tags} = 'backend, infra'", [1, 4]],
@@ -835,10 +1045,11 @@ async function formulas(origin: string): Promise<void> {
     10,
   )
   const refused: Array<[string, Json]> = [
-    ['{Nope} = 1', formulaUnknown('Nope')],
-    ['AND({Nope}, {Zip})', formulaUnknown('Nope, Zip')],
-    ['IF(TRUE(), 1, {Nope} + {Zip})', formulaUnknown('Nope, Zip')],
-    ['SWITCH(1, 1, 2, {Nope})', formulaUnknown('Nope')],
+    ['{Nope} = 1', formulaUnknown('nope')],
+    ['AND({Nope}, {Zip Code}, {NOPE})', formulaUnknown('nope, zip code')],
+    ['IF(TRUE(), 1, {Nope} + {Zip})', formulaUnknown('nope, zip')],
+    ['SWITCH(1, 1, 2, {Nope})', formulaUnknown('nope')],
+    ['{FLDFeatName000001}', formulaUnknown('fldfeatname000001')],
     ['IF({Shipped})', FORMULA_INVALID],
     ['IF({Shipped}, 1, 0, 2)', FORMULA_INVALID],
     ['SWITCH({Priority}, 1)', FORMULA_INVALID],
@@ -910,6 +1121,13 @@ async function formulas(origin: string): Promise<void> {
     INVALID,
   )
   await expect(
+    'POST listRecords wants a zone and a locale for cellFormat=string',
+    `${features}/listRecords`,
+    { method: 'POST', json: { cellFormat: 'string' } },
+    422,
+    STRING_FORMAT,
+  )
+  await expect(
     'POST listRecords refuses a bad type',
     `${features}/listRecords`,
     { method: 'POST', json: { pageSize: '3' } },
@@ -924,11 +1142,53 @@ async function formulas(origin: string): Promise<void> {
     BODY,
   )
   await expect(
-    'a body not sent as JSON is INVALID_REQUEST_BODY',
+    'a JSON body that is no object is INVALID_REQUEST_BODY',
     `${features}/listRecords`,
-    { method: 'POST', raw: '{}', contentType: 'text/plain' },
+    { method: 'POST', raw: '"x"', contentType: 'application/json' },
     422,
     BODY,
+  )
+  await expect(
+    'malformed JSON comes before the token and the path',
+    `${v0}/appShort/Features/listRecords`,
+    { method: 'POST', raw: '{', contentType: 'application/json', token: null },
+    422,
+    BODY,
+  )
+  const FORM = 'application/x-www-form-urlencoded'
+  const bodies: Array<[string, Opts, number]> = [
+    ['no body', {}, 4],
+    ['a list', { json: [] }, 4],
+    ['nulls', { json: { pageSize: null, view: null, fields: null, sort: null, offset: null } }, 4],
+    ['empty text', { json: { view: '', offset: '' } }, 4],
+    [
+      'a body sent as text, which is not read',
+      { raw: '{"pageSize":2}', contentType: 'text/plain' },
+      4,
+    ],
+    ['a form of text parameters', { raw: 'view=Done', contentType: FORM }, 4],
+    ['JSON sent as a form', { raw: '{"pageSize":2}', contentType: FORM }, -1],
+    ['recordMetadata as text', { json: { recordMetadata: 'commentCount' } }, 4],
+    ['maxRecords 0', { json: { maxRecords: 0 } }, 0],
+    ['fields as text', { json: { fields: 'Name' } }, -1],
+    ['an unknown sort key', { json: { sort: [{ field: 'Name', x: 1 }] } }, -1],
+  ]
+  for (const [name, opts, want] of bodies) {
+    const got = await http(`${features}/listRecords`, { method: 'POST', ...opts })
+    if (want === -1) eq(`POST listRecords with ${name} is refused`, got.body, INVALID)
+    else eq(`POST listRecords with ${name}`, list(obj(got.body).records).length, want)
+  }
+  await expect(
+    'POST listRecords refuses a null direction by name',
+    `${features}/listRecords`,
+    { method: 'POST', json: { sort: [{ field: 'Name', direction: null }] } },
+    422,
+    {
+      error: {
+        type: 'INVALID_SORT_DIRECTION',
+        message: 'Sort direction null is invalid. Acceptable values are "asc" and "desc".',
+      },
+    },
   )
 }
 
@@ -1054,9 +1314,29 @@ async function formulaFields(): Promise<void> {
       type: 'formula',
       options: { formula: 'IF(ISERROR({Due year}), "no date", "due " & {Due year})' },
     },
+    {
+      id: 'fldMockupAi000001',
+      name: 'Mockup summary',
+      type: 'aiText',
+      options: { prompt: ['Summarize'], referencedFieldIds: ['fldFeatMockups011'] },
+    },
+    {
+      id: 'fldNameAi00000001',
+      name: 'Name summary',
+      type: 'aiText',
+      options: {
+        prompt: ['Summarize'],
+        referencedFieldIds: ['fldFeatMockups011', 'fldFeatName000001'],
+      },
+    },
   ]
+  // The Features rows stand in the reverse of the order they were created in.
+  world.records = list(world.records).map((row) => {
+    const record = obj(row)
+    return record.tableId === FEATURES ? { ...record, seq: 9 - Number(record.seq) } : record
+  })
   // The Features table gains the formula fields after its own and trades its
-  // views for one; every other table keeps its rows.
+  // views for two; every other table keeps its rows.
   world.fields = [
     ...fields.slice(0, last),
     ...added.map((field, i) => ({ tableId: FEATURES, ...field, seq: own + i })),
@@ -1070,6 +1350,14 @@ async function formulaFields(): Promise<void> {
       type: 'grid',
       filter: 'IF(IS_SAME({Due}, "2026-07-01", "month"), {Priority} * 2 = 6, FALSE())',
       seq: 0,
+    },
+    {
+      tableId: FEATURES,
+      id: 'viwShipped0000001',
+      name: 'Shipped',
+      type: 'grid',
+      sort: [{ field: 'Shipped', direction: 'asc' }],
+      seq: 1,
     },
     ...list(world.views).filter((view) => obj(view).tableId !== FEATURES),
   ]
@@ -1098,6 +1386,31 @@ async function formulaFields(): Promise<void> {
         fieldsOf(filtered.records[0]).Calculated,
         'CSV:2026-07-01:6',
       )
+      const tied: Array<[string, string]> = [
+        ['view', 'Shipped'],
+        ['sort[0][field]', 'Shipped'],
+      ]
+      eq(
+        'records a sort leaves tied come in the order they were created, not the row order',
+        [
+          (await listAll(features, tied)).ids,
+          (await listAll(features, [...tied, ['sort[0][direction]', 'desc']])).ids,
+        ],
+        [[2, 4, 5, 6, 8, 9, 10, 1, 3, 7].map(F), [1, 3, 7, 2, 4, 5, 6, 8, 9, 10].map(F)],
+      )
+      eq(
+        "records a view's own sort leaves tied keep the row order",
+        (await listAll(features, [['view', 'Shipped']])).ids,
+        [10, 9, 8, 6, 5, 4, 2, 7, 3, 1].map(F),
+      )
+      const dry = fieldsOf((await http(`${features}/${F(2)}`)).body)
+      eq('an AI cell with nothing to read says so', dry['Mockup summary'], {
+        state: 'error',
+        errorType: 'emptyDependency',
+        value: null,
+        isStale: false,
+      })
+      eq('an AI cell with something to read is as stored', dry['Name summary'], undefined)
       const undated = fieldsOf((await http(`${features}/${F(5)}`)).body)
       eq('a formula field in error renders as one', undated['Due year'], nan)
       eq('ISERROR sees a referenced formula error', undated['Due label'], 'no date')
@@ -1136,6 +1449,7 @@ async function formulaFields(): Promise<void> {
 
 async function single(origin: string): Promise<void> {
   const v0 = `${origin}/_run/single/v0`
+  const features = `${v0}/${ROADMAP}/${FEATURES}`
   await reset(origin, 'single')
   const one = await http(`${v0}/${ROADMAP}/Features/${F(3)}`)
   eq(
@@ -1169,12 +1483,31 @@ async function single(origin: string): Promise<void> {
     ],
     [200, 'v1.0', 3],
   )
+  eq(
+    'get record ignores an unknown parameter',
+    (await http(`${features}/${F(3)}?colour=red`)).status,
+    200,
+  )
   await expect(
-    'get record refuses an unknown parameter',
-    `${v0}/${ROADMAP}/Features/${F(3)}?view=Done`,
+    'get record refuses an unknown cellFormat',
+    `${features}/${F(3)}?cellFormat=x`,
     {},
     422,
     INVALID,
+  )
+  await expect(
+    'but an unknown record comes first',
+    `${features}/${MISSING_ID}?cellFormat=x`,
+    {},
+    403,
+    MODEL,
+  )
+  await expect(
+    'and after cellFormat=string with no zone',
+    `${features}/${MISSING_ID}?cellFormat=string`,
+    {},
+    422,
+    STRING_FORMAT,
   )
   await expect('unknown table beats a real record', `${v0}/${ROADMAP}/Nope/${F(3)}`, {}, 403, MODEL)
 }
@@ -1196,6 +1529,11 @@ async function writes(origin: string): Promise<void> {
   const created = await post({
     fields: { Name: 'Webhooks', Status: 'Todo', Priority: 2, Tags: ['backend'] },
   })
+  check(
+    'a minted id reads as a seeded one, and is the same on every run',
+    NEW('rec', 1) === 'recE29JRkBfrFABq8' && /^rec[A-Za-z0-9]{14}$/.test(NEW('rec', 1)),
+    NEW('rec', 1),
+  )
   eq('create one record: minted id, run clock, next autoNumber, derived cells', created.body, {
     id: NEW('rec', 1),
     createdTime: at(1),
@@ -1598,22 +1936,49 @@ async function writes(origin: string): Promise<void> {
   await expect('its comments went with it', `${features}/${F(1)}/comments`, {}, 403, MODEL)
   eq('and its link', (await get(REL(1), RELEASES)).Features, [F(3)])
 
+  const [first = '', second = '', third = ''] = (await listAll(features)).ids
+  const doomed = await http(features, { method: 'POST', json: { fields: { Name: 'zz last' } } })
+  const last = String(obj(doomed.body).id)
+  const walk = obj(
+    (
+      await http(
+        `${features}${qs([
+          [
+            'filterByFormula',
+            `OR(${[first, second, third, last].map((id) => `RECORD_ID() = '${id}'`).join(', ')})`,
+          ],
+          ['sort[0][field]', 'Name'],
+          ['sort[0][direction]', 'desc'],
+          ['pageSize', '1'],
+        ])}`,
+      )
+    ).body,
+  )
+  eq('a listing opens on the record about to go', ids(list(walk.records)), [last])
+  await http(`${features}/${last}`, { method: 'DELETE' })
+  const onward = obj((await http(`${features}${qs([['offset', String(walk.offset)]])}`)).body)
+  eq(
+    'a listing goes on past a record deleted since its page',
+    ids(list(onward.records)).sort(),
+    [first, second, third].sort(),
+  )
+
   const after = await listAll(features)
-  eq('the table after every write, in seq order', after.ids, [
-    F(2),
-    F(3),
-    F(4),
-    F(5),
-    F(6),
-    F(7),
-    F(8),
-    F(9),
-    NEW('rec', 1),
-    NEW('rec', 4),
-    NEW('rec', 5),
-    NEW('rec', 6),
-    NEW('rec', 7),
-  ])
+  const kept = [...[2, 3, 4, 5, 6, 7, 8, 9].map(F), ...[1, 4, 5, 6, 7].map((n) => NEW('rec', n))]
+  eq('the table after every write, in id order', after.ids, kept.sort())
+  const batch = await post({
+    records: Array.from({ length: 10 }, () => ({ fields: { Name: 'Tied' } })),
+  })
+  eq(
+    'records of one batch that a sort leaves tied come in the order they were sent',
+    (
+      await listAll(features, [
+        ['filterByFormula', "{Name} = 'Tied'"],
+        ['sort[0][field]', 'Name'],
+      ])
+    ).ids,
+    ids(list(obj(batch.body).records)),
+  )
   await expect(
     'malformed JSON on a write',
     features,

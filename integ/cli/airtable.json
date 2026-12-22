@@ -282,7 +282,7 @@
       "command": "airtable record create --base appOpsFinance0002 --table \"Q3 / Budget\" --fields '{\"Item\": \"Travel\", \"Amount\": 1200}' | jq -c '[.record_id, .fields]'",
       "expect": {
         "exit": 0,
-        "stdout": "[\"recNew00000000001\",{\"Item\":\"Travel\",\"Amount\":1200}]\n",
+        "stdout": "[\"recE29JRkBfrFABq8\",{\"Item\":\"Travel\",\"Amount\":1200}]\n",
         "stderr": ""
       }
     },
@@ -321,7 +321,7 @@
       "command": "airtable record create --base appRoadmapBase001 --table tblBacklog0000003 < /scratch/batch.jsonl | jq -r .record_id | sed -n '1p;$p'",
       "expect": {
         "exit": 0,
-        "stdout": "recNew00000000002\nrecNew00000000013\n",
+        "stdout": "recGSpp3OpkCoHQm9\nrec2TO3Wy01LjTMHY\n",
         "stderr": ""
       }
     },
@@ -477,7 +477,7 @@
       "command": "airtable comment add --base appRoadmapBase001 --table tblFeatures000001 recFeat0000000003 --text 'Ship it' | jq -r '.comment_id + \" \" + .author_email + \" \" + .text'",
       "expect": {
         "exit": 0,
-        "stdout": "comNew00000000001 ada@example.com Ship it\n",
+        "stdout": "com7zRaxDmgF4fgfU ada@example.com Ship it\n",
         "stderr": ""
       }
     },

@@ -144,9 +144,13 @@ export function scalar(
 }
 
 // A formula is compiled against the table it lives in, where a reference may
-// name a field by id (the vendor's own spelling in options.formula) or name.
+// name a field by id (the vendor's own spelling in options.formula) or by name
+// in any case, which `fields` and `sort` do not take.
 export function compileIn(table: TableRow, src: string): ReturnType<typeof compile> {
-  return compile(src, (ref) => fieldByRef(table, ref)?.id)
+  return compile(src, (ref) => {
+    const lower = ref.toLowerCase()
+    return (fieldByRef(table, ref) ?? table.fields.find((f) => f.name.toLowerCase() === lower))?.id
+  })
 }
 
 // A field as a formula reads it. A formula field in error ({error} or
@@ -232,9 +236,31 @@ export function cellValue(
       }
       return out
     }
+    case 'aiText':
+      return rec.cells[field.id] ?? unread(world, table, rec, field, depth)
     default:
       return rec.cells[field.id]
   }
+}
+
+// An AI field whose every field to read from is empty, which live Airtable
+// shows as an error and not as an empty cell (2026-12-22).
+function unread(
+  world: World,
+  table: TableRow,
+  rec: RecordRow,
+  field: FieldRow,
+  depth: number,
+): JsonValue | undefined {
+  const refs = field.options?.referencedFieldIds
+  if (!Array.isArray(refs) || refs.length === 0) return undefined
+  const read = refs.map((id) => (typeof id === 'string' ? fieldById(table, id) : undefined))
+  const empty = read.every(
+    (f) => f !== undefined && isEmpty(cellValue(world, table, rec, f, depth + 1)),
+  )
+  return empty
+    ? { state: 'error', errorType: 'emptyDependency', value: null, isStale: false }
+    : undefined
 }
 
 export function renderRecord(

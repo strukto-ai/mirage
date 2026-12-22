@@ -67,6 +67,14 @@ export interface AirtableRecord {
   seq: number
 }
 
+export interface AirtableIterator {
+  tenant: string
+  id: string
+  tableId: string
+  recordIds: string
+  fieldIds: string | null
+}
+
 export interface AirtableWebhook {
   tenant: string
   id: string

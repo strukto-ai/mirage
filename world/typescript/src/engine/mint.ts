@@ -16,14 +16,18 @@ import { createHash } from 'node:crypto'
 
 import type { MintSharing } from './types.ts'
 
-// A version 4 UUID's shape, drawn from the kind and the count rather than
-// from chance, so a run mints the same ids every time and a golden can hold
-// them, while a service whose ids are UUIDs (Linear) answers ids that look
-// like its own.
-function uuidOf(kind: string, n: number): string {
-  const hex = createHash('sha1')
+// The 20 bytes an id is drawn from: the kind and the count rather than chance,
+// so a run mints the same ids every time and a golden can hold them, while the
+// ids show no count of their own and read like the service's.
+export function idBytes(kind: string, n: number): Buffer {
+  return createHash('sha1')
     .update(`${kind}:${String(n)}`)
-    .digest('hex')
+    .digest()
+}
+
+// A version 4 UUID's shape, for a service whose ids are UUIDs (Linear).
+function uuidOf(kind: string, n: number): string {
+  const hex = idBytes(kind, n).toString('hex')
   const variant = ((parseInt(hex.charAt(16), 16) & 0x3) | 0x8).toString(16)
   return [
     hex.slice(0, 8),

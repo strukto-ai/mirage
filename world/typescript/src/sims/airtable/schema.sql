@@ -136,6 +136,18 @@ CREATE TABLE "AirtableComment" (
 );
 CREATE INDEX "AirtableComment_tenant_recordId_idx" ON "AirtableComment" ("tenant", "recordId");
 
+-- A listing that ran past one page, which its `offset` goes on with: the ids it
+-- held in order, after the first request's view, filter, sort and maxRecords,
+-- and the field ids that request asked for (null for every field).
+CREATE TABLE "AirtableIterator" (
+  "tenant" TEXT NOT NULL,
+  "id" TEXT NOT NULL,
+  "tableId" TEXT NOT NULL,
+  "recordIds" TEXT NOT NULL,
+  "fieldIds" TEXT,
+  PRIMARY KEY ("tenant", "id")
+);
+
 -- A base's webhooks. The sim never sends a notification: a caller reads what
 -- each webhook saw from its payloads, as it would after Airtable's ping.
 -- `spec` is the specification as created, kept and echoed, never applied.
