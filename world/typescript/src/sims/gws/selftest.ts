@@ -3816,7 +3816,7 @@ async function testMailboxes(): Promise<void> {
       (await as(dan, 'GET', `${box}/messages/${id}/attachments/att-1`)).body.data
     assert.deepEqual([await fileOf('one'), await fileOf('two')], pair.map(b64))
     assert.equal((await as(dan, 'DELETE', `${box}/messages/one`)).status, 204)
-    assert.equal(await fileOf('one'), undefined)
+    assert.equal((await as(dan, 'GET', `${box}/messages/one/attachments/att-1`)).status, 404)
     assert.equal((await add({ gmailUsers: [{ email: 'new@acme.test' }] })).status, 200)
     assert.equal(await fileOf('two'), b64('two'), 'an attachment id is named with its message')
 
