@@ -24,6 +24,12 @@ import { argsOf, fail, nowSeconds, peerOf, reactionsOf, requestToken, seenBy } f
 const MAX_COUNT = 100
 const MAX_PAGE = 100
 
+interface Page {
+  count: number
+  page: number
+  warnings: string[]
+}
+
 interface Scope {
   parsed: ParsedQuery
   fromUserId?: string
@@ -45,7 +51,7 @@ function userToken(ctx: Ctx): boolean {
 // The page a search asks for, null for a `count` or `page` that is no whole number.
 // One past its limit falls back to the default, with a warning, as live Slack did
 // on 2026-12-22.
-function pageOf(args: URLSearchParams): { count: number; page: number; warnings: string[] } | null {
+function pageOf(args: URLSearchParams): Page | null {
   const given = [args.get('count') ?? '20', args.get('page') ?? '1']
   if (!given.every((value) => /^-?\d+$/.test(value))) return null
   const [count, page] = given.map(Number) as [number, number]
@@ -59,21 +65,20 @@ function pageOf(args: URLSearchParams): { count: number; page: number; warnings:
   }
 }
 
-// Why Slack refuses a search, null when it does not.
-function refusalOf(ctx: Ctx): string | null {
+// The page a search asks for, or why Slack refuses it.
+function askedOf(ctx: Ctx): Page | string {
   if (!userToken(ctx)) return 'not_allowed_token_type'
   const args = argsOf(ctx)
   const query = args.get('query')
+  const page = pageOf(args)
   const ways = ['', 'asc', 'desc']
-  if (query === null || pageOf(args) === null || !ways.includes(args.get('sort_dir') ?? '')) {
+  if (query === null || page === null || !ways.includes(args.get('sort_dir') ?? '')) {
     return 'invalid_arguments'
   }
-  return query.trim() === '' ? 'no_query' : null
+  return query.trim() === '' ? 'no_query' : page
 }
 
-function searchPage(ctx: Ctx, matches: JsonValue[]): JsonValue {
-  const asked = pageOf(argsOf(ctx))
-  if (asked === null) throw new Error('slack sim: a search with no page was not refused')
+function searchPage(asked: Page, matches: JsonValue[]): JsonValue {
   const { count, page } = asked
   const total = matches.length
   const pages = count === 0 ? 0 : Math.ceil(total / count)
@@ -166,9 +171,10 @@ function searchText(text: string, names: Map<string, string>): string {
 }
 
 export async function searchMessages(ctx: Ctx): Promise<Reply> {
-  const refusal = refusalOf(ctx)
-  if (refusal !== null) return fail(refusal)
+  const asked = askedOf(ctx)
+  if (typeof asked === 'string') return fail(asked)
   const s = await scopeOf(ctx)
+  const way = argsOf(ctx).get('sort_dir') === 'asc' ? 1 : -1
   const rows: MessageRow[] = s.fromMissing
     ? []
     : await messagesOf(ctx.sql, nowSeconds(ctx), ctx.tenant)
@@ -192,9 +198,7 @@ export async function searchMessages(ctx: Ctx): Promise<Reply> {
         withinDates(Number(m.ts), s.parsed),
     )
     // Newest first, whichever `sort` is asked for, unless `sort_dir` turns it.
-    .sort(
-      (a, b) => (Number(a.ts) - Number(b.ts)) * (argsOf(ctx).get('sort_dir') === 'asc' ? 1 : -1),
-    )
+    .sort((a, b) => (Number(a.ts) - Number(b.ts)) * way)
     .map((m) => ({
       type: 'message',
       ...(m.subtype ? { subtype: m.subtype } : {}),
@@ -212,14 +216,14 @@ export async function searchMessages(ctx: Ctx): Promise<Reply> {
     body: {
       ok: true,
       query: argsOf(ctx).get('query') ?? '',
-      messages: searchPage(ctx, matches),
+      messages: searchPage(asked, matches),
     },
   }
 }
 
 export async function searchFiles(ctx: Ctx): Promise<Reply> {
-  const refusal = refusalOf(ctx)
-  if (refusal !== null) return fail(refusal)
+  const asked = askedOf(ctx)
+  if (typeof asked === 'string') return fail(asked)
   const s = await scopeOf(ctx)
   // search.files has no author or reaction field in this model, so a from:
   // or has:: query can never match a file; return an empty set rather than
@@ -274,7 +278,7 @@ export async function searchFiles(ctx: Ctx): Promise<Reply> {
     body: {
       ok: true,
       query: argsOf(ctx).get('query') ?? '',
-      files: searchPage(ctx, matches),
+      files: searchPage(asked, matches),
     },
   }
 }

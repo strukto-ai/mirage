@@ -354,7 +354,7 @@ export async function deleteMessage(
   channelId: string,
   ts: string,
 ): Promise<void> {
-  // A file shared by the message is no longer shared there, nor is it pinned.
+  // Its pin goes with it, and a file it shared is no longer shared there.
   transaction(db, () => {
     exec(db, 'DELETE FROM Pin WHERE tenant = ? AND channelId = ? AND ts = ?', tenant, channelId, ts)
     changeOne(

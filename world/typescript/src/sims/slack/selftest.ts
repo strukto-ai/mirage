@@ -212,6 +212,8 @@ const DATED = {
     '-on:zzz',
   ],
   apart: [
+    'AFTER:2027',
+    'After:2025 ON:yesterday',
     'after:2027 after:2025',
     'after:2025 after:2027',
     'before:2025 before:2027',
@@ -225,9 +227,17 @@ const DATED = {
   ],
 }
 
+// Whether a query's dates find a message of an hour before.
+function dated(query: string): boolean {
+  return withinDates(TUESDAY.getTime() / 1000 - 3600, parseQuery(query, TUESDAY))
+}
+
+// Which of some moments a query's dates find.
+function edges(query: string, moments: string[]): boolean[] {
+  return moments.map((at) => withinDates(Date.parse(at) / 1000, parseQuery(query, TUESDAY)))
+}
+
 async function main(): Promise<void> {
-  const dated = (query: string): boolean =>
-    withinDates(TUESDAY.getTime() / 1000 - 3600, parseQuery(query, TUESDAY))
   const { found, after, before, unread, together, apart } = DATED
   eq(
     'a date a message has finds it',
@@ -255,8 +265,6 @@ async function main(): Promise<void> {
     unread.flatMap((v) => [`on:${v}`, `during:${v}`, `before:${v}`, `after:${v}`]).filter(dated),
     [],
   )
-  const edges = (query: string, days: string[]): boolean[] =>
-    days.map((day) => withinDates(Date.parse(day) / 1000, parseQuery(query, TUESDAY)))
   eq(
     'a month and a year run from their first second to their last',
     [
@@ -688,7 +696,13 @@ async function main(): Promise<void> {
         const result = await search(method, 'xoxp', 'form', { query })
         eq(`${method} scopes ${query}`, (result.messages as Json).total, 3)
       }
-      for (const query of ['from:<@U404>', 'in:##absent', '"from:<@U1>"', '"in:##general"']) {
+      for (const query of [
+        'from:<@U404>',
+        '-FROM:@ana',
+        'in:##absent',
+        '"from:<@U1>"',
+        '"in:##general"',
+      ]) {
         const result = await search(method, 'xoxp', 'form', { query })
         eq(`${method} does not broaden ${query}`, (result.messages as Json).total, 0)
       }

@@ -24,8 +24,8 @@
 //   after:DATE    after the last second of DATE
 //   before:DATE   before its first second
 //   on:DATE       within it, as during:DATE is; several name any of theirs
-//                 DATE is a day, month or year, of the forms `spanOf` reads. A
-//                 leading `-` turns a term round. All days are UTC ones.
+//                 DATE is a day, week, month or year, of the forms `spanOf`
+//                 reads. A leading `-` turns a term round. All days are UTC ones.
 //   has::name:    only messages carrying that reaction
 // Everything else is the literal, matched as an ASCII-case-insensitive
 // substring against the stored text/name/title/content -- data-driven, so the
@@ -107,20 +107,21 @@ const monthSpan = (year: number, month: number): Span =>
 function numberSpan(word: string, thisYear: number): Span | null {
   if (/^\d{4}$/.test(word)) return yearSpan(Number(word))
   const [, y1, m1, d1] = /^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?$/.exec(word) ?? []
-  const [, m2, d2] = /^(\d{1,2})[-/](\d{1,2})[-/]\d{4}$/.exec(word) ?? []
+  const [, m2, d2, y2] = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(word) ?? []
   const [, m3, d3] = /^(\d{1,2})\/(\d{1,2})$/.exec(word) ?? []
-  const year = Number(y1 ?? (m2 === undefined ? thisYear : word.slice(-4)))
+  const year = Number(y1 ?? y2 ?? thisYear)
   const month = Number(m1 ?? m2 ?? m3) - 1
   if (!(month >= 0 && month < 12)) return null
-  const day = Number(d1 ?? d2 ?? d3 ?? 0)
+  const day = Number(d1 ?? d2 ?? d3)
   if (m1 !== undefined && d1 === undefined) return monthSpan(year, month)
-  const real = new Date(Date.UTC(year, month, day)).getUTCMonth() === month && day > 0
+  const real = new Date(Date.UTC(year, month, day)).getUTCMonth() === month
   return real ? between([year, month, day], [year, month, day + 1]) : null
 }
 
 // What a date covers, null for one Slack cannot read, `tomorrow` among them. A
 // month or weekday is the latest of its name to have begun. Each form was tried on
-// live Slack on 2026-12-22, save which days `week` holds: here, from Sunday on.
+// live Slack on 2026-12-22, which could not show the first day of a `week`, here
+// Sunday, or that a month still to come is last year's.
 function spanOf(value: string, now: Date): Span | null {
   const word = value.toLowerCase()
   const [year, month, day] = [now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()]
@@ -182,7 +183,7 @@ export function parseQuery(query: string, now = new Date()): ParsedQuery {
       else out.fromName = from[1]!.replace(/^@/, '')
       continue
     }
-    const reaction = quoted ? null : /^has::([^:\s]+):$/i.exec(value)
+    const reaction = quoted ? null : /^has::([^:\s]+):$/.exec(value)
     if (reaction !== null) {
       out.reaction = reaction[1]!
       continue
@@ -252,7 +253,7 @@ function holds(second: number, { by, span }: DateTerm): boolean {
   return second >= span.start && second < span.end
 }
 
-// Every term must hold, save that one of the `on:` and `during:` terms is enough.
+// Every term must hold, save that one `on:` or `during:` with no `-` is enough.
 export function withinDates(second: number, { dates }: ParsedQuery): boolean {
   const any = dates.filter((term) => term.by === 'on' && !term.not)
   return (
