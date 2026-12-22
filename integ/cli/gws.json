@@ -2231,6 +2231,32 @@
         "stdout": "  appProperties:{}\n  parents:[]\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "gw_gmail_snippet_ends_at_a_word",
+      "seq": 110000513,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "id=$(gws gmail send --to lila@example.com --subject Plan --body \"Hi team, here's the plan for Q&A on Thursday. Please read the draft before the meeting and add all your questions to the shared document, so that we can group them by topic. The room is booked from ten until noon, and lunch is included.\" | jq -r .id); gws gmail read --id $id | jq -r .snippet",
+      "expect": {
+        "exit": 0,
+        "stdout": "Hi team, here&#39;s the plan for Q&amp;A on Thursday. Please read the draft before the meeting and add all your questions to the shared document, so that we can group them by topic. The room is booked\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gw_gmail_snippet_of_long_and_unspaced_words",
+      "seq": 110000514,
+      "targets": [
+        "cli-gws"
+      ],
+      "command": "s() { gws gmail read --id $(gws gmail send --to lila@example.com --subject Words --body \"$1\" | jq -r .id) | jq -c '[.snippet, (.snippet | length)]'; }; x=$(printf 'x%.0s' $(seq 300)); s \"$x\"; s \"hi $x\"; s 'It’s <b>\"here\"</b>'; s \"$(printf '摘要%.0s' $(seq 150))\" | jq -c '[.[0][0:4], .[1]]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"\",0]\n[\"hi\",2]\n[\"It&#39;s &lt;b&gt;&quot;here&quot;&lt;/b&gt;\",44]\n[\"摘要摘要\",201]\n",
+        "stderr": ""
+      }
     }
   ]
 }
