@@ -38,8 +38,8 @@ export const DOCUMENT =
   'SELECT tenant, id, teamId, title, content, url, createdAt, updatedAt, projectId, creatorId, ' +
   'seq FROM Document'
 export const ISSUE =
-  'SELECT tenant, id, teamId, identifier, number, title, description, priority, url, createdAt, ' +
-  'updatedAt, stateId, projectId, cycleId, assigneeId, creatorId, dueDate, parentId, labelIds, ' +
+  'SELECT tenant, id, teamId, identifier, number, title, description, priority, estimate, url, ' +
+  'createdAt, updatedAt, startedAt, completedAt, canceledAt, stateId, projectId, cycleId, assigneeId, creatorId, dueDate, parentId, labelIds, ' +
   'raw, seq, (SELECT p.identifier FROM Issue p WHERE p.tenant = Issue.tenant AND ' +
   'p.id = Issue.parentId) AS parentKey FROM Issue'
 export const COMMENT =

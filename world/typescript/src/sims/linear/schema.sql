@@ -156,9 +156,15 @@ CREATE TABLE "Issue" (
   "title" TEXT,
   "description" TEXT DEFAULT '',
   "priority" INTEGER,
+  "estimate" REAL,
   "url" TEXT,
   "createdAt" TEXT,
   "updatedAt" TEXT,
+  -- When the issue entered a started, completed or canceled state. A move
+  -- sets and clears them; a row states them as they are.
+  "startedAt" TEXT,
+  "completedAt" TEXT,
+  "canceledAt" TEXT,
   "stateId" TEXT,
   "projectId" TEXT,
   "cycleId" TEXT,
@@ -212,7 +218,8 @@ CREATE TABLE "Comment" (
 );
 CREATE INDEX "Comment_tenant_issueId_idx" ON "Comment" ("tenant", "issueId");
 
--- One move of an issue's state, as Linear's issue.history lists it: every
+-- One move of an issue's state, as Linear's issue.history lists it, stated by
+-- the world as issueHistories rows or made by a write: every
 -- write that changes the state adds one, an update or a duplicate relation
 -- made or deleted, whoever made it. The id is the issue's and its place in
 -- that issue's history, so recording a move mints nothing and the ids the
