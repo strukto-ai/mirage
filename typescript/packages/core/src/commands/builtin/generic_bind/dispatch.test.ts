@@ -29,6 +29,8 @@ import type { Handed, ReadDirOptions } from '../../../vfs/types.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import type { Policy } from '../../../policy/base.ts'
+import { SESSION_SCOPED, type SessionScopedMixin } from '../../../policy/mixin.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
 
 it('reads the output inside the running command', async () => {
@@ -381,6 +383,52 @@ it('gives a policy installed during cache sizing a full stat', async () => {
     ])
   } finally {
     lookup.mockRestore()
+    await ws.close()
+  }
+})
+
+it('gives a policy installed during a session scope check a full stat', async () => {
+  const vfs = new SparseVFS()
+  const ws = new Workspace({ '/m': vfs })
+  const seen: (number | null)[] = []
+  const observer: Policy = {
+    postVfs(ctx) {
+      if (
+        ctx.call.name === 'stat' &&
+        ctx.path.virtual === '/m/empty' &&
+        ctx.result instanceof FileStat
+      )
+        seen.push(ctx.result.nlink)
+      return null
+    },
+  }
+  let installed = false
+  const dormant: Policy & SessionScopedMixin = {
+    [SESSION_SCOPED]: true,
+    async wantsFor(method) {
+      if (method === 'postVfs' && !installed && vfs.stats.some(([, mask]) => mask === BASIC)) {
+        // The host adds an observer while this scope check is suspended.
+        installed = true
+        await Promise.resolve().then(() => {
+          ws.policies.add(observer)
+        })
+      }
+      return false
+    },
+    postVfs() {
+      return null
+    },
+  }
+  ws.policies.add(dormant)
+  try {
+    const result = await ws.shell('stat -c %n /m/empty')
+    expect([result.exitCode, result.stdoutText]).toEqual([0, '/m/empty\n'])
+    expect(seen).toEqual([3])
+    expect(vfs.stats).toEqual([
+      ['empty', BASIC],
+      ['empty', MetadataFields.ALL],
+    ])
+  } finally {
     await ws.close()
   }
 })

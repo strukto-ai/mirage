@@ -3141,23 +3141,26 @@ class Dispatcher:
         await self._date_made(caller, mount, made, failed=False)
         if name not in CALLS:
             result = self._custom_answer(call, mount, result)
-        # A policy may start observing this session during the lookup,
-        # cache sizing or namespace overlay. Recheck at the policy boundary.
         if (
             call.projected
             and name in ("stat", "read_tree")
             and result is not None
-            and await registry.policies.wants_for(
-                "post_vfs", _session_id(caller)
-            )
         ):
-            call.metadata_fields = MetadataFields.ALL
-            # Decline a held level so every child is admitted again.
-            result = (
-                self._filter(call, await self._call(call, mount, None))
-                if name == "stat"
-                else None
-            )
+            # A scoped policy can suspend this check. A new observer may
+            # have joined after wants_for took its snapshot.
+            policies = registry.policies
+            generation = policies.generation
+            if (
+                await policies.wants_for("post_vfs", _session_id(caller))
+                or policies.generation != generation
+            ):
+                call.metadata_fields = MetadataFields.ALL
+                # Decline a held level so every child is admitted again.
+                result = (
+                    self._filter(call, await self._call(call, mount, None))
+                    if name == "stat"
+                    else None
+                )
         result = await boundary.complete(mark, call.path, call.write, result)
         if name in DISPATCH_READ_OPS or name in READ_SHORTCUT_OPS:
             if (

@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+
 import pytest
 
 from mirage.cache.file.config import CacheConfig
@@ -26,6 +28,7 @@ from mirage.errors.fs import eacces, enoent
 from mirage.io import IOResult
 from mirage.policy import Policy
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.mixin import SessionScopedMixin
 from mirage.types import (
     FileRead,
     FileStat,
@@ -415,6 +418,47 @@ async def test_policy_installed_during_cache_sizing_sees_full_stat(
         return [None] * len(paths)
 
     monkeypatch.setattr(CacheManager, "cached_sizes", lookup)
+    try:
+        result = await ws.shell("stat -c %n /m/empty")
+        assert (result.exit_code, result.stdout) == (0, b"/m/empty\n")
+        assert seen == [3]
+        assert vfs.stats == [("empty", _BASIC), ("empty", MetadataFields.ALL)]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_policy_installed_during_session_scope_check_sees_full_stat():
+    vfs = _SparseVFS()
+    ws = Workspace({"/m": vfs})
+    seen = []
+    installed = False
+
+    class Observe(Policy):
+        async def post_vfs(self, ctx):
+            if ctx.call.name == "stat" and ctx.path.virtual == "/m/empty":
+                seen.append(ctx.result.nlink)
+
+    class Dormant(Policy, SessionScopedMixin):
+        async def wants_for(self, method, session_id):
+            nonlocal installed
+            if (
+                method == "post_vfs"
+                and not installed
+                and any(mask == _BASIC for _, mask in vfs.stats)
+            ):
+                # The host adds an observer while this scope check is suspended.
+                installed = True
+                asyncio.get_running_loop().call_soon(
+                    ws.policies.add, Observe()
+                )
+                await asyncio.sleep(0)
+            return False
+
+        async def post_vfs(self, ctx):
+            return None
+
+    ws.policies.add(Dormant())
     try:
         result = await ws.shell("stat -c %n /m/empty")
         assert (result.exit_code, result.stdout) == (0, b"/m/empty\n")
