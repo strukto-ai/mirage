@@ -452,6 +452,19 @@ async function lifecycle(at: string): Promise<void> {
     ['invalid state', 'Cannot create an issue in a duplicate state.'],
     ['missing duplicate relation', null],
   ])
+  const whole =
+    'Variable "$input.estimate" got invalid value; Int cannot represent non-integer value.'
+  for (const estimate of ['100', 2.5, true]) {
+    const input = { teamId: 'team_web', title: 'Refused', estimate }
+    const mutation =
+      'mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success } }'
+    const made = await rawGraphql(at, { query: mutation, variables: { input } })
+    eq(
+      `${JSON.stringify(estimate)} is no estimate`,
+      [errorOf(made.body), ...(await put('iss_life', { estimate }))],
+      [whole, whole],
+    )
+  }
   const create = async (stateId: string | null): Promise<JsonValue[]> => {
     const reply = await rawGraphql(at, {
       query: 'mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { id } } }',
@@ -543,6 +556,40 @@ async function lifecycle(at: string): Promise<void> {
     ['st_web_todo2', 'st_web_prog'],
     ['st_web_prog', 'st_web_review'],
   ])
+
+  const ahead = '2026-11-20T09:00:00.000Z'
+  await load({
+    issues: [{ ...tie, id: 'iss_ahead', identifier: 'WEB-93' }],
+    issueHistories: [
+      { ...past('iss_ahead', 'h_ahead', '01', 'st_web_todo2', 'st_web_prog'), createdAt: ahead },
+    ],
+  })
+  await put('iss_ahead', { stateId: 'st_web_review' })
+  eq(
+    'a move is never older than the one before it, even one dated past the clock',
+    [await moves(at, 'iss_ahead'), await put('iss_ahead', { stateId: 'st_web_done' })],
+    [
+      [
+        ['st_web_todo2', 'st_web_prog'],
+        ['st_web_prog', 'st_web_review'],
+      ],
+      [null, ahead, ahead, null],
+    ],
+  )
+  const copy = { issueId: 'iss_ahead', relatedIssueId: 'iss_web_1', type: 'duplicate' }
+  const linked = obj(
+    data(await ask(at, 'CreateIssueRelation', { input: copy })).issueRelationCreate,
+  )
+  const doubled = await read('iss_ahead')
+  await ask(at, 'DeleteIssueRelation', { id: field(obj(linked.issueRelation), 'id') })
+  eq(
+    'nor is one a duplicate relation makes or undoes',
+    [doubled, await read('iss_ahead')],
+    [
+      [null, ahead, null, ahead],
+      [null, ahead, ahead, null],
+    ],
+  )
 }
 
 // A world that starts at an epoch: its writes are made then, and come after the

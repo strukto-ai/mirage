@@ -472,6 +472,20 @@ async function holderOf(ctx: Parameters<Op>[0]): Promise<User | undefined> {
 const stampOf = (ctx: Parameters<Op>[0]): string =>
   ctx.clock.running || ctx.clock.pinned ? ctx.clock.nowIso() : WRITE_STAMP
 
+// A write's time to an issue, never before its last move: a world's rows or a
+// clock set back may date one later than now, where Linear's time only runs on.
+function stampAfterMoves(ctx: Ctx, issueId: string): string {
+  const stamp = stampOf(ctx)
+  const last = one<{ createdAt: string | null }>(
+    ctx.sql,
+    'SELECT createdAt FROM IssueHistory WHERE tenant = ? AND issueId = ? ' +
+      'ORDER BY julianday(createdAt) DESC LIMIT 1',
+    ctx.tenant,
+    issueId,
+  )?.createdAt
+  return last && Date.parse(last) > Date.parse(stamp) ? last : stamp
+}
+
 // The state an issue is in, for its history: the id a read renders, and
 // none for a stored value that is no id. Unlike refValue it never raises on
 // a list or dict the inbox kept, so recording a move cannot fail the write
@@ -668,7 +682,13 @@ function defaultStateOf(ctx: Ctx, teamId: string): string | null {
 
 function estimateRefusal(input: Record<string, JsonValue>): Reply | null {
   const { estimate } = input
-  if (typeof estimate !== 'number' || (estimate >= 0 && estimate <= 64)) return null
+  if (estimate === undefined || estimate === null) return null
+  if (typeof estimate !== 'number' || !Number.isInteger(estimate)) {
+    return errorsReply(
+      'Variable "$input.estimate" got invalid value; Int cannot represent non-integer value.',
+    )
+  }
+  if (estimate >= 0 && estimate <= 64) return null
   const bound = estimate < 0 ? 'less than 0' : 'greater than 64'
   return errorsReply('Argument Validation Error', `estimate must not be ${bound}.`)
 }
@@ -707,7 +727,6 @@ export const issueCreate: Op = async (ctx, vars) => {
     isNaturalString,
   )
   const priority = stage(raw, 'priority', input.priority ?? null, isNaturalInt)
-  const estimate = stage(raw, 'estimate', input.estimate ?? null, isNaturalInt)
   const refIds: Record<string, string | null> = {}
   for (const key of CREATE_REFS) {
     refIds[key] = stage(raw, key, input[key] ?? null, isNaturalString) as string | null
@@ -743,7 +762,7 @@ export const issueCreate: Op = async (ctx, vars) => {
     title as string | null,
     description as string | null,
     priority as number | null,
-    estimate as number | null,
+    (input.estimate ?? null) as number | null,
     writeRaw(raw),
     issueUrl(ctx, identifier, typeof title === 'string' ? title : ''),
     stamp,
@@ -799,7 +818,7 @@ export const issueUpdate: Op = async (ctx, vars) => {
   )
     return errorsReply('missing duplicate relation')
   const raw = readRaw(row.raw)
-  const stamp = stampOf(ctx)
+  const stamp = stampAfterMoves(ctx, row.id)
   const sets = ['updatedAt = ?']
   const values: SQLInputValue[] = [stamp]
   for (const key of UPDATABLE) {
@@ -1099,7 +1118,7 @@ export const createRelation: Op = async (ctx, vars) => {
     }
     const raw = readRaw(source.raw)
     delete raw.stateId
-    const stamp = stampOf(ctx)
+    const stamp = stampAfterMoves(ctx, source.id)
     changeOne(
       ctx.sql,
       'UPDATE Issue SET stateId = ?, raw = ?, updatedAt = ? WHERE tenant = ? AND id = ?',
@@ -1125,7 +1144,7 @@ export const deleteRelation: Op = async (ctx, vars) => {
     if (source !== null) {
       const raw = readRaw(source.raw)
       delete raw.stateId
-      const stamp = stampOf(ctx)
+      const stamp = stampAfterMoves(ctx, source.id)
       changeOne(
         ctx.sql,
         'UPDATE Issue SET stateId = ?, raw = ?, updatedAt = ? WHERE tenant = ? AND id = ?',
