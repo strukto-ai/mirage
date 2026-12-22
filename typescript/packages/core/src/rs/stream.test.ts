@@ -92,11 +92,13 @@ describe('stream lifetime', () => {
 
   it('respects each module recycling threshold after asynchronous readiness', async () => {
     for (const recycle of [1, 128 * 1024 * 1024]) {
-      const module = new Streams(compiledModule(), recycle)
+      const module = new Streams(compiledModule, recycle)
+      expect(module.needsCompilation).toBe(true)
       const stream = module.openSync('base64', DECODE, false)
       const original = instance(stream)
       memory(stream).grow(513)
       stream.close()
+      expect(module.needsCompilation).toBe(false)
       await module.ready()
       const next = module.openSync('base64', DECODE, false)
       expect(instance(next) === original).toBe(recycle > 64 * 1024 * 1024)

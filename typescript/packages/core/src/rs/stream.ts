@@ -16,7 +16,8 @@ import MIRAGE_RS_WASM, { AHEAD } from '#mirage-rs-wasm'
 import { CHUNK_SIZE, chunks } from '../io/cooperative.ts'
 import { SEALED } from '../io/pipe.ts'
 import type { util } from 'zod'
-import { YieldBudget } from '../io/yield_budget.ts'
+import { turnAfterSetup, YieldBudget } from '../io/yield_budget.ts'
+import { hasAborted, makeAbortError } from '../utils/abort.ts'
 import { concat } from '../utils/bytes.ts'
 import { StreamRefusal } from './errors.ts'
 import { getLogger } from '../utils/log.ts'
@@ -118,6 +119,10 @@ export class StreamModule {
     readonly recycle = RECYCLE_BYTES,
   ) {}
 
+  get needsCompilation(): boolean {
+    return typeof this.source === 'function' && this.compiled === undefined
+  }
+
   compiledModule(): WebAssembly.Module {
     this.compiled ??= compileSync(this.source)
     return this.compiled
@@ -215,6 +220,24 @@ const MAIN = new StreamModule(MIRAGE_RS_WASM)
 // instances as it loads, before any synchronous utility (a profile's
 // validation) opens a stream.
 if (AHEAD) await MAIN.ready()
+
+/**
+ * A synchronous option scan can load and compile the whole module on Node.
+ * Take a timer turn before opening the matcher only if this scan compiled it.
+ * Run the checkpoint outside the option handler so aborts stay aborts.
+ */
+export function streamCompilationCheckpoint(
+  signal?: AbortSignal,
+): (() => Promise<void>) | undefined {
+  if (!MAIN.needsCompilation) return
+  if (hasAborted(signal)) throw makeAbortError(signal)
+  return async () => {
+    if (hasAborted(signal)) throw makeAbortError(signal)
+    if (MAIN.needsCompilation) return
+    await turnAfterSetup()
+    if (hasAborted(signal)) throw makeAbortError(signal)
+  }
+}
 
 /**
  * The compiled module, for the page to hand the workers it starts without a

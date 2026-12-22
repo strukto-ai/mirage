@@ -76,6 +76,11 @@ export async function runFirst(): Promise<void> {
   }
 }
 
+/** Service due timers before more setup, preserving a started job's first slice. */
+export function turnAfterSetup(): Promise<void> | undefined {
+  if (firstRuns === 0) return turn('timer')
+}
+
 /**
  * A per-consumer time budget between opportunities for timers and
  * cancellation. `check` runs beside the signal, for a deadline it does not

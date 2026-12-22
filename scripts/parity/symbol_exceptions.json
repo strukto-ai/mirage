@@ -351,6 +351,7 @@
     "movableFinalizer": "Closes the stream of a collected cached matcher; Python releases native streams by reference counting.",
     "RECYCLE_BYTES": "Linear memory never shrinks, so a grown instance is dropped past this size; the wasm instance loader; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, size or recycle.",
     "bytesAt": "Copies bytes out of linear memory; the wasm instance loader; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, size or recycle.",
+    "streamCompilationCheckpoint": "Node can synchronously compile Wasm while scanning options. Python imports a native extension.",
     "compiledModule": "Hands the compiled module to the browser workers a page starts without a copy; Python imports mirage-rs as a native PyO3 module, so it has no module to compile or share.",
     "adoptModule": "Runs a browser worker on the module its page compiled; Python imports mirage-rs as a native PyO3 module, so it has no module to compile or share.",
     "open": "Shares Wasm argument allocation between asynchronous and synchronous stream openers; Python constructs the native stream directly.",
@@ -1272,6 +1273,7 @@
     "task_turn": "Spends the running asyncio task's budget at the dispatcher, where a command's ops meet; TypeScript has no task identity, so guardDispatch and treeWalk each own a budget per command."
    },
    "typescript_only": {
+    "turnAfterSetup": "Services timers after synchronous Wasm setup while preserving a started job’s first slice. Python loads a native extension.",
     "YIELD_INTERVAL": "TypeScript has no GIL and yields on a fixed interval; Python derives its interval from the GIL switch interval (YIELD_SWITCHES)."
    }
   },

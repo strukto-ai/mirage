@@ -42,7 +42,7 @@ import { exitCodeFor } from '../grep_scan.ts'
 import { nameEnd, type GrepFlags } from '../grep_binary.ts'
 import { openGrep, streamConfig, streamInput } from '../grep_stream.ts'
 import { OutputStream } from '../../../io/stream.ts'
-import type { OpenStream } from '../../../rs/stream.ts'
+import { type OpenStream, streamCompilationCheckpoint } from '../../../rs/stream.ts'
 import type { LineRegex } from '../../../rs/regex.ts'
 import { excludedBy, fileAdmitted, dirAdmitted, parseFileGlobs } from '../grep_select.ts'
 import { resolveSource } from '../utils/stream.ts'
@@ -284,6 +284,7 @@ export async function grepGeneric(
   // GNU refuses a bad option value in its option loop, before it looks for a
   // pattern.
   let f: GrepFlags
+  const afterScan = streamCompilationCheckpoint(ctx.signal)
   try {
     f = parseFlags(fl)
   } catch (error) {
@@ -291,6 +292,7 @@ export async function grepGeneric(
     const exitCode = error instanceof UsageError ? error.exitCode : 2
     return [null, new IOResult({ exitCode, stderr: ENC.encode(error.message + '\n') })]
   }
+  if (afterScan !== undefined) await afterScan()
   const inline = binding?.lookup === 'grouped' && !f.invert ? inlinePatterns(texts, fl) : null
   const resolution = await resolvePattern(name, texts, fl, stream)
   if (resolution.error !== null || resolution.pattern === null)

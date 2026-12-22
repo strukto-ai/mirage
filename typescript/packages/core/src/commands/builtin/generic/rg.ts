@@ -40,6 +40,7 @@ import { FlagView, flagOccurrences } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { byteView, decodeText, encodeText, textView } from '../../../shell/bytes.ts'
 import { scanned } from '../../../rs/scan.ts'
+import { streamCompilationCheckpoint } from '../../../rs/stream.ts'
 import { inlinePatterns, resolvePattern } from '../grep_pattern.ts'
 import {
   compiledHints,
@@ -585,7 +586,9 @@ export async function rgGeneric(
   let read = stream
   stream = stdinStream((path) => read(path), stdin, paths.length === 0)
   const fl = new FlagView(ctx.flags, specOf('rg'))
+  const afterScan = streamCompilationCheckpoint(ctx.signal)
   const f = parseFlags(fl)
+  if (afterScan !== undefined) await afterScan()
   const listing = rgTypeListing(f)
   if (listing !== null) return listing
   const types = new FileTypes(f.typeChanges, f.typeSelections)
