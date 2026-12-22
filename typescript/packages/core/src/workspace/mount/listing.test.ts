@@ -651,6 +651,9 @@ describe('a window', () => {
 class Keys extends BaseVFS {
   override readonly name: string = 'keys'
   override readonly sizesAlwaysKnown = true
+  override reusesListingStats(): boolean {
+    return true
+  }
   override readonly handed = { read: ['entry'] } as const
   readonly calls: [string, string][] = []
 
@@ -723,7 +726,9 @@ it.each(['partial', 'window', 'unsized', 'retired'])(
   async (kind) => {
     const keys = new Keys(new Map([['f', ENC.encode('aa')]]))
     const ws = new Workspace({ '/k': keys }, { index: { ttl: 0 } })
+    let listings = 0
     keys.readdir = async () => {
+      listings++
       if (kind === 'retired') await ws.mount('/k').indexStore.invalidateMissing(['/k/new'])
       const row = new FileStat({
         name: 'f',
@@ -740,6 +745,7 @@ it.each(['partial', 'window', 'unsized', 'retired'])(
       const result = await ws.shell('find /k -maxdepth 1 -type f -size 2c')
       expect([result.exitCode, new TextDecoder().decode(result.stdout)]).toEqual([0, '/k/f\n'])
       expect(keys.calls).toEqual([['stat', 'f']])
+      expect(listings).toBe(kind === 'retired' ? 2 : 1)
     } finally {
       await ws.close()
     }

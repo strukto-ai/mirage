@@ -134,6 +134,10 @@ export class S3VFS extends BaseVFS<S3Accessor> {
     return s3WalkTree(this.accessor, path, handed?.limit)
   }
 
+  override reusesListingStats(): boolean {
+    return this.stat === S3VFS.prototype.stat
+  }
+
   override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
     return s3Readdir(this.accessor, path, handed?.limit)
   }

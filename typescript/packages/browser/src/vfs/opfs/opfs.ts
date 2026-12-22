@@ -172,6 +172,10 @@ export class OPFSVFS extends BaseVFS {
 
   override readonly local: boolean = true
 
+  override reusesListingStats(): boolean {
+    return this.stat === OPFSVFS.prototype.stat
+  }
+
   override readdir(path: PathSpec): Promise<FileStat[]> {
     return opfsReaddir(this.accessor, path)
   }

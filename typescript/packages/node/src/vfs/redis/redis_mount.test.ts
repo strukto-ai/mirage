@@ -67,6 +67,28 @@ describe.skipIf(skip)('RedisVFS as mount', () => {
     expect(scans.mock.lastCall).toEqual(['/a/'])
   })
 
+  it('checks inferred directories on a walk but reuses file rows', async () => {
+    await vfs.store.setFile('/missing/note', new Uint8Array([1]))
+    await vfs.store.addDir('/real')
+    await vfs.store.setFile('/real/note', new Uint8Array([1]))
+    const rows = await vfs.readdir(PathSpec.fromStrPath('/'))
+    expect(rows.map((row) => row.name)).toEqual(['missing', 'real'])
+    await expect(vfs.stat(PathSpec.fromStrPath('/missing'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+
+    const scans = vi.spyOn(vfs.store, 'scanPaths')
+    const dirs = await ws.shell('find /data -maxdepth 1 -type d')
+    expect(scans.mock.calls).toEqual([['/']])
+    expect(dirs.exitCode).toBe(0)
+    expect(DEC.decode(dirs.stdout)).toBe('/data\n/data/real\n')
+    const stat = vi.spyOn(vfs.store, 'statAt')
+    const files = await ws.shell('find /data/real -maxdepth 1 -type f')
+    expect(files.exitCode).toBe(0)
+    expect(DEC.decode(files.stdout)).toBe('/data/real/note\n')
+    expect(stat).not.toHaveBeenCalledWith('/real/note')
+  })
+
   it('tee writes to Redis then cat reads it back', async () => {
     await ws.shell('echo "hello world" | tee /data/hello.txt')
     const result = await ws.shell('cat /data/hello.txt')

@@ -1703,7 +1703,7 @@ export class MountEntry {
     listed: readonly FileStat[] | DirListing,
     refill: string | null,
     generation?: number,
-  ): Promise<Map<string, FileStat> | null> {
+  ): Promise<Map<string, FileStat> | string[] | null> {
     const listing = listed instanceof DirListing ? listed : new DirListing({ entries: listed })
     const accepted = await publishListing(
       index,
@@ -1712,7 +1712,8 @@ export class MountEntry {
       refill,
       () => this.cacheManager?.generation === generation,
     )
-    if (!accepted || listing.partial || listing.window) return null
+    if (!accepted) return null
+    let reusable = !listing.partial && !listing.window
     const found = new Map<string, FileStat>()
     for (const row of listing.entries) {
       if (
@@ -1723,9 +1724,13 @@ export class MountEntry {
         found.has(row.name)
       )
         return null
-      const stat = this.vfs.listedStat(row)
-      if (stat === null) return null
-      found.set(row.name, stat)
+      if (reusable && this.vfs.listedStat(row) === null) reusable = false
+      found.set(row.name, row)
+    }
+    if (!reusable) {
+      // Keep the single listing, but let the dispatcher stat each child.
+      const base = rstripSlash(scope.virtual)
+      return Array.from(found.keys(), (name) => `${base}/${name}`)
     }
     return found
   }
@@ -1931,7 +1936,7 @@ export class MountEntry {
       const limit = kwargs.limit as number | undefined
       const advice = kwargs[WALK_REMAINING_DEPTH]
       if (this.index.ttl > 0) return this.level(scope.virtual, limit, advice, access)
-      if (this.revisions.size > 0) return null
+      if (this.revisions.size > 0 || !this.vfs.reusesListingStats()) return null
       // Keep the normal listing lock and limits, returning the fetched
       // rows to this walk even when the index expires them immediately.
       name = 'readdir'

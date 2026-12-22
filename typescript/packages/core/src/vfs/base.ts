@@ -426,6 +426,15 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return Promise.reject(enotsup(this.name, 'readdir', path))
   }
 
+  /**
+   * Whether a zero-TTL walk may use listing rows in place of stat.
+   * Opt in only when skipping per-child stat calls preserves their
+   * metadata and errors. Individual rows can still decline in listedStat.
+   */
+  reusesListingStats(): boolean {
+    return false
+  }
+
   /** Return the same row if it answers stat, or null to ask the backend. Mirrors Python's `listed_stat`. */
   listedStat(row: FileStat): FileStat | null {
     if (row.size === null && row.type === FileType.FILE && this.sizesAlwaysKnown) return null

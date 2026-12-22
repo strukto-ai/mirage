@@ -24,7 +24,7 @@ import { type WalkDeclinedError, WalkLimitError } from '../../errors/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
-import type { LinkView, MountView } from '../../view/types.ts'
+import { type LinkView, type MountView, WalkRows } from '../../view/types.ts'
 import { CycleError } from '../../utils/path.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import { LISTINGS_HELD, WALK_ROWS } from './constants.ts'
@@ -425,7 +425,8 @@ function answerable(path: PathSpec): boolean {
 
 /** Only a listing that reached its limit may omit rows. */
 function cutoff(rows: Map<string, FileStat>, limit: number | undefined): number | undefined {
-  return limit !== undefined && rows.size >= limit ? limit : undefined
+  const count = rows instanceof WalkRows && rows.names !== undefined ? rows.names.length : rows.size
+  return limit !== undefined && count >= limit ? limit : undefined
 }
 
 function needsMore(bound: number | undefined, limit: number | undefined): boolean {
@@ -652,7 +653,10 @@ async function level(
     return null
   }
   if (found === null) return null
-  const rows = new Map<string, FileStat>()
+  if (found instanceof WalkRows && found.names !== undefined)
+    return [found, found.names, cutoff(found, limit)]
+  const rows =
+    found instanceof WalkRows ? new WalkRows(new Map(), found.current) : new Map<string, FileStat>()
   let names: Set<string> | undefined
   for (const [key, row] of found) {
     const slash = key.indexOf('/')
@@ -816,7 +820,7 @@ export function treeWalk<D, S>(
         answer = await level(readTree, path, limit, remainingDepth)
         levels.set(virtual, answer)
       }
-      if (answer != null) {
+      if (answer != null && (!(answer[0] instanceof WalkRows) || answer[0].current())) {
         const [rows, names] = answer
         const base = rstripSlash(virtual) + '/'
         return Array.from(names ?? rows.keys(), (name) => base + name) as D
@@ -834,8 +838,11 @@ export function treeWalk<D, S>(
     }
     if (answerable(path)) {
       const cut = virtual.lastIndexOf('/')
-      const row = levels.get(virtual.slice(0, cut) || '/')?.[0].get(virtual.slice(cut + 1))
-      if (row !== undefined) return row as S
+      const rows = levels.get(virtual.slice(0, cut) || '/')?.[0]
+      if (rows !== undefined && (!(rows instanceof WalkRows) || rows.current())) {
+        const row = rows.get(virtual.slice(cut + 1))
+        if (row !== undefined) return row as S
+      }
     }
     return stat(path, nofollow)
   }

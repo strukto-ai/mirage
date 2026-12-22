@@ -32,6 +32,7 @@ from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import NULL_INDEX, IndexCacheStore, IndexConfig
 from mirage.cache.index.scope import command_scope
 from mirage.cache.staged.stage import Stage
+from mirage.commands.builtin.utils.links import mount_view
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
 from mirage.context import (
@@ -114,6 +115,7 @@ from mirage.workspace.dispatcher.dispatcher import (
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
 from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.mount.spec import Mount
+from mirage.workspace.planner.walk import dispatched_read_tree, tree_walk
 from mirage.workspace.session import SessionState
 from tests.fixtures.vfs_io import (
     BatchedRAM,
@@ -3489,6 +3491,44 @@ async def test_zero_ttl_walk_keeps_each_post_vfs_decision():
     assert result.stdout == b""
     assert result.exit_code == 2
     assert b"Permission denied" in result.stderr
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["during", "after"])
+async def test_zero_ttl_walk_rechecks_policy_added_to_a_listing(when):
+    seen = []
+
+    class JudgeStats(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> Action | None:
+            if ctx.call.name in {"readdir", "stat"}:
+                seen.append((ctx.call.name, ctx.path.virtual))
+            return Deny("blocked") if ctx.call.name == "stat" else None
+
+    ram = RAMVFS()
+    ram._store.files["/a"] = b"hello"
+    with Workspace({"/r": ram}) as ws:
+        original = ram.readdir
+
+        async def listing(path: PathSpec) -> list[FileStat]:
+            rows = await original(path)
+            ram.readdir = original
+            ws.policies.add(JudgeStats())
+            return rows
+
+        if when == "during":
+            ram.readdir = listing
+        files = ws.vfs
+        read_tree = dispatched_read_tree(
+            files.dispatch, mount_view(files), None, False
+        )
+        readdir, stat = tree_walk(read_tree, files.readdir, files.stat, False)
+        assert await readdir(_path("/r")) == ["/r/a"]
+        if when == "after":
+            ws.policies.add(JudgeStats())
+        with pytest.raises(PolicyDenied):
+            await stat(_path("/r/a"))
+    expected = [("readdir", "/r")] if when == "during" else []
+    assert seen == [*expected, ("stat", "/r/a")]
 
 
 class SeenReads(Policy):

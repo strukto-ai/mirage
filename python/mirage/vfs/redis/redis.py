@@ -48,6 +48,7 @@ from mirage.types import (
     CapacityResult,
     FileRead,
     FileStat,
+    FileType,
     PathSpec,
     VFSName,
 )
@@ -106,8 +107,19 @@ class RedisVFS(BaseVFS):
             partial(_count, self.accessor),
         )
 
+    @property
+    def reuses_listing_stats(self) -> bool:
+        return getattr(self.stat, "__func__", None) is RedisVFS.stat
+
     async def readdir(self, path: PathSpec) -> list[FileStat]:
         return await _readdir(self.accessor, path)
+
+    def listed_stat(self, row: FileStat) -> FileStat | None:
+        # A descendant key alone can imply a directory in readdir.
+        # Only stat verifies membership in the directory set.
+        if row.type is FileType.DIRECTORY:
+            return None
+        return super().listed_stat(row)
 
     async def read(
         self,

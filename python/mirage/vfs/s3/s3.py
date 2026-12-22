@@ -149,6 +149,10 @@ class S3VFS(BaseVFS):
             return str(client.meta.endpoint_url)
         return _declared_endpoint(self.config)
 
+    @property
+    def reuses_listing_stats(self) -> bool:
+        return getattr(self.stat, "__func__", None) is S3VFS.stat
+
     async def readdir(
         self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:

@@ -170,6 +170,10 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     return sqlReadTree(this.accessor, path, handed?.limit)
   }
 
+  override reusesListingStats(): boolean {
+    return this.stat === SqlVFS.prototype.stat
+  }
+
   override readdir(path: PathSpec): Promise<FileStat[]>
   override readdir(path: PathSpec, handed?: ReadDirOptions): Promise<FileStat[] | DirListing>
   override readdir(path: PathSpec, handed?: ReadDirOptions): Promise<FileStat[] | DirListing> {

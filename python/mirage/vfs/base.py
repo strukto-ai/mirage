@@ -402,6 +402,15 @@ class BaseVFS:
         """
         raise enotsup(self.name, "readdir", path)
 
+    @property
+    def reuses_listing_stats(self) -> bool:
+        """Whether a zero-TTL walk may use listing rows in place of stat.
+
+        Opt in only when skipping per-child stat calls preserves their
+        metadata and errors. Individual rows can still decline in listed_stat.
+        """
+        return False
+
     def listed_stat(self, row: FileStat) -> FileStat | None:
         """Return the same row if it answers stat, or None to ask the backend.
 

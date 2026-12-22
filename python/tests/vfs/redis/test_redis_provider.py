@@ -13,11 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import os
+from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
 
-from mirage.types import MountMode
+from mirage.types import MountMode, PathSpec
 from mirage.vfs.redis import RedisVFS
 from mirage.workspace import Workspace
 
@@ -55,6 +56,30 @@ async def test_echo_and_cat(ws):
     await _run(ws, "echo hello > /data/hello.txt")
     result = await _run(ws, "cat /data/hello.txt")
     assert result == "hello\n"
+
+
+@pytest.mark.asyncio
+async def test_walk_checks_inferred_directories_but_reuses_file_rows(ws):
+    vfs = ws.mount("/data").vfs
+    store = vfs.accessor.store
+    await store.set_file("/missing/note", b"x")
+    await store.add_dir("/real")
+    await store.set_file("/real/note", b"x")
+    rows = await vfs.readdir(PathSpec.from_str_path("/"))
+    assert [row.name for row in rows] == ["missing", "real"]
+    with pytest.raises(FileNotFoundError):
+        await vfs.stat(PathSpec.from_str_path("/missing"))
+
+    with patch.object(store, "scan_paths", wraps=store.scan_paths) as scans:
+        result = await ws.shell("find /data -maxdepth 1 -type d")
+        scans.assert_called_once_with("/")
+    assert result.exit_code == 0
+    assert result.stdout == b"/data\n/data/real\n"
+    with patch.object(store, "stat_at", wraps=store.stat_at) as stat:
+        result = await ws.shell("find /data/real -maxdepth 1 -type f")
+        assert result.exit_code == 0
+        assert result.stdout == b"/data/real/note\n"
+        assert all(args[0] != "/real/note" for args, _ in stat.call_args_list)
 
 
 @pytest.mark.asyncio

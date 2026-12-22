@@ -171,7 +171,7 @@ import { WRITE_EFFECTS } from '../../vfs/constants.ts'
 import { Effect, Target, type VfsCall } from '../../vfs/types.ts'
 import { mergeReaddir, namespaceListing } from '../../view/namespace_view.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
-import type { OpKwargs, SessionAccess } from '../../view/types.ts'
+import { type OpKwargs, type SessionAccess, WalkRows } from '../../view/types.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
 import { keepsVersions } from '../mount/write_policy.ts'
@@ -1682,6 +1682,10 @@ export class Dispatcher {
           owner.vfs.callMachine() ?? undefined,
         )
       : this.boundary(owner)
+    const levelGeneration =
+      name === 'read_tree' && kwargs?.level === true && owner !== null && owner.index.ttl <= 0
+        ? this.policies.generation
+        : undefined
     if (owner !== null) {
       const across = this.copyTarget(call, owner)
       if (across === null) await this.refuseCrossMount(call, owner)
@@ -1766,7 +1770,18 @@ export class Dispatcher {
         ),
         new IOResult(),
       ]
-    const result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
+    let result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
+    if (levelGeneration !== undefined && result != null) {
+      // Check both the listing and each later child against current policy.
+      const current = () => this.policies.generation === levelGeneration
+      if (!current()) return [null, new IOResult()]
+      if (Array.isArray(result)) {
+        const names = result.map((entry: string) => entry.slice(entry.lastIndexOf('/') + 1))
+        result = new WalkRows(new Map(), current, names)
+      } else if (result instanceof Map) {
+        result = new WalkRows(result as Map<string, FileStat>, current)
+      }
+    }
     if (prune && result === null) throw walkDeclined(vfs.name, name, call.path)
     return [seenHeld(stage, call, unfollowed(call, result)), new IOResult()]
   }
@@ -4333,7 +4348,10 @@ export class Dispatcher {
    * overlay recorded at its path. Mirrors Python's Dispatcher._filter.
    */
   private filter(call: Call, result: unknown): unknown {
-    if (call.name === 'readdir' && Array.isArray(result)) {
+    if (
+      (call.name === 'readdir' || (call.name === 'read_tree' && call.kwargs?.level === true)) &&
+      Array.isArray(result)
+    ) {
       return spelledUnder(
         call,
         visibleEntries(

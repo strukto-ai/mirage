@@ -2674,7 +2674,7 @@ class MountEntry:
         listed: list[FileStat] | DirListing,
         refill: str | None,
         generation: int | None,
-    ) -> dict[str, FileStat] | None:
+    ) -> dict[str, FileStat] | list[str] | None:
         """Answer one zero-TTL walk from the rows its own readdir returned.
 
         Publish through the usual invalidation fence. The index expires
@@ -2700,8 +2700,9 @@ class MountEntry:
                 manager is None or manager.generation == generation
             ),
         )
-        if not accepted or listing.partial or listing.window:
+        if not accepted:
             return None
+        reusable = not listing.partial and not listing.window
         found: dict[str, FileStat] = {}
         for row in listing.entries:
             if (
@@ -2710,10 +2711,13 @@ class MountEntry:
                 or row.name in found
             ):
                 return None
-            stat = self.vfs.listed_stat(row)
-            if stat is None:
-                return None
-            found[row.name] = stat
+            if reusable and self.vfs.listed_stat(row) is None:
+                reusable = False
+            found[row.name] = row
+        if not reusable:
+            # Keep the single listing, but let the dispatcher stat each child.
+            base = scope.virtual.rstrip("/")
+            return [f"{base}/{name}" for name in found]
         return found
 
     async def _level(
@@ -3143,7 +3147,7 @@ class MountEntry:
             read_depth = kwargs.get("_read_depth")
             if self.index.ttl > 0:
                 return await self._level(virtual, limit, read_depth)
-            if self.revisions:
+            if self.revisions or not self.vfs.reuses_listing_stats:
                 return None
             # Use the normal listing path, including its lock and read
             # limits, but return the rows before the index expires them.

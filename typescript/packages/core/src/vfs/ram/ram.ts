@@ -94,6 +94,10 @@ export class RAMVFS extends BaseVFS {
     return ramReadTree(this.accessor, path, handed?.limit)
   }
 
+  override reusesListingStats(): boolean {
+    return this.stat === RAMVFS.prototype.stat
+  }
+
   override readdir(path: PathSpec): Promise<FileStat[]> {
     return ramReaddir(this.accessor, path)
   }

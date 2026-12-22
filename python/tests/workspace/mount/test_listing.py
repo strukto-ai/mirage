@@ -597,6 +597,7 @@ class Keys(BaseVFS):
 
     name = "keys"
     sizes_always_known = True
+    reuses_listing_stats = True
 
     def __init__(self, files: dict[str, bytes]) -> None:
         super().__init__()
@@ -669,7 +670,11 @@ async def test_zero_ttl_walk_checks_unreliable_rows_by_path(kind):
     keys = Keys({"f": b"aa"})
     ws = Workspace({"/k": keys}, index=IndexConfig(ttl=0))
 
+    listings = 0
+
     async def listed(path: PathSpec) -> DirListing:
+        nonlocal listings
+        listings += 1
         if kind == "retired":
             await ws.mount("/k").index_store.invalidate_missing(["/k/new"])
         row = FileStat(
@@ -684,6 +689,7 @@ async def test_zero_ttl_walk_checks_unreliable_rows_by_path(kind):
         result = await ws.shell("find /k -maxdepth 1 -type f -size 2c")
         assert (result.exit_code, await result.stdout_str()) == (0, "/k/f\n")
         assert keys.calls == [("stat", "f")]
+        assert listings == (2 if kind == "retired" else 1)
     finally:
         await ws.close()
 

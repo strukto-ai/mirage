@@ -18,6 +18,7 @@ import { bindCaller, type CallerDispatchFn, currentCaller } from '../../context/
 import type { Stage } from '../../cache/staged/stage.ts'
 import type { EntryGate } from '../../policy/types.ts'
 import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
+import { mountView } from '../../commands/builtin/utils/links.ts'
 import { Command } from '../../commands/config.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
@@ -34,6 +35,7 @@ import {
 } from '../../observe/context.ts'
 import { MountEntry } from '../mount/mount.ts'
 import { Mount } from '../mount/spec.ts'
+import { dispatchedReadTree, treeWalk } from '../planner/walk.ts'
 import { Unshared } from '../../cache/errors.ts'
 import { answered, Dispatcher } from './dispatcher.ts'
 import { WalkEvent } from '../../rs/namespace.ts'
@@ -4345,6 +4347,46 @@ it('keeps each postVfs decision on a zero-TTL walk', async () => {
     expect(result.stdoutText).toBe('')
     expect(result.exitCode).toBe(2)
     expect(DEC.decode(result.stderr)).toContain('Permission denied')
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each(['during', 'after'])('rechecks policy added %s a zero-TTL listing', async (when) => {
+  const seen: [string, string][] = []
+  const policy: Policy = {
+    postVfs(ctx) {
+      if (ctx.call.name === 'readdir' || ctx.call.name === 'stat')
+        seen.push([ctx.call.name, ctx.path.virtual])
+      return ctx.call.name === 'stat' ? { kind: 'deny', reason: 'blocked' } : null
+    },
+  }
+  const ram = new RAMVFS()
+  ram.store.files.set('/a', ENC.encode('hello'))
+  const ws = new Workspace({ '/r': ram })
+  try {
+    if (when === 'during') {
+      const original = ram.readdir.bind(ram)
+      ram.readdir = async (path) => {
+        const rows = await original(path)
+        ram.readdir = original
+        ws.policies.add(policy)
+        return rows
+      }
+    }
+    const files = ws.vfs
+    const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+    const [readdir, stat] = treeWalk(
+      readTree,
+      (path) => files.readdir(path),
+      (path) => files.stat(path),
+      false,
+    )
+    expect(await readdir(PathSpec.fromStrPath('/r'))).toEqual(['/r/a'])
+    if (when === 'after') ws.policies.add(policy)
+    await expect(stat(PathSpec.fromStrPath('/r/a'))).rejects.toMatchObject({ code: 'EACCES' })
+    const expected = when === 'during' ? [['readdir', '/r']] : []
+    expect(seen).toEqual([...expected, ['stat', '/r/a']])
   } finally {
     await ws.close()
   }

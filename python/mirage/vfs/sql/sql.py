@@ -192,6 +192,10 @@ class SqlVFS(BaseVFS):
         folder = "" if root == "/" else root
         return f"{self.name}:{self.accessor.driver.location}{folder}"
 
+    @property
+    def reuses_listing_stats(self) -> bool:
+        return getattr(self.stat, "__func__", None) is SqlVFS.stat
+
     @overload
     async def readdir(self, path: PathSpec) -> list[FileStat]: ...
 

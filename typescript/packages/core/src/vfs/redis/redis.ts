@@ -40,7 +40,7 @@ import { unlink as redisUnlink } from '../../core/redis/fs/unlink.ts'
 import { batchWrite as redisBatchWrite, write as redisWrite } from '../../core/redis/fs/write.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { CapacityResult, FileRead, FileStat, PathSpec, SetAttrFields } from '../../types.ts'
-import { VFSName } from '../../types.ts'
+import { FileType, VFSName } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { BaseVFS } from '../base.ts'
 import { charge, chargeBatch, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
@@ -131,8 +131,19 @@ export class RedisVFS extends BaseVFS {
     return redisReadTree(this.accessor, path, handed?.limit)
   }
 
+  override reusesListingStats(): boolean {
+    return this.stat === RedisVFS.prototype.stat
+  }
+
   override readdir(path: PathSpec): Promise<FileStat[]> {
     return redisReaddir(this.accessor, path)
+  }
+
+  override listedStat(row: FileStat): FileStat | null {
+    // A descendant key alone can imply a directory in readdir.
+    // Only stat verifies membership in the directory set.
+    if (row.type === FileType.DIRECTORY) return null
+    return super.listedStat(row)
   }
 
   override read(

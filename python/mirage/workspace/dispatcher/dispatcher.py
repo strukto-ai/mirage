@@ -197,7 +197,7 @@ from mirage.vfs.constants import WRITE_EFFECTS
 from mirage.vfs.types import Effect, Target, VfsCall
 from mirage.view.constants import WALK_REMAINING_DEPTH
 from mirage.view.namespace_view import merge_readdir, namespace_listing
-from mirage.view.types import _DirectoryReadDepth
+from mirage.view.types import WalkRows, _DirectoryReadDepth
 from mirage.workspace.dispatcher.constants import (
     CALLS,
     COPY_OPS,
@@ -2184,6 +2184,14 @@ class Dispatcher:
                 ),
                 IOResult(),
             )
+        policies = self._namespace.registry.policies
+        level_generation = (
+            policies.generation
+            if name == "read_tree"
+            and kwargs.get("level")
+            and mount.index.ttl <= 0
+            else None
+        )
         across = self._copy_target(call, mount)
         if across is None:
             await self._refuse_cross_mount(call, mount)
@@ -2271,6 +2279,19 @@ class Dispatcher:
         result = await self._perform(
             name, kwargs, caller, call, mount, boundary, mark
         )
+        if level_generation is not None and result is not None:
+            # A policy may have changed during the listing or before the
+            # walk asks for a child. Both must go through current policy.
+            def current() -> bool:
+                return policies.generation == level_generation
+
+            if not current():
+                return None, IOResult()
+            if isinstance(result, list):
+                names = [entry.rsplit("/", 1)[-1] for entry in result]
+                result = WalkRows({}, current, names)
+            elif isinstance(result, dict):
+                result = WalkRows(result, current)
         if prune and result is None:
             raise walk_declined(str(mount.vfs.name), name, call.path)
         return _seen_held(stage, call, _unfollowed(call, result)), IOResult()
@@ -5816,7 +5837,11 @@ class Dispatcher:
             call (_Call): the op that ran.
             result (Any): the backend's answer.
         """
-        if call.name == "readdir":
+        if call.name == "readdir" or (
+            call.name == "read_tree"
+            and call.kwargs.get("level")
+            and isinstance(result, list)
+        ):
             return _spelled_under(
                 call,
                 _visible_entries(
