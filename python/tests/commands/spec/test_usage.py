@@ -295,6 +295,11 @@ def test_read_fail_exit_ignores_anything_that_is_not_a_failed_read():
     assert read_fail_exit_code("sort", stale_write("/x")) == 1
 
 
+def test_a_failed_rg_never_answers_its_no_match():
+    assert read_fail_exit_code("rg", RuntimeError("transport")) == 2
+    assert read_fail_exit_code("rg", PermissionError("/locked")) == 2
+
+
 def test_read_fail_exit_line_reads_the_terminal_errno():
     # The cross-mount stream path only has the rendered line, and the
     # errno is its LAST field. A path is free to spell a strerror itself,

@@ -457,6 +457,7 @@
       "/db/team/old/z.txt": "nothing\n"
     },
     "cases": [
+      ["rg -l invoice /db", 0, ["/db/hit.txt"], ["rg: /db/other/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'", "rg: /db/team/old/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'"]],
       ["rg -l nothere /db", 1, [], ["rg: /db/other/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'", "rg: /db/team/old/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'"]]
     ]
   }

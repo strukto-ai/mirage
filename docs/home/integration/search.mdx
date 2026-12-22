@@ -325,6 +325,9 @@ metadata by naming the keyword parameters.
   ws.mount('/notes').registerCommands(notesRg)
   ```
   </CodeGroup>
+
+  Return exit code 2 when your own `rg` fails, as ripgrep does. Exit code 1
+  means no match, even with a message on stderr.
 </Accordion>
 
 ## Other ways to search

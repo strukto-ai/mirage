@@ -488,7 +488,7 @@ it.each([false, true])(
 it.each([
   ['--no-messages --messages', 'operand', 2, 'rg: /a/file: Not a directory\n'],
   ['--messages --no-messages', 'operand', 2, ''],
-  ['--no-messages', 'backend', 1, 'rg: search backend unavailable\n'],
+  ['--no-messages', 'backend', 2, 'rg: search backend unavailable\n'],
 ] as const)('handles native rg errors with %s (%s)', async (options, failure, status, message) => {
   const ws = new Workspace({ '/a': new RAMVFS(), '/b': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
@@ -1263,8 +1263,6 @@ describe('rg split over a nested mount', () => {
     expect([listed('/db'), listed('/db/team')]).toEqual([db, team])
   })
 
-  // An rg run that fails outright also exits 1, unlike one that only reports a
-  // bad ignore line.
   it("lets a nested mount's failed run outrank a match beside it", async () => {
     const ws = new Workspace(nestedRam(tree), { mode: MountMode.WRITE })
     try {
@@ -1277,7 +1275,7 @@ describe('rg split over a nested mount', () => {
         }),
       )
       const result = await ws.shell("rg -l 'invoice B' /db")
-      expect([result.exitCode, result.stdoutText]).toEqual([1, '/db/team/b.txt\n'])
+      expect([result.exitCode, result.stdoutText]).toEqual([2, '/db/team/b.txt\n'])
       expect(result.stderrText).toContain('backend down')
     } finally {
       await ws.close()
@@ -1296,7 +1294,10 @@ describe('rg split over a nested mount', () => {
     expect(calls.filter((call) => call === 'readdir /db/other').length).toBe(listed)
   })
 
-  it("lets a user rg's reported failure outrank a match beside it", async () => {
+  it.each([
+    [2, 2],
+    [1, 0],
+  ])("takes a user rg's status %i alone for whether it failed", async (code, status) => {
     const ws = new Workspace(nestedRam(tree), { mode: MountMode.WRITE })
     try {
       ws.mount('/db/team/old').registerCommands(
@@ -1307,15 +1308,37 @@ describe('rg split over a nested mount', () => {
           fn: () =>
             Promise.resolve([
               new Uint8Array(),
-              new IOResult({ exitCode: 1, stderr: new TextEncoder().encode('rg: backend down\n') }),
+              new IOResult({ exitCode: code, stderr: encodeText('rg: backend down\n') }),
             ]),
         }),
       )
       const result = await ws.shell("rg -l 'invoice B' /db")
       expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
-        1,
+        status,
         '/db/team/b.txt\n',
         'rg: backend down\n',
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('lets a refused nested rg outrank a match beside it', async () => {
+    const readOnly = new Mount(new RAMVFS(), { mode: MountMode.READ })
+    const ws = new Workspace(
+      { ...nestedRam(tree), '/db/team/old': readOnly },
+      { mode: MountMode.WRITE },
+    )
+    const builtin = generic('rg')
+    try {
+      ws.mount('/db/team/old').registerCommands(
+        registerCommand({ name: 'rg', spec: builtin.spec, vfs: null, fn: builtin.fn, write: true }),
+      )
+      const result = await ws.shell("rg -l 'invoice B' /db")
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        2,
+        '/db/team/b.txt\n',
+        'rg: read-only mount at /db/team/old/\n',
       ])
     } finally {
       await ws.close()
@@ -1373,33 +1396,62 @@ describe('rg split over a nested mount', () => {
     }
   })
 
-  it.each([
-    ['after', true],
-    ['before', false],
-  ])('counts a failure a user rg adds %s its output drains', async (_, drained) => {
+  it("leaves the builtin's answer where a user rg declines", async () => {
+    const files = {
+      '/db/hit.txt': 'invoice\n',
+      '/db/team/old/.ignore': '[\n',
+      '/db/team/old/plain.txt': 'other\n',
+    }
+    const ws = new Workspace(nestedRam(files), { mode: MountMode.WRITE })
+    try {
+      ws.mount('/db/team/old').registerCommands(
+        registerCommand({
+          name: 'rg',
+          spec: generic('rg').spec,
+          vfs: null,
+          fn: () => Promise.resolve(null),
+        }),
+      )
+      const result = await ws.shell('rg -l invoice /db')
+      expect([result.exitCode, result.stdoutText]).toEqual([0, '/db/hit.txt\n'])
+      expect(result.stderrText.match(/error parsing glob/g)).toHaveLength(1)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('shows a message a user rg adds before its output drains', async () => {
     const ws = new Workspace(nestedRam(tree), { mode: MountMode.WRITE })
     const builtin = generic('rg')
-    const failing: typeof builtin.fn = async (accessor, paths, texts, ctx) => {
+    const warns: typeof builtin.fn = async (accessor, paths, texts, ctx) => {
       const result = await builtin.fn(accessor, paths, texts, ctx)
-      if (result === null) return null
-      const out = drained ? await materialize(result[0]) : result[0]
-      if (drained) result[1].exitCode = 1
-      result[1].stderr = encodeText('rg: backend down\n')
-      return [out, result[1]]
+      if (result !== null) result[1].stderr = encodeText('rg: backend slow\n')
+      return result
     }
     try {
       ws.mount('/db/team/old').registerCommands(
-        registerCommand({ name: 'rg', spec: builtin.spec, vfs: null, fn: failing }),
+        registerCommand({ name: 'rg', spec: builtin.spec, vfs: null, fn: warns }),
       )
       const result = await ws.shell("rg -l 'invoice B' /db")
       expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
-        1,
+        0,
         '/db/team/b.txt\n',
-        'rg: backend down\n',
+        'rg: backend slow\n',
       ])
     } finally {
       await ws.close()
     }
+  })
+
+  it('lists files past a bad ignore line in an emptied mount', async () => {
+    const files = {
+      '/db/hit.txt': 'invoice\n',
+      '/db/team/old/.ignore': '[\n*.txt\n',
+      '/db/team/old/z.txt': 'other\n',
+    }
+    const { got } = await nestedRg(files, 'rg --files /db')
+    expect(got.slice(0, 2)).toEqual([0, '/db/hit.txt\n'])
+    expect(got[2].match(/error parsing glob/g)).toHaveLength(1)
   })
 
   // No later run may change that: /db/z empties /db/a after its search.

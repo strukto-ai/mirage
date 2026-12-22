@@ -408,7 +408,7 @@ async def test_grep_applies_path_rules_inside_a_followed_directory(
             b"rg: /a/file: Not a directory\n",
         ),
         ("--messages --no-messages", "operand", 2, None),
-        ("--no-messages", "backend", 1, b"rg: search backend unavailable\n"),
+        ("--no-messages", "backend", 2, b"rg: search backend unavailable\n"),
     ],
 )
 async def test_rg_message_flags_for_native_errors(
@@ -1391,8 +1391,6 @@ async def test_split_rg_lists_the_directories_above_its_operand_once_a_run(
 
 @pytest.mark.asyncio
 async def test_a_nested_mounts_failed_rg_run_outranks_a_match_beside_it():
-    # An rg run that fails outright also exits 1, unlike one that only
-    # reports a bad ignore line.
     ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
 
     async def broken(accessor, paths, texts, ctx):
@@ -1409,7 +1407,7 @@ async def test_a_nested_mounts_failed_rg_run_outranks_a_match_beside_it():
             )
         )
         result = await ws.shell("rg -l 'invoice B' /db")
-        assert (result.exit_code, result.stdout) == (1, b"/db/team/b.txt\n")
+        assert (result.exit_code, result.stdout) == (2, b"/db/team/b.txt\n")
         assert "backend down" in await result.stderr_str()
     finally:
         await ws.close()
@@ -1433,11 +1431,12 @@ async def test_split_rg_walks_once_where_a_run_searched_a_file():
 
 
 @pytest.mark.asyncio
-async def test_a_user_rg_that_reports_a_failure_outranks_a_match_beside_it():
+@pytest.mark.parametrize(("code", "status"), [(2, 2), (1, 0)])
+async def test_a_user_rgs_status_alone_says_whether_it_failed(code, status):
     ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
 
-    async def failed(accessor, paths, texts, ctx):
-        return b"", IOResult(exit_code=1, stderr=b"rg: backend down\n")
+    async def reports(accessor, paths, texts, ctx):
+        return b"", IOResult(exit_code=code, stderr=b"rg: backend down\n")
 
     try:
         ws.mount("/db/team/old").register(
@@ -1446,14 +1445,41 @@ async def test_a_user_rg_that_reports_a_failure_outranks_a_match_beside_it():
                 spec=generic("rg").spec,
                 vfs=None,
                 filetype=None,
-                fn=failed,
+                fn=reports,
             )
         )
         result = await ws.shell("rg -l 'invoice B' /db")
         assert (result.exit_code, result.stdout, result.stderr) == (
-            1,
+            status,
             b"/db/team/b.txt\n",
             b"rg: backend down\n",
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_nested_rg_outranks_a_match_beside_it():
+    ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
+    builtin = generic("rg")
+    try:
+        nested = ws.mount("/db/team/old")
+        nested.register(
+            Command(
+                "rg",
+                spec=builtin.spec,
+                vfs=None,
+                filetype=None,
+                fn=builtin.fn,
+                write=True,
+            )
+        )
+        nested.mode = MountMode.READ
+        result = await ws.shell("rg -l 'invoice B' /db")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            2,
+            b"/db/team/b.txt\n",
+            b"rg: read-only mount at /db/team/old/\n",
         )
     finally:
         await ws.close()
@@ -1526,33 +1552,68 @@ async def test_a_file_that_appears_after_an_empty_run_changes_nothing():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("drained", [True, False])
-async def test_a_failure_a_user_rg_adds_to_the_builtin_result_counts(drained):
-    ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
-    builtin = generic("rg")
+async def test_a_user_rg_that_declines_leaves_the_builtins_answer():
+    files = {
+        "/db/hit.txt": "invoice\n",
+        "/db/team/old/.ignore": "[\n",
+        "/db/team/old/plain.txt": "other\n",
+    }
+    ws = Workspace(_nested_ram(files), mode=MountMode.WRITE)
 
-    async def failing(accessor, paths, texts, ctx):
-        out, io = await builtin.fn(accessor, paths, texts, ctx)
-        if drained:
-            out = await materialize(out)
-            io.exit_code = 1
-        io.stderr = b"rg: backend down\n"
-        return out, io
+    async def declines(accessor, paths, texts, ctx):
+        return None
 
     try:
         ws.mount("/db/team/old").register(
             Command(
-                "rg", spec=builtin.spec, vfs=None, filetype=None, fn=failing
+                "rg",
+                spec=generic("rg").spec,
+                vfs=None,
+                filetype=None,
+                fn=declines,
             )
+        )
+        result = await ws.shell("rg -l invoice /db")
+        assert (result.exit_code, result.stdout) == (0, b"/db/hit.txt\n")
+        assert (await result.stderr_str()).count("error parsing glob") == 1
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_message_a_user_rg_adds_before_its_output_drains_is_shown():
+    ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
+    builtin = generic("rg")
+
+    async def warns(accessor, paths, texts, ctx):
+        out, io = await builtin.fn(accessor, paths, texts, ctx)
+        io.stderr = b"rg: backend slow\n"
+        return out, io
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command("rg", spec=builtin.spec, vfs=None, filetype=None, fn=warns)
         )
         result = await ws.shell("rg -l 'invoice B' /db")
         assert (result.exit_code, result.stdout, result.stderr) == (
-            1,
+            0,
             b"/db/team/b.txt\n",
-            b"rg: backend down\n",
+            b"rg: backend slow\n",
         )
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_rg_files_lists_past_a_bad_ignore_line_in_an_emptied_mount():
+    files = {
+        "/db/hit.txt": "invoice\n",
+        "/db/team/old/.ignore": "[\n*.txt\n",
+        "/db/team/old/z.txt": "other\n",
+    }
+    got, _, _ = await _nested_rg(files, "rg --files /db")
+    assert got[:2] == (0, "/db/hit.txt\n")
+    assert got[2].count("error parsing glob") == 1
 
 
 class CoveringRAM(RAMVFS):

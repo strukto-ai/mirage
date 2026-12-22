@@ -856,6 +856,11 @@ export const BZIP2_FAMILY: ReadonlySet<string> = new Set(['bzip2', 'bunzip2', 'b
 // not know. Pinned on GNU tar 1.35: `tar xzf` is 2, `tar -Q` is 64.
 export const OLD_OPTION_EXIT = 2
 
+// The exit code of a failure that has no number of its own, such as a handler
+// that threw. rg answers 1 for no match, so its failures are 2, as ripgrep's
+// are. Absent means 1. Mirrors Python's FAILURE_EXIT.
+export const FAILURE_EXIT: Readonly<Record<string, number>> = Object.freeze({ rg: 2 })
+
 // The exit code of a command refused on one operand before it ran (an
 // admission policy's operand-scoped Deny): 1 for the GNU tools, which
 // report an operand they cannot act on and exit 1, and tar's own fatal

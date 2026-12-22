@@ -379,6 +379,9 @@ describe('readFailExitCode', () => {
     expect(readFailExitCode('sed', new Error('bad script'))).toBe(1)
     expect(readFailExitCode('sort', fsErr('EACCES'))).toBe(1)
     expect(readFailExitCode('sort', new Error('transport'))).toBe(1)
+    // rg's 1 is no match, never a failure.
+    expect(readFailExitCode('rg', new Error('transport'))).toBe(2)
+    expect(readFailExitCode('rg', fsErr('EACCES'))).toBe(2)
   })
 })
 

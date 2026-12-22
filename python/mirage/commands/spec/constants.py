@@ -846,6 +846,11 @@ READ_FAIL_EXIT_ISDIR = {
     "zcat": 2,
 }
 
+# The exit code of a failure that has no number of its own, such as a handler
+# that raised. rg answers 1 for no match, so its failures are 2, as
+# ripgrep's are. Absent means 1.
+FAILURE_EXIT = {"rg": 2}
+
 # The exit code of a command refused on one operand before it ran (an
 # admission policy's Deny about a path or carrying an error): 1 for the
 # GNU tools, which report an operand they cannot act on and exit 1, and
