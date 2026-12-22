@@ -29,6 +29,7 @@ from mirage.commands.builtin.generic.crossmount.search import (
     SearchRequest,
     run_search,
 )
+from mirage.commands.builtin.generic.rg import RgResult
 from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec
@@ -1550,5 +1551,47 @@ async def test_a_file_that_appears_after_an_empty_run_changes_nothing():
         result = await ws.shell("cd /db && rg nothere")
         assert result.exit_code == 2
         assert "No files were searched" in await result.stderr_str()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("files", "code"),
+    [({}, 2), ({"/b/w.txt": b"other\n"}, 1)],
+    ids=["nothing there", "a file there"],
+)
+async def test_an_index_that_named_nothing_is_asked_about_its_own_mount(
+    files, code
+):
+    # /db/a gives a final answer and then gains a file; /db/b's run leaves
+    # its own open, as an index that named no file does.
+    mounts = {"/db": RAMVFS(), "/db/a": RAMVFS(), "/db/b": RAMVFS()}
+    for path, body in files.items():
+        mounts["/db/b"]._store.files[path[2:]] = body
+    ws = Workspace(mounts, mode=MountMode.WRITE)
+    builtin = generic("rg")
+
+    async def then_grows(accessor, paths, texts, ctx):
+        out, io = await builtin.fn(accessor, paths, texts, ctx)
+        data = await materialize(out)
+        mounts["/db/a"]._store.files["/new.txt"] = b"other\n"
+        return data, io
+
+    async def unlisted(accessor, paths, texts, ctx):
+        io = RgResult(exit_code=1)
+        io.searched_files = None
+        return b"", io
+
+    try:
+        for root, fn in (("/db/a", then_grows), ("/db/b", unlisted)):
+            ws.mount(root).register(
+                Command(
+                    "rg", spec=builtin.spec, vfs=None, filetype=None, fn=fn
+                )
+            )
+        result = await ws.shell("cd /db && rg nothere")
+        assert result.exit_code == code
+        assert bool(await result.stderr_str()) == (code == 2)
     finally:
         await ws.close()

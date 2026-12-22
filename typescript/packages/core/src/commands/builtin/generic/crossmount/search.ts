@@ -312,19 +312,20 @@ export async function runSearch(
     for (const message of warnings) yield { path: root, walked: false, diagnostic: message + '\n' }
   }
 
-  // rg's walk of one directory operand, through the dispatcher. `budget` is what
+  // rg's walk of one directory, through the dispatcher. `budget` is what
   // it may still enter (absent to enter everything), `badLines` collects the
-  // ignore-file lines that do not compile, and `whole` is whether a directory is
-  // one entry.
+  // ignore-file lines that do not compile, `whole` is whether a directory is one
+  // entry, and `walkRoot` the operand a walk began at, for a directory below it.
   const walkOperand = (
     operand: PathSpec,
     budget?: WalkBudget,
     warnings: string[] | null = null,
     badLines: string[] | null = null,
     whole?: (directory: string) => boolean,
+    walkRoot?: string,
   ): AsyncGenerator<Haystack> => {
     if (rg === null || walk === null) throw new Error('Missing rg walk filters')
-    const reader = ignoreReader(files)
+    const reader = ignoreReader(files, walkRoot)
     return walkHaystacks(
       readdir,
       stat,
@@ -348,10 +349,13 @@ export async function runSearch(
     )
   }
 
-  // Whether rg's walk of the operands, directories all, has a file to search,
-  // asked where no run had one and an index may have ruled some out unseen.
-  const keepsAFile = async (): Promise<boolean> => {
-    for (const operand of paths) for await (const _ of walkOperand(operand)) return true
+  // Whether any run whose index named no file had one to search.
+  const holdsAFile = async (unseen: readonly OwnedScope[]): Promise<boolean> => {
+    for (const { path, stat, walkRoot } of unseen) {
+      if (stat?.type !== FileType.DIRECTORY) return true
+      const found = walkOperand(path, undefined, null, null, undefined, walkRoot)
+      for await (const _ of found) return true
+    }
     return false
   }
 
@@ -489,7 +493,7 @@ export async function runSearch(
     let printed = false
     let openRecord = false
     let searched = false
-    let unseen = false
+    const unseen: OwnedScope[] = []
     let refusal = false
     try {
       for await (const scope of scopes()) {
@@ -567,7 +571,7 @@ export async function runSearch(
           errored.push(run.exitCode !== 0 && run.stderr !== null && !unmatched)
           const hadFiles = run instanceof RgResult ? run.searchedFiles : true
           searched ||= hadFiles === true
-          unseen ||= hadFiles === null
+          if (hadFiles === null) unseen.push(scope)
           if (run.stderr !== null) {
             const err = await materialize(run.stderr)
             said.push(
@@ -584,7 +588,7 @@ export async function runSearch(
       }
       if (rg !== null && !rg.listFiles && !searched && !codes.some((code) => code !== 1)) {
         if (codes.length === 0) footers = rg.stats === true || jsonSummary(rg)
-        if (paths.some(isImplicitCwd) && !(unseen && (await keepsAFile()))) {
+        if (paths.some(isImplicitCwd) && !(await holdsAFile(unseen))) {
           codes.push(2)
           if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
         }

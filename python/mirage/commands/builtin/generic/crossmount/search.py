@@ -426,8 +426,9 @@ async def run_search(
         warnings: list[str] | None = None,
         bad_lines: list[str] | None = None,
         whole: Callable[[str], bool] | None = None,
+        walk_root: str | None = None,
     ) -> AsyncIterator[Haystack]:
-        """rg's walk of one directory operand, through the dispatcher.
+        """rg's walk of one directory, through the dispatcher.
 
         Args:
             operand (PathSpec): the directory.
@@ -437,9 +438,11 @@ async def run_search(
             bad_lines (list[str] | None): collects ignore-file lines that
                 do not compile.
             whole (Callable | None): whether a directory is one entry.
+            walk_root (str | None): the operand a walk began at, for a
+                directory below it.
         """
         assert rg is not None and walk is not None
-        reader = ignore_reader(vfs)
+        reader = ignore_reader(vfs, walk_root)
         return walk_haystacks(
             readdir,
             stat,
@@ -456,12 +459,16 @@ async def run_search(
             whole=whole,
         )
 
-    async def keeps_a_file() -> bool:
-        """Whether rg's walk of the operands, directories all, has a file
-        to search, asked where no run had one and an index may have ruled
-        some out unseen."""
-        for operand in paths:
-            found = walk_operand(operand)
+    async def holds_a_file(unseen: Sequence[OwnedScope]) -> bool:
+        """Whether any run whose index named no file had one to search.
+
+        Args:
+            unseen (Sequence[OwnedScope]): what those runs searched.
+        """
+        for scope in unseen:
+            if scope.stat is None or scope.stat.type != FileType.DIRECTORY:
+                return True
+            found = walk_operand(scope.path, walk_root=scope.walk_root)
             try:
                 if await anext(found, None) is not None:
                     return True
@@ -642,7 +649,7 @@ async def run_search(
         printed = False
         open_record = False
         searched = False
-        unseen = False
+        unseen: list[OwnedScope] = []
         refused = False
         silent = bool(grep and grep.no_messages or rg and rg.no_messages)
         discovered = scopes()
@@ -758,7 +765,8 @@ async def run_search(
                         else True
                     )
                     searched = searched or had_files is True
-                    unseen = unseen or had_files is None
+                    if had_files is None:
+                        unseen.append(scope)
                     if run.stderr is not None:
                         err = await materialize(run.stderr)
                         said.append(err.removeprefix(noted) if noted else err)
@@ -774,9 +782,9 @@ async def run_search(
             ):
                 if not codes:
                     footers = rg.stats or json_summary(rg)
-                if any(is_implicit_cwd(path) for path in paths) and not (
-                    unseen and await keeps_a_file()
-                ):
+                if any(
+                    is_implicit_cwd(path) for path in paths
+                ) and not await holds_a_file(unseen):
                     codes.append(2)
                     if not rg.no_messages:
                         said.append(format_records([NOTHING_SEARCHED]))

@@ -30,6 +30,7 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { Mount } from '../../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { RgResult } from '../rg.ts'
 import { runSearch } from './search.ts'
 import type { RunSingle } from './types.ts'
 
@@ -1382,6 +1383,44 @@ describe('rg split over a nested mount', () => {
       const result = await ws.shell('cd /db && rg nothere')
       expect(result.exitCode).toBe(2)
       expect(result.stderrText).toContain('No files were searched')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // /db/a gives a final answer and then gains a file; /db/b's run leaves its own
+  // open, as an index that named no file does.
+  it.each([
+    ['nothing there', false, 2],
+    ['a file there', true, 1],
+  ])('asks an index that named nothing about its own mount: %s', async (_, held, code) => {
+    const mounts = { '/db': new RAMVFS(), '/db/a': new RAMVFS(), '/db/b': new RAMVFS() }
+    if (held) mounts['/db/b'].store.files.set('/w.txt', encodeText('other\n'))
+    const ws = new Workspace(mounts, { mode: MountMode.WRITE })
+    const builtin = generic('rg')
+    const thenGrows: typeof builtin.fn = async (accessor, paths, texts, ctx) => {
+      const result = await builtin.fn(accessor, paths, texts, ctx)
+      if (result === null) return null
+      const data = await materialize(result[0])
+      mounts['/db/a'].store.files.set('/new.txt', encodeText('other\n'))
+      return [data, result[1]]
+    }
+    const unlisted: typeof builtin.fn = () => {
+      const io = new RgResult({ exitCode: 1 })
+      io.searchedFiles = null
+      return Promise.resolve([new Uint8Array(), io])
+    }
+    try {
+      for (const [root, fn] of [
+        ['/db/a', thenGrows],
+        ['/db/b', unlisted],
+      ] as const)
+        ws.mount(root).registerCommands(
+          registerCommand({ name: 'rg', spec: builtin.spec, vfs: null, fn }),
+        )
+      const result = await ws.shell('cd /db && rg nothere')
+      expect(result.exitCode).toBe(code)
+      expect(result.stderrText !== '').toBe(code === 2)
     } finally {
       await ws.close()
     }
