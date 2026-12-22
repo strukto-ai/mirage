@@ -12,13 +12,28 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { S3Client } from '@aws-sdk/client-s3'
 import type { S3Accessor } from '../../accessor/s3.ts'
-import { createS3Client, openReadConnections } from './client.ts'
+import { createS3Client, discardBody, openReadConnections } from './client.ts'
+import type { S3SendClient } from './types.ts'
 
 export interface ReadClient {
-  readonly client: S3Client
+  readonly send: S3SendClient['send']
   readonly release: () => void
+}
+
+/**
+ * `client.send`, with the unread body of an answer the SDK could not parse
+ * discarded, so a shared connection is not left holding it.
+ */
+function sending(client: S3SendClient): S3SendClient['send'] {
+  return async (command, options) => {
+    try {
+      return await client.send(command, options)
+    } catch (err) {
+      await discardBody((err as { $response?: { body?: unknown } }).$response?.body)
+      throw err
+    }
+  }
 }
 
 /**
@@ -31,22 +46,11 @@ export async function openReadClient(accessor: S3Accessor): Promise<ReadClient> 
     config.presignedUrlProvider === undefined && config.httpAgentProvider === undefined
       ? await accessor.borrowConnections(() => openReadConnections(config))
       : null
-  if (borrowed === null) {
-    const client = await createS3Client(config)
-    return {
-      client,
-      release: () => {
-        ;(client as unknown as { destroy?: () => void }).destroy?.()
-      },
-    }
-  }
   try {
-    return {
-      client: await createS3Client(config, borrowed.connections),
-      release: borrowed.release,
-    }
+    const client = (await createS3Client(config, borrowed?.connections)) as unknown as S3SendClient
+    return { send: sending(client), release: borrowed?.release ?? (() => client.destroy?.()) }
   } catch (err) {
-    borrowed.release()
+    borrowed?.release()
     throw err
   }
 }

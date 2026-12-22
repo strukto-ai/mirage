@@ -13,6 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
+import { runWithEgress } from '../io/gateway.ts'
+import { NetworkRule } from '../io/network.ts'
+import { Policies } from '../policy/policies.ts'
 import { S3Accessor, type S3Connections } from './s3.ts'
 
 function connections() {
@@ -40,6 +43,39 @@ describe('the connections an S3 mount shares', () => {
     await vi.waitFor(() => {
       expect(made.destroy).toHaveBeenCalledTimes(1)
     })
+  })
+
+  it('keeps them apart for each network rule and closes them all', async () => {
+    const accessor = new S3Accessor({ bucket: 'b' })
+    const made: ReturnType<typeof connections>[] = []
+    const open = (): Promise<S3Connections> => {
+      const next = connections()
+      made.push(next)
+      return Promise.resolve(next)
+    }
+    const under = (rule: NetworkRule | null): Promise<S3Connections | undefined> =>
+      runWithEgress(rule, null, async () => {
+        const borrowed = await accessor.borrowConnections(open)
+        borrowed?.release()
+        return borrowed?.connections
+      })
+    const narrow = new NetworkRule([{ allow: [] }])
+    const wide = await under(null)
+    expect(await under(narrow)).not.toBe(wide)
+    expect(await under(null)).toBe(wide)
+    expect(made).toHaveLength(2)
+    await accessor.close()
+    await vi.waitFor(() => {
+      expect(made.map((each) => each.destroy.mock.calls.length)).toEqual([1, 1])
+    })
+  })
+
+  it('lends none where a policy judges each connection', async () => {
+    const accessor = new S3Accessor({ bucket: 'b' })
+    const policies = new Policies([{ preNetwork: () => null }])
+    const open = vi.fn(() => Promise.resolve<S3Connections>(connections()))
+    expect(await runWithEgress(null, policies, () => accessor.borrowConnections(open))).toBeNull()
+    expect(open).not.toHaveBeenCalled()
   })
 
   it('destroys connections still opening at the close once their read is done', async () => {

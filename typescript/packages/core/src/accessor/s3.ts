@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { S3Client } from '@aws-sdk/client-s3'
+import { liveEgress } from '../io/gateway.ts'
+import { type NetworkRule, networkBound } from '../io/network.ts'
 import { currentRequest } from '../io/web/request.ts'
 import type { S3Config } from '../vfs/s3/config.ts'
 import { Accessor } from './base.ts'
@@ -27,7 +29,8 @@ export interface BorrowedConnections {
 
 export class S3Accessor extends Accessor {
   readonly config: S3Config
-  private connections: Promise<S3Connections> | null = null
+  // Apart for each network rule, so none carries a read its rule would refuse.
+  private readonly connections = new Map<NetworkRule | null, Promise<S3Connections>>()
   private borrowers = 0
   private closed = false
 
@@ -38,12 +41,16 @@ export class S3Accessor extends Accessor {
 
   /**
    * The connections this mount's reads share, to release when done; `open`
-   * makes them for the first. Null once the accessor is closed, and inside an
-   * incoming request, whose sockets an edge runtime does not carry to the next.
+   * makes them for the first. Null once the accessor is closed, where a policy
+   * judges each connection, and inside an incoming request, whose sockets an
+   * edge runtime does not carry to the next.
    */
   async borrowConnections(open: () => Promise<S3Connections>): Promise<BorrowedConnections | null> {
+    for (const egress of liveEgress()) if (await egress.hooked) return null
     if (this.closed || currentRequest() !== null) return null
-    const opening = (this.connections ??= open())
+    const rule = networkBound()
+    const opening = this.connections.get(rule) ?? open()
+    this.connections.set(rule, opening)
     this.borrowers += 1
     let held = true
     const release = (): void => {
@@ -55,7 +62,7 @@ export class S3Accessor extends Accessor {
     try {
       return { connections: await opening, release }
     } catch (err) {
-      if (this.connections === opening) this.connections = null
+      if (this.connections.get(rule) === opening) this.connections.delete(rule)
       release()
       throw err
     }
@@ -70,9 +77,11 @@ export class S3Accessor extends Accessor {
 
   private destroyUnused(): void {
     if (!this.closed || this.borrowers > 0) return
-    void this.connections?.then((connections) => {
-      connections.destroy()
-    })
-    this.connections = null
+    for (const opening of this.connections.values()) {
+      void opening.then((connections) => {
+        connections.destroy()
+      })
+    }
+    this.connections.clear()
   }
 }

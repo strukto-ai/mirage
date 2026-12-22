@@ -300,6 +300,21 @@ describe('S3 connections', () => {
     await allClosed()
   })
 
+  it.each([
+    ['a read', (at: S3Accessor) => read(at, file(0))],
+    ['a streamed read', (at: S3Accessor) => readStream(at, file(0))[Symbol.asyncIterator]().next()],
+  ])('closes the connection of %s whose answer cannot be parsed', async (_, run) => {
+    s3.body = 'x'.repeat(4 * 1024 * 1024)
+    const accessor = new S3Accessor(config)
+    s3.intercept = (_req, res) => {
+      res.setHeader('last-modified', '2026-01-01T00:00:00Z')
+      return false
+    }
+    for (let at = 0; at < 5; at++) await expect(run(accessor)).rejects.toThrow('date-time')
+    await allClosed()
+    await accessor.close()
+  })
+
   it('asks a host for agents at every read and pools none of them', async () => {
     const provider = vi.fn<NonNullable<S3Config['httpAgentProvider']>>(() => ({}) as never)
     const accessor = new S3Accessor({ ...config, httpAgentProvider: provider })

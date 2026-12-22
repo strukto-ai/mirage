@@ -150,8 +150,7 @@ export async function* readStream(
   const asked: Record<string, unknown> = { Bucket: config.bucket, Key: s3Key(rawPath, config) }
   if (pinnedRevision !== null) asked.VersionId = pinnedRevision
   const ask = (offset: number | null, size: number, signal?: AbortSignal): Promise<GetAnswer> =>
-    send.call(
-      client,
+    send(
       new GetObjectCommand(
         offset === null ? asked : { ...asked, Range: rangeHeader(offset, size) ?? undefined },
       ),
@@ -162,10 +161,7 @@ export async function* readStream(
   let length = sizes.next().value
   let ahead: Promise<GetAnswer> | null = null
   let abortAhead = new AbortController()
-  const { client, release } = await openReadClient(accessor)
-  const { send } = client as unknown as {
-    send: (cmd: unknown, options?: { abortSignal?: AbortSignal }) => Promise<GetAnswer>
-  }
+  const { send, release } = await openReadClient(accessor)
   try {
     let answer: GetAnswer
     try {

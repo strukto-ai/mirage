@@ -96,12 +96,10 @@ export async function read(
   }
   const range = rangeHeader(options.offset ?? 0, options.size ?? null)
   if (range !== null) input.Range = range
-  const { client, release } = await openReadClient(accessor)
+  const { send, release } = await openReadClient(accessor)
   try {
     const timer = startOp()
-    const resp = await (client as unknown as { send(cmd: unknown): Promise<GetResponse> }).send(
-      new GetObjectCommand(input),
-    )
+    const resp = (await send(new GetObjectCommand(input))) as GetResponse
     // A gateway may ignore Range and return the entire object.
     let bytes: Uint8Array
     let received = 0
