@@ -24,14 +24,20 @@ from mirage.commands.builtin.generic.rg import (
     rg_generic,
     walk_filter,
 )
-from mirage.commands.builtin.rg_glob import IgnoreRules
+from mirage.commands.builtin.rg_glob import (
+    IgnoreRules,
+    IgnoreSources,
+    Verdict,
+)
 from mirage.commands.builtin.rg_scan import (
     WalkFilter,
     loop_error_line,
     on_other_mount,
     open_error_line,
     os_error_text,
+    root_stack,
     walk_error_line,
+    walk_haystacks,
 )
 from mirage.commands.builtin.utils.wrap import to_pathspec
 from mirage.commands.config import Context
@@ -268,3 +274,156 @@ def test_one_file_system_keeps_the_walk_on_the_operands_mount(
         on_other_mount(lambda p: roots.get(p, "/data/"), "/data/", path)
         is crosses
     )
+
+
+class _Tree:
+    """Files by path on a mount at /db, and the ignore files a walk that
+    began at ``start`` reads there.
+
+    Args:
+        files (dict[str, str]): file text by virtual path.
+        start (str | None): the operand of the walk a run carries on.
+    """
+
+    def __init__(self, files: dict[str, str], start: str | None = None):
+        self.files = files
+        self.start = start
+        self.listed: list[str] = []
+
+    def scope_root(self, path: str) -> str:
+        return "/db"
+
+    def walk_root(self, path: str) -> str:
+        return path if self.start is None else self.start
+
+    async def read(self, path: str) -> bytes | None:
+        body = self.files.get(path)
+        return None if body is None else body.encode()
+
+    async def names(self, dir_: str) -> frozenset[str]:
+        self.listed.append(dir_)
+        return frozenset(
+            path[len(dir_) + 1 :].split("/")[0]
+            for path in self.files
+            if path.startswith(dir_ + "/")
+        )
+
+    async def readdir(self, path: str) -> list[str]:
+        return [f"{path}/{name}" for name in sorted(await self.names(path))]
+
+    async def stat(self, path: str) -> FileStat:
+        return FileStat(
+            name=path,
+            type=FileType.FILE if path in self.files else FileType.DIRECTORY,
+        )
+
+
+def _sources(**flags) -> IgnoreSources:
+    return parse_flags(FlagView(flags, spec=SPECS["rg"])).ignore_sources
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_carries_on_a_walk_keeps_the_rules_it_came_through():
+    files = {
+        "/db/.ignore": "/team/n.txt\n/team/old/p.txt\n",
+        "/db/team/.ignore": "/old/z.txt\n",
+    }
+    seen = {}
+    for name, start, flags in (
+        ("own", None, {}),
+        ("own, no parents", None, {"no_ignore_parent": True}),
+        ("carried on", "/db/team", {}),
+        ("carried on, no parents", "/db/team", {"no_ignore_parent": True}),
+    ):
+        stack = await root_stack(
+            "/db/team/old", _sources(**flags), _Tree(files, start)
+        )
+        seen[name] = [
+            entry
+            for entry in ("n.txt", "p.txt", "z.txt")
+            if stack.verdict(f"/db/team/old/{entry}", False) is Verdict.IGNORE
+        ]
+    # A rule above the walk's root matches an entry by its name joined to
+    # that root (ripgrep 14.1.1); one the walk came through, by its path.
+    assert seen == {
+        "own": ["p.txt", "z.txt"],
+        "own, no parents": [],
+        "carried on": ["n.txt", "z.txt"],
+        "carried on, no parents": ["z.txt"],
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_walk_that_reads_no_ignore_file_lists_nothing_above_it():
+    for start in (None, "/db"):
+        tree = _Tree({"/db/.ignore": "*\n"}, start)
+        await root_stack("/db/team/old", _sources(no_ignore=True), tree)
+        assert tree.listed == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("start", "warnings"),
+    [
+        (
+            None,
+            [
+                "rg: /db/.ignore: line 1: error parsing glob '[': "
+                "unclosed character class; missing ']'"
+            ],
+        ),
+        ("/db", []),
+    ],
+)
+async def test_only_the_walk_that_starts_reports_a_bad_line_above(
+    start, warnings
+):
+    tree = _Tree({"/db/.ignore": "[\n", "/db/team/a.txt": ""}, start)
+    said: list[str] = []
+    found = [
+        h.virtual
+        async for h in walk_haystacks(
+            tree.readdir,
+            tree.stat,
+            "/db/team",
+            "/db/team",
+            "/",
+            _walk(),
+            False,
+            said,
+            ignore=(_sources(), tree),
+        )
+    ]
+    assert (found, said) == (["/db/team/a.txt"], warnings)
+
+
+@pytest.mark.asyncio
+async def test_a_walk_hands_a_whole_directory_over_unless_a_rule_drops_it():
+    tree = _Tree(
+        {
+            "/db/.ignore": "skip/\n",
+            "/db/keep/a.txt": "",
+            "/db/skip/b.txt": "",
+            "/db/split/c.txt": "",
+        }
+    )
+    found = [
+        (h.shown, h.stat.type if h.stat else None)
+        async for h in walk_haystacks(
+            tree.readdir,
+            tree.stat,
+            "/db",
+            "db",
+            "/",
+            _walk(),
+            False,
+            None,
+            ignore=(_sources(), tree),
+            whole=lambda path: path != "/db/split",
+        )
+    ]
+    assert found == [
+        ("db/keep", FileType.DIRECTORY),
+        ("db/split/c.txt", FileType.FILE),
+    ]
+    assert "/db/keep" not in tree.listed

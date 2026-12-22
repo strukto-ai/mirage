@@ -13,8 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import aclosing
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -1158,3 +1160,228 @@ async def test_a_reader_that_stops_after_the_separator_closes_the_next_run():
         assert await anext(output) == b"\n"
     assert closed == ["/m1/a", "/m2/b"]
     assert io.exit_code == 0
+
+
+# Outputs from ripgrep 14.1.1 (debian:stable-slim) over one disk tree holding
+# both mounts' files, stdout and stderr lines sorted.
+NESTED_IGNORES = json.loads(
+    (
+        Path(__file__).resolve().parents[6]
+        / "integ/fixtures/commands/rg_nested_ignore.json"
+    ).read_text()
+)
+
+
+def _nested_ram(files: dict[str, str]) -> dict[str, RAMVFS]:
+    """RAM mounts at /db and /db/team/old holding one tree's files.
+
+    Args:
+        files (dict[str, str]): file text by virtual path.
+    """
+    mounts = {"/db": RAMVFS(), "/db/team/old": RAMVFS()}
+    for path, body in files.items():
+        root = "/db/team/old" if path.startswith("/db/team/old/") else "/db"
+        parts = path[len(root) :].split("/")
+        store = mounts[root]._store
+        for end in range(2, len(parts)):
+            store.dirs.add("/".join(parts[:end]))
+        store.files["/".join(parts)] = body.encode()
+    return mounts
+
+
+class _Calls(Policy):
+    """Every mount call a line makes, as ``<call> <path>``.
+
+    Args:
+        denied (str | None): the call to refuse.
+    """
+
+    def __init__(self, denied: str | None) -> None:
+        self.denied = denied
+        self.seen: list[str] = []
+
+    async def pre_vfs(self, ctx: VfsContext) -> None:
+        call = f"{ctx.call.name} {ctx.path.virtual}"
+        self.seen.append(call)
+        if call == self.denied:
+            raise PermissionError(ctx.path.virtual)
+
+
+async def _nested_rg(
+    files: dict[str, str],
+    line: str,
+    *,
+    denied: str | None = None,
+    walk_limit: int | None = None,
+) -> tuple[tuple[int, str, str], list[str], list[str]]:
+    """One line over the nested mounts: its exit, stdout and stderr, the
+    paths rg ran on by itself, and the mount calls.
+
+    Args:
+        files (dict[str, str]): file text by virtual path.
+        line (str): the line.
+        denied (str | None): a mount call to refuse, as ``<call> <path>``.
+        walk_limit (int | None): rg's walk limit.
+    """
+    calls = _Calls(denied)
+    ws = Workspace(
+        _nested_ram(files),
+        mode=MountMode.WRITE,
+        policies=[calls],
+        command_limits={}
+        if walk_limit is None
+        else {"rg": Limit(walk_limit=walk_limit)},
+    )
+    builtin = generic("rg")
+    runs: list[str] = []
+
+    async def native(accessor, paths, texts, ctx):
+        runs.extend(path.virtual for path in paths)
+        return await builtin.fn(accessor, paths, texts, ctx)
+
+    try:
+        for root in ("/db", "/db/team/old"):
+            ws.mount(root).register(
+                Command(
+                    "rg", spec=builtin.spec, vfs=None, filetype=None, fn=native
+                )
+            )
+        result = await ws.shell(line)
+        said = (
+            result.exit_code,
+            await result.stdout_str(),
+            await result.stderr_str(),
+        )
+        return said, runs, calls.seen
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario", NESTED_IGNORES, ids=lambda scenario: scenario["name"]
+)
+async def test_rg_over_a_nested_mount_answers_as_one_tree(scenario):
+    for line, code, stdout, stderr in scenario["cases"]:
+        got, _, _ = await _nested_rg(
+            scenario["files"], f"cd {scenario['cwd']} && {line}"
+        )
+        assert (
+            got[0],
+            sorted(got[1].splitlines()),
+            sorted(got[2].splitlines()),
+        ) == (code, stdout, stderr), line
+
+
+NESTED_TREE = {
+    "/db/other/deep/d.txt": "invoice D\n",
+    "/db/other/e.txt": "invoice E\n",
+    "/db/skip/s.txt": "invoice S\n",
+    "/db/team/a.txt": "invoice A\n",
+    "/db/team/b.txt": "invoice B\n",
+    "/db/team/old/z.txt": "invoice Z\n",
+}
+
+
+@pytest.mark.asyncio
+async def test_split_rg_hands_kept_subtrees_over_whole_and_skips_ignored_ones():
+    files = {**NESTED_TREE, "/db/.ignore": "skip/\na.txt\n"}
+    got, runs, calls = await _nested_rg(files, "rg -l invoice /db")
+    assert got == (
+        0,
+        "/db/other/deep/d.txt\n/db/other/e.txt\n/db/team/b.txt\n"
+        "/db/team/old/z.txt\n",
+        "",
+    )
+    assert runs == ["/db/other", "/db/team/b.txt", "/db/team/old"]
+    assert not [call for call in calls if "/db/skip/" in call]
+    assert "readdir /db/skip" not in calls
+    assert "read /db/team/a.txt" not in calls
+
+
+@pytest.mark.asyncio
+async def test_split_rg_charges_no_ignored_file_to_the_walk_limit():
+    files = {
+        **{f"/db/team/{n}.txt": "invoice\n" for n in range(6)},
+        "/db/team/old/z.txt": "nothing\n",
+        "/db/.ignore": "[0-3].txt\n",
+    }
+    got, _, _ = await _nested_rg(files, "rg -l invoice /db", walk_limit=2)
+    assert got == (0, "/db/team/4.txt\n/db/team/5.txt\n", "")
+
+
+@pytest.mark.asyncio
+async def test_split_rg_stops_at_the_walk_limit_and_still_reaches_the_child():
+    files = {
+        **{f"/db/team/{n}.txt": "invoice\n" for n in range(4)},
+        "/db/team/old/z.txt": "invoice\n",
+    }
+    got, runs, calls = await _nested_rg(
+        files, "rg -l invoice /db/team", walk_limit=1
+    )
+    assert got == (
+        2,
+        "/db/team/0.txt\n/db/team/old/z.txt\n",
+        "rg: /db/team: stopped after 1 files (walk_limit); narrow the path\n",
+    )
+    assert runs == ["/db/team/0.txt", "/db/team/old"]
+    assert "stat /db/team/2.txt" not in calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("denied", "line", "expected"),
+    [
+        # ripgrep 14.1.1's wording: its parallel walker names a path once,
+        # and starts the implicit cwd's paths `./`.
+        (
+            "readdir /db/team",
+            "rg invoice /db/team",
+            (2, "", "rg: /db/team: Permission denied (os error 13)\n"),
+        ),
+        (
+            "stat /db/team/a.txt",
+            "cd /db/team && rg -l invoice",
+            (
+                2,
+                "b.txt\nold/z.txt\n",
+                "rg: ./a.txt: Permission denied (os error 13)\n",
+            ),
+        ),
+    ],
+)
+async def test_split_rg_words_a_path_it_cannot_read(denied, line, expected):
+    got, _, _ = await _nested_rg(NESTED_TREE, line, denied=denied)
+    assert got == expected
+
+
+@pytest.mark.asyncio
+async def test_split_rg_reports_no_ignored_path_it_cannot_read():
+    files = {**NESTED_TREE, "/db/.ignore": "other/\na.txt\nskip/\n"}
+    for denied in ("readdir /db/other", "read /db/team/a.txt"):
+        got, _, _ = await _nested_rg(files, "rg -l invoice /db", denied=denied)
+        assert got == (0, "/db/team/b.txt\n/db/team/old/z.txt\n", "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "listings"),
+    [
+        # The composing walk lists the operand; the directories above it are
+        # listed for their ignore files, by it and by the one run it starts
+        # on another mount.
+        ("rg -l invoice /db", {"/db": 2, "/db/team": 2}),
+        ("rg -l invoice /db/team", {"/db": 2, "/db/team": 2}),
+        ("rg --no-ignore -l invoice /db/team", {"/db": 0, "/db/team": 1}),
+    ],
+)
+async def test_split_rg_lists_the_directories_above_its_operand_once_a_run(
+    line, listings
+):
+    files = {"/db/team/old/z.txt": "invoice\n"}
+    got, runs, calls = await _nested_rg(files, line)
+    assert got == (0, "/db/team/old/z.txt\n", "")
+    assert runs == ["/db/team/old"]
+    assert {
+        path: calls.count(f"readdir {path}") for path in listings
+    } == listings

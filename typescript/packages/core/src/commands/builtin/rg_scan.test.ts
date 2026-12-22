@@ -27,13 +27,16 @@ import { specOf } from '../spec/builtins.ts'
 import { FlagView } from '../spec/flag_view.ts'
 import type { FlagValue } from '../spec/types.ts'
 import { parseFlags, rgGeneric, walkFilter } from './generic/rg.ts'
-import { IgnoreRules } from './rg_glob.ts'
+import { IgnoreRules, Verdict, type IgnoreSources } from './rg_glob.ts'
 import {
   loopErrorLine,
   onOtherMount,
   openErrorLine,
   osErrorText,
+  rootStack,
   walkErrorLine,
+  walkHaystacks,
+  type IgnoreReader,
   type WalkFilter,
 } from './rg_scan.ts'
 
@@ -242,4 +245,147 @@ describe('rg -L walk lines', () => {
     const roots: Record<string, string> = { '/data/m': '/data/m/', '/ro/sub': '/ro/' }
     expect(onOtherMount((p) => roots[p] ?? '/data/', '/data/', path)).toBe(crosses)
   })
+})
+
+// Files by path on a mount at /db, and the ignore files a walk that began at
+// `start` (the operand of the walk a run carries on) reads there.
+class Tree implements IgnoreReader {
+  readonly listed: string[] = []
+
+  constructor(
+    readonly files: Record<string, string>,
+    readonly start?: string,
+  ) {}
+
+  scopeRoot(): string {
+    return '/db'
+  }
+
+  walkRoot(path: string): string {
+    return this.start ?? path
+  }
+
+  read(path: string): Promise<Uint8Array | null> {
+    const body = this.files[path]
+    return Promise.resolve(body === undefined ? null : new TextEncoder().encode(body))
+  }
+
+  names(dir: string): Promise<ReadonlySet<string>> {
+    this.listed.push(dir)
+    const below = Object.keys(this.files).filter((path) => path.startsWith(`${dir}/`))
+    return Promise.resolve(
+      new Set(below.map((path) => path.slice(dir.length + 1).split('/')[0] ?? '')),
+    )
+  }
+
+  readonly readdir = async (path: string): Promise<string[]> =>
+    [...(await this.names(path))].sort().map((name) => `${path}/${name}`)
+
+  readonly stat = (path: string): Promise<FileStat> =>
+    Promise.resolve(
+      new FileStat({ name: path, type: path in this.files ? FileType.FILE : FileType.DIRECTORY }),
+    )
+}
+
+function ignoreSources(flags: Record<string, FlagValue> = {}): IgnoreSources {
+  return parseFlags(new FlagView(flags, specOf('rg'))).ignoreSources
+}
+
+const everything = walkFilter(parseFlags(new FlagView({}, specOf('rg'))))
+
+describe('a walk another run carries on', () => {
+  it.each<[string | undefined, Record<string, FlagValue>, string[]]>([
+    [undefined, {}, ['p.txt', 'z.txt']],
+    [undefined, { no_ignore_parent: true }, []],
+    ['/db/team', {}, ['n.txt', 'z.txt']],
+    ['/db/team', { no_ignore_parent: true }, ['z.txt']],
+  ])('keeps the rules it came through: from %s with %o', async (start, flags, ignored) => {
+    // A rule above the walk's root matches an entry by its name joined to that
+    // root (ripgrep 14.1.1); one the walk came through, by its path.
+    const tree = new Tree(
+      { '/db/.ignore': '/team/n.txt\n/team/old/p.txt\n', '/db/team/.ignore': '/old/z.txt\n' },
+      start,
+    )
+    const stack = await rootStack('/db/team/old', ignoreSources(flags), tree)
+    expect(
+      ['n.txt', 'p.txt', 'z.txt'].filter(
+        (entry) => stack.verdict(`/db/team/old/${entry}`, false) === Verdict.IGNORE,
+      ),
+    ).toEqual(ignored)
+  })
+
+  it.each([undefined, '/db'])(
+    'lists nothing above it with no ignore file on: %s',
+    async (start) => {
+      const tree = new Tree({ '/db/.ignore': '*\n' }, start)
+      await rootStack('/db/team/old', ignoreSources({ no_ignore: true }), tree)
+      expect(tree.listed).toEqual([])
+    },
+  )
+
+  it.each([
+    [
+      undefined,
+      ["rg: /db/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'"],
+    ],
+    ['/db', []],
+  ])('reports a bad line above only where it starts: %s', async (start, warnings) => {
+    const tree = new Tree({ '/db/.ignore': '[\n', '/db/team/a.txt': '' }, start)
+    const said: string[] = []
+    const found: string[] = []
+    for await (const h of walkHaystacks(
+      tree.readdir,
+      tree.stat,
+      '/db/team',
+      '/db/team',
+      '/',
+      everything,
+      false,
+      said,
+      null,
+      null,
+      false,
+      false,
+      { sources: ignoreSources(), reader: tree },
+    ))
+      found.push(h.virtual)
+    expect([found, said]).toEqual([['/db/team/a.txt'], warnings])
+  })
+})
+
+it('hands a whole directory over unless a rule drops it', async () => {
+  const tree = new Tree({
+    '/db/.ignore': 'skip/\n',
+    '/db/keep/a.txt': '',
+    '/db/skip/b.txt': '',
+    '/db/split/c.txt': '',
+  })
+  const found: [string, FileType | null | undefined][] = []
+  for await (const h of walkHaystacks(
+    tree.readdir,
+    tree.stat,
+    '/db',
+    'db',
+    '/',
+    everything,
+    false,
+    null,
+    null,
+    null,
+    false,
+    false,
+    { sources: ignoreSources(), reader: tree },
+    null,
+    undefined,
+    undefined,
+    undefined,
+    null,
+    (path) => path !== '/db/split',
+  ))
+    found.push([h.shown, h.stat?.type])
+  expect(found).toEqual([
+    ['db/keep', FileType.DIRECTORY],
+    ['db/split/c.txt', FileType.FILE],
+  ])
+  expect(tree.listed).not.toContain('/db/keep')
 })

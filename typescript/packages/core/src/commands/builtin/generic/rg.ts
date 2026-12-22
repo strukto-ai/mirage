@@ -90,6 +90,7 @@ import { isStdin, stdinStream } from '../utils/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { globLevel } from '../../../utils/glob_walk.ts'
 import { gnuBasename } from '../../../utils/path.ts'
+import { underPath } from '../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
@@ -440,12 +441,16 @@ export async function ignoreRules(
 class DispatchReader implements IgnoreReader {
   constructor(
     private readonly vfs: Files,
-    private readonly top: string | undefined,
+    private readonly start: string | undefined,
     private readonly retainedRead: SearchInputs['retainedRead'],
   ) {}
 
   scopeRoot(path: string): string {
-    return this.top ?? this.vfs.mountOf(path) ?? '/'
+    return this.vfs.mountOf(this.walkRoot(path)) ?? this.vfs.mountOf(path) ?? '/'
+  }
+
+  walkRoot(path: string): string {
+    return this.start !== undefined && underPath(path, this.start) ? this.start : path
   }
 
   async read(path: string): Promise<Uint8Array | null> {
@@ -478,14 +483,16 @@ class DispatchReader implements IgnoreReader {
 
 /**
  * How a walk reads the ignore files it meets, null without the session's files.
+ * `walkRoot` is the operand whose walk a run carries on, absent for a run that
+ * starts its own.
  * Mirrors Python's ignore_reader.
  */
 export function ignoreReader(
   vfs: Files | undefined,
-  top?: string,
+  walkRoot?: string,
   retainedRead?: SearchInputs['retainedRead'],
 ): IgnoreReader | null {
-  return vfs === undefined ? null : new DispatchReader(vfs, top, retainedRead)
+  return vfs === undefined ? null : new DispatchReader(vfs, walkRoot, retainedRead)
 }
 
 // Whether -g, --iglob, -t or -T filter the files a walk searches.
@@ -697,7 +704,7 @@ export async function rgGeneric(
         boundary,
         linkResolver(ctx),
         stopped,
-        ignoreReader(ctx.vfs, ctx.scopeRoot, retainedRead),
+        ignoreReader(ctx.vfs, ctx.walkRoot, retainedRead),
         notes,
         {
           operandReaddir: readdirFn,

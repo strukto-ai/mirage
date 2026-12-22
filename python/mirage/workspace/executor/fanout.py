@@ -317,7 +317,7 @@ async def run_with_fanout(
     follow: FollowOperands | None = None,
     find: FindExpr | None = None,
     words: Sequence[str | PathSpec],
-    scope_root: str | None = None,
+    walk_root: str | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """One operand's native run, fanned out over the mounts nested in it.
 
@@ -351,9 +351,8 @@ async def run_with_fanout(
         find (FindExpr | None): find's parsed expression.
         words (Sequence[str | PathSpec]): the line's words, name first,
             whose facts say whether it walks.
-        scope_root (str | None): the root of the mount a cross-mount
-            search's operand is on, passed to a run over a mount nested
-            in it.
+        walk_root (str | None): the operand whose walk a run split out
+            of a cross-mount search carries on.
     """
     if not _should_fan_out(cmd_name, paths, words, cwd, registry, vfs):
         if cmd_name in _TRAVERSAL_CMDS and dispatch is not None:
@@ -379,7 +378,7 @@ async def run_with_fanout(
             flag_kwargs,
             stdin=stdin,
             resolve_hint=resolve_hint,
-            scope_root=scope_root,
+            walk_root=walk_root,
         )
     try:
         mount = await registry.resolve_mount(cmd_name, paths, cwd)
@@ -395,7 +394,7 @@ async def run_with_fanout(
             flag_kwargs,
             stdin=stdin,
             resolve_hint=resolve_hint,
-            scope_root=scope_root,
+            walk_root=walk_root,
         )
     stdout, io, _ = await _fan_out_traversal(
         cmd_name,

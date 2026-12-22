@@ -553,6 +553,14 @@ class _FilesReader:
         """
         return self._vfs.mount_of(path) or "/"
 
+    def walk_root(self, path: str) -> str:
+        """The starting directory itself: every walk starts its own.
+
+        Args:
+            path (str): the starting directory's virtual path.
+        """
+        return path
+
     async def read(self, path: str) -> bytes | None:
         """A file's bytes, None when no file stands there or it cannot
         be read: ast-grep's walker goes on past an ignore file it cannot

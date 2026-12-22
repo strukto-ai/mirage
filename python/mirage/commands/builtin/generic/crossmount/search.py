@@ -71,7 +71,11 @@ from mirage.commands.builtin.generic.rg import (
 from mirage.commands.builtin.grep_binary import GrepFlags
 from mirage.commands.builtin.grep_pattern import compile_pattern, pattern_arg
 from mirage.commands.builtin.grep_select import dir_admitted, excluded_by
-from mirage.commands.builtin.rg_scan import Haystack, walk_error_line
+from mirage.commands.builtin.rg_scan import (
+    Haystack,
+    walk_error_line,
+    walk_haystacks,
+)
 from mirage.commands.builtin.rg_search import RgFlags, Totals, split_footer
 from mirage.commands.builtin.rg_stream import format_totals, open_rg
 from mirage.commands.builtin.utils.links import (
@@ -300,14 +304,21 @@ async def run_search(
     walk = walk_filter(rg, None, ignores, excluded) if rg is not None else None
 
     def admit(path: PathSpec, info: FileStat) -> bool:
-        if grep is not None:
-            return _admit_grep(grep, path, info, excluded)
-        assert walk is not None
-        name = path.virtual.rsplit("/", 1)[-1]
-        if info.type == FileType.DIRECTORY:
-            return walk.admits(path.virtual, name, True)
-        return info.type == FileType.FILE and walk.admits_file(
-            path.virtual, name, info, path=path.virtual
+        # rg's own walker filters what lies below its operands.
+        assert grep is not None
+        return _admit_grep(grep, path, info, excluded)
+
+    def enters(budget: WalkBudget, virtual: str) -> bool:
+        """Whether an rg walk still enters a path once its budget is spent
+        on the path's mount: only toward a mount with some left.
+
+        Args:
+            budget (WalkBudget): the walk's budget.
+            virtual (str): the path, every link resolved.
+        """
+        assert rg is not None
+        return not budget.stopped_at(virtual) or crosses_owners(
+            virtual, vfs, rg.follow, budget, link_names
         )
 
     async def readdir(virtual: str) -> list[str]:
@@ -352,18 +363,10 @@ async def run_search(
 
     async def planned_scopes(
         roots: Sequence[PathSpec],
-        shared_budget: WalkBudget | None = None,
-        scope_root: str | None = None,
     ) -> AsyncGenerator[OwnedScope, None]:
         assert rg is not None and walk is not None
         warnings: list[str] = []
-        budgets = [shared_budget or WalkBudget(p, mounts) for p in roots]
-
-        def visit(operand_index: int, virtual: str) -> bool:
-            budget = budgets[operand_index]
-            return not budget.stopped_at(virtual) or crosses_owners(
-                virtual, vfs, rg.follow, budget, link_names
-            )
+        budgets = [WalkBudget(p, mounts) for p in roots]
 
         async def with_charge(h: Haystack) -> OwnedScope:
             scope = await planned_scope(h)
@@ -390,9 +393,9 @@ async def run_search(
             mounts if rg.one_file_system else None,
             resolver,
             set(),
-            ignore_reader(vfs, scope_root),
+            ignore_reader(vfs),
             notes,
-            visit=visit,
+            visit=lambda index, virtual: enters(budgets[index], virtual),
             operand_origin=operand_origin,
         )
         if rg.sort not in (None, "none") and not (
@@ -415,6 +418,74 @@ async def run_search(
             await close_quietly(found)
         for message in warnings:
             yield OwnedScope(roots[0], diagnostic=message + "\n")
+
+    async def split_scopes(
+        budget: WalkBudget | None, operand: PathSpec
+    ) -> AsyncGenerator[OwnedScope, None]:
+        """An rg operand no single run can search, as the files and the
+        largest whole directories rg's walk of it keeps.
+
+        Args:
+            budget (WalkBudget | None): the operand's budget, None where
+                the line reads no file.
+            operand (PathSpec): a directory with a mount below it or with
+                files their own handlers search.
+        """
+        assert rg is not None and walk is not None
+        warnings: list[str] = []
+        requires_files = context.requires_file_scopes
+        reader = ignore_reader(vfs)
+
+        def one_run(directory: str) -> bool:
+            return not crosses_owners(directory, vfs, False) and not (
+                requires_files is not None and requires_files(directory)
+            )
+
+        def diagnostics() -> list[OwnedScope]:
+            said = [
+                OwnedScope(operand, diagnostic=message + "\n")
+                for message in warnings
+            ]
+            warnings.clear()
+            return said
+
+        found = walk_haystacks(
+            readdir,
+            stat,
+            operand.virtual,
+            operand.raw_path,
+            cwd,
+            walk,
+            False,
+            warnings,
+            parallel=runs_parallel(rg),
+            ignore=None if reader is None else (rg.ignore_sources, reader),
+            notes=notes,
+            visit=None if budget is None else partial(enters, budget),
+            whole=one_run,
+        )
+        try:
+            async for h in found:
+                for scope in diagnostics():
+                    yield scope
+                assert h.stat is not None
+                yield OwnedScope(
+                    PathSpec(
+                        virtual=h.virtual,
+                        directory=h.virtual,
+                        vfs_path=h.virtual.strip("/"),
+                        raw_path=h.shown,
+                    ),
+                    True,
+                    h.stat,
+                    charge_walk_file=budget.file_charge(h.virtual)
+                    if budget is not None and h.stat.type == FileType.FILE
+                    else None,
+                )
+        finally:
+            await close_quietly(found)
+        for scope in diagnostics():
+            yield scope
 
     async def scopes() -> AsyncGenerator[OwnedScope, None]:
         if planned:
@@ -459,7 +530,6 @@ async def run_search(
                     if ahead is not None and at in asked
                     else None
                 )
-                top = None if vfs is None else vfs.mount_of(path)
                 budget = (
                     None if rg and rg.list_files else WalkBudget(path, mounts)
                 )
@@ -471,33 +541,21 @@ async def run_search(
                         vfs,
                         admit,
                         follow_links=bool(grep and grep.dereference),
-                        split_directory=requires_files
-                        if grep is not None
-                        else None,
+                        split_directory=requires_files,
                         budget=budget,
                         link_names=link_names,
                         followed_root=path.virtual
                         if original is not None
                         else None,
                         stat=known,
+                        descend=partial(split_scopes, budget)
+                        if rg is not None
+                        else None,
                     )
                 ) as owned:
                     async for scope in owned:
                         info = scope.stat
                         target = scope.resolve_hint or scope.path
-                        if (
-                            rg is not None
-                            and info is not None
-                            and info.type == FileType.DIRECTORY
-                            and requires_files is not None
-                            and requires_files(target.virtual)
-                        ):
-                            async with aclosing(
-                                planned_scopes((scope.path,), budget, top)
-                            ) as discovered:
-                                async for file in discovered:
-                                    yield replace(file, scope_root=top)
-                            continue
                         # Siblings on the same mount share the operand's limit.
                         # An unsplit rg mount root has its own full allowance.
                         charge = (
@@ -514,7 +572,9 @@ async def run_search(
                             else None
                         )
                         yield replace(
-                            scope, scope_root=top, charge_walk_read=charge
+                            scope,
+                            walk_root=path.virtual,
+                            charge_walk_read=charge,
                         )
         finally:
             if ahead is not None:
@@ -608,7 +668,7 @@ async def run_search(
                     [scope.path],
                     list(texts),
                     local,
-                    scope_root=scope.scope_root,
+                    walk_root=scope.walk_root,
                     resolve_hint=scope.resolve_hint,
                     charge_walk_read=scope.charge_walk_read,
                     charge_walk_file=scope.charge_walk_file,

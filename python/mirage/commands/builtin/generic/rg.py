@@ -115,6 +115,7 @@ from mirage.types import (
 )
 from mirage.utils.compress import GzipDataError, decode_stream
 from mirage.utils.glob_walk import glob_level
+from mirage.utils.key_prefix import under_path
 from mirage.view.types import MountView
 from mirage.workspace.files import Files
 
@@ -564,8 +565,8 @@ class _DispatchReader:
 
     Args:
         vfs (Files): the session's files.
-        top (str | None): the root of the mount the search's operand is
-            on, for a run over a mount nested in it.
+        walk_root (str | None): the operand whose walk this run carries
+            on, None for a run that starts its own.
         retained_read (Callable | None): whole bytes already held by the
             search, subject to the usual read checks.
     """
@@ -573,20 +574,33 @@ class _DispatchReader:
     def __init__(
         self,
         vfs: Files,
-        top: str | None,
+        walk_root: str | None,
         retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None,
     ) -> None:
         self._vfs = vfs
-        self._top = top
+        self._walk_root = walk_root
         self._retained_read = retained_read
 
     def scope_root(self, path: str) -> str:
-        """The root of the mount the search started on.
+        """The root of the mount the walk started on.
 
         Args:
             path (str): the starting directory's virtual path.
         """
-        return self._top or self._vfs.mount_of(path) or "/"
+        return (
+            self._vfs.mount_of(self.walk_root(path))
+            or self._vfs.mount_of(path)
+            or "/"
+        )
+
+    def walk_root(self, path: str) -> str:
+        """The operand whose walk reached ``path``.
+
+        Args:
+            path (str): the starting directory's virtual path.
+        """
+        start = self._walk_root
+        return start if start is not None and under_path(path, start) else path
 
     async def read(self, path: str) -> bytes | None:
         """A file's bytes, None when it is not there.
@@ -624,18 +638,20 @@ class _DispatchReader:
 
 def ignore_reader(
     vfs: Files | None,
-    top: str | None = None,
+    walk_root: str | None = None,
     retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None = None,
 ) -> IgnoreReader | None:
     """How a walk reads ignore files, None without the session's files.
 
     Args:
         vfs (Files | None): the session's files.
-        top (str | None): the root of the mount the search's operand is
-            on, for a run over a mount nested in it.
+        walk_root (str | None): the operand whose walk a run carries on,
+            None for a run that starts its own.
         retained_read (Callable | None): a search's retained whole files.
     """
-    return None if vfs is None else _DispatchReader(vfs, top, retained_read)
+    return (
+        None if vfs is None else _DispatchReader(vfs, walk_root, retained_read)
+    )
 
 
 def filters_files(f: RgFlags) -> bool:
@@ -896,7 +912,7 @@ async def rg_generic(
                 boundary,
                 link_resolver(ctx),
                 stopped,
-                ignore_reader(ctx.vfs, ctx.scope_root, retained_read),
+                ignore_reader(ctx.vfs, ctx.walk_root, retained_read),
                 notes,
                 operand_readdir=readdir_fn,
                 refused_operands=refused_operands,
