@@ -1081,10 +1081,10 @@ pnpm exec tsx --expose-gc --no-liftoff --no-wasm-lazy-compilation --single-threa
 - `turbofan` repeats the lines from #2677, `echo hi | wc -l` and ast-grep
   over Markdown, with every tier-up compiled inline.
 - `turbofan-eager` measures the first command that loads each of
-  `mirage_rs`, `mirage_ast_grep`, `mirage_pdf`, and `mirage_gh`. The target
+  `mirage_ast_grep`, `mirage_pdf`, and `mirage_gh`. The target
   seeds no fixture, so no fixture command can compile a module first.
-- `shell.ts` measures the first parse in its own process, since workspace
-  construction loads `mirage_shell` before the command runner samples RSS.
+- `shell.ts` measures `mirage_shell` and `mirage_rs` in its own process,
+  since importing them compiles them before the command runner samples RSS.
   `mirage_office_catalog` contains data only.
 
 ## Running locally

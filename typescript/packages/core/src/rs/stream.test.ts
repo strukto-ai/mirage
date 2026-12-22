@@ -22,6 +22,7 @@ import { PosixRegex } from './regex.ts'
 import {
   compiledModule,
   mergeOutput,
+  openOnDemand,
   OpenStream,
   openStream,
   reduceStream,
@@ -259,6 +260,42 @@ describe('openStream', () => {
     } finally {
       stream.close()
     }
+  })
+})
+
+describe('openOnDemand', () => {
+  it('opens no stream for a wait that aborted, and one for a wait that did not', async () => {
+    const module = new Streams(compiledModule())
+    let arrive = (): void => undefined
+    const instance = new Promise<void>((resolve) => {
+      arrive = resolve
+    })
+    vi.spyOn(module, 'ready').mockReturnValue(instance)
+    const open = vi.spyOn(module, 'openSync')
+    const controller = new AbortController()
+    const stopped = openOnDemand(module, 'base64', DECODE, controller.signal)
+    const kept = openOnDemand(module, 'base64', DECODE)
+    controller.abort('stop')
+    await expect(stopped).rejects.toMatchObject({ name: 'AbortError', cause: 'stop' })
+    expect(open).not.toHaveBeenCalled()
+    arrive()
+    const stream = await kept
+    expect(open).toHaveBeenCalledTimes(1)
+    stream.close()
+  })
+
+  it('opens no stream when the abort lands as the instance does', async () => {
+    const module = new Streams(compiledModule())
+    const controller = new AbortController()
+    const instance = Promise.resolve()
+    vi.spyOn(module, 'ready').mockReturnValue(instance)
+    const open = vi.spyOn(module, 'openSync')
+    const stopped = openOnDemand(module, 'base64', DECODE, controller.signal)
+    void instance.then(() => {
+      controller.abort('stop')
+    })
+    await expect(stopped).rejects.toMatchObject({ name: 'AbortError', cause: 'stop' })
+    expect(open).not.toHaveBeenCalled()
   })
 })
 

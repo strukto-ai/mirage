@@ -14,10 +14,14 @@
 
 import { randomBytes } from 'node:crypto'
 import { brotliCompressSync, deflateRawSync, deflateSync } from 'node:zlib'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { context } from '../../../../../tests/workspace/fixtures/context.ts'
+import { chunks } from '../../../../io/cooperative.ts'
+import { IOResult, materialize } from '../../../../io/types.ts'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { StreamHost, hostedStream } from '../../../builtin/utils/stream_host.ts'
 import { PDFINFO, PDFTOTEXT } from './index.ts'
 import { Refused, pageNumber } from './run.ts'
 
@@ -162,6 +166,75 @@ describe('pdfinfo', () => {
     const plain = await shell('pdfinfo /w/plan.pdf')
     expect(await shell('pdfinfo -opw a -upw b /w/plan.pdf')).toEqual(plain)
   })
+})
+
+describe('the PDF module on its first use', () => {
+  const config = {
+    file: 'x.pdf',
+    first: null,
+    last: null,
+    zone: null,
+    quiet: false,
+    owner_password: null,
+    user_password: null,
+  }
+
+  it('loads again after a failure, and each run past an idle one gets a fresh instance', async () => {
+    const { default: source } = await import('#mirage-pdf-wasm')
+    const module = source instanceof WebAssembly.Module ? source : await source()
+    const load = vi
+      .fn(() => Promise.resolve(module))
+      .mockRejectedValueOnce(new Error('read refused'))
+    vi.doMock('#mirage-pdf-wasm', () => ({ default: load, AHEAD: false }))
+    vi.resetModules()
+    try {
+      const { openPdfStream } = await import('./run.ts')
+      const instance = (stream: unknown): unknown => (stream as { exports: unknown }).exports
+      await expect(openPdfStream('pdfinfo', config)).rejects.toThrow('read refused')
+      const [first, second] = await Promise.all([
+        openPdfStream('pdfinfo', config),
+        openPdfStream('pdfinfo', config),
+      ])
+      const used = instance(first)
+      expect(instance(second)).toBe(used)
+      first.close()
+      second.close()
+      const next = await openPdfStream('pdfinfo', config)
+      expect(instance(next)).not.toBe(used)
+      next.close()
+    } finally {
+      vi.doUnmock('#mirage-pdf-wasm')
+      vi.resetModules()
+    }
+  }, 30_000)
+
+  it('stops waiting when its command is aborted', async () => {
+    const load = vi.fn(() => new Promise<WebAssembly.Module>(() => undefined))
+    vi.doMock('#mirage-pdf-wasm', () => ({ default: load, AHEAD: false }))
+    vi.resetModules()
+    try {
+      const { openPdfStream } = await import('./run.ts')
+      const controller = new AbortController()
+      const host = new StreamHost([], () => chunks(new Uint8Array()), context())
+      const output = hostedStream(
+        'pdfinfo',
+        config,
+        host,
+        new IOResult(),
+        controller.signal,
+        openPdfStream,
+      )
+      const reading = materialize(output)
+      await vi.waitFor(() => {
+        expect(load).toHaveBeenCalledTimes(1)
+      })
+      controller.abort('stop')
+      await expect(reading).rejects.toMatchObject({ name: 'AbortError', cause: 'stop' })
+    } finally {
+      vi.doUnmock('#mirage-pdf-wasm')
+      vi.resetModules()
+    }
+  }, 30_000)
 })
 
 const FONT = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'

@@ -17,7 +17,7 @@ import MIRAGE_SHELL_WASM from '#mirage-shell-wasm'
 import { turn } from '../io/yield_budget.ts'
 import { decodeText, encodeText } from '../shell/bytes.ts'
 import type { Heredoc, ShellNode } from '../shell/types.ts'
-import { compileSync } from './stream.ts'
+import { compileSync } from './module.ts'
 import { getLogger } from '../utils/log.ts'
 
 const logger = getLogger('mirage.rs.shell')

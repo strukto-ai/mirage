@@ -303,7 +303,10 @@ async function runHelp(
       commands[child.name] = nodeHelp(`${name} ${child.name}`, child)
   }
   const config = { name, topics: texts, json, jsonl, commands, catalog_input: true }
-  return officeStream('office-help', config, [], { ...ctx, stdin: await officeCatalog() })
+  return officeStream('office-help', config, [], {
+    ...ctx,
+    stdin: await officeCatalog(ctx.signal),
+  })
 }
 
 /** @alias OFFICECLI for callers using the original export. */

@@ -948,7 +948,7 @@ async function execute(
   const vfs = ctx.vfs,
     verb = ctx.spec.name
   const { maxMemory } = accessor.config as AstGrepConfig
-  const process = processor(maxMemory)
+  const process = processor(maxMemory, ctx.signal)
   const fl = new FlagView(ctx.flags, ctx.spec)
   const stdin = fl.asBool('stdin')
   let command = currentCaller().command ?? 'ast-grep'

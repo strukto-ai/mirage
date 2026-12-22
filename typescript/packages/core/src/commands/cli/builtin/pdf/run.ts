@@ -14,7 +14,8 @@
 
 import type { util } from 'zod'
 import { IOResult } from '../../../../io/types.ts'
-import { StreamModule, type OpenStream } from '../../../../rs/stream.ts'
+import { loadModule } from '../../../../rs/module.ts'
+import { StreamModule, openOnDemand, type OpenStream } from '../../../../rs/stream.ts'
 import { byteView } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { commandFiles } from '../../../builtin/generic_bind/files.ts'
@@ -85,12 +86,13 @@ let pdfModule: StreamModule | undefined
 export async function openPdfStream(
   kind: string,
   config: Readonly<Record<string, util.JSONType>>,
+  signal?: AbortSignal,
 ): Promise<OpenStream> {
   if (pdfModule === undefined) {
-    const { default: source } = await import('#mirage-pdf-wasm')
-    pdfModule = new StreamModule(source, 0)
+    const module = await loadModule(() => import('#mirage-pdf-wasm'), signal)
+    pdfModule ??= new StreamModule(module, 0)
   }
-  return pdfModule.open(kind, config)
+  return openOnDemand(pdfModule, kind, config, signal)
 }
 
 /** Write a PDF file's text, as mirage-rs lays it out, to a text file or standard output. */

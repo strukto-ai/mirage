@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { MemoryExhausted } from '../../../../io/errors.ts'
 import { INITIAL, PAGE } from './config.ts'
 import { EngineError, processor } from './engine.ts'
@@ -148,6 +148,44 @@ it('dumps a pattern and its tree for --debug-query', async () => {
 
 const CEILING = 32 * 1024 ** 2
 const ENC = new TextEncoder()
+
+it('shares its first load, which a failure lets run again and an abort only stops waiting for', async () => {
+  const { default: source } = await import('#mirage-ast-grep-wasm')
+  const module = source instanceof WebAssembly.Module ? source : await source()
+  let arrive = (_module: WebAssembly.Module): void => undefined
+  const compiling = new Promise<WebAssembly.Module>((resolve) => {
+    arrive = resolve
+  })
+  let started = (): void => undefined
+  const loading = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const load = vi
+    .fn(() => {
+      started()
+      return compiling
+    })
+    .mockRejectedValueOnce(new Error('read refused'))
+  vi.doMock('#mirage-ast-grep-wasm', () => ({ default: load, AHEAD: false }))
+  vi.resetModules()
+  try {
+    const cold = await import('./engine.ts')
+    const run = (signal?: AbortSignal) =>
+      cold.processor(CEILING, signal)({ verb: 'config' }, ENC.encode('ruleDirs: [r]\n'), CEILING)
+    await expect(run()).rejects.toThrow('read refused')
+    const controller = new AbortController()
+    const stopped = run(controller.signal)
+    const kept = run()
+    await loading
+    controller.abort('stop')
+    await expect(stopped).rejects.toMatchObject({ name: 'AbortError', cause: 'stop' })
+    arrive(module)
+    expect((await kept).values).toEqual(['r'])
+  } finally {
+    vi.doUnmock('#mirage-ast-grep-wasm')
+    vi.resetModules()
+  }
+}, 30_000)
 
 it('refuses a request the room cannot hold before it runs', async () => {
   await expect(

@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { MemoryExhausted } from '../../../../io/errors.ts'
+import { hasAborted, makeAbortError } from '../../../../utils/abort.ts'
+import { loadModule } from '../../../../rs/module.ts'
 import type { JsonValue } from '../../../../types.ts'
 import { UsageError } from '../../../errors.ts'
 import { INITIAL, PAGE } from './config.ts'
@@ -92,19 +94,16 @@ export class EngineError extends Error {
   }
 }
 
-async function module(): Promise<WebAssembly.Module> {
-  const { default: source } = await import('#mirage-ast-grep-wasm')
-  if (typeof source !== 'function') return source
-  const load = source as () => WebAssembly.Module
-  return load()
+function module(signal?: AbortSignal): Promise<WebAssembly.Module> {
+  return loadModule(() => import('#mirage-ast-grep-wasm'), signal)
 }
 
 /**
  * Reuse the bounded guest for successive files in one command. Each verb's
  * reply carries only its own fields, so a caller reads `ids` off a `rules`
- * reply and nothing else.
+ * reply and nothing else. `signal` ends the command's wait for the engine.
  */
-export function processor(maxMemory: number) {
+export function processor(maxMemory: number, signal?: AbortSignal) {
   type Exports = WebAssembly.Exports & {
     input(length: number): number
     process(header: number): number
@@ -116,12 +115,14 @@ export function processor(maxMemory: number) {
     data: Uint8Array,
     room: number,
   ): Promise<ReplyOf<V>> {
+    if (hasAborted(signal)) throw makeAbortError(signal)
     const header = new TextEncoder().encode(JSON.stringify(options))
     const available = room - header.length * 3 - data.length
     const maximum = Math.floor(Math.min(maxMemory, available) / PAGE)
     if (maximum < INITIAL) throw new MemoryExhausted()
     if (guest?.maximum !== maximum) {
-      const compiled = await module()
+      const compiled = await module(signal)
+      if (hasAborted(signal)) throw makeAbortError(signal)
       const memory = new WebAssembly.Memory({ initial: INITIAL, maximum })
       guest = {
         maximum,
