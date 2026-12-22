@@ -19,14 +19,18 @@ import type { JsonObj } from '../wire/json.ts'
 import { b64url, parseRfc822 } from './mime.ts'
 import type { ParsedMessage } from './mime.ts'
 
-const SNIPPET_LIMIT = 201
 const ENTITIES: Record<string, string> = {
   '&': '&amp;',
   '<': '&lt;',
   '>': '&gt;',
   '"': '&quot;',
   "'": '&#39;',
+  '’': '&#39;',
 }
+// The longest start of a line, up to 201 characters, that ends where a word
+// does. Chinese and Japanese put no space between words, so each of their
+// characters ends one.
+const SNIPPET = /^.{0,201}(?:(?=$|[ \u3040-\u30ff\u3400-\u9fff])|(?<=[\u3040-\u30ff\u3400-\u9fff]))/
 
 export function gmailHeader(msg: ParsedMessage, name: string): string {
   const found = msg.headers.find((h) => h.name.toLowerCase() === name.toLowerCase())
@@ -44,26 +48,13 @@ export function messageRef(msg: GmailMessage): JsonObj {
   return { id: msg.id, threadId: msg.threadId, ...labels }
 }
 
-const escaped = (text: string): string => text.replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c)
-
-// The start of a message as Gmail lists it: escaped for HTML, and cut at the
-// last word that leaves it within the limit once escaped, as measured on live
-// mail on 2026-12-22. A first word past the limit was not measured.
+// The start of a message as Gmail lists it, measured on live mail on
+// 2026-12-22: without soft hyphens, escaped for HTML and then cut after a word,
+// so a first word past the limit leaves it empty.
 export function gmailSnippet(text: string): string {
-  let snippet = ''
-  for (const word of text.split(/\s+/).filter((w) => w !== '')) {
-    const next = snippet === '' ? escaped(word) : ` ${escaped(word)}`
-    if (snippet.length + next.length > SNIPPET_LIMIT) {
-      if (snippet !== '') return snippet
-      for (const c of word) {
-        if (snippet.length + escaped(c).length > SNIPPET_LIMIT) break
-        snippet += escaped(c)
-      }
-      return snippet
-    }
-    snippet += next
-  }
-  return snippet
+  const line = text.replaceAll('\u00ad', '').trim().replace(/\s+/g, ' ')
+  const escaped = line.replace(/[&<>"'’]/g, (c) => ENTITIES[c] ?? c)
+  return (SNIPPET.exec(escaped)?.[0] ?? '').trimEnd()
 }
 
 export function gmailSizeEstimate(msg: GmailMessage): number {

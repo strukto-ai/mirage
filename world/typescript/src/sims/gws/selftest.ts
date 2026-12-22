@@ -3723,14 +3723,19 @@ async function testMailboxes(): Promise<void> {
       }
     }
 
-    // A snippet is escaped, and ends at the last word that leaves it 201 long.
+    // A snippet is escaped, and ends at the last word that leaves it 201 long;
+    // a first word longer than that leaves none.
     const twelve = Array<string>(20).fill("it's 9 chars").join(' ')
     for (const [subject, text, want] of [
       ['Escaped', 'a <b> & "c"\r\nd\'s', 'a &lt;b&gt; &amp; &quot;c&quot; d&#39;s'],
       ['Long', `${'word '.repeat(39)}sixsix end`, `${'word '.repeat(39)}sixsix`],
       ['Longer', `${'word '.repeat(39)}sevenn7 end`, 'word '.repeat(39).trim()],
-      ['Word', 'x'.repeat(300), 'x'.repeat(201)],
-      ['Marks', '&'.repeat(300), '&amp;'.repeat(40)],
+      ['Word', 'x'.repeat(300), ''],
+      ['Second', `hi ${'x'.repeat(300)}`, 'hi'],
+      ['Marks', '&'.repeat(300), ''],
+      ['Typeset', 'It’s “soft\u00adly” put', 'It&#39;s “softly” put'],
+      ['Unspaced', '摘要长度，'.repeat(60), `${'摘要长度，'.repeat(40)}摘`],
+      ['Mixed', `hi ${'摘要'.repeat(150)}`, `hi ${'摘要'.repeat(99)}`],
       ['Quoted', twelve, `${'it&#39;s 9 chars '.repeat(11)}it&#39;s 9`],
     ] as const) {
       await as(carlos, 'POST', `${box}/messages/send`, {
