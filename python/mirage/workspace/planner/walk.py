@@ -1002,9 +1002,17 @@ def paged_subtrees(
             folder it meets, by its virtual path.
         links (LinkView | None): the namespace's links.
         rules (frozenset[str]): the names of files whose lines may leave
-            folders out (``.gitignore``). What follows one counts as passed
-            over, since only the walk reads them.
+            folders out (``.gitignore``). Only the walk reads them, so a
+            folder beside or below one may be passed over, and the read
+            gives up at more than WALK_ROWS entries in it.
     """
+    # The folders seen to hold one of `rules`, for the reads below them.
+    ruling: set[str] = set()
+
+    def ruled_from(folder: str) -> bool:
+        while folder and folder not in ruling:
+            folder = folder.rpartition("/")[0]
+        return folder in ruling
 
     async def paged(
         path: PathSpec,
@@ -1017,7 +1025,10 @@ def paged_subtrees(
             options = {} if limit is None else {"limit": limit}
             if remaining_depth > 1:
                 options["remaining_depth"] = remaining_depth
-            return await read(path, level=True, **options)
+            listed = await read(path, level=True, **options)
+            if listed and not rules.isdisjoint(listed):
+                ruling.add(path.virtual.rstrip("/"))
+            return listed
         held = _rows_held()
         most = min((n for n in (limit, held) if n is not None), default=None)
         batches = (
@@ -1031,8 +1042,10 @@ def paged_subtrees(
         base = path.virtual.rstrip("/") + "/"
         rows: dict[str, FileStat] = {}
         passed = {"": False}
-        over = files = 0
-        ruled = whole = False
+        over = files = unsure = 0
+        above = ruled = ruled_from(base[:-1])
+        whole = False
+        child = None
         try:
             async for batch in batches:
                 for rel, row in batch:
@@ -1046,8 +1059,17 @@ def paged_subtrees(
                         passed[folder] = passed.get(
                             folder.rpartition("/")[0], False
                         ) or skips(base + folder)
-                    ruled = ruled or name in rules
-                    over += ruled or passed[folder]
+                    over += passed[folder]
+                    top = rel.partition("/")[0]
+                    if top != child:
+                        child, unsure, ruled = top, 0, above
+                    if name in rules:
+                        ruling.add((base + folder).rstrip("/"))
+                        ruled = True
+                        above = above or not folder
+                    unsure += ruled
+                    if unsure > WALK_ROWS:
+                        return None
                 if (
                     over > WALK_ROWS
                     or (limit is not None and files > limit)

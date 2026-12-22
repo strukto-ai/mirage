@@ -850,8 +850,9 @@ export function treeWalk<D, S>(
  *
  * `skips` says whether the walk passes over a folder it meets, by its virtual
  * path. `rules` are the names of files whose lines may leave folders out
- * (`.gitignore`): what follows one counts as passed over, since only the walk
- * reads them. Mirrors Python's `paged_subtrees`.
+ * (`.gitignore`). Only the walk reads them, so a folder beside or below one
+ * may be passed over, and the read gives up at more than WALK_ROWS entries in
+ * it. Mirrors Python's `paged_subtrees`.
  */
 export function pagedSubtrees(
   read: ReadTree,
@@ -860,8 +861,19 @@ export function pagedSubtrees(
   links?: LinkView,
   rules: ReadonlySet<string> = new Set(),
 ): ReadTree {
+  // The folders seen to hold one of `rules`, for the reads below them.
+  const ruling = new Set<string>()
+  const ruledFrom = (folder: string): boolean => {
+    while (folder !== '' && !ruling.has(folder)) folder = folder.slice(0, folder.lastIndexOf('/'))
+    return ruling.has(folder)
+  }
   return async (path, limit, level = false, remainingDepth) => {
-    if (level) return read(path, limit, true, remainingDepth)
+    if (level) {
+      const listed = await read(path, limit, true, remainingDepth)
+      if (listed !== null && [...rules].some((name) => listed.has(name)))
+        ruling.add(rstripSlash(path.virtual))
+      return listed
+    }
     const held = rowsHeld() ?? Infinity
     const most = Math.min(limit ?? Infinity, held)
     const batches =
@@ -874,8 +886,11 @@ export function pagedSubtrees(
     const passed = new Map<string, boolean>([['', false]])
     let over = 0
     let files = 0
-    let ruled = false
+    let unsure = 0
+    let above = ruledFrom(base.slice(0, -1))
+    let ruled = above
     let whole = false
+    let child: string | undefined
     try {
       for await (const batch of batches) {
         for (const [rel, row] of batch) {
@@ -889,12 +904,23 @@ export function pagedSubtrees(
           const folder = slash < 0 ? '' : rel.slice(0, slash)
           let out = passed.get(folder)
           if (out === undefined) {
-            const above = folder.slice(0, Math.max(0, folder.lastIndexOf('/')))
-            out = passed.get(above) === true || skips(base + folder)
+            const parent = folder.slice(0, Math.max(0, folder.lastIndexOf('/')))
+            out = passed.get(parent) === true || skips(base + folder)
             passed.set(folder, out)
           }
-          ruled ||= rules.has(rel.slice(slash + 1))
-          if (ruled || out) over++
+          if (out) over++
+          const top = rel.split('/', 1)[0]
+          if (top !== child) {
+            child = top
+            unsure = 0
+            ruled = above
+          }
+          if (rules.has(rel.slice(slash + 1))) {
+            ruling.add(rstripSlash(base + folder))
+            ruled = true
+            above ||= folder === ''
+          }
+          if (ruled && ++unsure > WALK_ROWS) return null
         }
         if (over > WALK_ROWS || files > (limit ?? Infinity) || rows.size > held) return null
       }

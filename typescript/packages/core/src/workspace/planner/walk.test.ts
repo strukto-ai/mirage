@@ -131,6 +131,15 @@ function filled(folder: string, count: number): [string, FileStat][] {
   ]
 }
 
+function emptyFolders(count: number): [string, FileStat][] {
+  return Array.from({ length: count }, (_, n) => {
+    const name = `d${String(n).padStart(4, '0')}`
+    return [name, new FileStat({ name, type: DIR })]
+  })
+}
+
+const ignore = new FileStat({ name: '.ignore', type: FILE })
+
 const skipsCache = (folder: string): boolean => folder.endsWith('/.cache')
 
 describe('pagedSubtrees', () => {
@@ -139,11 +148,23 @@ describe('pagedSubtrees', () => {
     ['never in a folder the walk opens', [...filled('a', 9000), ...filled('z', 5)], [], null],
     ['not for fewer', [...filled('.cache', 4000), ...filled('z', 5000)], [], null],
     [
-      'past an ignore file only the walk reads',
-      [['.ignore', new FileStat({ name: '.ignore', type: FILE })], ...filled('a', 9000)],
+      'past WALK_ROWS of a folder beside an ignore file',
+      [['.ignore', ignore], ...filled('a', 9000)],
       ['.ignore'],
       5,
     ],
+    [
+      "not for another folder's ignore file",
+      [
+        ...filled('a', 9000),
+        ['b', new FileStat({ name: 'b', type: DIR })],
+        ['b/.ignore', ignore],
+        ...filled('c', 9000),
+      ],
+      ['.ignore'],
+      null,
+    ],
+    ['not for many small folders', [['.ignore', ignore], ...emptyFolders(9000)], ['.ignore'], null],
   ])('gives up in folders the walk passes over: %s', async (_name, entries, rules, pages) => {
     const mount = new Pages(new Map(entries))
     const read = pagedSubtrees(
@@ -175,12 +196,7 @@ describe('pagedSubtrees', () => {
     [0, true],
     [-1, false],
   ])('holds no more rows than memory does: %s to spare', async (spare, answers) => {
-    const folders = new Map(
-      Array.from({ length: 5000 }, (_, n) => {
-        const name = `d${String(n).padStart(4, '0')}`
-        return [name, new FileStat({ name, type: FileType.DIRECTORY })] as const
-      }),
-    )
+    const folders = new Map(emptyFolders(5000))
     const mount = new Pages(folders)
     const read = pagedSubtrees(mount.readTree, mount.walkTree, skipsCache)
     const memory = new MemoryBudget((folders.size + spare) * ROW_BYTES, () => 0)
@@ -188,6 +204,19 @@ describe('pagedSubtrees', () => {
     expect(found).toEqual(answers ? folders : null)
     // The mount is told, since it may hold rows it has yet to hand on.
     expect(mount.limits).toEqual([folders.size + spare])
+  })
+
+  it.each([false, true])('knows of an ignore file above it, listed: %s', async (level) => {
+    const top = new Pages(new Map([['.ignore', ignore], ...filled('src', 9000)]))
+    const below = new Pages(new Map(filled('node_modules', 9000)))
+    const walkTree: WalkTree = (path) => (path.virtual === '/m' ? top : below).walkTree(path)
+    const rules = new Set(['.ignore'])
+    const read = pagedSubtrees(top.readTree, walkTree, skipsCache, undefined, rules)
+    expect(await read(at('/m/src'))).toEqual(below.rows)
+    expect(await read(at('/m'), undefined, level)).toEqual(level ? top.rows : null)
+    expect(await read(at('/m/src'))).toBeNull()
+    expect(await read(at('/n/src'))).toEqual(below.rows)
+    expect(below.pages).toBe(10 + 5 + 10)
   })
 
   it('reads whole a subtree the mount does not vouch for', async () => {

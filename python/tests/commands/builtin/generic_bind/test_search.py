@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import posixpath
 import re
 from collections.abc import AsyncIterator
 
@@ -326,6 +327,17 @@ class RemotePagedRAM(PagedRAM):
             yield batch
 
 
+def _tree(vfs, skipped):
+    """``vfs`` holding a large folder at ``skipped`` and /tree/z/a."""
+    vfs._store.dirs.update({"/tree", posixpath.dirname(skipped), skipped})
+    vfs._store.dirs.add("/tree/z")
+    vfs._store.files.update(
+        {f"{skipped}/{i:05}": b"" for i in range(2 * WALK_ROWS)}
+    )
+    vfs._store.files["/tree/z/a"] = b"ada\n"
+    return vfs
+
+
 @pytest.mark.parametrize(
     ("line", "passed_over"),
     [
@@ -343,20 +355,25 @@ class RemotePagedRAM(PagedRAM):
 def test_a_walk_reads_no_further_into_a_folder_it_passes_over(
     line, passed_over
 ):
-    def filled(vfs):
-        vfs._store.dirs.update({"/tree", "/tree/.cache", "/tree/z"})
-        vfs._store.files.update(
-            {f"/tree/.cache/{i:05}": b"" for i in range(2 * WALK_ROWS)}
-        )
-        vfs._store.files["/tree/z/a"] = b"ada\n"
-        return vfs
-
-    vfs = filled(RemotePagedRAM())
-    assert _run(vfs, line) == _run(filled(RAMVFS()), line)
+    vfs = _tree(RemotePagedRAM(), "/tree/.cache")
+    assert _run(vfs, line) == _run(_tree(RAMVFS(), "/tree/.cache"), line)
     if passed_over:
         # The hidden folder is given up on, then only z is read.
         assert WALK_ROWS < vfs.rows < WALK_ROWS + 10
         assert vfs.closed == len(vfs.calls)
+
+
+def test_rg_reads_no_further_into_a_folder_an_ignore_file_above_names():
+    line = "rg --files /tree"
+    found = []
+    vfs = RemotePagedRAM()
+    for mount in (vfs, RAMVFS()):
+        _tree(mount, "/tree/src/modules")
+        mount._store.files["/tree/.ignore"] = b"modules/\n"
+        found.append(_run(mount, line))
+    assert found[0] == found[1] == (b"/tree/z/a\n", b"", 0)
+    # /tree and /tree/src each stop there; z is read to its end.
+    assert 2 * WALK_ROWS < vfs.rows < 2 * WALK_ROWS + 20
 
 
 def test_hidden_search_rows_never_enter_a_stream():
