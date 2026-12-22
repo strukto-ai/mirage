@@ -1252,4 +1252,37 @@ describe('rg split over a nested mount', () => {
     const listed = (path: string): number => calls.filter((c) => c === `readdir ${path}`).length
     expect([listed('/db'), listed('/db/team')]).toEqual([db, team])
   })
+
+  // An rg run that fails outright also exits 1, unlike one that only reports a
+  // bad ignore line.
+  it("lets a nested mount's failed run outrank a match beside it", async () => {
+    const ws = new Workspace(nestedRam(tree), { mode: MountMode.WRITE })
+    try {
+      ws.mount('/db/team/old').registerCommands(
+        registerCommand({
+          name: 'rg',
+          spec: generic('rg').spec,
+          vfs: null,
+          fn: () => Promise.reject(new Error('backend down')),
+        }),
+      )
+      const result = await ws.shell("rg -l 'invoice B' /db")
+      expect([result.exitCode, result.stdoutText]).toEqual([1, '/db/team/b.txt\n'])
+      expect(result.stderrText).toContain('backend down')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each([
+    ['cd /db && rg -l invoice', 1],
+    ['rg -l nothere /db', 1],
+    ['cd /db && rg -l nothere', 2],
+  ])('looks for a kept file only when nothing matched: %s', async (line, listed) => {
+    const files = Object.fromEntries(
+      Object.entries(tree).filter(([path]) => !/^\/db\/team\/[ab]/.test(path)),
+    )
+    const { calls } = await nestedRg(files, line)
+    expect(calls.filter((call) => call === 'readdir /db/other').length).toBe(listed)
+  })
 })

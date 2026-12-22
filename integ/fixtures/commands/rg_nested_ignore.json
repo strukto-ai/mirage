@@ -401,5 +401,66 @@
     "cases": [
       ["rg invoice /db", 1, [], []]
     ]
+  },
+  {
+    "name": "whole folder ignored inside",
+    "cwd": "/db",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/.ignore": "*.txt\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg invoice", 2, [], ["Running with --debug will show why files are being skipped.", "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect."]],
+      ["rg -q invoice", 2, [], ["Running with --debug will show why files are being skipped.", "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect."]],
+      ["rg --no-messages invoice", 2, [], []],
+      ["rg invoice .", 1, [], []],
+      ["rg --files", 1, [], []]
+    ]
+  },
+  {
+    "name": "no match in the cwd",
+    "cwd": "/db",
+    "files": {
+      "/db/team/a.txt": "invoice A\n",
+      "/db/team/b.txt": "invoice B\n",
+      "/db/other/e.txt": "invoice E\n",
+      "/db/other/deep/d.txt": "invoice D\n",
+      "/db/team/old/z.txt": "invoice Z\n"
+    },
+    "cases": [
+      ["rg nothere", 1, [], []]
+    ]
+  },
+  {
+    "name": "only hidden files",
+    "cwd": "/db",
+    "files": {
+      "/db/team/.a.txt": "invoice\n",
+      "/db/other/.e.txt": "invoice\n",
+      "/db/team/old/.z.txt": "invoice\n"
+    },
+    "cases": [
+      ["rg invoice", 2, [], ["Running with --debug will show why files are being skipped.", "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect."]]
+    ]
+  },
+  {
+    "name": "bad line where nothing matches",
+    "cwd": "/",
+    "files": {
+      "/db/hit.txt": "invoice\n",
+      "/db/team/a.txt": "nothing\n",
+      "/db/other/.ignore": "[\n",
+      "/db/other/e.txt": "nothing\n",
+      "/db/team/old/.ignore": "[\n",
+      "/db/team/old/z.txt": "nothing\n"
+    },
+    "cases": [
+      ["rg -l invoice /db", 0, ["/db/hit.txt"], ["rg: /db/other/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'", "rg: /db/team/old/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'"]],
+      ["rg -l nothere /db", 1, [], ["rg: /db/other/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'", "rg: /db/team/old/.ignore: line 1: error parsing glob '[': unclosed character class; missing ']'"]]
+    ]
   }
 ]

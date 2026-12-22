@@ -419,6 +419,55 @@ async def run_search(
         for message in warnings:
             yield OwnedScope(roots[0], diagnostic=message + "\n")
 
+    def walk_operand(
+        operand: PathSpec,
+        budget: WalkBudget | None = None,
+        warnings: list[str] | None = None,
+        bad_lines: list[str] | None = None,
+        whole: Callable[[str], bool] | None = None,
+    ) -> AsyncIterator[Haystack]:
+        """rg's walk of one directory operand, through the dispatcher.
+
+        Args:
+            operand (PathSpec): the directory.
+            budget (WalkBudget | None): what the walk may still enter,
+                None to enter everything.
+            warnings (list[str] | None): collects what could not be read.
+            bad_lines (list[str] | None): collects ignore-file lines that
+                do not compile.
+            whole (Callable | None): whether a directory is one entry.
+        """
+        assert rg is not None and walk is not None
+        reader = ignore_reader(vfs)
+        return walk_haystacks(
+            readdir,
+            stat,
+            operand.virtual,
+            operand.raw_path,
+            cwd,
+            walk,
+            False,
+            warnings,
+            parallel=runs_parallel(rg),
+            ignore=None if reader is None else (rg.ignore_sources, reader),
+            notes=bad_lines,
+            visit=None if budget is None else partial(enters, budget),
+            whole=whole,
+        )
+
+    async def keeps_a_file() -> bool:
+        """Whether rg's walk of the operands, directories all, has a file
+        to search: what a run over a whole directory does not say when it
+        matches nothing."""
+        for operand in paths:
+            found = walk_operand(operand)
+            try:
+                if await anext(found, None) is not None:
+                    return True
+            finally:
+                await close_quietly(found)
+        return False
+
     async def split_scopes(
         budget: WalkBudget | None, operand: PathSpec
     ) -> AsyncGenerator[OwnedScope, None]:
@@ -431,10 +480,8 @@ async def run_search(
             operand (PathSpec): a directory with a mount below it or with
                 files their own handlers search.
         """
-        assert rg is not None and walk is not None
         warnings: list[str] = []
         requires_files = context.requires_file_scopes
-        reader = ignore_reader(vfs)
 
         def one_run(directory: str) -> bool:
             return not crosses_owners(directory, vfs, False) and not (
@@ -449,21 +496,7 @@ async def run_search(
             warnings.clear()
             return said
 
-        found = walk_haystacks(
-            readdir,
-            stat,
-            operand.virtual,
-            operand.raw_path,
-            cwd,
-            walk,
-            False,
-            warnings,
-            parallel=runs_parallel(rg),
-            ignore=None if reader is None else (rg.ignore_sources, reader),
-            notes=notes,
-            visit=None if budget is None else partial(enters, budget),
-            whole=one_run,
-        )
+        found = walk_operand(operand, budget, warnings, notes, one_run)
         try:
             async for h in found:
                 for scope in diagnostics():
@@ -607,6 +640,7 @@ async def run_search(
         footers = False
         printed = False
         open_record = False
+        searched = False
         refused = False
         silent = bool(grep and grep.no_messages or rg and rg.no_messages)
         discovered = scopes()
@@ -705,8 +739,23 @@ async def run_search(
                     # Recorded even when the reader stops inside this run,
                     # so what it already found is reported.
                     codes.append(run.exit_code)
+                    # An rg run that wrote its output and found no match
+                    # exits 1; what it says then is an ignore file's bad
+                    # line, which is no failure.
+                    unmatched = (
+                        rg is not None
+                        and run.exit_code == 1
+                        and out is not None
+                    )
                     errored.append(
-                        run.exit_code != 0 and run.stderr is not None
+                        run.exit_code != 0
+                        and run.stderr is not None
+                        and not unmatched
+                    )
+                    searched = searched or not (
+                        unmatched
+                        and scope.stat is not None
+                        and scope.stat.type == FileType.DIRECTORY
                     )
                     if run.stderr is not None:
                         err = await materialize(run.stderr)
@@ -715,12 +764,20 @@ async def run_search(
                         io.decision = run.decision
                 if stops and run.exit_code == 0:
                     break
-            if rg is not None and not rg.list_files and not codes:
-                if any(is_implicit_cwd(path) for path in paths):
+            if (
+                rg is not None
+                and not rg.list_files
+                and not searched
+                and codes.count(1) == len(codes)
+            ):
+                if not codes:
+                    footers = rg.stats or json_summary(rg)
+                if any(is_implicit_cwd(path) for path in paths) and not (
+                    codes and await keeps_a_file()
+                ):
                     codes.append(2)
                     if not rg.no_messages:
                         said.append(format_records([NOTHING_SEARCHED]))
-                footers = rg.stats or json_summary(rg)
             if footers:
                 assert rg is not None
                 yield _total_footer(rg, totals, printed, started)

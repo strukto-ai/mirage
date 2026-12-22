@@ -1385,3 +1385,46 @@ async def test_split_rg_lists_the_directories_above_its_operand_once_a_run(
     assert {
         path: calls.count(f"readdir {path}") for path in listings
     } == listings
+
+
+@pytest.mark.asyncio
+async def test_a_nested_mounts_failed_rg_run_outranks_a_match_beside_it():
+    # An rg run that fails outright also exits 1, unlike one that only
+    # reports a bad ignore line.
+    ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
+
+    async def broken(accessor, paths, texts, ctx):
+        raise RuntimeError("backend down")
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command(
+                "rg",
+                spec=generic("rg").spec,
+                vfs=None,
+                filetype=None,
+                fn=broken,
+            )
+        )
+        result = await ws.shell("rg -l 'invoice B' /db")
+        assert (result.exit_code, result.stdout) == (1, b"/db/team/b.txt\n")
+        assert "backend down" in await result.stderr_str()
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_split_rg_looks_for_a_kept_file_only_when_nothing_matched():
+    lists = "readdir /db/other"
+    for line, listed in (
+        ("cd /db && rg -l invoice", 1),
+        ("rg -l nothere /db", 1),
+        ("cd /db && rg -l nothere", 2),
+    ):
+        files = {
+            path: body
+            for path, body in NESTED_TREE.items()
+            if not path.startswith(("/db/team/a", "/db/team/b"))
+        }
+        _, _, calls = await _nested_rg(files, line)
+        assert (line, calls.count(lists)) == (line, listed)
