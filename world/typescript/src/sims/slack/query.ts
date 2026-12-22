@@ -15,7 +15,8 @@
 // Slack search-query DSL (a faithful subset). Unquoted operator tokens are
 // stripped and interpreted; a "quoted phrase" is kept verbatim as literal:
 //   in:#channel   scope to a channel by name (also in:##channel)
-//   in:@user      scope to a DM by the other member's name
+//   in:<#C…>      scope to a conversation by its own ID
+//   in:@user      scope to a DM by the other member's name or ID (also in:<@U…>)
 //   from:@user    only messages authored by that user (name resolved to id)
 //   from:<@U…>    only messages authored by that user ID
 //   after:DATE    strictly after that UTC day (DATE = YYYY-MM-DD)
@@ -34,10 +35,13 @@ export interface ParsedQuery {
   // Words or quoted phrases a match holds, and ones it must not.
   wanted: { text: string; quoted: boolean }[]
   unwanted: string[]
-  // The channels and people left out, by name or by mention.
+  // The channels and people left out, by name or by mention. Slack takes a
+  // conversation's own id only as a mention, so those are apart.
   notIn: string[]
+  notInId: string[]
   notFrom: string[]
   channelName?: string
+  channelId?: string
   dmName?: string
   fromName?: string
   fromId?: string
@@ -93,8 +97,14 @@ function around(value: string): { after: string; before: string } | null {
 }
 
 export function parseQuery(query: string): ParsedQuery {
-  const out: ParsedQuery = { wanted: [], unwanted: [], notIn: [], notFrom: [] }
+  const out: ParsedQuery = { wanted: [], unwanted: [], notIn: [], notInId: [], notFrom: [] }
   for (const { value, quoted } of tokenize(query)) {
+    const room = quoted ? null : /^(-?)in:<#([A-Z0-9_]+)(?:\|[^>]*)?>$/.exec(value)
+    if (room !== null) {
+      if (room[1] === '-') out.notInId.push(room[2]!)
+      else out.channelId = room[2]!
+      continue
+    }
     const not = quoted ? null : /^-(?:(in|from):)?([^\s-].*)$/.exec(value)
     if (not !== null) {
       const list = not[1] === 'in' ? out.notIn : not[1] === 'from' ? out.notFrom : out.unwanted

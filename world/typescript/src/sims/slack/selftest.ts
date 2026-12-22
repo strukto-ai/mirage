@@ -651,6 +651,11 @@ async function main(): Promise<void> {
     eq('a holder finds a file in a channel they see', await scoped('Launch in:#general'), 1)
     eq('a file search leaves out a channel', await scoped('Launch -in:#general'), 0)
     eq(
+      'a file search takes a channel mention',
+      [await scoped('Launch in:<#C1|x>'), await scoped('Launch -in:<#C1>')],
+      [1, 0],
+    )
+    eq(
       'search.all fails as its message search does',
       (await unit(`xoxp-${UNIT}`, 'search.all', { query: 'deploy', sort_dir: 'sideways' })).error,
       'invalid_arguments',
@@ -1142,6 +1147,23 @@ async function main(): Promise<void> {
         await found(ana, 'hi -from:<@U2|ben>'),
       ],
       [2, 2, 2, 0, 0, 0, 0, 1, 1, 1, 1],
+    )
+    eq(
+      'a conversation is searched by its own id only as a mention',
+      [
+        await found(ana, 'hello in:<#C1>'),
+        await found(ana, 'hello in:<#C1|x>'),
+        await found(ana, 'hello in:<#C404>'),
+        await found(ana, 'hello in:C1'),
+        await found(ana, 'hello -in:<#C1>'),
+        await found(ana, 'hello -in:<#C1|x>'),
+        await found(ana, 'hello -in:C1'),
+        await found(ana, `hi in:<#${String(dm)}>`),
+        await found(ana, `hi -in:<#${String(dm)}>`),
+        await found(ana, `hi -in:${String(dm)}`),
+        await found(cam, `hi in:<#${String(dm)}>`),
+      ],
+      [1, 1, 0, 0, 0, 0, 1, 2, 0, 2, 0],
     )
     eq(
       'a search hit names a DM by its other side',

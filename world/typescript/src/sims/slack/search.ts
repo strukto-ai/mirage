@@ -83,7 +83,9 @@ async function scopeOf(ctx: Ctx): Promise<Scope> {
   const isWith = (ch: ChannelRow | undefined, who: string): boolean =>
     ch !== undefined && (peerOf(person, ch) === who || peerName(ch) === who)
   let channelId: string | undefined
-  if (parsed.channelName !== undefined) {
+  if (parsed.channelId !== undefined) {
+    channelId = byId.get(parsed.channelId)?.id
+  } else if (parsed.channelName !== undefined) {
     channelId = chans.find((c) => c.name === parsed.channelName)?.id
   } else if (parsed.dmName !== undefined) {
     const who = parsed.dmName
@@ -105,7 +107,8 @@ async function scopeOf(ctx: Ctx): Promise<Scope> {
     parsed,
     fromMissing,
     channelMissing:
-      (parsed.channelName !== undefined || parsed.dmName !== undefined) && channelId === undefined,
+      [parsed.channelId, parsed.channelName, parsed.dmName].some((asked) => asked !== undefined) &&
+      channelId === undefined,
     count: Math.min(100, Math.max(1, Number.parseInt(raw ?? '20', 10) || 20)),
     display,
     isPrivate: (id) => {
@@ -113,9 +116,8 @@ async function scopeOf(ctx: Ctx): Promise<Scope> {
       return ch === undefined || ch.isPrivate || ch.kind !== 'channel'
     },
     leftOut: (id) =>
-      parsed.notIn.some(
-        (name) => name === id || name === display(id) || isWith(byId.get(id), name),
-      ),
+      parsed.notInId.includes(id) ||
+      parsed.notIn.some((name) => name === display(id) || isWith(byId.get(id), name)),
     seen: (id) => {
       const ch = byId.get(id)
       return ch !== undefined && seenBy(person, ch)
