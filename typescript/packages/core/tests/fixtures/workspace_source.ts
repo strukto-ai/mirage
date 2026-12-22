@@ -38,7 +38,13 @@ function pattern(text: string): string {
 }
 
 function sourceAliases(): Alias[] {
-  const exact: Alias[] = []
+  // The Node adapters and launchers must use the same generated module, even in source tests.
+  const exact: Alias[] = [
+    {
+      find: /^@struktoai\/mirage-core\/generated\/worker_wasm$/,
+      replacement: `${PACKAGES}core/dist/generated/worker_wasm.js`,
+    },
+  ]
   const wildcard: Alias[] = []
   for (const dir of readdirSync(PACKAGES)) {
     const path = `${PACKAGES}${dir}/package.json`

@@ -1061,8 +1061,8 @@ remain in the shared battery.
 
 `turbofan/` cases assert how far a shell line raises the TypeScript host's
 peak RSS. `expect.rss` is `{min, max}` in MiB, from the resident set after a
-full gc before the command to Linux's peak mark (`VmHWM`) after it; `min`
-keeps a case that compiles nothing from passing. Only the TypeScript host runs
+full gc before the command to Linux's peak mark (`VmHWM`) after it. A positive
+minimum guards cases that first load a module. Only the TypeScript host runs
 the wasm modules, so both runners refuse `rss` on a target the Python host
 runs. V8's flags and the peak mark are per process, so each facet is its own
 run with one target, on Linux with Node 24, where the budgets were set. A
@@ -1071,7 +1071,7 @@ and `--strict` fails it:
 
 ```bash
 cd integ
-pnpm exec tsx --expose-gc --wasm-sync-tier-up runners/typescript/main.ts --facet turbofan
+bash turbofan/tier_up/check.sh
 pnpm exec tsx --expose-gc --no-liftoff --no-wasm-lazy-compilation --single-threaded \
   runners/typescript/main.ts --facet turbofan-eager
 pnpm exec tsx --expose-gc --no-liftoff --no-wasm-lazy-compilation --single-threaded \
@@ -1079,12 +1079,15 @@ pnpm exec tsx --expose-gc --no-liftoff --no-wasm-lazy-compilation --single-threa
 ```
 
 - `turbofan` repeats the lines from #2677, `echo hi | wc -l` and ast-grep
-  over Markdown, with every tier-up compiled inline.
+  over Markdown, with every tier-up compiled inline. Core is already compiled
+  at import. The repeated pipeline can reuse resident memory, so the check
+  requires a V8 TurboFan compilation during the pipeline and caps its peak
+  RSS growth at 128 MiB.
 - `turbofan-eager` measures the first command that loads each of
-  `mirage_rs`, `mirage_ast_grep`, `mirage_pdf`, and `mirage_gh`. The target
+  `mirage_ast_grep`, `mirage_pdf`, and `mirage_gh`. The target
   seeds no fixture, so no fixture command can compile a module first.
-- `shell.ts` measures the first parse in its own process, since workspace
-  construction loads `mirage_shell` before the command runner samples RSS.
+- `shell.ts` measures `mirage_shell` and `mirage_rs` in its own process,
+  since importing them compiles them before the command runner samples RSS.
   `mirage_office_catalog` contains data only.
 
 ## Running locally

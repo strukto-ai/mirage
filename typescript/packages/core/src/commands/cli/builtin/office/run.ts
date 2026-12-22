@@ -14,7 +14,8 @@
 
 import type { util } from 'zod'
 import { IOResult } from '../../../../io/types.ts'
-import { compileSync } from '../../../../rs/stream.ts'
+import { hasAborted, makeAbortError } from '../../../../utils/abort.ts'
+import { loadModule } from '../../../../rs/module.ts'
 import { byteView } from '../../../../shell/bytes.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { commandFiles } from '../../../builtin/generic_bind/files.ts'
@@ -103,13 +104,17 @@ let catalog: Uint8Array | undefined
  * officecli's help catalog, from the Wasm module that only this CLI loads,
  * on first use: Python's native module has it built in.
  */
-export async function officeCatalog(): Promise<Uint8Array> {
-  if (catalog === undefined) {
-    const { default: source } = await import('#mirage-office-catalog-wasm')
-    const { exports } = new WebAssembly.Instance(compileSync(source))
-    const memory = exports.memory as WebAssembly.Memory
-    const len = exports.len as WebAssembly.Global<'i32'>
-    catalog = new Uint8Array(memory.buffer, 0, len.value)
-  }
-  return catalog
+export async function officeCatalog(signal?: AbortSignal): Promise<Uint8Array> {
+  if (hasAborted(signal)) throw makeAbortError(signal)
+  if (catalog !== undefined) return catalog
+  const module = await loadModule(() => import('#mirage-office-catalog-wasm'), signal)
+  if (hasAborted(signal)) throw makeAbortError(signal)
+  return (catalog ??= catalogBytes(module))
+}
+
+function catalogBytes(module: WebAssembly.Module): Uint8Array {
+  const { exports } = new WebAssembly.Instance(module)
+  const memory = exports.memory as WebAssembly.Memory
+  const len = exports.len as WebAssembly.Global<'i32'>
+  return new Uint8Array(memory.buffer, 0, len.value)
 }

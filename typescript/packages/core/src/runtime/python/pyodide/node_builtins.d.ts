@@ -47,7 +47,10 @@ declare module 'node:fs/promises' {
 
 declare module 'node:worker_threads' {
   export class Worker {
-    constructor(source: string | URL, options?: { eval?: boolean; execArgv?: string[] })
+    constructor(
+      source: string | URL,
+      options?: { eval?: boolean; execArgv?: string[]; workerData?: unknown },
+    )
     postMessage(value: unknown): void
     on<T>(event: 'message', receive: (message: T) => void): void
     on(event: 'error' | 'messageerror', receive: (error: Error) => void): void

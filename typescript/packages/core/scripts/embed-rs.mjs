@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -71,6 +72,11 @@ const MODULES = {
     small: ['regex', 'regex-automata', 'regex-syntax', 'aho-corasick'],
   },
 }
+
+// The modules synchronous code runs on (rs/stream.ts, rs/shell.ts), which Node
+// therefore compiles before their import resolves. Every other one compiles
+// on its first use, through rs/module.ts.
+const SYNCHRONOUS = new Set(['mirage_rs', 'mirage_shell'])
 
 // Run cargo for its JSON messages; its diagnostics go straight to the terminal.
 function cargo(args) {
@@ -169,17 +175,18 @@ async function embed(name, { crate, build, small }) {
 }
 
 function writeModule(name, wasm) {
+  const loaded = SYNCHRONOUS.has(name) ? 'WebAssembly.Module' : 'Promise<WebAssembly.Module>'
   mkdirSync(output, { recursive: true })
   writeFileSync(
     new URL(`${name}.d.ts`, output),
-    'declare const module: WebAssembly.Module | (() => WebAssembly.Module)\n\n' +
+    `declare const module: WebAssembly.Module | (() => ${loaded})\n\n` +
       '/** Whether instances are made ahead, asynchronously: a page refuses a synchronous one over 8 MB. */\n' +
       'export declare const AHEAD: boolean\n\nexport default module\n',
   )
 
   // Written here rather than by the build so code run from source (tsx, the
   // integ runners) finds them too: under workerd the .wasm its bundler loads,
-  // under Node the .wasm read and compiled on first use from beside it, and
+  // under Node the .wasm read from beside it and compiled asynchronously, and
   // in a browser the .wasm fetched and compiled as the page loads.
   mkdirSync(built, { recursive: true })
   writeFileSync(new URL(`${name}.js`, built), fetched(name))
@@ -188,13 +195,35 @@ function writeModule(name, wasm) {
     new URL(`${name}.workerd.js`, built),
     `import module from './${name}.wasm'\n\nexport const AHEAD = false\n\nexport default module\n`,
   )
-  writeFileSync(
-    new URL(`${name}.node.js`, built),
-    "import { readFileSync } from 'node:fs'\n\n" +
-      'export const AHEAD = false\n\nlet module\n\nexport default function loadModule() {\n' +
-      `  return module ??= new WebAssembly.Module(readFileSync(new URL('./${name}.wasm', import.meta.url)))\n` +
-      '}\n',
-  )
+  writeFileSync(new URL(`${name}.node.js`, built), read(name, wasm))
+}
+
+// Node reads and compiles off its event loop. An on-demand module's callers
+// share one compilation, and one that failed is tried again by the next call.
+function read(name, wasm) {
+  const compiled = `readFile(new URL('./${name}.wasm', import.meta.url)).then((bytes) => WebAssembly.compile(bytes))`
+  const head = "import { readFile } from 'node:fs/promises'\n\nexport const AHEAD = false\n\n"
+  if (SYNCHRONOUS.has(name)) {
+    const imageId = createHash('sha256').update(wasm).digest('hex')
+    return `import { prepareDefault } from './worker_wasm.js'\n${head}export default await prepareDefault('${name}', '${imageId}', () => ${compiled})\n`
+  }
+  return `${head}let module, pending
+
+export default async function loadModule() {
+  if (module !== undefined) return module
+  pending ??= compile()
+  return pending
+}
+
+async function compile() {
+  try {
+    module = await ${compiled}
+    return module
+  } finally {
+    pending = undefined
+  }
+}
+`
 }
 
 // A browser's main thread refuses to compile a module over 8 MB synchronously,
@@ -261,7 +290,18 @@ function dataModule(bytes) {
   return wasm
 }
 
+function writeWorkerLoader() {
+  mkdirSync(built, { recursive: true })
+  copyFileSync(new URL('./worker-wasm.mjs', import.meta.url), new URL('worker_wasm.js', built))
+  writeFileSync(
+    new URL('worker_wasm.d.ts', built),
+    "/** @internal */\nexport declare function workerWasm(role: 'wasi' | 'diff' | 'pyodide' | 'server'): Record<string, unknown>\n",
+  )
+  writeFileSync(new URL('no_worker_wasm.js', built), 'export function workerWasm() { return {} }\n')
+}
+
 async function main(args) {
+  writeWorkerLoader()
   if (args.length > 0) {
     const [flag, name] = args
     if (flag !== '--only' || args.length !== 2) {

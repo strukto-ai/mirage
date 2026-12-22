@@ -12,7 +12,7 @@
         "stdout": "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n",
         "stderr": "",
         "rss": {
-          "min": 8,
+          "min": 0,
           "max": 128
         }
       }

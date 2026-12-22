@@ -934,11 +934,12 @@ export async function* hostedStream(
   open: (
     kind: string,
     config: Readonly<Record<string, util.JSONType>>,
+    signal?: AbortSignal,
   ) => Promise<OpenStream> = openStream,
 ): AsyncIterable<Uint8Array> {
   // The engine opens on the first pull, so output closed before one holds
   // no Wasm handle.
-  const engine = await open(kind, config)
+  const engine = await open(kind, config, signal)
   let closed = true
   let told = 0
   try {

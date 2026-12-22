@@ -1,3 +1,4 @@
+import { workerWasm } from '#worker-wasm'
 import * as z from 'zod'
 import type { Computations } from './computations.ts'
 import { compiledModule } from '../rs/stream.ts'
@@ -51,6 +52,7 @@ async function createPort(
       import.meta.url,
     )
     const worker = new NodeWorker(url, {
+      workerData: workerWasm('diff'),
       execArgv: url.pathname.endsWith('.ts')
         ? ['--experimental-transform-types', '--disable-warning=ExperimentalWarning']
         : [],

@@ -270,6 +270,53 @@ describe('readCliFile', () => {
   })
 })
 
+describe("gh's module on its first use", () => {
+  it('is shared by commands started together, and an aborted one calls nothing', async () => {
+    const { default: source } = await import('#mirage-gh-wasm')
+    const module = source instanceof WebAssembly.Module ? source : await source()
+    let arrive = (_module: WebAssembly.Module): void => undefined
+    const compiling = new Promise<WebAssembly.Module>((resolve) => {
+      arrive = resolve
+    })
+    let started = (): void => undefined
+    const loading = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const load = vi.fn(() => {
+      started()
+      return compiling
+    })
+    vi.doMock('#mirage-gh-wasm', () => ({ default: load, AHEAD: false }))
+    vi.resetModules()
+    const make = vi.spyOn(WebAssembly, 'instantiate')
+    try {
+      const cold = await import('./host.ts')
+      const controller = new AbortController()
+      const start = (signal?: AbortSignal) => {
+        const transport = new FakeTransport({ a: 1 })
+        const fields = signal === undefined ? ctx() : { ...ctx(), signal }
+        return { transport, ran: cold.runLeaf('api', account(transport), [], ['/x'], fields) }
+      }
+      const stopped = start(controller.signal)
+      const kept = [start(), start()]
+      await loading
+      controller.abort('stop')
+      await expect(stopped.ran).rejects.toMatchObject({ name: 'AbortError', cause: 'stop' })
+      arrive(module)
+      for (const { transport, ran } of kept) {
+        expect((await ran)?.[1].exitCode).toBe(0)
+        expect(transport.calls).toEqual([['GET', '/x']])
+      }
+      expect(stopped.transport.calls).toEqual([])
+      expect(make).toHaveBeenCalledTimes(1)
+    } finally {
+      make.mockRestore()
+      vi.doUnmock('#mirage-gh-wasm')
+      vi.resetModules()
+    }
+  }, 30_000)
+})
+
 describe('runLeaf', () => {
   it('runs a subcommand through the host call', async () => {
     const transport = new FakeTransport({

@@ -25,7 +25,14 @@ import { fsStrerror, isEnoent, isEnotdir } from '../../../../errors/fs.ts'
 import { checkMemory } from '../../../../io/memory.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import { StreamRefusal } from '../../../../rs/errors.ts'
-import { StreamModule, serveRequests, type OpenStream, type Served } from '../../../../rs/stream.ts'
+import { loadModule } from '../../../../rs/module.ts'
+import {
+  StreamModule,
+  openOnDemand,
+  serveRequests,
+  type OpenStream,
+  type Served,
+} from '../../../../rs/stream.ts'
 import { PathSpec } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { sleep } from '../../../../utils/abort.ts'
@@ -100,12 +107,15 @@ export async function readCliFile(
 let ghModule: StreamModule | undefined
 
 // gh's module stays apart from the main one and loads the first time gh runs.
-async function openGhStream(config: Readonly<Record<string, util.JSONType>>): Promise<OpenStream> {
+async function openGhStream(
+  config: Readonly<Record<string, util.JSONType>>,
+  signal?: AbortSignal,
+): Promise<OpenStream> {
   if (ghModule === undefined) {
-    const { default: source } = await import('#mirage-gh-wasm')
-    ghModule = new StreamModule(source)
+    const module = await loadModule(() => import('#mirage-gh-wasm'), signal)
+    ghModule ??= new StreamModule(module)
   }
-  return ghModule.open('gh', config)
+  return openOnDemand(ghModule, 'gh', config, signal)
 }
 
 function pairs(value: unknown): Record<string, string> | undefined {
@@ -282,22 +292,25 @@ export async function runLeaf(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const config = accessor.config
-  const stream = await openGhStream({
-    leaf,
-    flags: Object.fromEntries(
-      Object.entries(ctx.flags).map(([name, value]) => [name, flagValue(value)]),
-    ),
-    texts: [...texts],
-    cwd: ctx.cwd.virtual,
-    repo: config.repo ?? null,
-    branch: config.branch ?? null,
-    token_mask: config.token === undefined ? APP_TOKEN_MASK : maskedToken(config.token),
-    base_url: config.baseUrl ?? null,
-    version: VERSION,
-    argv_len: ctx.argv?.length ?? 0,
-    argv: [...(ctx.argv ?? [])],
-    value_flag: ctx.spec !== undefined && setsValueFlag(ctx.spec, ctx.argv ?? []),
-  })
+  const stream = await openGhStream(
+    {
+      leaf,
+      flags: Object.fromEntries(
+        Object.entries(ctx.flags).map(([name, value]) => [name, flagValue(value)]),
+      ),
+      texts: [...texts],
+      cwd: ctx.cwd.virtual,
+      repo: config.repo ?? null,
+      branch: config.branch ?? null,
+      token_mask: config.token === undefined ? APP_TOKEN_MASK : maskedToken(config.token),
+      base_url: config.baseUrl ?? null,
+      version: VERSION,
+      argv_len: ctx.argv?.length ?? 0,
+      argv: [...(ctx.argv ?? [])],
+      value_flag: ctx.spec !== undefined && setsValueFlag(ctx.spec, ctx.argv ?? []),
+    },
+    ctx.signal,
+  )
   const host = new GhHost(accessor, ctx)
   const output: Uint8Array[] = []
   let status = 0
