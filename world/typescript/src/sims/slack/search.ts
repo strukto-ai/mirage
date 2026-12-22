@@ -21,11 +21,13 @@ import type { MessageRow } from './store.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
 import { argsOf, fail, nowSeconds, peerOf, reactionsOf, requestToken, seenBy } from './wire.ts'
 
+const MAX_COUNT = 100
+const MAX_PAGE = 100
+
 interface Scope {
   parsed: ParsedQuery
   fromUserId?: string
   fromMissing: boolean
-  count: number
   display: (id: string) => string
   isPrivate: (id: string) => boolean
   // Whether the query looks in the conversation, by its `in:` and `-in:`.
@@ -40,11 +42,45 @@ function userToken(ctx: Ctx): boolean {
   return /^xox[pc]-/.test(requestToken(ctx.headers, ctx.url, ctx.body) ?? '')
 }
 
-function searchPage(ctx: Ctx, matches: JsonValue[], count: number): JsonValue {
-  const page = Math.max(1, Number.parseInt(argsOf(ctx).get('page') ?? '1', 10) || 1)
+// The page a search asks for, null for a `count` or `page` that is no whole number.
+// One past its limit falls back to the default, with a warning, as live Slack did
+// on 2026-12-22.
+function pageOf(args: URLSearchParams): { count: number; page: number; warnings: string[] } | null {
+  const given = [args.get('count') ?? '20', args.get('page') ?? '1']
+  if (!given.every((value) => /^-?\d+$/.test(value))) return null
+  const [count, page] = given.map(Number) as [number, number]
+  return {
+    count: count > MAX_COUNT ? 20 : count < 0 ? 1 : count,
+    page: page > MAX_PAGE ? 1 : Math.max(1, page),
+    warnings: [
+      ...(count > MAX_COUNT ? ['max_count_limit'] : []),
+      ...(page > MAX_PAGE ? ['max_page_limit'] : []),
+    ],
+  }
+}
+
+// Why Slack refuses a search, null when it does not.
+function refusalOf(ctx: Ctx): string | null {
+  if (!userToken(ctx)) return 'not_allowed_token_type'
+  const args = argsOf(ctx)
+  const query = args.get('query')
+  const ways = ['', 'asc', 'desc']
+  if (query === null || pageOf(args) === null || !ways.includes(args.get('sort_dir') ?? '')) {
+    return 'invalid_arguments'
+  }
+  return query.trim() === '' ? 'no_query' : null
+}
+
+function searchPage(ctx: Ctx, matches: JsonValue[]): JsonValue {
+  const asked = pageOf(argsOf(ctx))
+  if (asked === null) throw new Error('slack sim: a search with no page was not refused')
+  const { count, page } = asked
   const total = matches.length
-  const pages = Math.ceil(total / count)
+  const pages = count === 0 ? 0 : Math.ceil(total / count)
+  const warnings = [...asked.warnings, ...(pages > 0 && page > pages ? ['max_total_pages'] : [])]
+  const warned = warnings.length === 0 ? {} : { warnings }
   const start = (page - 1) * count
+  const shown = matches.slice(start, start + count)
   return {
     total,
     pagination: {
@@ -53,10 +89,11 @@ function searchPage(ctx: Ctx, matches: JsonValue[], count: number): JsonValue {
       page_count: pages,
       per_page: count,
       first: start + 1,
-      last: Math.min(start + count, total),
+      last: start + shown.length,
+      ...warned,
     },
-    paging: { count, total, page, pages },
-    matches: matches.slice(start, start + count),
+    paging: { count, total, page, pages, ...warned },
+    matches: shown,
   }
 }
 
@@ -95,11 +132,9 @@ async function scopeOf(ctx: Ctx): Promise<Scope> {
     if (from !== undefined) fromUserId = from.id
     else fromMissing = true
   }
-  const raw = argsOf(ctx).get('count')
   const out: Scope = {
     parsed,
     fromMissing,
-    count: Math.min(100, Math.max(1, Number.parseInt(raw ?? '20', 10) || 20)),
     display,
     isPrivate: (id) => {
       const ch = byId.get(id)
@@ -131,9 +166,8 @@ function searchText(text: string, names: Map<string, string>): string {
 }
 
 export async function searchMessages(ctx: Ctx): Promise<Reply> {
-  if (!userToken(ctx)) return fail('not_allowed_token_type')
-  const way = argsOf(ctx).get('sort_dir') ?? 'desc'
-  if (way !== 'asc' && way !== 'desc') return fail('invalid_arguments')
+  const refusal = refusalOf(ctx)
+  if (refusal !== null) return fail(refusal)
   const s = await scopeOf(ctx)
   const rows: MessageRow[] = s.fromMissing
     ? []
@@ -158,7 +192,9 @@ export async function searchMessages(ctx: Ctx): Promise<Reply> {
         withinDates(Number(m.ts), s.parsed),
     )
     // Newest first, whichever `sort` is asked for, unless `sort_dir` turns it.
-    .sort((a, b) => (Number(a.ts) - Number(b.ts)) * (way === 'asc' ? 1 : -1))
+    .sort(
+      (a, b) => (Number(a.ts) - Number(b.ts)) * (argsOf(ctx).get('sort_dir') === 'asc' ? 1 : -1),
+    )
     .map((m) => ({
       type: 'message',
       ...(m.subtype ? { subtype: m.subtype } : {}),
@@ -176,13 +212,14 @@ export async function searchMessages(ctx: Ctx): Promise<Reply> {
     body: {
       ok: true,
       query: argsOf(ctx).get('query') ?? '',
-      messages: searchPage(ctx, matches, s.count),
+      messages: searchPage(ctx, matches),
     },
   }
 }
 
 export async function searchFiles(ctx: Ctx): Promise<Reply> {
-  if (!userToken(ctx)) return fail('not_allowed_token_type')
+  const refusal = refusalOf(ctx)
+  if (refusal !== null) return fail(refusal)
   const s = await scopeOf(ctx)
   // search.files has no author or reaction field in this model, so a from:
   // or has:: query can never match a file; return an empty set rather than
@@ -237,13 +274,12 @@ export async function searchFiles(ctx: Ctx): Promise<Reply> {
     body: {
       ok: true,
       query: argsOf(ctx).get('query') ?? '',
-      files: searchPage(ctx, matches, s.count),
+      files: searchPage(ctx, matches),
     },
   }
 }
 
 export async function searchAll(ctx: Ctx): Promise<Reply> {
-  if (!userToken(ctx)) return fail('not_allowed_token_type')
   const messages = await searchMessages(ctx)
   if ((messages.body as Record<string, JsonValue>).ok === false) return messages
   const files = await searchFiles(ctx)

@@ -184,8 +184,9 @@ export async function scheduledDelete(ctx: Ctx): Promise<Reply> {
   const row = await targetOf(ctx, writer, str(payload.channel))
   if (row === null) return fail('channel_not_found')
   const until = nowSeconds(ctx) + SENDING_SECONDS
-  const held = await scheduledIn(ctx.sql, ctx.tenant, writer ?? BOT_USER_ID, row.id, until)
+  const author = writer ?? BOT_USER_ID
+  const held = await scheduledIn(ctx.sql, ctx.tenant, author, row.id, until)
   if (!held.some((message) => message.id === id)) return fail('invalid_scheduled_message_id')
-  await deleteScheduled(ctx.sql, ctx.tenant, id)
+  await deleteScheduled(ctx.sql, ctx.tenant, author, row.id, id)
   return { status: 200, body: { ok: true } }
 }

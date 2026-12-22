@@ -24,7 +24,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { start } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import { slackSim } from './sim.ts'
-import { matchesWords, parseQuery } from './query.ts'
+import { matchesWords, parseQuery, withinDates } from './query.ts'
 import { fixtures } from '../../paths.ts'
 
 const FIXTURES = fixtures()
@@ -186,11 +186,98 @@ const SEARCHED: [string, string[], string[]][] = [
   ],
 ]
 
+// What live Slack found of a message of its own day, Tuesday 2026-12-22, by the
+// date terms of a query, on that day.
+const TUESDAY = new Date('2026-12-22T21:48:00Z')
+const DATED = {
+  found: [
+    ...['today', 'Today', 'week', 'month', 'year', 'december', 'Dec', '2026', '2026-12'],
+    ...['12/22/2026', '2026/12/22', '12-22-2026', '12/22', '2026/12', 'tuesday', 'tue'],
+  ].flatMap((value) => [`on:${value}`, `during:${value}`, `-after:${value}`, `-before:${value}`]),
+  after: [
+    ...['yesterday', 'november', 'nov', 'january', 'jan', 'jun', 'sept', '2025', '2026-11'],
+    ...['2026-12-2', '2026-1-5', '1/5/2026', 'monday', 'mon', 'wed'],
+  ],
+  before: ['2027', '2027-01'],
+  unread: [
+    ...['tomorrow', '22/12/2026', '12/2026', 'dec-22', 'december-2026', '12-22', 'tues', 'thurs'],
+    ...['zzz', '', '0', '22', '2026-13-40', '2026-02-31', '2026-12-22T10:00', 'tuesday,'],
+  ],
+  together: [
+    'on:yesterday on:today',
+    'on:today during:yesterday',
+    'AFTER:2025 On:today',
+    'after:2025 after:november',
+    '-after:2027',
+    '-on:zzz',
+  ],
+  apart: [
+    'after:2027 after:2025',
+    'after:2025 after:2027',
+    'before:2025 before:2027',
+    'before:2027 before:2025',
+    '-on:today',
+    '-during:today',
+    '-after:november',
+    '-before:2027',
+    'after:12/25',
+    'on:sep',
+  ],
+}
+
 async function main(): Promise<void> {
-  const june = parseQuery('during:june')
-  eq('during: takes a month', [june.after!.slice(5), june.before!.slice(5)], ['05-31', '07-01'])
-  const year = parseQuery('during:2026')
-  eq('during: takes a year', [year.after!, year.before!], ['2025-12-31', '2027-01-01'])
+  const dated = (query: string): boolean =>
+    withinDates(TUESDAY.getTime() / 1000 - 3600, parseQuery(query, TUESDAY))
+  const { found, after, before, unread, together, apart } = DATED
+  eq(
+    'a date a message has finds it',
+    [...found, ...together].filter((q) => !dated(q)),
+    [],
+  )
+  eq(
+    'a date a message has not misses it',
+    [...after, ...before]
+      .flatMap((value) => [`on:${value}`, `during:${value}`])
+      .concat(apart)
+      .filter(dated),
+    [],
+  )
+  eq(
+    'a message is after a span once it ends, and before one until it begins',
+    [
+      after.filter((value) => !dated(`after:${value}`) || dated(`before:${value}`)),
+      before.filter((value) => !dated(`before:${value}`) || dated(`after:${value}`)),
+    ],
+    [[], []],
+  )
+  eq(
+    'a date Slack cannot read finds nothing, whichever term it is in',
+    unread.flatMap((v) => [`on:${v}`, `during:${v}`, `before:${v}`, `after:${v}`]).filter(dated),
+    [],
+  )
+  const edges = (query: string, days: string[]): boolean[] =>
+    days.map((day) => withinDates(Date.parse(day) / 1000, parseQuery(query, TUESDAY)))
+  eq(
+    'a month and a year run from their first second to their last',
+    [
+      edges('during:june', [
+        '2026-05-31T23:59:59Z',
+        '2026-06-01',
+        '2026-06-30T23:59:59Z',
+        '2026-07-01',
+      ]),
+      edges('during:2025', [
+        '2024-12-31T23:59:59Z',
+        '2025-01-01',
+        '2025-12-31T23:59:59Z',
+        '2026-01-01',
+      ]),
+    ],
+    [
+      [false, true, true, false],
+      [false, true, true, false],
+    ],
+  )
   const labelled = performance.now()
   parseQuery(`-from:${'|'.repeat(200_000)}`)
   eq('a label that never closes is read in one pass', performance.now() - labelled < 1000, true)
@@ -523,8 +610,74 @@ async function main(): Promise<void> {
       first: 1,
       last: 0,
     })
+    // [page, per_page, page_count, first, last, warnings], as live Slack numbered
+    // each on 2026-12-22.
+    const paged = async (params: Record<string, string>): Promise<JsonValue> => {
+      const reply = await search('search.messages', 'xoxc', 'form', params)
+      if (reply.error !== undefined) return reply.error
+      const { matches, pagination, paging } = reply.messages as Record<string, Json>
+      const p = pagination!
+      eq('both page blocks agree', paging!, {
+        count: p.per_page!,
+        total: p.total_count!,
+        page: p.page!,
+        pages: p.page_count!,
+        ...(p.warnings === undefined ? {} : { warnings: p.warnings }),
+      })
+      const counted = (matches as JsonValue as JsonValue[]).length
+      eq('a page holds what it numbers', Number(p.last) - Number(p.first) + 1, counted)
+      return [p.page!, p.per_page!, p.page_count!, p.first!, p.last!, p.warnings ?? null]
+    }
+    const none = { query: 'nowhere at all' }
+    const cases: [Record<string, string>, JsonValue][] = [
+      [{ page: '3' }, [3, 20, 1, 41, 40, ['max_total_pages']]],
+      [{ page: '100' }, [100, 20, 1, 1981, 1980, ['max_total_pages']]],
+      [{ page: '101' }, [1, 20, 1, 1, 3, ['max_page_limit']]],
+      [{ page: '-1' }, [1, 20, 1, 1, 3, null]],
+      [{ page: '0' }, [1, 20, 1, 1, 3, null]],
+      [{ count: '2', page: '2' }, [2, 2, 2, 3, 3, null]],
+      [{ count: '100' }, [1, 100, 1, 1, 3, null]],
+      [{ count: '101' }, [1, 20, 1, 1, 3, ['max_count_limit']]],
+      [{ count: '-1' }, [1, 1, 3, 1, 1, null]],
+      [{ count: '0' }, [1, 0, 0, 1, 0, null]],
+      [{ count: '0', page: '2' }, [2, 0, 0, 1, 0, null]],
+      [{ count: '200', page: '101' }, [1, 20, 1, 1, 3, ['max_count_limit', 'max_page_limit']]],
+      [{ count: '200', page: '5' }, [5, 20, 1, 81, 80, ['max_count_limit', 'max_total_pages']]],
+      [{ ...none, page: '3' }, [3, 20, 0, 41, 40, null]],
+      [{ ...none, page: '101' }, [1, 20, 0, 1, 0, ['max_page_limit']]],
+      [{ ...none, sort_dir: '' }, [1, 20, 0, 1, 0, null]],
+      ...['abc', '', '1.5'].flatMap((bad): [Record<string, string>, JsonValue][] => [
+        [{ count: bad }, 'invalid_arguments'],
+        [{ page: bad }, 'invalid_arguments'],
+      ]),
+      [{ query: '', count: 'abc' }, 'invalid_arguments'],
+      [{ query: '', sort_dir: 'up' }, 'invalid_arguments'],
+    ]
+    const numbered: JsonValue[] = []
+    for (const [params] of cases) numbered.push(await paged(params))
+    eq(
+      'a page is numbered, limited and refused as Slack does',
+      numbered,
+      cases.map(([, want]) => want),
+    )
+    const queryless: JsonValue[] = []
+    for (const method of ['search.messages', 'search.files', 'search.all']) {
+      for (const query of ['', '?query=', '?query=%20']) {
+        const headers = { Authorization: `Bearer xoxp-${TENANT}` }
+        const response = await fetch(`${sim.endpoint}/api/${method}${query}`, { headers })
+        queryless.push(((await response.json()) as Json).error ?? null)
+      }
+    }
+    eq(
+      'a search needs a query, and one with a word in it',
+      queryless,
+      [1, 2, 3].flatMap(() => ['invalid_arguments', 'no_query', 'no_query']),
+    )
     for (const method of ['search.messages', 'search.all']) {
       for (const query of [
+        'FROM:@ana',
+        'IN:#general',
+        '-IN:#quiet FROM:<@U1>',
         'from:@ana',
         'from:ana',
         'from:<@U1>',
@@ -1435,6 +1588,13 @@ async function main(): Promise<void> {
       [['soon'], [], ['bot soon']],
     )
     const cancel = { channel: dm, scheduled_message_id: held.scheduled_message_id! }
+    // A world may give two messages one id.
+    peopleDb
+      .prepare(
+        'INSERT INTO Message (tenant, channelId, ts, userId, text, scheduledId, postAt, created, ' +
+          "seq) VALUES (?, 'C1', '9999999999.000001', 'U2', 'twin', ?, 9999999999, 1, 901)",
+      )
+      .run(PEOPLE, String(held.scheduled_message_id))
     eq(
       'a scheduled message is cancelled by its author alone',
       [
@@ -1443,6 +1603,7 @@ async function main(): Promise<void> {
       ],
       ['invalid_scheduled_message_id', true],
     )
+    eq('and no other of its id is', await planned(ben), ['twin'])
     await send(ana, 'chat.scheduleMessage', { channel: dm, text: 'now due', post_at: due })
     peopleDb.prepare('UPDATE Message SET postAt = 1 WHERE text = ?').run('now due')
     eq(
@@ -1887,6 +2048,19 @@ async function main(): Promise<void> {
       (await send(boss, 'chat.delete', postOf(await speak(ben, 'G9', 'to both')))).ok ?? null,
       true,
     )
+    const pinned = await speak(ben, 'G9', 'to pin')
+    const pin = { channel: 'G9', timestamp: String(postOf(pinned).ts) }
+    eq(
+      'a deleted message takes its pin with it',
+      [
+        (await send(ben, 'pins.add', pin)).ok ?? null,
+        (await send(ben, 'chat.delete', postOf(pinned))).ok ?? null,
+        peopleDb.prepare("SELECT ts FROM Pin WHERE channelId = 'G9'").all().length,
+      ],
+      [true, true, 0],
+    )
+    const itself = (await ask(bot, 'users.info', { user: 'UBOT' })).user as Json
+    eq('the bot is no admin and not deleted', [itself.is_admin!, itself.deleted!], [false, false])
     // A world whose own clock says when now is: posts, joins, scheduled messages
     // and `during:` all follow it.
     const clocked = async (path: string, body: Json, token = `xoxp-${CLOCK}.U1`): Promise<Json> => {
@@ -1997,6 +2171,11 @@ async function main(): Promise<void> {
       'posted',
       'seeded',
     ])
+    eq(
+      'a date no one can read finds nothing, not everything',
+      [(await search12('during:zzz')).length, (await search12('on:today')).length],
+      [0, 4],
+    )
     eq(
       'a search reads its days off the clock',
       [(await search12('on:2024-02-10')).length, (await search12('during:february')).length],

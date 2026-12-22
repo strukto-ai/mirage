@@ -477,7 +477,8 @@ export async function usersInfo(ctx: Ctx): Promise<Reply> {
   const id = argsOf(ctx).get('user') ?? ''
   if (id === BOT_USER_ID) {
     const profile = { real_name: BOT_USER_NAME, display_name: '' }
-    const user = { id, name: BOT_USER_NAME, real_name: BOT_USER_NAME, is_bot: true, profile }
+    const names = { id, name: BOT_USER_NAME, real_name: BOT_USER_NAME, profile }
+    const user = { ...names, is_bot: true, deleted: false, is_admin: false }
     return { status: 200, body: { ok: true, user } }
   }
   const row = await userById(ctx.sql, ctx.tenant, id)

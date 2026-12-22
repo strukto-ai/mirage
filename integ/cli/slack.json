@@ -605,6 +605,110 @@
         "stdout": "{\"ok\":true}[\"eyes\"]\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "sl_search_by_date",
+      "seq": 110000539,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "for q in 'during:2026-01' 'on:2026-01-08' 'ON:2026-1-8' 'on:1/8/2026' 'after:2026-01-06' 'before:2026/01/08' 'on:2026-01-06 on:2026-01-08' '-on:2026-01-08' 'after:2025 before:2027' 'during:2025' 'on:today' 'on:tomorrow' 'before:zzz' 'during:12/2026' '-during:zzz'; do slack search --query \"Quokka $q\" | jq -r .messages.total; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "4\n3\n3\n3\n3\n1\n4\n1\n4\n0\n0\n0\n0\n0\n4\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_search_page_limits",
+      "seq": 110000540,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "for a in '--count 3 --page 2' '--count 101' '--page 101' '--page 99' '--count 0'; do slack search --query '\"deploying\"' $a | jq -c '.messages.pagination | [.page, .per_page, .page_count, .first, .last, .warnings]'; done",
+      "expect": {
+        "exit": 0,
+        "stdout": "[2,3,2,4,4,null]\n[1,20,1,1,4,[\"max_count_limit\"]]\n[1,20,1,1,4,[\"max_page_limit\"]]\n[99,20,1,1961,1960,[\"max_total_pages\"]]\n[1,0,0,1,0,null]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_search_needs_a_query",
+      "seq": 110000541,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "slack search --query ''; slack search --query ' '",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "slack search: Slack API error (search.messages): no_query\nslack search: Slack API error (search.messages): no_query\n"
+      }
+    },
+    {
+      "id": "sl_another_persons_message_stays",
+      "seq": 110000542,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "m='--channel C2 --ts 1763805556.000194'; before=$(slack reactions $m | jq -r .text); slack delete-message $m; slack edit-message $m --text mine; [ \"$(slack reactions $m | jq -r .text)\" = \"$before\" ] && echo kept",
+      "expect": {
+        "exit": 0,
+        "stdout": "kept\n",
+        "stderr": "slack delete-message: Slack API error (chat.delete): cant_delete_message\nslack edit-message: Slack API error (chat.update): cant_update_message\n"
+      }
+    },
+    {
+      "id": "sl_reactions_are_counted",
+      "seq": 110000543,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "m='--channel C2 --ts 1763805556.000194'; slack react $m --emoji fire > /dev/null; slack react $m --emoji eyes > /dev/null; slack reactions $m | jq -c '.reactions[] | [.name, .count, (.users | length)]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"fire\",2,2]\n[\"eyes\",1,1]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_a_deleted_message_is_not_pinned",
+      "seq": 110000544,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "ts=$(slack send-message --channel C2 --text 'pin me' | jq -r .ts); slack pin-message --channel C2 --ts $ts > /dev/null; slack list-pins --channel C2 | jq length; slack delete-message --channel C2 --ts $ts > /dev/null; slack list-pins --channel C2 | jq length",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "sl_a_scheduled_message_is_cancelled_in_its_channel",
+      "seq": 110000545,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "at=$(( $(date +%s) + 3600 )); id=$(slack schedule-message --channel C2 --text keep --post-at $at | jq -r .scheduled_message_id); slack delete-scheduled-message --channel C1 --id $id; slack list-scheduled-messages --channel C2 | jq -r '.[].text'; slack delete-scheduled-message --channel C2 --id $id | jq -c .; slack list-scheduled-messages --channel C2 | jq length",
+      "expect": {
+        "exit": 0,
+        "stdout": "keep\n{\"ok\":true}\n0\n",
+        "stderr": "slack delete-scheduled-message: Slack API error (chat.deleteScheduledMessage): invalid_scheduled_message_id\n"
+      }
+    },
+    {
+      "id": "sl_member_info_of_someone_who_set_little",
+      "seq": 110000546,
+      "targets": [
+        "cli-slack"
+      ],
+      "command": "slack member-info --user U8 | jq -c '[.profile.display_name, .tz, .is_admin]'; slack member-info --user UBOT | jq -c '[.is_bot, .deleted, .is_admin]'; slack member-info --user U404",
+      "expect": {
+        "exit": 1,
+        "stdout": "[\"\",null,false]\n[true,false,false]\n",
+        "stderr": "slack member-info: Slack API error (users.info): user_not_found\n"
+      }
     }
   ]
 }

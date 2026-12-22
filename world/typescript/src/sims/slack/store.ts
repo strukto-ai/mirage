@@ -354,8 +354,9 @@ export async function deleteMessage(
   channelId: string,
   ts: string,
 ): Promise<void> {
-  // A file shared by the message is no longer shared there.
+  // A file shared by the message is no longer shared there, nor is it pinned.
   transaction(db, () => {
+    exec(db, 'DELETE FROM Pin WHERE tenant = ? AND channelId = ? AND ts = ?', tenant, channelId, ts)
     changeOne(
       db,
       'DELETE FROM Message WHERE tenant = ? AND channelId = ? AND ts = ?',
@@ -688,6 +689,21 @@ export async function addScheduled(
   )
 }
 
-export async function deleteScheduled(db: Db, tenant: string, id: string): Promise<void> {
-  changeOne(db, 'DELETE FROM Message WHERE tenant = ? AND scheduledId = ?', tenant, id)
+// Takes back the message a user scheduled in a channel under an id, which a world
+// may give another message too.
+export async function deleteScheduled(
+  db: Db,
+  tenant: string,
+  userId: string,
+  channelId: string,
+  id: string,
+): Promise<void> {
+  changeOne(
+    db,
+    'DELETE FROM Message WHERE tenant = ? AND userId = ? AND channelId = ? AND scheduledId = ?',
+    tenant,
+    userId,
+    channelId,
+    id,
+  )
 }

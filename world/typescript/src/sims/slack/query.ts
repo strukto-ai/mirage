@@ -21,9 +21,11 @@
 //                 Several scope to all they name; -in: leaves out what it names.
 //   from:@user    only messages authored by that user (name resolved to id)
 //   from:<@U…>    only messages authored by that user ID
-//   after:DATE    strictly after that UTC day (DATE = YYYY-MM-DD)
-//   before:DATE   strictly before that UTC day
-//   on:DATE       within that UTC day
+//   after:DATE    after the last second of DATE
+//   before:DATE   before its first second
+//   on:DATE       within it, as during:DATE is; several name any of theirs
+//                 DATE is a day, month or year, of the forms `spanOf` reads. A
+//                 leading `-` turns a term round. All days are UTC ones.
 //   has::name:    only messages carrying that reaction
 // Everything else is the literal, matched as an ASCII-case-insensitive
 // substring against the stored text/name/title/content -- data-driven, so the
@@ -40,6 +42,19 @@ export interface Place {
   name: string
 }
 
+// Seconds since 1970, from `start` until `end`.
+interface Span {
+  start: number
+  end: number
+}
+
+// A date term; `span` is null when Slack cannot read its date.
+interface DateTerm {
+  by: 'after' | 'before' | 'on'
+  not: boolean
+  span: Span | null
+}
+
 export interface ParsedQuery {
   // Words or quoted phrases a match holds, and ones it must not.
   wanted: { text: string; quoted: boolean }[]
@@ -51,25 +66,12 @@ export interface ParsedQuery {
   notFrom: string[]
   fromName?: string
   fromId?: string
-  after?: string
-  before?: string
-  on?: string
+  dates: DateTerm[]
   reaction?: string
 }
 
 // A mention's label may hold spaces.
-const TOKEN_RE = /"([^"]*)"|(-?(?:in|from):<[^<>\n]*>|\S+)/g
-
-type Single = 'fromName' | 'after' | 'before' | 'on'
-
-const PREFIXES: [string, Single][] = [
-  ['from:@', 'fromName'],
-  ['from:', 'fromName'],
-  ['after:', 'after'],
-  ['before:', 'before'],
-  ['on:', 'on'],
-  ['during:', 'on'],
-]
+const TOKEN_RE = /"([^"]*)"|(-?(?:in|from):<[^<>\n]*>|\S+)/gi
 
 function tokenize(query: string): { value: string; quoted: boolean }[] {
   const tokens: { value: string; quoted: boolean }[] = []
@@ -84,19 +86,56 @@ function tokenize(query: string): { value: string; quoted: boolean }[] {
 
 const MONTHS =
   'january february march april may june july august september october november december'.split(' ')
+const WEEKDAYS = 'sunday monday tuesday wednesday thursday friday saturday'.split(' ')
 
-// The days around a month, the latest of its name to have begun, or around a year:
-// what `during:` takes besides a day.
-function around(value: string, now: Date): { after: string; before: string } | null {
-  const month = MONTHS.indexOf(value.toLowerCase())
-  if (month === -1 && !/^\d{4}$/.test(value)) return null
-  const year =
-    month === -1 ? Number(value) : now.getUTCFullYear() - (month > now.getUTCMonth() ? 1 : 0)
-  const day = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
-  return {
-    after: day(Date.UTC(year, Math.max(month, 0), 0)),
-    before: day(month === -1 ? Date.UTC(year + 1, 0, 1) : Date.UTC(year, month + 1, 1)),
-  }
+// Where a list holds a name, written whole or as its first three letters.
+function indexOfName(names: string[], word: string): number {
+  return names.findIndex((name) => word === name || word === name.slice(0, 3))
+}
+
+// From one UTC day until another, whose month and day may run past their ends.
+function between(from: [number, number, number], to: [number, number, number]): Span {
+  return { start: Date.UTC(...from) / 1000, end: Date.UTC(...to) / 1000 }
+}
+
+const yearSpan = (year: number): Span => between([year, 0, 1], [year + 1, 0, 1])
+const monthSpan = (year: number, month: number): Span =>
+  between([year, month, 1], [year, month + 1, 1])
+
+// A date in numbers: `2026`, `2026-12`, `2026-12-22`, `12/22/2026`, or `12/22` of
+// this year. The month is first in the last two, so `22/12/2026` is no date.
+function numberSpan(word: string, thisYear: number): Span | null {
+  if (/^\d{4}$/.test(word)) return yearSpan(Number(word))
+  const [, y1, m1, d1] = /^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?$/.exec(word) ?? []
+  const [, m2, d2] = /^(\d{1,2})[-/](\d{1,2})[-/]\d{4}$/.exec(word) ?? []
+  const [, m3, d3] = /^(\d{1,2})\/(\d{1,2})$/.exec(word) ?? []
+  const year = Number(y1 ?? (m2 === undefined ? thisYear : word.slice(-4)))
+  const month = Number(m1 ?? m2 ?? m3) - 1
+  if (!(month >= 0 && month < 12)) return null
+  const day = Number(d1 ?? d2 ?? d3 ?? 0)
+  if (m1 !== undefined && d1 === undefined) return monthSpan(year, month)
+  const real = new Date(Date.UTC(year, month, day)).getUTCMonth() === month && day > 0
+  return real ? between([year, month, day], [year, month, day + 1]) : null
+}
+
+// What a date covers, null for one Slack cannot read, `tomorrow` among them. A
+// month or weekday is the latest of its name to have begun. Each form was tried on
+// live Slack on 2026-12-22, save which days `week` holds: here, from Sunday on.
+function spanOf(value: string, now: Date): Span | null {
+  const word = value.toLowerCase()
+  const [year, month, day] = [now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()]
+  const daysAgo = (ago: number, count = 1): Span =>
+    between([year, month, day - ago], [year, month, day - ago + count])
+  if (word === 'today') return daysAgo(0)
+  if (word === 'yesterday') return daysAgo(1)
+  if (word === 'week') return daysAgo(now.getUTCDay(), 7)
+  if (word === 'month') return monthSpan(year, month)
+  if (word === 'year') return yearSpan(year)
+  const named = indexOfName(MONTHS, word === 'sept' ? 'sep' : word)
+  if (named !== -1) return monthSpan(named > month ? year - 1 : year, named)
+  const weekday = indexOfName(WEEKDAYS, word)
+  if (weekday !== -1) return daysAgo((now.getUTCDay() - weekday + 7) % 7)
+  return numberSpan(word, year)
 }
 
 // The id a mention names, whatever its label: `<@U1>`, `<@U1|ana>`, `<#C1>`.
@@ -111,42 +150,41 @@ function placeOf(term: string): Place {
 }
 
 export function parseQuery(query: string, now = new Date()): ParsedQuery {
-  const out: ParsedQuery = { wanted: [], unwanted: [], in: [], notIn: [], notFrom: [] }
+  const out: ParsedQuery = { wanted: [], unwanted: [], in: [], notIn: [], notFrom: [], dates: [] }
   for (const { value, quoted } of tokenize(query)) {
-    const place = quoted ? null : /^(-?)in:(.*)$/.exec(value)
+    const place = quoted ? null : /^(-?)in:(.*)$/i.exec(value)
     if (place !== null) {
       ;(place[1] === '-' ? out.notIn : out.in).push(placeOf(place[2]!))
       continue
     }
-    const not = quoted ? null : /^-(from:)?([^\s-].*)$/.exec(value)
+    const date = quoted ? null : /^(-?)(after|before|on|during):(.*)$/i.exec(value)
+    if (date !== null) {
+      const by = date[2]!.toLowerCase()
+      out.dates.push({
+        by: by === 'after' || by === 'before' ? by : 'on',
+        not: date[1] === '-',
+        span: spanOf(date[3]!, now),
+      })
+      continue
+    }
+    const not = quoted ? null : /^-(from:)?([^\s-].*)$/i.exec(value)
     if (not !== null) {
       if (not[1] === undefined) out.unwanted.push(not[2]!)
       else out.notFrom.push(MENTION_RE.exec(not[2]!)?.[2] ?? not[2]!.replace(/^@/, ''))
       continue
     }
-    const mention = !quoted && value.startsWith('from:') ? MENTION_RE.exec(value.slice(5)) : null
-    if (mention?.[1] === '@') {
+    const from = quoted ? null : /^from:(.*)$/i.exec(value)
+    if (from !== null) {
+      const mention = MENTION_RE.exec(from[1]!)
       delete out.fromName
-      out.fromId = mention[2]!
+      delete out.fromId
+      if (mention?.[1] === '@') out.fromId = mention[2]!
+      else out.fromName = from[1]!.replace(/^@/, '')
       continue
     }
-    const reaction = quoted ? null : /^has::([^:\s]+):$/.exec(value)
+    const reaction = quoted ? null : /^has::([^:\s]+):$/i.exec(value)
     if (reaction !== null) {
       out.reaction = reaction[1]!
-      continue
-    }
-    const span = !quoted && value.startsWith('during:') ? around(value.slice(7), now) : null
-    if (span !== null) {
-      Object.assign(out, span)
-      continue
-    }
-    // Order matters: `from:@x` must be tried before `from:x`, which is why
-    // PREFIXES is a list rather than a map.
-    const hit = quoted ? undefined : PREFIXES.find(([p]) => value.startsWith(p))
-    if (hit !== undefined) {
-      const [prefix, key] = hit
-      out[key] = value.slice(prefix.length)
-      if (key === 'fromName') delete out.fromId
       continue
     }
     if (quoted || !IGNORED.has(value.toLowerCase())) out.wanted.push({ text: value, quoted })
@@ -207,16 +245,18 @@ export function matchesWords(texts: string[], parsed: ParsedQuery): boolean {
   )
 }
 
-function dayStartEpoch(date: string): number {
-  return Math.floor(Date.parse(`${date}T00:00:00Z`) / 1000)
+function holds(second: number, { by, span }: DateTerm): boolean {
+  if (span === null) return false
+  if (by === 'after') return second >= span.end
+  if (by === 'before') return second < span.start
+  return second >= span.start && second < span.end
 }
 
-export function withinDates(tsNum: number, parsed: ParsedQuery): boolean {
-  if (parsed.after !== undefined && tsNum < dayStartEpoch(parsed.after) + 86400) return false
-  if (parsed.before !== undefined && tsNum >= dayStartEpoch(parsed.before)) return false
-  if (parsed.on !== undefined) {
-    const start = dayStartEpoch(parsed.on)
-    if (tsNum < start || tsNum >= start + 86400) return false
-  }
-  return true
+// Every term must hold, save that one of the `on:` and `during:` terms is enough.
+export function withinDates(second: number, { dates }: ParsedQuery): boolean {
+  const any = dates.filter((term) => term.by === 'on' && !term.not)
+  return (
+    dates.every((term) => any.includes(term) || holds(second, term) !== term.not) &&
+    (any.length === 0 || any.some((term) => holds(second, term)))
+  )
 }
