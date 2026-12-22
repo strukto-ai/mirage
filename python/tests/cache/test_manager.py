@@ -1552,6 +1552,18 @@ def _stream_manager(budget: int | None = None) -> CacheManager:
     )
 
 
+def test_failed_stream_setup_releases_fill_order():
+    manager, _, _ = _listing_manager()
+    with patch(
+        "mirage.cache.manager.StreamFlight",
+        side_effect=RuntimeError("setup failed"),
+    ):
+        with pytest.raises(RuntimeError, match="setup failed"):
+            manager.fill_stream(_spec("/data/a"), _Chunks(b"live").open)
+    assert not manager._orders
+    assert not manager._streams
+
+
 @pytest.mark.asyncio
 async def test_listing_stream_is_private_even_when_pulled_after_the_command():
     manager, cache, bodies = _listing_manager()

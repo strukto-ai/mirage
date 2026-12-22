@@ -212,9 +212,14 @@ it.each(['eager', 'stream'])(
   },
 )
 
-it.each(['direct', 'same path'])(
-  'bypasses a listing with a competing browser read (%s)',
-  async (kind) => {
+it.each([
+  { other: { direct: true }, reuse: false },
+  { other: { direct: false, path: '/data/a' }, reuse: false },
+  { other: { direct: true, path: '/data/a' }, reuse: false },
+  { other: { direct: true, path: '/data/b' }, reuse: true },
+])(
+  'only reuses a listing with an unambiguous browser read ($other)',
+  async ({ other: competing, reuse }) => {
     const bodies = new ListingBodies()
     const path = PathSpec.fromStrPath('/data/a', 'a')
     const listed = new Uint8Array([1])
@@ -222,15 +227,15 @@ it.each(['direct', 'same path'])(
       bodies.collector()('a', listed)
       const caller = currentCaller()
       const active = { direct: false, path: path.virtual, reused: false }
-      const other = kind === 'direct' ? { direct: true, reused: false } : { ...active }
+      const other = { ...competing, reused: false }
       const [held, release] = gate()
       const pending = bindCaller({ ...caller, listingRead: other }, () => held)
       try {
         const found = await bindCaller({ ...caller, listingRead: active }, () =>
           Promise.resolve(bodies.find('a', path)),
         )
-        expect(found).toBeUndefined()
-        expect(active.reused).toBe(false)
+        expect(found).toEqual(reuse ? listed : undefined)
+        expect(active.reused).toBe(reuse)
         expect(other.reused).toBe(false)
       } finally {
         release()

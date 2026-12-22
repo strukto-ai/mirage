@@ -135,7 +135,7 @@ export class ListingBodies extends ResponseCache<string, Uint8Array> {
   }
 
   /** Attribute the hit to its file on hosts where unrelated callers can
-   * overlap. A direct read or two possible owners require a live fetch. */
+   * overlap. A direct read of this path or two possible owners require a live fetch. */
   find(key: string, path?: PathSpec): Uint8Array | undefined {
     const started = soleCommandStarted()
     if (started === null || this.started !== started) return undefined
@@ -145,7 +145,16 @@ export class ListingBodies extends ResponseCache<string, Uint8Array> {
     let tracked = false
     for (const { listingRead } of liveCallers()) {
       if (listingRead === null) continue
-      if (listingRead.direct) return undefined
+      if (listingRead.direct) {
+        if (
+          path === undefined ||
+          listingRead.path === undefined ||
+          listingRead.path === path.virtual
+        ) {
+          return undefined
+        }
+        continue
+      }
       tracked = true
       if (path !== undefined && listingRead.path !== path.virtual) continue
       if (owner !== null && owner !== listingRead) return undefined

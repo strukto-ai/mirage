@@ -761,7 +761,6 @@ export class CacheManager {
     }
     const generation = this.readGeneration
     const sent = tick()
-    this.startFill(key, sent)
     const stop = new AbortController()
     const listing: ListingRead | null =
       this.listingBodies && (!asyncContextIsolatesTasks || commandStarted() !== null)
@@ -801,15 +800,17 @@ export class CacheManager {
             leave,
             stop,
           ),
-        (err: unknown) => {
-          leave()
-          throw err
-        },
       ),
     }
+    this.startFill(key, sent)
     if (listing === null) this.streams.set(key, opening)
-    const flight = await opening.flight
-    return [flight.reader(options.signal), flight.records, false]
+    try {
+      const flight = await opening.flight
+      return [flight.reader(options.signal), flight.records, false]
+    } catch (err) {
+      leave()
+      throw err
+    }
   }
 
   private startFill(key: string, sent: number): void {

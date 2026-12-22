@@ -2388,7 +2388,10 @@ export class Dispatcher {
             : this.callBackend(call, mount, vfs, scope, mode)
         const result = call.direct
           ? await bindCaller(
-              { ...currentCaller(), listingRead: { direct: true, reused: false } },
+              {
+                ...currentCaller(),
+                listingRead: { direct: true, path: call.path.virtual, reused: false },
+              },
               run,
             )
           : await run()

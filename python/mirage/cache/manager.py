@@ -921,7 +921,6 @@ class CacheManager:
                 reset_caller(binding)
 
         sent = tick()
-        self._start_fill(key, sent)
 
         async def kept(data: bytes) -> None:
             if listing is not None and listing.reused:
@@ -947,6 +946,7 @@ class CacheManager:
             kept,
             leave,
         )
+        self._start_fill(key, sent)
         if listing is None:
             self._streams[key] = flight
         return flight.reader(), records, False

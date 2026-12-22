@@ -1372,6 +1372,24 @@ describe('concurrent cold reads of one file', () => {
     return next.done === true ? '' : DEC.decode(next.value)
   }
 
+  it('release fill order when the stream iterator fails to open', async () => {
+    const [manager] = listingManager()
+    const source: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator](): never {
+        throw new Error('setup failed')
+      },
+    }
+    await expect(
+      manager.fillStream(spec(), () => Promise.resolve([source, []] as const)),
+    ).rejects.toThrow('setup failed')
+    const state = manager as unknown as {
+      orders: Map<string, unknown>
+      streams: Map<string, unknown>
+    }
+    expect(state.orders.size).toBe(0)
+    expect(state.streams.size).toBe(0)
+  })
+
   it('keep a listing stream private even when pulled after the command', async () => {
     const [manager, cache, bodies] = listingManager()
     async function* listed(): AsyncGenerator<Uint8Array> {
