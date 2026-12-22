@@ -3736,6 +3736,7 @@ async function testMailboxes(): Promise<void> {
       ['Typeset', 'It’s “soft\u00adly” put', 'It&#39;s “softly” put'],
       ['Unspaced', '摘要长度，'.repeat(60), `${'摘要长度，'.repeat(40)}摘`],
       ['Mixed', `hi ${'摘要'.repeat(150)}`, `hi ${'摘要'.repeat(99)}`],
+      ['Halfwidth', `hi ${'ｶﾀｶﾅ'.repeat(75)}`, `hi ${'ｶﾀｶﾅ'.repeat(49)}ｶﾀ`],
       ['Quoted', twelve, `${'it&#39;s 9 chars '.repeat(11)}it&#39;s 9`],
     ] as const) {
       await as(carlos, 'POST', `${box}/messages/send`, {

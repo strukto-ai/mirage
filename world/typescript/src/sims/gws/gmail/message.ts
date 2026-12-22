@@ -30,7 +30,8 @@ const ENTITIES: Record<string, string> = {
 // The longest start of a line, up to 201 characters, that ends where a word
 // does. Chinese and Japanese put no space between words, so each of their
 // characters ends one.
-const SNIPPET = /^.{0,201}(?:(?=$|[ \u3040-\u30ff\u3400-\u9fff])|(?<=[\u3040-\u30ff\u3400-\u9fff]))/
+const SNIPPET =
+  /^.{0,201}(?:(?=$|[ \u3040-\u30ff\u3400-\u9fff\uff66-\uff9f])|(?<=[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]))/
 
 export function gmailHeader(msg: ParsedMessage, name: string): string {
   const found = msg.headers.find((h) => h.name.toLowerCase() === name.toLowerCase())
