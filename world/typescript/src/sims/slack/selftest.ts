@@ -286,6 +286,21 @@ async function main(): Promise<void> {
       [false, true, true, false],
     ],
   )
+  const day = ['2026-12-21T23:59:59Z', '2026-12-22', '2026-12-22T23:59:59Z', '2026-12-23']
+  eq(
+    'a day ends as the next begins',
+    ['on:today', 'before:today', 'after:today'].map((query) => edges(query, day)),
+    [
+      [false, true, true, false],
+      [true, false, false, false],
+      [false, false, false, true],
+    ],
+  )
+  eq(
+    'a weekday still to come this week is the last one there was',
+    edges('on:wednesday', ['2026-12-16', '2026-12-17', '2026-12-23']),
+    [true, false, false],
+  )
   const labelled = performance.now()
   parseQuery(`-from:${'|'.repeat(200_000)}`)
   eq('a label that never closes is read in one pass', performance.now() - labelled < 1000, true)
@@ -577,6 +592,12 @@ async function main(): Promise<void> {
         eq('search.files has its own total', files.total, 1)
       }
     }
+    const dayAfter = { query: 'searchable during:2025-11-04' }
+    eq(
+      'a file is found by its day too',
+      ((await search('search.files', 'xoxp', 'form', dayAfter)).files as Json).total,
+      0,
+    )
     eq(
       'bot search remains refused',
       (await search('search.all', 'xoxb', 'form')).error,
@@ -1602,13 +1623,24 @@ async function main(): Promise<void> {
       [['soon'], [], ['bot soon']],
     )
     const cancel = { channel: dm, scheduled_message_id: held.scheduled_message_id! }
-    // A world may give two messages one id.
-    peopleDb
-      .prepare(
-        'INSERT INTO Message (tenant, channelId, ts, userId, text, scheduledId, postAt, created, ' +
-          "seq) VALUES (?, 'C1', '9999999999.000001', 'U2', 'twin', ?, 9999999999, 1, 901)",
+    // A world may give several messages one id.
+    const twin = peopleDb.prepare(
+      'INSERT INTO Message (tenant, channelId, ts, userId, text, scheduledId, postAt, created, ' +
+        "seq) VALUES (?, ?, ?, ?, 'twin', ?, 9999999999, 1, 901)",
+    )
+    for (const [i, [channel, user]] of [
+      ['C1', 'U2'],
+      ['C1', 'U1'],
+      [String(dm), 'UBOT'],
+    ].entries()) {
+      twin.run(
+        PEOPLE,
+        channel!,
+        `9999999999.00000${String(i)}`,
+        user!,
+        String(held.scheduled_message_id),
       )
-      .run(PEOPLE, String(held.scheduled_message_id))
+    }
     eq(
       'a scheduled message is cancelled by its author alone',
       [
@@ -1617,7 +1649,11 @@ async function main(): Promise<void> {
       ],
       ['invalid_scheduled_message_id', true],
     )
-    eq('and no other of its id is', await planned(ben), ['twin'])
+    eq(
+      'and no other of its id is',
+      [await planned(ana), await planned(ben), await planned(bot)],
+      [['twin'], ['twin'], ['bot soon', 'twin']],
+    )
     await send(ana, 'chat.scheduleMessage', { channel: dm, text: 'now due', post_at: due })
     peopleDb.prepare('UPDATE Message SET postAt = 1 WHERE text = ?').run('now due')
     eq(
@@ -2177,6 +2213,24 @@ async function main(): Promise<void> {
       ],
       [[], 1, null, true],
     )
+    // C2's `waiting` is due by the time these tests run, though not by the world's.
+    const later12 = `${String(NOON + 9000)}.000002`
+    const item = { channel: 'C2', timestamp: later12, name: 'tada' }
+    const early: JsonValue[] = []
+    for (const [method, body] of [
+      ['chat.update', { channel: 'C2', ts: later12, text: 'x' }],
+      ['chat.delete', { channel: 'C2', ts: later12 }],
+      ['reactions.add', item],
+      ['pins.add', item],
+      [`reactions.get?channel=C2&timestamp=${later12}`, {}],
+      [`conversations.replies?channel=C2&ts=${later12}`, {}],
+    ] as [string, Json][]) {
+      early.push((await clocked(`api/${method}`, body)).error ?? null)
+    }
+    eq('nor does any call by its ts find it', early, [
+      ...Array.from({ length: 5 }, () => 'message_not_found'),
+      'thread_not_found',
+    ])
     await clocked('_world/clock', { now: new Date((NOON + 3600) * 1000).toISOString() })
     await clocked('api/chat.postMessage', { channel: 'C1', text: 'beside' })
     eq('a scheduled message appears once the clock reaches it', await seen12(), [
@@ -2200,6 +2254,22 @@ async function main(): Promise<void> {
       (await clocked('api/conversations.history?channel=C2', {})).messages as Json[]
     )[0]!
     check('a join is stamped by the clock', Number(joinedAt.ts) - NOON < 3610)
+    const slot12 = await clocked('api/files.getUploadURLExternal?filename=a.txt&length=2', {})
+    await fetch(String(slot12.upload_url), { method: 'POST', body: 'hi' })
+    const sent12 = { files: [{ id: slot12.file_id! }], channel_id: 'C1' }
+    await clocked('api/files.completeUploadExternal', sent12)
+    const file12 = ((await clocked('api/files.list', {})).files as Json[])[0]!
+    const made12 = (await clocked('api/conversations.create', { name: 'made' })).channel as Json
+    const opening = (await clocked(`api/conversations.history?channel=${String(made12.id)}`, {}))
+      .messages as Json[]
+    const late12 = [file12.timestamp!, made12.created!, opening[0]!.ts!].map(
+      (at) => Number(at) - NOON - 3600,
+    )
+    check(
+      'an upload, a new channel and its first message are stamped by the clock',
+      late12.every((after) => after >= 0 && after < 60),
+      late12.join(),
+    )
     await restart(new Date(NOON * 1000).toISOString())
     const pinnedTs = [
       await at12('chat.postMessage', { channel: 'C1', text: 'one' }),
