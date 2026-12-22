@@ -1867,6 +1867,14 @@ async function main(): Promise<void> {
             ],
             messages: [
               { channelId: 'C1', ts: `${String(NOON)}.000001`, userId: 'U1', text: 'seeded' },
+              {
+                channelId: 'C2',
+                ts: `${String(NOON + 9000)}.000002`,
+                userId: 'U2',
+                text: 'waiting',
+                scheduledId: 'Q2',
+                postAt: NOON + 9000,
+              },
             ],
           },
         },
@@ -1982,9 +1990,9 @@ async function main(): Promise<void> {
     await clocked('_world/clock', { now: new Date((NOON - 60) * 1000).toISOString() })
     const onto = { channel: 'C1', text: 'same second', post_at: NOON }
     eq(
-      'a message can be scheduled for the second another one holds',
-      (await clocked('api/chat.scheduleMessage', onto)).ok ?? null,
-      true,
+      'a message scheduled for the second another one holds takes a ts and an id no other has',
+      (await clocked('api/chat.scheduleMessage', onto)).scheduled_message_id ?? null,
+      'Q3',
     )
     await clocked('_world/clock', { now: new Date((NOON + 60) * 1000).toISOString() })
     eq('and both are there once it is due', await seen12(), ['same second', 'seeded'])

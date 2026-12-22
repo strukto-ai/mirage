@@ -20,6 +20,7 @@ import {
   channelById,
   channels,
   deleteScheduled,
+  scheduledIdTaken,
   scheduledIn,
   tsAt,
   tsTaken,
@@ -112,7 +113,12 @@ export async function scheduleMessage(ctx: Ctx): Promise<Reply> {
   if (!isIn(writer, row)) return fail('not_in_channel')
   if (row.isArchived) return fail('is_archived')
   let n = ctx.minter.next('scheduled')
-  while (tsTaken(ctx.sql, ctx.tenant, row.id, tsAt(postAt, n))) n = ctx.minter.next('scheduled')
+  while (
+    tsTaken(ctx.sql, ctx.tenant, row.id, tsAt(postAt, n)) ||
+    scheduledIdTaken(ctx.sql, ctx.tenant, `Q${String(n)}`)
+  ) {
+    n = ctx.minter.next('scheduled')
+  }
   const id = `Q${String(n)}`
   const threadTs = str(payload.thread_ts) === '' ? null : str(payload.thread_ts)
   const userId = writer ?? BOT_USER_ID

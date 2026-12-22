@@ -188,6 +188,11 @@ export function tsTaken(db: Db, tenant: string, channelId: string, ts: string): 
   return one(db, held, tenant, channelId, ts) !== null
 }
 
+// Whether a message in any of the tenant's channels was scheduled under `id`.
+export function scheduledIdTaken(db: Db, tenant: string, id: string): boolean {
+  return one(db, 'SELECT 1 FROM Message WHERE tenant = ? AND scheduledId = ?', tenant, id) !== null
+}
+
 // The root and every reply naming it, oldest first.
 export async function threadOf(
   db: Db,
