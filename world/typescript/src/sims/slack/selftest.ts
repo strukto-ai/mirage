@@ -1751,6 +1751,46 @@ async function main(): Promise<void> {
         'invalid_name',
       ],
     )
+    // slack-go sends the token as one more field of the form.
+    const tokened = async (method: string, body: Record<string, string>): Promise<Json> =>
+      (await (
+        await fetch(`${sim.endpoint}/_run/${PEOPLE}/api/${method}`, {
+          method: 'POST',
+          body: new URLSearchParams({ token: ana, ...body }),
+        })
+      ).json()) as Json
+    const slot = await tokened('files.getUploadURLExternal', { filename: 'f.txt', length: '2' })
+    await fetch(String(slot.upload_url), { method: 'POST', body: 'hi' })
+    const files = JSON.stringify([{ id: slot.file_id! }])
+    eq(
+      'a write that takes a form takes its token there too',
+      await results([
+        tokened('reactions.add', tada),
+        tokened('reactions.remove', tada),
+        tokened('files.completeUploadExternal', { files }),
+      ]),
+      [true, true, true],
+    )
+    const nobody = async (method: string): Promise<Json> =>
+      (await (
+        await fetch(`${sim.endpoint}/_run/${PEOPLE}/api/${method}?_tenant=${PEOPLE}`, {
+          method: 'POST',
+          body: new URLSearchParams({ token: '', ...tada }),
+        })
+      ).json()) as Json
+    eq(
+      'and is refused without one',
+      await results(
+        [
+          'reactions.add',
+          'reactions.remove',
+          'conversations.create',
+          'files.getUploadURLExternal',
+          'files.completeUploadExternal',
+        ].map(nobody),
+      ),
+      Array.from({ length: 5 }, () => 'not_authed'),
+    )
     // As live Slack answered each on 2026-12-22.
     const refusals = async (method: string): Promise<JsonValue> =>
       await results(
@@ -1823,6 +1863,34 @@ async function main(): Promise<void> {
         [
           { name: 'tada', users: [], count: 11 },
           { name: 'eyes', users: ['U2', 'U1'], count: 6 },
+        ],
+      ],
+    )
+    const uncounted = [
+      { name: 'tada', users: ['U1', 'U2'] },
+      { name: 'eyes', users: ['U2'] },
+    ]
+    peopleDb
+      .prepare('UPDATE Message SET reactionsJson = ? WHERE tenant = ? AND ts = ?')
+      .run(JSON.stringify(uncounted), PEOPLE, String(kept))
+    eq(
+      'a reaction whose row states no count counts its users',
+      [
+        ((await ask(ana, 'reactions.get', party)).message as Json).reactions!,
+        (await send(ana, 'reactions.remove', party)).ok ?? null,
+        (await send(ana, 'reactions.add', { ...party, name: 'eyes' })).ok ?? null,
+        ((await ask(ana, 'reactions.get', party)).message as Json).reactions!,
+      ],
+      [
+        [
+          { name: 'tada', users: ['U1', 'U2'], count: 2 },
+          { name: 'eyes', users: ['U2'], count: 1 },
+        ],
+        true,
+        true,
+        [
+          { name: 'tada', users: ['U2'], count: 1 },
+          { name: 'eyes', users: ['U2', 'U1'], count: 2 },
         ],
       ],
     )
@@ -1975,11 +2043,12 @@ async function main(): Promise<void> {
     const secret = [
       await create(ana, { name: 'secret-json', is_private: true }),
       await form(ana, 'conversations.create', { name: 'secret-form', is_private: '1' }),
+      await tokened('conversations.create', { name: 'secret-token', is_private: '1' }),
     ]
     eq(
       'a channel is private however the call says so',
       secret.map((made) => (made.channel as Json).is_private!),
-      [true, true],
+      [true, true, true],
     )
     const beeps = ((await create(bot, { name: 'beeps' })).channel ?? {}) as Json
     eq(
@@ -2027,8 +2096,12 @@ async function main(): Promise<void> {
     )
     eq(
       'a name is needed, and its letters may be of any script',
-      await results([create(ben, {}), create(ben, { name: 'café-日本-2' })]),
-      ['invalid_arguments', true],
+      await results(
+        [{}, ...['café-日本-2', 'サーバー', '佐々木', 'ทั่วๆไป'].map((name) => ({ name }))].map(
+          (body) => create(ben, body),
+        ),
+      ),
+      ['invalid_arguments', true, true, true, true],
     )
     const dee = { id: 'U7', name: 'dee', realName: 'Dee Lin', email: 'dee@x.com' }
     await addUsers([{ ...dee, displayName: 'Dee', tz: 'America/Los_Angeles', isAdmin: true }])

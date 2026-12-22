@@ -164,8 +164,14 @@ export function fail(error: string): { status: number; body: JsonValue } {
   return { status: 200, body: { ok: false, error } }
 }
 
+// A message's reactions. A world's row may leave out how many reacted, which is
+// then the users it lists.
 export function reactionsOf(json: string | null): Reaction[] {
-  return json !== null && json !== '' ? (JSON.parse(json) as Reaction[]) : []
+  if (json === null || json === '') return []
+  return (JSON.parse(json) as (Partial<Reaction> & { name: string })[]).map((r) => {
+    const users = r.users ?? []
+    return { name: r.name, users, count: r.count ?? users.length }
+  })
 }
 
 function zoneName(tz: string, now: number, timeZoneName: 'long' | 'longOffset'): string {
@@ -297,4 +303,10 @@ export function authed(ctx: Ctx): boolean {
   const raw = ctx.headers.authorization
   const one = Array.isArray(raw) ? raw[0] : raw
   return one !== undefined && one.startsWith('Bearer ') && one.slice(7) !== ''
+}
+
+// As `authed`, for a write that also takes its arguments as a form, whose token
+// may be one of them.
+export function formAuthed(ctx: Ctx): boolean {
+  return (requestToken(ctx.headers, ctx.url, ctx.body) ?? '') !== ''
 }

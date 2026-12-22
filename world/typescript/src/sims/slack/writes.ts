@@ -45,6 +45,7 @@ import {
   channelJson,
   fail,
   fieldsOf,
+  formAuthed,
   hasClock,
   isIn,
   nowSeconds,
@@ -181,14 +182,14 @@ export async function conversationsJoin(ctx: Ctx): Promise<Reply> {
 function nameError(name: string): string | null {
   if (name === '') return 'invalid_name_required'
   if ([...name].length > MAX_NAME) return 'invalid_name_maxlength'
-  if (/[^\p{Ll}\p{Lo}\p{M}\p{N}_-]/u.test(name)) return 'invalid_name_specials'
+  if (/[^\p{Ll}\p{Lm}\p{Lo}\p{M}\p{N}_-]/u.test(name)) return 'invalid_name_specials'
   return /^[_-]+$/.test(name) ? 'invalid_name_punctuation' : null
 }
 
 // conversations.create: a channel whose creator is in it, as the first message
 // of its history says.
 export async function conversationsCreate(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return fail('not_authed')
+  if (!formAuthed(ctx)) return fail('not_authed')
   const payload = fieldsOf(ctx)
   if (payload.name === undefined) return fail('invalid_arguments')
   const name = str(payload.name)
@@ -223,7 +224,7 @@ interface Reacting {
 // why Slack refuses it, checked in the order live Slack did on 2026-12-22. An
 // argument left out is told from a blank one.
 async function reactingTo(ctx: Ctx, required: string[]): Promise<Reacting | string> {
-  if (!authed(ctx)) return 'not_authed'
+  if (!formAuthed(ctx)) return 'not_authed'
   const payload = fieldsOf(ctx)
   if (required.some((key) => payload[key] === undefined)) return 'invalid_arguments'
   if (payload.channel === undefined) return 'no_item_specified'
@@ -344,7 +345,7 @@ function uploadUrl(ctx: Ctx, id: string): string {
 // files.getUploadURLExternal: reserve a file id for `filename` of `length`
 // bytes and hand back where to send them.
 export async function getUploadUrl(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return fail('not_authed')
+  if (!formAuthed(ctx)) return fail('not_authed')
   const args = argsOf(ctx)
   const name = args.get('filename') ?? ''
   const length = Number.parseInt(args.get('length') ?? '', 10)
@@ -381,7 +382,7 @@ function completeArgs(ctx: Ctx): Record<string, JsonValue> | null {
 // one message of the sender's carrying `initial_comment`, in `thread_ts` when given.
 // Without a channel the files complete unshared, so nothing lists them.
 export async function completeUpload(ctx: Ctx): Promise<Reply> {
-  if (!authed(ctx)) return fail('not_authed')
+  if (!formAuthed(ctx)) return fail('not_authed')
   const args = completeArgs(ctx)
   if (args === null) return fail('invalid_arguments')
   const asked = args.files
