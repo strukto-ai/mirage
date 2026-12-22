@@ -844,8 +844,9 @@ export function treeWalk<D, S>(
  * folders, and the walk goes on from the folder's own level, so a folder it
  * passes over costs no more than that. Its rows carry what a listing does:
  * names, types and sizes, without what the namespace sets on them (a mode, an
- * owner). A subtree the mount hands no pages of, one holding `links`, or one a
- * `limit` bounds as tightly, is read whole.
+ * owner). A subtree the mount hands no pages of or does not vouch for (its own
+ * row, under `''`), one holding `links`, or one a `limit` bounds as tightly, is
+ * read whole.
  *
  * `skips` says whether the walk passes over a folder it meets, by its virtual
  * path. `rules` are the names of files whose lines may leave folders out
@@ -861,26 +862,27 @@ export function pagedSubtrees(
 ): ReadTree {
   return async (path, limit, level = false, remainingDepth) => {
     if (level) return read(path, limit, true, remainingDepth)
+    const held = rowsHeld() ?? Infinity
+    const most = Math.min(limit ?? Infinity, held)
     const batches =
-      (limit !== undefined && limit <= WALK_ROWS) ||
-      (links !== undefined && links.subtree(path.virtual).length > 0)
+      most <= WALK_ROWS || (links !== undefined && links.subtree(path.virtual).length > 0)
         ? null
-        : // A mount told a limit spends requests settling where it falls.
-          await streamed(path)
+        : await streamed(path, most === Infinity ? undefined : most)
     if (batches === null) return read(path, limit)
     const base = rstripSlash(path.virtual) + '/'
-    const held = rowsHeld() ?? Infinity
     const rows = new Map<string, FileStat>()
     const passed = new Map<string, boolean>([['', false]])
     let over = 0
     let files = 0
     let ruled = false
-    let listed = false
+    let whole = false
     try {
       for await (const batch of batches) {
         for (const [rel, row] of batch) {
-          listed = true
-          if (rel === '') continue
+          if (rel === '') {
+            whole = true
+            continue
+          }
           rows.set(rel, row)
           if (row.type !== FileType.DIRECTORY) files++
           const slash = rel.lastIndexOf('/')
@@ -908,7 +910,9 @@ export function pagedSubtrees(
       logger.debug?.(`no paged read of ${path.virtual}`, err)
       return null
     }
-    return listed ? rows : null
+    if (whole || rows.size === 0) return whole ? rows : null
+    rows.clear()
+    return read(path, limit)
   }
 }
 

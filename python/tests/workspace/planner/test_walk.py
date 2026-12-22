@@ -134,15 +134,17 @@ async def test_deferred_first_level_is_not_cut_by_the_subtree_bound():
 class _Pages:
     """A mount that hands on a subtree in pages of 1000."""
 
-    def __init__(self, rows, refuse=None) -> None:
+    def __init__(self, rows, refuse=None, vouches=True) -> None:
         self.rows = rows
         self.refuse = refuse
+        self.vouches = vouches
+        self.limits: list[int | None] = []
         self.pages = 0
         self.closed = 0
         self.whole: list[str] = []
 
     async def walk_tree(self, path, limit=None):
-        assert limit is None
+        self.limits.append(limit)
         return self._batches(path)
 
     async def _batches(self, path):
@@ -153,7 +155,8 @@ class _Pages:
                 yield rows[at : at + 1000]
                 if self.refuse is not None:
                     raise self.refuse
-            yield [("", FileStat(name="", type=DIR))]
+            if self.vouches:
+                yield [("", FileStat(name="", type=DIR))]
         finally:
             self.closed += 1
 
@@ -214,7 +217,7 @@ async def test_a_paged_read_holds_no_more_files_than_the_walk_may(
     read = paged_subtrees(mount.read_tree, mount.walk_tree, _skips_cache)
     found = await read(PathSpec.from_str_path("/m"), limit)
     assert found == (mount.rows if answers else None)
-    assert mount.whole == []
+    assert (mount.limits, mount.whole) == ([limit], [])
 
 
 @pytest.mark.asyncio
@@ -231,6 +234,26 @@ async def test_a_paged_read_holds_no_more_rows_than_memory_does(
     read = paged_subtrees(mount.read_tree, mount.walk_tree, _skips_cache)
     found = await read(PathSpec.from_str_path("/m"))
     assert found == (folders if answers else None)
+    # The mount is told, since it may hold rows it has yet to hand on.
+    assert mount.limits == [len(folders) + spare]
+
+
+@pytest.mark.asyncio
+async def test_a_paged_read_the_mount_does_not_vouch_for_is_read_whole():
+    path = PathSpec.from_str_path("/m")
+    mount = _Pages(_files("a", 1500), vouches=False)
+    declined = _Mount()
+    for whole, found in (
+        (mount.read_tree, mount.rows),
+        (declined.read_tree, None),
+    ):
+        read = paged_subtrees(whole, mount.walk_tree, _skips_cache)
+        assert await read(path) == found
+    assert (mount.pages, mount.whole, declined.asked) == (4, ["/m"], ["/m"])
+    empty = _Pages({}, vouches=False)
+    read = paged_subtrees(empty.read_tree, empty.walk_tree, _skips_cache)
+    assert await read(path) is None
+    assert empty.whole == []
 
 
 @pytest.mark.asyncio

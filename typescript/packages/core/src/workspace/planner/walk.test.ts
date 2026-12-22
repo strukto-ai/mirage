@@ -91,13 +91,15 @@ function fileRows(names: string[], limit?: number): Map<string, FileStat> {
 class Pages {
   pages = 0
   closed = 0
+  readonly limits: (number | undefined)[] = []
   readonly whole: string[] = []
   constructor(
     readonly rows: Map<string, FileStat>,
     readonly refuse?: Error,
+    readonly vouches = true,
   ) {}
   walkTree: WalkTree = (_path, limit) => {
-    expect(limit).toBeUndefined()
+    this.limits.push(limit)
     return Promise.resolve(this.batches())
   }
   private async *batches(): AsyncGenerator<[string, FileStat][]> {
@@ -108,7 +110,7 @@ class Pages {
         yield await Promise.resolve(rows.slice(at, at + 1000))
         if (this.refuse !== undefined) throw this.refuse
       }
-      yield [['', new FileStat({ name: '', type: DIR })]]
+      if (this.vouches) yield [['', new FileStat({ name: '', type: DIR })]]
     } finally {
       this.closed++
     }
@@ -166,7 +168,7 @@ describe('pagedSubtrees', () => {
     )
     const read = pagedSubtrees(mount.readTree, mount.walkTree, skipsCache)
     expect(await read(at('/m'), limit)).toEqual(answers ? mount.rows : null)
-    expect(mount.whole).toEqual([])
+    expect([mount.limits, mount.whole]).toEqual([[limit], []])
   })
 
   it.each([
@@ -184,6 +186,25 @@ describe('pagedSubtrees', () => {
     const memory = new MemoryBudget((folders.size + spare) * ROW_BYTES, () => 0)
     const found = await runWithMemory(memory, () => read(at('/m')))
     expect(found).toEqual(answers ? folders : null)
+    // The mount is told, since it may hold rows it has yet to hand on.
+    expect(mount.limits).toEqual([folders.size + spare])
+  })
+
+  it('reads whole a subtree the mount does not vouch for', async () => {
+    const mount = new Pages(new Map(filled('a', 1500)), undefined, false)
+    const declined: string[] = []
+    const decline: ReadTree = (path) => {
+      declined.push(path.virtual)
+      return Promise.resolve(null)
+    }
+    expect(await pagedSubtrees(mount.readTree, mount.walkTree, skipsCache)(at('/m'))).toBe(
+      mount.rows,
+    )
+    expect(await pagedSubtrees(decline, mount.walkTree, skipsCache)(at('/m'))).toBeNull()
+    expect([mount.pages, mount.whole, declined]).toEqual([4, ['/m'], ['/m']])
+    const empty = new Pages(new Map(), undefined, false)
+    expect(await pagedSubtrees(empty.readTree, empty.walkTree, skipsCache)(at('/m'))).toBeNull()
+    expect(empty.whole).toEqual([])
   })
 
   it('tells an empty folder from no answer', async () => {

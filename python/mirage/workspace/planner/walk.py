@@ -991,8 +991,9 @@ def paged_subtrees(
     such folders, and the walk goes on from the folder's own level, so a
     folder it passes over costs no more than that. Its rows carry what a
     listing does: names, types and sizes, without what the namespace sets on
-    them (a mode, an owner). A subtree the mount hands no pages of, one
-    holding links, or one a limit bounds as tightly, is read whole.
+    them (a mode, an owner). A subtree the mount hands no pages of or does
+    not vouch for (its own row, under ``""``), one holding links, or one a
+    limit bounds as tightly, is read whole.
 
     Args:
         read (ReadTree): the ordinary subtree and level reader.
@@ -1017,26 +1018,26 @@ def paged_subtrees(
             if remaining_depth > 1:
                 options["remaining_depth"] = remaining_depth
             return await read(path, level=True, **options)
+        held = _rows_held()
+        most = min((n for n in (limit, held) if n is not None), default=None)
         batches = (
             None
-            if (limit is not None and limit <= WALK_ROWS)
+            if (most is not None and most <= WALK_ROWS)
             or (links is not None and links.subtree(path.virtual))
-            # A mount told a limit spends requests settling where it falls.
-            else await streamed(path)
+            else await streamed(path, most)
         )
         if batches is None:
             return await read(path, limit=limit)
         base = path.virtual.rstrip("/") + "/"
-        held = _rows_held()
         rows: dict[str, FileStat] = {}
         passed = {"": False}
         over = files = 0
-        ruled = listed = False
+        ruled = whole = False
         try:
             async for batch in batches:
                 for rel, row in batch:
-                    listed = True
                     if not rel:
+                        whole = True
                         continue
                     rows[rel] = row
                     files += row.type is not FileType.DIRECTORY
@@ -1064,7 +1065,10 @@ def paged_subtrees(
             return None
         finally:
             await close_quietly(batches)
-        return rows if listed else None
+        if whole or not rows:
+            return rows if whole else None
+        rows.clear()
+        return await read(path, limit=limit)
 
     return paged
 
