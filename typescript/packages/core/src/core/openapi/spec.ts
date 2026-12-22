@@ -785,20 +785,20 @@ function child(
   return expand(document, value, stack, budget, depth + 1)
 }
 
-/** A pointer part percent-decoded (RFC 6901 in a URI fragment); one that is not valid UTF-8 stays as written. */
-function decodedPart(part: string): string {
+/** A JSON pointer percent-decoded (RFC 6901 in a URI fragment); one that is not valid UTF-8 stays as written. */
+export function decodedPointer(ref: string): string {
   try {
-    return decodeURIComponent(part)
+    return decodeURIComponent(ref)
   } catch (error) {
-    logger.debug?.(`keeping $ref part ${part} as written: ${String(error)}`)
-    return part
+    logger.debug?.(`keeping $ref ${ref} as written: ${String(error)}`)
+    return ref
   }
 }
 
 function pointer(document: Doc, ref: string): unknown {
   let current: unknown = document
-  for (const part of ref.slice(2).split('/')) {
-    const key = decodedPart(part).replaceAll('~1', '/').replaceAll('~0', '~')
+  for (const part of decodedPointer(ref.slice(2)).split('/')) {
+    const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
     if (isDoc(current) && key in current) {
       current = current[key]
     } else if (

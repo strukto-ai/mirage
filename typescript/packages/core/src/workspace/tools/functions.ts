@@ -63,6 +63,7 @@ import { contextWords, readLine } from '../executor/command/reading.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { MCP_TOOL_NAMES, TOOL_NAMES } from './constants.ts'
+import { localTarget } from './declarations.ts'
 import { catalog, definitions, listing, search } from './search/code_mode.ts'
 import { type ToolRegistry, type ToolRevision, sourceOf, toolName } from './registry.ts'
 import type { Activity } from '../../utils/activity.ts'
@@ -1075,7 +1076,7 @@ function composing(root: Record<string, JsonValue>): Record<string, JsonValue>[]
     let through = top[1]
     found.push(part)
     const ref = part.$ref
-    const target = typeof ref === 'string' ? local(root, ref) : undefined
+    const target = localTarget(root, ref) as JsonValue | undefined
     if (typeof ref === 'string' && !through.has(ref) && isRecord(target)) {
       delete part.$ref
       const members = Array.isArray(part.allOf) ? part.allOf : []
@@ -1087,23 +1088,6 @@ function composing(root: Record<string, JsonValue>): Record<string, JsonValue>[]
       for (const member of members) if (isRecord(member)) stack.push([member, through])
   }
   return found
-}
-
-/**
- * The node a local JSON pointer such as `#/$defs/Page` names in `root`,
- * array indices included; undefined when it names none.
- */
-function local(root: JsonValue, ref: string): JsonValue | undefined {
-  if (!ref.startsWith('#')) return undefined
-  let node: JsonValue | undefined = root
-  for (const raw of ref.slice(1).split('/').slice(1)) {
-    const step = raw.replaceAll('~1', '/').replaceAll('~0', '~')
-    if (isRecord(node) && Object.hasOwn(node, step)) node = node[step]
-    else if (Array.isArray(node) && /^\d+$/.test(step) && Number(step) < node.length)
-      node = node[Number(step)]
-    else return undefined
-  }
-  return node
 }
 
 /**

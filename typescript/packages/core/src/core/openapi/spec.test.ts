@@ -450,7 +450,7 @@ describe('refs and styles', () => {
   it('decodes a percent-encoded ref pointer', () => {
     const doc = items()
     at(doc, 'components', 'schemas', 'Item', 'properties').parent = {
-      $ref: '#/paths/~1items~1%7Bid%7D/parameters/0/schema',
+      $ref: '#/paths/~1items~1%7Bid%7D%2Fparameters/0/schema',
     }
     expect((operation(doc, 'create-item').inputSchema.properties as Doc).parent).toEqual({
       type: 'string',

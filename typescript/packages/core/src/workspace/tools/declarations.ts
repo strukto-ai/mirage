@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonObject } from '../../types.ts'
+import { decodedPointer } from '../../core/openapi/spec.ts'
 import type { Operation } from './search/types.ts'
 import { isRecord } from '../../utils/records.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
@@ -40,12 +41,63 @@ function union(parts: string[]): string {
   return [...new Set(parts)].join(' | ')
 }
 
+function intersection(parts: string[]): string {
+  const known = [...new Set(parts)].filter((part) => part !== 'unknown')
+  if (known.length < 2) return known[0] ?? 'unknown'
+  return known.map((part) => (part.includes(' | ') ? `(${part})` : part)).join(' & ')
+}
+
+/**
+ * What a local `$ref` such as `#/$defs/Page` names in `root`, array indices
+ * included; undefined when it names nothing.
+ */
+export function localTarget(root: JsonObject, ref: unknown): unknown {
+  if (typeof ref !== 'string' || !ref.startsWith('#')) return undefined
+  const [before, ...parts] = decodedPointer(ref.slice(1)).split('/')
+  if (before !== '') return undefined
+  let node: unknown = root
+  for (const part of parts) {
+    const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
+    if (isRecord(node) && Object.hasOwn(node, key)) node = node[key]
+    else if (Array.isArray(node) && /^(0|[1-9][0-9]{0,8})$/.test(key))
+      node = (node as unknown[])[Number(key)]
+    else return undefined
+  }
+  return node
+}
+
 /** Bound traversal separately from output, even for recursive schemas. */
 class Types {
   private left = NODES
+  private readonly open: unknown[] = []
+
+  constructor(
+    private readonly root: JsonObject,
+    // The idle budget: refs and allOf never crowd out plain arguments.
+    private spare: number,
+  ) {}
+
+  /** A schema with a `$ref` or `allOf`: everything it must match. */
+  private composed(schema: Readonly<Record<string, unknown>>, depth: number): string {
+    const { $ref: ref, allOf: every, ...own } = schema
+    const branches = Array.isArray(every) ? (every as unknown[]).slice() : []
+    if (ref !== undefined && ref !== null && !this.open.includes(ref)) {
+      branches.unshift(localTarget(this.root, ref))
+    }
+    const outermost = !this.open.length
+    if (outermost) [this.left, this.spare] = [this.spare, this.left]
+    this.open.push(ref)
+    const parts = branches.slice(0, this.left).map((branch) => this.render(branch, depth + 1))
+    this.open.pop()
+    if (outermost) [this.left, this.spare] = [this.spare, this.left]
+    return intersection([...parts, this.render(own, depth)])
+  }
 
   render(schema: unknown, depth = 0): string {
     if (!isRecord(schema) || depth >= 12 || !this.left) return 'unknown'
+    if (Object.hasOwn(schema, '$ref') || Object.hasOwn(schema, 'allOf')) {
+      return this.composed(schema, depth)
+    }
     this.left--
     if (Object.hasOwn(schema, 'const')) return literal(schema.const)
     for (const key of ['enum', 'oneOf', 'anyOf']) {
@@ -100,8 +152,11 @@ class Types {
 }
 
 function typeOf(schema: JsonObject): string {
-  const text = new Types().render(schema)
-  return ENC.encode(text).length <= LIMIT ? text : 'unknown'
+  for (const refs of [NODES, 0]) {
+    const text = new Types(schema, refs).render(schema)
+    if (ENC.encode(text).length <= LIMIT) return text
+  }
+  return 'unknown'
 }
 
 /** The description and TypeScript call signature in the JavaScript catalog. */
