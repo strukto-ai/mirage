@@ -13,6 +13,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { main } from '../bash.ts'
+import { enableCompileCache } from 'node:module'
 
+enableCompileCache()
+
+const { main } = await import('../bash.ts')
 await main(process.argv.slice(2))
