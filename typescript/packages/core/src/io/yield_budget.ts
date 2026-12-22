@@ -35,10 +35,15 @@ export function turn(queue: 'timer' | 'immediate' = 'immediate'): Promise<void> 
       turnsTaken += 1
       resolve()
     }
-    const { setImmediate: immediate } = globalThis as {
+    const { setImmediate: immediate, navigator } = globalThis as {
       setImmediate?: (callback: () => void) => unknown
+      navigator?: { userAgent?: string }
     }
-    if (queue === 'immediate' && immediate !== undefined) {
+    // workerd's nodejs_compat `setImmediate` drains one isolate-wide queue from
+    // whichever request armed it, tripping `no_handle_cross_request_promise_resolution`
+    // when two requests yield concurrently. Fall through to `MessageChannel` there.
+    const onWorkers = navigator?.userAgent === 'Cloudflare-Workers'
+    if (queue === 'immediate' && immediate !== undefined && !onWorkers) {
       immediate(taken)
       return
     }
