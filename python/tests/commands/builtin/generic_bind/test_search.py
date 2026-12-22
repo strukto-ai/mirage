@@ -328,11 +328,12 @@ class RemotePagedRAM(PagedRAM):
 
 
 def _tree(vfs, skipped):
-    """``vfs`` holding a large folder at ``skipped`` and /tree/z/a."""
+    """``vfs`` holding more than WALK_ROWS files at ``skipped``, and
+    /tree/z/a."""
     vfs._store.dirs.update({"/tree", posixpath.dirname(skipped), skipped})
     vfs._store.dirs.add("/tree/z")
     vfs._store.files.update(
-        {f"{skipped}/{i:05}": b"" for i in range(2 * WALK_ROWS)}
+        {f"{skipped}/{i:05}": b"" for i in range(WALK_ROWS + 100)}
     )
     vfs._store.files["/tree/z/a"] = b"ada\n"
     return vfs
@@ -346,8 +347,6 @@ def _tree(vfs, skipped):
         ("grep -r --exclude-dir=.cache ada /tree", True),
         ("ls -R /tree", True),
         ("ls -RA -I .cache /tree", True),
-        ("rg --files --no-ignore --hidden /tree | tail -n 1", False),
-        ("ls -RA /tree | tail -n 1", False),
         ("ln -s a /tree/z/link; ls -R /tree; rg --files -L /tree", False),
         ("chmod 700 /tree/z/a; ls -lR /tree/z | cut -c 1-10", False),
     ],
@@ -361,6 +360,21 @@ def test_a_walk_reads_no_further_into_a_folder_it_passes_over(
         # The hidden folder is given up on, then only z is read.
         assert WALK_ROWS < vfs.rows < WALK_ROWS + 10
         assert vfs.closed == len(vfs.calls)
+
+
+@pytest.mark.parametrize(
+    ("line", "last"),
+    [
+        (
+            "rg --files --no-ignore --hidden /tree | tail -n 1",
+            b"/tree/z/a\n",
+        ),
+        ("ls -RA /tree | tail -n 1", b"a\n"),
+    ],
+)
+def test_a_walk_reads_past_a_large_folder_it_enters(line, last):
+    vfs = _tree(RemotePagedRAM(), "/tree/.cache")
+    assert _run(vfs, line) == (last, b"", 0)
 
 
 def test_rg_reads_no_further_into_a_folder_an_ignore_file_above_names():

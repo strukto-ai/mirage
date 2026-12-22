@@ -309,11 +309,12 @@ class RemotePagedRAM extends PagedRAM {
   }
 }
 
-// `vfs` holding a large folder at `skipped` and /tree/z/a. Mirrors _tree.
+// `vfs` holding more than WALK_ROWS files at `skipped`, and /tree/z/a.
+// Mirrors _tree.
 function tree<T extends RAMVFS>(vfs: T, skipped: string): T {
   const parent = skipped.slice(0, skipped.lastIndexOf('/'))
   for (const dir of ['/tree', parent, skipped, '/tree/z']) vfs.store.dirs.add(dir)
-  for (let i = 0; i < 2 * WALK_ROWS; i++)
+  for (let i = 0; i < WALK_ROWS + 100; i++)
     vfs.store.files.set(`${skipped}/${String(i).padStart(5, '0')}`, new Uint8Array())
   vfs.store.files.set('/tree/z/a', ENC.encode('ada\n'))
   return vfs
@@ -325,8 +326,6 @@ it.each([
   ['grep -r --exclude-dir=.cache ada /tree', true],
   ['ls -R /tree', true],
   ['ls -RA -I .cache /tree', true],
-  ['rg --files --no-ignore --hidden /tree | tail -n 1', false],
-  ['ls -RA /tree | tail -n 1', false],
   ['ln -s a /tree/z/link; ls -R /tree; rg --files -L /tree', false],
   ['chmod 700 /tree/z/a; ls -lR /tree/z | cut -c 1-10', false],
 ])('reads no further into a folder the walk passes over: %s', async (line, passedOver) => {
@@ -338,6 +337,13 @@ it.each([
     expect(vfs.rows).toBeLessThan(WALK_ROWS + 10)
     expect(vfs.closed).toBe(vfs.calls.length)
   }
+})
+
+it.each([
+  ['rg --files --no-ignore --hidden /tree | tail -n 1', '/tree/z/a\n'],
+  ['ls -RA /tree | tail -n 1', 'a\n'],
+])('reads past a large folder the walk enters: %s', async (line, last) => {
+  expect(await run(tree(new RemotePagedRAM(), '/tree/.cache'), line)).toEqual([last, '', 0])
 })
 
 it('reads no further into a folder an ignore file above names', async () => {
