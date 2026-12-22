@@ -305,6 +305,22 @@ it.each([
   expect(target.calls.filter((call) => call.startsWith('read '))).toEqual([])
 })
 
+it('leaves out of a search a folder nested past the stack', async () => {
+  const vfs = new Trees()
+  let folder = '/deep'
+  for (let depth = 0; depth < 1100; depth++) {
+    vfs.store.dirs.add(folder)
+    folder += '/d'
+  }
+  vfs.store.dirs.add(folder)
+  vfs.store.files.set(`${folder}/prompt.md`, new TextEncoder().encode('needle\n'))
+  expect(await ran(vfs, "grep -rl --exclude-dir=deep 'needle a00 x0' /m")).toEqual([
+    0,
+    '/m/a00/automations/x0/prompt.md\n',
+    '',
+  ])
+})
+
 it('reads no operand an archive excludes', async () => {
   const kept = AGENTS.slice(0, 3).map((agent) => `${agent}/automations/x0/config.json`)
   const [first = '', ...rest] = kept

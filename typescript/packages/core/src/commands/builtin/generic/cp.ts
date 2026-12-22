@@ -2136,7 +2136,7 @@ export async function walk(
   // An array iterator reaches what is pushed while it runs: the walk's queue.
   const queue: PathSpec[] = [root]
   const width = concurrentReads ?? (() => 1)
-  let answers: PromiseSettledResult<string[]>[] = []
+  let answers: Promise<string[]>[] = []
   for (const [at, directory] of queue.entries()) {
     if (answers.length === 0) {
       const batch: PathSpec[] = []
@@ -2146,17 +2146,19 @@ export async function walk(
         batch.push(next)
         next = queue[at + batch.length]
       }
-      answers = await Promise.allSettled(batch.map((each) => readdir(each)))
+      answers = batch.map((each) => readdir(each))
+      // A walk that ends on one leaves the later ones to settle unread.
+      void Promise.allSettled(answers)
     }
-    const answer = answers.shift()
-    if (answer === undefined) break
-    if (answer.status === 'rejected') {
-      const err: unknown = answer.reason
+    let children: string[] | undefined
+    try {
+      children = await answers.shift()
+    } catch (err) {
       if (errors === undefined || !isEacces(err)) throw err
       errors.push(`${cmdName}: cannot access '${directory.rawPath}': ${String(fsStrerror(err))}`)
       continue
     }
-    for (const listed of answer.value) {
+    for (const listed of children ?? []) {
       const child = rstripSlash(listed)
       const childSpec = descendantPath(root, child)
       if (links?.statAt(childSpec.virtual) != null) continue

@@ -501,6 +501,19 @@ async def test_a_missing_operand_leaves_the_others_listed(line):
     assert vfs.calls[0].startswith("read_many ")
 
 
+@pytest.mark.asyncio
+async def test_a_search_leaves_out_a_folder_nested_past_the_stack():
+    vfs = Trees()
+    folder = "/deep"
+    for _ in range(1100):
+        vfs._store.dirs.add(folder)
+        folder += "/d"
+    vfs._store.dirs.add(folder)
+    vfs._store.files[f"{folder}/prompt.md"] = b"needle\n"
+    line = "grep -rl --exclude-dir=deep 'needle a00 x0' /m"
+    assert await ran(vfs, line) == (0, "/m/a00/automations/x0/prompt.md\n", "")
+
+
 # How many batches and single reads each line makes: none before its options
 # hold, nor of a file it may leave alone. Into a pipe its reader may close,
 # the first file is read on its own and the next ahead of it.

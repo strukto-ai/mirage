@@ -1541,9 +1541,14 @@ def _reads_listed(
     entered = {"/": True} | {p.virtual.rstrip("/"): True for p in paths}
 
     def enters(folder: str) -> bool:
-        if folder not in entered:
-            entered[folder] = enters(parent(folder)) and admits(folder, True)
-        return entered[folder]
+        above: list[str] = []
+        while folder not in entered:
+            above.append(folder)
+            folder = parent(folder)
+        taken = entered[folder]
+        for name in reversed(above):
+            taken = entered[name] = taken and admits(name, True)
+        return taken
 
     return lambda path: enters(parent(path)) and admits(path, False)
 

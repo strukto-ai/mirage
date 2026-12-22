@@ -1212,10 +1212,17 @@ function readsListed(
   const entered = new Map([['/', true]])
   for (const path of paths) entered.set(rstripSlash(path.virtual), true)
   const enters = (folder: string): boolean => {
-    let taken = entered.get(folder)
-    if (taken === undefined) {
-      taken = enters(parent(folder)) && admits(folder, true)
-      entered.set(folder, taken)
+    const above: string[] = []
+    let at = folder
+    let taken = entered.get(at)
+    while (taken === undefined) {
+      above.push(at)
+      at = parent(at)
+      taken = entered.get(at)
+    }
+    for (const name of above.reverse()) {
+      taken = taken && admits(name, true)
+      entered.set(name, taken)
     }
     return taken
   }

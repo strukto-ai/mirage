@@ -3200,48 +3200,53 @@ async def walk(
     entries = [(root, FileType.DIRECTORY)]
     queue = deque([root])
     width = concurrent_reads or (lambda _: 1)
-    listed: deque[list[str] | BaseException] = deque()
-    while queue:
-        if not listed:
-            batch: list[PathSpec] = []
-            for directory in queue:
-                # Each folder's own mount says how many it may go out with.
-                if len(batch) >= width(directory.virtual):
-                    break
-                batch.append(directory)
-            listed.extend(
-                await asyncio.gather(
-                    *map(readdir, batch), return_exceptions=True
-                )
-            )
-        directory = queue.popleft()
-        children = listed.popleft()
-        if isinstance(children, BaseException):
-            exc = children
-            if errors is None or not isinstance(exc, PermissionError):
-                raise exc
-            errors.append(
-                f"{cmd_name}: cannot access '{directory.raw_path}': "
-                f"{fs_strerror(exc)}"
-            )
-            continue
-        for child_virtual in children:
-            child = descendant_path(root, child_virtual.rstrip("/"))
-            if links is not None and links.stat_at(child.virtual) is not None:
-                continue
+    listed: deque[asyncio.Future[list[str]]] = deque()
+    try:
+        while queue:
+            if not listed:
+                batch: list[PathSpec] = []
+                for directory in queue:
+                    # Each folder's own mount says how many it may go out with.
+                    if len(batch) >= width(directory.virtual):
+                        break
+                    batch.append(directory)
+                listed.extend(map(asyncio.ensure_future, map(readdir, batch)))
+            directory = queue.popleft()
             try:
-                child_info = await stat(child)
+                children = await listed.popleft()
             except PermissionError as exc:
                 if errors is None:
                     raise
                 errors.append(
-                    f"{cmd_name}: cannot stat '{child.raw_path}': "
+                    f"{cmd_name}: cannot access '{directory.raw_path}': "
                     f"{fs_strerror(exc)}"
                 )
                 continue
-            entries.append((child, child_info.type))
-            if child_info.type == FileType.DIRECTORY:
-                queue.append(child)
+            for child_virtual in children:
+                child = descendant_path(root, child_virtual.rstrip("/"))
+                if (
+                    links is not None
+                    and links.stat_at(child.virtual) is not None
+                ):
+                    continue
+                try:
+                    child_info = await stat(child)
+                except PermissionError as exc:
+                    if errors is None:
+                        raise
+                    errors.append(
+                        f"{cmd_name}: cannot stat '{child.raw_path}': "
+                        f"{fs_strerror(exc)}"
+                    )
+                    continue
+                entries.append((child, child_info.type))
+                if child_info.type == FileType.DIRECTORY:
+                    queue.append(child)
+    finally:
+        # A walk that ends on one leaves the later ones unread.
+        for unread in listed:
+            unread.cancel()
+        await asyncio.gather(*listed, return_exceptions=True)
     return entries
 
 

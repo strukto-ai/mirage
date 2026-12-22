@@ -1543,3 +1543,59 @@ it('lists no more folders together than the mount of each reads', async () => {
     ['/t/n/z'],
   ])
 })
+
+it('reports a failed folder without waiting for later ones', async () => {
+  const walked = walk(
+    (path) => {
+      if (path.virtual === '/t') return Promise.resolve(['/t/a/', '/t/b/', '/t/c/'])
+      if (path.virtual === '/t/a') return Promise.reject(new Error('Input/output error'))
+      if (path.virtual === '/t/b') return Promise.reject(new Error("a later folder's error"))
+      return new Promise<string[]>(() => undefined)
+    },
+    (path) =>
+      Promise.resolve(
+        new FileStat({
+          name: path.virtual.slice(path.virtual.lastIndexOf('/') + 1),
+          type: FileType.DIRECTORY,
+        }),
+      ),
+    PathSpec.fromStrPath('/t'),
+    'cp',
+    undefined,
+    undefined,
+    () => 8,
+  )
+  await expect(walked).rejects.toThrow('Input/output error')
+})
+
+it('goes on past a refused folder in order', async () => {
+  const errors: string[] = []
+  const entries = await walk(
+    (path) => {
+      if (path.virtual === '/t') return Promise.resolve(['/t/a/', '/t/b/', '/t/c/'])
+      if (path.virtual === '/t/b') return Promise.reject(eacces(path.virtual))
+      return Promise.resolve([`${path.virtual}/f`])
+    },
+    (path) =>
+      Promise.resolve(
+        new FileStat({
+          name: path.virtual.slice(path.virtual.lastIndexOf('/') + 1),
+          type: path.virtual.endsWith('f') ? FileType.FILE : FileType.DIRECTORY,
+        }),
+      ),
+    PathSpec.fromStrPath('/t'),
+    'cp',
+    errors,
+    undefined,
+    () => 8,
+  )
+  expect(entries.map(({ path }) => path)).toEqual([
+    '/t',
+    '/t/a',
+    '/t/b',
+    '/t/c',
+    '/t/a/f',
+    '/t/c/f',
+  ])
+  expect(errors).toEqual(["cp: cannot access '/t/b': Permission denied"])
+})
