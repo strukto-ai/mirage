@@ -2768,6 +2768,11 @@ async def test_a_listing_that_does_not_follow_stops_at_a_link():
     )
     listed, _ = await ws.dispatch("readdir", reached)
     assert listed == ["/data/d/f.txt"]
+    direct = PathSpec.from_str_path("/data/d")
+    listed, _ = await ws.dispatch("readdir", direct)
+    listed.append("/data/d/output-only")
+    listed, _ = await ws.dispatch("readdir", direct)
+    assert listed == ["/data/d/f.txt"]
 
 
 @pytest.mark.asyncio

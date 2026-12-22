@@ -557,7 +557,9 @@ def _needs_more(cutoff: int | None, limit: int | None) -> bool:
     return cutoff is not None and (limit is None or limit > cutoff)
 
 
-DirectoryLevel = tuple[dict[str, FileStat], list[str], int | None] | None
+DirectoryLevel = (
+    tuple[dict[str, FileStat], list[str] | None, int | None] | None
+)
 LevelOutcome = asyncio.Task[DirectoryLevel]
 
 
@@ -756,7 +758,8 @@ async def _level(
     listing, in the order the answer gives it; None where the read gives
     way to the walk's own listing. A name only an entry below implies (a
     link's parent the namespace holds) is listed with no row, so its stat
-    asks the dispatcher.
+    asks the dispatcher. A level without implied names lists the keys of
+    its direct rows.
 
     Args:
         read_tree (ReadTree): the walk's ``read_tree``.
@@ -777,13 +780,18 @@ async def _level(
     if found is None:
         return None
     rows: dict[str, FileStat] = {}
-    names: dict[str, None] = {}
+    names: dict[str, None] | None = None
     for key, row in found.items():
-        name = key.split("/", 1)[0]
-        names.setdefault(name)
-        if name == key:
-            rows[name] = row
-    return rows, list(names), _cutoff(found, limit)
+        slash = key.find("/")
+        if slash < 0:
+            rows[key] = row
+            if names is not None:
+                names.setdefault(key)
+        else:
+            if names is None:
+                names = dict.fromkeys(rows)
+            names.setdefault(key[:slash])
+    return rows, None if names is None else list(names), _cutoff(found, limit)
 
 
 def tree_walk(
@@ -951,8 +959,10 @@ def tree_walk(
                 level = await _level(read_tree, path, limit, remaining_depth)
                 levels[virtual] = level
             if level is not None:
+                rows, names, _ = level
                 base = virtual.rstrip("/") + "/"
-                return [base + name for name in level[1]]
+                children = rows if names is None else names
+                return [base + name for name in children]
         if limit is not None:
             kwargs["limit"] = limit
         if remaining_depth > 1:

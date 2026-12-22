@@ -90,6 +90,51 @@ def _walk(mount: _Mount):
     return tree_walk(mount.read_tree, mount.readdir, mount.stat)
 
 
+def _level_names_oracle(rows: dict[str, FileStat]) -> list[str]:
+    return list(dict.fromkeys(key.split("/", 1)[0] for key in rows))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "keys",
+    [
+        [],
+        ["10", "2", "__proto__", "a", "", "."],
+        ["10", "2", "__proto__", "a", "b/c", "d", "b"],
+        ["b/c", "d", "b", "e", "e/x", "f/y"],
+        ["", "/a", "a/", "a//b", "./a"],
+    ],
+)
+async def test_level_matches_name_and_stat_snapshots(keys: list[str]):
+    rows = {name: FileStat(name=name, type=FILE) for name in keys}
+    direct = [
+        (name, row)
+        for name, row in rows.items()
+        if name not in ("", ".") and "/" not in name
+    ]
+    expected = [f"/m/{name}" for name in _level_names_oracle(rows)]
+    mount = _Mount(level=rows)
+    listing, stat = tree_walk(
+        mount.read_tree, mount.readdir, mount.stat, whole=False
+    )
+    path = PathSpec.from_str_path("/m")
+    first = await listing(path)
+    assert first == expected
+
+    first.append("/m/output-only")
+    rows.clear()
+    rows["provider-only"] = FileStat(name="provider-only", type=FILE)
+
+    assert await listing(path) == expected
+    for name, row in direct:
+        assert await stat(PathSpec.from_str_path(f"/m/{name}")) is row
+    assert mount.levels == ["/m"]
+    assert not mount.calls
+    if "f/y" in keys:
+        assert (await stat(PathSpec.from_str_path("/m/f"))).name == "/m/f"
+        assert mount.calls == ["stat /m/f"]
+
+
 @pytest.mark.asyncio
 async def test_deferred_levels_forward_depth_and_refresh_a_cut_listing():
     calls = []
@@ -106,7 +151,10 @@ async def test_deferred_levels_forward_depth_and_refresh_a_cut_listing():
         defer_subtrees(read_tree), mount.readdir, mount.stat, whole=False
     )
     path = PathSpec.from_str_path("/m")
-    assert await listing(path, limit=2, remaining_depth=3) == ["/m/a"]
+    limited = {name: FileStat(name=name, type=FILE) for name in ("a/x", "a/y")}
+    assert await listing(path, limit=2, remaining_depth=3) == [
+        f"/m/{name}" for name in _level_names_oracle(limited)
+    ]
     assert await listing(path) == ["/m/a", "/m/b"]
     assert await listing(path) == ["/m/a", "/m/b"]
     assert (await stat(PathSpec.from_str_path("/m/b"))).name == "b"

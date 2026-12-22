@@ -291,6 +291,39 @@ describe('pagedSubtrees', () => {
 })
 
 describe('treeWalk', () => {
+  function levelNamesOracle(rows: Map<string, FileStat>): string[] {
+    return [...new Set(Array.from(rows.keys(), (key) => key.split('/', 1)[0] ?? key))]
+  }
+
+  it.each([
+    { keys: [] },
+    { keys: ['10', '2', '__proto__', 'a', '', '.'] },
+    { keys: ['10', '2', '__proto__', 'a', 'b/c', 'd', 'b'] },
+    { keys: ['b/c', 'd', 'b', 'e', 'e/x', 'f/y'] },
+    { keys: ['', '/a', 'a/', 'a//b', './a'] },
+  ])('matches level name and stat snapshots for $keys', async ({ keys }) => {
+    const rows = fileRows(keys)
+    const direct = [...rows].filter(([name]) => name !== '' && name !== '.' && !name.includes('/'))
+    const expected = levelNamesOracle(rows).map((name) => `/m/${name}`)
+    const mount = new Mount(null, undefined, rows)
+    const [listing, stat] = treeWalk(mount.readTree, mount.readdir, mount.stat, false)
+    const first = await listing(at('/m'))
+    expect(first).toEqual(expected)
+
+    first.push('/m/output-only')
+    rows.clear()
+    rows.set('provider-only', new FileStat({ name: 'provider-only', type: FILE }))
+
+    expect(await listing(at('/m'))).toEqual(expected)
+    for (const [name, row] of direct) expect(await stat(at(`/m/${name}`))).toBe(row)
+    expect(mount.levels).toEqual(['/m'])
+    expect(mount.calls).toEqual([])
+    if (keys.includes('f/y')) {
+      expect((await stat(at('/m/f'))).name).toBe('/m/f')
+      expect(mount.calls).toEqual(['stat /m/f'])
+    }
+  })
+
   it('forwards deferred depth and refreshes a cut listing', async () => {
     const calls: [boolean, number | undefined, number][] = []
     const mount = new Mount()
@@ -300,7 +333,8 @@ describe('treeWalk', () => {
     }
     const [listing, stat] = treeWalk(deferSubtrees(readTree), mount.readdir, mount.stat, false)
     const path = at('/m')
-    expect(await listing(path, undefined, 2, 3)).toEqual(['/m/a'])
+    const limited = levelNamesOracle(fileRows(['a/x', 'a/y'])).map((name) => `/m/${name}`)
+    expect(await listing(path, undefined, 2, 3)).toEqual(limited)
     expect(await listing(path)).toEqual(['/m/a', '/m/b'])
     expect(await listing(path)).toEqual(['/m/a', '/m/b'])
     expect((await stat(at('/m/b'))).name).toBe('b')
