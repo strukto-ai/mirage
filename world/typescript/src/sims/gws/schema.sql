@@ -414,10 +414,9 @@ CREATE TABLE "Attachment" (
   "mimeType" TEXT NOT NULL,
   "data" BLOB NOT NULL,
   "seq" INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY ("tenant", "attachmentId"),
+  PRIMARY KEY ("tenant", "messageId", "attachmentId"),
   CONSTRAINT "attachments" FOREIGN KEY ("tenant", "messageId") REFERENCES "Message" ("tenant", "id")
 );
-CREATE INDEX "Attachment_tenant_messageId_idx" ON "Attachment" ("tenant", "messageId");
 
 -- A draft holds one DRAFT-labelled message; drafts.update swaps in a new one,
 -- as Gmail does, and drafts.send drops the draft.

@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `c6338fde85339cdacd040999e62ffbfd500476931705e549b59cb8c724bc09b4`. A world that holds another digest in a
+Schema sha256: `318c89c350b17a23ba53527583ed99f554be1a4083aa330e2e1f86fdf8fb7d9a`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -43,7 +43,7 @@ Schema sha256: `c6338fde85339cdacd040999e62ffbfd500476931705e549b59cb8c724bc09b4
 | `messages.jsonl` | `Message` | `id` |
 | `messageHeaders.jsonl` | `MessageHeader` | `pk` |
 | `messageLabels.jsonl` | `MessageLabel` | `pk` |
-| `attachments.jsonl` | `Attachment` | `attachmentId` |
+| `attachments.jsonl` | `Attachment` | `messageId`, `attachmentId` |
 | `drafts.jsonl` | `Draft` | `id` |
 | `calendars.jsonl` | `Calendar` | `id` |
 | `events.jsonl` | `Event` | `id` |
@@ -362,7 +362,7 @@ Table `MessageLabel`; key `pk`.
 
 ## `attachments.jsonl`
 
-Table `Attachment`; key `attachmentId`.
+Table `Attachment`; key `messageId`, `attachmentId`.
 
 | Column | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
