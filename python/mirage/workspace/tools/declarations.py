@@ -16,7 +16,7 @@ import math
 import re
 from collections.abc import Mapping
 
-from mirage.core.openapi.spec import decoded_part
+from mirage.core.openapi.spec import decoded_pointer
 from mirage.core.render.json import ecma_json_text
 from mirage.types import JsonValue
 from mirage.workspace.tools.search.types import Operation
@@ -71,10 +71,13 @@ def local_target(
         root (Mapping[str, JsonValue]): the schema the ref points into.
         ref (JsonValue): the value of a schema's ``$ref``.
     """
-    if not isinstance(ref, str) or not (ref + "/").startswith("#/"):
+    if not isinstance(ref, str) or not ref.startswith("#"):
+        return None
+    before, *parts = decoded_pointer(ref[1:]).split("/")
+    if before:
         return None
     node: JsonValue | Mapping[str, JsonValue] = root
-    for part in decoded_part(ref).split("/")[1:]:
+    for part in parts:
         key = part.replace("~1", "/").replace("~0", "~")
         if isinstance(node, Mapping):
             node = node.get(key)

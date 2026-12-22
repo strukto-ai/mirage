@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonObject } from '../../types.ts'
-import { decodedPart } from '../../core/openapi/spec.ts'
+import { decodedPointer } from '../../core/openapi/spec.ts'
 import type { Operation } from './search/types.ts'
 import { isRecord } from '../../utils/records.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
@@ -52,9 +52,11 @@ function intersection(parts: string[]): string {
  * included; undefined when it names nothing.
  */
 export function localTarget(root: JsonObject, ref: unknown): unknown {
-  if (typeof ref !== 'string' || !(ref + '/').startsWith('#/')) return undefined
+  if (typeof ref !== 'string' || !ref.startsWith('#')) return undefined
+  const [before, ...parts] = decodedPointer(ref.slice(1)).split('/')
+  if (before !== '') return undefined
   let node: unknown = root
-  for (const part of decodedPart(ref).split('/').slice(1)) {
+  for (const part of parts) {
     const key = part.replaceAll('~1', '/').replaceAll('~0', '~')
     if (isRecord(node) && Object.hasOwn(node, key)) node = node[key]
     else if (Array.isArray(node) && /^(0|[1-9][0-9]{0,8})$/.test(key))

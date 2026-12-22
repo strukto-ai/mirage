@@ -179,7 +179,7 @@ describe('declaration', () => {
     [{ $ref: '#/$defs/Date' }, '{ year: number; }'],
     [{ anyOf: [{ $ref: '#/$defs/Date' }, { type: 'null' }] }, '{ year: number; } | null'],
     [{ $ref: '#/$defs/a~1b~01c%20d' }, 'string'],
-    [{ $ref: '#/$defs%2FDate' }, '{ year: number; }'],
+    [{ $ref: '#%2F$defs%2FDate' }, '{ year: number; }'],
     [{ $ref: '#/$defs/%FF' }, 'string'],
     [{ $ref: '#/$defs/%41%' }, 'string'],
     [{ $ref: '#/$defs/Alias' }, '{ year: number; }'],

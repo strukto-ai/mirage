@@ -537,7 +537,7 @@ def test_a_suffixed_name_that_meets_another_input_is_refused():
 
 def test_a_percent_encoded_ref_pointer_is_decoded(items):
     items["components"]["schemas"]["Item"]["properties"]["parent"] = {
-        "$ref": "#/paths/~1items~1%7Bid%7D/parameters/0/schema"
+        "$ref": "#/paths/~1items~1%7Bid%7D%2Fparameters/0/schema"
     }
     schema = _operation(items, "create-item").input_schema
     assert schema["properties"]["parent"] == {"type": "string"}
