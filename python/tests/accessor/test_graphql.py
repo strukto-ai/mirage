@@ -41,7 +41,7 @@ async def served(*responses):
             body = body(payload)
         return web.Response(
             status=status,
-            text=body,
+            body=body.encode() if isinstance(body, str) else body,
             content_type="application/json",
             headers={"Location": "/other"} if status == 307 else {},
         )
@@ -120,6 +120,10 @@ async def test_operation_name_selects_the_second_query_in_the_document():
         (200, '{"data":[1]}', "invalid GraphQL response"),
         (200, '{"data":{},"extensions":[]}', "invalid GraphQL response"),
         (200, '{"data":{},"hasNext":true}', "invalid GraphQL response"),
+        (200, '{"data":{"n":NaN}}', "invalid GraphQL response"),
+        (200, b'{"data":{"n":"\xff"}}', "invalid GraphQL response"),
+        (200, RESULT.encode("utf-16"), "invalid GraphQL response"),
+        (200, "[" * 200_000, "invalid GraphQL response"),
     ],
 )
 async def test_never_follows_redirects_or_returns_partial_or_remote_errors(
@@ -135,6 +139,15 @@ async def test_never_follows_redirects_or_returns_partial_or_remote_errors(
                 await client.execute(DOCUMENT, "Find", {"id": "u1"})
     assert str(error.value) == message
     assert [path for path, _, _ in seen] == ["/api/graphql?key=secret-token"]
+
+
+@pytest.mark.asyncio
+async def test_reads_a_reply_as_json_parse_does():
+    body = b'\xef\xbb\xbf{"data":{"cut":"a\\ud83d","n":1,"n":2}}'
+    async with served((200, body)) as (endpoint, _):
+        async with GraphQLAccessor(GraphQLConfig(base_url=endpoint)) as client:
+            result = await client.execute(DOCUMENT, "Find", {"id": "u1"})
+    assert result == {"cut": "a\ud83d", "n": 2}
 
 
 @pytest.mark.asyncio

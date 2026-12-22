@@ -12,7 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import orjson
+import json
+
 from yarl import URL
 
 from mirage.accessor.http import HTTPAccessor
@@ -22,6 +23,11 @@ from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.errors import MemoryExhausted
 from mirage.types import JsonValue
+
+
+def _no_constant(name: str) -> JsonValue:
+    # NaN and Infinity are Python's words, not JSON's.
+    raise ValueError(f"{name} is not JSON")
 
 
 class GraphQLAccessor(HTTPAccessor[GraphQLConfig]):
@@ -73,8 +79,10 @@ class GraphQLAccessor(HTTPAccessor[GraphQLConfig]):
             raise GraphQLRequestError("GraphQL request failed") from None
 
         try:
-            reply = orjson.loads(answer.data)
-        except orjson.JSONDecodeError:
+            reply = json.loads(
+                answer.data.decode("utf-8-sig"), parse_constant=_no_constant
+            )
+        except (ValueError, RecursionError):
             raise GraphQLRequestError("invalid GraphQL response") from None
         if not isinstance(reply, dict):
             raise GraphQLRequestError("invalid GraphQL response")

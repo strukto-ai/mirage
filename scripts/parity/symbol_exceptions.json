@@ -240,7 +240,7 @@
   },
   "core/render/json": {
    "python_only": {
-    "ecma_numbers": "orjson writes a float its own way; TypeScript's JSON.stringify already spells each number as ECMAScript does.",
+    "_stringify": "The recursive half of stringify. TypeScript calls JSON.stringify itself; Python spells it out, since json.dumps writes a float its own way and takes no hook for one.",
     "ecma_json_text": "TypeScript writes this text with JSON.stringify itself. Python spells it out so stored values and bridge answers count the same bytes on both hosts, and so a key that is not a string, a number that is not finite or a lone surrogate is refused or escaped as JSON.stringify does.",
     "_ecma_text": "The recursive half of ecma_json_text. TypeScript writes this text with JSON.stringify itself. Python spells it out so stored values and bridge answers count the same bytes on both hosts, and so a key that is not a string, a number that is not finite or a lone surrogate is refused or escaped as JSON.stringify does.",
     "_SURROGATE": "The lone surrogates ecma_json_text escapes, as JSON.stringify does."

@@ -15,9 +15,7 @@
 from collections.abc import Iterable
 from typing import Any
 
-import orjson
-
-from mirage.core.render.json import ecma_numbers
+from mirage.core.render.json import stringify
 
 
 def row_line(row: dict[str, Any]) -> bytes:
@@ -28,9 +26,7 @@ def row_line(row: dict[str, Any]) -> bytes:
     Args:
         row (dict[str, Any]): a canonicalized row.
     """
-    return orjson.dumps(
-        ecma_numbers(row), default=str, option=orjson.OPT_APPEND_NEWLINE
-    )
+    return (stringify(row, default=str) + "\n").encode()
 
 
 def bounded_jsonl(

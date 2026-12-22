@@ -32,7 +32,7 @@ interface Call {
 }
 
 async function served(
-  ...responses: [number, string | ((payload: string) => string)][]
+  ...responses: [number, string | Buffer | ((payload: string) => string)][]
 ): Promise<{ endpoint: string; seen: Call[] }> {
   const seen: Call[] = []
   const server = createServer((request, response) => {
@@ -118,7 +118,7 @@ describe('GraphQLAccessor', () => {
     expect(JSON.parse(seen[0]?.body ?? '')).toMatchObject({ query: document })
   })
 
-  it.each<[number, string, string]>([
+  it.each<[number, string | Buffer, string]>([
     [307, RESULT, 'HTTP 307'],
     [403, 'secret-token', 'HTTP 403'],
     [
@@ -132,6 +132,10 @@ describe('GraphQLAccessor', () => {
     [200, '{"data":[1]}', 'invalid GraphQL response'],
     [200, '{"data":{},"extensions":[]}', 'invalid GraphQL response'],
     [200, '{"data":{},"hasNext":true}', 'invalid GraphQL response'],
+    [200, '{"data":{"n":NaN}}', 'invalid GraphQL response'],
+    [200, Buffer.from('{"data":{"n":"\xff"}}', 'latin1'), 'invalid GraphQL response'],
+    [200, Buffer.from(`\ufeff${RESULT}`, 'utf16le'), 'invalid GraphQL response'],
+    [200, '['.repeat(200_000), 'invalid GraphQL response'],
   ])(
     'never follows redirects or returns partial or remote errors for %i %s',
     async (status, body, message) => {
@@ -148,6 +152,13 @@ describe('GraphQLAccessor', () => {
       expect(seen.map(({ path }) => path)).toEqual(['/api/graphql?key=secret-token'])
     },
   )
+
+  it('reads a reply as JSON.parse does', async () => {
+    const { endpoint } = await served([200, '\ufeff{"data":{"cut":"a\\ud83d","n":1,"n":2}}'])
+    const client = new GraphQLAccessor(parseConfigWithSchema(GraphQLConfig, { base_url: endpoint }))
+    const result = await client.execute(DOCUMENT, 'Find', { id: 'u1' })
+    expect(result).toEqual({ cut: 'a\ud83d', n: 2 })
+  })
 
   it('renews OAuth once on 401 and replays the same query', async () => {
     const { endpoint, seen } = await served(
