@@ -1043,13 +1043,13 @@ it('prefers the cached body over new index data', async () => {
   }
 })
 
-it('disables legacy index misses for a pinned revision', async () => {
-  class LegacyIndex extends RAMVFS {
+it('disables files_containing misses for a pinned revision', async () => {
+  class ContainingIndex extends RAMVFS {
     override filesContaining(): Promise<PathSpec[]> {
       return Promise.resolve([])
     }
   }
-  const ws = new Workspace({ '/db': new LegacyIndex() })
+  const ws = new Workspace({ '/db': new ContainingIndex() })
   const candidates = () =>
     ws.dispatch('files_containing', '/db', ['apple'], {
       whole_word: false,

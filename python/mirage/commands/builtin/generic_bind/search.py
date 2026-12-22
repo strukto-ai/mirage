@@ -132,10 +132,10 @@ def _queries(
             reads_binary,
         )
 
-    legacy = query(hints.legacy)
+    containing = query(hints.containing)
     return (
-        query(hints.grouped) if grouped and hints.grouped else legacy
-    ), legacy
+        query(hints.grouped) if grouped and hints.grouped else containing
+    ), containing
 
 
 def grep_terms(
@@ -604,7 +604,7 @@ def _prune_grep(flags: GrepFlags) -> bool:
     )
 
 
-async def _legacy_hits(
+async def _containing_hits(
     files: CommandFiles,
     scopes: Iterable[PathSpec],
     texts: tuple[str, ...],
@@ -645,7 +645,7 @@ async def _legacy_hits(
     return found
 
 
-async def _legacy_tree(
+async def _containing_tree(
     files: CommandFiles,
     root: PathSpec,
     flags: GrepFlags | RgFlags,
@@ -684,7 +684,7 @@ async def _legacy_tree(
     texts = terms.texts if terms is not None else (fixed_pattern or "",)
     if not texts or any(not text or "\n" in text for text in texts):
         return None
-    paths = await _legacy_hits(
+    paths = await _containing_hits(
         files,
         (root,),
         texts,
@@ -1211,7 +1211,7 @@ async def ruled_out(
     elif not files.answers("files_containing"):
         return None
     scopes = {d.virtual: d for d in dirs}
-    found = await _legacy_hits(
+    found = await _containing_hits(
         files,
         scopes.values(),
         terms.texts,
@@ -1304,7 +1304,7 @@ def search_lookup(files: CommandFiles, ctx: Context) -> SearchLookup:
         or files.answers("lines_containing")
         or crosses_mounts(ctx)
     ):
-        return "legacy"
+        return "containing"
     return "none"
 
 
@@ -1773,8 +1773,8 @@ async def search_inputs(
         )
     read, charge, indexed_read = walk.capped
     grouped = lookup == "grouped"
-    legacy = files.answers("files_containing")
-    narrows = legacy or crosses_mounts(ctx)
+    containing = files.answers("files_containing")
+    narrows = containing or crosses_mounts(ctx)
     lines = files.answers("lines_containing")
     if (
         isinstance(f, RgFlags)
@@ -1804,7 +1804,7 @@ async def search_inputs(
     can_group = grouped and (
         terms is not None or (positive and originals is not None)
     )
-    fixed_tree = legacy and grep_tree and fixed_pattern is not None
+    fixed_tree = containing and grep_tree and fixed_pattern is not None
     index_only = (
         _index_only_operands(paths, mounts) if grouped and walked else set()
     )
@@ -1929,12 +1929,12 @@ async def search_inputs(
         and not refused
         and tree_batch is None
         and root.virtual in prune_scopes
-        and legacy
+        and containing
         and positive
         and not redirected
         and (grep is not None or not lines)
     ):
-        legacy_tree = await _legacy_tree(
+        containing_tree = await _containing_tree(
             files,
             root,
             f,
@@ -1954,22 +1954,22 @@ async def search_inputs(
                 )
             ),
         )
-        if legacy_tree is not None:
+        if containing_tree is not None:
             if not (
                 files.answers("search_in_walk_order")
                 or files.answers("bounded_read_ahead")
             ):
-                # A legacy index may include backend-native symlinks.
+                # Such an index may include backend-native symlinks.
                 return inputs(
                     indexed_read,
-                    listing=lambda p: legacy_tree.get(p.virtual, []),
+                    listing=lambda p: containing_tree.get(p.virtual, []),
                 )
             budget = YieldBudget()
 
             async def candidate_stat(path: PathSpec) -> FileStat | None:
                 if path.virtual == root.virtual:
                     return None
-                directory = path.virtual in legacy_tree
+                directory = path.virtual in containing_tree
                 # grep -T sizes the number columns to each file's length.
                 if not directory and grep is not None and grep.initial_tab:
                     return None
@@ -1984,7 +1984,7 @@ async def search_inputs(
             return inputs(
                 indexed_read,
                 candidate_stat,
-                lambda p: legacy_tree.get(p.virtual, []),
+                lambda p: containing_tree.get(p.virtual, []),
             )
 
     if (

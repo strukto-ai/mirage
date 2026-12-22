@@ -473,7 +473,9 @@ def test_a_search_never_changes_what_grep_and_rg_print(line, mount):
         ("grep -raF ada /d", [("ada", False)], True),
     ],
 )
-def test_complete_legacy_index_preserves_the_walk_answer(line, queries, walk):
+def test_complete_containing_index_preserves_the_walk_answer(
+    line, queries, walk
+):
     vfs = SearchRAM(lines=None, index_binary=True)
     vfs.search_covers_tree = True
     listed = []
@@ -489,7 +491,7 @@ def test_complete_legacy_index_preserves_the_walk_answer(line, queries, walk):
     assert bool(listed) == walk
 
 
-class LegacyBatchRAM(SearchRAM):
+class ContainingBatchRAM(SearchRAM):
     search_covers_tree = True
     local = False
 
@@ -540,8 +542,10 @@ class LegacyBatchRAM(SearchRAM):
         ("rg -il ada /d", True),
     ],
 )
-def test_legacy_hits_batch_across_folders_without_child_probes(line, ordered):
-    vfs = LegacyBatchRAM(ordered)
+def test_containing_hits_batch_across_folders_without_child_probes(
+    line, ordered
+):
+    vfs = ContainingBatchRAM(ordered)
     if not ordered:
         vfs._store.files["/d/.ignore"] = b"sub/\n"
     assert _run(vfs, line) == _run(RAMVFS(), line)
@@ -553,8 +557,8 @@ def test_legacy_hits_batch_across_folders_without_child_probes(line, ordered):
 
 @pytest.mark.parametrize("command", ["grep -rl", "rg -l"])
 @pytest.mark.parametrize("walk_limit", [-1, 0, 1000])
-def test_legacy_search_caps_reads_and_prefetch(command, walk_limit):
-    vfs = LegacyBatchRAM(ordered=True)
+def test_containing_search_caps_reads_and_prefetch(command, walk_limit):
+    vfs = ContainingBatchRAM(ordered=True)
     vfs.search_limit = 2
     vfs.walk_limit = walk_limit
     name = command.split()[0]
@@ -568,8 +572,8 @@ def test_legacy_search_caps_reads_and_prefetch(command, walk_limit):
 
 
 @pytest.mark.parametrize("command", ["grep -rl", "rg -l"])
-def test_zero_legacy_search_limit_reads_no_file(command):
-    vfs = LegacyBatchRAM(ordered=True)
+def test_zero_containing_search_limit_reads_no_file(command):
+    vfs = ContainingBatchRAM(ordered=True)
     vfs.search_limit = 0
     out, err, code = _run(vfs, f"{command} ada /d")
     assert not out and code == 2 and b"search_limit" in err
@@ -579,14 +583,14 @@ def test_zero_legacy_search_limit_reads_no_file(command):
 @pytest.mark.parametrize(
     "line", ["grep -rnT ada /d", "grep -rb --initial-tab ada /d"]
 )
-def test_legacy_grep_sizes_initial_tabs_to_each_file(line):
-    vfs = LegacyBatchRAM()
+def test_containing_grep_sizes_initial_tabs_to_each_file(line):
+    vfs = ContainingBatchRAM()
     assert _run(vfs, line) == _run(RAMVFS(), line)
     assert not vfs.listed and not vfs.reads
 
 
 def test_multiline_rg_keeps_the_listing_sizes_for_its_buffer():
-    vfs = LegacyBatchRAM()
+    vfs = ContainingBatchRAM()
     line = "rg -U --no-ignore ada /d"
     assert _run(vfs, line) == _run(RAMVFS(), line)
     assert vfs.listed == ["/d"] and not vfs.reads
@@ -596,8 +600,8 @@ def test_multiline_rg_keeps_the_listing_sizes_for_its_buffer():
 @pytest.mark.parametrize(
     "line", ["grep -rl ada /d", "rg --no-ignore -l ada /d"]
 )
-def test_legacy_read_ahead_limits_the_whole_batch(line):
-    vfs = LegacyBatchRAM()
+def test_containing_read_ahead_limits_the_whole_batch(line):
+    vfs = ContainingBatchRAM()
     vfs._store.files["/d/x"] = vfs._store.files["/d/y"] = b"ada\n" * 150_000
     assert _run(vfs, line) == (
         b"/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n/d/x\n/d/y\n",
@@ -608,7 +612,7 @@ def test_legacy_read_ahead_limits_the_whole_batch(line):
     assert len(vfs.batches) == 1
 
 
-class DualBatchRAM(LegacyBatchRAM):
+class DualBatchRAM(ContainingBatchRAM):
     async def batch_read(self, paths, limit):
         self.batches.append([path.virtual for path in paths])
         return {
@@ -622,7 +626,7 @@ class DualBatchRAM(LegacyBatchRAM):
 @pytest.mark.parametrize(
     "line", ["grep -rl ada /d", "rg --no-ignore -l ada /d"]
 )
-def test_legacy_read_ahead_checks_the_hook_it_will_use(line):
+def test_containing_read_ahead_checks_the_hook_it_will_use(line):
     vfs = DualBatchRAM()
     vfs._store.files["/d/x"] = vfs._store.files["/d/y"] = b"ada\n" * 150_000
     assert _run(vfs, line) == (
@@ -642,8 +646,8 @@ def test_legacy_read_ahead_checks_the_hook_it_will_use(line):
 
 
 @pytest.mark.parametrize("whole", [True, False])
-def test_legacy_grep_without_a_bounded_batch_reads_each_hit_once(whole):
-    vfs = LegacyBatchRAM(bounded=False)
+def test_containing_grep_without_a_bounded_batch_reads_each_hit_once(whole):
+    vfs = ContainingBatchRAM(bounded=False)
     if not whole:
         vfs.read_tree = None  # type: ignore[assignment]
     vfs._store.files["/d/x"] = b"ada\n" * ((1 << 18) + 1)
@@ -657,8 +661,8 @@ def test_legacy_grep_without_a_bounded_batch_reads_each_hit_once(whole):
 
 
 @pytest.mark.parametrize("pipe", ["", " | cat"])
-def test_legacy_rg_keeps_listing_sizes_for_an_unbounded_batch(pipe):
-    vfs = LegacyBatchRAM(bounded=False)
+def test_containing_rg_keeps_listing_sizes_for_an_unbounded_batch(pipe):
+    vfs = ContainingBatchRAM(bounded=False)
     vfs._store.files["/d/x"] = b"ada\n" * ((1 << 18) + 1)
     assert _run(vfs, f"rg --no-ignore -l ada /d{pipe}") == (
         b"/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n/d/x\n",
@@ -669,15 +673,15 @@ def test_legacy_rg_keeps_listing_sizes_for_an_unbounded_batch(pipe):
     assert vfs.batches == [["/d/a.txt", "/d/sub/d.txt", "/d/w.bin"]]
 
 
-def test_legacy_rg_discovers_unindexed_ignore_files():
-    vfs = LegacyBatchRAM()
+def test_containing_rg_discovers_unindexed_ignore_files():
+    vfs = ContainingBatchRAM()
     vfs._store.files["/d/.ignore"] = b"sub/\n"
     assert _run(vfs, "rg -il ada /d") == (b"/d/a.txt\n/d/w.bin\n", b"", 0)
     assert vfs.listed == ["/d"]
 
 
-def test_legacy_rg_honors_an_explicit_ignore_file_before_read_ahead():
-    vfs = LegacyBatchRAM()
+def test_containing_rg_honors_an_explicit_ignore_file_before_read_ahead():
+    vfs = ContainingBatchRAM()
     vfs._store.files["/d/.ignore"] = b"sub/\n"
     assert _run(vfs, "rg --no-ignore --ignore-file /d/.ignore -il ada /d") == (
         b"/d/a.txt\n/d/w.bin\n",
@@ -687,8 +691,8 @@ def test_legacy_rg_honors_an_explicit_ignore_file_before_read_ahead():
     assert not vfs.batches and "d/sub/d.txt" not in vfs.reads
 
 
-def test_legacy_read_ahead_respects_hidden_files_and_quiet_searches():
-    vfs = LegacyBatchRAM()
+def test_containing_read_ahead_respects_hidden_files_and_quiet_searches():
+    vfs = ContainingBatchRAM()
     vfs._store.files["/d/.ada"] = b"ada\n"
     assert _run(vfs, "rg --no-ignore -il ada /d") == (
         b"/d/a.txt\n/d/sub/d.txt\n/d/w.bin\n",
@@ -696,7 +700,7 @@ def test_legacy_read_ahead_respects_hidden_files_and_quiet_searches():
         0,
     )
     assert vfs.batches == [["/d/a.txt", "/d/sub/d.txt", "/d/w.bin"]]
-    vfs = LegacyBatchRAM()
+    vfs = ContainingBatchRAM()
     assert _run(vfs, "grep -rq ada /d") == (b"", b"", 0)
     assert not vfs.batches and vfs.reads == ["d/a.txt"]
 
