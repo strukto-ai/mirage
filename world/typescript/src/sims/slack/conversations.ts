@@ -21,6 +21,8 @@ import {
   channels,
   deleteScheduled,
   scheduledIn,
+  tsAt,
+  tsTaken,
   userById,
 } from './store.ts'
 import { cursorFor, cursorStart, pageSize, personOf } from './reads.ts'
@@ -109,7 +111,8 @@ export async function scheduleMessage(ctx: Ctx): Promise<Reply> {
   if (row === null) return fail('channel_not_found')
   if (!isIn(writer, row)) return fail('not_in_channel')
   if (row.isArchived) return fail('is_archived')
-  const n = ctx.minter.next('scheduled')
+  let n = ctx.minter.next('scheduled')
+  while (tsTaken(ctx.sql, ctx.tenant, row.id, tsAt(postAt, n))) n = ctx.minter.next('scheduled')
   const id = `Q${String(n)}`
   const threadTs = str(payload.thread_ts) === '' ? null : str(payload.thread_ts)
   const userId = writer ?? BOT_USER_ID

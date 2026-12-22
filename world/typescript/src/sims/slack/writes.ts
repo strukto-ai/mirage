@@ -32,6 +32,7 @@ import {
   pinAt,
   setMessageText,
   setReactions,
+  tsAt,
   tsTaken,
   uploadById,
 } from './store.ts'
@@ -128,10 +129,11 @@ function messageFrom(
 ): NewMessage {
   const clocked = hasClock(ctx)
   const second = clocked ? Math.floor(ctx.clock.nowMs() / 1000) : POST_TS_BASE
-  const tsOf = (n: number): string => `${String(second)}.${String(n).padStart(6, '0')}`
   let seq = ctx.minter.next('post')
-  while (clocked && tsTaken(ctx.sql, ctx.tenant, channel, tsOf(seq))) seq = ctx.minter.next('post')
-  const ts = tsOf(seq)
+  while (clocked && tsTaken(ctx.sql, ctx.tenant, channel, tsAt(second, seq))) {
+    seq = ctx.minter.next('post')
+  }
+  const ts = tsAt(second, seq)
   return { channelId: channel, ts, userId: user, text, threadTs, subtype, seq }
 }
 

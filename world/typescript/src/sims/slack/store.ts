@@ -176,6 +176,11 @@ export async function messageAt(
   )
 }
 
+// The `ts` of the `n`th message in a second.
+export function tsAt(second: number, n: number): string {
+  return `${String(second)}.${String(n).padStart(6, '0')}`
+}
+
 // Whether the channel holds a message at `ts`, even one messageAt leaves out as
 // still scheduled.
 export function tsTaken(db: Db, tenant: string, channelId: string, ts: string): boolean {
@@ -668,7 +673,7 @@ export async function addScheduled(
     tenant,
     row.id,
     row.channelId,
-    `${String(row.postAt)}.${String(seq).padStart(6, '0')}`,
+    tsAt(row.postAt, seq),
     row.userId,
     row.text,
     row.postAt,

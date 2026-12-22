@@ -1978,6 +1978,16 @@ async function main(): Promise<void> {
         ['British Summer Time', 3600, 3600, 19800],
       ],
     )
+    await restart()
+    await clocked('_world/clock', { now: new Date((NOON - 60) * 1000).toISOString() })
+    const onto = { channel: 'C1', text: 'same second', post_at: NOON }
+    eq(
+      'a message can be scheduled for the second another one holds',
+      (await clocked('api/chat.scheduleMessage', onto)).ok ?? null,
+      true,
+    )
+    await clocked('_world/clock', { now: new Date((NOON + 60) * 1000).toISOString() })
+    eq('and both are there once it is due', await seen12(), ['same second', 'seeded'])
     process.stdout.write(`slack selftest: ${String(checks)} checks passed\n`)
   } finally {
     await sim.close()
