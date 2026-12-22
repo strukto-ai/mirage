@@ -3151,7 +3151,13 @@ class MountEntry:
             read_depth = kwargs.get("_read_depth")
             if self.index.ttl > 0:
                 return await self._level(virtual, limit, read_depth)
-            if self.revisions or not self.vfs.reuses_listing_stats:
+            # Only a sole writer can invalidate held rows for every change.
+            # A separate writer can replace a child after readdir returns.
+            if (
+                self.revisions
+                or not self.vfs.sole_writer
+                or not self.vfs.reuses_listing_stats
+            ):
                 return None
             # Use the normal listing path, including its lock and read
             # limits, but return the rows before the index expires them.

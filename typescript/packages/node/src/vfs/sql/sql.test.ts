@@ -2082,6 +2082,32 @@ describe('SqlVFS', () => {
     }
   })
 
+  it.each(['file', 'driver'])(
+    'a zero-TTL walk sees a second writer after listing a shared %s',
+    async (kind) => {
+      const driver = kind === 'driver' ? new SqliteDriver() : null
+      const options = driver === null ? { path: join(dir, 'shared.db') } : { driver }
+      const first = new SqlVFS(options)
+      const second = new SqlVFS(options)
+      const ws = new Workspace({ '/work': first }, { index: { ttl: 0 } })
+      try {
+        await first.write(at('/f'), enc.encode('x'))
+        const readdir = first.readdir.bind(first)
+        vi.spyOn(first, 'readdir').mockImplementationOnce(async (path, options) => {
+          const rows = await readdir(path, options)
+          await second.write(at('/f'), enc.encode('new bytes'))
+          return rows
+        })
+        const result = await ws.shell('find /work -maxdepth 1 -type f -size 9c')
+        expect([result.exitCode, result.stdoutText]).toEqual([0, '/work/f\n'])
+      } finally {
+        await ws.close()
+        await second.close()
+        await driver?.close()
+      }
+    },
+  )
+
   it('serves the shell, and a reopened file keeps what was written', async () => {
     const path = join(dir, 'fs.db')
     const first = new Workspace({ '/work/': new SqlVFS({ path }) }, { mode: MountMode.WRITE })

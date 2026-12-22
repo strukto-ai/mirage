@@ -597,6 +597,7 @@ class Keys(BaseVFS):
 
     name = "keys"
     sizes_always_known = True
+    sole_writer = True
     reuses_listing_stats = True
 
     def __init__(self, files: dict[str, bytes]) -> None:

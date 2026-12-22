@@ -1938,7 +1938,10 @@ export class MountEntry {
       const limit = kwargs.limit as number | undefined
       const advice = kwargs[WALK_REMAINING_DEPTH]
       if (this.index.ttl > 0) return this.level(scope.virtual, limit, advice, access)
-      if (this.revisions.size > 0 || !this.vfs.reusesListingStats()) return null
+      // Only a sole writer can invalidate held rows for every change.
+      // A separate writer can replace a child after readdir returns.
+      if (this.revisions.size > 0 || !this.vfs.soleWriter || !this.vfs.reusesListingStats())
+        return null
       // Keep the normal listing lock and limits, returning the fetched
       // rows to this walk even when the index expires them immediately.
       name = 'readdir'

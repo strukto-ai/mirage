@@ -406,8 +406,9 @@ class BaseVFS:
     def reuses_listing_stats(self) -> bool:
         """Whether a zero-TTL walk may use listing rows in place of stat.
 
-        Opt in only when skipping per-child stat calls preserves their
-        metadata and errors. Individual rows can still decline in listed_stat.
+        The mount also requires sole_writer. Opt in only when skipping
+        per-child stat calls preserves their metadata and errors.
+        Individual rows can still decline in listed_stat.
         """
         return False
 

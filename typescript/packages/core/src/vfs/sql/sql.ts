@@ -171,7 +171,8 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   }
 
   override reusesListingStats(): boolean {
-    return this.stat === SqlVFS.prototype.stat
+    // A borrowed driver can serve another mount in this process.
+    return this.ownsDriver && this.accessor.driver.exclusive && this.stat === SqlVFS.prototype.stat
   }
 
   override readdir(path: PathSpec): Promise<FileStat[]>

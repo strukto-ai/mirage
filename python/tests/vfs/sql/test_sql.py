@@ -2284,6 +2284,35 @@ async def test_a_shared_database_always_checks_the_path(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("borrowed", [False, True], ids=["file", "driver"])
+async def test_zero_ttl_walk_sees_another_sql_writer_after_listing(
+    tmp_path, borrowed
+):
+    driver = SqliteDriver() if borrowed else None
+    path = None if borrowed else str(tmp_path / "shared.db")
+    first = SqlVFS(path=path, driver=driver)
+    second = SqlVFS(path=path, driver=driver)
+    ws = Workspace({"/work": first}, index=IndexConfig(ttl=0))
+    readdir = first.readdir
+
+    async def list_then_write(path, *, options=None):
+        rows = await readdir(path, options=options)
+        await second.write(at("/f"), b"new bytes")
+        return rows
+
+    try:
+        await first.write(at("/f"), b"x")
+        with patch.object(first, "readdir", list_then_write):
+            result = await ws.shell("find /work -maxdepth 1 -type f -size 9c")
+        assert (result.exit_code, result.stdout) == (0, b"/work/f\n")
+    finally:
+        await ws.close()
+        await second.close()
+        if driver is not None:
+            driver.close()
+
+
+@pytest.mark.asyncio
 async def test_a_sole_writer_walks_one_name_through_the_folder_it_just_walked():
     driver = SqliteDriver()
     assert driver.exclusive

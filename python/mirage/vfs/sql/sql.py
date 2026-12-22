@@ -194,7 +194,12 @@ class SqlVFS(BaseVFS):
 
     @property
     def reuses_listing_stats(self) -> bool:
-        return getattr(self.stat, "__func__", None) is SqlVFS.stat
+        # A borrowed driver can serve another mount in this process.
+        return (
+            self._owns_driver
+            and self.accessor.driver.exclusive
+            and getattr(self.stat, "__func__", None) is SqlVFS.stat
+        )
 
     @overload
     async def readdir(self, path: PathSpec) -> list[FileStat]: ...

@@ -428,8 +428,9 @@ export class BaseVFS<A extends Accessor = Accessor> {
 
   /**
    * Whether a zero-TTL walk may use listing rows in place of stat.
-   * Opt in only when skipping per-child stat calls preserves their
-   * metadata and errors. Individual rows can still decline in listedStat.
+   * The mount also requires soleWriter. Opt in only when skipping
+   * per-child stat calls preserves their metadata and errors.
+   * Individual rows can still decline in listedStat.
    */
   reusesListingStats(): boolean {
     return false

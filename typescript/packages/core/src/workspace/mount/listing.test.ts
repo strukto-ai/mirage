@@ -651,6 +651,7 @@ describe('a window', () => {
 class Keys extends BaseVFS {
   override readonly name: string = 'keys'
   override readonly sizesAlwaysKnown = true
+  override readonly soleWriter: boolean = true
   override reusesListingStats(): boolean {
     return true
   }
