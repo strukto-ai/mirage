@@ -201,18 +201,6 @@
           },
           {
             "method": "GET",
-            "path": "/api/v3/operations"
-          },
-          {
-            "method": "GET",
-            "path": "/api/v3/operations"
-          },
-          {
-            "method": "GET",
-            "path": "/api/v3/operations"
-          },
-          {
-            "method": "GET",
             "path": "/api/v3/traces"
           },
           {
