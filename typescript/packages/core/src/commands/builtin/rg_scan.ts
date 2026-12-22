@@ -30,6 +30,7 @@ import {
   walkCandidate,
 } from './rg_glob.ts'
 import type { LinkResolver } from './utils/links.ts'
+import { depthFirst, type Nested } from './utils/tree.ts'
 import type { AsyncReaddirFn } from './utils/types.ts'
 import type { MountRoot } from '../../view/types.ts'
 import { rstripSlash } from '../../utils/slash.ts'
@@ -376,15 +377,17 @@ export async function* walkHaystacks(
       if (said !== '' && !(warnings ?? []).includes(`rg: ${said}`)) walker.warn(`rg: ${said}`)
     }
   }
-  yield* walker.below(
-    root,
-    root,
-    shownRoot,
-    0,
-    [[root, walker.named(shownRoot)]],
-    false,
-    stack,
-    logicalRoot,
+  yield* depthFirst(
+    walker.below(
+      root,
+      root,
+      shownRoot,
+      0,
+      [[root, walker.named(shownRoot)]],
+      false,
+      stack,
+      logicalRoot,
+    ),
   )
 }
 
@@ -468,7 +471,7 @@ class Walker {
     linked: boolean,
     stack: IgnoreStack | null = null,
     logical: string | null = null,
-  ): AsyncGenerator<Haystack> {
+  ): Nested<Haystack> {
     const walked = logical ?? base
     if (this.walk.maxDepth !== null && depth >= this.walk.maxDepth) return
     const resolver = linked ? this.resolver : null
@@ -493,7 +496,7 @@ class Walker {
       const shown = respellOne(child, base, shownBase)
       const ruled = respellOne(child, base, walked)
       if (this.isLink(child)) {
-        if (this.follow) yield* this.through(child, shown, depth, chain, rules, ruled)
+        if (this.follow) yield this.through(child, shown, depth, chain, rules, ruled)
         continue
       }
       if (this.visit?.(child) === false) continue
@@ -512,7 +515,7 @@ class Walker {
       if (isDir) {
         if (this.boundary?.(child) === true) continue
         if (this.walk.admits(candidate, name, true, files)) {
-          yield* this.below(
+          yield this.below(
             child,
             base,
             shownBase,
@@ -554,7 +557,7 @@ class Walker {
     chain: readonly (readonly [real: string, named: string])[],
     rules: IgnoreStack | null,
     ruled: string,
-  ): AsyncGenerator<Haystack> {
+  ): Nested<Haystack> {
     const resolver = this.resolver
     if (resolver === null) return
     const named = this.named(shown)
@@ -581,7 +584,7 @@ class Walker {
       }
       if (this.boundary?.(target) === true) return
       if (this.walk.admits(candidate, name, true, files)) {
-        yield* this.below(
+        yield this.below(
           target,
           target,
           shown,

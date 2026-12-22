@@ -110,11 +110,11 @@ def fold(name: str) -> str:
 def python_names(path: Path) -> dict[str, str]:
     """Top-level names a python module defines, keyed by folded name.
 
-    Functions, classes and assignments, unpacked ones included, as
-    typescript counts every top-level const. A TypeVar is skipped because
-    typescript declares generics inline, a module logger because
-    typescript_names skips its own, and a dunder because it is python's
-    own.
+    Functions, classes, type statements and assignments, unpacked ones
+    included, as typescript counts every top-level const. A TypeVar is
+    skipped because typescript declares generics inline, a module logger
+    because typescript_names skips its own, and a dunder because it is
+    python's own.
 
     Args:
         path (Path): the module.
@@ -125,6 +125,8 @@ def python_names(path: Path) -> dict[str, str]:
             node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
         ):
             names[fold(node.name)] = node.name
+        elif isinstance(node, ast.TypeAlias):
+            names[fold(node.name.id)] = node.name.id
         elif isinstance(node, (ast.Assign, ast.AnnAssign)):
             value = node.value
             if isinstance(value, ast.Call) and (

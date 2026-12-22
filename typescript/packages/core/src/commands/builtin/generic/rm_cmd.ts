@@ -18,6 +18,7 @@ import { isEnoent, isFsError } from '../../../errors/fs.ts'
 import type { CommandFnResult } from '../../config.ts'
 import { missingOperandError } from '../../spec/usage.ts'
 import { descendantPath } from '../utils/paths.ts'
+import { depthFirst, type Nested } from '../utils/tree.ts'
 import { parent } from '../../../utils/path.ts'
 import type { MountView } from '../../../view/types.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
@@ -63,22 +64,24 @@ export async function removeTree(
       directory = parent(directory)
     }
   }
-  const removed: { path: string; isDir: boolean }[] = []
   const failures: [PathSpec, unknown][] = []
-  const remove = async (path: PathSpec, isDir: boolean): Promise<boolean> => {
+  const stays = new Set<string>()
+  async function* remove(path: PathSpec, isDir: boolean): Nested<{ path: string; isDir: boolean }> {
     let names: string[]
     try {
       if (!isDir) {
         await ops.unlink(path)
-        removed.push({ path: path.virtual, isDir: false })
-        return true
+        yield { path: path.virtual, isDir: false }
+        return
       }
       names = await ops.readdir(path)
     } catch (err) {
       if (!isFsError(err)) throw err
-      if (ops.force && isEnoent(err)) return true
-      failures.push([path, err])
-      return false
+      if (!(ops.force && isEnoent(err))) {
+        failures.push([path, err])
+        stays.add(path.virtual)
+      }
+      return
     }
     let cleared = true
     for (const name of names) {
@@ -94,22 +97,27 @@ export async function removeTree(
         cleared = false
         continue
       }
-      const gone = await remove(child, info.type === FileType.DIRECTORY)
-      cleared = cleared && gone
+      yield remove(child, info.type === FileType.DIRECTORY)
+      cleared = cleared && !stays.has(child.virtual)
     }
-    if (!cleared || mountParents.has(rstripSlash(path.virtual) || '/')) return false
+    if (!cleared || mountParents.has(rstripSlash(path.virtual) || '/')) {
+      stays.add(path.virtual)
+      return
+    }
     try {
       await ops.rmdir(path)
     } catch (err) {
       if (!isFsError(err)) throw err
-      if (ops.force && isEnoent(err)) return true
-      failures.push([path, err])
-      return false
+      if (!(ops.force && isEnoent(err))) {
+        failures.push([path, err])
+        stays.add(path.virtual)
+      }
+      return
     }
-    removed.push({ path: path.virtual, isDir: true })
-    return true
+    yield { path: path.virtual, isDir: true }
   }
-  await remove(root, true)
+  const removed: { path: string; isDir: boolean }[] = []
+  for await (const entry of depthFirst(remove(root, true))) removed.push(entry)
   return { removed, failures }
 }
 

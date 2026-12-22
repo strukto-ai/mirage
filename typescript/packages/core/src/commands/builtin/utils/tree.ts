@@ -22,6 +22,10 @@ import { getLogger } from '../../../utils/log.ts'
 
 const logger = getLogger('mirage.commands.builtin.utils.tree')
 
+/** A walk that yields what it finds, and for a directory below it the walk
+ * of that directory. */
+export type Nested<T> = AsyncGenerator<T | Nested<T>, void>
+
 // The conditions under which a guard's path reaches no directory to walk.
 const REPORTED_BY_WALK: ReadonlySet<FsCondition> = new Set([
   'ENOENT',
@@ -58,5 +62,29 @@ export async function beforeFullWalk(
     }
     if (err instanceof UsageError || isFsError(err) || !(err instanceof Error)) throw err
     throw new UsageError(`${command}: ${err.message}`, exitCode)
+  }
+}
+
+/**
+ * What a walk finds, each walk it yields run to its end where it stands, so a
+ * tree of any depth takes no more of the stack. Mirrors Python's
+ * `depth_first`.
+ */
+export async function* depthFirst<T>(walk: Nested<T>): AsyncGenerator<T> {
+  const above = [walk]
+  try {
+    for (let at = above.at(-1); at !== undefined; at = above.at(-1)) {
+      const step = await at.next()
+      if (step.done === true) {
+        above.pop()
+        continue
+      }
+      const found = step.value
+      if (typeof found === 'object' && found !== null && Symbol.asyncIterator in found)
+        above.push(found)
+      else yield found
+    }
+  } finally {
+    for (let at = above.pop(); at !== undefined; at = above.pop()) await at.return(undefined)
   }
 }

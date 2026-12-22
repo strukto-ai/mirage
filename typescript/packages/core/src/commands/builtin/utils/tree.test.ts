@@ -19,6 +19,7 @@ import { fsError } from '../../../errors/fs.ts'
 import { type FileStat, MountMode, type PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { depthFirst, type Nested } from './tree.ts'
 
 // A RAM mount that refuses every full walk, keeping its reads. Twin of
 // Python's GuardedRAM.
@@ -167,4 +168,83 @@ describe('a directory the mount cannot list', () => {
       await ws.close()
     }
   })
+})
+
+async function* nested(
+  level: number,
+  depth: number,
+  closed: number[],
+  fails: number | null = null,
+): Nested<string> {
+  try {
+    await Promise.resolve()
+    yield `in ${String(level)}`
+    if (level === fails) throw new Error(String(level))
+    if (level < depth) yield nested(level + 1, depth, closed, fails)
+    yield `out ${String(level)}`
+  } finally {
+    closed.push(level)
+  }
+}
+
+describe('depthFirst', () => {
+  it('runs each walk where it stands', async () => {
+    const closed: number[] = []
+    const found: string[] = []
+    for await (const item of depthFirst(nested(0, 2, closed))) found.push(item)
+    expect(found).toEqual(['in 0', 'in 1', 'in 2', 'out 2', 'out 1', 'out 0'])
+    expect(closed).toEqual([2, 1, 0])
+  })
+
+  it('goes deeper than the stack', async () => {
+    const found: string[] = []
+    for await (const item of depthFirst(nested(0, 20000, []))) found.push(item)
+    expect(found.slice(20000, 20002)).toEqual(['in 20000', 'out 20000'])
+    expect(found.length).toBe(40002)
+  })
+
+  it('closes every open walk when left early', async () => {
+    const closed: number[] = []
+    for await (const item of depthFirst(nested(0, 5, closed))) if (item === 'in 3') break
+    expect(closed).toEqual([3, 2, 1, 0])
+  })
+
+  it('closes the walks above one that fails', async () => {
+    const closed: number[] = []
+    const failing = async (): Promise<void> => {
+      for await (const _ of depthFirst(nested(0, 5, closed, 3))) void _
+    }
+    await expect(failing()).rejects.toThrow('3')
+    expect(closed).toEqual([3, 2, 1, 0])
+  })
+})
+
+describe('a walk deeper than the stack', () => {
+  it.each([
+    ['grep -Rl needle deep | wc -l', '1\n'],
+    ['rg -Ll needle deep | wc -l', '1\n'],
+    ['ls -LR deep | wc -l', '3302\n'],
+    ['tree -Ji --noreport deep | tail -c 14', ']}]}]}]}]}]}]\n'],
+    ["gzip -r deep; find deep -name '*.gz' | wc -l", '1\n'],
+  ])(
+    'is done: %s',
+    async (line, said) => {
+      const vfs = new RAMVFS()
+      let folder = '/deep'
+      vfs.store.dirs.add(folder)
+      for (let depth = 0; depth < 1100; depth++) {
+        folder += '/d'
+        vfs.store.dirs.add(folder)
+      }
+      vfs.store.files.set(`${folder}/f.txt`, new TextEncoder().encode('needle\n'))
+      const ws = new Workspace({ '/m': vfs }, { mode: MountMode.WRITE })
+      try {
+        const out = await ws.shell(`cd /m; ${line}`)
+        expect([out.stdoutText, new TextDecoder().decode(out.stderr)]).toEqual([said, ''])
+      } finally {
+        await ws.close()
+      }
+    },
+    60_000,
+  )
 })

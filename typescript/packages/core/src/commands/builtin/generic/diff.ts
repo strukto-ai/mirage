@@ -51,7 +51,7 @@ import { followedStat } from '../../../view/namespace_view.ts'
 import { extraOperandError, missingOperandError } from '../../spec/usage.ts'
 import { isStdin, stdinStat, stdinStream } from '../utils/stream.ts'
 import { UsageError } from '../../errors.ts'
-import { beforeFullWalk } from '../utils/tree.ts'
+import { beforeFullWalk, depthFirst, type Nested } from '../utils/tree.ts'
 import { CommandName, type FlagValue, type ParsedFlagValue } from '../../spec/types.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { fnmatch } from '../../../utils/fnmatch.ts'
@@ -976,8 +976,8 @@ async function entryRow(walk: Walk, path: PathSpec): Promise<FileStat | null> {
 }
 
 /**
- * Compare two directories, one of which -N may read as empty; returns the
- * report and whether any pair differed. Without -r only their own entries are
+ * Compare two directories, one of which -N may read as empty, and yield
+ * whether each pair in them differed. Without -r only their own entries are
  * compared: a directory on both sides, or one -N reads as empty on the other,
  * is named as common and not opened, which is no difference. Where diff
  * follows links, a pair whose
@@ -985,7 +985,7 @@ async function entryRow(walk: Walk, path: PathSpec): Promise<FileStat | null> {
  * the paths they resolve to) is GNU's recursive directory loop: named and left
  * unread (exit 2).
  */
-async function diffDirs(
+async function* diffDirs(
   walk: Walk,
   parts: ByteSource[],
   dirA: PathSpec,
@@ -993,7 +993,7 @@ async function diffDirs(
   absent: Absent = PRESENT,
   above: readonly [readonly string[], readonly string[]] = [[], []],
   start: string | null = null,
-): Promise<boolean> {
+): Nested<boolean> {
   const flags = walk.flags
   const real = walk.real
   const opened: readonly [readonly string[], readonly string[]] =
@@ -1007,18 +1007,17 @@ async function diffDirs(
   const namesB = await entries(walk, dirB, absent[1], start)
   const left = rstripSlash(dirA.rawPath)
   const right = rstripSlash(dirB.rawPath)
-  let differ = false
   for (const [nameA, nameB] of paired(namesA, namesB, flags.ignoreNameCase)) {
     const inA = nameA !== null
     const inB = nameB !== null
     if (nameB === null && !flags.newFile) {
       parts.push(ENC.encode(`Only in ${left}: ${nameA ?? ''}\n`))
-      differ = true
+      yield true
       continue
     }
     if (nameA === null && !flags.newFirst) {
       parts.push(ENC.encode(`Only in ${right}: ${nameB ?? ''}\n`))
-      differ = true
+      yield true
       continue
     }
     const childA = childSpec(dirA, nameA ?? nameB ?? '')
@@ -1040,7 +1039,7 @@ async function diffDirs(
       if (texts.some((text, i) => text === null && peers[i] === null)) continue
       const [said, changed] = linkPair(walk, childA, childB, texts, peers)
       if (said !== null) parts.push(said)
-      differ ||= changed
+      yield changed
       continue
     }
     const rowA = inA ? await entryRow(walk, childA) : null
@@ -1066,13 +1065,13 @@ async function diffDirs(
         walk.trouble.push(ENC.encode(`diff: ${named.rawPath}: recursive directory loop\n`))
         continue
       }
-      differ = (await diffDirs(walk, parts, childA, childB, gone, opened)) || differ
+      yield diffDirs(walk, parts, childA, childB, gone, opened)
     } else if (!aDir && !bDir) {
       const pair = await diffPair(walk, childA, childB, gone)
       for (const chunk of pair.stderr) walk.trouble.push(chunk)
       if (pair.status === 2 && pair.stderr.length === 0)
         walk.trouble.push(ENC.encode('diff: comparison failed\n'))
-      differ ||= pair.outcome === 'different'
+      yield pair.outcome === 'different'
       // Side by side shows an equal pair's common lines too, so its header
       // comes with every pair the lines are not suppressed for.
       if (
@@ -1086,11 +1085,10 @@ async function diffDirs(
         )
       for (const chunk of pair.output) parts.push(chunk)
     } else if (rowA !== null && rowB !== null) {
-      differ = true
+      yield true
       parts.push(mismatch(walk, childA, childB, [kindName(rowA), kindName(rowB)]))
     }
   }
-  return differ
 }
 
 /**
@@ -1378,7 +1376,8 @@ async function compare(
       const parts: ByteSource[] = []
       output = parts
       try {
-        differ = await diffDirs(walk, parts, a, b, absent, [[], []], flags.startingFile)
+        const walked = diffDirs(walk, parts, a, b, absent, [[], []], flags.startingFile)
+        for await (const changed of depthFirst(walked)) differ ||= changed
       } catch (err) {
         await closeParts(parts)
         throw err

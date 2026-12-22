@@ -291,6 +291,12 @@ function linked(links: LinkView | undefined, virtual: string): boolean {
   }
 }
 
+type CappedReads = [
+  ReadStreamFn,
+  (p: PathSpec, batch: FileBatch | null) => number | null,
+  ReadStreamFn,
+]
+
 /**
  * Readers for ordinary walks and for complete path-only index answers. A file counts
  * once against the deepest walked operand above it, so a file named as an
@@ -309,7 +315,7 @@ export function cappedReads(
   mounts: MountView | undefined,
   links?: LinkView,
   chargeWalkRead?: WalkCharge,
-): [ReadStreamFn, (p: PathSpec, batch: FileBatch | null) => number | null, ReadStreamFn] {
+): CappedReads {
   const limits = new Map<string, number>()
   const indexedLimits = new Map<string, number>()
   if (mounts?.walkLimit !== undefined) {
@@ -1003,7 +1009,7 @@ class SearchWalk {
   private reads?: SiblingReads
   enabled = false
   quietPrefix = false
-  capped?: ReturnType<typeof cappedReads>
+  capped?: CappedReads
 
   async close(): Promise<void> {
     await this.reads?.close()

@@ -40,6 +40,7 @@ import { formatRecords } from '../utils/output.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { linksOf, mountsOf } from '../utils/links.ts'
 import { absentDestError, entryKind, vfsReaddirPath, vfsStatPath } from '../utils/paths.ts'
+import { depthFirst, type Nested } from '../utils/tree.ts'
 import { SiblingReads, WalkBudget } from '../../../workspace/planner/walk.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { AnyTailMatcher } from '../../../rs/glob.ts'
@@ -837,47 +838,44 @@ function readBelow(
   return [treeOpts.crossReaddir ?? readdir, treeOpts.crossStat ?? stat]
 }
 
-async function walkTree(
+// Fill in one directory's whole subtree: its drawn entries, the note its own
+// line carries and its size. Yields how many of the directories it met, itself
+// included, could not be opened. Mirrors Python's `_walk_tree`.
+async function* walkTree(
+  node: TreeNode,
   readdir: ReaddirFn<[p: PathSpec, nofollow?: boolean, limit?: number]>,
   stat: StatFn,
-  path: PathSpec,
   treeOpts: TreeOpts,
   depth: number,
-  inherited: readonly Ignore[] = [],
-): Promise<{ nodes: TreeNode[] | null; note: string; unopened: number }> {
-  const listing = await openDir(readdir, stat, path, treeOpts, inherited)
-  if (listing.nodes === null) return listing
+  rules: readonly Ignore[] = [],
+): Nested<number> {
+  const listing = await openDir(readdir, stat, node.spec, treeOpts, rules)
+  node.note = listing.note
+  yield listing.unopened
+  if (listing.nodes === null) return
   let nodes = listing.nodes
-  let unopened = 0
-  for (const node of nodes) {
-    if (!opens(treeOpts, node, depth)) continue
-    const [subReaddir, subStat] = readBelow(treeOpts, listing, node, readdir, stat)
-    const child = await walkTree(subReaddir, subStat, node.spec, treeOpts, depth + 1, listing.rules)
-    node.children = child.nodes
-    node.note = child.note
-    node.unopened = child.unopened
-    if (child.nodes !== null) node.du += child.nodes.reduce((sum, c) => sum + c.du, 0)
-    unopened += child.unopened
+  for (const child of nodes) {
+    if (!opens(treeOpts, child, depth)) continue
+    const [subReaddir, subStat] = readBelow(treeOpts, listing, child, readdir, stat)
+    yield walkTree(child, subReaddir, subStat, treeOpts, depth + 1, listing.rules)
   }
   if (treeOpts.flags.prune && !treeOpts.flags.dirsOnly)
     nodes = nodes.filter(
       (n) => n.stat.type !== FileType.DIRECTORY || (n.children?.length ?? 0) > 0 || n.note !== '',
     )
-  return { nodes, note: '', unopened }
+  node.children = nodes
+  node.du += nodes.reduce((sum, child) => sum + child.du, 0)
 }
 
 function counts(nodes: readonly TreeNode[]): [number, number] {
   let dirs = 0
   let files = 0
-  for (const node of nodes) {
-    if (!node.isDir) {
-      files += 1
-      continue
-    }
-    dirs += 1
-    const [subDirs, subFiles] = counts(node.children ?? [])
-    dirs += subDirs
-    files += subFiles
+  const pending = [...nodes]
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    if (node.isDir) {
+      dirs += 1
+      for (const child of node.children ?? []) pending.push(child)
+    } else files += 1
   }
   return [dirs, files]
 }
@@ -1028,13 +1026,16 @@ function rootLine(flags: TreeFlags, root: TreeNode): string {
 
 function textLines(flags: TreeFlags, nodes: readonly TreeNode[], prefix: string): string[] {
   const lines: string[] = []
-  nodes.forEach((node, i) => {
-    const last = i === nodes.length - 1
-    lines.push(textLine(flags, node, prefix, last))
-    if (node.children !== null && node.children.length > 0)
-      for (const line of textLines(flags, node.children, prefix + (last ? INDENT : VERTICAL)))
-        lines.push(line)
-  })
+  const pending: [readonly TreeNode[], number, string][] = [[nodes, 0, prefix]]
+  for (let at = pending.pop(); at !== undefined; at = pending.pop()) {
+    const [siblings, i, left] = at
+    const node = siblings[i]
+    if (node === undefined) continue
+    const last = i === siblings.length - 1
+    lines.push(textLine(flags, node, left, last))
+    pending.push([siblings, i + 1, left])
+    pending.push([node.children ?? [], 0, left + (last ? INDENT : VERTICAL)])
+  }
   return lines
 }
 
@@ -1055,7 +1056,7 @@ async function* draw(
   depth: number,
   prefix: string,
   drawing: Drawing,
-): AsyncGenerator<Uint8Array> {
+): Nested<Uint8Array> {
   const nodes = listing.nodes ?? []
   for (const [i, node] of nodes.entries()) {
     const last = i === nodes.length - 1
@@ -1074,7 +1075,7 @@ async function* draw(
     else drawing.files += 1
     if (drawing.lines.length >= HELD_LINES) yield flushed(drawing)
     if (below === null) continue
-    yield* draw(
+    yield draw(
       below,
       subReaddir,
       subStat,
@@ -1092,10 +1093,9 @@ const JSON_TYPES: ReadonlyMap<FileType, string> = new Map([
   [FileType.FIFO, 'fifo'],
 ])
 
-// One entry as -J writes it: its fields on one line, a directory's contents
-// below it one level in, all on one line under -i. Mirrors Python's
-// `_json_entry`.
-function jsonEntry(flags: TreeFlags, node: TreeNode, level: number, root = false): string {
+// One entry's own fields as -J writes them, its object left open. Mirrors
+// Python's `_json_fields`.
+function jsonFields(flags: TreeFlags, node: TreeNode, root: boolean): string {
   const name = flags.fullPath || root ? node.spec.rawPath : node.stat.name
   const kind = JSON_TYPES.get(node.stat.type) ?? 'file'
   let text = `{"type":"${kind}","name":${JSON.stringify(name)}`
@@ -1115,18 +1115,39 @@ function jsonEntry(flags: TreeFlags, node: TreeNode, level: number, root = false
     text += `,"size":${String(size(flags, node))}`
   }
   if (flags.dates) text += `,"time":"${timeText(flags, node)}"`
-  if (node.note !== '') {
-    const error = node.note.trim().replace(/^\[/, '').replace(/\]$/, '')
+  return text
+}
+
+// An operand as -J writes it: each entry's fields on one line, a directory's
+// contents below it one level in, all on one line under -i. Mirrors Python's
+// `_json_entry`.
+function jsonEntry(flags: TreeFlags, root: TreeNode): string {
+  const written: string[] = []
+  const pending: (string | [TreeNode, number])[] = [[root, 1]]
+  for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
+    if (typeof item === 'string') {
+      written.push(item)
+      continue
+    }
+    const [node, level] = item
+    written.push(jsonFields(flags, node, node === root))
     const [newline, indent] = flags.noIndent ? ['', ''] : ['\n', '  '.repeat(level)]
-    return `${text},"contents":[{"error": "${error}"}${newline}${indent}]}`
+    const children = node.children ?? []
+    if (node.note !== '') {
+      const error = node.note.trim().replace(/^\[/, '').replace(/\]$/, '')
+      written.push(`,"contents":[{"error": "${error}"}`)
+    } else if (children.length > 0) written.push(',"contents":[')
+    else {
+      written.push('}')
+      continue
+    }
+    pending.push(`${newline}${indent}]}`)
+    if (node.note !== '') continue
+    const pad = flags.noIndent ? '' : `\n${indent}  `
+    for (const [i, child] of [...children.entries()].reverse())
+      pending.push([child, level + 1], i > 0 ? `,${pad}` : pad)
   }
-  const children = node.children ?? []
-  if (children.length === 0) return `${text}}`
-  if (flags.noIndent)
-    return `${text},"contents":[${children.map((c) => jsonEntry(flags, c, level + 1)).join(',')}]}`
-  const pad = '  '.repeat(level + 1)
-  const inner = children.map((c) => pad + jsonEntry(flags, c, level + 1)).join(',\n')
-  return `${text},"contents":[\n${inner}\n${'  '.repeat(level)}]}`
+  return written.join('')
 }
 
 function summary(dirs: number, files: number, dirsOnly: boolean): string {
@@ -1244,19 +1265,16 @@ async function* rendered(
         files: 0,
         unopened: listing.unopened,
       }
-      yield* draw(listing, readdir, stat, opts, 0, '', drawing)
+      yield* depthFirst(draw(listing, readdir, stat, opts, 0, '', drawing))
       if (drawing.lines.length > 0) yield flushed(drawing)
       root.unopened = drawing.unopened
       counted = [drawing.dirs, drawing.files]
     } else {
-      const walked = await walkTree(readdir, stat, spec, opts, 0)
-      root.children = walked.nodes
-      root.note = walked.note
-      root.unopened = walked.unopened
+      for await (const unopened of depthFirst(walkTree(root, readdir, stat, opts, 0)))
+        root.unopened += unopened
       counted = counts(root.children ?? [])
     }
     for (const line of budget.stopped) stopped.push(`tree: ${line}`)
-    if (root.children !== null) root.du += root.children.reduce((sum, c) => sum + c.du, 0)
     // With statPath wired the two clear cases are already answered above,
     // so this covers a directory that exists but could not be read (a
     // permission error): tree 2.2.1 counts it as a file, as it does a
@@ -1286,11 +1304,11 @@ async function* rendered(
   } else if (flags.json) {
     const report = jsonReport(flags, totalDirs, totalFiles, du)
     if (flags.noIndent) {
-      const entries = roots.map((root) => jsonEntry(flags, root, 1, true))
+      const entries = roots.map((root) => jsonEntry(flags, root))
       if (!flags.noReport) entries.push(report)
       yield ENC.encode(`[${entries.join(',')}]\n`)
     } else {
-      const body = roots.map((root) => `  ${jsonEntry(flags, root, 1, true)}`).join(',\n')
+      const body = roots.map((root) => `  ${jsonEntry(flags, root)}`).join(',\n')
       yield ENC.encode(`[\n${body}${flags.noReport ? '\n' : `\n,\n  ${report}`}\n]\n`)
     }
   } else {

@@ -17,6 +17,7 @@ import functools
 import re
 
 from mirage.commands.builtin.generic_bind.files import dispatched_call
+from mirage.commands.builtin.utils.tree import Nested, depth_first
 from mirage.commands.spec import SPECS, parse_command
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.parser import parse_to_kwargs
@@ -104,7 +105,7 @@ async def _walk(
     deref: bool,
     budget: WalkBudget,
     home: str | None = None,
-) -> list[tuple[PathSpec, str]]:
+) -> Nested[tuple[PathSpec, str]]:
     """A subtree in pre-order, the way nftw hands it to getfattr -R.
 
     Every entry is reported, links included. A link to a directory is
@@ -128,15 +129,15 @@ async def _walk(
             stays on, or None to cross into any mount.
     """
     readdir, lstat = walk
-    entries = [(path, shown)]
+    yield path, shown
     try:
         stat = await lstat(path)
         if stat.type == FileType.SYMLINK and deref:
             stat, _ = await dispatch("stat", path)
     except (FileNotFoundError, NotADirectoryError):
-        return entries
+        return
     if stat.type != FileType.DIRECTORY:
-        return entries
+        return
     here = links.follow(path.virtual)
     # A directory a link leads onto another mount is reported, not
     # listed, as nftw stays on the operand's device.
@@ -145,9 +146,9 @@ async def _walk(
         and budget.mounts is not None
         and budget.mounts.root_of(here) != home
     ):
-        return entries
+        return
     if not budget.opens(here):
-        return entries
+        return
     limit = budget.listing_limit(here)
     children = await (
         readdir(path) if limit is None else readdir(path, limit=limit)
@@ -162,20 +163,17 @@ async def _walk(
             and budget.mounts.root_of(f"{here.rstrip('/')}/{name}") != home
         ):
             continue
-        entries.extend(
-            await _walk(
-                dispatch,
-                walk,
-                links,
-                PathSpec.from_str_path(child.rstrip("/")),
-                f"{shown.rstrip('/')}/{name}",
-                logical,
-                logical,
-                budget,
-                home,
-            )
+        yield _walk(
+            dispatch,
+            walk,
+            links,
+            PathSpec.from_str_path(child.rstrip("/")),
+            f"{shown.rstrip('/')}/{name}",
+            logical,
+            logical,
+            budget,
+            home,
         )
-    return entries
 
 
 async def handle_getfattr(
@@ -247,7 +245,12 @@ async def handle_getfattr(
         entries = [(target, typed)]
         budget = WalkBudget(target, mounts)
         if fl.as_bool("recursive"):
-            entries = await _walk(
+            home = (
+                mounts.root_of(links.follow(target.virtual))
+                if fl.as_bool("one_file_system")
+                else None
+            )
+            below = _walk(
                 dispatch,
                 walk,
                 links,
@@ -256,12 +259,9 @@ async def handle_getfattr(
                 fl.as_bool("logical"),
                 not fl.as_bool("physical"),
                 budget,
-                (
-                    mounts.root_of(links.follow(target.virtual))
-                    if fl.as_bool("one_file_system")
-                    else None
-                ),
+                home,
             )
+            entries = [entry async for entry in depth_first(below)]
         for path, label in entries:
             header = label
             if not absolute and label.startswith("/"):

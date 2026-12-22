@@ -111,4 +111,23 @@ describe('removeTree', () => {
     expect(failures.map(([path]) => path.virtual)).toEqual(force ? [] : ['/t/inner/b.txt'])
     expect(calls.some(([op, path]) => op === 'rmdir' && path === '/t/inner')).toBe(force)
   })
+
+  it('goes deeper than the stack', async () => {
+    const calls: string[][] = []
+    const deepest = '/t' + '/d'.repeat(1100)
+    const { removed, failures } = await removeTree(PathSpec.fromStrPath('/t'), {
+      ...treeOps(calls),
+      readdir: (path) => Promise.resolve(path.virtual === deepest ? [] : [`${path.virtual}/d`]),
+      stat: (path) =>
+        Promise.resolve(new FileStat({ name: path.virtual, type: FileType.DIRECTORY })),
+      mounts: undefined,
+      force: false,
+    })
+    expect(failures).toEqual([])
+    expect(removed.length).toBe(1101)
+    expect([calls[0], calls.at(-1)]).toEqual([
+      ['rmdir', deepest],
+      ['rmdir', '/t'],
+    ])
+  })
 })

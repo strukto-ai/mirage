@@ -37,6 +37,7 @@ from mirage.commands.builtin.utils.output import (
     format_records,
 )
 from mirage.commands.builtin.utils.paths import vfs_stat_path
+from mirage.commands.builtin.utils.tree import Nested, depth_first
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
@@ -1993,7 +1994,7 @@ async def ls(
         chain: tuple[str, ...],
         spell: Callable[[str], str],
         budget: WalkBudget | None,
-    ) -> AsyncIterator[tuple[PathSpec, list[FileStat]] | LsWarning]:
+    ) -> Nested[tuple[PathSpec, list[FileStat]] | LsWarning]:
         # -R lists each directory below an operand as the walk reaches it,
         # in pre-order, so a reader that stops early stops the walk; what
         # the walk reports goes out where the walk meets it.
@@ -2034,10 +2035,7 @@ async def ls(
                 yield warning
             for dir_spec, listed in child.groups:
                 yield dir_spec, listed
-                async for item in below(
-                    dir_spec, listed, under, spell, budget
-                ):
-                    yield item
+                yield below(dir_spec, listed, under, spell, budget)
 
     finished: set[int] = set()
 
@@ -2055,7 +2053,10 @@ async def ls(
         for dir_spec, entries in operand.groups:
             yield dir_spec, entries
             if recursive:
-                async for item in below(dir_spec, entries, (), spell, budget):
+                walked: AsyncIterator[
+                    tuple[PathSpec, list[FileStat]] | LsWarning
+                ] = depth_first(below(dir_spec, entries, (), spell, budget))
+                async for item in walked:
                     yield item
         if budget is not None:
             for line in budget.stopped:
