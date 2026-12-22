@@ -16,6 +16,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo, Socket } from 'node:net'
 import { S3Accessor } from '@struktoai/mirage-core/accessor/s3'
 import { CONCURRENT_READS } from '@struktoai/mirage-core/core/s3/constants'
+import { checksum } from '@struktoai/mirage-core/core/s3/fs/checksum'
+import { copyFrom } from '@struktoai/mirage-core/core/s3/fs/copy'
 import { read } from '@struktoai/mirage-core/core/s3/fs/read'
 import { readStream } from '@struktoai/mirage-core/core/s3/fs/stream'
 import { inRequest } from '@struktoai/mirage-core/io/web/request'
@@ -209,6 +211,18 @@ describe('S3 connections', () => {
     await text(accessor)
     await accessor.close()
     expect(await text(accessor)).toBe(BODY)
+    await allClosed()
+  })
+
+  it.each([
+    ['checksum', (accessor: S3Accessor) => checksum(accessor, file(0), 'md5', true)],
+    ['copyFrom', (accessor: S3Accessor) => copyFrom(accessor, accessor, file(0), file(1))],
+    ['a refused range', (accessor: S3Accessor) => read(accessor, file(0), { size: 0 })],
+  ])('keeps no connection of %s past the close', async (_, run) => {
+    const accessor = new S3Accessor(config)
+    await text(accessor)
+    await run(accessor).catch(() => undefined)
+    await accessor.close()
     await allClosed()
   })
 

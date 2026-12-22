@@ -87,7 +87,6 @@ export async function read(
   const { config } = accessor
   const key = s3Key(rawPath, config)
   const { GetObjectCommand } = await loadS3Module(config)
-  const { client, release } = await accessor.borrow(() => createS3Client(config))
   const input: Record<string, unknown> = { Bucket: config.bucket, Key: key }
   const pinnedRevision = revisionFor(virtual)
   if (pinnedRevision !== null) {
@@ -97,6 +96,7 @@ export async function read(
   }
   const range = rangeHeader(options.offset ?? 0, options.size ?? null)
   if (range !== null) input.Range = range
+  const { client, release } = await accessor.borrow(() => createS3Client(config))
   const timer = startOp()
   try {
     const resp = await (client as unknown as { send(cmd: unknown): Promise<GetResponse> }).send(
