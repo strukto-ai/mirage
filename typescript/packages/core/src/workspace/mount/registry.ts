@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Accessor } from '../../accessor/base.ts'
+import { ListingBodies } from '../../accessor/responses.ts'
 import type { Caller } from '../../context/session_context.ts'
 import { mutationLock } from '../../cache/file/io.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
@@ -452,6 +453,7 @@ export class MountRegistry {
       () => this.excludedPrefixes(m),
       keepsVersions(m.write),
       true,
+      m.accessor.caches?.().some((cache) => cache instanceof ListingBodies) ?? false,
     )
   }
 

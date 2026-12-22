@@ -33,6 +33,7 @@ from mirage.cache.types import (
     WriteKind,
 )
 from mirage.context.session_context import (
+    ListingRead,
     bind_caller,
     current_caller,
     reset_caller,
@@ -86,17 +87,26 @@ async def settle_after(
 
 
 async def capture_read(
-    path: str, fetch: Callable[[], Awaitable[T]]
+    path: str,
+    fetch: Callable[[], Awaitable[T]],
+    listing: ListingRead | None = None,
 ) -> tuple[T, list[str | None]]:
     """Collect tokens belonging to the exact bytes returned by a fetch.
 
     Args:
         path (str): virtual cache key.
         fetch (Callable): whole-file backend reader.
+        listing (ListingRead | None): track a command-local answer during a fill.
     """
     facts: list[tuple[bytes, str | None]] = []
+    caller = current_caller()
     token = bind_caller(
-        current_caller().changed({"read_facts": (path, facts)})
+        caller.changed(
+            {
+                "read_facts": (path, facts),
+                "listing_read": listing or caller.listing_read,
+            }
+        )
     )
     try:
         data = await fetch()

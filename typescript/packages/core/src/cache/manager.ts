@@ -15,6 +15,7 @@
 import {
   bindCaller,
   type Caller,
+  type ListingRead,
   callerSignal,
   currentCaller,
   liveCallers,
@@ -113,6 +114,7 @@ export class CacheManager {
     // `ownsPath` owns exactly the keys under the prefix and outside
     // `excludedPrefixes`, so a RAM store can check ownership itself.
     private readonly ownsByPrefix = false,
+    private readonly listingBodies = false,
   ) {
     this.fileCache = fileCache
     this.index = index
@@ -629,7 +631,8 @@ export class CacheManager {
    * no bytes or its reader was aborted, when this reader fetches its own. A
    * write that lands while the fetch runs retires the generation, so the
    * bytes it read are not kept; an answer that is not bytes is returned and
-   * kept nowhere. `keep`, when given, is asked after the fetch with the
+   * kept nowhere. Joiners also fetch their own bytes if the answer came
+   * from a command-local listing. `keep`, when given, is asked after the fetch with the
    * cache's mutation lock held and has the last say over whether the bytes
    * are kept; the dispatcher passes "no renderer resolves for the read". It
    * must be synchronous; omitted, the bytes are kept. Mirrors Python's
@@ -664,8 +667,11 @@ export class CacheManager {
     const flight = new Fill(generation, tick())
     this.fills.set(key, flight)
     try {
-      const [data, facts] = await captureRead(key, fetch)
-      if (!(data instanceof Uint8Array)) {
+      const listing: ListingRead | null = this.listingBodies
+        ? { direct: false, reused: false }
+        : null
+      const [data, facts] = await captureRead(key, fetch, listing)
+      if (!(data instanceof Uint8Array) || listing?.reused === true) {
         flight.fail(new Unshared())
         return data
       }
@@ -701,7 +707,9 @@ export class CacheManager {
    * past what a reader pulled and never holds more than it could. A host
    * whose async context does not isolate tasks joins none: there a source
    * answers to every line of its shell, so one reader's kill would end the
-   * others'. Mirrors Python's `fill_stream`.
+   * others'. A command that can reuse a listing gets a private stream
+   * because the source can choose the listing on its first pull.
+   * Mirrors Python's `fill_stream`.
    *
    * @param open opens the cold stream, with the records its backend records
    *   into.
@@ -739,7 +747,17 @@ export class CacheManager {
     const generation = this.readGeneration
     const sent = tick()
     const stop = new AbortController()
-    const caller = { ...currentCaller(), readSignal: stop.signal, fileSignal: stop.signal }
+    const listing: ListingRead | null =
+      this.listingBodies && (!asyncContextIsolatesTasks || commandStarted() !== null)
+        ? { direct: false, reused: false }
+        : null
+    const current = currentCaller()
+    const caller = {
+      ...current,
+      readSignal: stop.signal,
+      fileSignal: stop.signal,
+      listingRead: listing ?? current.listingRead,
+    }
     const leave = (): void => {
       if (this.streams.get(key) === opening) this.streams.delete(key)
     }
@@ -754,13 +772,15 @@ export class CacheManager {
             generation,
             sent,
             drainBudget(cache),
-            (data) =>
-              this.keep(
+            async (data) => {
+              if (listing?.reused === true) return
+              await this.keep(
                 key,
                 data,
                 () => latestFingerprint(records, key),
                 this.admits(generation, keep),
-              ),
+              )
+            },
             leave,
             stop,
           ),
@@ -770,7 +790,7 @@ export class CacheManager {
         },
       ),
     }
-    this.streams.set(key, opening)
+    if (listing === null) this.streams.set(key, opening)
     const flight = await opening.flight
     return [flight.reader(options.signal), flight.records, false]
   }

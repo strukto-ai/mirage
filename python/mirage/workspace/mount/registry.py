@@ -21,6 +21,7 @@ from typing import Any, Protocol
 from weakref import WeakValueDictionary
 
 from mirage.accessor.base import Accessor
+from mirage.accessor.responses import ListingBodies
 from mirage.cache.file.io import mutation_lock
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexCacheStore, IndexConfig
@@ -546,6 +547,10 @@ class MountRegistry:
             ),
             excluded_prefixes=lambda: self.excluded_prefixes(m),
             owns_by_prefix=True,
+            listing_bodies=any(
+                isinstance(cache, ListingBodies)
+                for cache in m.accessor.caches()
+            ),
         )
 
     def check_vfs_available(self, vfs: BaseVFS) -> None:

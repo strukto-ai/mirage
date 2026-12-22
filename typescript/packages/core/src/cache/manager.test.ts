@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { ListingBodies } from '../accessor/responses.ts'
 import { activeRecords, recordingScope } from '../observe/context.ts'
 import { OpRecord } from '../observe/record.ts'
 import type * as RecordModule from '../observe/record.ts'
@@ -1085,6 +1086,25 @@ it.each(['/data', '/nested/data'])('evicts ancestors under repeated mount %s', a
   expect((await index.listDir(`${prefix}/unrelated`)).entries).toBeDefined()
 })
 
+function listingManager(): [CacheManager, RAMFileCacheStore, ListingBodies] {
+  const cache = new RAMFileCacheStore()
+  const manager = new CacheManager(
+    cache,
+    new RAMIndexCacheStore({ ttl: 600 }),
+    '/data/',
+    true,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    false,
+    true,
+  )
+  return [manager, cache, new ListingBodies()]
+}
+
 describe('concurrent cold reads of one file', () => {
   const ENC = new TextEncoder()
   const DEC = new TextDecoder()
@@ -1131,6 +1151,27 @@ describe('concurrent cold reads of one file', () => {
     ])
     expect(fetch.calls).toBe(1)
     expect(DEC.decode((await cache.get('/data/a')) ?? new Uint8Array())).toBe('payload')
+  })
+
+  it('only cache live bytes when a caller waits for a listing fill', async () => {
+    const [manager, cache, bodies] = listingManager()
+    const release = gate()
+    const owner = commandScope(() =>
+      manager.fill(spec(), async () => {
+        bodies.collector()('a', ENC.encode('listed'))
+        const body = bodies.find('a')
+        await release.wait
+        return body
+      }),
+    )
+    const waiter = manager.fill(spec(), async () => {
+      expect(await cache.get('/data/a')).toBeNull()
+      return ENC.encode('live')
+    })
+    release.open()
+    expect(await owner).toEqual(ENC.encode('listed'))
+    expect(await waiter).toEqual(ENC.encode('live'))
+    expect(await cache.get('/data/a')).toEqual(ENC.encode('live'))
   })
 
   it('hand a joiner the token its fetch kept', async () => {
@@ -1330,6 +1371,24 @@ describe('concurrent cold reads of one file', () => {
     const next = await stream[Symbol.asyncIterator]().next()
     return next.done === true ? '' : DEC.decode(next.value)
   }
+
+  it('keep a listing stream private even when pulled after the command', async () => {
+    const [manager, cache, bodies] = listingManager()
+    async function* listed(): AsyncGenerator<Uint8Array> {
+      await Promise.resolve()
+      const body = bodies.find('a')
+      if (body !== undefined) yield body
+    }
+    const [owner] = await commandScope(() => {
+      bodies.collector()('a', ENC.encode('listed'))
+      return manager.fillStream(spec(), () => Promise.resolve([listed(), []] as const))
+    })
+    const [reader, , joined] = await manager.fillStream(spec(), new Chunks(['live']).open)
+    expect(joined).toBe(false)
+    expect(await drain(reader)).toBe('live')
+    expect(await drain(owner)).toBe('listed')
+    expect(await cache.get('/data/a')).toEqual(ENC.encode('live'))
+  })
 
   it("keep a stream joiner reading when the leader's file signal aborts", async () => {
     const [manager] = managed()

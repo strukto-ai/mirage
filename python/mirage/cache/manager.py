@@ -39,7 +39,14 @@ from mirage.cache.index.store import IndexCacheStore
 from mirage.cache.index.view import IndexView
 from mirage.cache.types import Measured, OwnRead
 from mirage.cache.versions import VersionScope
-from mirage.context.session_context import Caller, current_caller
+from mirage.context.session_context import (
+    Caller,
+    ListingRead,
+    bind_caller,
+    current_caller,
+    reset_caller,
+    with_caller,
+)
 from mirage.errors.fs import is_aborting
 from mirage.observe.context import line_version
 from mirage.observe.record import OpRecord
@@ -78,6 +85,7 @@ class CacheManager:
         excluded_prefixes: Callable[[], tuple[str, ...]] = tuple,
         conditional: bool = False,
         owns_by_prefix: bool = False,
+        listing_bodies: bool = False,
     ) -> None:
         """Args:
         file_cache (FileCacheMixin | None): Workspace file cache
@@ -108,10 +116,12 @@ class CacheManager:
         owns_by_prefix (bool): ``owns_path`` owns exactly the keys under
             the prefix and outside ``excluded_prefixes``, so a RAM store
             can check ownership itself.
+        listing_bodies (bool): a read may reuse command-local listing bytes.
         """
         self.version_scope = VersionScope()
         self._conditional = conditional
         self._owns_by_prefix = owns_by_prefix
+        self._listing_bodies = listing_bodies
         self._file_cache = file_cache
         self._index = index
         self._clock = index.clock
@@ -749,7 +759,8 @@ class CacheManager:
         cancelled, when this reader fetches its own. A write that lands
         while the fetch runs retires the generation, so the bytes it read
         are not kept; an answer that is not bytes is returned and kept
-        nowhere.
+        nowhere. A listing body belongs to its command alone, so its
+        joiners also fetch their own bytes.
         ``keep``, when given, is asked after the fetch with the cache's
         mutation lock held and has the last say over whether the bytes
         are kept; the dispatcher passes "no renderer resolves for the
@@ -788,8 +799,11 @@ class CacheManager:
         )
         self._fills[key] = flight
         try:
-            data, facts = await capture_read(key, fetch)
-            if not isinstance(data, bytes):
+            listing = ListingRead() if self._listing_bodies else None
+            data, facts = await capture_read(key, fetch, listing)
+            if not isinstance(data, bytes) or (
+                listing is not None and listing.reused
+            ):
                 flight.fail(Unshared())
                 return data
             if facts:
@@ -837,6 +851,9 @@ class CacheManager:
         drain budget, keeps nothing, so the cache never reads past what
         a reader pulled and never holds more than it could.
 
+        A command that can reuse a listing gets a private stream. Its
+        source may only choose the listing as the first chunk is pulled.
+
         Args:
             path (PathSpec): file being read.
             opener (Callable): opens the cold stream, with the records
@@ -862,9 +879,25 @@ class CacheManager:
         ):
             return held.reader(), held.records, True
         generation = self._read_generation
-        stream, records = opener()
+        listing = (
+            ListingRead()
+            if self._listing_bodies and command_started() is not None
+            else None
+        )
+        if listing is None:
+            stream, records = opener()
+        else:
+            caller = current_caller().changed({"listing_read": listing})
+            binding = bind_caller(caller)
+            try:
+                stream, records = opener()
+                stream = with_caller(stream, caller)
+            finally:
+                reset_caller(binding)
 
         async def kept(data: bytes) -> None:
+            if listing is not None and listing.reused:
+                return
             await self._keep(
                 key,
                 data,
@@ -885,7 +918,8 @@ class CacheManager:
             kept,
             leave,
         )
-        self._streams[key] = flight
+        if listing is None:
+            self._streams[key] = flight
         return flight.reader(), records, False
 
     def _admits(

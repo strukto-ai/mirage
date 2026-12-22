@@ -14,6 +14,7 @@
 
 import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
 import { soleCommandStarted } from '../cache/index/scope.ts'
+import { liveCallers } from '../context/session_context.ts'
 import { ReadPolicy, type ReadSpec } from '../types.ts'
 
 /**
@@ -131,6 +132,13 @@ export class ListingBodies extends ResponseCache<string, Uint8Array> {
   find(key: string): Uint8Array | undefined {
     const started = soleCommandStarted()
     if (started === null || this.started !== started) return undefined
-    return this.kept(key)?.value.slice()
+    const kept = this.kept(key)
+    if (kept === undefined) return undefined
+    const callers = liveCallers()
+    if (callers.some((caller) => caller.listingRead?.direct)) return undefined
+    for (const { listingRead } of callers) {
+      if (listingRead !== null) listingRead.reused = true
+    }
+    return kept.value.slice()
   }
 }

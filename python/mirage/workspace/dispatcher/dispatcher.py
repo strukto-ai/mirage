@@ -71,6 +71,7 @@ from mirage.context import (
     while_paused,
 )
 from mirage.context.session_context import (
+    ListingRead,
     effective_path_mode,
     in_landing,
     session_access,
@@ -4338,6 +4339,15 @@ class Dispatcher:
             active=filler is not None and not recording_active(),
             clock=self._namespace.clock,
         )
+        direct = (
+            bind_caller(
+                current_caller().changed(
+                    {"listing_read": ListingRead(direct=True)}
+                )
+            )
+            if call.direct
+            else None
+        )
         try:
             if call.name == "setattr":
                 result = await self._apply_setattr(
@@ -4450,6 +4460,8 @@ class Dispatcher:
             # them cannot erase a transfer the backend already made.
             _served(call.report, result)
         finally:
+            if direct is not None:
+                reset_caller(direct)
             scope.close()
         return result
 

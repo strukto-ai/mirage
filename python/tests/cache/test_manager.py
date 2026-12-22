@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fakeredis.aioredis import FakeRedis
 
+from mirage.accessor.responses import ListingBodies
 from mirage.cache.context import publish_read, read_versioned
 from mirage.cache.file.io import mutation_lock
 from mirage.cache.file.ram import RAMFileCacheStore
@@ -1270,6 +1271,41 @@ async def test_concurrent_cold_fills_of_one_file_share_one_fetch():
     assert await cache.get("/data/a") == b"payload"
 
 
+def _listing_manager() -> tuple[
+    CacheManager, RAMFileCacheStore, ListingBodies
+]:
+    cache, index = _stores()
+    manager = CacheManager(cache, index, "/data/", True, listing_bodies=True)
+    return manager, cache, ListingBodies()
+
+
+@pytest.mark.asyncio
+async def test_listing_fill_leaves_waiting_reader_to_fetch_and_cache_live_bytes():
+    manager, cache, bodies = _listing_manager()
+    path = _spec("/data/a")
+    ready, release = asyncio.Event(), asyncio.Event()
+
+    async def listed():
+        async with command_scope():
+            bodies.collector()("a", b"listed")
+            body = bodies.find("a")
+            ready.set()
+            await release.wait()
+            return body
+
+    async def live():
+        assert await cache.get(path.virtual) is None
+        return b"live"
+
+    owner = asyncio.create_task(manager.fill(path, listed))
+    await ready.wait()
+    waiter = asyncio.create_task(manager.fill(path, live))
+    release.set()
+    assert await owner == b"listed"
+    assert await waiter == b"live"
+    assert await cache.get(path.virtual) == b"live"
+
+
 @pytest.mark.asyncio
 async def test_a_joined_fill_carries_the_token_its_fetch_kept():
     manager = CacheManager(
@@ -1514,6 +1550,27 @@ def _stream_manager(budget: int | None = None) -> CacheManager:
         "/data/",
         True,
     )
+
+
+@pytest.mark.asyncio
+async def test_listing_stream_is_private_even_when_pulled_after_the_command():
+    manager, cache, bodies = _listing_manager()
+    path = _spec("/data/a")
+
+    async def listed() -> AsyncIterator[bytes]:
+        body = bodies.find("a")
+        assert body is not None
+        yield body
+
+    async with command_scope():
+        bodies.collector()("a", b"listed")
+        owner, _, _ = manager.fill_stream(path, lambda: (listed(), []))
+
+    reader, _, joined = manager.fill_stream(path, _Chunks(b"live").open)
+    assert not joined
+    assert await _drain(reader) == b"live"
+    assert await _drain(owner) == b"listed"
+    assert await cache.get(path.virtual) == b"live"
 
 
 @pytest.mark.asyncio
