@@ -1609,19 +1609,41 @@ async def test_a_message_a_user_rg_adds_before_its_output_drains_is_shown():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("flag", "opens"), [("--stats", "\n0 matches\n"), ("--json", '{"data":')]
-)
-async def test_rg_summary_where_ignore_rules_leave_no_run(flag, opens):
-    files = {
-        "/db/.ignore": "[\n",
-        "/db/team/.ignore": "old/\n",
-        "/db/team/old/z.txt": "invoice\n",
-    }
-    got, runs, _ = await _nested_rg(files, f"rg {flag} invoice /db/team")
-    assert (got[0], runs) == (2, [])
-    assert got[1].startswith(opens)
-    assert got[2].count("error parsing glob") == 1
+@pytest.mark.parametrize("flag", ["--stats", "--json"])
+@pytest.mark.parametrize("run", ["none", "refused", "builtin", "user"])
+async def test_rg_ends_with_one_summary_whatever_ran(flag, run):
+    # The bad line is an error to report even where nothing ran.
+    files = {"/db/.ignore": "[\n", "/db/team/old/z.txt": "invoice\n"}
+    if run in ("none", "refused"):
+        files["/db/team/.ignore"] = "old/\n"
+    if run == "refused":
+        files["/db/team/a.txt"] = "invoice\n"
+    ws = Workspace(
+        _nested_ram(files),
+        mode=MountMode.WRITE,
+        command_limits={"rg": Limit(walk_limit=0 if run == "refused" else -1)},
+    )
+
+    async def silent(accessor, paths, texts, ctx):
+        return b"/db/team/old/z.txt:invoice\n", IOResult()
+
+    try:
+        if run == "user":
+            ws.mount("/db/team/old").register(
+                Command(
+                    "rg",
+                    spec=generic("rg").spec,
+                    vfs=None,
+                    filetype=None,
+                    fn=silent,
+                )
+            )
+        result = await ws.shell(f"rg {flag} invoice /db/team")
+        printed = await result.stdout_str()
+        summary = "files searched\n" if flag == "--stats" else '"summary"'
+        assert (result.exit_code, printed.count(summary)) == (2, 1)
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

@@ -113,11 +113,11 @@ export class WalkFilter {
 
 /**
  * One input rg searches, a file or a directory a walk hands over whole: its
- * virtual path (`-` for stdin), the path rg prints for it, its stat when the walk read one (the time sorts read it),
- * the operand itself when it was named on the line, which a stream read
- * takes, and the dispatcher a file the walk reached through a link is read
- * through, since the link may lead onto a mount the operand's backend
- * cannot read.
+ * virtual path (`-` for stdin), the path rg prints for it, its stat when the
+ * walk read one (the time sorts read it), the operand itself when it was named
+ * on the line, which a stream read takes, and the dispatcher a file the walk
+ * reached through a link is read through, since the link may lead onto a mount
+ * the operand's backend cannot read.
  */
 export interface Haystack {
   operandIndex?: number | undefined

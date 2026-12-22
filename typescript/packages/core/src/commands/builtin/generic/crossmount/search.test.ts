@@ -1447,19 +1447,38 @@ describe('rg split over a nested mount', () => {
     }
   })
 
-  it.each([
-    ['--stats', '\n0 matches\n'],
-    ['--json', '{"data":'],
-  ])('writes the %s summary where ignore rules leave no run', async (flag, opens) => {
-    const files = {
+  it.each(
+    ['--stats', '--json'].flatMap((flag) =>
+      ['none', 'refused', 'builtin', 'user'].map((run) => [flag, run] as const),
+    ),
+  )('ends %s with one summary whatever ran: %s', async (flag, run) => {
+    // The bad line is an error to report even where nothing ran.
+    const files: Record<string, string> = {
       '/db/.ignore': '[\n',
-      '/db/team/.ignore': 'old/\n',
       '/db/team/old/z.txt': 'invoice\n',
     }
-    const { got, runs } = await nestedRg(files, `rg ${flag} invoice /db/team`)
-    expect([got[0], runs]).toEqual([2, []])
-    expect(got[1].startsWith(opens)).toBe(true)
-    expect(got[2].match(/error parsing glob/g)).toHaveLength(1)
+    if (run === 'none' || run === 'refused') files['/db/team/.ignore'] = 'old/\n'
+    if (run === 'refused') files['/db/team/a.txt'] = 'invoice\n'
+    const ws = new Workspace(nestedRam(files), {
+      mode: MountMode.WRITE,
+      commandLimits: { rg: new Limit({ walkLimit: run === 'refused' ? 0 : -1 }) },
+    })
+    try {
+      if (run === 'user')
+        ws.mount('/db/team/old').registerCommands(
+          registerCommand({
+            name: 'rg',
+            spec: generic('rg').spec,
+            vfs: null,
+            fn: () => Promise.resolve([encodeText('/db/team/old/z.txt:invoice\n'), new IOResult()]),
+          }),
+        )
+      const result = await ws.shell(`rg ${flag} invoice /db/team`)
+      const summary = flag === '--stats' ? 'files searched\n' : '"summary"'
+      expect([result.exitCode, result.stdoutText.split(summary).length - 1]).toEqual([2, 1])
+    } finally {
+      await ws.close()
+    }
   })
 
   it('lists files past a bad ignore line in an emptied mount', async () => {

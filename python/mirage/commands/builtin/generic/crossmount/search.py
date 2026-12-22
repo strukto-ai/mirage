@@ -581,7 +581,9 @@ async def run_search(
             if ahead is not None:
                 await ahead.aclose()
 
-    footed = rg is not None and (rg.stats or rg.json)
+    footed = (
+        rg is not None and not rg.list_files and (rg.stats or json_summary(rg))
+    )
     separator = run_separator(name, flags)
     separates_records = _separates_grep_records(request, view)
     # Keep one copy of the startup diagnostics each native run repeats.
@@ -605,10 +607,8 @@ async def run_search(
         errored: list[bool] = []
         said: list[bytes] = []
         totals = Totals()
-        footers = False
         printed = False
         open_record = False
-        ran = False
         searched = False
         refused = False
         silent = bool(grep and grep.no_messages or rg and rg.no_messages)
@@ -676,7 +676,6 @@ async def run_search(
                     charge_walk_read=scope.charge_walk_read,
                     charge_walk_file=scope.charge_walk_file,
                 )
-                ran = True
                 pieces = operand_output(name, scope.path, out, run)
                 try:
                     if footed:
@@ -687,8 +686,7 @@ async def run_search(
                             scope.stat is not None
                             and scope.stat.type == FileType.DIRECTORY
                         )
-                        data, cut = _cut_footer(data, rg, walked, totals)
-                        footers = footers or cut
+                        data = _cut_footer(data, rg, walked, totals)
                         pieces = byte_chunks(data)
                     first = True
                     async with aclosing(pieces) as output:
@@ -712,7 +710,7 @@ async def run_search(
                     errored.append(
                         run.exit_code != 0 and run.stderr is not None
                     )
-                    # A user command does not say whether it searched.
+                    # A user command or a refused run does not say.
                     searched = (
                         searched
                         or not isinstance(run, RgResult)
@@ -725,18 +723,17 @@ async def run_search(
                         io.decision = run.decision
                 if stops and run.exit_code == 0:
                     break
-            if rg is not None and not rg.list_files:
-                if not ran:
-                    footers = rg.stats or json_summary(rg)
-                if (
-                    not searched
-                    and codes.count(1) == len(codes)
-                    and any(is_implicit_cwd(path) for path in paths)
-                ):
-                    codes.append(2)
-                    if not rg.no_messages:
-                        said.append(format_records([NOTHING_SEARCHED]))
-            if footers:
+            if (
+                rg is not None
+                and not rg.list_files
+                and not searched
+                and codes.count(1) == len(codes)
+                and any(is_implicit_cwd(path) for path in paths)
+            ):
+                codes.append(2)
+                if not rg.no_messages:
+                    said.append(format_records([NOTHING_SEARCHED]))
+            if footed:
                 assert rg is not None
                 yield _total_footer(rg, totals, printed, started)
         except IncompatibleSearchGrammar as exc:
@@ -758,9 +755,9 @@ async def run_search(
 
 def _cut_footer(
     data: bytes, f: RgFlags, walked: bool, totals: Totals
-) -> tuple[bytes, bool]:
+) -> bytes:
     """One run's output with its --stats block or --json summary cut off
-    and added to ``totals``, and whether it had one.
+    and added to ``totals``.
 
     A run that walked a directory on ripgrep's parallel searcher closed
     its last --heading group with a blank line too; that line goes with
@@ -775,10 +772,10 @@ def _cut_footer(
     summary = json_summary(f)
     head, part = split_footer(data, summary)
     if part is None:
-        return data, False
+        return data
     totals.merge(part)
     blank = not summary and headed(f) and runs_parallel(f)
-    return (head[:-1] if blank and head and walked else head), True
+    return head[:-1] if blank and head and walked else head
 
 
 def _total_footer(

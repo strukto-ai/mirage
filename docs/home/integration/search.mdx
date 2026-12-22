@@ -328,6 +328,9 @@ metadata by naming the keyword parameters.
 
   Return exit code 2 when your own `rg` fails, as ripgrep does. Exit code 1
   means no match, even with a message on stderr.
+
+  Under `--stats` or `--json`, end the output with ripgrep's summary. Across
+  mounts, a search without one is missing from the totals.
 </Accordion>
 
 ## Other ways to search

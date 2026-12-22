@@ -445,7 +445,7 @@ export async function runSearch(
       await ahead?.return(undefined)
     }
   }
-  const footed = rg !== null && (rg.stats === true || rg.json === true)
+  const footed = rg !== null && !rg.listFiles && (rg.stats === true || jsonSummary(rg))
   const separator = runSeparator(name, flags)
   const separatesRecords = separatesGrepRecords(request, view)
   // Keep one copy of the startup diagnostics each native run repeats.
@@ -465,10 +465,8 @@ export async function runSearch(
     const errored: boolean[] = []
     const said: Uint8Array[] = []
     const totals = new Totals()
-    let footers = false
     let printed = false
     let openRecord = false
-    let ran = false
     let searched = false
     let refusal = false
     try {
@@ -516,16 +514,13 @@ export async function runSearch(
           ...(scope.chargeWalkRead === undefined ? {} : { chargeWalkRead: scope.chargeWalkRead }),
           ...(scope.chargeWalkFile === undefined ? {} : { chargeWalkFile: scope.chargeWalkFile }),
         })
-        ran = true
         try {
           let pieces: AsyncIterable<Uint8Array> = operandOutput(name, scope.path, out, run, signal)
           if (footed) {
             const parts: Uint8Array[] = []
             for await (const piece of pieces) parts.push(piece)
             const walked = scope.stat?.type === FileType.DIRECTORY
-            const [head, cut] = cutFooter(concat(parts), rg, walked, totals)
-            footers ||= cut
-            pieces = chunks(head, signal)
+            pieces = chunks(cutFooter(concat(parts), rg, walked, totals), signal)
           }
           let first = true
           for await (const data of pieces) {
@@ -542,7 +537,7 @@ export async function runSearch(
           // already found is reported.
           codes.push(run.exitCode)
           errored.push(run.exitCode !== 0 && run.stderr !== null)
-          // A user command does not say whether it searched.
+          // A user command or a refused run does not say.
           searched ||= !(run instanceof RgResult) || run.searchedFiles
           if (run.stderr !== null) {
             const err = await materialize(run.stderr)
@@ -558,14 +553,17 @@ export async function runSearch(
         }
         if (stops && run.exitCode === 0) break
       }
-      if (rg !== null && !rg.listFiles) {
-        if (!ran) footers = rg.stats === true || jsonSummary(rg)
-        if (!searched && !codes.some((code) => code !== 1) && paths.some(isImplicitCwd)) {
-          codes.push(2)
-          if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
-        }
+      if (
+        rg !== null &&
+        !rg.listFiles &&
+        !searched &&
+        !codes.some((code) => code !== 1) &&
+        paths.some(isImplicitCwd)
+      ) {
+        codes.push(2)
+        if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
       }
-      if (footers && rg !== null) yield await totalFooter(rg, totals, printed, started)
+      if (footed) yield await totalFooter(rg, totals, printed, started)
     } catch (err) {
       if (!(err instanceof IncompatibleSearchGrammar)) throw err
       refusal = true
@@ -582,22 +580,17 @@ export async function runSearch(
 
 /**
  * One run's output with its --stats block or --json summary cut off and added
- * to `totals`, and whether it had one. A run that walked a directory on
+ * to `totals`. A run that walked a directory on
  * ripgrep's parallel searcher closed its last --heading group with a blank
  * line too; that line goes with its footer. Mirrors Python's `_cut_footer`.
  */
-function cutFooter(
-  data: Uint8Array,
-  f: RgFlags,
-  walked: boolean,
-  totals: Totals,
-): [Uint8Array, boolean] {
+function cutFooter(data: Uint8Array, f: RgFlags, walked: boolean, totals: Totals): Uint8Array {
   const summary = jsonSummary(f)
   const [head, part] = splitFooter(data, summary)
-  if (part === null) return [data, false]
+  if (part === null) return data
   totals.merge(part)
   const blank = !summary && headed(f) && runsParallel(f)
-  return [blank && head.length > 0 && walked ? head.subarray(0, -1) : head, true]
+  return blank && head.length > 0 && walked ? head.subarray(0, -1) : head
 }
 
 /**
