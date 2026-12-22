@@ -130,6 +130,7 @@ class SearchContext:
     cwd: str
     utf8: bool
     requires_file_scopes: Callable[[str], bool] | None = None
+    runs_own_handler: Callable[[str], bool] | None = None
     operand_origin: OperandOrigin | None = None
 
 
@@ -739,13 +740,18 @@ async def run_search(
                     # Recorded even when the reader stops inside this run,
                     # so what it already found is reported.
                     codes.append(run.exit_code)
-                    # An rg run that wrote its output and found no match
-                    # exits 1; what it says then is an ignore file's bad
-                    # line, which is no failure.
+                    # The builtin rg fails with 2, so output and an exit 1
+                    # mean no match, and what it says then is an ignore
+                    # file's bad line. A user command promises neither.
+                    owned = scope.resolve_hint or scope.path
                     unmatched = (
                         rg is not None
                         and run.exit_code == 1
                         and out is not None
+                        and not (
+                            context.runs_own_handler is not None
+                            and context.runs_own_handler(owned.virtual)
+                        )
                     )
                     errored.append(
                         run.exit_code != 0

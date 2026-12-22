@@ -882,6 +882,14 @@ export class MountEntry {
     return false
   }
 
+  /** Whether a user command, not mirage's own, can answer here. */
+  runsOwnHandler(cmdName: string): boolean {
+    for (const cmd of this.cmds.values()) {
+      if (cmd.name === cmdName && this.isUserCommand(cmd)) return true
+    }
+    return false
+  }
+
   commands(): Record<string, (string | null)[]> {
     const result = new Map<string, (string | null)[]>()
     for (const rc of this.cmds.values()) {

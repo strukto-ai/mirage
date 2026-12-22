@@ -78,6 +78,7 @@ export interface SearchContext {
   readonly utf8: boolean
   readonly signal: AbortSignal | undefined
   readonly requiresFileScopes?: ((virtual: string) => boolean) | undefined
+  readonly runsOwnHandler?: ((virtual: string) => boolean) | undefined
   readonly operandOrigin?: OperandOrigin | undefined
 }
 
@@ -558,9 +559,14 @@ export async function runSearch(
           // Recorded even when the reader stops inside this run, so what it
           // already found is reported.
           codes.push(run.exitCode)
-          // An rg run that wrote its output and found no match exits 1; what it
-          // says then is an ignore file's bad line, which is no failure.
-          const unmatched = rg !== null && run.exitCode === 1 && out !== null
+          // The builtin rg fails with 2, so output and an exit 1 mean no match,
+          // and what it says then is an ignore file's bad line. A user command
+          // promises neither.
+          const unmatched =
+            rg !== null &&
+            run.exitCode === 1 &&
+            out !== null &&
+            context.runsOwnHandler?.((scope.resolveHint ?? scope.path).virtual) !== true
           errored.push(run.exitCode !== 0 && run.stderr !== null && !unmatched)
           searched ||= !(unmatched && scope.stat?.type === FileType.DIRECTORY)
           if (run.stderr !== null) {

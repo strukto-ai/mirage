@@ -93,7 +93,13 @@ import type { Context } from '../../../commands/config.ts'
 import { envSnapshot, sessionView, visibleEnv } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { operandFollow } from '../builtins/links/links.ts'
-import { fanOutTraversal, requiresFileScopes, runWithFanout, shouldFanOut } from '../fanout.ts'
+import {
+  fanOutTraversal,
+  requiresFileScopes,
+  runsOwnHandler,
+  runWithFanout,
+  shouldFanOut,
+} from '../fanout.ts'
 import {
   applyFindActions,
   execWidth,
@@ -622,6 +628,7 @@ async function runCrossMount(
       builtinSearch
         ? (virtual) => requiresFileScopes(registry, files, cmdName, virtual)
         : undefined,
+      builtinSearch ? (virtual) => runsOwnHandler(registry, files, cmdName, virtual) : undefined,
       runCtx.operandOrigin,
     )
   } catch (err) {

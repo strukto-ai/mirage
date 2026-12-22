@@ -1110,11 +1110,16 @@ function nestedRam(files: Record<string, string>): Record<string, RAMVFS> {
 
 // One line over the nested mounts: its exit, stdout and stderr, the paths rg
 // ran on by itself, and the mount calls as `<call> <path>`. `denied` is a mount
-// call to refuse, `walkLimit` rg's walk limit.
+// call to refuse, `walkLimit` rg's walk limit. `record` collects the runs, through
+// a user command on each mount that passes on to the builtin.
 async function nestedRg(
   files: Record<string, string>,
   line: string,
-  { denied, walkLimit }: { denied?: string; walkLimit?: number } = {},
+  {
+    denied,
+    walkLimit,
+    record = false,
+  }: { denied?: string; walkLimit?: number; record?: boolean } = {},
 ): Promise<{ got: [number, string, string]; runs: string[]; calls: string[] }> {
   const calls: string[] = []
   const runs: string[] = []
@@ -1134,7 +1139,7 @@ async function nestedRg(
   })
   const builtin = generic('rg')
   try {
-    for (const root of ['/db', '/db/team/old'])
+    for (const root of record ? ['/db', '/db/team/old'] : [])
       ws.mount(root).registerCommands(
         registerCommand({
           name: 'rg',
@@ -1174,7 +1179,7 @@ describe('rg split over a nested mount', () => {
 
   it('hands kept subtrees over whole and skips ignored ones', async () => {
     const files = { ...tree, '/db/.ignore': 'skip/\na.txt\n' }
-    const { got, runs, calls } = await nestedRg(files, 'rg -l invoice /db')
+    const { got, runs, calls } = await nestedRg(files, 'rg -l invoice /db', { record: true })
     expect(got).toEqual([
       0,
       '/db/other/deep/d.txt\n/db/other/e.txt\n/db/team/b.txt\n/db/team/old/z.txt\n',
@@ -1203,7 +1208,10 @@ describe('rg split over a nested mount', () => {
       ...Object.fromEntries([0, 1, 2, 3].map((n) => [`/db/team/${String(n)}.txt`, 'invoice\n'])),
       '/db/team/old/z.txt': 'invoice\n',
     }
-    const { got, runs, calls } = await nestedRg(files, 'rg -l invoice /db/team', { walkLimit: 1 })
+    const { got, runs, calls } = await nestedRg(files, 'rg -l invoice /db/team', {
+      walkLimit: 1,
+      record: true,
+    })
     expect(got).toEqual([
       2,
       '/db/team/0.txt\n/db/team/old/z.txt\n',
@@ -1246,7 +1254,9 @@ describe('rg split over a nested mount', () => {
     ['rg -l invoice /db/team', 2, 2],
     ['rg --no-ignore -l invoice /db/team', 0, 1],
   ])('lists the directories above its operand once a run: %s', async (line, db, team) => {
-    const { got, runs, calls } = await nestedRg({ '/db/team/old/z.txt': 'invoice\n' }, line)
+    const { got, runs, calls } = await nestedRg({ '/db/team/old/z.txt': 'invoice\n' }, line, {
+      record: true,
+    })
     expect(got).toEqual([0, '/db/team/old/z.txt\n', ''])
     expect(runs).toEqual(['/db/team/old'])
     const listed = (path: string): number => calls.filter((c) => c === `readdir ${path}`).length
@@ -1284,5 +1294,55 @@ describe('rg split over a nested mount', () => {
     )
     const { calls } = await nestedRg(files, line)
     expect(calls.filter((call) => call === 'readdir /db/other').length).toBe(listed)
+  })
+
+  it("lets a user rg's reported failure outrank a match beside it", async () => {
+    const ws = new Workspace(nestedRam(tree), { mode: MountMode.WRITE })
+    try {
+      ws.mount('/db/team/old').registerCommands(
+        registerCommand({
+          name: 'rg',
+          spec: generic('rg').spec,
+          vfs: null,
+          fn: () =>
+            Promise.resolve([
+              new Uint8Array(),
+              new IOResult({ exitCode: 1, stderr: new TextEncoder().encode('rg: backend down\n') }),
+            ]),
+        }),
+      )
+      const result = await ws.shell("rg -l 'invoice B' /db")
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        1,
+        '/db/team/b.txt\n',
+        'rg: backend down\n',
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('counts a user rg with its own filters as a search', async () => {
+    const files = { '/db/.ignore': '*.txt\n', '/db/team/old/z.txt': 'invoice Z\n' }
+    const ws = new Workspace(nestedRam(files), { mode: MountMode.WRITE })
+    const builtin = generic('rg')
+    try {
+      ws.mount('/db/team/old').registerCommands(
+        registerCommand({
+          name: 'rg',
+          spec: builtin.spec,
+          vfs: null,
+          fn: (accessor, paths, texts, ctx) =>
+            builtin.fn(accessor, paths, texts, {
+              ...ctx,
+              flags: { ...ctx.flags, no_ignore: true },
+            }),
+        }),
+      )
+      const result = await ws.shell('cd /db && rg nothere')
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([1, '', ''])
+    } finally {
+      await ws.close()
+    }
   })
 })

@@ -16,6 +16,8 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import aclosing
+from copy import copy
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -1213,6 +1215,7 @@ async def _nested_rg(
     *,
     denied: str | None = None,
     walk_limit: int | None = None,
+    record: bool = False,
 ) -> tuple[tuple[int, str, str], list[str], list[str]]:
     """One line over the nested mounts: its exit, stdout and stderr, the
     paths rg ran on by itself, and the mount calls.
@@ -1222,6 +1225,8 @@ async def _nested_rg(
         line (str): the line.
         denied (str | None): a mount call to refuse, as ``<call> <path>``.
         walk_limit (int | None): rg's walk limit.
+        record (bool): collect the runs, through a user command on each
+            mount that passes on to the builtin.
     """
     calls = _Calls(denied)
     ws = Workspace(
@@ -1240,7 +1245,7 @@ async def _nested_rg(
         return await builtin.fn(accessor, paths, texts, ctx)
 
     try:
-        for root in ("/db", "/db/team/old"):
+        for root in ("/db", "/db/team/old") if record else ():
             ws.mount(root).register(
                 Command(
                     "rg", spec=builtin.spec, vfs=None, filetype=None, fn=native
@@ -1286,7 +1291,9 @@ NESTED_TREE = {
 @pytest.mark.asyncio
 async def test_split_rg_hands_kept_subtrees_over_whole_and_skips_ignored_ones():
     files = {**NESTED_TREE, "/db/.ignore": "skip/\na.txt\n"}
-    got, runs, calls = await _nested_rg(files, "rg -l invoice /db")
+    got, runs, calls = await _nested_rg(
+        files, "rg -l invoice /db", record=True
+    )
     assert got == (
         0,
         "/db/other/deep/d.txt\n/db/other/e.txt\n/db/team/b.txt\n"
@@ -1317,7 +1324,7 @@ async def test_split_rg_stops_at_the_walk_limit_and_still_reaches_the_child():
         "/db/team/old/z.txt": "invoice\n",
     }
     got, runs, calls = await _nested_rg(
-        files, "rg -l invoice /db/team", walk_limit=1
+        files, "rg -l invoice /db/team", walk_limit=1, record=True
     )
     assert got == (
         2,
@@ -1379,7 +1386,7 @@ async def test_split_rg_lists_the_directories_above_its_operand_once_a_run(
     line, listings
 ):
     files = {"/db/team/old/z.txt": "invoice\n"}
-    got, runs, calls = await _nested_rg(files, line)
+    got, runs, calls = await _nested_rg(files, line, record=True)
     assert got == (0, "/db/team/old/z.txt\n", "")
     assert runs == ["/db/team/old"]
     assert {
@@ -1428,3 +1435,67 @@ async def test_split_rg_looks_for_a_kept_file_only_when_nothing_matched():
         }
         _, _, calls = await _nested_rg(files, line)
         assert (line, calls.count(lists)) == (line, listed)
+
+
+@pytest.mark.asyncio
+async def test_a_user_rg_that_reports_a_failure_outranks_a_match_beside_it():
+    ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
+
+    async def failed(accessor, paths, texts, ctx):
+        return b"", IOResult(exit_code=1, stderr=b"rg: backend down\n")
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command(
+                "rg",
+                spec=generic("rg").spec,
+                vfs=None,
+                filetype=None,
+                fn=failed,
+            )
+        )
+        result = await ws.shell("rg -l 'invoice B' /db")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            1,
+            b"/db/team/b.txt\n",
+            b"rg: backend down\n",
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_user_rg_with_its_own_filters_counts_as_a_search():
+    ws = Workspace(
+        _nested_ram(
+            {"/db/.ignore": "*.txt\n", "/db/team/old/z.txt": "invoice Z\n"}
+        ),
+        mode=MountMode.WRITE,
+    )
+    builtin = generic("rg")
+
+    async def unfiltered(accessor, paths, texts, ctx):
+        flags = copy(ctx.flags)
+        flags["no_ignore"] = True
+        return await builtin.fn(
+            accessor, paths, texts, replace(ctx, flags=flags)
+        )
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command(
+                "rg",
+                spec=builtin.spec,
+                vfs=None,
+                filetype=None,
+                fn=unfiltered,
+            )
+        )
+        result = await ws.shell("cd /db && rg nothere")
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            1,
+            b"",
+            b"",
+        )
+    finally:
+        await ws.close()

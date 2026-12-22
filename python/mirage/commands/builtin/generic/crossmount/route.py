@@ -105,6 +105,7 @@ async def handle_cross_mount(
     ids: IdSource | None = None,
     shell: ShellFn | None = None,
     requires_file_scopes: Callable[[str], bool] | None = None,
+    runs_own_handler: Callable[[str], bool] | None = None,
     operand_origin: OperandOrigin | None = None,
 ) -> CrossResult:
     """Run a command whose path operands span mounts.
@@ -150,6 +151,8 @@ async def handle_cross_mount(
             the RELAY generic that runs commands of its own (rg --pre).
         requires_file_scopes (Callable | None): whether a directory's owner
             can select a different search handler by filetype.
+        runs_own_handler (Callable | None): whether a path's owner answers a
+            search with a user command.
         operand_origin (OperandOrigin | None): search's classified operands
             before link resolution.
     """
@@ -201,6 +204,7 @@ async def handle_cross_mount(
                     files=vfs,
                     cwd=cwd,
                     requires_file_scopes=requires_file_scopes,
+                    runs_own_handler=runs_own_handler,
                     operand_origin=operand_origin,
                     utf8=utf8_locale(
                         None

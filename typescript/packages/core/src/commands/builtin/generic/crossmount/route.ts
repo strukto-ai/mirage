@@ -113,6 +113,7 @@ export async function handleCrossMount(
   // commands of its own (rg --pre).
   shell?: ShellFn,
   requiresFileScopes?: (virtual: string) => boolean,
+  runsOwnHandler?: (virtual: string) => boolean,
   operandOrigin?: OperandOrigin,
 ): Promise<CrossResult> {
   try {
@@ -139,6 +140,7 @@ export async function handleCrossMount(
           utf8: utf8Locale(sessionView?.snapshot()),
           signal,
           requiresFileScopes,
+          runsOwnHandler,
           operandOrigin,
         },
       )
