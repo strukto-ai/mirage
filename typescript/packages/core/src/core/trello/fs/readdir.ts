@@ -16,6 +16,7 @@ import type { TrelloAccessor } from '../../../accessor/trello.ts'
 import { ContentType, FileStat, FileType } from '../../../types.ts'
 import { unsearchedText } from '../../../utils/record_search.ts'
 import { pickNumberOrNull, stringOf as pickString } from '../../../utils/records.ts'
+import { rstripSlash } from '../../../utils/slash.ts'
 import { makeReaddir } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { entryStat } from '../../hierarchy/fs/stat.ts'
@@ -173,20 +174,25 @@ async function listCards(
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<FileStat[]> {
+  const keep = accessor.bodies.collector()
   const cards = await listListCards(accessor.transport, match.slots.list_id ?? '')
   // card.json's normalizer only uses fields the card listing already
   // carries, so its exact size is free here.
-  return cards.map((card) =>
-    CARD(cardDirname(card), pickString(card, 'id'), {
+  return cards.map((card) => {
+    const name = cardDirname(card)
+    const value = normalizeCard(card)
+    const body = jsonBytes(value)
+    keep(`${rstripSlash(match.vfsPath)}/${name}/card.json`, body)
+    return CARD(name, pickString(card, 'id'), {
       modified: pickString(card, 'dateLastActivity'),
       extra: {
-        json_size: jsonBytes(normalizeCard(card)).byteLength,
+        json_size: body.byteLength,
         ...(accessor.capped()
-          ? { unsearched: unsearchedText(Object.entries(normalizeCard(card)), SEARCHED_FIELDS) }
+          ? { unsearched: unsearchedText(Object.entries(value), SEARCHED_FIELDS) }
           : {}),
       },
-    }),
-  )
+    })
+  })
 }
 
 function listCard(

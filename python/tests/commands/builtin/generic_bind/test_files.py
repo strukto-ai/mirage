@@ -527,6 +527,32 @@ async def test_only_readers_that_need_eof_request_the_whole_stream():
     ]
 
 
+class PagedRAM(RAMVFS):
+    def __init__(self):
+        super().__init__()
+        self.pulls = 0
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        return replace(await super().stat(path), size=None)
+
+    async def read(self, path, offset=0, size=None):
+        data = await super().read(path, offset, size)
+        for start in range(0, len(data), 4):
+            self.pulls += 1
+            yield data[start : start + 4]
+
+
+@pytest.mark.asyncio
+async def test_a_closed_pipe_does_not_request_another_page_to_fill_its_buffer():
+    vfs = PagedRAM()
+    vfs._store.files["/f"] = b"one\ntwo\n"
+    with Workspace({"/r/": vfs}, cache=None) as ws:
+        prefix = await ws.shell("cat /r/f | head -n 1")
+        assert (prefix.stdout, prefix.exit_code, vfs.pulls) == (b"one\n", 0, 1)
+        whole = await ws.shell("cat /r/f | wc -l")
+        assert (whole.stdout, whole.exit_code, vfs.pulls) == (b"2\n", 0, 3)
+
+
 class WindowedRAM(RAMVFS):
     def __init__(self):
         super().__init__()

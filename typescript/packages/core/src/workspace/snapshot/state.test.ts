@@ -129,6 +129,7 @@ describe('toStateDict', () => {
     } finally {
       await ws.close()
     }
+    await expect(Workspace.fromState(state)).rejects.toThrow(/must include fresh configs.*tracker/)
     const restored = await Workspace.fromState(state, {}, {}, { tracker: config })
     try {
       expect(restored.clis().size).toBe(0)

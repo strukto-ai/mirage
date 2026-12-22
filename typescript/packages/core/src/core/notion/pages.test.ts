@@ -115,12 +115,12 @@ describe('queryDataSourcePages shared contract', () => {
     expect(transport.invocations).toHaveLength(1)
   })
 
-  it('keeps an initial cursor and the existing fixed page size without mutating options', async () => {
+  it('keeps an initial cursor and caps the page size without mutating options', async () => {
     const testCase = CASES[0]
     if (testCase === undefined) throw new Error('missing pagination fixture')
     const transport = queryTransport(testCase)
     const body = { start_cursor: 'initial', page_size: 7 }
-    const pages = queryDataSourcePages(transport, 'ds', body)
+    const pages = queryDataSourcePages(transport, 'ds', body, 250)
     try {
       await pages.next()
       await pages.next()

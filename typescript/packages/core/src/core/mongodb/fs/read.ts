@@ -53,7 +53,10 @@ async function readSchemaJson(
     match.slots.database ?? '',
     match.slots.name ?? '',
   )
-  return new TextEncoder().encode(renderDoc(payload as unknown as Record<string, unknown>) + '\n')
+  const { EJSON } = await import('bson')
+  return new TextEncoder().encode(
+    renderDoc(payload as unknown as Record<string, unknown>, EJSON) + '\n',
+  )
 }
 
 async function readDatabaseJson(
@@ -63,7 +66,10 @@ async function readDatabaseJson(
 ): Promise<Uint8Array> {
   await databaseGuard(accessor, match, path.virtual)
   const payload = await buildDatabaseJson(accessor, match.slots.database ?? '')
-  return new TextEncoder().encode(renderDoc(payload as unknown as Record<string, unknown>) + '\n')
+  const { EJSON } = await import('bson')
+  return new TextEncoder().encode(
+    renderDoc(payload as unknown as Record<string, unknown>, EJSON) + '\n',
+  )
 }
 
 export const read = makeRead<MongoDBAccessor>(detectScope, {

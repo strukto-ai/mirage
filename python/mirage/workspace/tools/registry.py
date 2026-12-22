@@ -20,8 +20,6 @@ from dataclasses import replace
 from pydantic import BaseModel, ValidationError
 
 from mirage.accessor.base import Accessor
-from mirage.accessor.graphql import GraphQLAccessor
-from mirage.accessor.openapi import OpenAPIAccessor
 from mirage.commands.cli import graphql, openapi
 from mirage.commands.cli import mcp as mcp_tools
 from mirage.commands.cli.mcp.types import MCPSource
@@ -330,9 +328,17 @@ class ToolRegistry:
                     validated, self.machine_for(validated)
                 )
             elif isinstance(source, GraphQLSource):
+                from mirage.accessor.graphql import (  # noqa: PLC0415 - cold start
+                    GraphQLAccessor,
+                )
+
                 validated = GraphQLConfig.model_validate(config)
                 accessor = GraphQLAccessor(validated)
             else:
+                from mirage.accessor.openapi import (  # noqa: PLC0415 - cold start
+                    OpenAPIAccessor,
+                )
+
                 validated = OpenAPIConfig.model_validate(config)
                 accessor = OpenAPIAccessor(validated)
         except ValidationError as exc:

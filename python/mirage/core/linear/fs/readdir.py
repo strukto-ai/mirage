@@ -148,22 +148,27 @@ async def _list_members(
 async def _list_issues(
     accessor: LinearAccessor, match: ScopeMatch, entry: FileStat
 ) -> Listed:
+    keep = accessor.bodies.collector()
     issues = await list_team_issues(
         accessor, match.slots["team_id"], match.limit
     )
     rows = []
     for issue in issues:
+        name = issue_dirname(issue)
+        value = normalize_issue(issue)
+        body = json_bytes(value)
+        keep(f"{match.vfs_path.rstrip('/')}/{name}/issue.json", body)
         extra: dict[str, Any] = {
             "issue_key": issue.get("identifier"),
-            "json_size": len(json_bytes(normalize_issue(issue))),
+            "json_size": len(body),
         }
         if accessor.capped():
             extra["unsearched"] = unsearched_text(
-                normalize_issue(issue).items(), SEARCHED_FIELDS
+                value.items(), SEARCHED_FIELDS
             )
         rows.append(
             ISSUE(
-                issue_dirname(issue),
+                name,
                 issue["id"],
                 modified=issue.get("updatedAt"),
                 extra=extra,
@@ -179,13 +184,18 @@ async def _list_issue(
     # comments.jsonl costs the one bounded comments call, paid only when
     # this directory is entered.
     issue_id = match.slots["issue_id"]
+    issue_key = entry.extra.get("issue_key")
+    keep = accessor.bodies.collector()
     comments = await list_issue_comments(accessor, issue_id)
     rendered = [
-        normalize_comment(
-            comment, issue_id=issue_id, issue_key=entry.extra.get("issue_key")
-        )
+        normalize_comment(comment, issue_id=issue_id, issue_key=issue_key)
         for comment in comments
     ]
+    body = jsonl_bytes_by_created_at(rendered)
+    # The issue key on a cached directory can predate this command.
+    folder = match.vfs_path.rstrip("/")
+    if issue_key and accessor.bodies.find(f"{folder}/issue.json") is not None:
+        keep(f"{folder}/comments.jsonl", body)
     comments_time = max(
         (row.get("updated_at") or "" for row in rendered), default=""
     )
@@ -199,7 +209,7 @@ async def _list_issue(
         COMMENTS(
             "comments.jsonl",
             issue_id,
-            size=len(jsonl_bytes_by_created_at(rendered)),
+            size=len(body),
             modified=comments_time or entry.modified,
         ),
     ]

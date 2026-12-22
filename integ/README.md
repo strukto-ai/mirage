@@ -393,9 +393,10 @@ Each entry names a `method` and `path`. A case can also pin the complete
 `variables`. Requests to different paths can race, so only calls to the same
 method and path must keep their order. An empty list forbids any call.
 The runners use the simulator's recorder for targets with fault support.
-The Cloudflare runner records Linear requests at the simulator too. It keeps
-warm caches between commands, so the cold project listing runs first,
-before any other case can cache the team lookup.
+Cloudflare records requests against the same simulator run and tenant as
+the mount for Airtable, GitHub, Google Workspace, Linear, Notion, Slack and
+Trello. Cold request checks use a fresh workspace. `gm_cold_cat_headers` runs
+first on every host so its budget includes the initial token exchange.
 For Jaeger and Langfuse they observe the HTTP clients talking to the seeded
 servers. See `cli/linear.json` and `vfs/observability/langfuse/datasets.json`.
 
@@ -916,9 +917,11 @@ node battery: stat checks, faults, decisions, fresh reads and capacity are
 skipped and
 counted, and so is a target whose sessions layer inline permissions onto a
 default profile (`ram-commands`), since the API takes a session's profile by
-name. A `clear_cache` case runs warm, so the write it makes still lands; the
-few that check a size a warm cache already knows are named in `cloudflare/run.ts`
-and counted apart, and any other `clear_cache` failure fails the run.
+name. The API has no cache flush. For `clear_cache` cases with request counts
+or first-read size checks (`COLD_SIZE` in `cloudflare/run.ts`), the runner
+opens a temporary workspace on the same simulator data. These reads must be
+independent of earlier session and RAM state. Other cases keep the target
+workspace so later commands see their writes. Any mismatch fails the run.
 Run it locally with `cd integ && pnpm exec tsx cloudflare/run.ts`, optionally naming
 target ids, after building TypeScript.
 CI names two groups a job (`--group gdrive --group ram`): each runs on a worker

@@ -18,6 +18,7 @@ from contextlib import aclosing
 from mirage.accessor.notion import NotionAccessor
 from mirage.core.hierarchy.fs.read import make_read
 from mirage.core.hierarchy.scope import ScopeMatch
+from mirage.core.notion.constants import MAX_PAGE_SIZE
 from mirage.core.notion.normalize import (
     normalize_data_source,
     normalize_database,
@@ -100,7 +101,11 @@ async def _rows_jsonl(
 ) -> AsyncGenerator[bytes, None]:
     if limit is not None and limit <= 0:
         return
-    pages = query_data_source_pages(accessor, match.slots["data_source_id"])
+    pages = query_data_source_pages(
+        accessor,
+        match.slots["data_source_id"],
+        page_size=limit if limit is not None else MAX_PAGE_SIZE,
+    )
     async with aclosing(pages):
         async for page in pages:
             rows = [row for row in page if row.get("object") == "page"]

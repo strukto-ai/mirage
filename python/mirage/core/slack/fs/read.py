@@ -53,9 +53,13 @@ async def _read_chat(
 ) -> bytes:
     await guard_day(accessor, match, path.virtual)
     channel_id = day_channel_id(path, entry, parent)
+    day = match.slots["day"]
+    body = accessor.bodies.find(f"{channel_id}/{day}")
+    if body is not None:
+        return body
     with refusals_denied(path):
         return await get_history_jsonl(
-            accessor, channel_id, match.slots["day"], accessor.time_range
+            accessor, channel_id, day, accessor.time_range
         )
 
 

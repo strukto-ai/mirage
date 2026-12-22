@@ -135,6 +135,7 @@ async def test_stream_and_full_read_preserve_rendered_bytes(
     assert b"".join(chunks) == EXPECTED
     assert len(chunks) == 2
     assert len(replies.calls) == 3
+    assert all(call["page_size"] == 100 for call in replies.calls)
 
 
 @pytest.mark.asyncio
@@ -152,6 +153,9 @@ async def test_first_lines_render_only_the_requested_rows(
         EXPECTED.splitlines(keepends=True)[: prefix["n"]]
     )
     assert len(replies.calls) == prefix["requests"]
+    assert all(
+        call["page_size"] == min(100, prefix["n"]) for call in replies.calls
+    )
     assert normalize.call_count == prefix["rows"]
 
 

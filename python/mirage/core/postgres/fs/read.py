@@ -16,8 +16,6 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
-import orjson
-
 from mirage.accessor.postgres import PostgresAccessor
 from mirage.core.hierarchy.fs.read import make_read, per_kind
 from mirage.core.hierarchy.scope import ScopeMatch
@@ -29,6 +27,7 @@ from mirage.core.postgres._schema_json import (
 from mirage.core.postgres.fs.readdir import entity_guard
 from mirage.core.postgres.scope import detect_scope
 from mirage.core.postgres.semantic import build_entity_semantic_json
+from mirage.core.render.json import json_bytes
 from mirage.errors.fs import efbig
 from mirage.types import FileStat, PathSpec
 
@@ -45,7 +44,7 @@ async def _read_database_json(
     parent: FileStat | None,
 ) -> bytes:
     doc = await build_database_json(accessor)
-    return orjson.dumps(doc, option=orjson.OPT_INDENT_2)
+    return json_bytes(doc)
 
 
 async def _read_entity_schema(
@@ -61,7 +60,7 @@ async def _read_entity_schema(
         match.slots["entity"],
         _entity_kind(match),
     )
-    return orjson.dumps(doc, option=orjson.OPT_INDENT_2)
+    return json_bytes(doc)
 
 
 async def _read_entity_semantic(
@@ -77,7 +76,7 @@ async def _read_entity_semantic(
         match.slots["entity"],
         _entity_kind(match),
     )
-    return orjson.dumps(doc, option=orjson.OPT_INDENT_2)
+    return json_bytes(doc)
 
 
 async def _read_entity_rows(

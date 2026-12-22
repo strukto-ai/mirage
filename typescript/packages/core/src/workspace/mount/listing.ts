@@ -65,6 +65,28 @@ export async function keepListing(
   seedsCurrent?: () => boolean,
 ): Promise<string[]> {
   const listing = listed instanceof DirListing ? listed : new DirListing({ entries: listed })
+  const accepted = await publishListing(index, key, listing, refill, seedsCurrent)
+  const stem = key === '/' ? '' : key
+  if (!accepted && fetched !== undefined) {
+    const named = new Map(listing.entries.map((row) => [`${stem}/${row.name}`, row]))
+    const complete = !listing.partial && !listing.window
+    for (const child of [...fetched.keys()]) {
+      const row = named.get(child)
+      if (row !== undefined) fetched.set(child, row)
+      else if (complete) fetched.delete(child)
+    }
+  }
+  return listing.entries.map((row) => `${stem}/${row.name}`)
+}
+
+/** Publish a listing and its seeds, returning false if the fetch was retired. */
+export async function publishListing(
+  index: IndexCacheStore,
+  key: string,
+  listing: DirListing,
+  refill: string | null,
+  seedsCurrent?: () => boolean,
+): Promise<boolean> {
   const rows: [string, FileStat][] = listing.entries.map((row) => [row.name, row])
   if (refill !== null) {
     const accepted = await index.refillDir(key, rows, refill, null, {
@@ -72,19 +94,7 @@ export async function keepListing(
       window: listing.window,
       version: listing.version,
     })
-    if (accepted === null) {
-      const stem = key === '/' ? '' : key
-      if (fetched !== undefined) {
-        const named = new Map(listing.entries.map((row) => [`${stem}/${row.name}`, row]))
-        const complete = !listing.partial && !listing.window
-        for (const child of [...fetched.keys()]) {
-          const row = named.get(child)
-          if (row !== undefined) fetched.set(child, row)
-          else if (complete) fetched.delete(child)
-        }
-      }
-      return listing.entries.map((row) => `${stem}/${row.name}`)
-    }
+    if (accepted === null) return false
   } else if (listing.partial) await index.setPartialDir(key, rows)
   else await index.setDir(key, rows, null, { window: listing.window, version: listing.version })
   const stem = key === '/' ? '' : key
@@ -98,7 +108,7 @@ export async function keepListing(
       await index.refillDir(folder, seeded, refill, null, options, seedsCurrent)
     else await index.refillDir(folder, seeded, refill, null, options)
   }
-  return listing.entries.map((row) => `${stem}/${row.name}`)
+  return true
 }
 
 /**

@@ -79,7 +79,7 @@ describe('S3VFS credential redaction', () => {
     })
     const provider = res.accessor.config.httpAgentProvider
     expect(provider).toBeTypeOf('function')
-    const agents = provider?.()
+    const agents = await provider?.()
     expect(agents?.httpAgent).toBeInstanceOf(HttpProxyAgent)
     expect(agents?.httpsAgent).toBeInstanceOf(HttpsProxyAgent)
     const serialized = JSON.stringify(await res.getState())
@@ -88,10 +88,10 @@ describe('S3VFS credential redaction', () => {
     expect(serialized).toContain('<REDACTED>')
   })
 
-  it('hands out fresh agents per call so a per-op destroy() cannot cross ops', () => {
+  it('hands out fresh agents per call so a per-op destroy() cannot cross ops', async () => {
     const res = new S3VFS({ bucket: 'b', proxy: 'http://localhost:8080' })
-    const first = res.accessor.config.httpAgentProvider?.()
-    const second = res.accessor.config.httpAgentProvider?.()
+    const first = await res.accessor.config.httpAgentProvider?.()
+    const second = await res.accessor.config.httpAgentProvider?.()
     expect(first?.httpAgent).not.toBe(second?.httpAgent)
     expect(first?.httpsAgent).not.toBe(second?.httpsAgent)
   })

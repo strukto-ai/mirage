@@ -14,11 +14,13 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SlackAccessor } from '../../../accessor/slack.ts'
+import { commandScope } from '../../../cache/index/scope.ts'
 import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
 import { HISTORY, SlackWorkspace, USER as INFO } from '../../../../tests/core/slack/workspace.ts'
 import { follow, read, batchRead, readStream } from './read.ts'
+import { readdir } from './readdir.ts'
 
 let origin = ''
 let workspace: SlackWorkspace
@@ -72,6 +74,20 @@ const BLOB = new FileStat({
 })
 
 describe('read jsonl branch', () => {
+  it('reuses the day listing for chat only within the command', async () => {
+    const accessor = workspace.accessor()
+    const day = '/channels/general__C1/2025-11-03'
+    const chat = spec(`${day}/chat.jsonl`)
+    const row = dayRow('C1')
+    const first = await commandScope(async () => {
+      await readdir(accessor, spec(day), row)
+      return read(accessor, chat, null, row)
+    })
+    expect(await workspace.run.params('GET', HISTORY)).toHaveLength(1)
+    expect(await commandScope(() => read(accessor, chat, null, row))).toEqual(first)
+    expect(await workspace.run.params('GET', HISTORY)).toHaveLength(2)
+  })
+
   it('reads channel jsonl bytes through the channel its day carries', async () => {
     const out = await read(
       workspace.accessor(),

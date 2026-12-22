@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
+import { soleCommandStarted } from '../cache/index/scope.ts'
 import { ReadPolicy, type ReadSpec } from '../types.ts'
 
 /**
@@ -27,14 +29,14 @@ import { ReadPolicy, type ReadSpec } from '../types.ts'
  * Mirrors Python's `ResponseCache`.
  */
 export class ResponseCache<K, V> {
-  private readonly answers = new Map<K, { expires: number | null; value: V }>()
-  private generation = 0
+  protected readonly answers = new Map<K, { expires: number | null; value: V }>()
+  protected generation = 0
 
   /**
    * @param ttl seconds an answer is kept, before any mount governs it; null
    *   keeps it until cleared, 0 keeps nothing.
    */
-  constructor(private ttl: number | null = null) {}
+  constructor(protected ttl: number | null = null) {}
 
   /**
    * Keep answers no longer than a mount's read policy allows. A client
@@ -57,25 +59,78 @@ export class ResponseCache<K, V> {
    */
   async get(key: K, fetch: () => Promise<V>): Promise<V> {
     if (this.ttl !== null && this.ttl <= 0) return fetch()
-    const now = Date.now()
-    const kept = this.answers.get(key)
-    if (kept !== undefined && (kept.expires === null || now < kept.expires)) return kept.value
+    const kept = this.kept(key)
+    if (kept !== undefined) return kept.value
     const generation = this.generation
     const value = await fetch()
     // A clear while the service answered may be for the very write this
     // answer predates, so it is handed back but not kept.
-    if (generation === this.generation) {
-      this.answers.set(key, {
-        expires: this.ttl === null ? null : Date.now() + this.ttl * 1000,
-        value,
-      })
-    }
+    if (generation === this.generation) this.keep(key, value)
     return value
+  }
+
+  protected kept(key: K): { value: V } | undefined {
+    const kept = this.answers.get(key)
+    if (kept !== undefined && (kept.expires === null || Date.now() < kept.expires)) return kept
+    return undefined
+  }
+
+  protected keep(key: K, value: V): void {
+    this.answers.set(key, {
+      expires: this.ttl === null ? null : Date.now() + this.ttl * 1000,
+      value,
+    })
   }
 
   /** Drop every kept answer, and any answer still on its way. */
   clear(): void {
     this.generation += 1
     this.answers.clear()
+  }
+}
+
+const MAX_FILES = 64
+const MAX_BYTES = 64 * 1024
+
+/** Small files already rendered to size a listing, for one command. Register
+ * with the accessor to honor fresh mounts and cache invalidation. */
+export class ListingBodies extends ResponseCache<string, Uint8Array> {
+  private started: number | null = null
+  private size = 0
+
+  constructor() {
+    super(LISTING_TRUST_WINDOW)
+  }
+
+  override clear(): void {
+    super.clear()
+    this.size = 0
+  }
+
+  /** Capture the generation before fetching a listing. */
+  collector(): (key: string, body: Uint8Array) => void {
+    const started = soleCommandStarted()
+    if (started === null || this.ttl === 0) return () => undefined
+    if (this.started !== started) {
+      this.clear()
+      this.started = started
+    }
+    const generation = this.generation
+    return (key, body) => {
+      if (generation !== this.generation) return
+      this.size -= this.answers.get(key)?.value.byteLength ?? 0
+      this.answers.delete(key)
+      if (this.answers.size < MAX_FILES && this.size + body.byteLength <= MAX_BYTES) {
+        this.keep(key, new Uint8Array(body))
+        this.size += body.byteLength
+      }
+    }
+  }
+
+  /** Read a body from this command's listing, if still trusted. */
+  find(key: string): Uint8Array | undefined {
+    const started = soleCommandStarted()
+    if (started === null || this.started !== started) return undefined
+    return this.kept(key)?.value.slice()
   }
 }

@@ -98,9 +98,9 @@ import {
 import type { OpRecord } from '../../observe/record.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { NOT_FOUND_STATUS } from '../../shell/constants.ts'
-import type { DirListing } from '../../types.ts'
 import {
   DEFAULT_READ_SPEC,
+  DirListing,
   FileChangeKind,
   type FileEntry,
   type FileRead,
@@ -169,6 +169,7 @@ import {
   keepListing,
   keepTree,
   keptWalk,
+  publishListing,
   storedPrefix,
   storedWalk,
   unprovenMiss,
@@ -1549,7 +1550,8 @@ export class MountEntry {
    * Mirrors Python's `_stored_row`.
    */
   private async storedRow(index: IndexCacheStore, key: string): Promise<FileStat | null> {
-    return this.whole(await index.storedStat(key, (folder) => this.proves(index, folder)))
+    const row = await index.storedStat(key, (folder) => this.proves(index, folder))
+    return row === null ? null : this.vfs.listedStat(row)
   }
 
   /**
@@ -1692,15 +1694,50 @@ export class MountEntry {
   }
 
   /**
-   * One level of a subtree read: the directory's listing, as `readdir`
-   * answers it, each child keyed by its name with the row its `stat` answers
-   * from that listing. Null where a stat does not come from the listing: a
-   * mount that keeps none, or whose index keeps no listing live (a zero ttl),
-   * one under `read: fresh`, whose stats check the backend, a listing the
-   * index does not hold live once listed, and a child whose row a stat would
-   * finish (`whole`). A listing cut at the walk's limit answers for the
-   * children it names, as their stats do. Mirrors Python's `_level`.
+   * Answer one zero-TTL walk from its own readdir, subject to the usual
+   * invalidation fence. Mirrors Python's `_listed_level`.
    */
+  private async listedLevel(
+    scope: PathSpec,
+    index: IndexCacheStore,
+    listed: readonly FileStat[] | DirListing,
+    refill: string | null,
+    generation?: number,
+  ): Promise<Map<string, FileStat> | string[] | null> {
+    const listing = listed instanceof DirListing ? listed : new DirListing({ entries: listed })
+    const found = new Map<string, FileStat>()
+    for (const row of listing.entries) {
+      if (
+        row.name === '' ||
+        row.name === '.' ||
+        row.name === '..' ||
+        row.name.includes('/') ||
+        found.has(row.name)
+      )
+        return null
+      found.set(row.name, row)
+    }
+    const reusable =
+      !listing.partial &&
+      !listing.window &&
+      listing.entries.every((row) => this.vfs.listedStat(row) !== null)
+    const accepted = await publishListing(
+      index,
+      indexKey(this.prefix, scope),
+      listing,
+      refill,
+      () => this.cacheManager?.generation === generation,
+    )
+    if (!accepted) return null
+    if (!reusable) {
+      // Keep the single listing, but let the dispatcher stat each child.
+      const base = rstripSlash(scope.virtual)
+      return Array.from(found.keys(), (name) => `${base}/${name}`)
+    }
+    return found
+  }
+
+  /** Answer a walk from a live listing and its complete child stats. */
   private async level(
     virtual: string,
     limit: number | undefined,
@@ -1708,14 +1745,13 @@ export class MountEntry {
     access?: SessionAccess,
   ): Promise<Map<string, FileStat> | null> {
     const index = this.index
-    if (!this.lists || this.read.policy === ReadPolicy.FRESH || index.ttl <= 0) return null
     if (limit !== undefined && !this.namesOnly) {
       const key = indexKey(this.prefix, this.scope(virtual))
       const cached = await this.use(() =>
         indexLock(index, key, () => index.storedTree(key, limit, true)),
       )
       if (cached !== null) {
-        for (const row of cached.values()) if (this.whole(row) === null) return null
+        for (const row of cached.values()) if (this.vfs.listedStat(row) === null) return null
         return cached
       }
     }
@@ -1736,9 +1772,10 @@ export class MountEntry {
     const rows = await index.getMany(names)
     const found = new Map<string, FileStat>()
     for (const child of names) {
-      const row = live.has(child) ? this.whole(rows.get(child) ?? null) : null
-      if (row === null) return null
-      found.set(child.slice(child.lastIndexOf('/') + 1), row)
+      const row = live.has(child) ? rows.get(child) : null
+      const stat = row == null ? null : this.vfs.listedStat(row)
+      if (stat === null) return null
+      found.set(child.slice(child.lastIndexOf('/') + 1), stat)
     }
     return found
   }
@@ -1852,23 +1889,6 @@ export class MountEntry {
   }
 
   /**
-   * A stored row that answers a stat whole, null for one the backend must
-   * finish: a file with no size, on a VFS whose stat sizes every file (chroma
-   * sizes a folder's pages on its first stat). Mirrors Python's `_whole`.
-   */
-  private whole(row: FileStat | null): FileStat | null {
-    if (
-      row !== null &&
-      row.size === null &&
-      row.type === FileType.FILE &&
-      this.vfs.sizesAlwaysKnown
-    ) {
-      return null
-    }
-    return row
-  }
-
-  /**
    * Whether a kept listing vouches for its children's names only. A folder's
    * version moves when its names change, not when a child is edited in place,
    * so under `fresh` a mount whose listings are checked by folder answers a
@@ -1912,13 +1932,24 @@ export class MountEntry {
     kwargs: OpKwargs = {},
     access?: SessionAccess,
   ): Promise<unknown> {
-    if (name === 'read_tree' && kwargs.level === true) {
-      return this.level(
-        scope.virtual,
-        kwargs.limit as number | undefined,
-        kwargs[WALK_REMAINING_DEPTH],
-        access,
-      )
+    const level = name === 'read_tree' && kwargs.level === true
+    if (level) {
+      if (!this.lists || this.read.policy === ReadPolicy.FRESH) return null
+      const limit = kwargs.limit as number | undefined
+      const advice = kwargs[WALK_REMAINING_DEPTH]
+      if (this.index.ttl > 0) return this.level(scope.virtual, limit, advice, access)
+      // Only a sole writer can invalidate held rows for every change.
+      // A separate writer can replace a child after readdir returns.
+      if (this.revisions.size > 0 || !this.vfs.soleWriter || this.vfs.listingStatVersion() === null)
+        return null
+      // Keep the normal listing lock and limits, returning the fetched
+      // rows to this walk even when the index expires them immediately.
+      name = 'readdir'
+      args = []
+      kwargs = {
+        ...(limit === undefined ? {} : { limit }),
+        ...(advice === undefined ? {} : { [WALK_REMAINING_DEPTH]: advice }),
+      }
     }
     const named = kwargs.filetype === undefined ? getExtension(scope.virtual) : kwargs.filetype
     const filetype =
@@ -1962,7 +1993,7 @@ export class MountEntry {
           found = await this.handedFor(name, scope, null, index)
           stored = await this.stored(name, scope, index)
         }
-        if (stored !== null) return stored
+        if (stored !== null) return level ? null : stored
       }
       for (const call of levels) {
         const refill =
@@ -1979,6 +2010,15 @@ export class MountEntry {
         const result = await this.run(name, call, scope, args, kwargs, index, found)
         found = null
         if (result === null || result === undefined) continue
+        if (level) {
+          return this.listedLevel(
+            scope,
+            index,
+            result as readonly FileStat[] | DirListing,
+            refill,
+            generation,
+          )
+        }
         if (name === 'search_files') {
           const memory =
             searchBudget instanceof BatchCollector ? searchBudget : new BatchCollector()

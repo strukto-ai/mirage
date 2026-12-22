@@ -565,7 +565,8 @@ export async function runCase(
     out,
     err,
     elapsed,
-    rss: base === null || probe === undefined ? null : (probe.peak(c.id) - base) / MIB,
+    // A command that needs no new memory can read a little below its baseline.
+    rss: base === null || probe === undefined ? null : Math.max(0, probe.peak(c.id) - base) / MIB,
     checkOut,
     notes: [
       ...undecodable({ stdout: result.stdout, stderr: result.stderr }),

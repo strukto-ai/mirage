@@ -1,5 +1,5 @@
 {
- "baseline": 694,
+ "baseline": 693,
  "modules": {
   "commands/cli/builtin/ast_grep/engine": {
    "typescript_only": {
@@ -238,9 +238,17 @@
     "_undisturbed": "Runs an undo to its end before a task's cancellation reaches the caller; an asyncio task can be cancelled between two awaited steps, while a JavaScript promise runs on, so landThenRetire has nothing to hold back."
    }
   },
+  "accessor/graphql": {
+   "python_only": {
+    "MAX_DEPTH": "How deep a reply may nest: Pydantic writes the Python server's answers and stops at 255 levels, where TypeScript's JSON.stringify has no such limit.",
+    "_finite": "Refuses NaN and a number past a double while json.loads reads them; JSON.parse refuses the first and JSON.stringify writes the second as null.",
+    "SURROGATE_ESCAPE": "Finds the replies _parsed must check for a lone surrogate, which TypeScript's JSON.stringify escapes.",
+    "_parsed": "Python's json.loads takes numbers, surrogates and nesting its own writers then fail on; TypeScript's JSON.parse and JSON.stringify agree."
+   }
+  },
   "core/render/json": {
    "python_only": {
-    "ecma_numbers": "orjson writes a float its own way; TypeScript's JSON.stringify already spells each number as ECMAScript does.",
+    "_stringify": "The recursive half of stringify. TypeScript calls JSON.stringify itself; Python spells it out, since json.dumps writes a float its own way and takes no hook for one.",
     "ecma_json_text": "TypeScript writes this text with JSON.stringify itself. Python spells it out so stored values and bridge answers count the same bytes on both hosts, and so a key that is not a string, a number that is not finite or a lone surrogate is refused or escaped as JSON.stringify does.",
     "_ecma_text": "The recursive half of ecma_json_text. TypeScript writes this text with JSON.stringify itself. Python spells it out so stored values and bridge answers count the same bytes on both hosts, and so a key that is not a string, a number that is not finite or a lone surrogate is refused or escaped as JSON.stringify does.",
     "_SURROGATE": "The lone surrogates ecma_json_text escapes, as JSON.stringify does."

@@ -15,6 +15,8 @@
 import { commandScope } from '@struktoai/mirage-core/cache/index/scope'
 import { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
 import { sizeOf } from '@struktoai/mirage-core/core/redis/fs/capacity'
+import { mountView } from '@struktoai/mirage-core/commands/builtin/utils/links'
+import { dispatchedReadTree, treeWalk } from '@struktoai/mirage-core/workspace/planner/walk'
 import { MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -65,6 +67,81 @@ describe.skipIf(skip)('RedisVFS as mount', () => {
     const entries = await commandScope(() => vfs.readTree(PathSpec.fromStrPath('/a'), { limit: 2 }))
     expect(entries?.has('new')).toBe(true)
     expect(scans.mock.lastCall).toEqual(['/a/'])
+  })
+
+  it('checks inferred Redis directories on a walk', async () => {
+    await vfs.store.setFile('/missing/note', new Uint8Array([1]))
+    await vfs.store.addDir('/real')
+    await vfs.store.setFile('/real/note', new Uint8Array([1]))
+    const rows = await vfs.readdir(PathSpec.fromStrPath('/'))
+    expect(rows.map((row) => row.name)).toEqual(['missing', 'real'])
+    await expect(vfs.stat(PathSpec.fromStrPath('/missing'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+
+    const scans = vi.spyOn(vfs.store, 'scanPaths')
+    const dirs = await ws.shell('find /data -maxdepth 1 -type d')
+    expect(scans.mock.calls).toEqual([['/']])
+    expect(dirs.exitCode).toBe(0)
+    expect(DEC.decode(dirs.stdout)).toBe('/data\n/data/real\n')
+  })
+
+  it('prefers a stored directory to a file at the same path', async () => {
+    await vfs.store.setFile('/both', new Uint8Array([1]))
+    await vfs.store.addDir('/both')
+    const root = PathSpec.fromStrPath('/')
+    const directory = await vfs.stat(PathSpec.fromStrPath('/both'))
+
+    const scanPaths = vfs.store.scanPaths.bind(vfs.store)
+    const scan = vi.spyOn(vfs.store, 'scanPaths').mockImplementation(async function* (prefix) {
+      const entries: [string, boolean][] = []
+      for await (const entry of scanPaths(prefix)) entries.push(entry)
+      yield* entries.reverse()
+    })
+    expect(await vfs.readdir(root)).toEqual([directory])
+    expect(await vfs.readTree(root, { limit: 1 })).toEqual(new Map([['both', directory]]))
+    scan.mockRestore()
+
+    // A descendant implies a folder but cannot override a stored file.
+    await vfs.store.setFile('/leaf', new Uint8Array([1]))
+    await vfs.store.setFile('/leaf/note', new Uint8Array([1]))
+    const leaf = await vfs.stat(PathSpec.fromStrPath('/leaf'))
+    expect(await vfs.readdir(root)).toEqual([directory, leaf])
+    const dirs = await ws.shell('find /data -maxdepth 1 -type d')
+    expect(dirs.exitCode).toBe(0)
+    expect(DEC.decode(dirs.stdout)).toBe('/data\n/data/both\n')
+  })
+
+  it('distinguishes an empty file from a key deleted after scanning', async () => {
+    await vfs.store.setFile('/empty', new Uint8Array())
+    await vfs.store.setFile('/gone', new Uint8Array([1]))
+    const statMany = vfs.store.statMany.bind(vfs.store)
+    vi.spyOn(vfs.store, 'statMany').mockImplementationOnce(async (paths) => {
+      await vfs.store.delFile('/gone')
+      return statMany(paths)
+    })
+
+    const result = await ws.shell('rg --max-depth 1 --files /data')
+    expect(DEC.decode(result.stdout)).toBe('/data/empty\n')
+    expect(result.exitCode).toBe(2)
+    expect(DEC.decode(result.stderr)).toContain('/data/gone: No such file or directory')
+  })
+
+  it('observes external Redis writes after listing', async () => {
+    await vfs.store.setFile('/a', new Uint8Array(3))
+    const files = ws.vfs
+    const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+    const [readdir, stat] = treeWalk(
+      readTree,
+      (path) => files.readdir(path),
+      (path) => files.stat(path),
+      false,
+    )
+    expect(await readdir(PathSpec.fromStrPath('/data'))).toEqual(['/data/a'])
+
+    // A writer outside this workspace does not update its change counter.
+    await vfs.store.setFile('/a', new Uint8Array(5))
+    expect((await stat(PathSpec.fromStrPath('/data/a'))).size).toBe(5)
   })
 
   it('tee writes to Redis then cat reads it back', async () => {

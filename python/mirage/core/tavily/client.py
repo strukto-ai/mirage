@@ -25,12 +25,11 @@ from contextlib import aclosing
 from typing import Any
 
 import aiohttp
-import orjson
 
 from mirage.accessor.tavily import TavilyAccessor
 from mirage.core.api.client import ReadMode, api_request, api_stream
 from mirage.core.api.errors import ApiError
-from mirage.core.render.json import ecma_numbers, number_text
+from mirage.core.render.json import number_text, stringify
 from mirage.core.tavily.constants import CLIENT_SOURCE, KEYLESS_CLIENT_SOURCE
 from mirage.types import JsonValue
 from mirage.vfs.secrets import reveal_secret
@@ -75,7 +74,7 @@ def compact_json(value: JsonValue) -> str:
     Args:
         value (JsonValue): a decoded JSON value.
     """
-    return orjson.dumps(ecma_numbers(value)).decode()
+    return stringify(value)
 
 
 def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:

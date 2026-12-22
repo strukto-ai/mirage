@@ -15,11 +15,9 @@
 import json
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from json.encoder import encode_basestring
 from typing import Any
-
-import orjson
 
 _SURROGATE = re.compile("[\ud800-\udfff]")
 
@@ -149,19 +147,70 @@ def _ecma_text(value: Any, inside: tuple[int, ...]) -> str:
     return "{" + ",".join(parts) + "}"
 
 
-def _compact_value_text(value: Any) -> str:
-    if isinstance(value, dict):
-        items = (
-            f"{compact_json_text(str(key))}:{_compact_value_text(item)}"
-            for key, item in value.items()
+def stringify(
+    value: Any,
+    indent: int = 0,
+    default: Callable[[Any], str] | None = None,
+) -> str:
+    """Render a value as ECMAScript's ``JSON.stringify(value, null, indent)``
+    does: each float as ``number_text`` spells it, one that is not finite
+    as ``null``, and a lone surrogate escaped. ``ecma_json_text`` is the
+    strict form, which refuses what this writes as ``null``.
+
+    Args:
+        value (Any): a decoded JSON value, a row among them.
+        indent (int): spaces a level, 0 for one line with no spaces.
+        default (Callable[[Any], str] | None): the text of a value JSON
+            has no type for, which is a TypeError without one.
+    """
+    text = _stringify(value, default, "\n" if indent else "", " " * indent)
+    # Only a lone surrogate fails to encode, and encoding finds one far
+    # sooner than the pattern does over a long text.
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        # UTF-16 joins the two halves of a pair, so what is left is lone.
+        text = text.encode("utf-16-le", "surrogatepass").decode(
+            "utf-16-le", "surrogatepass"
         )
-        return "{" + ",".join(items) + "}"
-    if isinstance(value, list):
-        return (
-            "[" + ",".join(_compact_value_text(item) for item in value) + "]"
-        )
+        return _SURROGATE.sub(lambda one: f"\\u{ord(one.group()):04x}", text)
+    return text
+
+
+def _stringify(
+    value: Any,
+    default: Callable[[Any], str] | None = None,
+    line: str = "",
+    step: str = "",
+) -> str:
+    if isinstance(value, str):
+        return encode_basestring(value)
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return int.__repr__(value)
     if isinstance(value, float):
         return number_text(value)
+    inner = line + step
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+        colon = ": " if line else ":"
+        items = [
+            f"{encode_basestring(str(key))}{colon}"
+            f"{_stringify(item, default, inner, step)}"
+            for key, item in value.items()
+        ]
+        return "{" + inner + ("," + inner).join(items) + line + "}"
+    if isinstance(value, list) or type(value) is tuple:
+        if not value:
+            return "[]"
+        items = [_stringify(item, default, inner, step) for item in value]
+        return "[" + inner + ("," + inner).join(items) + line + "]"
+    if default is not None:
+        return encode_basestring(default(value))
     return compact_json_text(value)
 
 
@@ -181,23 +230,7 @@ def value_text(value: Any) -> str:
     """
     if isinstance(value, str):
         return value
-    return _compact_value_text(value)
-
-
-def ecma_numbers(value: Any) -> Any:
-    """``value`` with each float as the text ``number_text`` spells, for
-    orjson to write numbers as TypeScript's ``JSON.stringify`` does.
-
-    Args:
-        value (Any): a decoded JSON value, a row among them.
-    """
-    if isinstance(value, float):
-        return orjson.Fragment(number_text(value).encode())
-    if isinstance(value, dict):
-        return {key: ecma_numbers(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [ecma_numbers(item) for item in value]
-    return value
+    return stringify(value)
 
 
 def jsonl_bytes(rows: Sequence[Mapping[str, Any]]) -> bytes:
@@ -212,7 +245,7 @@ def jsonl_bytes(rows: Sequence[Mapping[str, Any]]) -> bytes:
     """
     if not rows:
         return b""
-    lines = [_compact_value_text(row) for row in rows]
+    lines = [stringify(row) for row in rows]
     return ("\n".join(lines) + "\n").encode()
 
 

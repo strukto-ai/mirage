@@ -34,7 +34,7 @@ from mirage.core.ram.fs.unlink import unlink as _unlink
 from mirage.core.ram.fs.write import batch_write as _batch_write
 from mirage.core.ram.fs.write import write as _write
 from mirage.io.types import ByteSource
-from mirage.types import CapacityResult, FileStat, PathSpec, VFSName
+from mirage.types import CapacityResult, FileStat, FileType, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.capacity import storage_usage
 from mirage.vfs.constants import LOCAL_WALK_LIMIT
@@ -77,8 +77,21 @@ class RAMVFS(BaseVFS):
         files = self.accessor.store.files
         return files.held if isinstance(files, RAMFiles) else 0
 
+    @property
+    def listing_stat_version(self) -> int | None:
+        return (
+            0 if getattr(self.stat, "__func__", None) is RAMVFS.stat else None
+        )
+
     async def readdir(self, path: PathSpec) -> list[FileStat]:
         return await _readdir(self.accessor, path)
+
+    def listed_stat(self, row: FileStat) -> FileStat | None:
+        # A restored file can imply a missing parent in readdir. Only a
+        # directory present in the store has a link count from key_stat.
+        if row.type is FileType.DIRECTORY and row.nlink is None:
+            return None
+        return super().listed_stat(row)
 
     def read(
         self, path: PathSpec, offset: int = 0, size: int | None = None

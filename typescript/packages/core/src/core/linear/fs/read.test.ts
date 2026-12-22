@@ -14,10 +14,14 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
+import { commandScope } from '../../../cache/index/scope.ts'
+import { FileStat, FileType, PathSpec } from '../../../types.ts'
 import { LinearVFS } from '../../../vfs/linear/linear.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import { LinearAccount } from '../../../../tests/core/linear/account.ts'
+import { ISSUE_DIR, LinearAccount } from '../../../../tests/core/linear/account.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
+import { read } from './read.ts'
+import { readdir } from './readdir.ts'
 
 let origin = ''
 let linear: LinearAccount
@@ -36,6 +40,25 @@ afterEach(async () => {
 })
 
 describe('linear read', () => {
+  it('reads comments with a current issue key even when the directory is older', async () => {
+    const accessor = linear.accessor()
+    const parent = new FileStat({
+      name: 'ENG-1__ISSUE1',
+      type: FileType.DIRECTORY,
+      extra: { issue_key: 'OLD-1' },
+    })
+    await commandScope(async () => {
+      await readdir(accessor, PathSpec.fromStrPath(`/${ISSUE_DIR}/`), parent)
+      const body = await read(
+        accessor,
+        PathSpec.fromStrPath(`/${ISSUE_DIR}/comments.jsonl`),
+        null,
+        parent,
+      )
+      expect(JSON.parse(new TextDecoder().decode(body))).toMatchObject({ issue_key: 'ENG-1' })
+    })
+  })
+
   // The teams listing drops a team `teamIds` leaves out, and the issue read
   // used to fetch straight by the id in the path: `cat` served an issue of a
   // team `ls` and `stat` both reported absent.

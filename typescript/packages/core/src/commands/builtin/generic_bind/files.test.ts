@@ -633,6 +633,33 @@ it('requests the whole stream only for readers that need EOF', async () => {
   expect(vfs.intent).toEqual([true, true, true, false, true, false, false, false, false])
 })
 
+class PagedRAM extends RAMVFS {
+  pulls = 0
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    return (await super.stat(path)).with({ size: null })
+  }
+
+  override async *read(path: PathSpec, handed?: Handed): AsyncIterable<Uint8Array> {
+    const data = await materialize(await super.read(path, handed))
+    for (let start = 0; start < data.byteLength; start += 4) {
+      this.pulls++
+      yield data.subarray(start, start + 4)
+    }
+  }
+}
+
+it('does not request another page to fill a closed pipe', async () => {
+  const vfs = new PagedRAM()
+  vfs.store.files.set('/f', ENC.encode('one\ntwo\n'))
+  const ws = new Workspace({ '/r': vfs })
+  open.push(ws)
+  const prefix = await ws.shell('cat /r/f | head -n 1')
+  expect([DEC.decode(prefix.stdout), prefix.exitCode, vfs.pulls]).toEqual(['one\n', 0, 1])
+  const whole = await ws.shell('cat /r/f | wc -l')
+  expect([DEC.decode(whole.stdout), whole.exitCode, vfs.pulls]).toEqual(['2\n', 0, 3])
+})
+
 class WindowedRAM extends RAMVFS {
   pipeCopies: string[] = []
   fetched = 0

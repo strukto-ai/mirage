@@ -236,6 +236,7 @@ async def _day_listing(
         channel_id (str): the channel or DM id.
         date_str (str): the day, ``YYYY-MM-DD``.
     """
+    keep = accessor.bodies.collector()
     messages = await fetch_messages_for_day(
         accessor, channel_id, date_str, accessor.time_range
     )
@@ -273,12 +274,14 @@ async def _day_listing(
                     },
                 )
             )
+    body = jsonl_bytes(messages)
+    keep(f"{channel_id}/{date_str}", body)
     entries = [
         FileStat(
             name="chat.jsonl",
             type=FileType.FILE,
             content=ContentType.TEXT,
-            size=len(jsonl_bytes(messages)),
+            size=len(body),
             extra={"channel_id": channel_id},
         ),
         FileStat(

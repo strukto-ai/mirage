@@ -50,7 +50,7 @@ export async function searchFiles(
         `Nextcloud Files Search returned HTTP ${String(response.status)}, expected 207`,
       )
     }
-    const page = parsePage(await response.text(), target)
+    const page = await parsePage(await response.text(), target)
     const previousSize = entries.size
     for (const entry of page) if (!entries.has(entry.key)) entries.set(entry.key, entry)
     if (page.length > 0 && entries.size === previousSize) return null

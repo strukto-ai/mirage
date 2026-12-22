@@ -56,14 +56,20 @@ async def readdir(
     if not await store.has_dir(p):
         raise await readdir_error(virtual, p, store.has_file, store.has_dir)
     dir_prefix = p.rstrip("/") + "/"
-    seen: dict[str, bool] = {}
+    # None means only a descendant named this child. A direct file beats
+    # that hint, and a stored directory beats both, as in stat.
+    seen: dict[str, bool | None] = {}
     async for key, is_dir in _walk_paths(accessor, dir_prefix):
         remainder = key[len(dir_prefix) :]
         child, slash, _ = remainder.partition("/")
         if child:
             name = dir_prefix + child
-            seen[name] = seen.get(name, True) and (bool(slash) or is_dir)
-    return await key_stats(store, sorted(seen.items()))
+            if slash:
+                seen.setdefault(name, None)
+            else:
+                seen[name] = is_dir or seen.get(name) is True
+    keys = sorted((name, kind is not False) for name, kind in seen.items())
+    return await key_stats(store, keys)
 
 
 async def _walk_paths(
@@ -127,7 +133,7 @@ async def read_tree(
                     if walk is None or not base.startswith(walk[0]):
                         accessor.walks[scope] = (base, None)
                 return None
-            found[key] = is_dir
+            found[key] = is_dir or found.get(key, False)
         keys = sorted(found.items())
         dirs = {p, *(key for key, is_dir in keys if is_dir)}
     if any((key.rsplit("/", 1)[0] or "/") not in dirs for key, _ in keys):

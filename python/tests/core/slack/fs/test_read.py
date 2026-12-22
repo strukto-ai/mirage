@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import pytest
 
+from mirage.cache.index.scope import command_scope
 from mirage.core.render.json import jsonl_bytes
 from mirage.core.slack.fs.read import (
     batch_read,
@@ -25,6 +26,7 @@ from mirage.core.slack.fs.read import (
     read_range,
     read_stream,
 )
+from mirage.core.slack.fs.readdir import readdir
 from mirage.types import FileStat, FileType, PathSpec
 from tests.fixtures.slack_workspace import DOWNLOAD, HISTORY
 
@@ -81,6 +83,19 @@ async def test_read_jsonl(slack_workspace):
     ]
     [params] = await slack_workspace.run.params("GET", HISTORY)
     assert (params["channel"], params["oldest"]) == ("C1", "1762128000.000000")
+
+
+async def test_chat_reuses_its_day_listing_only_within_the_command(
+    slack_workspace,
+):
+    accessor = slack_workspace.accessor()
+    async with command_scope():
+        await readdir(accessor, spec(CHAT.rsplit("/", 1)[0]), DAY_ROW)
+        first = await read(accessor, spec(CHAT), CHAT_ROW, DAY_ROW)
+    assert len(await slack_workspace.run.params("GET", HISTORY)) == 1
+    async with command_scope():
+        assert await read(accessor, spec(CHAT), CHAT_ROW, DAY_ROW) == first
+    assert len(await slack_workspace.run.params("GET", HISTORY)) == 2
 
 
 async def test_read_file_blob(slack_workspace):

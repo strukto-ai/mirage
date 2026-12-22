@@ -17,7 +17,11 @@ from mirage.utils.clock import ManualClock
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.workspace import Workspace
 from mirage.workspace.mount import Mount
-from tests.e2e.s3_mock import MultiBucketSession, patch_s3_session
+from tests.e2e.s3_mock import (
+    MultiBucketSession,
+    _mock_s3_error,
+    patch_s3_session,
+)
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -144,6 +148,42 @@ async def test_recursive_walks_share_complete_index(counted_s3):
     found_text = await found.stdout_str()
     assert "a.txt" in found_text and "b.txt" in found_text
     assert counts == {}
+
+
+@pytest.mark.asyncio
+async def test_zero_ttl_walk_reports_a_denied_head_for_a_listed_file():
+    session = MultiBucketSession({"bucket": {"c.txt": b"v1"}})
+
+    def deny():
+        raise _mock_s3_error("AccessDenied", 403)
+
+    session._client.before("head_object", deny)
+    with patch_s3_session(session):
+        ws = Workspace({"/s3": _s3_vfs()}, index=IndexConfig(ttl=0))
+        try:
+            result = await ws.shell("find /s3 -maxdepth 1 -type f -size 2c")
+            assert result.exit_code == 1
+            assert result.stdout == b""
+            assert result.stderr == b"find: '/s3/c.txt': Permission denied\n"
+            assert session._client.calls["head_object"] == 1
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_zero_ttl_walk_checks_head_when_an_object_shares_a_prefix():
+    session = MultiBucketSession(
+        {"bucket": {"c.txt": b"file", "c.txt/child": b"nested"}}
+    )
+    with patch_s3_session(session):
+        ws = Workspace({"/s3": _s3_vfs()}, index=IndexConfig(ttl=0))
+        try:
+            result = await ws.shell("find /s3 -maxdepth 1 -type f -size 4c")
+            assert (result.exit_code, result.stdout) == (0, b"/s3/c.txt\n")
+            assert not result.stderr
+            assert session._client.calls["head_object"] == 1
+        finally:
+            await ws.close()
 
 
 @pytest.mark.asyncio
@@ -393,19 +433,22 @@ async def test_a_warm_long_listing_batches_its_rows(redis_prefix, rows):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "command,expected,window",
+    "command,large,expected,window",
     [
-        ("head -c 3", b"abc", "bytes=0-2"),
-        ("head -n 1 --bytes=4", b"abc\n", "bytes=0-3"),
-        ("head -c 3 -n 1 -z", b"abc\ndef\n", "bytes=0-65535"),
-        ("head -c -2", b"abc\nde", "bytes=0-65535"),
-        ("head -c 8", b"abc\ndef\n", "bytes=0-65535"),
+        ("head -c 3 /s3/log", False, b"abc", "bytes=0-2"),
+        ("head -n 1 --bytes=4 /s3/log", False, b"abc\n", "bytes=0-3"),
+        ("head -c 3 -n 1 -z /s3/log", False, b"abc\ndef\n", "bytes=0-65535"),
+        ("head -c -2 /s3/log", False, b"abc\nde", "bytes=0-65535"),
+        ("head -c 8 /s3/log", False, b"abc\ndef\n", "bytes=0-65535"),
+        ("head -c 64 /s3/log", True, b"abc\ndef\n" * 8, "bytes=0-63"),
+        ("cat /s3/log | head -c 64", True, b"abc\ndef\n" * 8, "bytes=0-65535"),
+        ("cat /s3/log | head", True, b"abc\ndef\n" * 5, "bytes=0-65535"),
     ],
 )
 async def test_s3_head_requests_only_the_selected_prefix(
-    command, expected, window
+    command, large, expected, window
 ):
-    data = b"abc\ndef\n"
+    data = b"abc\ndef\n" * 8 + b"x" * (128 * 1024) if large else b"abc\ndef\n"
     session = MultiBucketSession({"bucket": {"log": data}})
     client = session._client
     with (
@@ -414,7 +457,7 @@ async def test_s3_head_requests_only_the_selected_prefix(
     ):
         ws = Workspace({"/s3": (_s3_vfs(), MountMode.READ)})
         try:
-            result = await ws.shell(f"{command} /s3/log")
+            result = await ws.shell(command)
             assert await result.materialize_stdout() == expected
             assert (result.exit_code, await result.stderr_str()) == (0, "")
             assert counts == {"head": 1}

@@ -37,6 +37,7 @@ from mirage.view.types import (
     LinkView,
     MountRoot,
     MountView,
+    WalkRows,
     _DirectoryReadDepth,
 )
 from mirage.workspace.planner.constants import LISTINGS_HELD, WALK_ROWS
@@ -557,7 +558,12 @@ def _answerable(path: PathSpec) -> bool:
 
 def _cutoff(rows: dict[str, FileStat], limit: int | None) -> int | None:
     """Only a listing that reached its limit may omit rows."""
-    return limit if limit is not None and len(rows) >= limit else None
+    count = (
+        len(rows.names)
+        if isinstance(rows, WalkRows) and rows.names is not None
+        else len(rows)
+    )
+    return limit if limit is not None and count >= limit else None
 
 
 def _needs_more(cutoff: int | None, limit: int | None) -> bool:
@@ -990,7 +996,11 @@ async def _level(
         return None
     if found is None:
         return None
-    rows: dict[str, FileStat] = {}
+    if isinstance(found, WalkRows) and found.names is not None:
+        return found, found.names, _cutoff(found, limit)
+    rows: dict[str, FileStat] = (
+        WalkRows({}, found.current) if isinstance(found, WalkRows) else {}
+    )
     names: dict[str, None] | None = None
     for key, row in found.items():
         slash = key.find("/")
@@ -1172,7 +1182,9 @@ def tree_walk(
             if level is not None and _needs_more(level[2], limit):
                 level = await _level(read_tree, path, limit, remaining_depth)
                 levels[virtual] = level
-            if level is not None:
+            if level is not None and (
+                not isinstance(level[0], WalkRows) or await level[0].current()
+            ):
                 rows, names, _ = level
                 base = virtual.rstrip("/") + "/"
                 children = rows if names is None else names
@@ -1194,7 +1206,9 @@ def tree_walk(
         folder, _, name = virtual.rpartition("/")
         level = levels.get(folder or "/") if _answerable(path) else None
         if level is not None and name in level[0]:
-            return level[0][name]
+            rows = level[0]
+            if not isinstance(rows, WalkRows) or await rows.current():
+                return rows[name]
         return await stat(path, *args, **kwargs)
 
     return tree_readdir, tree_stat

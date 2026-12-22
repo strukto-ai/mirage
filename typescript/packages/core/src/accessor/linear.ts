@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Accessor } from './base.ts'
+import { ListingBodies, type ResponseCache } from './responses.ts'
 import type { LinearTransport } from '../core/linear/graphql.ts'
 
 /**
@@ -31,6 +32,7 @@ export class LinearAccessor extends Accessor {
    * issue's unsearched text for the search.
    */
   readonly capped: () => boolean
+  readonly bodies = new ListingBodies()
 
   constructor(
     transport: LinearTransport,
@@ -40,5 +42,9 @@ export class LinearAccessor extends Accessor {
     this.transport = transport
     this.teamIds = options.teamIds ?? null
     this.capped = options.capped ?? (() => true)
+  }
+
+  override caches(): readonly ResponseCache<unknown, unknown>[] {
+    return [this.bodies]
   }
 }

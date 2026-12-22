@@ -38,6 +38,7 @@ from mirage.types import (
     FileRead,
     FileSearchQuery,
     FileStat,
+    FileType,
     ListingVersion,
     PathSpec,
     SearchQuery,
@@ -400,6 +401,30 @@ class BaseVFS:
             path (PathSpec): the directory.
         """
         raise enotsup(self.name, "readdir", path)
+
+    @property
+    def listing_stat_version(self) -> int | None:
+        """Return None to require stat, or a version for a zero-TTL walk.
+
+        A sole writer can reuse rows that preserve stat metadata and
+        errors while this version is unchanged. Return zero if workspace
+        events cover every write. Individual rows can decline in listed_stat.
+        """
+        return None
+
+    def listed_stat(self, row: FileStat) -> FileStat | None:
+        """Return the same row if it answers stat, or None to ask the backend.
+
+        Args:
+            row (FileStat): one child returned by readdir.
+        """
+        if (
+            row.size is None
+            and row.type is FileType.FILE
+            and self.sizes_always_known
+        ):
+            return None
+        return row
 
     @vfs_call(effect=Effect.READ, target=Target.FILE)
     def read(

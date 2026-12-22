@@ -55,7 +55,7 @@ export class S3VFS extends CoreS3VFS {
    * with sockets of its own sets (node); without it, a mount that names a
    * proxy is refused.
    */
-  static proxyAgents: ((proxy: string) => S3HttpAgents) | null = null
+  static proxyAgents: ((proxy: string) => S3HttpAgents | Promise<S3HttpAgents>) | null = null
 
   override readonly name: string = VFSName.S3
   override readonly cachesReads: boolean = true

@@ -77,11 +77,11 @@ export const S3Config = z.object({
       'Function `(path, operation, options)` that returns a signed URL for each S3 operation. When set, the mount fetches those URLs and needs no credentials.',
     ),
   httpAgentProvider: secretSchema(
-    z.custom<() => S3HttpAgents>((value) => typeof value === 'function'),
+    z.custom<() => S3HttpAgents | Promise<S3HttpAgents>>((value) => typeof value === 'function'),
   )
     .optional()
     .describe(
-      'Function that returns the `httpAgent` and `httpsAgent` for one S3 client, called once per client. The node mount builds it from `proxy` when that is set.',
+      'Function that returns or resolves to the `httpAgent` and `httpsAgent` for one S3 client, called once per client. The node mount builds it from `proxy` when that is set.',
     ),
   defaultContentType: z
     .string()
@@ -114,7 +114,7 @@ export interface S3Config {
    * client when it finishes, and a shared agent pair would tear down sockets
    * that concurrent ops are still using.
    */
-  httpAgentProvider?: () => S3HttpAgents
+  httpAgentProvider?: () => S3HttpAgents | Promise<S3HttpAgents>
   defaultContentType?: string
   keyPrefix?: string
 }

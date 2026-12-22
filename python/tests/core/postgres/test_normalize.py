@@ -12,6 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from decimal import Decimal
+from uuid import UUID
+
 from mirage.core.postgres.normalize import bounded_jsonl, row_line
 
 
@@ -22,6 +25,20 @@ def test_a_row_line_spells_numbers_as_typescript_does():
     assert row_line(row) == (
         b'{"a":10000000000000000000,"b":0.00001,"c":3.4e+38,'
         b'"d":{"n":[1.5e-7,2]}}\n'
+    )
+
+
+# asyncpg hands numeric and uuid cells over as objects, an array of them as
+# a list for each dimension.
+def test_a_row_line_writes_a_cell_json_has_no_type_for_as_its_text():
+    row = {
+        "id": UUID(int=10),
+        "price": Decimal("1.50"),
+        "grid": [[[Decimal("2.0")], []], [[None], [0.5]]],
+    }
+    assert row_line(row) == (
+        b'{"id":"00000000-0000-0000-0000-00000000000a","price":"1.50",'
+        b'"grid":[[["2.0"],[]],[[null],[0.5]]]}\n'
     )
 
 

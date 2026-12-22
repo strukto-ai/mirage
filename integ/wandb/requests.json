@@ -176,6 +176,17 @@
     ]
   },
   {
+    "name": "piped head stops history pagination",
+    "steps": [
+      {
+        "command": "cat /wandb/lab/experiments/run-long/history.jsonl | head -n 1",
+        "operations": ["RunExists", "HistoryKeys", "HistoryPage"],
+        "history_windows": [[0, 100, 100]],
+        "content_fields": ["history", "historyKeys"]
+      }
+    ]
+  },
+  {
     "name": "rich run metadata remains lazy and fresh",
     "steps": [
       {

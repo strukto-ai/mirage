@@ -16,6 +16,7 @@ import type { LinearAccessor } from '../../../accessor/linear.ts'
 import { ContentType, FileStat, FileType } from '../../../types.ts'
 import { keptText, unsearchedText } from '../../../utils/record_search.ts'
 import { pickNumberOrNull, stringOf as pickString } from '../../../utils/records.ts'
+import { rstripSlash } from '../../../utils/slash.ts'
 import { cutListing, type Listed, makeReaddir } from '../../hierarchy/fs/readdir.ts'
 import type { ScopeMatch } from '../../hierarchy/scope.ts'
 import { entryStat } from '../../hierarchy/fs/stat.ts'
@@ -134,19 +135,24 @@ async function listIssues(
   match: ScopeMatch,
   _entry: FileStat,
 ): Promise<Listed> {
+  const keep = accessor.bodies.collector()
   const issues = await listTeamIssues(accessor.transport, match.slots.team_id ?? '', match.limit)
-  const rows = issues.map((issue) =>
-    ISSUE(issueDirname(issue), pickString(issue, 'id'), {
+  const rows = issues.map((issue) => {
+    const name = issueDirname(issue)
+    const value = normalizeIssue(issue)
+    const body = jsonBytes(value)
+    keep(`${rstripSlash(match.vfsPath)}/${name}/issue.json`, body)
+    return ISSUE(name, pickString(issue, 'id'), {
       modified: pickString(issue, 'updatedAt'),
       extra: {
         issue_key: pickString(issue, 'identifier'),
-        json_size: jsonBytes(normalizeIssue(issue)).length,
+        json_size: body.length,
         ...(accessor.capped()
-          ? { unsearched: unsearchedText(Object.entries(normalizeIssue(issue)), SEARCHED_FIELDS) }
+          ? { unsearched: unsearchedText(Object.entries(value), SEARCHED_FIELDS) }
           : {}),
       },
-    }),
-  )
+    })
+  })
   return cutListing(rows, match.limit)
 }
 
@@ -160,10 +166,17 @@ async function listIssue(
   // this directory is entered.
   const issueId = match.slots.issue_id ?? ''
   const issueKey = pickString(entry.extra, 'issue_key')
+  const keep = accessor.bodies.collector()
   const comments = await listIssueComments(accessor.transport, issueId)
   const rendered = comments.map((c) =>
     normalizeComment(c, issueId, issueKey !== '' ? issueKey : null),
   )
+  const body = jsonlBytesByCreatedAt(rendered)
+  // The issue key on a cached directory can predate this command.
+  const folder = rstripSlash(match.vfsPath)
+  if (issueKey !== '' && accessor.bodies.find(`${folder}/issue.json`) !== undefined) {
+    keep(`${folder}/comments.jsonl`, body)
+  }
   let commentsTime = ''
   for (const row of rendered) {
     const updated = typeof row.updated_at === 'string' ? row.updated_at : ''
@@ -175,7 +188,7 @@ async function listIssue(
       modified: entry.modified,
     }),
     COMMENTS('comments.jsonl', issueId, {
-      size: jsonlBytesByCreatedAt(rendered).length,
+      size: body.length,
       modified: commentsTime !== '' ? commentsTime : entry.modified,
     }),
   ]

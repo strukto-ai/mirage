@@ -1060,7 +1060,7 @@ describe('servedPrefixes', () => {
         expect(sandbox.commands).toEqual([])
         expect(sandbox.pipes).toEqual([])
         const overrides = Object.fromEntries(ws.mounts().map(({ prefix, vfs }) => [prefix, vfs]))
-        const restored = buildMountArgs(await toStateDict(ws), overrides)
+        const restored = await buildMountArgs(await toStateDict(ws), overrides)
         expect(restored.mountArgs['/workspace/']?.options.sync).toEqual(ws.mount('/workspace').sync)
       } finally {
         await ws?.close()

@@ -30,7 +30,11 @@ async def _read_message(
 ) -> bytes:
     if entry is None:
         raise enoent(path.virtual)
-    raw = await accessor.gmail.get_message_raw(str(entry.extra["message_id"]))
+    mid = str(entry.extra["message_id"])
+    body = accessor.bodies.find(mid)
+    if body is not None:
+        return body
+    raw = await accessor.gmail.get_message_raw(mid)
     return message_json_bytes(raw)
 
 

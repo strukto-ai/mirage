@@ -32,6 +32,7 @@ from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import NULL_INDEX, IndexCacheStore, IndexConfig
 from mirage.cache.index.scope import command_scope
 from mirage.cache.staged.stage import Stage
+from mirage.commands.builtin.utils.links import mount_view
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
 from mirage.context import (
@@ -77,6 +78,7 @@ from mirage.policy import (
     VfsResultContext,
 )
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.mixin import SessionScopedMixin
 from mirage.policy.types import EntryGate
 from mirage.rs.namespace import Namespace
 from mirage.types import (
@@ -114,6 +116,7 @@ from mirage.workspace.dispatcher.dispatcher import (
 from mirage.workspace.dispatcher.read_batch import READ_AHEAD_BYTES
 from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.mount.spec import Mount
+from mirage.workspace.planner.walk import dispatched_read_tree, tree_walk
 from mirage.workspace.session import SessionState
 from tests.fixtures.vfs_io import (
     BatchedRAM,
@@ -2512,6 +2515,7 @@ class Tape(BaseVFS):
     def __init__(self) -> None:
         super().__init__()
         self.files = {"a.txt": b"0123456789" * 5}
+        self.fail_at: int | None = None
         self.pulled = 0
         self.reads = 0
         self.closed = False
@@ -2553,6 +2557,8 @@ class Tape(BaseVFS):
         try:
             for at in range(0, len(data), 10):
                 await asyncio.sleep(0)
+                if at == self.fail_at:
+                    raise OSError("tape snapped")
                 self.pulled += 1
                 yield data[at : at + 10]
         finally:
@@ -2565,6 +2571,31 @@ class ReadsResults(Policy):
 
 
 TAPE = PathSpec.from_str_path("/tape/a.txt")
+
+
+@pytest.mark.asyncio
+async def test_a_bounded_stream_stops_before_a_cold_cache_drains_the_file():
+    tape = Tape()
+    with Workspace({"/tape/": tape}, cache=CacheConfig()) as ws:
+        stream = await ws.vfs.read(TAPE, offset=8, size=4, stream=True)
+        assert [chunk async for chunk in stream] == [b"8901"]
+        assert (tape.reads, tape.pulled, tape.closed) == (1, 2, True)
+        assert await ws.vfs.read(TAPE) == tape.files["a.txt"]
+        warm = await ws.vfs.read(TAPE, offset=13, size=4, stream=True)
+        assert [chunk async for chunk in warm] == [b"3456"]
+        assert (tape.reads, tape.pulled) == (2, 7)
+
+
+@pytest.mark.asyncio
+async def test_a_bounded_stream_only_sees_errors_in_the_requested_prefix():
+    tape = Tape()
+    tape.fail_at = 10
+    with Workspace({"/tape/": tape}, cache=CacheConfig()) as ws:
+        stream = await ws.vfs.read(TAPE, offset=8, size=2, stream=True)
+        assert [chunk async for chunk in stream] == [b"89"]
+        with pytest.raises(OSError, match="tape snapped"):
+            await ws.vfs.read(TAPE, offset=8, size=3, stream=True)
+        assert tape.reads == 2
 
 
 @pytest.mark.asyncio
@@ -3463,6 +3494,160 @@ class _ScopingGate:
 
     def scopes(self, virtual: str) -> bool:
         return virtual == self.scope
+
+
+@pytest.mark.asyncio
+async def test_zero_ttl_walk_keeps_each_post_vfs_decision():
+    seen = []
+
+    class JudgeStats(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> Action | None:
+            seen.append((ctx.call.name, ctx.path.virtual))
+            if ctx.call.name == "stat" and ctx.path.virtual == "/r/a":
+                return Deny("blocked")
+            return None
+
+    ram = RAMVFS()
+    ram._store.files["/a"] = b"hello"
+    with Workspace({"/r/": ram}, policies=[JudgeStats()]) as ws:
+        result = await ws.shell("rg --max-depth 1 --files /r")
+    assert seen == [
+        ("stat", "/r"),
+        ("read_tree", "/r"),
+        ("readdir", "/r"),
+        ("stat", "/r/a"),
+    ]
+    assert result.stdout == b""
+    assert result.exit_code == 2
+    assert b"Permission denied" in result.stderr
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["during", "after"])
+@pytest.mark.parametrize(
+    "registered,hook",
+    [(False, "post_vfs"), (True, "post_vfs"), (True, "pre_vfs")],
+)
+async def test_zero_ttl_walk_rechecks_a_newly_active_policy(
+    when, registered, hook
+):
+    seen = []
+
+    class JudgeStats(Policy, SessionScopedMixin):
+        active = False
+
+        async def wants_for(self, method: str, session_id: str) -> bool:
+            return (
+                self.active
+                and method == hook
+                and session_id == ws.default_session_id
+            )
+
+        async def pre_vfs(self, ctx: VfsContext) -> Action | None:
+            if ctx.call.name in {"readdir", "stat"}:
+                seen.append((ctx.call.name, ctx.path.virtual))
+            return Deny("blocked") if ctx.call.name == "stat" else None
+
+        post_vfs = pre_vfs
+
+    policy = JudgeStats()
+    ram = RAMVFS()
+    ram._store.files["/a"] = b"hello"
+    with Workspace({"/r": ram}) as ws:
+        if registered:
+            ws.policies.add(policy)
+
+        def activate():
+            policy.active = True
+            if not registered:
+                ws.policies.add(policy)
+
+        original = ram.readdir
+
+        async def listing(path: PathSpec) -> list[FileStat]:
+            rows = await original(path)
+            ram.readdir = original
+            activate()
+            return rows
+
+        if when == "during":
+            ram.readdir = listing
+        files = ws.vfs
+        read_tree = dispatched_read_tree(
+            files.dispatch, mount_view(files), None, False
+        )
+        readdir, stat = tree_walk(read_tree, files.readdir, files.stat, False)
+        assert await readdir(_path("/r")) == ["/r/a"]
+        if when == "after":
+            activate()
+        with pytest.raises(PolicyDenied):
+            await stat(_path("/r/a"))
+    expected = [("readdir", "/r")] if when == "during" else []
+    assert seen == [*expected, ("stat", "/r/a")]
+
+
+@pytest.mark.asyncio
+async def test_zero_ttl_walk_rechecks_a_sibling_only_after_a_write_below():
+    ram = RAMVFS()
+    ram._store.dirs.add("/d")
+    ram._store.files["/d/a"] = b"a"
+    ram._store.files["/d/b"] = b"b"
+    with Workspace({"/r": ram}, mode=MountMode.WRITE) as ws:
+        files = ws.vfs
+        read_tree = dispatched_read_tree(
+            files.dispatch, mount_view(files), None, False
+        )
+        lookup = AsyncMock(wraps=files.stat)
+        readdir, stat = tree_walk(read_tree, files.readdir, lookup, False)
+        assert await readdir(_path("/r/d")) == ["/r/d/a", "/r/d/b"]
+        await files.write("/r/different", b"outside")
+        assert (await stat(_path("/r/d/a"))).size == 1
+        lookup.assert_not_awaited()
+        await files.write("/r/d/b", b"longer")
+        assert (await stat(_path("/r/d/b"))).size == 6
+        lookup.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_zero_ttl_walk_rechecks_a_level_after_a_link_is_redirected():
+    ram = RAMVFS()
+    ram._store.dirs.update({"/left", "/left/d", "/right", "/right/d"})
+    ram._store.files["/left/d/a"] = b"a"
+    ram._store.files["/right/d/a"] = b"longer"
+    with Workspace({"/r": ram}, mode=MountMode.WRITE) as ws:
+        files = ws.vfs
+        await ws.dispatch("symlink", _path("/r/link"), target="/r/left")
+        read_tree = dispatched_read_tree(
+            files.dispatch, mount_view(files), None, False
+        )
+        readdir, stat = tree_walk(read_tree, files.readdir, files.stat, False)
+        assert await readdir(_path("/r/link/d")) == ["/r/link/d/a"]
+        await ws.dispatch("unlink", _path("/r/link"))
+        await ws.dispatch("symlink", _path("/r/link"), target="/r/right")
+        assert (await stat(_path("/r/link/d/a"))).size == 6
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bound", [False, True])
+async def test_zero_ttl_walk_drops_a_level_when_its_session_hides_a_child(
+    bound,
+):
+    ram = RAMVFS()
+    ram._store.files["/a"] = b"hello"
+    with Workspace({"/r": ram}) as ws:
+        files = (await ws.session("reader")).vfs if bound else ws.vfs
+        read_tree = dispatched_read_tree(
+            files.dispatch, mount_view(files), None, False
+        )
+        readdir, stat = tree_walk(read_tree, files.readdir, files.stat, False)
+        assert await readdir(_path("/r")) == ["/r/a"]
+        await ws.set_session_profile(
+            "reader" if bound else ws.default_session_id,
+            {"paths": {"hide": ["/r/a"]}},
+        )
+        with pytest.raises(FileNotFoundError):
+            await stat(_path("/r/a"))
+        assert await readdir(_path("/r")) == []
 
 
 class SeenReads(Policy):

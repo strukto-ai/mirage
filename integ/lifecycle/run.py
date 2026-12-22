@@ -144,7 +144,7 @@ register_vfs("limited-ram", LimitedRAMVFS)
 
 
 class TrackedStreamVFS(CachedRAMVFS):
-    """A chunked source whose pull and close counts are shared corpus assertions."""
+    """A chunked source tracking pulls, bytes delivered and closes."""
 
     def __init__(
         self,
@@ -163,6 +163,7 @@ class TrackedStreamVFS(CachedRAMVFS):
         self.fail_errno = fail_errno
         self.stall_after = stall_after
         self.pulls = 0
+        self.bytes_read = 0
         self.closed = 0
         self.on_stall: Callable[[], None] | None = None
 
@@ -194,7 +195,9 @@ class TrackedStreamVFS(CachedRAMVFS):
                             "stream tail fetched",
                         )
                     raise OSError("stream tail fetched")
-                yield data[offset : offset + self.chunk_size]
+                chunk = data[offset : offset + self.chunk_size]
+                self.bytes_read += len(chunk)
+                yield chunk
         finally:
             self.closed += 1
 
@@ -418,7 +421,16 @@ async def action(
     if op == "stream_stats":
         vfs = ws.mount(step["path"]).vfs
         assert isinstance(vfs, TrackedStreamVFS)
-        return {"pulls": vfs.pulls, "closed": vfs.closed}
+        limit = step.get("max_bytes")
+        if limit is not None and vfs.bytes_read > limit:
+            raise AssertionError(
+                f"source delivered {vfs.bytes_read} bytes, limit {limit}"
+            )
+        return {
+            "pulls": vfs.pulls,
+            "bytes_read": vfs.bytes_read,
+            "closed": vfs.closed,
+        }
     if op == "change":
         vfs = ws.mount(step["mount"]).vfs
         assert isinstance(vfs, ChangedRAMVFS)

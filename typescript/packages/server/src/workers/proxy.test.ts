@@ -14,7 +14,7 @@
 
 import { existsSync } from 'node:fs'
 import { request } from 'node:http'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -408,6 +408,28 @@ describe('WorkerProxy', () => {
   })
 })
 
+// Observe the actual daemon at its Node boundary, before any static imports.
+// The nested diff runs in another worker and must inherit the core module too.
+function observeThread(home: string): string {
+  const script = `
+    import { appendFileSync } from 'node:fs'
+    import { syncBuiltinESMExports } from 'node:module'
+    import threads, { workerData } from 'node:worker_threads'
+    const record = (name) => appendFileSync(${JSON.stringify(join(home, 'modules'))}, name + '\\n')
+    const hasCore = data => data?.mirageWasm?.mirage_rs?.module instanceof WebAssembly.Module
+    if (workerData?.socket === process.env.MIRAGE_WORKER_SOCKET && hasCore(workerData) &&
+        workerData.mirageWasm.mirage_shell?.module instanceof WebAssembly.Module) record('server')
+    threads.Worker = class extends threads.Worker {
+      constructor(url, options) {
+        super(url, options)
+        if (options.workerData?.mirageWasm?.role === 'diff' && hasCore(options.workerData)) record('diff')
+      }
+    }
+    syncBuiltinESMExports()
+  `
+  return `data:text/javascript,${encodeURIComponent(script)}`
+}
+
 describe.each([WorkerType.Process, WorkerType.Thread])('%s workers', (type) => {
   it('serve, lose their workspaces when one stops, and leave nothing behind', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mir-workers-'))
@@ -415,7 +437,11 @@ describe.each([WorkerType.Process, WorkerType.Thread])('%s workers', (type) => {
       count: 2,
       type,
       entry: ENTRY,
-      execArgv: ['--experimental-transform-types', '--no-warnings'],
+      execArgv: [
+        '--experimental-transform-types',
+        '--no-warnings',
+        ...(type === WorkerType.Thread ? ['--import', observeThread(home)] : []),
+      ],
       env: { ...process.env, MIRAGE_HOME: home },
       host: 'localhost',
       gracefulTimeout: 0,
@@ -437,6 +463,17 @@ describe.each([WorkerType.Process, WorkerType.Thread])('%s workers', (type) => {
       await call(`${url}/v1/workspaces`, 'POST', { id: 'b', config: CONFIG })
       const ran = await call(`${url}/v1/workspaces/b/shell`, 'POST', { command: 'echo hi' })
       expect(ran.json).toMatchObject({ stdout: 'hi\n' })
+      if (type === WorkerType.Thread) {
+        const result = await call(`${url}/v1/workspaces/b/shell`, 'POST', {
+          command: 'echo x > /data/a && echo x > /data/b && diff /data/a /data/b && echo equal',
+        })
+        expect(result.json).toMatchObject({ stdout: 'equal\n' })
+        expect((await readFile(join(home, 'modules'), 'utf8')).trim().split('\n')).toEqual([
+          'server',
+          'server',
+          'diff',
+        ])
+      }
       const accounts = `${url}/v1/connections`
       const saved = await call(accounts, 'POST', {
         name: 'work',

@@ -1620,7 +1620,7 @@ async function openNotion(target: Target): Promise<Open> {
   const cleanup = async (): Promise<void> => {
     await ws.close()
   }
-  return { ws: ws as unknown as ExecWorkspace, cleanup }
+  return { ws: ws as unknown as ExecWorkspace, cleanup, faults: `${scoped}?_tenant=${token}` }
 }
 
 const LANCEDB_ROWS: ReadonlyArray<Record<string, unknown>> = [
@@ -2331,7 +2331,7 @@ async function openSlack(target: Target): Promise<Open> {
   const cleanup = async (): Promise<void> => {
     await ws.close()
   }
-  return { ws: ws as unknown as ExecWorkspace, cleanup }
+  return { ws: ws as unknown as ExecWorkspace, cleanup, faults: `${base}?_tenant=${workspace}` }
 }
 
 // The repository the `gh` install defaults to, standing in for the current
@@ -2404,7 +2404,7 @@ async function openGitHub(target: Target, options?: OpenOptions): Promise<Open> 
   if (options === undefined) {
     const ws = new Workspace(await buildMounts(), WORKSPACE_OPTIONS)
     register(ws as unknown as ExecWorkspace)
-    return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
+    return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close(), faults: base }
   }
   const maps = [await buildMounts(), await buildMounts()]
   const opened = openWorkspaces(() => {
@@ -2530,7 +2530,7 @@ async function openTrello(target: Target): Promise<Open> {
       ...scope,
     })
   }
-  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
+  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close(), faults: endpoint }
 }
 
 async function openDiscord(target: Target): Promise<Open> {

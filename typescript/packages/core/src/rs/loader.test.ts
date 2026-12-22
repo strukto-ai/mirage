@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { compiledModule } from './stream.ts'
@@ -283,6 +283,142 @@ describe('the Node loader', () => {
       report(seen.filter((entry) => !entry.startsWith('Instance ')).sort())
     `)
     expect(report).toEqual(ready.flatMap(compiled).sort())
+  }, 60_000)
+
+  // Observe from before static imports until the last reply of each worker.
+  function observedWorkers(script: string): Promise<unknown> {
+    const preload = `${PROBE}
+      import { parentPort } from 'node:worker_threads'
+      const post = parentPort.postMessage.bind(parentPort)
+      parentPort.postMessage = (message, ...rest) => post({ ...message, images: seen }, ...rest)
+    `
+    return observed(`
+      import threads from 'node:worker_threads'
+      import { syncBuiltinESMExports } from 'node:module'
+      const replies = []
+      threads.Worker = class extends threads.Worker {
+        constructor(url, options) {
+          if (options.eval) { super(url, options); return }
+          super(url, { ...options, execArgv: [...options.execArgv,
+            '--import', ${JSON.stringify(`data:text/javascript,${encodeURIComponent(preload)}`)}] })
+          const index = replies.push(null) - 1
+          this.on('message', reply => { replies[index] = reply.images })
+        }
+      }
+      syncBuiltinESMExports()
+      ${script}
+    `)
+  }
+
+  it('reuses defaults in all three source launchers', async () => {
+    const report = await observedWorkers(`
+      await import(${source('./stream.ts')})
+      await import(${source('./shell.ts')})
+      const { WasmExecution } = await import(${source('../runtime/wasm/execution.ts')})
+      const { PyodideWorkerClient } = await import(${source('../runtime/python/pyodide/client.ts')})
+      const { Worker } = await import(${source('../concurrency/worker.ts')})
+      const port = await new WasmExecution().ready()
+      port.terminate()
+      const client = await PyodideWorkerClient.create()
+      if (client instanceof Error) throw client
+      client.close()
+      const diff = new Worker()
+      try {
+        await diff.call('diffDispatch', [{ kind: 'close' }])
+      } finally {
+        await diff.close()
+      }
+      report(replies)
+    `)
+    expect(report).toEqual([[], [], []])
+  }, 60_000)
+
+  // CI builds core before testing. A source-only run may have just the generated adapters.
+  it.skipIf(!existsSync(new URL('../../dist/index.js', import.meta.url)))(
+    'runs the first guest and diff requests without reacquiring packaged defaults',
+    async () => {
+      const entry = (path: string): string => source(`../../dist/${path}.js`)
+      const report = await observedWorkers(`
+      await import(${entry('runtime/engines')})
+      const { Workspace, RAMVFS, MountMode, buildRuntime } = await import(${entry('index')})
+      const { WasmExecution } = await import(${entry('runtime/wasm/execution')})
+      const { WasiFiles } = await import(${entry('runtime/wasm/files')})
+      // (module (memory (export "memory") 1) (func (export "_start")))
+      const bytes = Buffer.from('0061736d01000000010401600000030201000503010001071302066d656d6f72790200065f737461727400000a040102000b', 'hex')
+      const wasi = new WasmExecution(async () => bytes, 'probe')
+      const ws = new Workspace({ '/data': new RAMVFS() }, {
+        mode: MountMode.EXEC, machines: [buildRuntime('pyodide')]
+      })
+      try {
+        const code = await wasi.run(['probe'], null, [], new WasiFiles(), async () => {}, async () => {})
+        const python = await ws.shell('cd /data && python3 -c "print(42)"')
+        await ws.vfs.write('/data/a', 'same')
+        await ws.vfs.write('/data/b', 'same')
+        const diff = await ws.shell('diff /data/a /data/b')
+        report({ code, stdout: python.stdoutText, diff: diff.exitCode, replies })
+      } finally {
+        await wasi.close()
+        await ws.close()
+      }
+    `)
+      expect(report).toEqual({ code: 0, stdout: '42\n', diff: 0, replies: [[], [], []] })
+    },
+    60_000,
+  )
+
+  it('falls back per image and forwards only packaged defaults to nested workers', async () => {
+    const loader = JSON.stringify(new URL('worker_wasm.js', GENERATED).href)
+    const childSource = `
+      import { parentPort } from 'node:worker_threads'
+      await import(${source('./stream.ts')})
+      await import(${source('./shell.ts')})
+      const { workerWasm } = await import(${loader})
+      parentPort.postMessage({ seen, next: workerWasm('pyodide') })
+    `
+    const report = await observed(`
+      import { Worker } from 'node:worker_threads'
+      import { once } from 'node:events'
+      const { workerWasm } = await import(${loader})
+      const streams = await import(${source('./stream.ts')})
+      const initial = workerWasm('server')
+      const adopted = new WebAssembly.Module(Uint8Array.of(0,97,115,109,1,0,0,0))
+      streams.adoptModule(adopted)
+      await import(${source('./shell.ts')})
+      const full = workerWasm('server')
+      const child = async workerData => {
+        const worker = new Worker(new URL(${JSON.stringify(`data:text/javascript,${encodeURIComponent(childSource)}`)}), {
+          execArgv: ['--experimental-transform-types', '--disable-warning=ExperimentalWarning',
+          '--import', ${JSON.stringify(`data:text/javascript,${encodeURIComponent(PROBE)}`)}], workerData })
+        try { return (await once(worker, 'message'))[0] }
+        finally { await worker.terminate() }
+      }
+      const partial = await child(initial)
+      const invalid = workerWasm('server')
+      invalid.mirageWasm.mirage_rs.imageId = 'another build'
+      const wrong = await child(invalid)
+      const badType = workerWasm('server')
+      badType.mirageWasm.mirage_shell.module = {}
+      const unknown = workerWasm('server')
+      unknown.mirageWasm.version++
+      report({
+        adopted: streams.compiledModule() === adopted,
+        packaged: full.mirageWasm.mirage_rs.module === initial.mirageWasm.mirage_rs.module,
+        partial: partial.seen, nested: (await child(partial.next)).seen, wrong: wrong.seen,
+        badType: (await child(badType)).seen,
+        unknown: (await child(unknown)).seen.sort(),
+        foreign: (await child({ socket: 'only' })).seen.sort(),
+      })
+    `)
+    expect(report).toEqual({
+      adopted: true,
+      packaged: true,
+      partial: compiled('mirage_shell'),
+      nested: [],
+      wrong: compiled('mirage_rs'),
+      badType: compiled('mirage_shell'),
+      unknown: ready.flatMap(compiled).sort(),
+      foreign: ready.flatMap(compiled).sort(),
+    })
   }, 60_000)
 
   it('runs on a module adopted after the import and before the first use', async () => {

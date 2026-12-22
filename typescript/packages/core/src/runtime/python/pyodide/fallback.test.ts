@@ -23,6 +23,7 @@ import { answerOf } from '../../binding.ts'
 
 const state = vi.hoisted(() => ({ mode: 'construction', terminated: 0 }))
 vi.mock('node:worker_threads', () => ({
+  workerData: null,
   Worker: class {
     constructor(_source: unknown, options?: { eval?: boolean }) {
       if (options?.eval || state.mode === 'construction') throw new Error('workers blocked')

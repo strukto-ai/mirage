@@ -3,7 +3,7 @@ import { VFSName, type PathSpec } from '@struktoai/mirage-core/types'
 import { eacces, eexist, enoent, fsError } from '@struktoai/mirage-core/errors/fs'
 import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
 import { davRequest, davUrl } from '../dav.ts'
-import { parser, records } from '../search/response.ts'
+import { parseXml, records } from '../search/response.ts'
 import type { XmlElement } from '../search/types.ts'
 import { isNotFound, nextcloudKey } from '../util.ts'
 
@@ -25,8 +25,8 @@ export async function copy(
  * The first failure a COPY's multistatus reports for a member of the tree,
  * 500 when it names none. Mirrors Python's `failed_status`.
  */
-function failedStatus(text: string): number {
-  const tree = parser.parse(text) as XmlElement
+async function failedStatus(text: string): Promise<number> {
+  const tree = (await parseXml(text)) as XmlElement
   const statuses = records(tree.multistatus)
     .flatMap((multistatus) => records(multistatus.response))
     .flatMap((answer) => [answer.status, ...records(answer.propstat).map((group) => group.status)])
@@ -57,7 +57,7 @@ export async function dirCopy(
   })
   let status = response.status
   if (status === 207) {
-    status = failedStatus(await response.text())
+    status = await failedStatus(await response.text())
   }
   if (status === 404) throw enoent(src)
   if (status === 409) throw enoent(dst)

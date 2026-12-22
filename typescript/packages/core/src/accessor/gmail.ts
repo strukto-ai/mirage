@@ -14,10 +14,12 @@
 
 import type { TokenManager } from '../core/google/client.ts'
 import { GoogleApiAccessor } from './google_api.ts'
+import { ListingBodies, type ResponseCache } from './responses.ts'
 import type { GmailConfig } from '../vfs/gmail/config.ts'
 
 export class GmailAccessor extends GoogleApiAccessor {
   readonly config: GmailConfig
+  readonly bodies = new ListingBodies()
   /**
    * Whether the mount walks under a `walkLimit`, asked when a listing runs,
    * since the mount settles its own once mounted; a listing then keeps each
@@ -29,5 +31,9 @@ export class GmailAccessor extends GoogleApiAccessor {
     super(opts)
     this.config = opts.config
     this.capped = opts.capped ?? (() => true)
+  }
+
+  override caches(): readonly ResponseCache<unknown, unknown>[] {
+    return [this.bodies]
   }
 }

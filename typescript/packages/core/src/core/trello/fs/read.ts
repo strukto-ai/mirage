@@ -95,6 +95,8 @@ async function readListJson(
 }
 
 async function readCardJson(accessor: TrelloAccessor, match: ScopeMatch): Promise<Uint8Array> {
+  const body = accessor.bodies.find(match.vfsPath)
+  if (body !== undefined) return body
   const card = await getCard(accessor.transport, match.slots.card_id ?? '')
   return jsonBytes(normalizeCard(card))
 }

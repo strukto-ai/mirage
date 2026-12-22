@@ -176,6 +176,10 @@ export class DiskVFS extends BaseVFS {
 
   override readonly local: boolean = true
 
+  override listingStatVersion(): number | null {
+    return this.stat === DiskVFS.prototype.stat ? 0 : null
+  }
+
   override readdir(path: PathSpec): Promise<DirListing> {
     return diskReaddir(this.accessor, path)
   }

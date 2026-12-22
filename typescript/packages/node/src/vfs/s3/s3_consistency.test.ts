@@ -187,6 +187,46 @@ describe('S3 cache consistency (mocked)', () => {
     })
   }
 
+  it('reports a denied HEAD for a listed file on a zero-TTL walk', async () => {
+    const ws = new Workspace(
+      { '/s3': new S3VFS(makeConfig()) },
+      { index: { type: IndexType.RAM, ttl: 0 } },
+    )
+    try {
+      mock.resetCalls()
+      mock.before('HeadObject', () => {
+        throw Object.assign(new Error('Access denied'), { name: 'AccessDenied' })
+      })
+      const result = await ws.shell('find /s3 -maxdepth 1 -type f -size 2c')
+      expect(result.exitCode).toBe(1)
+      expect(DEC.decode(result.stdout)).toBe('')
+      expect(DEC.decode(result.stderr)).toBe("find: '/s3/c.txt': Permission denied\n")
+      expect(mock.commandCalls(HeadObjectCommand)).toBe(1)
+    } finally {
+      mock.clearHooks()
+      await ws.close()
+    }
+  })
+
+  it('checks HEAD when an exact object shares a prefix on a zero-TTL walk', async () => {
+    mock.store.set(BUCKET, 'c.txt', ENC.encode('file'))
+    mock.store.set(BUCKET, 'c.txt/child', ENC.encode('nested'))
+    const ws = new Workspace(
+      { '/s3': new S3VFS(makeConfig()) },
+      { index: { type: IndexType.RAM, ttl: 0 } },
+    )
+    try {
+      mock.resetCalls()
+      const result = await ws.shell('find /s3 -maxdepth 1 -type f -size 4c')
+      expect(result.exitCode).toBe(0)
+      expect(DEC.decode(result.stderr)).toBe('')
+      expect(DEC.decode(result.stdout)).toBe('/s3/c.txt\n')
+      expect(mock.commandCalls(HeadObjectCommand)).toBe(1)
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('writing an object preserves its existing prefix in walks', async () => {
     mock.store.objects(BUCKET).clear()
     mock.store.set(BUCKET, 'a/child', ENC.encode('hello'))
@@ -552,24 +592,28 @@ describe('S3 cache consistency (mocked)', () => {
   })
 
   it.each([
-    ['head -c 3', 'abc', 'bytes=0-2'],
-    ['head -n 1 --bytes=4', 'abc\n', 'bytes=0-3'],
-    ['head -c 3 -n 1 -z', 'abc\ndef\n', 'bytes=0-65535'],
-    ['head -c -2', 'abc\nde', 'bytes=0-65535'],
-    ['head -c 8', 'abc\ndef\n', 'bytes=0-65535'],
-  ] as const)('%s requests only the selected prefix', async (command, expected, range) => {
-    const data = 'abc\ndef\n'
+    ['head -c 3 /s3/log', false, 'abc', 'bytes=0-2'],
+    ['head -n 1 --bytes=4 /s3/log', false, 'abc\n', 'bytes=0-3'],
+    ['head -c 3 -n 1 -z /s3/log', false, 'abc\ndef\n', 'bytes=0-65535'],
+    ['head -c -2 /s3/log', false, 'abc\nde', 'bytes=0-65535'],
+    ['head -c 8 /s3/log', false, 'abc\ndef\n', 'bytes=0-65535'],
+    ['head -c 64 /s3/log', true, 'abc\ndef\n'.repeat(8), 'bytes=0-63'],
+    ['cat /s3/log | head -c 64', true, 'abc\ndef\n'.repeat(8), 'bytes=0-65535'],
+    ['cat /s3/log | head', true, 'abc\ndef\n'.repeat(5), 'bytes=0-65535'],
+  ] as const)('%s requests only the selected prefix', async (command, large, expected, range) => {
+    const data = large ? 'abc\ndef\n'.repeat(8) + 'x'.repeat(128 * 1024) : 'abc\ndef\n'
     mock.store.set(BUCKET, 'log', ENC.encode(data))
     const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) }, { mode: MountMode.READ })
     try {
       mock.resetCalls()
-      const result = await ws.shell(`${command} /s3/log`)
+      const result = await ws.shell(command)
       expect([DEC.decode(result.stdout), result.exitCode, DEC.decode(result.stderr)]).toEqual([
         expected,
         0,
         '',
       ])
       expect(mock.commandCalls(HeadObjectCommand)).toBe(1)
+      expect(mock.commandCalls(ListObjectsV2Command)).toBe(0)
       expect(mock.commandCalls(GetObjectCommand)).toBe(1)
       expect(mock.commandCalls(GetObjectCommand, { Range: range })).toBe(1)
       // A partial read must never become the file in the read cache.

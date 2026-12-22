@@ -89,6 +89,7 @@ TypeScript ones with `node --experimental-strip-types`.
 - Other CI checks: `scripts/check_vfs_md_parity.py`,
   `scripts/check_path_collisions.py`,
   `scripts/check_normalize_renames.py`, `scripts/check_skip_hooks.py`,
+  `scripts/check_cli_cold_start.py`, `scripts/check_sdk_cold_start.py`,
   `scripts/gen_rg_types.py` (from `scripts/rg_types.toml`) and
   `scripts/ci_test_legs/check.py` (every TypeScript package is claimed by a
   `test:leg:*` script).
@@ -160,11 +161,12 @@ own module stays beside it.
   wrong; fix the design.
 - Package `__init__.py` barrels resolve names on first use (PEP 562
   `__getattr__` over an `_EXPORTS` table, `TYPE_CHECKING` imports for the
-  checker), so importing a leaf never loads its package. The `mirage` CLI
-  loads only its HTTP client and imports a heavy verb's code inside that
-  verb (`mcp`, `workspace create`), as the TypeScript CLI awaits it. That
-  is the one exception to imports at the top;
-  `scripts/check_cli_cold_start.py` gates both hosts.
+  checker), so importing a leaf never loads its package. Imports stay at the
+  top of the file except on cold-start boundaries: heavy CLI verbs (`mcp`,
+  `workspace create`) and optional dependency trees on the SDK cold path
+  (`# noqa: PLC0415 - cold start` in Python, dynamic `import(...)` in
+  TypeScript). `scripts/check_cli_cold_start.py` and
+  `scripts/check_sdk_cold_start.py` gate both hosts.
 - Never swallow an exception. Log it at debug (see Production) or let it
   propagate.
 - Never annotate as `object`. Use `FlagValue`, `JsonValue`, `str | PathSpec`,

@@ -96,6 +96,38 @@ async def keep_listing(
             mutation generation still agrees with the seed fetch.
     """
     listing = listed if isinstance(listed, DirListing) else DirListing(listed)
+    accepted = await publish_listing(
+        index, key, listing, refill, seeds_current
+    )
+    stem = "" if key == "/" else key
+    if not accepted and fetched is not None:
+        named = {f"{stem}/{row.name}": row for row in listing.entries}
+        complete = not listing.partial and not listing.window
+        for child in list(fetched):
+            if child in named:
+                fetched[child] = named[child]
+            elif complete:
+                del fetched[child]
+    return [f"{stem}/{row.name}" for row in listing.entries]
+
+
+async def publish_listing(
+    index: IndexCacheStore,
+    key: str,
+    listing: DirListing,
+    refill: str | None,
+    seeds_current: Callable[[], bool] | None,
+) -> bool:
+    """Publish a listing and its seeds, returning False if the fetch was retired.
+
+    Args:
+        index (IndexCacheStore): the mount's index.
+        key (str): the listed directory's key.
+        listing (DirListing): the rows returned by the backend.
+        refill (str | None): the token captured before the fetch.
+        seeds_current (Callable[[], bool] | None): whether the mount generation
+            still agrees with the seed fetch.
+    """
     rows: list[tuple[str, FileStat]] = [
         (row.name, row) for row in listing.entries
     ]
@@ -109,16 +141,7 @@ async def keep_listing(
             version=listing.version,
         )
         if accepted is None:
-            stem = "" if key == "/" else key
-            if fetched is not None:
-                named = {f"{stem}/{row.name}": row for row in listing.entries}
-                complete = not listing.partial and not listing.window
-                for child in list(fetched):
-                    if child in named:
-                        fetched[child] = named[child]
-                    elif complete:
-                        del fetched[child]
-            return [f"{stem}/{row.name}" for row in listing.entries]
+            return False
     elif listing.partial:
         await index.set_partial_dir(key, rows)
     else:
@@ -150,7 +173,7 @@ async def keep_listing(
             await index.set_dir(
                 folder, seeded, window=listing.window, version=listing.version
             )
-    return [f"{stem}/{row.name}" for row in listing.entries]
+    return True
 
 
 async def unproven_miss(index: IndexCacheStore, key: str) -> bool:

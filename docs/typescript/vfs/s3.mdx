@@ -71,7 +71,7 @@ needs it, `forcePathStyle: true`. A mount takes `MountMode.READ`, `WRITE` or
   Function `(path, operation, options)` that returns a signed URL for each S3 operation. When set, the mount fetches those URLs and needs no credentials.
 </ResponseField>
 <ResponseField name="httpAgentProvider" type={"function"} post={["secret"]}>
-  Function that returns the `httpAgent` and `httpsAgent` for one S3 client, called once per client. The node mount builds it from `proxy` when that is set.
+  Function that returns or resolves to the `httpAgent` and `httpsAgent` for one S3 client, called once per client. The node mount builds it from `proxy` when that is set.
 </ResponseField>
 <ResponseField name="defaultContentType" type={"string"}>
   `Content-Type` stored with every object the mount writes. Unset sends none, so the store applies its own default; a write through `presignedUrlProvider` sends `application/octet-stream`.

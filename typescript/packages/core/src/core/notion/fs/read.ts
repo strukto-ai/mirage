@@ -81,6 +81,8 @@ async function* rowsJsonl(
   for await (const page of queryDataSourcePages(
     accessor.transport,
     match.slots.data_source_id ?? '',
+    {},
+    limit,
   )) {
     const rows = page.filter((row) => row.object === 'page').slice(0, remaining)
     remaining -= rows.length

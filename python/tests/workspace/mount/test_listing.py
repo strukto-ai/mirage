@@ -18,11 +18,20 @@ from unittest.mock import patch
 
 import pytest
 
+from mirage.cache.index import IndexConfig
 from mirage.cache.index.ram import ListingCheckStore, RAMIndexCacheStore
 from mirage.cache.index.scope import command_scope
 from mirage.core.object_store.fs.readdir import walk_key
 from mirage.errors.types import WalkDeclinedError
-from mirage.types import DirListing, FileStat, FileType, MountMode, PathSpec
+from mirage.types import (
+    DirListing,
+    FileStat,
+    FileType,
+    MountMode,
+    PathSpec,
+    ReadPolicy,
+    ReadSpec,
+)
 from mirage.utils.clock import ManualClock
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
@@ -587,13 +596,16 @@ class Keys(BaseVFS):
     """A store addressed by path, as Dropbox is: its stat asks by path."""
 
     name = "keys"
+    sizes_always_known = True
+    sole_writer = True
+    listing_stat_version = 0
 
     def __init__(self, files: dict[str, bytes]) -> None:
         super().__init__()
         self.files = files
         self.calls: list[tuple[str, str]] = []
 
-    async def readdir(self, path: PathSpec) -> list[FileStat]:
+    async def readdir(self, path: PathSpec) -> list[FileStat] | DirListing:
         self.calls.append(("list", path.vfs_path.strip("/")))
         return [
             FileStat(name=name, type=FileType.FILE, size=len(data))
@@ -623,6 +635,135 @@ class Keys(BaseVFS):
         key = path.vfs_path.strip("/")
         self.calls.append(("read", key))
         return self.files[key]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rg --sort path --files --max-filesize 2 /k",
+        "find /k -maxdepth 1 -type f -size 2c",
+    ],
+)
+async def test_zero_ttl_reuses_visible_rows_only_for_the_current_walk(command):
+    keys = Keys({"a": b"aa", "b": b"bbb", "private": b"xx"})
+    ws = Workspace({"/k": keys}, index=IndexConfig(ttl=0))
+    try:
+        ws.create_session(
+            "viewer", profile={"paths": {"hide": ["/k/private"]}}
+        )
+        first = await ws.shell(command, session_id="viewer")
+        assert (first.exit_code, await first.stdout_str()) == (0, "/k/a\n")
+        assert keys.calls == [("list", "")]
+
+        keys.files.update(a=b"aaa", b=b"bb")
+        keys.calls.clear()
+        second = await ws.shell(command, session_id="viewer")
+        assert (second.exit_code, await second.stdout_str()) == (0, "/k/b\n")
+        assert keys.calls == [("list", "")]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["partial", "window", "unsized", "retired"])
+async def test_zero_ttl_walk_checks_unreliable_rows_by_path(kind):
+    keys = Keys({"f": b"aa"})
+    ws = Workspace({"/k": keys}, index=IndexConfig(ttl=0))
+
+    listings = 0
+
+    async def listed(path: PathSpec) -> DirListing:
+        nonlocal listings
+        listings += 1
+        if kind == "retired":
+            await ws.mount("/k").index_store.invalidate_missing(["/k/new"])
+        row = FileStat(
+            name="f", type=FileType.FILE, size=None if kind == "unsized" else 2
+        )
+        return DirListing(
+            [row], partial=kind == "partial", window=kind == "window"
+        )
+
+    keys.readdir = listed
+    try:
+        result = await ws.shell("find /k -maxdepth 1 -type f -size 2c")
+        assert (result.exit_code, await result.stdout_str()) == (0, "/k/f\n")
+        assert keys.calls == [("stat", "f")]
+        assert listings == (2 if kind == "retired" else 1)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["", ".", "..", "d/f", "f"])
+async def test_zero_ttl_requires_distinct_direct_children(name):
+    keys = Keys({"f": b"aa"})
+    original = keys.readdir
+
+    async def listed(path: PathSpec) -> list[FileStat]:
+        rows = await original(path)
+        assert isinstance(rows, list)
+        return [*rows, FileStat(name=name, type=FileType.FILE, size=3)]
+
+    keys.readdir = listed
+    ws = Workspace({"/k": keys}, index=IndexConfig(ttl=0))
+    try:
+        level, _ = await ws.dispatch("read_tree", _at("/k"), level=True)
+        assert level is None
+        assert keys.calls == [("list", "")]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("during", [False, True])
+async def test_zero_ttl_declines_a_level_shadowed_by_a_nested_mount(during):
+    keys = Keys({"f": b"aa"})
+    ws = Workspace({"/k": keys}, index=IndexConfig(ttl=0))
+    try:
+        if during:
+            original = keys.readdir
+
+            async def listed(path: PathSpec) -> list[FileStat] | DirListing:
+                rows = await original(path)
+                ws.add_mount("/k/f", RAMVFS())
+                return rows
+
+            keys.readdir = listed
+        else:
+            ws.add_mount("/k/f", RAMVFS())
+
+        level, _ = await ws.dispatch("read_tree", _at("/k"), level=True)
+        assert level is None
+        assert keys.calls == ([("list", "")] if during else [])
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_zero_ttl_declines_the_level_before_listing_a_pinned_revision():
+    keys = Keys({"f": b"aa"})
+    ws = Workspace({"/k": keys}, index=IndexConfig(ttl=0))
+    try:
+        ws.mount("/k").revisions["/k/f"] = "r1"
+        level, _ = await ws.dispatch("read_tree", _at("/k"), level=True)
+        assert level is None
+        assert keys.calls == []
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_fresh_reads_decline_the_one_level_shortcut():
+    keys = Keys({"f": b"aa"})
+    ws = Workspace({"/k": keys}, read=ReadSpec(policy=ReadPolicy.FRESH))
+    try:
+        level, _ = await ws.dispatch("read_tree", _at("/k"), level=True)
+        assert level is None
+        assert keys.calls == []
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio
