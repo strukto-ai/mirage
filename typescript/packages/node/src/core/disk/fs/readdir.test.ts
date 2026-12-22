@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiskAccessor } from '../../../accessor/disk.ts'
 import { type DirListing, FileType, LINK_TARGET_KEY, PathSpec } from '@struktoai/mirage-core/types'
+import { configureLogging } from '@struktoai/mirage-core/utils/log'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { DiskVFS } from '../../../vfs/disk/disk.ts'
@@ -100,6 +101,34 @@ describe('core/disk/fs/readdir', () => {
 
     vi.mocked(fs.lstat).mockReset()
     expect((await readdir(accessor, spec('/'))).entries).toHaveLength(65)
+  })
+
+  it('drains admitted rows after a throwing debug sink', async () => {
+    for (const name of ['a', 'b']) await writeFile(join(root, name), '')
+    const batch = holdChildStats(2)
+    await batch.submitted
+    const failure = new Error('log failed')
+    const previous = configureLogging({})
+    const rejected = expect(batch.listing).rejects.toBe(failure)
+    try {
+      configureLogging({
+        level: 'debug',
+        levels: {},
+        sink: {
+          ...previous.sink,
+          debug() {
+            throw failure
+          },
+        },
+      })
+      batch.active.get(0)?.(Object.assign(new Error('vanished'), { code: 'ENOENT' }))
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(batch.settled()).toBe(false)
+    } finally {
+      configureLogging(previous)
+      batch.active.get(1)?.(new Error('late failure'))
+    }
+    await rejected
   })
 
   it('drains previous submissions when lstat throws synchronously', async () => {

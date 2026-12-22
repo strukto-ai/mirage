@@ -66,10 +66,14 @@ async function scan(
       }
       const failed = (err: unknown): void => {
         if (rows[index] !== undefined) return
-        if ((err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
-          logger.debug?.(`${host} left during the scan: ${String(err)}`)
-        } else {
-          failure ??= { reason: err }
+        try {
+          if ((err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+            logger.debug?.(`${host} left during the scan: ${String(err)}`)
+          } else {
+            failure ??= { reason: err }
+          }
+        } catch (reason) {
+          failure ??= { reason }
         }
         finish(null)
       }
