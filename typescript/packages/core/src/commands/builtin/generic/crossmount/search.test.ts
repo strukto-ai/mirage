@@ -1346,30 +1346,6 @@ describe('rg split over a nested mount', () => {
     }
   })
 
-  it("leaves the builtin's answer where a user rg declines", async () => {
-    const files = {
-      '/db/hit.txt': 'invoice\n',
-      '/db/team/old/.ignore': '[\n',
-      '/db/team/old/plain.txt': 'other\n',
-    }
-    const ws = new Workspace(nestedRam(files), { mode: MountMode.WRITE })
-    try {
-      ws.mount('/db/team/old').registerCommands(
-        registerCommand({
-          name: 'rg',
-          spec: generic('rg').spec,
-          vfs: null,
-          fn: () => Promise.resolve(null),
-        }),
-      )
-      const result = await ws.shell('rg -l invoice /db')
-      expect([result.exitCode, result.stdoutText]).toEqual([0, '/db/hit.txt\n'])
-      expect(result.stderrText.match(/error parsing glob/g)).toHaveLength(1)
-    } finally {
-      await ws.close()
-    }
-  })
-
   it('keeps an empty run empty when a file appears after it', async () => {
     const mounts = nestedRam({})
     const ws = new Workspace(mounts, { mode: MountMode.WRITE })
@@ -1397,16 +1373,19 @@ describe('rg split over a nested mount', () => {
     }
   })
 
-  it('counts a failure a user rg adds to the builtin result', async () => {
+  it.each([
+    ['after', true],
+    ['before', false],
+  ])('counts a failure a user rg adds %s its output drains', async (_, drained) => {
     const ws = new Workspace(nestedRam(tree), { mode: MountMode.WRITE })
     const builtin = generic('rg')
     const failing: typeof builtin.fn = async (accessor, paths, texts, ctx) => {
       const result = await builtin.fn(accessor, paths, texts, ctx)
       if (result === null) return null
-      const data = await materialize(result[0])
-      result[1].exitCode = 1
+      const out = drained ? await materialize(result[0]) : result[0]
+      if (drained) result[1].exitCode = 1
       result[1].stderr = encodeText('rg: backend down\n')
-      return [data, result[1]]
+      return [out, result[1]]
     }
     try {
       ws.mount('/db/team/old').registerCommands(

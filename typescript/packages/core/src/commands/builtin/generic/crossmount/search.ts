@@ -539,15 +539,9 @@ export async function runSearch(
           // Recorded even when the reader stops inside this run, so what it
           // already found is reported.
           codes.push(run.exitCode)
-          // A user command promises neither what a status of 1 means nor whether
-          // it searched.
-          if (run instanceof RgResult) {
-            errored.push(await run.failed())
-            searched ||= run.searchedFiles
-          } else {
-            errored.push(run.exitCode !== 0 && run.stderr !== null)
-            searched = true
-          }
+          errored.push(run.exitCode !== 0 && run.stderr !== null)
+          // A user command does not say whether it searched.
+          searched ||= !(run instanceof RgResult) || run.searchedFiles
           if (run.stderr !== null) {
             const err = await materialize(run.stderr)
             said.push(

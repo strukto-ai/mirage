@@ -562,27 +562,15 @@ async def ignore_rules(
 
 class RgResult(IOResult):
     """What mirage's own rg answers with, so a search composed of several
-    runs can tell a run that found no match from one that failed, and from
-    one with no file to search. Settled, as the status is, once the output
-    drains.
+    runs can tell when none had a file to search. Settled, as the status
+    is, once the output drains.
 
     Args:
         searched_files (bool): whether the run searched a file. An index
             that named none and spared the listing counts as a search.
-        ignore_notes (bytes): what the run said of its ignore files, all
-            it says beside a status of 1.
     """
 
     searched_files: bool = True
-    ignore_notes: bytes = b""
-
-    async def failed(self) -> bool:
-        """Whether the status is a failure's. One of 1 is not, unless a
-        command wrapping this rg said something of its own."""
-        return self.exit_code > 1 or (
-            self.exit_code == 1
-            and await self.materialize_stderr() != self.ignore_notes
-        )
 
 
 class _DispatchReader:
@@ -1030,8 +1018,6 @@ async def _noted(
     out, io = result
     if notes and not (f.no_messages or f.no_ignore_messages):
         io.stderr = format_records(notes) + (await materialize(io.stderr))
-        if isinstance(io, RgResult):
-            io.ignore_notes = format_records(notes)
     return out, io
 
 
@@ -1870,7 +1856,6 @@ async def _search_all(
         io.exit_code = code
         if shown:
             io.stderr = await materialize(io.stderr) + format_records(shown)
-        io.ignore_notes = await materialize(io.stderr)
 
 
 def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:

@@ -1497,35 +1497,6 @@ async def test_a_user_rg_with_its_own_filters_counts_as_a_search():
 
 
 @pytest.mark.asyncio
-async def test_a_user_rg_that_declines_leaves_the_builtins_answer():
-    files = {
-        "/db/hit.txt": "invoice\n",
-        "/db/team/old/.ignore": "[\n",
-        "/db/team/old/plain.txt": "other\n",
-    }
-    ws = Workspace(_nested_ram(files), mode=MountMode.WRITE)
-
-    async def declines(accessor, paths, texts, ctx):
-        return None
-
-    try:
-        ws.mount("/db/team/old").register(
-            Command(
-                "rg",
-                spec=generic("rg").spec,
-                vfs=None,
-                filetype=None,
-                fn=declines,
-            )
-        )
-        result = await ws.shell("rg -l invoice /db")
-        assert (result.exit_code, result.stdout) == (0, b"/db/hit.txt\n")
-        assert (await result.stderr_str()).count("error parsing glob") == 1
-    finally:
-        await ws.close()
-
-
-@pytest.mark.asyncio
 async def test_a_file_that_appears_after_an_empty_run_changes_nothing():
     ws = Workspace(_nested_ram({}), mode=MountMode.WRITE)
     builtin = generic("rg")
@@ -1555,15 +1526,18 @@ async def test_a_file_that_appears_after_an_empty_run_changes_nothing():
 
 
 @pytest.mark.asyncio
-async def test_a_failure_a_user_rg_adds_to_the_builtin_result_counts():
+@pytest.mark.parametrize("drained", [True, False])
+async def test_a_failure_a_user_rg_adds_to_the_builtin_result_counts(drained):
     ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
     builtin = generic("rg")
 
     async def failing(accessor, paths, texts, ctx):
         out, io = await builtin.fn(accessor, paths, texts, ctx)
-        data = await materialize(out)
-        io.exit_code, io.stderr = 1, b"rg: backend down\n"
-        return data, io
+        if drained:
+            out = await materialize(out)
+            io.exit_code = 1
+        io.stderr = b"rg: backend down\n"
+        return out, io
 
     try:
         ws.mount("/db/team/old").register(

@@ -440,8 +440,8 @@ export async function ignoreRules(
 // Mirrors Python's _DispatchReader.
 /**
  * What mirage's own rg answers with, so a search composed of several runs can
- * tell a run that found no match from one that failed, and from one with no
- * file to search. Settled, as the status is, once the output drains.
+ * tell when none had a file to search. Settled, as the status is, once the
+ * output drains.
  */
 export class RgResult extends IOResult {
   /**
@@ -449,19 +449,6 @@ export class RgResult extends IOResult {
    * listing counts as a search.
    */
   searchedFiles = true
-  /** What the run said of its ignore files, all it says beside a status of 1. */
-  ignoreNotes: Uint8Array = new Uint8Array()
-
-  /**
-   * Whether the status is a failure's. One of 1 is not, unless a command
-   * wrapping this rg said something of its own.
-   */
-  async failed(): Promise<boolean> {
-    if (this.exitCode !== 1) return this.exitCode > 1
-    const said = await this.materializeStderr()
-    const notes = this.ignoreNotes
-    return said.length !== notes.length || said.some((byte, i) => byte !== notes[i])
-  }
 }
 
 class DispatchReader implements IgnoreReader {
@@ -824,13 +811,11 @@ async function noted(
   f: RgFlags,
 ): Promise<[ByteSource | null, IOResult]> {
   const [out, io] = result
-  if (notes.length > 0 && !(f.noMessages || f.noIgnoreMessages === true)) {
+  if (notes.length > 0 && !(f.noMessages || f.noIgnoreMessages === true))
     io.stderr = concat([
       formatRecords(notes),
       io.stderr === null ? new Uint8Array() : await materialize(io.stderr),
     ])
-    if (io instanceof RgResult) io.ignoreNotes = formatRecords(notes)
-  }
   return [out, io]
 }
 
@@ -1508,7 +1493,6 @@ async function* searchAll(
     io.searchedFiles = searched > 0 || holdsFiles !== undefined
     io.exitCode = code
     if (shown.length > 0) io.stderr = concat([await materialize(io.stderr), formatRecords(shown)])
-    io.ignoreNotes = await materialize(io.stderr)
   }
 }
 

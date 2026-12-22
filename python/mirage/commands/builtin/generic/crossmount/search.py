@@ -707,16 +707,15 @@ async def run_search(
                     # Recorded even when the reader stops inside this run,
                     # so what it already found is reported.
                     codes.append(run.exit_code)
-                    # A user command promises neither what a status of 1
-                    # means nor whether it searched.
-                    if isinstance(run, RgResult):
-                        errored.append(await run.failed())
-                        searched = searched or run.searched_files
-                    else:
-                        errored.append(
-                            run.exit_code != 0 and run.stderr is not None
-                        )
-                        searched = True
+                    errored.append(
+                        run.exit_code != 0 and run.stderr is not None
+                    )
+                    # A user command does not say whether it searched.
+                    searched = (
+                        searched
+                        or not isinstance(run, RgResult)
+                        or run.searched_files
+                    )
                     if run.stderr is not None:
                         err = await materialize(run.stderr)
                         said.append(err.removeprefix(noted) if noted else err)
