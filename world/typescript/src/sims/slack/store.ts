@@ -566,6 +566,24 @@ export async function addConversation(
   )
 }
 
+// Puts a person in a channel, or the bot when undefined.
+export async function joinChannel(
+  db: Db,
+  tenant: string,
+  channel: ChannelRow,
+  person: string | undefined,
+): Promise<void> {
+  const members = JSON.parse(channel.membersJson) as string[]
+  changeOne(
+    db,
+    'UPDATE Channel SET membersJson = ?, isMember = ? WHERE tenant = ? AND id = ?',
+    JSON.stringify(person === undefined ? members : [...members, person]),
+    person === undefined || channel.isMember ? 1 : 0,
+    tenant,
+    channel.id,
+  )
+}
+
 export interface ScheduledRow {
   id: string
   channelId: string

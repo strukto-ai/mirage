@@ -108,10 +108,8 @@ export function requestToken(
   )
 }
 
-// The user a user token belongs to, when it names one (`xoxp-<id>.<user>`).
-// Calls run as that user, who sees every public channel but only the private
-// channels and DMs they are in. A token naming no one, or the bot, reads as the
-// workspace's installing user, who sees every channel and the DMs the bot is in.
+// The user a user token names (`xoxp-<id>.<user>`), undefined when it names no
+// one or the bot. Who a call acts as is personOf's to say.
 export function holderOf(ctx: Ctx): string | undefined {
   const token = requestToken(ctx.headers, ctx.url, ctx.body) ?? ''
   const user = /^xox[pc]-[^.]+\.([A-Z0-9_]+)$/.exec(token)?.[1]
@@ -124,9 +122,10 @@ export function isIn(holder: string | undefined, c: ChannelRow): boolean {
   return c.dmUserId === holder || (JSON.parse(c.membersJson) as string[]).includes(holder)
 }
 
-// Whether `holder` sees the conversation: a public channel, or one they are in.
+// Whether `holder`, the bot when undefined, sees the conversation: a public
+// channel, or one they are in.
 export function seenBy(holder: string | undefined, c: ChannelRow): boolean {
-  return (c.kind === 'channel' && (holder === undefined || !c.isPrivate)) || isIn(holder, c)
+  return (c.kind === 'channel' && !c.isPrivate) || isIn(holder, c)
 }
 
 // The other side of a DM `holder` is in: `dmUserId` as the bot sees it, and as

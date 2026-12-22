@@ -19,7 +19,7 @@ import { personOf } from './reads.ts'
 import { channels, filesSharedIn, messagesBy, sharesOf, users } from './store.ts'
 import type { MessageRow } from './store.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
-import { argsOf, fail, holderOf, peerOf, reactionsOf, requestToken, seenBy } from './wire.ts'
+import { argsOf, fail, peerOf, reactionsOf, requestToken, seenBy } from './wire.ts'
 
 interface Scope {
   parsed: ParsedQuery
@@ -64,7 +64,6 @@ function searchPage(ctx: Ctx, matches: JsonValue[], count: number): JsonValue {
 
 async function scopeOf(ctx: Ctx): Promise<Scope> {
   const parsed = parseQuery(argsOf(ctx).get('query') ?? '')
-  const holder = holderOf(ctx)
   const person = await personOf(ctx)
   const chans: ChannelRow[] = await channels(ctx.sql, ctx.tenant)
   const people: UserRow[] = await users(ctx.sql, ctx.tenant)
@@ -80,17 +79,23 @@ async function scopeOf(ctx: Ctx): Promise<Scope> {
     if (ch === undefined) return ''
     return ch.name !== '' ? ch.name : (peerName(ch) ?? ch.id)
   }
+  // Whether `who` is the id or the name of a DM's other side.
+  const isWith = (ch: ChannelRow | undefined, who: string): boolean =>
+    ch !== undefined && (peerOf(person, ch) === who || peerName(ch) === who)
   let channelId: string | undefined
   if (parsed.channelName !== undefined) {
     channelId = chans.find((c) => c.name === parsed.channelName)?.id
   } else if (parsed.dmName !== undefined) {
-    channelId = chans.find((c) => seenBy(holder, c) && peerName(c) === parsed.dmName)?.id
+    const who = parsed.dmName
+    channelId = chans.find((c) => seenBy(person, c) && isWith(c, who))?.id
   }
   let fromUserId: string | undefined
   let fromMissing = false
   if (parsed.fromName !== undefined || parsed.fromId !== undefined) {
     const from = people.find((u) =>
-      parsed.fromId !== undefined ? u.id === parsed.fromId : u.name === parsed.fromName,
+      parsed.fromId !== undefined
+        ? u.id === parsed.fromId
+        : u.name === parsed.fromName || u.id === parsed.fromName,
     )
     if (from !== undefined) fromUserId = from.id
     else fromMissing = true
@@ -107,10 +112,13 @@ async function scopeOf(ctx: Ctx): Promise<Scope> {
       const ch = byId.get(id)
       return ch === undefined || ch.isPrivate || ch.kind !== 'channel'
     },
-    leftOut: (id) => parsed.notIn.some((name) => name === id || name === display(id)),
+    leftOut: (id) =>
+      parsed.notIn.some(
+        (name) => name === id || name === display(id) || isWith(byId.get(id), name),
+      ),
     seen: (id) => {
       const ch = byId.get(id)
-      return ch !== undefined && seenBy(holder, ch)
+      return ch !== undefined && seenBy(person, ch)
     },
     userName,
     realName: new Map(people.map((u) => [u.id, u.realName || u.name])),

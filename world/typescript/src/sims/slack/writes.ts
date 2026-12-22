@@ -25,6 +25,7 @@ import {
   deletePin,
   deleteUpload,
   fillUpload,
+  joinChannel,
   messageAt,
   pinAt,
   setMessageText,
@@ -33,7 +34,7 @@ import {
 } from './store.ts'
 import { targetOf } from './conversations.ts'
 import { hiddenFrom, personOf } from './reads.ts'
-import { argsOf, authed, fail, isIn, obj, reactionsOf, seenBy, str } from './wire.ts'
+import { argsOf, authed, channelJson, fail, isIn, obj, reactionsOf, seenBy, str } from './wire.ts'
 
 export async function postMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
@@ -107,6 +108,29 @@ async function post(
   return ts
 }
 
+// conversations.join: the token's user joins a public channel, whose history
+// then says so. Joining one they are in changes nothing and answers a warning.
+export async function conversationsJoin(ctx: Ctx): Promise<Reply> {
+  if (!authed(ctx)) return fail('not_authed')
+  const channel = str(obj(ctx.json()).channel)
+  if (channel === '') return fail('invalid_arguments')
+  const person = await personOf(ctx)
+  const row = await channelById(ctx.sql, ctx.tenant, channel)
+  if (row === null || !seenBy(person, row)) return fail('channel_not_found')
+  if (row.kind !== 'channel') return fail('method_not_supported_for_channel_type')
+  if (row.isArchived) return fail('is_archived')
+  if (isIn(person, row)) {
+    const warning = 'already_in_channel'
+    const again = { warning, response_metadata: { warnings: [warning] } }
+    return { status: 200, body: { ok: true, channel: channelJson(row, person), ...again } }
+  }
+  const user = person ?? BOT_USER_ID
+  await joinChannel(ctx.sql, ctx.tenant, row, person)
+  await post(ctx, user, channel, `<@${user}> has joined the channel`, null, 'channel_join')
+  const joined = (await channelById(ctx.sql, ctx.tenant, channel)) ?? row
+  return { status: 200, body: { ok: true, channel: channelJson(joined, person) } }
+}
+
 export async function reactionsAdd(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = obj(ctx.json())
@@ -114,7 +138,9 @@ export async function reactionsAdd(ctx: Ctx): Promise<Reply> {
   const timestamp = str(payload.timestamp)
   const name = str(payload.name)
   const writer = await personOf(ctx)
-  if (await hiddenFrom(ctx, writer, channel)) return fail('channel_not_found')
+  const row = await channelById(ctx.sql, ctx.tenant, channel)
+  if (row === null || !seenBy(writer, row)) return fail('channel_not_found')
+  if (writer === undefined && !row.isMember) return fail('not_in_channel')
   const msg = await messageAt(ctx.sql, ctx.tenant, channel, timestamp)
   if (msg === null) return fail('message_not_found')
   const user = writer ?? BOT_USER_ID

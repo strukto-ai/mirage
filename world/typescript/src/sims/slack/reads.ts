@@ -59,15 +59,15 @@ export async function personOf(ctx: Ctx): Promise<string | undefined> {
   return (await holderRow(ctx))?.id
 }
 
-// Whether `channel` is a conversation `holder` does not see; an unknown one is
-// not, and holds no message to answer with.
+// Whether `holder` finds no conversation `channel`: there is none, or they do
+// not see it. Slack answers both alike.
 export async function hiddenFrom(
   ctx: Ctx,
   holder: string | undefined,
   channel: string,
 ): Promise<boolean> {
   const row = await channelById(ctx.sql, ctx.tenant, channel)
-  return row !== null && !seenBy(holder, row)
+  return row === null || !seenBy(holder, row)
 }
 
 // A file's bytes: its stored blob, which holds the file of the world its row
@@ -113,10 +113,10 @@ export async function conversationsList(ctx: Ctx): Promise<Reply> {
   if (requested.includes('private_channel')) filters.push({ kind: 'channel', isPrivate: true })
   if (requested.includes('im')) filters.push({ kind: 'im' })
   if (requested.includes('mpim')) filters.push({ kind: 'mpim' })
-  const holder = holderOf(ctx)
+  const person = await personOf(ctx)
   const rows = (
     await channelsMatching(ctx.sql, ctx.tenant, filters, args.get('exclude_archived') === 'true')
-  ).filter((row) => seenBy(holder, row))
+  ).filter((row) => seenBy(person, row))
   const start = cursorStart(
     args,
     'team',
@@ -125,7 +125,6 @@ export async function conversationsList(ctx: Ctx): Promise<Reply> {
   if (start === null) return fail('invalid_cursor')
   const size = pageSize(args, 100, 1000)
   const next = rows[start + size]
-  const person = await personOf(ctx)
   return {
     status: 200,
     body: {
@@ -140,15 +139,16 @@ export async function conversationsList(ctx: Ctx): Promise<Reply> {
 // the token's holder does not see is not found, as on Slack.
 export async function conversationsInfo(ctx: Ctx): Promise<Reply> {
   const row = await channelById(ctx.sql, ctx.tenant, argsOf(ctx).get('channel') ?? '')
-  if (row === null || !seenBy(holderOf(ctx), row)) return fail('channel_not_found')
-  return { status: 200, body: { ok: true, channel: channelJson(row, await personOf(ctx)) } }
+  const person = await personOf(ctx)
+  if (row === null || !seenBy(person, row)) return fail('channel_not_found')
+  return { status: 200, body: { ok: true, channel: channelJson(row, person) } }
 }
 
 // The people in a conversation, by id.
 export async function conversationsMembers(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const row = await channelById(ctx.sql, ctx.tenant, args.get('channel') ?? '')
-  if (row === null || !seenBy(holderOf(ctx), row)) return fail('channel_not_found')
+  if (row === null || !seenBy(await personOf(ctx), row)) return fail('channel_not_found')
   const members = JSON.parse(row.membersJson) as string[]
   const start = cursorStart(args, 'user', members)
   if (start === null) return fail('invalid_cursor')
@@ -174,11 +174,15 @@ export async function filesList(ctx: Ctx): Promise<Reply> {
   if (!known && (await userById(ctx.sql, ctx.tenant, user)) === null) {
     return fail('user_not_found')
   }
-  const holder = holderOf(ctx)
+  const person = await personOf(ctx)
   const seen = new Set(
-    (await channels(ctx.sql, ctx.tenant)).filter((row) => seenBy(holder, row)).map((row) => row.id),
+    (await channels(ctx.sql, ctx.tenant)).filter((row) => seenBy(person, row)).map((row) => row.id),
   )
-  if (channel !== undefined && !seen.has(channel)) return fail('channel_not_found')
+  if (channel !== undefined) {
+    const row = await channelById(ctx.sql, ctx.tenant, channel)
+    if (row === null || !seenBy(person, row)) return fail('channel_not_found')
+    if (person === undefined && !row.isMember) return fail('not_in_channel')
+  }
   const rows = await filesSharedIn(ctx.sql, ctx.tenant, channel)
   const later = await sharesOf(ctx.sql, ctx.tenant)
   const kept: JsonValue[] = []
@@ -381,9 +385,10 @@ export async function conversationsHistory(ctx: Ctx): Promise<Reply> {
   const args = argsOf(ctx)
   const channel = args.get('channel') ?? ''
   const row = await channelById(ctx.sql, ctx.tenant, channel)
+  const person = await personOf(ctx)
   // A private conversation is not found by someone outside it, as on Slack.
-  if (row === null || !seenBy(holderOf(ctx), row)) return fail('channel_not_found')
-  if (!row.isMember && (await personOf(ctx)) === undefined) return fail('not_in_channel')
+  if (row === null || !seenBy(person, row)) return fail('channel_not_found')
+  if (person === undefined && !row.isMember) return fail('not_in_channel')
   const oldest = args.get('oldest')
   const latest = args.get('latest')
   const cursor = args.get('cursor') ?? ''

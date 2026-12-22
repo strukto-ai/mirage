@@ -966,9 +966,26 @@ async function main(): Promise<void> {
       [['U3: just me'], ['U3: just me'], 'not_in_channel'],
     )
     eq(
-      'the bot sees a private channel it is not in, and a person does not',
+      'a private channel is found by its people alone, not by a bot outside it',
       [await read(cam, 'C4'), await read(ana, 'C4'), await read(bot, 'C4')],
-      [[], 'channel_not_found', 'not_in_channel'],
+      [[], 'channel_not_found', 'channel_not_found'],
+    )
+    const channelsOf = async (token: string): Promise<JsonValue> =>
+      ((await ask(token, 'conversations.list')).channels as Json[]).map((c) => c.id!)
+    eq(
+      'a listing holds every public channel and the private ones its holder is in',
+      [
+        await channelsOf(cam),
+        await channelsOf(ana),
+        await channelsOf(bot),
+        await channelsOf(nobody),
+      ],
+      [
+        ['C1', 'C3', 'C4'],
+        ['C1', 'C2', 'C3'],
+        ['C1', 'C2', 'C3'],
+        ['C1', 'C2', 'C3'],
+      ],
     )
     const lost = await speak(nobody, 'C2', 'lost')
     const lostAt = { channel: 'C2', ts: String(lost.ts), timestamp: String(lost.ts) }
@@ -979,11 +996,35 @@ async function main(): Promise<void> {
           ask(token, 'conversations.replies', lostAt),
           ask(token, 'reactions.get', lostAt),
           ask(token, 'pins.list', lostAt),
+          ask(token, 'conversations.info', lostAt),
+          ask(token, 'conversations.members', lostAt),
+          ask(token, 'conversations.history', { channel: 'C2' }),
+          ask(token, 'files.list', { channel: 'C2' }),
           ask(token, 'conversations.history', { channel: 'C3' }),
           ask(token, 'conversations.replies', { channel: 'C3', ts: '1.000000' }),
         ]),
       ),
-      [nobody, bot].flatMap(() => [true, true, true, 'not_in_channel', 'not_in_channel']),
+      [nobody, bot].flatMap(() => [
+        ...Array<boolean>(7).fill(true),
+        'not_in_channel',
+        'not_in_channel',
+      ]),
+    )
+    const nowhere = { channel: 'C404', ts: '1.000000', timestamp: '1.000000', name: 'eyes' }
+    eq(
+      'a conversation there is none of is not found, as a hidden one is not',
+      await results(
+        [ana, bot].flatMap((token) => [
+          ask(token, 'reactions.get', nowhere),
+          ask(token, 'pins.list', nowhere),
+          send(token, 'chat.update', { ...nowhere, text: 'x' }),
+          send(token, 'chat.delete', nowhere),
+          send(token, 'reactions.add', nowhere),
+          send(token, 'pins.add', nowhere),
+          send(token, 'pins.remove', nowhere),
+        ]),
+      ),
+      Array<string>(14).fill('channel_not_found'),
     )
 
     const toBen = await speak(ana, 'U2', 'hi ben')
@@ -1061,6 +1102,20 @@ async function main(): Promise<void> {
         await found(`xoxp-${PEOPLE}`, 'hi'),
       ],
       [2, 2, 0, 0],
+    )
+    eq(
+      'a DM is searched by the id of its other side as by the name',
+      [
+        await found(ana, 'hi in:@U2'),
+        await found(ana, 'hi in:<@U2>'),
+        await found(ana, 'hi in:<@U2|ben>'),
+        await found(ana, 'hi in:@U3'),
+        await found(ana, 'hi -in:@U2'),
+        await found(ana, 'hi -in:<@U2>'),
+        await found(ana, 'hi from:@U2'),
+        await found(ana, 'hi from:U2'),
+      ],
+      [2, 2, 2, 0, 0, 0, 1, 1],
     )
     eq(
       'a search hit names a DM by its other side',
@@ -1238,7 +1293,15 @@ async function main(): Promise<void> {
         send(ana, 'chat.scheduleMessage', { channel: 'C3', text: 'x', post_at: due }),
         send(cam, 'chat.scheduledMessages.list', { channel: dm }),
       ]),
-      ['channel_not_found', 'not_in_channel', 'invalid_channel'],
+      ['channel_not_found', 'not_in_channel', true],
+    )
+    eq(
+      'the scheduled messages of a conversation are none for someone outside it',
+      [
+        (await send(cam, 'chat.scheduledMessages.list', { channel: dm })).scheduled_messages!,
+        (await send(cam, 'chat.scheduledMessages.list', { channel: 'C404' })).error!,
+      ],
+      [[], 'invalid_channel'],
     )
     const planned = async (token: string): Promise<JsonValue> =>
       ((await send(token, 'chat.scheduledMessages.list', {})).scheduled_messages as Json[]).map(
@@ -1279,7 +1342,93 @@ async function main(): Promise<void> {
       ],
       [own, [], await ims(bot)],
     )
-    eq('someone not in the workspace has no view of a DM', await ims(nobody), ['D9 U404'])
+    eq('a token naming no one of the workspace lists the DMs of the bot', await ims(nobody), [
+      ...(await ims(bot)),
+    ])
+    eq(
+      'a DM whose person has no user row is searched by their id',
+      await (async () => {
+        await speak(bot, 'D9', 'lonely')
+        return await found(nobody, 'lonely in:@U404')
+      })(),
+      1,
+    )
+
+    const quiet = await speak(cam, 'C3', 'before anyone joins')
+    const wave = { channel: 'C3', timestamp: quiet.ts!, name: 'wave' }
+    eq(
+      'the bot reacts and lists files only in a channel it is in',
+      await results([
+        send(bot, 'reactions.add', wave),
+        ask(bot, 'files.list', { channel: 'C3' }),
+        ask(ana, 'files.list', { channel: 'C3' }),
+      ]),
+      ['not_in_channel', 'not_in_channel', true],
+    )
+    const join = async (token: string, channel: JsonValue): Promise<Json> =>
+      await send(token, 'conversations.join', { channel })
+    const joined = await join(ana, 'C3')
+    eq(
+      'a person joins a public channel, posts there, and its history says they joined',
+      [
+        (joined.channel as Json).id!,
+        joined.warning ?? null,
+        (await speak(ana, 'C3', 'made it')).ok!,
+        ((await read(ana, 'C3')) as string[]).slice(0, 2),
+        (await ask(ana, 'conversations.members', { channel: 'C3' })).members!,
+      ],
+      ['C3', null, true, ['U1: made it', 'U1: <@U1> has joined the channel'], ['U3', 'U1']],
+    )
+    const again = await join(ana, 'C3')
+    eq(
+      'joining a channel twice warns and changes nothing',
+      [
+        again.ok!,
+        again.warning!,
+        again.response_metadata!,
+        ((await read(ana, 'C3')) as string[])[0]!,
+        (await ask(ana, 'conversations.members', { channel: 'C3' })).members!,
+      ],
+      [
+        true,
+        'already_in_channel',
+        { warnings: ['already_in_channel'] },
+        'U1: made it',
+        ['U3', 'U1'],
+      ],
+    )
+    await join(bot, 'C3')
+    eq(
+      'the bot joins a channel and is in it from then on',
+      [
+        ...((await results([
+          speak(bot, 'C3', 'beep'),
+          send(bot, 'reactions.add', wave),
+        ])) as string[]),
+        (await ask(bot, 'conversations.members', { channel: 'C3' })).members!,
+      ],
+      [true, true, ['U3', 'U1']],
+    )
+    peopleDb.prepare("UPDATE Channel SET isArchived = 1 WHERE id = 'C3'").run()
+    eq(
+      'only a public channel there is, and not archived, is joined',
+      await results([
+        join(ana, 'C4'),
+        join(cam, dm),
+        join(ana, 'C404'),
+        join(ana, dm),
+        join(ben, 'C3'),
+        send(ana, 'conversations.join', {}),
+      ]),
+      [
+        'channel_not_found',
+        'channel_not_found',
+        'channel_not_found',
+        'method_not_supported_for_channel_type',
+        'is_archived',
+        'invalid_arguments',
+      ],
+    )
     process.stdout.write(`slack selftest: ${String(checks)} checks passed\n`)
   } finally {
     await sim.close()

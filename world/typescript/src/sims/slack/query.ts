@@ -107,6 +107,11 @@ export function parseQuery(query: string): ParsedQuery {
       out.fromId = mention[1]!
       continue
     }
+    const dm = quoted ? null : /^in:<@([A-Z0-9_]+)(?:\|[^>]*)?>$/.exec(value)
+    if (dm !== null) {
+      out.dmName = dm[1]!
+      continue
+    }
     const reaction = quoted ? null : /^has::([^:\s]+):$/.exec(value)
     if (reaction !== null) {
       out.reaction = reaction[1]!

@@ -234,12 +234,13 @@ synthetic token. For example, `Bearer xoxb-TENG` selects the engineering
 workspace as its bot. `Bearer xoxp-TENG.U2` selects user `U2` in that same
 workspace: what it posts, edits and uploads is that user's, and it sees only
 the private channels and DMs they are in. If the workspace has no `U2`, it
-writes as the bot. A user posts only in a channel whose `membersJson` lists
-them. A DM between two people lists both there, names one as `dmUserId` and
-sets `isMember`, which is the bot's own membership, to false. Seed users of a
-single workspace in its `users` table. Give separate workspaces separate
-account entries. For named workspaces, Slack's `auth.test` uses the account key
-as the team ID and display name.
+acts as the bot, which likewise sees only the private channels and DMs it is
+in. A user posts only in a channel whose `membersJson` lists them, and
+`conversations.join` adds them to a public one. A DM between two people lists
+both there, names one as `dmUserId` and sets `isMember`, which is the bot's own
+membership, to false. Seed users of a single workspace in its `users` table.
+Give separate workspaces separate account entries. For named workspaces,
+Slack's `auth.test` uses the account key as the team ID and display name.
 
 For one workspace, use `World(slack=Slack("incident/eng"))`. A list requires
 a distinct account name on every entry. To give several accounts identical

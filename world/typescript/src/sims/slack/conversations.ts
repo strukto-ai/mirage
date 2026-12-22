@@ -134,11 +134,11 @@ export async function scheduledList(ctx: Ctx): Promise<Reply> {
     Object.entries(obj(ctx.json())).map(([key, value]) => [key, String(value)]),
   )
   const channel = args.get('channel') ?? ''
-  const writer = await personOf(ctx)
-  if (channel !== '') {
-    const row = await channelById(ctx.sql, ctx.tenant, channel)
-    if (row === null || !seenBy(writer, row)) return fail('invalid_channel')
+  // One the token's user does not see is no error, and holds none of theirs.
+  if (channel !== '' && (await channelById(ctx.sql, ctx.tenant, channel)) === null) {
+    return fail('invalid_channel')
   }
+  const writer = await personOf(ctx)
   const now = Math.floor(Date.now() / 1000)
   const rows = await scheduledIn(ctx.sql, ctx.tenant, writer ?? BOT_USER_ID, channel, now)
   const start = cursorStart(
