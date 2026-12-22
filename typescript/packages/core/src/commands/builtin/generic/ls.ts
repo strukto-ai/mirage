@@ -374,9 +374,15 @@ export function listingReads(
     mounts.concurrentReads,
     '/',
     null,
-    (name) => (flags.all || !name.startsWith('.')) && !ignored(flags.ignore, name),
+    (name) => listsName(flags, name),
     signal,
   )
+}
+
+/** Whether a listing shows an entry, and -R opens it, by its name. Mirrors
+ * Python's lists_name. */
+export function listsName(flags: LsFlags, name: string): boolean {
+  return (flags.all || !name.startsWith('.')) && !ignored(flags.ignore, name)
 }
 
 /** Whether -I, -B or --hide leaves a listed name out: a pattern matches it
@@ -1394,6 +1400,15 @@ export function statNeeded(flags: LsFlags): boolean {
     flags.recursive ||
     flags.indicator !== 'none' ||
     flags.groupDirsFirst
+  )
+}
+
+/** Whether a listing reads no more of an entry than its name and type, which a
+ * directory listing holds. Mirrors Python's reads_types_only. */
+export function readsTypesOnly(flags: LsFlags): boolean {
+  return (
+    flags.indicator !== 'classify' &&
+    !statNeeded({ ...flags, recursive: false, indicator: 'none', groupDirsFirst: false })
   )
 }
 

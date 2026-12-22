@@ -15,7 +15,7 @@
 import { currentCaller } from '../../context/session_context.ts'
 import { describe, expect, it } from 'vitest'
 import { ROW_BYTES } from '../../cache/index/constants.ts'
-import { eacces, enotdir, enotsup, walkDeclined } from '../../errors/fs.ts'
+import { eacces, enoent, enotdir, enotsup, walkDeclined } from '../../errors/fs.ts'
 import { MemoryBudget, runWithMemory } from '../../io/memory.ts'
 import { IOResult } from '../../io/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
@@ -23,7 +23,7 @@ import { onLog } from '../../test-utils.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { CycleError } from '../../utils/path.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
-import type { MountView } from '../../view/types.ts'
+import type { LinkView, MountView } from '../../view/types.ts'
 import { LISTINGS_HELD, WALK_ROWS } from './constants.ts'
 import {
   type ReadTree,
@@ -34,6 +34,7 @@ import {
   dispatchedReadTree,
   dispatchedWalkTree,
   listsLocally,
+  pagedSubtrees,
   treeWalk,
 } from './walk.ts'
 
@@ -85,6 +86,129 @@ const at = (p: string): PathSpec => PathSpec.fromStrPath(p)
 function fileRows(names: string[], limit?: number): Map<string, FileStat> {
   return new Map(names.slice(0, limit).map((name) => [name, new FileStat({ name, type: FILE })]))
 }
+
+// A mount that hands on a subtree in pages of 1000. Mirrors _Pages.
+class Pages {
+  pages = 0
+  closed = 0
+  readonly whole: string[] = []
+  constructor(
+    readonly rows: Map<string, FileStat>,
+    readonly refuse?: Error,
+  ) {}
+  walkTree: WalkTree = (_path, limit) => {
+    expect(limit).toBeUndefined()
+    return Promise.resolve(this.batches())
+  }
+  private async *batches(): AsyncGenerator<[string, FileStat][]> {
+    const rows = [...this.rows]
+    try {
+      for (let at = 0; at < rows.length; at += 1000) {
+        this.pages++
+        yield await Promise.resolve(rows.slice(at, at + 1000))
+        if (this.refuse !== undefined) throw this.refuse
+      }
+      yield [['', new FileStat({ name: '', type: DIR })]]
+    } finally {
+      this.closed++
+    }
+  }
+  readTree: ReadTree = (path) => {
+    this.whole.push(path.virtual)
+    return Promise.resolve(this.rows)
+  }
+}
+
+function filled(folder: string, count: number): [string, FileStat][] {
+  return [
+    [folder, new FileStat({ name: folder, type: DIR })],
+    ...Array.from({ length: count }, (_, i): [string, FileStat] => {
+      const name = String(i).padStart(5, '0')
+      return [`${folder}/${name}`, new FileStat({ name, type: FILE })]
+    }),
+  ]
+}
+
+const skipsCache = (folder: string): boolean => folder.endsWith('/.cache')
+
+describe('pagedSubtrees', () => {
+  it.each<[string, [string, FileStat][], string[], number | null]>([
+    ['past WALK_ROWS of a hidden folder', [...filled('.cache', 9000), ...filled('z', 5)], [], 5],
+    ['never in a folder the walk opens', [...filled('a', 9000), ...filled('z', 5)], [], null],
+    ['not for fewer', [...filled('.cache', 4000), ...filled('z', 5000)], [], null],
+    [
+      'past an ignore file only the walk reads',
+      [['.ignore', new FileStat({ name: '.ignore', type: FILE })], ...filled('a', 9000)],
+      ['.ignore'],
+      5,
+    ],
+  ])('gives up in folders the walk passes over: %s', async (_name, entries, rules, pages) => {
+    const mount = new Pages(new Map(entries))
+    const read = pagedSubtrees(
+      mount.readTree,
+      mount.walkTree,
+      skipsCache,
+      undefined,
+      new Set(rules),
+    )
+    expect(await read(at('/m'))).toEqual(pages === null ? mount.rows : null)
+    expect(mount.pages).toBe(pages ?? Math.ceil(entries.length / 1000))
+    expect(mount.closed).toBe(1)
+    expect(mount.whole).toEqual([])
+  })
+
+  it.each([
+    [6000, true],
+    [5999, false],
+  ])('holds no more files than the walk may: %s', async (limit, answers) => {
+    const mount = new Pages(
+      new Map([...filled('a', 3000), ...filled('b', 3000), ...filled('c', 0)]),
+    )
+    const read = pagedSubtrees(mount.readTree, mount.walkTree, skipsCache)
+    expect(await read(at('/m'), limit)).toEqual(answers ? mount.rows : null)
+    expect(mount.whole).toEqual([])
+  })
+
+  it.each([
+    [0, true],
+    [-1, false],
+  ])('holds no more rows than memory does: %s to spare', async (spare, answers) => {
+    const folders = new Map(
+      Array.from({ length: 5000 }, (_, n) => {
+        const name = `d${String(n).padStart(4, '0')}`
+        return [name, new FileStat({ name, type: FileType.DIRECTORY })] as const
+      }),
+    )
+    const mount = new Pages(folders)
+    const read = pagedSubtrees(mount.readTree, mount.walkTree, skipsCache)
+    const memory = new MemoryBudget((folders.size + spare) * ROW_BYTES, () => 0)
+    const found = await runWithMemory(memory, () => read(at('/m')))
+    expect(found).toEqual(answers ? folders : null)
+  })
+
+  it('tells an empty folder from no answer', async () => {
+    const empty = new Pages(new Map())
+    const read = pagedSubtrees(empty.readTree, empty.walkTree, skipsCache)
+    expect(await read(at('/m'))).toEqual(new Map())
+    for (const refuse of [eacces(at('/m')), enoent(at('/m')), enotsup('s3', 'walk', at('/m'))]) {
+      const mount = new Pages(new Map(filled('a', 1500)), refuse)
+      expect(await pagedSubtrees(mount.readTree, mount.walkTree, skipsCache)(at('/m'))).toBeNull()
+      expect([mount.closed, mount.whole]).toEqual([1, []])
+    }
+  })
+
+  it('reads a subtree with no pages, with links or bounded whole', async () => {
+    const mount = new Pages(new Map(filled('a', 3)))
+    const unpaged = pagedSubtrees(mount.readTree, () => Promise.resolve(null), skipsCache)
+    expect(await unpaged(at('/m'))).toBe(mount.rows)
+    const bounded = pagedSubtrees(mount.readTree, mount.walkTree, skipsCache)
+    expect(await bounded(at('/m'), WALK_ROWS)).toBe(mount.rows)
+    const links = { subtree: (root: string) => [[`${root}/link`, 'a']] } as unknown as LinkView
+    const linked = pagedSubtrees(mount.readTree, mount.walkTree, skipsCache, links)
+    expect(await linked(at('/m'))).toBe(mount.rows)
+    expect([mount.pages, mount.whole]).toEqual([0, ['/m', '/m', '/m']])
+  })
+})
 
 describe('treeWalk', () => {
   it('forwards deferred depth and refreshes a cut listing', async () => {

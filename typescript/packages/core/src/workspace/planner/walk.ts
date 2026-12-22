@@ -24,7 +24,7 @@ import { type WalkDeclinedError, WalkLimitError } from '../../errors/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
-import type { MountView } from '../../view/types.ts'
+import type { LinkView, MountView } from '../../view/types.ts'
 import { CycleError } from '../../utils/path.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import { LISTINGS_HELD, WALK_ROWS } from './constants.ts'
@@ -94,11 +94,18 @@ function subtreeRows(mounts: MountView, at: string, limit: number | undefined): 
   if (limit !== undefined && limit < 0) return undefined
   let most = WALK_ROWS
   if (mounts.local?.(at) !== true) {
-    const room = memoryRoom()
-    if (room === null) return limit
-    most = Math.max(WALK_ROWS, Math.floor(room / ROW_BYTES))
+    const held = rowsHeld()
+    if (held === null) return limit
+    most = held
   }
   return limit === undefined ? most : Math.min(limit, most)
+}
+
+/** The most rows of one subtree the workspace's memory holds, null for no
+ * bound. Mirrors Python's `_rows_held`. */
+function rowsHeld(): number | null {
+  const room = memoryRoom()
+  return room === null ? null : Math.max(WALK_ROWS, Math.floor(room / ROW_BYTES))
 }
 
 /**
@@ -826,6 +833,83 @@ export function treeWalk<D, S>(
     return stat(path, nofollow)
   }
   return [treeReaddir, treeStat]
+}
+
+/**
+ * Read a subtree a page at a time, for a walk that passes over some of the
+ * folders it meets.
+ *
+ * A whole read lists a folder the walk never opens, however much it holds.
+ * This one gives up once more than WALK_ROWS of its entries sit in such
+ * folders, and the walk goes on from the folder's own level, so a folder it
+ * passes over costs no more than that. Its rows carry what a listing does:
+ * names, types and sizes, without what the namespace sets on them (a mode, an
+ * owner). A subtree the mount hands no pages of, one holding `links`, or one a
+ * `limit` bounds as tightly, is read whole.
+ *
+ * `skips` says whether the walk passes over a folder it meets, by its virtual
+ * path. `rules` are the names of files whose lines may leave folders out
+ * (`.gitignore`): what follows one counts as passed over, since only the walk
+ * reads them. Mirrors Python's `paged_subtrees`.
+ */
+export function pagedSubtrees(
+  read: ReadTree,
+  streamed: WalkTree,
+  skips: (folder: string) => boolean,
+  links?: LinkView,
+  rules: ReadonlySet<string> = new Set(),
+): ReadTree {
+  return async (path, limit, level = false, remainingDepth) => {
+    if (level) return read(path, limit, true, remainingDepth)
+    const batches =
+      (limit !== undefined && limit <= WALK_ROWS) ||
+      (links !== undefined && links.subtree(path.virtual).length > 0)
+        ? null
+        : // A mount told a limit spends requests settling where it falls.
+          await streamed(path)
+    if (batches === null) return read(path, limit)
+    const base = rstripSlash(path.virtual) + '/'
+    const held = rowsHeld() ?? Infinity
+    const rows = new Map<string, FileStat>()
+    const passed = new Map<string, boolean>([['', false]])
+    let over = 0
+    let files = 0
+    let ruled = false
+    let listed = false
+    try {
+      for await (const batch of batches) {
+        for (const [rel, row] of batch) {
+          listed = true
+          if (rel === '') continue
+          rows.set(rel, row)
+          if (row.type !== FileType.DIRECTORY) files++
+          const slash = rel.lastIndexOf('/')
+          const folder = slash < 0 ? '' : rel.slice(0, slash)
+          let out = passed.get(folder)
+          if (out === undefined) {
+            const above = folder.slice(0, Math.max(0, folder.lastIndexOf('/')))
+            out = passed.get(above) === true || skips(base + folder)
+            passed.set(folder, out)
+          }
+          ruled ||= rules.has(rel.slice(slash + 1))
+          if (ruled || out) over++
+        }
+        if (over > WALK_ROWS || files > (limit ?? Infinity) || rows.size > held) return null
+      }
+    } catch (err) {
+      if (
+        (err as Partial<WalkDeclinedError>).declined !== true &&
+        (err as { code?: unknown }).code !== 'ENOTSUP' &&
+        !isEnotdir(err) &&
+        !isEnoent(err) &&
+        !isEacces(err)
+      )
+        throw err
+      logger.debug?.(`no paged read of ${path.virtual}`, err)
+      return null
+    }
+    return listed ? rows : null
+  }
 }
 
 /** Read a full level, keeping at most one batch of descendants. */

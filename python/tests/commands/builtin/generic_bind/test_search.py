@@ -311,6 +311,54 @@ def test_early_and_pruned_search_skip_the_stream(line):
     assert vfs.calls == []
 
 
+class RemotePagedRAM(PagedRAM):
+    """A paged mount whose every listing is a request."""
+
+    local = False
+
+    def __init__(self):
+        super().__init__()
+        self.rows = 0
+
+    async def walk_tree(self, path, limit=None):
+        async for batch in super().walk_tree(path, limit):
+            self.rows += len(batch)
+            yield batch
+
+
+@pytest.mark.parametrize(
+    ("line", "passed_over"),
+    [
+        ("rg --files /tree", True),
+        ("rg --files -g '!.cache' --hidden /tree", True),
+        ("grep -r --exclude-dir=.cache ada /tree", True),
+        ("ls -R /tree", True),
+        ("ls -RA -I .cache /tree", True),
+        ("rg --files --no-ignore --hidden /tree | tail -n 1", False),
+        ("ls -RA /tree | tail -n 1", False),
+        ("ln -s a /tree/z/link; ls -R /tree; rg --files -L /tree", False),
+        ("chmod 700 /tree/z/a; ls -lR /tree/z | cut -c 1-10", False),
+    ],
+)
+def test_a_walk_reads_no_further_into_a_folder_it_passes_over(
+    line, passed_over
+):
+    def filled(vfs):
+        vfs._store.dirs.update({"/tree", "/tree/.cache", "/tree/z"})
+        vfs._store.files.update(
+            {f"/tree/.cache/{i:05}": b"" for i in range(2 * WALK_ROWS)}
+        )
+        vfs._store.files["/tree/z/a"] = b"ada\n"
+        return vfs
+
+    vfs = filled(RemotePagedRAM())
+    assert _run(vfs, line) == _run(filled(RAMVFS()), line)
+    if passed_over:
+        # The hidden folder is given up on, then only z is read.
+        assert WALK_ROWS < vfs.rows < WALK_ROWS + 10
+        assert vfs.closed == len(vfs.calls)
+
+
 def test_hidden_search_rows_never_enter_a_stream():
     vfs = PagedRAM()
     hidden = ["/d/sub"]
