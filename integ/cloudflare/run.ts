@@ -180,8 +180,10 @@ function ghCredential(target: Target): Record<string, unknown> {
   return { app: { app_id: 1, private_key: privateKey, installation_id: 1 } }
 }
 
-// One config per service, mirroring its opener in runners/typescript/adapters.
-const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
+// Keep the simulator recorder on the same run and tenant as the mount.
+type Opened = Config & { simulator?: string }
+
+const OPENERS: Record<string, (target: Target) => Promise<Opened>> = {
   'hf-hub': async (target) => {
     const endpoint = env('HF_HUB_URL')
     const token = `integ-hfhub-${runId()}`
@@ -245,6 +247,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
       base_url: `${base}/api`,
     }
     return {
+      simulator: `${base}?_tenant=${workspace}`,
       mounts: mounts(target, (m) => ({ ...(m.config ?? {}), ...auth })),
       ...(target.clis?.includes('slack') === true
         ? { tools: { slack: { source: { cli: 'slack' }, config: auth } } }
@@ -263,6 +266,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
       fixture: target.clis?.includes('gh') === true ? 'cli' : 'v1',
     })
     return {
+      simulator: base,
       mounts: mounts(target, (m) => {
         const [owner, repo] = String(m.repo).split('/')
         return { token: 'ghp-integ', owner, repo, base_url: base }
@@ -304,6 +308,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
     // A target may scope the install to one mount's workspace and boards.
     const scope = target.mounts.find((m) => m.path === target.cli_scope)?.config ?? {}
     return {
+      simulator: base,
       mounts: mounts(target, (m) => ({ ...auth, ...(m.config ?? {}) })),
       ...(target.clis?.includes('trello') === true
         ? {
@@ -315,11 +320,13 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
     }
   },
   airtable: async (target) => {
-    const base = `${await scopedRun('AIRTABLE_URL')}/v0`
+    const simulator = await scopedRun('AIRTABLE_URL')
+    const base = `${simulator}/v0`
     // maxReadRecords sits below the fixture's 25-record Backlog, as on node.
     const bounds = { max_read_records: 20, requests_per_second: 50 }
     const token = 'patIntegFullAccess.fake'
     return {
+      simulator,
       mounts: mounts(target, (m) => ({
         token,
         base_url: base,
@@ -346,9 +353,10 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
   notion: async (target) => {
     // One fixed token, as on node.
     const token = 'integ-test'
-    const base = `${await scopedRun('NOTION_URL', { tenants: [token] })}/v1`
-    const auth = { api_key: token, base_url: base }
+    const base = await scopedRun('NOTION_URL', { tenants: [token] })
+    const auth = { api_key: token, base_url: `${base}/v1` }
     return {
+      simulator: `${base}?_tenant=${token}`,
       mounts: mounts(target, () => auth),
       ...(target.clis?.includes('ntn') === true
         ? { tools: { ntn: { source: { cli: 'ntn' }, config: auth } } }
@@ -430,6 +438,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
     }
     const scope = target.cli_scope
     return {
+      simulator: base,
       mounts: mounts(target, (m) =>
         m.vfs === 'gdrive'
           ? { ...auth, folder_id: folderIds[m.path] }
@@ -466,14 +475,10 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
         config: { base_url: auth.base_url, headers: { Authorization: auth.api_key } },
       }
     }
-    return { mounts: mounts(target, () => auth), tools }
+    return { simulator: origin, mounts: mounts(target, () => auth), tools }
   },
 }
 
-// What a case may ask of a workspace beyond its shell and its documents,
-// which a Cloudflare workspace reached over the API does not offer here. A
-// `clear_cache` case still runs, against warm caches: skipping it would skip
-// the write it may make, and every later golden counts on that write.
 // Cases whose object outgrows a Worker's 128 MB, where jq or awk refuses it as
 // it refuses one past a workspace's max_memory: they pass only with that refusal.
 const OVER_ISOLATE_MEMORY = new Set([
@@ -481,12 +486,10 @@ const OVER_ISOLATE_MEMORY = new Set([
   'jq_del_of_every_key',
   'awk_a_large_array_leaves_the_next_stream_whole',
 ])
-// The `clear_cache` cases that check a size before its first read, which a
-// warm cache already knows: they pass only with that size known.
-const COLD_CACHE = new Set([
+// Like cold request counts, these reads need a size unknown until first read.
+const COLD_SIZE = new Set([
   'notion_head_does_not_populate_render_cache',
   'notion_unknown_size_find_direct_and_walk',
-  'notion_head_lines_then_full_read',
   'notion_grep_early_then_full_read',
   'sz_notion_page_json_is_size_unknown_until_read',
   'g_native_tree_walk_sizes_from_the_read',
@@ -967,7 +970,6 @@ async function main(): Promise<void> {
   let passed = 0
   let failed = 0
   let skipped = 0
-  let warm = 0
   let lost = 0
   let heavy = 0
   // One lane: its targets, one after another, on the worker at `base`. The
@@ -975,8 +977,7 @@ async function main(): Promise<void> {
   // and each target opens a run of its own there.
   const runLane = async (selected: ReturnType<typeof plan>, base: string): Promise<void> => {
     for (const { target, cases } of selected) {
-      const config = await OPENERS[target.service ?? '']!(target)
-      const simulator = target.service === 'linear' ? env('LINEAR_URL') : undefined
+      const { simulator, ...config } = await OPENERS[target.service ?? '']!(target)
       // A session's inline permissions document rides in as a profile of its
       // own, the one way the API names what a session runs under.
       const profiles: Config = { ...(target.profiles ?? {}) }
@@ -998,25 +999,27 @@ async function main(): Promise<void> {
       const id = `integ-${target.id}-${runId()}`
       const ws = cloudflareWorkspace(base, id)
       const auth = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` }
-      // The workspace, its sessions and its seeds; again after workerd ends
-      // an isolate, which takes every workspace it held with it.
-      const open = async (): Promise<void> => {
+      const create = async (workspaceId: string): Promise<void> => {
         const created = await cloudflareFetch(`${base}/v1/workspaces`, {
           method: 'POST',
           headers: auth,
-          body: JSON.stringify({ id, config }),
+          body: JSON.stringify({ id: workspaceId, config }),
         })
         if (created.status !== 201) {
           throw new Error(`create answered ${String(created.status)} ${await created.text()}`)
         }
         for (const [sid, profile] of sessions) {
-          const opened = await cloudflareFetch(`${base}/v1/workspaces/${id}/sessions`, {
+          const opened = await cloudflareFetch(`${base}/v1/workspaces/${workspaceId}/sessions`, {
             method: 'POST',
             headers: auth,
             body: JSON.stringify({ session_id: sid, ...(profile !== null ? { profile } : {}) }),
           })
           if (opened.status !== 201) throw new Error(`session ${sid}: ${await opened.text()}`)
         }
+      }
+      // Seed once, and again if workerd ends the isolate.
+      const open = async (): Promise<void> => {
+        await create(id)
         for (const mount of target.mounts) {
           for (const [relative, text] of Object.entries(mount.files ?? {})) {
             const dest = `${mount.path.replace(/\/+$/, '')}/${relative}`
@@ -1049,18 +1052,23 @@ async function main(): Promise<void> {
             explain: false,
           }
           let diffs: string[]
-          let ran = false
+          // The API has no cache flush. Measure cold reads in a fresh workspace
+          // on the same simulator data, without resetting the target or its RAM.
+          const cold =
+            c.clear_cache === true && (c.expect.requests !== undefined || COLD_SIZE.has(c.id))
+          const caseId = cold ? `${id}-cold-${runId()}` : id
+          const current = cold ? cloudflareWorkspace(base, caseId) : ws
           try {
-            if (profiles !== undefined) await applyProfiles(base, id, profiles)
+            if (cold) await create(caseId)
+            if (profiles !== undefined) await applyProfiles(base, caseId, profiles)
             const { exitCode, out, err, elapsed, notes } = await runCase(
-              ws,
+              current,
               bound,
               [],
               simulator,
               undefined,
               simulator === undefined ? undefined : requestBudget,
             )
-            ran = true
             diffs = compare(bound, exitCode, out, err, elapsed, null, notes)
           } catch (e) {
             // A line the worker never answered leaves it wedged, failing
@@ -1074,6 +1082,8 @@ async function main(): Promise<void> {
               console.log(`LOST ${target.id}/${c.id}: the isolate ended; reopening`)
               await open()
             }
+          } finally {
+            if (cold) await current.close()
           }
           if (diffs.length === 0) {
             passed++
@@ -1084,10 +1094,6 @@ async function main(): Promise<void> {
             )
           ) {
             heavy++
-          } else if (ran && COLD_CACHE.has(c.id)) {
-            // It ran for the writes later goldens count on; what it checks
-            // reads a cold cache, which the API cannot give it.
-            warm++
           } else {
             failed++
             console.log(`FAIL ${target.id}/${bound.id}: ${bound.command}\n  ${diffs.join('\n  ')}`)
@@ -1124,7 +1130,6 @@ async function main(): Promise<void> {
   if (errors.length > 1) throw new AggregateError(errors, 'the Cloudflare lanes failed')
   console.log(
     `\ncloudflare: ${String(passed)} passed, ${String(failed)} failed, ${String(skipped)} skipped, ` +
-      `${String(warm)} cold-cache checks unmet on a warm cache, ` +
       `${String(heavy)} refused past the isolate's memory, ${String(lost)} isolates lost`,
   )
   // A run that passed nothing proved nothing.
