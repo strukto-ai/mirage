@@ -28,6 +28,7 @@ from mirage.commands.errors import IncompatibleSearchGrammar, UsageError
 from mirage.commands.spec import SPECS, FlagView
 from mirage.commands.spec.types import CommandSpec, FlagValue
 from mirage.commands.spec.usage import (
+    failure_exit_code,
     input_fail_exit_code,
     read_fail_exit_code,
 )
@@ -369,7 +370,10 @@ async def run_on_mount(
                 session_access(session),
             )
         except (MountCommandUnsupported, MountCommandAmbiguous) as exc:
-            return None, IOResult(exit_code=1, stderr=encode_text(f"{exc}\n"))
+            return None, IOResult(
+                exit_code=failure_exit_code(cmd_name),
+                stderr=encode_text(f"{exc}\n"),
+            )
         if mount is None:
             return None, IOResult(
                 exit_code=NOT_FOUND_STATUS,

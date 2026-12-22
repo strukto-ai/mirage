@@ -36,6 +36,7 @@ from mirage.errors.fs import enoent, enotdir
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.policy.base import Policy
 from mirage.policy.types import VfsContext
+from mirage.rs.errors import StreamRefusal
 from mirage.types import FileStat, FileType, Limit, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.dispatcher.reader import NamespaceReader
@@ -1390,11 +1391,14 @@ async def test_split_rg_lists_the_directories_above_its_operand_once_a_run(
 
 
 @pytest.mark.asyncio
-async def test_a_nested_mounts_failed_rg_run_outranks_a_match_beside_it():
+@pytest.mark.parametrize(
+    "error", [RuntimeError("backend down"), StreamRefusal("backend down", b"")]
+)
+async def test_a_nested_mounts_failed_rg_run_outranks_a_match_beside_it(error):
     ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
 
     async def broken(accessor, paths, texts, ctx):
-        raise RuntimeError("backend down")
+        raise error
 
     try:
         ws.mount("/db/team/old").register(
@@ -1602,6 +1606,22 @@ async def test_a_message_a_user_rg_adds_before_its_output_drains_is_shown():
         )
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("flag", "opens"), [("--stats", "\n0 matches\n"), ("--json", '{"data":')]
+)
+async def test_rg_summary_where_ignore_rules_leave_no_run(flag, opens):
+    files = {
+        "/db/.ignore": "[\n",
+        "/db/team/.ignore": "old/\n",
+        "/db/team/old/z.txt": "invoice\n",
+    }
+    got, runs, _ = await _nested_rg(files, f"rg {flag} invoice /db/team")
+    assert (got[0], runs) == (2, [])
+    assert got[1].startswith(opens)
+    assert got[2].count("error parsing glob") == 1
 
 
 @pytest.mark.asyncio

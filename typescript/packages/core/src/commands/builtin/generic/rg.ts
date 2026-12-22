@@ -436,8 +436,6 @@ export async function ignoreRules(
   return new IgnoreRules(lines)
 }
 
-// Read ignore files through the dispatcher and bound parent discovery.
-// Mirrors Python's _DispatchReader.
 /**
  * What mirage's own rg answers with, so a search composed of several runs can
  * tell when none had a file to search. Settled, as the status is, once the
@@ -451,6 +449,8 @@ export class RgResult extends IOResult {
   searchedFiles = true
 }
 
+// Read ignore files through the dispatcher and bound parent discovery.
+// Mirrors Python's _DispatchReader.
 class DispatchReader implements IgnoreReader {
   constructor(
     private readonly vfs: Files,

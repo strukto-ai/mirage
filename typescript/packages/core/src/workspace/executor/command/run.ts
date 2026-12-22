@@ -25,7 +25,11 @@ import { isStdin } from '../../../commands/builtin/utils/stream.ts'
 import { specOf } from '../../../commands/spec/builtins.ts'
 import { FlagView } from '../../../commands/spec/flag_view.ts'
 import type { CommandSpec, FlagValue } from '../../../commands/spec/types.ts'
-import { inputFailExitCode, readFailExitCode } from '../../../commands/spec/usage.ts'
+import {
+  failureExitCode,
+  inputFailExitCode,
+  readFailExitCode,
+} from '../../../commands/spec/usage.ts'
 import { clearProgramInvocation, sessionAccess } from '../../../context/session_context.ts'
 import { enoent, isWalkError, walkRefusal } from '../../../errors/fs.ts'
 import { formatFsError } from '../../../errors/render.ts'
@@ -316,7 +320,7 @@ export async function runOnMount(
     } catch (err) {
       if (err instanceof MountCommandUnsupported || err instanceof MountCommandAmbiguous) {
         const errBytes = encodeText(`${err.message}\n`)
-        return [null, new IOResult({ exitCode: 1, stderr: errBytes })]
+        return [null, new IOResult({ exitCode: failureExitCode(cmdName), stderr: errBytes })]
       }
       throw err
     }

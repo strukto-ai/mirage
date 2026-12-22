@@ -112,8 +112,8 @@ export class WalkFilter {
 }
 
 /**
- * One input rg searches, a file or a directory a walk hands over whole: its virtual path (`-` for stdin), the path rg
- * prints for it, its stat when the walk read one (the time sorts read it),
+ * One input rg searches, a file or a directory a walk hands over whole: its
+ * virtual path (`-` for stdin), the path rg prints for it, its stat when the walk read one (the time sorts read it),
  * the operand itself when it was named on the line, which a stream read
  * takes, and the dispatcher a file the walk reached through a link is read
  * through, since the link may lead onto a mount the operand's backend
@@ -181,7 +181,10 @@ function byName(a: string, b: string): number {
 export interface IgnoreReader {
   /** The highest directory to check for parent ignores. */
   scopeRoot(path: string): string
-  /** The operand whose walk reached `path`: the directory itself for a walk that starts there, one above it for a run that carries on another walk. */
+  /**
+   * The operand whose walk reached `path`: the directory itself for a walk that
+   * starts there, one above it for a run that carries on another walk.
+   */
   walkRoot(path: string): string
   read(path: string): Promise<Uint8Array | null>
   names(dir: string): Promise<ReadonlySet<string> | null>

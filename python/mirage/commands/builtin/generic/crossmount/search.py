@@ -608,6 +608,7 @@ async def run_search(
         footers = False
         printed = False
         open_record = False
+        ran = False
         searched = False
         refused = False
         silent = bool(grep and grep.no_messages or rg and rg.no_messages)
@@ -675,6 +676,7 @@ async def run_search(
                     charge_walk_read=scope.charge_walk_read,
                     charge_walk_file=scope.charge_walk_file,
                 )
+                ran = True
                 pieces = operand_output(name, scope.path, out, run)
                 try:
                     if footed:
@@ -723,15 +725,14 @@ async def run_search(
                         io.decision = run.decision
                 if stops and run.exit_code == 0:
                     break
-            if (
-                rg is not None
-                and not rg.list_files
-                and not searched
-                and codes.count(1) == len(codes)
-            ):
-                if not codes:
+            if rg is not None and not rg.list_files:
+                if not ran:
                     footers = rg.stats or json_summary(rg)
-                if any(is_implicit_cwd(path) for path in paths):
+                if (
+                    not searched
+                    and codes.count(1) == len(codes)
+                    and any(is_implicit_cwd(path) for path in paths)
+                ):
                     codes.append(2)
                     if not rg.no_messages:
                         said.append(format_records([NOTHING_SEARCHED]))

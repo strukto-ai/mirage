@@ -22,6 +22,7 @@ import { eacces, enoent, enotdir } from '../../../../errors/fs.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { VfsContext } from '../../../../policy/types.ts'
 import { SessionProfile } from '../../../../policy/profile.ts'
+import { StreamRefusal } from '../../../../rs/errors.ts'
 import { FileStat, FileType, Limit, MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../../vfs/types.ts'
@@ -1263,7 +1264,10 @@ describe('rg split over a nested mount', () => {
     expect([listed('/db'), listed('/db/team')]).toEqual([db, team])
   })
 
-  it("lets a nested mount's failed run outrank a match beside it", async () => {
+  it.each([
+    ['error', new Error('backend down')],
+    ['engine refusal', new StreamRefusal('backend down', new Uint8Array())],
+  ])("lets a nested mount's failed run outrank a match beside it: %s", async (_, error) => {
     const ws = new Workspace(nestedRam(tree), { mode: MountMode.WRITE })
     try {
       ws.mount('/db/team/old').registerCommands(
@@ -1271,7 +1275,7 @@ describe('rg split over a nested mount', () => {
           name: 'rg',
           spec: generic('rg').spec,
           vfs: null,
-          fn: () => Promise.reject(new Error('backend down')),
+          fn: () => Promise.reject(error),
         }),
       )
       const result = await ws.shell("rg -l 'invoice B' /db")
@@ -1441,6 +1445,21 @@ describe('rg split over a nested mount', () => {
     } finally {
       await ws.close()
     }
+  })
+
+  it.each([
+    ['--stats', '\n0 matches\n'],
+    ['--json', '{"data":'],
+  ])('writes the %s summary where ignore rules leave no run', async (flag, opens) => {
+    const files = {
+      '/db/.ignore': '[\n',
+      '/db/team/.ignore': 'old/\n',
+      '/db/team/old/z.txt': 'invoice\n',
+    }
+    const { got, runs } = await nestedRg(files, `rg ${flag} invoice /db/team`)
+    expect([got[0], runs]).toEqual([2, []])
+    expect(got[1].startsWith(opens)).toBe(true)
+    expect(got[2].match(/error parsing glob/g)).toHaveLength(1)
   })
 
   it('lists files past a bad ignore line in an emptied mount', async () => {

@@ -468,6 +468,7 @@ export async function runSearch(
     let footers = false
     let printed = false
     let openRecord = false
+    let ran = false
     let searched = false
     let refusal = false
     try {
@@ -515,6 +516,7 @@ export async function runSearch(
           ...(scope.chargeWalkRead === undefined ? {} : { chargeWalkRead: scope.chargeWalkRead }),
           ...(scope.chargeWalkFile === undefined ? {} : { chargeWalkFile: scope.chargeWalkFile }),
         })
+        ran = true
         try {
           let pieces: AsyncIterable<Uint8Array> = operandOutput(name, scope.path, out, run, signal)
           if (footed) {
@@ -556,9 +558,9 @@ export async function runSearch(
         }
         if (stops && run.exitCode === 0) break
       }
-      if (rg !== null && !rg.listFiles && !searched && !codes.some((code) => code !== 1)) {
-        if (codes.length === 0) footers = rg.stats === true || jsonSummary(rg)
-        if (paths.some(isImplicitCwd)) {
+      if (rg !== null && !rg.listFiles) {
+        if (!ran) footers = rg.stats === true || jsonSummary(rg)
+        if (!searched && !codes.some((code) => code !== 1) && paths.some(isImplicitCwd)) {
           codes.push(2)
           if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
         }
