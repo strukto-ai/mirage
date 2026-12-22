@@ -241,6 +241,8 @@
   "accessor/graphql": {
    "python_only": {
     "MAX_DEPTH": "How deep a reply may nest: Pydantic writes the Python server's answers and stops at 255 levels, where TypeScript's JSON.stringify has no such limit.",
+    "_finite": "Refuses NaN and a number past a double while json.loads reads them; JSON.parse refuses the first and JSON.stringify writes the second as null.",
+    "SURROGATE_ESCAPE": "Finds the replies _parsed must check for a lone surrogate, which TypeScript's JSON.stringify escapes.",
     "_parsed": "Python's json.loads takes numbers, surrogates and nesting its own writers then fail on; TypeScript's JSON.parse and JSON.stringify agree."
    }
   },

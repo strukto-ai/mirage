@@ -129,6 +129,7 @@ async def test_operation_name_selects_the_second_query_in_the_document():
         (200, RESULT.encode("utf-16"), "invalid GraphQL response"),
         (200, "[" * 200_000, "invalid GraphQL response"),
         (200, '{"data":{"n":1e999}}', "invalid GraphQL response"),
+        (200, '{"data":{"n":NaN,"n":1}}', "invalid GraphQL response"),
         (200, '{"data":{"n":"cut \\ud83d"}}', "invalid GraphQL response"),
         (200, nested(199), "invalid GraphQL response"),
     ],

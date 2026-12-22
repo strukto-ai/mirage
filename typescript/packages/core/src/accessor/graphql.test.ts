@@ -133,6 +133,7 @@ describe('GraphQLAccessor', () => {
     [200, '{"data":{},"extensions":[]}', 'invalid GraphQL response'],
     [200, '{"data":{},"hasNext":true}', 'invalid GraphQL response'],
     [200, '{"data":{"n":NaN}}', 'invalid GraphQL response'],
+    [200, '{"data":{"n":NaN,"n":1}}', 'invalid GraphQL response'],
     [200, Buffer.from('{"data":{"n":"\xff"}}', 'latin1'), 'invalid GraphQL response'],
     [200, Buffer.from(`\ufeff${RESULT}`, 'utf16le'), 'invalid GraphQL response'],
     [200, '['.repeat(200_000), 'invalid GraphQL response'],

@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import math
+import re
 
 from yarl import URL
 
@@ -27,6 +29,14 @@ from mirage.types import JsonValue
 # Pydantic, which writes the server's answers, stops at 255 levels, a few of
 # them the answer's own.
 MAX_DEPTH = 200
+SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
+
+
+def _finite(number: str) -> float:
+    value = float(number)
+    if not math.isfinite(value):
+        raise ValueError(f"{number} is not a JSON number")
+    return value
 
 
 def _parsed(body: bytes) -> JsonValue:
@@ -41,8 +51,13 @@ def _parsed(body: bytes) -> JsonValue:
         ValueError: the reply is not JSON, or is refused.
         RecursionError: it nests past what the parser can follow.
     """
-    value: JsonValue = json.loads(body.decode("utf-8-sig"))
-    json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
+    text = body.decode("utf-8-sig")
+    value: JsonValue = json.loads(
+        text, parse_constant=_finite, parse_float=_finite
+    )
+    # Only an escape can spell a surrogate, and only a lone one fails here.
+    if SURROGATE_ESCAPE.search(text):
+        json.dumps(value, ensure_ascii=False).encode()
     level: list[JsonValue] = [value]
     for _ in range(MAX_DEPTH):
         level = [
@@ -50,6 +65,7 @@ def _parsed(body: bytes) -> JsonValue:
             for held in level
             if isinstance(held, (dict, list))
             for item in (held.values() if isinstance(held, dict) else held)
+            if isinstance(item, (dict, list))
         ]
         if not level:
             return value
