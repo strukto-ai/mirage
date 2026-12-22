@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { all, route, unroutedLine } from '../../engine/index.ts'
+import { all, compilePath, route, unroutedLine } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
 import { authenticate, baseFor, granted, requireIds } from './access.ts'
 import { createComment, deleteComment, listComments, updateComment } from './comments.ts'
@@ -148,11 +148,19 @@ function catchAll(): Route[] {
   )
 }
 
+// Airtable answers any address with one trailing slash as it does without:
+// live for whoami, bases, tables, a record and listRecords (2026-12-22), and
+// its own client writes to `/{table}/`.
+// The twin keeps the documented path, by which a fault or a hold finds it.
+function slashed(spec: Route): Route[] {
+  return [spec, { ...spec, pattern: compilePath(`${spec.path}/`).pattern }]
+}
+
 // Order matters twice: /v0/meta/... and /v0/bases/... must precede
 // /v0/:base/:table, which would otherwise read `meta` or `bases` as a base id
 // (and 404 it), and the catch-all must come last.
 export function airtableRoutes(): Route[] {
-  return [
+  const routes = [
     route('GET', '/v0/meta/whoami', whoami),
     route('GET', '/v0/meta/bases', listBases),
     route('GET', '/v0/meta/bases/:base/tables', baseSchema),
@@ -161,7 +169,6 @@ export function airtableRoutes(): Route[] {
     route('DELETE', '/v0/bases/:base/webhooks/:hook', deleteWebhook, { write: true }),
     route('GET', '/v0/bases/:base/webhooks/:hook/payloads', listPayloads),
     route('GET', '/v0/:base/:table', listRecordsGet, { write: true }),
-    route('GET', '/v0/:base/:table/', listRecordsGet, { write: true }),
     route('POST', '/v0/:base/:table/listRecords', listRecordsPost, { write: true }),
     route('POST', '/v0/:base/:table', createRecords, { write: true }),
     route('PATCH', '/v0/:base/:table', patchRecords, { write: true }),
@@ -175,6 +182,6 @@ export function airtableRoutes(): Route[] {
     route('POST', '/v0/:base/:table/:record/comments', createComment, { write: true }),
     route('PATCH', '/v0/:base/:table/:record/comments/:comment', updateComment, { write: true }),
     route('DELETE', '/v0/:base/:table/:record/comments/:comment', deleteComment, { write: true }),
-    ...catchAll(),
   ]
+  return [...routes.flatMap(slashed), ...catchAll()]
 }

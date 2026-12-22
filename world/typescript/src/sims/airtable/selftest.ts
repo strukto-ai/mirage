@@ -20,6 +20,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { ANNOUNCE_RE, loadFixture, start, writeFixture } from '../../engine/index.ts'
 import type { JsonValue } from '../../engine/index.ts'
 import { airtableSim } from './sim.ts'
+import { compile, evaluate, toText } from './formula.ts'
+import { LIVE_FORMULAS } from './selftest_formulas.ts'
 import { mintedId as NEW } from './writes.ts'
 import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
 
@@ -145,19 +147,14 @@ const VIEW_ID_MISSING = {
   error: { type: 'VIEW_ID_NOT_FOUND', message: 'View viwZZZZZZZZZZZZZZ not found' },
 }
 const FOREIGN_VIEW = { error: { type: 'FAILED_STATE_CHECK' } }
-const FORMULA_INVALID = {
+const invalidFormula = (detail: string): Json => ({
   error: {
     type: 'INVALID_FILTER_BY_FORMULA',
-    message:
-      'The formula for filtering records is invalid: Invalid formula. Please check your formula text.',
-  },
-}
-const formulaUnknown = (names: string): Json => ({
-  error: {
-    type: 'INVALID_FILTER_BY_FORMULA',
-    message: `The formula for filtering records is invalid: Unknown field names: ${names}`,
+    message: `The formula for filtering records is invalid: ${detail}`,
   },
 })
+const FORMULA_INVALID = invalidFormula('Invalid formula. Please check your formula text.')
+const formulaUnknown = (names: string): Json => invalidFormula(`Unknown field names: ${names}`)
 
 let checks = 0
 
@@ -686,12 +683,24 @@ async function reads(origin: string): Promise<void> {
     422,
     STRING_FORMAT,
   )
-  eq('a trailing slash lists too', ids(list(obj((await http(`${features}/`)).body).records)), [
-    F(1),
-    F(2),
-    F(3),
-    F(4),
-  ])
+  for (const [method, path] of [
+    ['GET', 'meta/whoami'],
+    ['GET', 'meta/bases'],
+    ['GET', `meta/bases/${ROADMAP}/tables`],
+    ['GET', `${ROADMAP}/${FEATURES}`],
+    ['GET', `${ROADMAP}/${FEATURES}/${F(1)}`],
+    ['POST', `${ROADMAP}/${FEATURES}/listRecords`],
+  ] as const) {
+    const [bare, slash] = [
+      await http(`${v0}/${path}`, { method }),
+      await http(`${v0}/${path}/`, { method }),
+    ]
+    eq(
+      `${method} ${path}/ answers as without the slash`,
+      [slash.status, slash.body],
+      [200, bare.body],
+    )
+  }
   await expect('an unknown table name is 403', `${v0}/${ROADMAP}/Nope`, {}, 403, MODEL)
   await expect('an unknown table id is 403', `${v0}/${ROADMAP}/tblZZZZZZZZZZZZZZ`, {}, 403, MODEL)
   await expect(
@@ -1002,7 +1011,8 @@ async function formulas(origin: string): Promise<void> {
     ['{Priority} / 2 = 1.5', [2, 7]],
     ['{Priority} + 2 * 3 = 9', [2, 7]],
     ['({Priority} + 2) * 3 = 15', [2, 7]],
-    ['"P" & {Priority} + 1 = "P4"', [2, 7]],
+    ['"P" & ({Priority} + 1) = "P4"', [2, 7]],
+    ['1 & {Priority} + 1 = 14', [2, 7]],
     ['-{Priority} * -2 = 6', [2, 7]],
     ['MID({Name}, 1, 3) = "CSV"', [2]],
     ['LEFT({Name}, 3) = "CSV"', [2]],
@@ -1019,8 +1029,24 @@ async function formulas(origin: string): Promise<void> {
     ['IS_SAME({Due}, "2026-07-25", "month")', [2]],
     ['IS_SAME({Due}, "2026-07-01")', [2]],
     ['if({fldFeatPriority05} = 3, left({Name}, 3) = "CSV", FALSE())', [2]],
-    ['1 / 0', []],
-    ['"x" & (1 / 0)', []],
+    ['1 / 0', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    ['0 / 0', []],
+    ['LEN({Priority})', []],
+    ['LEN({Priority} & "")', [1, 2, 3, 4, 5, 6, 7, 8, 10]],
+    // Live, BLANK() < TODAY() is an error; that an empty date is blank is from Airtable's reference.
+    ['{Due} < "2026-07-01"', [1, 3, 7]],
+    ['{Due} < DATETIME_PARSE("2026-07-02")', [1, 2, 3, 7]],
+    ['IS_BEFORE({Due}, "2026-07-01")', [1, 3, 7]],
+    ['{Due} = BLANK()', [5, 6, 8, 9, 10]],
+    ['{Due} != BLANK()', [1, 2, 3, 4, 7]],
+    ['ISERROR({Due} < BLANK())', [1, 2, 3, 4, 7]],
+    // An empty select is "", which is equal to BLANK() and unequal to it.
+    ['{Status} = BLANK()', [9]],
+    ['{Status} != ""', [1, 2, 3, 4, 5, 6, 7, 8, 10]],
+    ['{Status} != BLANK()', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    ['LEN({Status}) = 0', [9]],
+    ['ARRAYJOIN({Tags}, "/") = "backend/infra"', [1, 4]],
+    ['={Priority} = 5', [1, 8]],
     ['IF({Due}, MONTH({Due}) = 7, FALSE())', [2]],
     ['DATESTR({Due}) = "2026-07-01"', [2]],
     ['AND(ISERROR(DATESTR("not a date")), {Priority} = 3)', [2, 7]],
@@ -1050,20 +1076,20 @@ async function formulas(origin: string): Promise<void> {
     ['IF(TRUE(), 1, {Nope} + {Zip})', formulaUnknown('nope, zip')],
     ['SWITCH(1, 1, 2, {Nope})', formulaUnknown('nope')],
     ['{FLDFeatName000001}', formulaUnknown('fldfeatname000001')],
-    ['IF({Shipped})', FORMULA_INVALID],
-    ['IF({Shipped}, 1, 0, 2)', FORMULA_INVALID],
-    ['SWITCH({Priority}, 1)', FORMULA_INVALID],
+    ['SWITCH()', FORMULA_INVALID],
+    ['SWITCH({Priority}, {Priority}, 1)', FORMULA_INVALID],
+    ['SWITCH({Priority}, 1 + 1, 1)', FORMULA_INVALID],
+    ['AND (1, 1)', FORMULA_INVALID],
+    ['AND(1,, 1)', FORMULA_INVALID],
+    ['==1', FORMULA_INVALID],
+    [' =1', FORMULA_INVALID],
+    ['1. = 1', FORMULA_INVALID],
     ['{Priority} *', FORMULA_INVALID],
     ['{Priority} ** 2', FORMULA_INVALID],
-    ['LEFT({Name})', FORMULA_INVALID],
-    ['MID({Name}, 1)', FORMULA_INVALID],
-    ['SUBSTITUTE({Name}, "x")', FORMULA_INVALID],
-    ['YEAR()', FORMULA_INVALID],
-    ['DATETIME_FORMAT({Due})', FORMULA_INVALID],
-    ['IS_SAME({Due})', FORMULA_INVALID],
-    ['UNKNOWN_FUNCTION({Name})', FORMULA_INVALID],
+    ['Foo2(1) & iferror(1) & FOO2(1)', invalidFormula('Unknown function names: FOO2,IFERROR')],
+    ['iferror(Foo2(1), {Nope})', formulaUnknown('nope')],
+    ['{no\\}pe}', formulaUnknown('no}pe')],
     ['{Status} = ', FORMULA_INVALID],
-    ['NOT()', FORMULA_INVALID],
     ["'unterminated", FORMULA_INVALID],
   ]
   for (const [formula, want] of refused) {
@@ -1192,95 +1218,56 @@ async function formulas(origin: string): Promise<void> {
   )
 }
 
+function liveFormulas(): void {
+  const now = '2020-05-05T10:11:12.000Z'
+  const env = {
+    record: { id: F(1), createdTime: now, modifiedTime: '2026-12-23T00:00:00.000Z' },
+    now,
+    value: () => 'b, a, b',
+    items: () => ['b', '', 'a', 'b'],
+  }
+  // Not asked of live Airtable: what its reference says of a list, the world's
+  // clock, and what is too large to answer.
+  const unasked = [
+    'ARRAYJOIN(ARRAYUNIQUE({List}), "/") => b//a',
+    'ARRAYJOIN(ARRAYCOMPACT({List}), "/") => b/a/b',
+    'ARRAYJOIN(ARRAYSLICE({List}, 3), "/") => a/b',
+    'ARRAYJOIN(ARRAYSLICE({List}, -2, -2), "/") => a',
+    'LAST_MODIFIED_TIME() => 2026-12-23T00:00:00.000Z',
+    'DATETIME_PARSE("10:00", "HH:mm") => 2020-05-05T10:00:00.000Z',
+    'REPT("a", 1000000000) => #ERROR',
+    'SUBSTITUTE(REPT("a", 100000), "a", REPT("b", 100000)) => #ERROR',
+    'ENCODE_URL_COMPONENT(REPLACE("😀", 1, 1, "")) => #ERROR',
+    'WORKDAY("2026-01-01", 50000000) => #ERROR',
+    'WORKDAY_DIFF("-200000-01-01", "+200000-01-01") => #ERROR',
+  ]
+  for (const line of [...LIVE_FORMULAS.trim().split('\n'), ...unasked]) {
+    const [formula = '', want] = line.split(/ => ?/)
+    const asked = `IF(ISERROR(${formula}), "#ERROR", (${formula}) & "")`
+    const got = toText(
+      evaluate(
+        compile(asked, (ref) => ref),
+        env,
+      ),
+    )
+    eq(`formula ${formula}`, got, want)
+  }
+}
+
 async function formulaFields(): Promise<void> {
   const nan = { specialValue: 'NaN' }
+  const broken = { error: '#ERROR!' }
   const cases: Array<[string, JsonValue | undefined]> = [
     ['1 + 2 * 3', 7],
-    ['(1 + 2) * 3', 9],
-    ['20 / 2 / 5', 2],
-    ['10 - 3 - 2', 5],
-    ['2 * -3 + 10 / (3 - 1)', -1],
-    ['--2', 2],
-    ['.5 + 2.5', 3],
-    ['"P" & 2 + 3 * 4 & "!"', 'P14!'],
-    ['BLANK() + 2', 2],
-    ['TRUE() + 2', 3],
-    ['"3" * 2', 6],
-    ['"no number" + 1', nan],
-    ['1 / 0', nan],
+    ['"a" & 1', 'a1'],
+    ['1 = 1', true],
+    ['BLANK()', undefined],
+    ['"" & BLANK()', undefined],
+    ['DATEADD("2026-01-01", 1, "day")', '2026-01-02T00:00:00.000Z'],
     ['0 / 0', nan],
-    ['"x" & (1 / 0)', nan],
-    ['IF(1 / 0 = 1 / 0, 1, 0)', nan],
-    ['IF(TRUE(), 7, 1 / 0)', 7],
-    ['IF(FALSE(), 1 / 0, "ok")', 'ok'],
-    ['IF(FALSE(), "unused")', undefined],
-    ['IF(ERROR(), 1, 2)', nan],
-    ['IF(ISERROR(1 / 0), "caught", "missed")', 'caught'],
-    ['AND(FALSE(), ERROR())', nan],
-    ['OR(TRUE(), ERROR())', nan],
-    ['SWITCH(2, 1, ERROR(), 2, "two", ERROR())', 'two'],
-    ['SWITCH(9, 1, "one", 2, "two", "other")', 'other'],
-    ['SWITCH(9, 1, "one", 2, "two")', undefined],
-    ['SWITCH(1, "1", "same")', 'same'],
-    ['SWITCH(ERROR(), 1, "one", "other")', nan],
-    ['LEFT("A😀BC", 2)', 'A😀'],
-    ['RIGHT("A😀BC", 3)', '😀BC'],
-    ['MID("A😀BC", 2, 2)', '😀B'],
-    ['LEFT("abc", 0)', undefined],
-    ['RIGHT("abc", 0)', undefined],
-    ['MID("abc", 9, 2)', undefined],
-    ['RIGHT("abc", 99)', 'abc'],
-    ['LEFT("abc", -1)', nan],
-    ['MID("abc", 0, 1)', nan],
-    ['LEFT("abc", "bad")', nan],
-    ['LEFT(BLANK(), 3)', undefined],
-    ['LEFT(1234, 2)', '12'],
-    ['TRIM("  a  b  ")', 'a  b'],
-    ['SUBSTITUTE("gold mold", "old", "et")', 'get met'],
-    ['SUBSTITUTE("gold mold", "old", "et", 2)', 'gold met'],
-    ['SUBSTITUTE("gold mold", "old", "et", 9)', 'gold mold'],
-    ['SUBSTITUTE("a.a.a", ".", "$&", 2)', 'a.a$&a'],
-    ['SUBSTITUTE("aaa", "aa", "x")', 'xa'],
-    ['SUBSTITUTE("abc", "", "x")', 'abc'],
-    ['SUBSTITUTE("abc", "a", "x", 0)', nan],
-    ['CONCATENATE("x", 3, TRUE(), BLANK())', 'x31'],
-    ['CONCATENATE("x", ERROR())', nan],
-    ['VALUE("$1,234.50")', 1234.5],
-    ['VALUE(" -12.5 ")', -12.5],
-    ['VALUE("1e2")', 100],
-    ['VALUE("abc")', nan],
-    ['VALUE("")', nan],
-    ['YEAR("2026-01-01T00:30:00+02:00")', 2025],
-    ['MONTH("2026-01-01T00:30:00+02:00")', 12],
-    ['DAY("2026-01-01T00:30:00+02:00")', 31],
-    ['YEAR("2024-02-29")', 2024],
-    ['DAY("2025-02-29")', nan],
-    ['YEAR(BLANK())', nan],
-    ['MONTH("not a date")', nan],
-    ['YEAR(2026)', nan],
-    ['HOUR("2026-07-01T12:34:56Z")', 12],
-    ['MINUTE("2026-07-01T12:34:56Z")', 34],
-    ['SECOND("2026-07-01T12:34:56Z")', 56],
-    ['DATETIME_FORMAT("07/10/19", "YYYY-MM-DD")', '2019-07-10'],
-    ['DATETIME_FORMAT("4 Mar 2017 7:00", "YYYY-MM-DD HH:mm")', '2017-03-04 07:00'],
-    [
-      'DATETIME_FORMAT("2026-07-01T12:34:56.789Z", "dddd, MMMM Do YYYY [at] h:mm:ss.SSS A Z")',
-      'Wednesday, July 1st 2026 at 12:34:56.789 PM +00:00',
-    ],
-    ['DATETIME_FORMAT("2026-07-01", "L [week] W [quarter] Q")', '07/01/2026 week 27 quarter 3'],
-    ['DATETIME_FORMAT("2026-01-01T00:30:00+02:00", "YYYY-MM-DD HH:mm")', '2025-12-31 22:30'],
-    ['DATETIME_FORMAT(BLANK(), "YYYY")', nan],
-    ['DATETIME_FORMAT("bad", "YYYY")', nan],
-    ['IF(IS_SAME("2026-07-01", "2026-07-31", "months"), 1, 0)', 1],
-    ['IF(IS_SAME("2026-07-01", "2025-07-01", "month"), 1, 0)', 0],
-    ['IF(IS_SAME("2026-07-01", "2026-08-01", "quarter"), 1, 0)', 1],
-    ['IF(IS_SAME("2026-07-01", "2026-07-01T23:59:00Z", "days"), 1, 0)', 1],
-    ['IF(IS_SAME("2026-07-01", "2026-07-02", "day"), 1, 0)', 0],
-    ['IF(IS_SAME("2026-07-01T00:00:00.100Z", "2026-07-01T00:00:00.900Z"), 1, 0)', 1],
-    ['IF(IS_SAME("2026-07-01T00:00:00.100Z", "2026-07-01T00:00:01Z"), 1, 0)', 0],
-    ['IF(IS_SAME("2026-01-01T00:30:00+02:00", "2025-12-31", "day"), 1, 0)', 1],
-    ['IS_SAME(BLANK(), "2026-07-01")', nan],
-    ['IS_SAME("2026-07-01", "2026-07-01", "no-unit")', nan],
+    ['-1 / 0', { specialValue: '-Infinity' }],
+    ['LEN(1)', broken],
+    ['ERROR()', broken],
   ]
   const world = loadFixture('airtable', 'v1', FIXTURES)
   const fields = list(world.fields)
@@ -1315,6 +1302,15 @@ async function formulaFields(): Promise<void> {
       options: { formula: 'IF(ISERROR({Due year}), "no date", "due " & {Due year})' },
     },
     {
+      id: 'fldReleaseSize001',
+      name: 'Release size',
+      type: 'multipleLookupValues',
+      options: {
+        recordLinkFieldId: 'fldFeatRelease010',
+        fieldIdInLinkedTable: 'fldRelFeatCount04',
+      },
+    },
+    {
       id: 'fldMockupAi000001',
       name: 'Mockup summary',
       type: 'aiText',
@@ -1333,7 +1329,10 @@ async function formulaFields(): Promise<void> {
   // The Features rows stand in the reverse of the order they were created in.
   world.records = list(world.records).map((row) => {
     const record = obj(row)
-    return record.tableId === FEATURES ? { ...record, seq: 9 - Number(record.seq) } : record
+    if (record.tableId !== FEATURES) return record
+    const summary = { state: 'generated', value: 'Search', isStale: false }
+    const cells = { ...obj(record.fields), ...(record.id === F(1) && { 'Name summary': summary }) }
+    return { ...record, fields: cells, seq: 9 - Number(record.seq) }
   })
   // The Features table gains the formula fields after its own and trades its
   // views for two; every other table keeps its rows.
@@ -1412,7 +1411,17 @@ async function formulaFields(): Promise<void> {
       })
       eq('an AI cell with something to read is as stored', dry['Name summary'], undefined)
       const undated = fieldsOf((await http(`${features}/${F(5)}`)).body)
-      eq('a formula field in error renders as one', undated['Due year'], nan)
+      eq(
+        'a lookup of one number is a number',
+        (await listAll(features, [['filterByFormula', '{Release size} * 2 = 4']])).ids,
+        [4, 10].map(F),
+      )
+      eq(
+        'a formula reads the text an AI cell holds',
+        (await listAll(features, [['filterByFormula', '{Name summary} = "Search"']])).ids,
+        [F(1)],
+      )
+      eq('a formula field in error renders as one', undated['Due year'], broken)
       eq('ISERROR sees a referenced formula error', undated['Due label'], 'no date')
       eq('a referenced formula value passes through', fieldsOf(first.body)['Due label'], 'due 2026')
       eq(
@@ -1510,6 +1519,47 @@ async function single(origin: string): Promise<void> {
     STRING_FORMAT,
   )
   await expect('unknown table beats a real record', `${v0}/${ROADMAP}/Nope/${F(3)}`, {}, 403, MODEL)
+}
+
+async function stamps(origin: string): Promise<void> {
+  const features = `${origin}/_run/stamps/v0/${ROADMAP}/${FEATURES}/`
+  await reset(origin, 'stamps', { epoch: '2026-09-01T00:00:00.250Z' })
+  const zone = process.env.TZ
+  process.env.TZ = 'America/New_York'
+  try {
+    const made = await http(features, {
+      method: 'POST',
+      json: { fields: { Name: 'Zoneless', Kickoff: '2026-05-04T09:30:00' } },
+    })
+    eq(
+      'a create at /{table}/ is one too, stamped in whole seconds',
+      obj(made.body).createdTime,
+      '2026-09-01T00:00:01.000Z',
+    )
+    eq(
+      "a time with no zone is UTC, whatever the host's zone",
+      fieldsOf(made.body).Kickoff,
+      '2026-05-04T09:30:00.000Z',
+    )
+    const zoned = await http(`${features}${NEW('rec', 1)}`, {
+      method: 'PATCH',
+      json: { fields: { Kickoff: 'May 4, 2026 9:30 AM EST' } },
+    })
+    eq(
+      'and one that names a zone is read in it',
+      fieldsOf(zoned.body).Kickoff,
+      '2026-05-04T14:30:00.000Z',
+    )
+    await http(`${origin}/_run/stamps/_world/faults`, {
+      method: 'POST',
+      json: { plans: [{ method: 'POST', route: '/v0/:base/:table', status: 503, times: 1 }] },
+    })
+    const faulted = await http(features, { method: 'POST', json: { fields: { Name: 'x' } } })
+    eq('a fault set on a route meets its address with a slash too', faulted.status, 503)
+  } finally {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  }
 }
 
 async function writes(origin: string): Promise<void> {
@@ -2389,6 +2439,7 @@ try {
   await reads(sim.endpoint)
   await formulas(sim.endpoint)
   await single(sim.endpoint)
+  await stamps(sim.endpoint)
   await writes(sim.endpoint)
   await comments(sim.endpoint)
   await webhooks(sim.endpoint)
@@ -2398,5 +2449,6 @@ try {
   await sim.close()
 }
 await announce()
+liveFormulas()
 await formulaFields()
 process.stdout.write(`airtable selftest: ${String(checks)} checks passed\n`)

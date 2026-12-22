@@ -218,7 +218,8 @@ function newRecord(b: Batch, now: string): RecordRow {
   const rec: RecordRow = {
     id: mintId(b.ctx, 'rec'),
     tableId: b.table.id,
-    createdTime: now,
+    // Whole seconds, as live Airtable stamps one (2026-12-22).
+    createdTime: `${now.slice(0, 19)}.000Z`,
     modifiedTime: now,
     autoNumber: b.table.autoNumberNext,
     cells: {},

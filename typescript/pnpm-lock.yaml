@@ -529,6 +529,9 @@ importers:
       oxfmt:
         specifier: ^0.71.0
         version: 0.71.0
+      re2js:
+        specifier: ^2.9.0
+        version: 2.9.0
       smtp-server:
         specifier: ^3.19.4
         version: 3.19.4

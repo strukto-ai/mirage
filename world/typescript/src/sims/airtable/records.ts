@@ -15,9 +15,16 @@
 import { all, exec, one } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { authenticate, baseFor, requireIds, tableOf } from './access.ts'
-import { cellValue, compileIn, formulaInput, isEmpty, renderRecord, scalar } from './cells.ts'
+import { cellValue, compileIn, envOf, isEmpty, renderRecord, scalar } from './cells.ts'
 import { MAX_PAGE_SIZE } from './config.ts'
-import { FormulaSyntaxError, UnknownFieldsError, evaluate, truthy } from './formula.ts'
+import {
+  FormulaError,
+  FormulaSyntaxError,
+  UnknownFieldsError,
+  UnknownFunctionsError,
+  evaluate,
+  truthy,
+} from './formula.ts'
 import type { Compiled, FValue } from './formula.ts'
 import type { AirtableIterator } from './rows.ts'
 import { fieldByRef, recordIn, stringList } from './store.ts'
@@ -224,19 +231,21 @@ export function compileFilter(table: TableRow, src: string): Compiled {
     if (err instanceof UnknownFieldsError) {
       return refuse(badFormula(`Unknown field names: ${err.names.join(', ')}`))
     }
+    if (err instanceof UnknownFunctionsError) {
+      return refuse(badFormula(`Unknown function names: ${err.names.join(',')}`))
+    }
     if (err instanceof FormulaSyntaxError) return refuse(badFormula(INVALID_FORMULA))
     throw err
   }
 }
 
 export function passes(world: World, table: TableRow, rec: RecordRow, formula: Compiled): boolean {
-  return truthy(
-    evaluate(formula, {
-      record: rec,
-      now: world.now,
-      value: (id) => formulaInput(world, table, rec, id, 1),
-    }),
-  )
+  try {
+    return truthy(evaluate(formula, envOf(world, table, rec)))
+  } catch (err: unknown) {
+    if (err instanceof FormulaError) return false
+    throw err
+  }
 }
 
 function choiceIndex(field: FieldRow, name: JsonValue): number {

@@ -14,8 +14,19 @@
 
 import moment from 'moment'
 import type { Moment, unitOfTime } from 'moment'
+// Moment finds a language by its path, which a bundle has none of.
+import 'moment/min/locales.js'
+import { RE2JS } from 're2js'
 
 export type FValue = string | number | boolean | null
+
+// A date keeps its type while a formula runs, since one compared with a blank
+// is an error where text is not. It reads as its ISO instant everywhere else.
+export type Value = FValue | Moment
+
+// What breaks a formula: LEN(123), {Due} < BLANK(). NaN and Infinity are plain
+// numbers instead, so IF(0/0, 1, 2) answers 2 and IF(LEN(123), 1, 2) nothing.
+export class FormulaError extends Error {}
 
 export class FormulaSyntaxError extends Error {}
 
@@ -28,7 +39,16 @@ export class UnknownFieldsError extends Error {
   }
 }
 
-type Kind = 'num' | 'str' | 'field' | 'ident' | 'op' | 'lp' | 'rp' | 'comma'
+export class UnknownFunctionsError extends Error {
+  readonly names: string[]
+
+  constructor(names: string[]) {
+    super(`unknown functions: ${names.join(', ')}`)
+    this.names = names
+  }
+}
+
+type Kind = 'num' | 'str' | 'field' | 'ident' | 'func' | 'op' | 'lp' | 'rp' | 'comma'
 
 interface Tok {
   kind: Kind
@@ -43,88 +63,25 @@ type Node =
   | { kind: 'bin'; op: string; left: Node; right: Node }
   | { kind: 'neg'; arg: Node }
 
-// Airtable's scalar formula subset, shared by
-// filterByFormula, a view's filter and the formula FIELD, so the three cannot
-// disagree about what a formula means. What it accepts:
+// Airtable's formula language, shared by filterByFormula, a view's filter and
+// the formula FIELD, so the three cannot disagree about what a formula means.
 //
-//   literals     'text'  "text"  (backslash escapes)  3  2.5  -1
+//   literals     'text'  "text"  3  2.5  .5
 //   fields       {Field name}  {fldXXXXXXXXXXXXXX}  and a bare single-word
 //                name (`Priority = 3`), which Airtable reads as a field too
-//   operators    =  !=  <  >  <=  >=  &  +  -  *  /
-//                precedence: comparison < & < + - < * / < unary -
-//   functions    AND OR NOT TRUE FALSE BLANK RECORD_ID SEARCH FIND LOWER
-//                UPPER LEN IF SWITCH LEFT RIGHT MID TRIM SUBSTITUTE
-//                CONCATENATE VALUE YEAR MONTH DAY HOUR MINUTE SECOND
-//                DATETIME_FORMAT DATETIME_PARSE DATETIME_DIFF DATEADD DATESTR
-//                WEEKDAY TODAY NOW IS_SAME IS_BEFORE IS_AFTER CREATED_TIME
-//                LAST_MODIFIED_TIME REGEX_MATCH ERROR ISERROR
-//                (names are case-insensitive)
+//   operators    =  !=  <  >  <=  >=  |  &  +  -  |  *  /  |  unary -
+//                loosest first; & + - are one level, read left to right
+//   functions    the keys of FUNCS and LAZY, in any case
 //
-// An unknown function or syntax error is refused as an invalid formula; a field
-// reference that names nothing is refused with the names it could not find,
-// each once and in lower case.
-// Function semantics: https://support.airtable.com/docs/formula-field-reference.
-// Dates use UTC and Moment's format tokens, as Airtable does. Parsing accepts
-// ISO, RFC 2822 and the US/English dates in the reference, never host-local dates.
-// Runtime errors are NaN (excluded by filters and rendered as specialValue by
-// cells.ts); operators and ordinary calls propagate them. AND and OR are
-// ordinary calls: Airtable evaluates every argument, so AND(FALSE(), ERROR())
-// is an error, not FALSE (https://community.airtable.com/formulas-10/airtable-error-with-invalid-and-condition-formular-does-not-abort-after-first-mismatch-33457).
-// IF and SWITCH only evaluate the selected result, while all branches are
-// validated at compile time.
-// Semantics follow Airtable where the subset reaches: a missing cell is BLANK,
-// which equals '', 0 and FALSE(); SEARCH and FIND are both case-sensitive
-// (SEARCH on live Airtable on 2026-12-22), and one that finds nothing answers
-// blank and 0 in turn; `=` on two strings is exact; a record passes a filter
-// unless its value is 0, FALSE, '', BLANK or NaN.
-const FUNCS: Record<string, readonly [number, number]> = {
-  AND: [1, Number.POSITIVE_INFINITY],
-  OR: [1, Number.POSITIVE_INFINITY],
-  NOT: [1, 1],
-  TRUE: [0, 0],
-  FALSE: [0, 0],
-  BLANK: [0, 0],
-  RECORD_ID: [0, 0],
-  SEARCH: [2, 3],
-  FIND: [2, 3],
-  LOWER: [1, 1],
-  UPPER: [1, 1],
-  LEN: [1, 1],
-  IF: [2, 3],
-  SWITCH: [3, Number.POSITIVE_INFINITY],
-  LEFT: [2, 2],
-  RIGHT: [2, 2],
-  MID: [3, 3],
-  TRIM: [1, 1],
-  SUBSTITUTE: [3, 4],
-  CONCATENATE: [1, Number.POSITIVE_INFINITY],
-  VALUE: [1, 1],
-  YEAR: [1, 1],
-  MONTH: [1, 1],
-  DAY: [1, 1],
-  HOUR: [1, 1],
-  MINUTE: [1, 1],
-  SECOND: [1, 1],
-  DATETIME_FORMAT: [2, 2],
-  IS_SAME: [2, 3],
-  IS_BEFORE: [1, 3],
-  IS_AFTER: [1, 3],
-  DATEADD: [2, 3],
-  DATETIME_DIFF: [2, 3],
-  DATETIME_PARSE: [1, 3],
-  DATESTR: [1, 1],
-  WEEKDAY: [1, 2],
-  TODAY: [0, 0],
-  NOW: [0, 0],
-  CREATED_TIME: [0, 0],
-  LAST_MODIFIED_TIME: [0, Number.POSITIVE_INFINITY],
-  REGEX_MATCH: [2, 2],
-  ERROR: [0, 0],
-  ISERROR: [1, 1],
-}
-
+// Every rule below is what live Airtable answered on 2026-12-22 unless a line
+// says otherwise. Operators are JavaScript's: `=` is a loose == that takes a
+// blank for '', `!=` is a loose != that does not, so "" and BLANK() are both
+// equal and unequal. A call takes any number of arguments, and a missing one
+// is blank. A record passes a filter when its value is truthy, which Infinity
+// is and NaN is not. Not covered: functions over a list see its items only in
+// ARRAYJOIN and its kin, and {Tags} in COUNTA is one value.
 const COMPARE = new Set(['=', '!=', '<', '>', '<=', '>='])
-const ESCAPES: Record<string, string> = { n: '\n', t: '\t', '\\': '\\', "'": "'", '"': '"' }
+const ADDITIVE = new Set(['&', '+', '-'])
 
 function readString(src: string, start: number): [string, number] {
   const quote = src.charAt(start)
@@ -134,7 +91,9 @@ function readString(src: string, start: number): [string, number] {
     const ch = src.charAt(i)
     if (ch === '\\') {
       const next = src.charAt(i + 1)
-      out += ESCAPES[next] ?? next
+      // Any other escape keeps its backslash, so "\d" is a pattern's \d.
+      if (next === 'n') out += '\n'
+      else out += next === '\\' || next === '"' || next === quote ? next : ch + next
       i += 2
       continue
     }
@@ -155,10 +114,10 @@ function tokenize(src: string): Tok[] {
       continue
     }
     if (ch === '{') {
-      const end = src.indexOf('}', i + 1)
-      if (end === -1) throw new FormulaSyntaxError('unterminated field reference')
-      out.push({ kind: 'field', text: src.slice(i + 1, end) })
-      i = end + 1
+      const ref = /^\{((?:\\}|[^}])*)\}/.exec(src.slice(i))
+      if (ref === null) throw new FormulaSyntaxError('unterminated field reference')
+      out.push({ kind: 'field', text: (ref[1] ?? '').replaceAll('\\}', '}') })
+      i += ref[0].length
       continue
     }
     if (ch === "'" || ch === '"') {
@@ -168,7 +127,7 @@ function tokenize(src: string): Tok[] {
       continue
     }
     const rest = src.slice(i)
-    const num = /^(\d+(\.\d*)?|\.\d+)/.exec(rest)
+    const num = /^(\d+(\.\d+)?|\.\d+)/.exec(rest)
     if (num !== null) {
       out.push({ kind: 'num', text: num[0] })
       i += num[0].length
@@ -176,8 +135,8 @@ function tokenize(src: string): Tok[] {
     }
     const ident = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest)
     if (ident !== null) {
-      out.push({ kind: 'ident', text: ident[0] })
       i += ident[0].length
+      out.push({ kind: src.charAt(i) === '(' ? 'func' : 'ident', text: ident[0] })
       continue
     }
     const two = rest.slice(0, 2)
@@ -204,6 +163,7 @@ function tokenize(src: string): Tok[] {
 class Parser {
   private at = 0
   private readonly toks: Tok[]
+  readonly unknown = new Set<string>()
 
   constructor(toks: Tok[]) {
     this.toks = toks
@@ -228,30 +188,17 @@ class Parser {
   }
 
   private compare(): Node {
-    let left = this.concat()
+    let left = this.additive()
     for (let tok = this.peek(); tok?.kind === 'op' && COMPARE.has(tok.text); tok = this.peek()) {
       this.at += 1
-      left = { kind: 'bin', op: tok.text, left, right: this.concat() }
-    }
-    return left
-  }
-
-  private concat(): Node {
-    let left = this.additive()
-    for (let tok = this.peek(); tok?.kind === 'op' && tok.text === '&'; tok = this.peek()) {
-      this.at += 1
-      left = { kind: 'bin', op: '&', left, right: this.additive() }
+      left = { kind: 'bin', op: tok.text, left, right: this.additive() }
     }
     return left
   }
 
   private additive(): Node {
     let left = this.product()
-    for (
-      let tok = this.peek();
-      tok?.kind === 'op' && (tok.text === '+' || tok.text === '-');
-      tok = this.peek()
-    ) {
+    for (let tok = this.peek(); tok?.kind === 'op' && ADDITIVE.has(tok.text); tok = this.peek()) {
       this.at += 1
       left = { kind: 'bin', op: tok.text, left, right: this.product() }
     }
@@ -290,7 +237,9 @@ class Parser {
       case 'field':
         return { kind: 'field', ref: tok.text }
       case 'ident':
-        return this.peek()?.kind === 'lp' ? this.call(tok.text) : { kind: 'field', ref: tok.text }
+        return { kind: 'field', ref: tok.text }
+      case 'func':
+        return this.call(tok.text)
       case 'lp': {
         const inner = this.compare()
         if (this.next().kind !== 'rp') throw new FormulaSyntaxError('expected )')
@@ -303,8 +252,7 @@ class Parser {
 
   private call(raw: string): Node {
     const name = raw.toUpperCase()
-    const arity = Object.hasOwn(FUNCS, name) ? FUNCS[name] : undefined
-    if (arity === undefined) throw new FormulaSyntaxError(`unknown function ${raw}`)
+    if (!Object.hasOwn(FUNCS, name) && !LAZY.has(name)) this.unknown.add(name)
     this.next()
     const args: Node[] = []
     if (this.peek()?.kind === 'rp') {
@@ -317,11 +265,16 @@ class Parser {
         if (sep.kind !== 'comma') throw new FormulaSyntaxError('expected , or )')
       }
     }
-    if (args.length < arity[0] || args.length > arity[1]) {
-      throw new FormulaSyntaxError(`${name} takes ${String(arity[0])}..${String(arity[1])} args`)
+    const patterns = args.slice(1).filter((_, i) => i % 2 === 0 && i + 2 < args.length)
+    if (name === 'SWITCH' && (args.length === 0 || !patterns.every(isLiteral))) {
+      throw new FormulaSyntaxError('SWITCH takes a value and literal patterns')
     }
     return { kind: 'call', name, args }
   }
+}
+
+function isLiteral(node: Node): boolean {
+  return node.kind === 'num' || node.kind === 'str' || (node.kind === 'neg' && isLiteral(node.arg))
 }
 
 function refsOf(node: Node, out: string[]): string[] {
@@ -352,9 +305,11 @@ export interface Compiled {
 }
 
 // `resolve` answers a field id for a reference, or undefined when it names
-// nothing; the refusal then lists every such name, in formula order.
+// nothing; the refusal then lists every such name, in formula order, and names
+// the unknown functions only once every field is known.
 export function compile(src: string, resolve: (ref: string) => string | undefined): Compiled {
-  const node = new Parser(tokenize(src)).parse()
+  const parser = new Parser(tokenize(src.startsWith('=') ? src.slice(1) : src))
+  const node = parser.parse()
   const refs = new Map<string, string>()
   const unknown = new Set<string>()
   for (const ref of refsOf(node, [])) {
@@ -363,361 +318,600 @@ export function compile(src: string, resolve: (ref: string) => string | undefine
     else refs.set(ref, id)
   }
   if (unknown.size > 0) throw new UnknownFieldsError([...unknown])
+  if (parser.unknown.size > 0) throw new UnknownFunctionsError([...parser.unknown])
   return { node, refs }
 }
 
 export interface Env {
   record: { id: string; createdTime: string; modifiedTime: string }
   now: string
-  value: (fieldId: string) => FValue
+  value: (fieldId: string) => Value
+  // The items of a field that holds a list, or undefined for any other.
+  items: (fieldId: string) => string[] | undefined
 }
 
-export function toText(v: FValue): string {
-  if (v === null) return ''
-  if (typeof v === 'boolean') return v ? '1' : '0'
-  return typeof v === 'number' ? String(v) : v
+type Arg = Value | undefined
+
+function plain(v: Arg): FValue {
+  return moment.isMoment(v) ? v.toISOString() : (v ?? null)
 }
 
-function numeric(v: FValue): number | null {
-  if (v === null) return 0
+export function toText(v: Arg): string {
+  const p = plain(v)
+  if (typeof p === 'boolean') return p ? 'TRUE' : 'FALSE'
+  return p === null ? '' : String(p)
+}
+
+export function truthy(v: Value): boolean {
+  return Boolean(v)
+}
+
+// Text a function reads as it is: LEN(123) and REGEX_MATCH(TODAY(), "a") break.
+function text(v: Arg): string {
+  if (typeof v !== 'string') throw new FormulaError('expected text')
+  return v
+}
+
+function textOrDate(v: Arg): string {
+  return text(moment.isMoment(v) ? plain(v) : v)
+}
+
+// A number, or text that is one: ABS("-5") is 5, and ABS("a"), ABS(BLANK())
+// and ABS(TRUE()) break.
+function num(v: Arg): number {
   if (typeof v === 'number') return v
-  if (typeof v === 'boolean') return v ? 1 : 0
-  const n = Number(v)
-  return v.trim() !== '' && Number.isFinite(n) ? n : null
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : Number.NaN
+  if (Number.isNaN(n)) throw new FormulaError('expected a number')
+  return n
 }
 
-function equal(a: FValue, b: FValue): boolean {
-  if (a === null || b === null) {
-    const other = a === null ? b : a
-    return other === null || other === '' || other === 0 || other === false
+function finite(n: number): number {
+  if (!Number.isFinite(n)) throw new FormulaError('no such number')
+  return n
+}
+
+// An ISO date with whatever trails it dropped, as Airtable reads one:
+// "2026-06-24 5:00 PM" is that midnight, and its hour takes two digits.
+const ISO_DATE =
+  /^\d{4}-\d\d-\d\d(?:[T ]\d\d(?::?\d\d(?::?\d\d(?:[.,]\d+)?)?)?(?: ?(?:Z|[+-]\d\d:?\d\d))?)?/
+
+moment.suppressDeprecationWarnings = true
+
+const ZONED = /\dZ\b|\b(?:UTC?|GMT|[ECMP][SD]T)\b|:\d\d\s*[+-]\d/i
+
+// The instant a text names, in UTC unless it names a zone. What is not ISO goes
+// to the JavaScript parser, which Moment would have read past "EST" or "+02:00".
+export function instantOf(s: string): Moment {
+  const iso = moment.utc(s, moment.ISO_8601, true)
+  if (iso.isValid()) return iso
+  return ZONED.test(s) ? moment.utc(new Date(s)) : moment.utc(s)
+}
+
+// Text that is no date is an invalid one, which YEAR() answers NaN of and
+// IS_BEFORE() FALSE; a blank, a number or a checkbox breaks the formula.
+export function dateOf(v: Arg): Moment {
+  if (moment.isMoment(v)) return v
+  const s = text(v).trim()
+  return instantOf(ISO_DATE.exec(s)?.[0] ?? s)
+}
+
+function valid(date: Moment): Moment {
+  if (!date.isValid()) throw new FormulaError('no such date')
+  return date
+}
+
+function order<T extends string | number>(a: T, b: T): number {
+  return a < b ? -1 : a > b ? 1 : a === b ? 0 : Number.NaN
+}
+
+function compareValues(a: Value, b: Value): number {
+  const [l, r] = [plain(a), plain(b)]
+  const undated = (v: FValue): boolean => v === null || typeof v === 'boolean'
+  if ((moment.isMoment(a) && undated(r)) || (moment.isMoment(b) && undated(l))) {
+    throw new FormulaError('a date compares with a date or text')
   }
-  if (typeof a === 'string' && typeof b === 'string') return a === b
-  const na = numeric(a)
-  const nb = numeric(b)
-  if (na !== null && nb !== null) return na === nb
-  return toText(a) === toText(b)
+  return typeof l === 'string' && typeof r === 'string' ? order(l, r) : order(Number(l), Number(r))
 }
 
-function order(a: FValue, b: FValue): number {
-  const bothText = typeof a === 'string' && typeof b === 'string'
-  const na = numeric(a)
-  const nb = numeric(b)
-  if (!bothText && na !== null && nb !== null) return na - nb
-  const ta = toText(a)
-  const tb = toText(b)
-  return ta < tb ? -1 : ta > tb ? 1 : 0
+function looselyEqual(l: FValue, r: FValue): boolean {
+  if (l === null || r === null) return l === r
+  return typeof l === 'string' && typeof r === 'string' ? l === r : Number(l) === Number(r)
 }
 
-export function truthy(v: FValue): boolean {
-  if (v === null || v === false || v === '' || v === 0) return false
-  return !isError(v)
+// `+` and `-` read text as a number, NaN when it is none; `*` and `/` take none.
+function addend(v: Value): number {
+  if (moment.isMoment(v)) throw new FormulaError('expected a number')
+  return Number(v)
 }
 
-function isError(v: FValue): boolean {
-  return typeof v === 'number' && !Number.isFinite(v)
+function factor(v: Value): number {
+  if (typeof v === 'string') throw new FormulaError('expected a number')
+  return addend(v)
 }
 
-function textSlice(text: FValue, start: FValue, count: FValue, fromRight = false): FValue {
-  const at = Math.trunc(numeric(start) ?? Number.NaN)
-  const n = Math.trunc(numeric(count) ?? Number.NaN)
-  if (!Number.isFinite(at) || !Number.isFinite(n) || at < 1 || n < 0) return Number.NaN
-  const chars = Array.from(toText(text))
-  const begin = fromRight ? Math.max(0, chars.length - n) : at - 1
-  return chars.slice(begin, begin + n).join('')
+function binary(op: string, l: Value, r: Value): Value {
+  switch (op) {
+    case '+':
+      return addend(l) + addend(r)
+    case '-':
+      return addend(l) - addend(r)
+    case '*':
+      return factor(l) * factor(r)
+    case '/':
+      return factor(l) / factor(r)
+    case '&':
+      return toText(l) + toText(r)
+    case '=':
+      return looselyEqual(plain(l) ?? '', plain(r) ?? '')
+    case '!=':
+      return !looselyEqual(plain(l), plain(r))
+    case '<':
+      return compareValues(l, r) < 0
+    case '>':
+      return compareValues(l, r) > 0
+    case '<=':
+      return compareValues(l, r) <= 0
+    case '>=':
+      return compareValues(l, r) >= 0
+    default:
+      throw new Error(`unimplemented formula operator ${op}`)
+  }
 }
 
-function substitute(args: FValue[]): FValue {
-  const [text = null, old = null, replacement = null, which = null] = args
-  const source = toText(text)
-  const needle = toText(old)
-  const value = toText(replacement)
-  if (needle === '') return source
-  if (args.length === 3) return source.split(needle).join(value)
-  const occurrence = Math.trunc(numeric(which) ?? Number.NaN)
-  if (!Number.isFinite(occurrence) || occurrence < 1) return Number.NaN
+function numbers(args: Value[]): number[] {
+  return args.filter((v) => typeof v === 'number')
+}
+
+function sum(values: number[]): number {
+  return values.reduce((a, b) => a + b, 0)
+}
+
+function round(how: (n: number) => number, v: Arg, precision: Arg): number {
+  const scale = 10 ** num(precision)
+  return how(num(v) * scale) / scale
+}
+
+function toMultiple(how: (n: number) => number, v: Arg, step: Arg = 1): number {
+  const by = Math.abs(num(step))
+  // To 15 digits, which 7 * 0.1 needs to be 0.7.
+  return by === 0 ? 0 : Number((how(num(v) / by) * by).toPrecision(15))
+}
+
+function modulo(v: Arg, by: Arg): number {
+  const [n, m] = [num(v), num(by)]
+  return finite((Math.abs(n) % Math.abs(m)) * Math.sign(m))
+}
+
+function left(source: Arg, count: Arg = 1): string {
+  return Array.from(textOrDate(source))
+    .slice(0, Math.max(0, num(count)))
+    .join('')
+}
+
+function right(source: Arg, count: Arg = 1): string {
+  const chars = Array.from(textOrDate(source))
+  const n = num(count)
+  // Nothing at all for a count past the text, which LEFT() answers whole.
+  return n <= 0 || n > chars.length ? '' : chars.slice(chars.length - n).join('')
+}
+
+function mid(source: Arg, start: Arg, count: Arg): string {
+  const [at, n] = [num(start), num(count)]
+  if (at < 1 || n < 0) return ''
+  const chars = Array.from(typeof source === 'number' ? String(source) : textOrDate(source))
+  return chars.slice(at - 1, Math.trunc(at) - 1 + Math.trunc(n)).join('')
+}
+
+function replace(source: Arg, start: Arg, count: Arg, by: Arg): string {
+  const [s, at] = [text(source), num(start) - 1]
+  return s.substring(0, at) + text(by) + s.substring(at + num(count))
+}
+
+function repeat(v: Arg, count: Arg): string {
+  const n = num(count)
+  if (!Number.isInteger(n)) throw new FormulaError('expected a whole number')
+  const s = String(plain(v))
+  // shortcut: live Airtable gives a million characters; where it stops is not known.
+  if (s.length * n > 10_000_000) throw new FormulaError('too long a text')
+  return s.repeat(Math.max(0, n))
+}
+
+function substitute(source: Arg, old: Arg, by: Arg, which: Arg): string {
+  if (source === null || source === undefined) return ''
+  const s = textOrDate(source)
+  if (old === null || old === '') return s
+  const parts = s.split(text(old))
+  if (which === null || which === undefined) return parts.join(text(by))
+  const n = Math.trunc(num(which))
+  if (n < 1 || n >= parts.length) return s
+  return parts.slice(0, n).join(text(old)) + text(by) + parts.slice(n).join(text(old))
+}
+
+// The digits and points of a text, whatever stands between them: "FT-3" is -3,
+// "1e3" 13 and "a" 0. Each minus sign flips it, and so do brackets.
+function valueOf(v: Arg): number {
+  const s = text(v)
+  const n = Number(s.replace(/[^\d.]/g, '')) / (s.includes('%') ? 100 : 1)
+  const flips = s.split('-').length - 1 + (/\(.*\)/.test(s) ? 1 : 0)
+  return flips % 2 === 1 ? -n : n
+}
+
+function find(needle: Arg, hay: Arg, start: Arg): Value {
+  if (hay === null || hay === undefined || hay === '') return null
+  return textOrDate(hay).indexOf(toText(needle), start == null ? 0 : num(start) - 1) + 1
+}
+
+function matcherOf(source: Arg, pattern: Arg): ReturnType<RE2JS['matcher']> {
+  const [s, p] = [text(source), text(pattern)]
+  try {
+    return RE2JS.compile(p).matcher(s)
+  } catch (err: unknown) {
+    throw new FormulaError('no such pattern', { cause: err })
+  }
+}
+
+function regexExtract(source: Arg, pattern: Arg): Value {
+  const m = matcherOf(source, pattern)
+  if (!m.find()) throw new FormulaError('no match')
+  return m.group(m.groupCount() > 0 ? 1 : 0)
+}
+
+// The replacement is JavaScript's: $1 is a group, $& the match and $$ a dollar.
+function regexReplace(source: Arg, pattern: Arg, by: Arg): string {
+  const [s, replacement] = [text(source), text(by)]
+  const m = matcherOf(source, pattern)
+  let out = ''
   let from = 0
-  for (let n = 1; ; n += 1) {
-    const at = source.indexOf(needle, from)
-    if (at === -1) return source
-    if (n === occurrence) return source.slice(0, at) + value + source.slice(at + needle.length)
-    from = at + needle.length
+  while (m.find()) {
+    const filled = replacement.replace(/\$([$&]|\d)/g, (whole, ref: string) => {
+      if (ref === '$') return '$'
+      if (ref === '&') return m.group(0) ?? ''
+      const at = Number(ref)
+      return at < 1 || at > m.groupCount() ? whole : (m.group(at) ?? '')
+    })
+    out += s.slice(from, m.start()) + filled
+    from = m.end()
+  }
+  return out + s.slice(from)
+}
+
+function unitOf(v: Arg, fallback: string): unitOfTime.Diff {
+  return (v == null ? fallback : text(v)) as unitOfTime.Diff
+}
+
+const WHOLE_UNITS: Record<string, readonly ['months' | 'days', number]> = {
+  year: ['months', 12],
+  quarter: ['months', 3],
+  month: ['months', 1],
+  week: ['days', 7],
+  day: ['days', 1],
+}
+
+function dateAdd(v: Arg, count: Arg, unit: Arg): Moment {
+  const by = unitOf(unit, 'millisecond')
+  const whole = WHOLE_UNITS[(moment.normalizeUnits(by) as string | undefined) ?? '']
+  const date = valid(dateOf(v)).clone()
+  return valid(
+    whole === undefined
+      ? date.add(num(count), by)
+      : date.add(Math.trunc(num(count) * whole[1]), whole[0]),
+  )
+}
+
+// A blank counts from 1970 here, and only here.
+function dateDiff(a: Arg, b: Arg, unit: Arg): number {
+  const at = (v: Arg): Moment => (v == null ? moment.utc(0) : dateOf(v).clone().utc())
+  return at(a).diff(at(b), unitOf(unit, 'seconds'))
+}
+
+// What the format leaves out is today's, by the world's clock.
+function dateParse(v: Arg, format: Arg, locale: Arg, now: string): Moment {
+  if (typeof v === 'number') return valid(moment.utc(v))
+  if (format == null) return valid(dateOf(v))
+  const clock = moment.now
+  moment.now = () => Date.parse(now)
+  try {
+    return valid(moment.utc(textOrDate(v), text(format), locale == null ? undefined : text(locale)))
+  } finally {
+    moment.now = clock
   }
 }
 
-function valueOf(text: FValue): number {
-  const value = toText(text)
-    .trim()
-    .replace(/[$£€¥,]/g, '')
-  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value) ? Number(value) : Number.NaN
+function zoneName(
+  zone: string,
+  at: Moment,
+  locale: string,
+  timeZoneName: 'short' | 'longOffset',
+): string {
+  return (
+    new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName })
+      .formatToParts(at.toDate())
+      .find((p) => p.type === 'timeZoneName')?.value ?? ''
+  )
 }
 
-const DATE_FORMATS = [
-  moment.ISO_8601,
-  moment.RFC_2822,
-  ...[
-    'M/D/YYYY',
-    'MM/DD/YYYY',
-    'M/DD/YYYY',
-    'MM/D/YYYY',
-    'M/D/YY',
-    'MM/DD/YY',
-    'M/DD/YY',
-    'MM/D/YY',
-    'D MMM YYYY',
-    'D MMMM YYYY',
-    'MMM D, YYYY',
-    'MMMM D, YYYY',
-  ].flatMap((day) => [
-    day,
-    `${day} H:mm`,
-    `${day} H:mm:ss`,
-    `${day} HH:mm`,
-    `${day} HH:mm:ss`,
-    `${day} h:mm A`,
-    `${day} h:mm:ss A`,
-  ]),
-]
-
-function dateOf(value: FValue): Moment {
-  return typeof value === 'string'
-    ? moment.utc(value.trim(), DATE_FORMATS, 'en', true)
-    : moment.invalid()
+// The same instant read in a zone; one that names no zone leaves it in UTC.
+// shortcut: the offset is the date's own, so DATEADD() over a clock change
+// keeps the old one; store the zone when a formula needs it.
+function setTimezone(v: Arg, zone: Arg): Moment {
+  const date = valid(dateOf(v)).clone()
+  const name = text(zone)
+  try {
+    const offset = zoneName(name, date, 'en-US', 'longOffset')
+    const names = ['en-US', 'en-GB', 'en-AU'].map((l) => zoneName(name, date, l, 'short'))
+    const label = names.find((n) => !/^GMT./.test(n)) ?? ''
+    return Object.assign(date.utcOffset(offset), { zoneAbbr: () => label })
+  } catch (err: unknown) {
+    if (err instanceof RangeError) return date
+    throw err
+  }
 }
 
-const DATE_UNITS: ReadonlySet<string> = new Set([
-  'year',
-  'quarter',
-  'month',
-  'week',
-  'isoWeek',
-  'day',
-  'hour',
-  'minute',
-  'second',
-  'millisecond',
+function fromMonday(v: Arg): boolean {
+  const day = v == null ? 'sunday' : text(v).toLowerCase()
+  if (day !== 'sunday' && day !== 'monday') throw new FormulaError('expected Sunday or Monday')
+  return day === 'monday'
+}
+
+function dayNumber(date: Moment): number {
+  return Math.floor(date.valueOf() / 86_400_000)
+}
+
+// shortcut: a range is counted a day at a time, so one over the years 0 to 9999
+// is refused; count whole weeks at once when a formula needs more.
+const MAX_DAYS = 3_660_000
+
+function isWorkday(day: number, off: ReadonlySet<number>): boolean {
+  const weekday = (((day + 4) % 7) + 7) % 7
+  return weekday !== 0 && weekday !== 6 && !off.has(day)
+}
+
+function holidays(v: Arg): Set<number> {
+  const days = v == null || v === '' ? [] : text(v).split(',')
+  return new Set(days.map((day) => dayNumber(valid(dateOf(day)))))
+}
+
+function workday(v: Arg, count: Arg, off: Arg): Moment {
+  const [date, n, skip] = [valid(dateOf(v)), Math.trunc(num(count)), holidays(off)]
+  const step = Math.sign(n)
+  const first = dayNumber(date)
+  let day = first
+  for (let left = Math.abs(n); left > 0;) {
+    day += step
+    if (Math.abs(day - first) > MAX_DAYS) throw new FormulaError('no such date')
+    if (isWorkday(day, skip)) left -= 1
+  }
+  return date.clone().add(day - first, 'days')
+}
+
+// The working days of a range, both ends counted, negative when it runs back.
+function workdayDiff(from: Arg, to: Arg, off: Arg): number {
+  const [a, b, skip] = [dayNumber(valid(dateOf(from))), dayNumber(valid(dateOf(to))), holidays(off)]
+  if (Math.abs(a - b) > MAX_DAYS) throw new FormulaError('too long a range')
+  let n = 0
+  for (let day = Math.min(a, b); day <= Math.max(a, b); day += 1) if (isWorkday(day, skip)) n += 1
+  return a > b ? -n : n
+}
+
+function encodeUrl(v: Arg): string {
+  return encodeURIComponent(typeof v === 'number' ? String(v) : textOrDate(v))
+}
+
+// Functions Airtable's reference has and live Airtable has not been asked
+// about answer as it says: https://support.airtable.com/docs/formula-field-reference.
+const FUNCS: Record<string, (args: Value[], env: Env) => Value> = {
+  AND: (args) => args.every(truthy),
+  OR: (args) => args.some(truthy),
+  XOR: (args) => args.filter(truthy).length % 2 === 1,
+  NOT: ([v = null]) => !truthy(v),
+  TRUE: () => true,
+  FALSE: () => false,
+  BLANK: () => null,
+  ERROR: () => {
+    throw new FormulaError('ERROR()')
+  },
+  RECORD_ID: (_, env) => env.record.id,
+  CREATED_TIME: (_, env) => dateOf(env.record.createdTime),
+  // A record keeps one modified time, so the fields named do not narrow it.
+  LAST_MODIFIED_TIME: (_, env) => dateOf(env.record.modifiedTime),
+
+  ABS: ([v]) => Math.abs(num(v)),
+  AVERAGE: (args) => sum(numbers(args)) / numbers(args).length,
+  CEILING: ([v, step]) => toMultiple(Math.ceil, v, step),
+  COUNT: (args) => numbers(args).length,
+  EVEN: ([v]) => Math.sign(num(v)) * 2 * Math.ceil(Math.abs(num(v)) / 2),
+  EXP: ([v]) => Math.exp(num(v)),
+  FLOOR: ([v, step]) => toMultiple(Math.floor, v, step),
+  INT: ([v]) => Math.floor(num(v)),
+  LOG: ([v, base = 10]) => finite(Math.log(num(v)) / Math.log(num(base))),
+  MAX: (args) => (numbers(args).length === 0 ? 0 : Math.max(...numbers(args))),
+  MIN: (args) => (numbers(args).length === 0 ? 0 : Math.min(...numbers(args))),
+  MOD: ([v, by]) => modulo(v, by),
+  ODD: ([v]) => (num(v) > 0 ? 1 : -1) * (2 * Math.ceil((Math.abs(num(v)) + 1) / 2) - 1),
+  POWER: ([v, by]) => num(v) ** num(by),
+  ROUND: ([v, precision = 0]) => round(Math.round, v, precision),
+  ROUNDDOWN: ([v, precision]) => round(Math.trunc, v, precision),
+  ROUNDUP: ([v, precision]) => round((n) => Math.sign(n) * Math.ceil(Math.abs(n)), v, precision),
+  SQRT: ([v]) => finite(Math.sqrt(num(v))),
+  // Text that is no number is left out, and a NaN is not.
+  SUM: (args) => sum(args.map((v) => (typeof v === 'number' ? v : Number(plain(v)) || 0))),
+  VALUE: ([v]) => valueOf(v),
+
+  CONCATENATE: (args) => args.map(toText).join(''),
+  ENCODE_URL_COMPONENT: ([v]) => encodeUrl(v),
+  FIND: ([needle, hay, start]) => find(needle, hay, start),
+  LEFT: ([v, count]) => left(v, count),
+  LEN: ([v]) => Array.from(textOrDate(v)).length,
+  LOWER: ([v]) => textOrDate(v).toLowerCase(),
+  MID: ([v, start, count]) => mid(v, start, count),
+  REPLACE: ([v, start, count, by]) => replace(v, start, count, by),
+  REPT: ([v, count]) => repeat(v, count),
+  RIGHT: ([v, count]) => right(v, count),
+  // Case-sensitive, and 0 for no match, though the reference says otherwise.
+  SEARCH: ([needle, hay, start]) => find(textOrDate(needle), textOrDate(hay), start) ?? 0,
+  SUBSTITUTE: ([v, old, by, which]) => substitute(v, old, by, which),
+  T: ([v]) => (typeof v === 'string' || moment.isMoment(v) ? v : null),
+  TRIM: ([v]) => textOrDate(v).trim(),
+  UPPER: ([v]) => textOrDate(v).toUpperCase(),
+  REGEX_EXTRACT: ([v, pattern]) => regexExtract(v, pattern),
+  REGEX_MATCH: ([v, pattern]) => matcherOf(v, pattern).find(),
+  REGEX_REPLACE: ([v, pattern, by]) => regexReplace(v, pattern, by),
+
+  TODAY: (_, env) => dateOf(env.now).startOf('day'),
+  NOW: (_, env) => dateOf(env.now),
+  YEAR: ([v]) => dateOf(v).year(),
+  MONTH: ([v]) => dateOf(v).month() + 1,
+  // The one part that SET_TIMEZONE() does not move.
+  DAY: ([v]) => dateOf(v).clone().utc().date(),
+  HOUR: ([v]) => dateOf(v).hour(),
+  MINUTE: ([v]) => dateOf(v).minute(),
+  SECOND: ([v]) => dateOf(v).second(),
+  WEEKDAY: ([v, start]) => (dateOf(v).day() + (fromMonday(start) ? 6 : 0)) % 7,
+  WEEKNUM: ([v, start]) =>
+    fromMonday(start) ? dateOf(v).isoWeek() : dateOf(v).clone().locale('en').week(),
+  DATEADD: ([v, count, unit]) => dateAdd(v, count, unit),
+  DATESTR: ([v]) => valid(dateOf(v)).format('YYYY-MM-DD'),
+  TIMESTR: ([v]) => valid(dateOf(v)).format('HH:mm:ss'),
+  DATETIME_DIFF: ([a, b, unit]) => dateDiff(a, b, unit),
+  DATETIME_FORMAT: ([v, format]) =>
+    valid(dateOf(v)).format(format == null ? 'YYYY-MM-DDTHH:mm:ssZ' : text(format)),
+  DATETIME_PARSE: ([v, format, locale], env) => dateParse(v, format, locale, env.now),
+  SET_LOCALE: ([v, locale]) => valid(dateOf(v)).clone().locale(text(locale)),
+  SET_TIMEZONE: ([v, zone]) => setTimezone(v, zone),
+  FROMNOW: ([v], env) => dateOf(v).from(dateOf(env.now), true),
+  TONOW: ([v], env) => dateOf(v).to(dateOf(env.now), true),
+  // A third argument is taken and not read.
+  IS_BEFORE: ([a, b]) => dateOf(a).isBefore(dateOf(b)),
+  IS_AFTER: ([a, b]) => dateOf(a).isAfter(dateOf(b)),
+  IS_SAME: ([a, b, unit]) => dateOf(a).clone().utc().isSame(dateOf(b), unitOf(unit, 'second')),
+  WORKDAY: ([v, count, off]) => workday(v, count, off),
+  WORKDAY_DIFF: ([a, b, off]) => workdayDiff(a, b, off),
+}
+
+// Functions that read an argument unevaluated: one never reached, one that may
+// break without breaking them, or a list whose items they need.
+const LAZY = new Set([
+  'IF',
+  'SWITCH',
+  'ISERROR',
+  'COUNTA',
+  'COUNTALL',
+  'ARRAYJOIN',
+  'ARRAYUNIQUE',
+  'ARRAYCOMPACT',
+  'ARRAYFLATTEN',
+  'ARRAYSLICE',
 ])
 
-function isDateUnit(unit: string | undefined): unit is Extract<unitOfTime.StartOf, string> {
-  return unit !== undefined && DATE_UNITS.has(unit)
-}
-
-function sameDate(a: FValue, b: FValue, rawUnit: FValue): FValue {
-  const unit =
-    rawUnit === null ? 'second' : moment.normalizeUnits(toText(rawUnit) as unitOfTime.All)
-  const left = dateOf(a)
-  const right = dateOf(b)
-  if (!left.isValid() || !right.isValid() || !isDateUnit(unit)) {
-    return Number.NaN
-  }
-  return left.isSame(right, unit)
-}
-
-// A blank is an error where a date is compared or counted from; text that is
-// no date is only never before or after one.
-function compareDates(a: FValue, b: FValue, rawUnit: FValue, after: boolean): FValue {
-  if (a === null || b === null) return Number.NaN
-  const unit = rawUnit === null ? undefined : (toText(rawUnit) as unitOfTime.StartOf)
-  return after ? dateOf(a).isAfter(dateOf(b), unit) : dateOf(a).isBefore(dateOf(b), unit)
-}
-
-function isoOf(date: Moment): FValue {
-  return date.isValid() ? date.toISOString() : Number.NaN
-}
-
-// A pattern as Airtable's RE2 reads it, so far as this engine does: the flags
-// a pattern opens with, `(?i)` among them, are taken off it and set. One that
-// is no pattern is null, which a formula answers as an error.
-function regexOf(pattern: string): RegExp | null {
-  const flags = /^\(\?([ims]+)\)/.exec(pattern)
+function attempt(node: Node | undefined, env: Env, c: Compiled): Value | FormulaError {
   try {
-    return new RegExp(pattern.slice(flags?.[0].length ?? 0), `u${flags?.[1] ?? ''}`)
-  } catch {
-    return null
+    return node === undefined ? null : run(node, env, c)
+  } catch (err: unknown) {
+    if (err instanceof FormulaError) return err
+    throw err
   }
 }
 
-function position(needle: FValue, hay: FValue, start: FValue): number {
-  const from = start === null ? 0 : Math.max(0, (numeric(start) ?? 1) - 1)
-  return toText(hay).indexOf(toText(needle), from)
-}
-
-function run(node: Node, env: Env, c: Compiled): FValue {
-  switch (node.kind) {
-    case 'num':
-      return node.value
-    case 'str':
-      return node.value
-    case 'field': {
-      const id = c.refs.get(node.ref)
-      return id === undefined ? null : env.value(id)
-    }
-    case 'neg':
-      return -(numeric(run(node.arg, env, c)) ?? Number.NaN)
-    case 'bin': {
-      const l = run(node.left, env, c)
-      const r = run(node.right, env, c)
-      if (isError(l) || isError(r)) return Number.NaN
-      switch (node.op) {
-        case '+':
-          return (numeric(l) ?? Number.NaN) + (numeric(r) ?? Number.NaN)
-        case '-':
-          return (numeric(l) ?? Number.NaN) - (numeric(r) ?? Number.NaN)
-        case '*':
-          return (numeric(l) ?? Number.NaN) * (numeric(r) ?? Number.NaN)
-        case '/':
-          return numeric(r) === 0
-            ? Number.NaN
-            : (numeric(l) ?? Number.NaN) / (numeric(r) ?? Number.NaN)
-        case '&':
-          return toText(l) + toText(r)
-        case '=':
-          return equal(l, r)
-        case '!=':
-          return !equal(l, r)
-        case '<':
-          return order(l, r) < 0
-        case '>':
-          return order(l, r) > 0
-        case '<=':
-          return order(l, r) <= 0
-        case '>=':
-          return order(l, r) >= 0
-        default:
-          throw new Error(`unimplemented formula operator ${node.op}`)
-      }
-    }
-    case 'call': {
-      const lazyArg = (i: number): FValue => {
-        const a = node.args[i]
-        return a === undefined ? null : run(a, env, c)
-      }
-      if (node.name === 'IF') {
-        const condition = lazyArg(0)
-        return isError(condition) ? Number.NaN : lazyArg(truthy(condition) ? 1 : 2)
-      }
-      if (node.name === 'SWITCH') {
-        const value = lazyArg(0)
-        if (isError(value)) return Number.NaN
-        for (let i = 1; i + 1 < node.args.length; i += 2) {
-          const pattern = lazyArg(i)
-          if (isError(pattern)) return Number.NaN
-          if (equal(value, pattern)) return lazyArg(i + 1)
-        }
-        return node.args.length % 2 === 0 ? lazyArg(node.args.length - 1) : null
-      }
-      const args = node.args.map((a) => run(a, env, c))
-      if (node.name === 'ISERROR') return isError(args[0] ?? null)
-      if (args.some(isError)) return Number.NaN
-      const arg = (i: number): FValue => args[i] ?? null
-      switch (node.name) {
-        case 'AND':
-          return args.every(truthy)
-        case 'OR':
-          return args.some(truthy)
-        case 'NOT':
-          return !truthy(arg(0))
-        case 'TRUE':
-          return true
-        case 'FALSE':
-          return false
-        case 'BLANK':
-          return null
-        case 'ERROR':
-          return Number.NaN
-        case 'RECORD_ID':
-          return env.record.id
-        case 'SEARCH': {
-          const at = position(arg(0), arg(1), arg(2))
-          return at === -1 ? null : at + 1
-        }
-        case 'FIND':
-          return position(arg(0), arg(1), arg(2)) + 1
-        case 'LOWER':
-          return toText(arg(0)).toLowerCase()
-        case 'UPPER':
-          return toText(arg(0)).toUpperCase()
-        case 'LEN':
-          return Array.from(toText(arg(0))).length
-        case 'LEFT':
-          return textSlice(arg(0), 1, arg(1))
-        case 'RIGHT':
-          return textSlice(arg(0), 1, arg(1), true)
-        case 'MID':
-          return textSlice(arg(0), arg(1), arg(2))
-        case 'TRIM':
-          return toText(arg(0)).trim()
-        case 'SUBSTITUTE':
-          return substitute(args)
-        case 'CONCATENATE':
-          return args.map(toText).join('')
-        case 'VALUE':
-          return valueOf(arg(0))
-        case 'YEAR':
-          return dateOf(arg(0)).year()
-        case 'MONTH':
-          return dateOf(arg(0)).month() + 1
-        case 'DAY':
-          return dateOf(arg(0)).date()
-        case 'HOUR':
-          return dateOf(arg(0)).hour()
-        case 'MINUTE':
-          return dateOf(arg(0)).minute()
-        case 'SECOND':
-          return dateOf(arg(0)).second()
-        case 'DATETIME_FORMAT': {
-          const date = dateOf(arg(0))
-          return date.isValid() ? date.format(toText(arg(1))) : Number.NaN
-        }
-        case 'IS_SAME':
-          return sameDate(arg(0), arg(1), arg(2))
-        case 'IS_BEFORE':
-          return compareDates(arg(0), arg(1), arg(2), false)
-        case 'IS_AFTER':
-          return compareDates(arg(0), arg(1), arg(2), true)
-        case 'DATEADD': {
-          const unit = toText(arg(2)) as unitOfTime.DurationConstructor
-          const amount = numeric(arg(1))
-          if (amount === null) return Number.NaN
-          return isoOf(dateOf(arg(0)).add(Math.trunc(amount), unit))
-        }
-        case 'DATETIME_DIFF': {
-          const unit = arg(2) === null ? 'seconds' : (toText(arg(2)) as unitOfTime.Diff)
-          return dateOf(arg(0)).diff(dateOf(arg(1)), unit)
-        }
-        case 'DATETIME_PARSE': {
-          if (arg(1) === null) return isoOf(dateOf(arg(0)))
-          const locale = arg(2) === null ? undefined : toText(arg(2))
-          return isoOf(moment.utc(toText(arg(0)), toText(arg(1)), locale))
-        }
-        case 'DATESTR': {
-          const date = dateOf(arg(0))
-          return date.isValid() ? date.format('YYYY-MM-DD') : Number.NaN
-        }
-        case 'WEEKDAY':
-          return (dateOf(arg(0)).day() + (arg(1) === 'Monday' ? 6 : 0)) % 7
-        case 'TODAY':
-          return isoOf(dateOf(env.now).startOf('day'))
-        case 'NOW':
-          return env.now
-        case 'CREATED_TIME':
-          return env.record.createdTime
-        // A record keeps one modified time, so the fields named do not narrow it.
-        case 'LAST_MODIFIED_TIME':
-          return env.record.modifiedTime
-        case 'REGEX_MATCH': {
-          const pattern = regexOf(toText(arg(1)))
-          return pattern === null ? Number.NaN : pattern.test(toText(arg(0)))
-        }
-        default:
-          throw new Error(`unimplemented formula function ${node.name}`)
-      }
+function itemsOf(node: Node | undefined, env: Env, c: Compiled): Value[] {
+  if (node === undefined) return []
+  if (node.kind === 'field') {
+    const items = env.items(c.refs.get(node.ref) ?? '')
+    if (items !== undefined) return items
+  }
+  if (node.kind !== 'call' || !node.name.startsWith('ARRAY') || node.name === 'ARRAYJOIN') {
+    return [run(node, env, c)]
+  }
+  const items = itemsOf(node.args[0], env, c)
+  switch (node.name) {
+    case 'ARRAYUNIQUE':
+      return [...new Map(items.map((v) => [plain(v), v])).values()]
+    case 'ARRAYCOMPACT':
+      return items.filter((v) => v !== null && v !== '')
+    case 'ARRAYSLICE': {
+      // Counted from 1, both ends in, and a negative one from the end.
+      const [from, to] = node.args.slice(1).map((arg) => num(run(arg, env, c)))
+      const start = from === undefined || from < 0 ? from : Math.max(0, from - 1)
+      return items.slice(start, to === undefined || to >= 0 ? to : items.length + to + 1)
     }
     default:
-      return null
+      return items
   }
 }
 
-export function evaluate(c: Compiled, env: Env): FValue {
-  const value = run(c.node, env, c)
-  return isError(value) ? Number.NaN : value
+function runLazy(node: Extract<Node, { kind: 'call' }>, env: Env, c: Compiled): Value {
+  const { name, args } = node
+  const at = (i: number): Value => {
+    const arg = args[i]
+    return arg === undefined ? null : run(arg, env, c)
+  }
+  switch (name) {
+    case 'IF':
+      return at(truthy(at(0)) ? 1 : 2)
+    case 'SWITCH': {
+      // A broken value matches no pattern.
+      const value = attempt(args[0], env, c)
+      let i = 1
+      for (; i + 1 < args.length; i += 2) if (at(i) === value) return at(i + 1)
+      return at(i)
+    }
+    case 'ISERROR': {
+      const v = attempt(args[0], env, c)
+      return v instanceof FormulaError || (typeof v === 'number' && !Number.isFinite(v)) ? 1 : 0
+    }
+    case 'COUNTA':
+      return args.filter((arg) => {
+        const v = attempt(arg, env, c)
+        return v !== null && v !== ''
+      }).length
+    case 'COUNTALL':
+      args.forEach((_, i) => at(i))
+      return args.length
+    case 'ARRAYJOIN': {
+      const by = at(1)
+      return itemsOf(args[0], env, c)
+        .map(toText)
+        .join(by === null ? ', ' : toText(by))
+    }
+    default:
+      return itemsOf(node, env, c).map(toText).join(', ')
+  }
+}
+
+function run(node: Node, env: Env, c: Compiled): Value {
+  try {
+    return step(node, env, c)
+  } catch (err: unknown) {
+    // A text too long to build, or half a character to encode.
+    if (err instanceof RangeError || err instanceof URIError) {
+      throw new FormulaError('no such value', { cause: err })
+    }
+    throw err
+  }
+}
+
+function step(node: Node, env: Env, c: Compiled): Value {
+  switch (node.kind) {
+    case 'num':
+    case 'str':
+      return node.value
+    case 'field':
+      return env.value(c.refs.get(node.ref) ?? '')
+    case 'neg':
+      return -addend(run(node.arg, env, c))
+    case 'bin':
+      return binary(node.op, run(node.left, env, c), run(node.right, env, c))
+    case 'call': {
+      const call = FUNCS[node.name]
+      return call === undefined
+        ? runLazy(node, env, c)
+        : call(
+            node.args.map((arg) => run(arg, env, c)),
+            env,
+          )
+    }
+  }
+}
+
+export function evaluate(c: Compiled, env: Env): Value {
+  return run(c.node, env, c)
 }

@@ -14,8 +14,18 @@
 
 import type { JsonValue } from '../../engine/index.ts'
 import { MAX_DEPTH } from './config.ts'
-import { FormulaSyntaxError, UnknownFieldsError, compile, evaluate, toText } from './formula.ts'
-import type { FValue } from './formula.ts'
+import {
+  FormulaError,
+  FormulaSyntaxError,
+  UnknownFieldsError,
+  UnknownFunctionsError,
+  compile,
+  dateOf,
+  evaluate,
+  instantOf,
+  toText,
+} from './formula.ts'
+import type { Env, FValue, Value } from './formula.ts'
 import { fieldById, fieldByRef, optString, recordIn, tableById } from './store.ts'
 import type { FieldRow, RecordRow, TableRow, World } from './store.ts'
 import { badChoice, badValue, computedField, isId, isObject, refuse } from './wire.ts'
@@ -92,8 +102,10 @@ function lookupValues(
   return out
 }
 
+// The text of a collaborator, an attachment, a barcode, a button, or an AI
+// cell's `value`, which Airtable's docs say a formula reads.
 function objectText(v: JsonObject): string {
-  for (const key of ['name', 'filename', 'text', 'label']) {
+  for (const key of ['name', 'filename', 'text', 'label', 'value']) {
     const s = v[key]
     if (typeof s === 'string') return s
   }
@@ -127,9 +139,14 @@ export function scalar(
   if (field.type === 'date' && typeof v === 'string') return `${v}T00:00:00.000Z`
   if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return v
   if (!Array.isArray(v)) return objectText(v)
+  const parts = itemTexts(world, field, v, depth)
+  return parts.length === 0 ? null : parts.join(', ')
+}
+
+function itemTexts(world: World, field: FieldRow, v: JsonValue[], depth: number): string[] {
   const linkedTable =
     field.type === 'multipleRecordLinks' ? optString(field, 'linkedTableId') : undefined
-  const parts = v
+  return v
     .map((item) => {
       if (linkedTable !== undefined && typeof item === 'string') {
         return primaryText(world, linkedTable, item, depth)
@@ -140,7 +157,6 @@ export function scalar(
         : ''
     })
     .filter((s) => s !== '')
-  return parts.length === 0 ? null : parts.join(', ')
 }
 
 // A formula is compiled against the table it lives in, where a reference may
@@ -153,22 +169,56 @@ export function compileIn(table: TableRow, src: string): ReturnType<typeof compi
   })
 }
 
-// A field as a formula reads it. A formula field in error ({error} or
-// {specialValue}, the only objects formulaValue renders) stays an error, so
-// ISERROR() catches it and operators carry it on, as Airtable does for a
-// referenced #ERROR! (https://support.airtable.com/docs/catching-errors-with-logical-functions).
-export function formulaInput(
+const DATES = new Set(['date', 'dateTime', 'createdTime', 'lastModifiedTime'])
+
+// The types whose empty cell is BLANK(). An empty text, select, collaborator,
+// attachment or AI cell is "" on live Airtable (2026-12-22), and the other list
+// types are read alike; these are what its reference says of numbers and dates.
+const BLANK_WHEN_EMPTY = new Set([
+  ...DATES,
+  'number',
+  'currency',
+  'percent',
+  'rating',
+  'duration',
+  'checkbox',
+  'rollup',
+])
+
+// A field as a formula reads it. A formula field is evaluated rather than
+// rendered, so one that breaks breaks the formula reading it, unless ISERROR()
+// catches that (https://support.airtable.com/docs/catching-errors-with-logical-functions).
+function formulaInput(
   world: World,
   table: TableRow,
   rec: RecordRow,
   fieldId: string,
   depth: number,
-): FValue {
+): Value {
   const field = fieldById(table, fieldId)
-  if (field === undefined) return null
-  const v = cellValue(world, table, rec, field, depth)
-  if (field.type === 'formula' && isObject(v)) return Number.NaN
-  return scalar(world, field, v, depth)
+  if (field === undefined || depth > MAX_DEPTH) return null
+  const src = field.type === 'formula' ? optString(field, 'formula') : undefined
+  if (src !== undefined) return evaluate(compileIn(table, src), envOf(world, table, rec, depth))
+  const cell = cellValue(world, table, rec, field, depth)
+  // A lookup of one number is that number, so {Price} * 2 works through a link.
+  if (Array.isArray(cell) && cell.length === 1 && typeof cell[0] === 'number') return cell[0]
+  const v = scalar(world, field, cell, depth)
+  if (v === null) return BLANK_WHEN_EMPTY.has(field.type) ? null : ''
+  return DATES.has(field.type) ? dateOf(v) : v
+}
+
+// What a formula reads of a record.
+export function envOf(world: World, table: TableRow, rec: RecordRow, depth = 0): Env {
+  return {
+    record: rec,
+    now: world.now,
+    value: (id) => formulaInput(world, table, rec, id, depth + 1),
+    items: (id) => {
+      const field = fieldById(table, id)
+      const v = field && cellValue(world, table, rec, field, depth + 1)
+      return field && Array.isArray(v) ? itemTexts(world, field, v, depth + 1) : undefined
+    },
+  }
 }
 
 function formulaValue(
@@ -180,22 +230,22 @@ function formulaValue(
 ): JsonValue | undefined {
   const src = optString(field, 'formula')
   if (src === undefined) return undefined
-  let v: FValue
   try {
-    const compiled = compileIn(table, src)
-    v = evaluate(compiled, {
-      record: rec,
-      now: world.now,
-      value: (id) => formulaInput(world, table, rec, id, depth + 1),
-    })
+    const v = evaluate(compileIn(table, src), envOf(world, table, rec, depth))
+    if (typeof v === 'number' && !Number.isFinite(v)) return { specialValue: String(v) }
+    if (v === null) return undefined
+    return typeof v === 'object' ? toText(v) : v
   } catch (err: unknown) {
-    if (err instanceof FormulaSyntaxError || err instanceof UnknownFieldsError) {
+    if (
+      err instanceof FormulaError ||
+      err instanceof FormulaSyntaxError ||
+      err instanceof UnknownFieldsError ||
+      err instanceof UnknownFunctionsError
+    ) {
       return { error: '#ERROR!' }
     }
     throw err
   }
-  if (typeof v === 'number' && !Number.isFinite(v)) return { specialValue: 'NaN' }
-  return v === null ? undefined : v
 }
 
 // One cell as the API renders it (json cellFormat). Derived fields are
@@ -413,9 +463,9 @@ function date(field: FieldRow, value: JsonValue): JsonValue | undefined {
 function dateTime(field: FieldRow, value: JsonValue): JsonValue | undefined {
   if (typeof value !== 'string') return refuse(badValue(field.name))
   if (value === '') return undefined
-  const t = Date.parse(value)
-  if (Number.isNaN(t)) return refuse(badValue(field.name))
-  return new Date(t).toISOString()
+  // A time that names no zone is read in UTC, not in the host's.
+  const at = instantOf(value)
+  return at.isValid() ? at.toISOString() : refuse(badValue(field.name))
 }
 
 // A cell as a write STORES it, or undefined to clear it. Null clears any

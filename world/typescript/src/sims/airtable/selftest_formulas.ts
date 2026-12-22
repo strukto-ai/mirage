@@ -1,0 +1,541 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+// What live Airtable answered on 2026-12-22, a formula to a line, as the text
+// `IF(ISERROR(x), "#ERROR", x & "")` gives. Each was asked as a
+// filterByFormula, read only; a formula that names a field is not here.
+export const LIVE_FORMULAS = String.raw`
+"P" & 2 + 3 * 4 & "!" => NaN!
+"x" & (1 / 0) => xInfinity
+1 + 2 * 3 => 7
+(1 + 2) * 3 => 9
+20 / 2 / 5 => 2
+10 - 3 - 2 => 5
+2 * -3 + 10 / (3 - 1) => -1
+--2 => 2
+.5 + 2.5 => 3
+"3" * 2 => #ERROR
+"no number" + 1 => #ERROR
+1 / 0 => #ERROR
+0 / 0 => #ERROR
+""!=0 => FALSE
+0!="" => FALSE
+""!=BLANK() => TRUE
+"2.50"!=2.5 => FALSE
+"a"!=0 => TRUE
+"0"=0 => TRUE
+"0"=BLANK() => FALSE
+" "=0 => TRUE
+""=FALSE() => TRUE
+"abc"=0 => FALSE
+"5"=5 => TRUE
+"abc">5 => FALSE
+"abc"<5 => FALSE
+"abc">=5 => FALSE
+""<1 => TRUE
+"">1 => FALSE
+"2020-01-01"<BLANK() => FALSE
+"1"&9+1 => 20
+1+1&"1" => 21
+5-1&"1" => 41
+"1"&2*3 => 16
+2&1>3 => TRUE
+"5"+1 => 6
+"5"-1 => 4
+"a"+1 => #ERROR
+"a"+"b" => #ERROR
+"5"+"6" => 11
+"5"*2 => #ERROR
+"5"/1 => #ERROR
+-"5" => -5
+-"a" => #ERROR
+-BLANK() => 0
+-TRUE() => -1
+1/0+1 => #ERROR
+0/0 => #ERROR
+1/0>5 => TRUE
+-1/0<5 => TRUE
+1/3 => 0.3333333333333333
+(1=1)&"a" => TRUEa
+1/0=1/0 => TRUE
+1/0=-1/0 => FALSE
+(1/0)*0=0 => FALSE
+"5"*"2" => #ERROR
+"TRUE"=TRUE() => FALSE
+"a\\b" => a\b
+"\q"="\\q" => TRUE
+.5=0.5 => TRUE
+2 = 2 => TRUE
+(0/0)="NaN" => FALSE
+(0/0)=(0/0) => FALSE
+(0/0)!=(0/0) => TRUE
+(0/0)&"" => NaN
+(1/0)="Infinity" => TRUE
+"a"&(0/0) => aNaN
+0.1+0.2 => 0.30000000000000004
+100000000000000000000000 => 1e+23
+ABS("-5") => 5
+ABS("a") => #ERROR
+ABS(BLANK()) => #ERROR
+ABS(-1/0)>5 => TRUE
+AND(FALSE(), ERROR()) => #ERROR
+AND() => TRUE
+AND(1/0,1) => TRUE
+AND(0/0,1) => FALSE
+and(1,1) => TRUE
+And(1,1) => TRUE
+AND(1,LEN(123)) => #ERROR
+ARRAYCOMPACT("a") => a
+ARRAYFLATTEN("a") => a
+ARRAYJOIN("a","b") => a
+ARRAYJOIN(5) => 5
+ARRAYJOIN(BLANK()) =>
+ARRAYJOIN("a, b","-") => a, b
+ARRAYJOIN() =>
+ARRAYSLICE("abc",1,1) => abc
+ARRAYUNIQUE(5) => 5
+AVERAGE("4",2) => 2
+AVERAGE("a",2) => 2
+AVERAGE(BLANK()) => #ERROR
+AVERAGE() => #ERROR
+AVERAGE(TRUE(),3) => 3
+BLANK() + 2 => 2
+BLANK()!="" => TRUE
+BLANK()!=0 => TRUE
+BLANK()<"a" => FALSE
+BLANK()>"a" => FALSE
+BLANK()<"" => FALSE
+BLANK()<BLANK() => FALSE
+BLANK()<=BLANK() => TRUE
+BLANK()+1 => 1
+BLANK()*2 => 0
+CEILING(2.5,2) => 4
+CEILING(0.7,0.1) => 0.7
+CEILING(-5,2) => -4
+CEILING(5,-2) => 6
+CEILING(5,0) => 0
+CONCATENATE("x", 3, TRUE(), BLANK()) => x3TRUE
+CONCATENATE("x", ERROR()) => #ERROR
+CONCATENATE(1,TRUE(),BLANK()) => 1TRUE
+CONCATENATE() =>
+CONCATENATE(TODAY())=TODAY()&"" => TRUE
+CONCATENATE(1/0) => Infinity
+COUNT(TRUE()) => 0
+COUNT(BLANK()) => 0
+COUNT("5") => 0
+COUNT() => 0
+COUNT(TODAY()) => 0
+COUNT(ERROR()) => #ERROR
+COUNTA(FALSE()) => 1
+COUNTA(0) => 1
+COUNTA(" ") => 1
+COUNTA() => 0
+COUNTA(ERROR()) => 1
+COUNTALL() => 0
+COUNTALL(BLANK()) => 1
+COUNTALL(ERROR()) => #ERROR
+CREATED_TIME()>0 => FALSE
+CREATED_TIME()>"x" => FALSE
+CREATED_TIME()<"x" => TRUE
+DATEADD("2026-01-01",1) => 2026-01-01T00:00:00.001Z
+DATEADD("2026-01-01",1,"fortnight") => 2026-01-01T00:00:00.000Z
+DATEADD("2026-01-01","2","day") => 2026-01-03T00:00:00.000Z
+DATEADD("2026-01-01",-1.9,"days") => 2025-12-31T00:00:00.000Z
+DATEADD("2026-01-01",1.5,"months") => 2026-02-01T00:00:00.000Z
+DATEADD(BLANK(),1,"day") => #ERROR
+DATESTR("2025-02-29") => #ERROR
+DATESTR("2026-02-31") => #ERROR
+DATESTR("x") => #ERROR
+DATETIME_DIFF("2026-01-01","2026-01-03","days") => -2
+DATETIME_DIFF("2026-01-01","2026-01-03") => -172800
+DATETIME_DIFF("2026-01-01","2026-01-03T12:00:00.000Z","days") => -2
+DATETIME_DIFF("2026-01-01","2026-01-03","fortnight") => -172800000
+DATETIME_DIFF("x","2026-01-01","days") => #ERROR
+DATETIME_FORMAT("07/10/19", "YYYY-MM-DD") => 2019-07-10
+DATETIME_FORMAT("4 Mar 2017 7:00", "YYYY-MM-DD HH:mm") => 2017-03-04 07:00
+DATETIME_FORMAT("2026-07-01T12:34:56.789Z", "dddd, MMMM Do YYYY [at] h:mm:ss.SSS A Z") => Wednesday, July 1st 2026 at 12:34:56.789 PM +00:00
+DATETIME_FORMAT("2026-07-01", "L [week] W [quarter] Q") => 07/01/2026 week 27 quarter 3
+DATETIME_FORMAT("2026-01-01T00:30:00+02:00", "YYYY-MM-DD HH:mm") => 2025-12-31 22:30
+DATETIME_FORMAT(BLANK(), "YYYY") => #ERROR
+DATETIME_FORMAT("bad", "YYYY") => #ERROR
+DATETIME_FORMAT(SET_TIMEZONE("2026-01-01T00:30:00.000Z","Mars/Base"),"YYYY-MM-DD HH:mm") => 2026-01-01 00:30
+DATETIME_FORMAT(SET_TIMEZONE("2026-07-01T00:30:00.000Z","America/New_York"),"HH:mm Z z") => 20:30 -04:00 EDT
+DATETIME_FORMAT(SET_TIMEZONE("2026-01-01","GMT"),"HH") => 00
+DATETIME_FORMAT(DATEADD(SET_TIMEZONE("2026-01-01T00:30:00.000Z","America/New_York"),1,"day"),"YYYY-MM-DD HH:mm") => 2026-01-01 19:30
+DATETIME_FORMAT(SET_LOCALE("2026-07-10","xx"),"MMMM") => July
+DATETIME_FORMAT(BLANK(),"YYYY") => #ERROR
+DATETIME_FORMAT("x","YYYY") => #ERROR
+DATETIME_PARSE("6/24/2026 17:00") => 2026-06-24T17:00:00.000Z
+DATETIME_PARSE("2026/06/24 17:00") => 2026-06-24T17:00:00.000Z
+DATETIME_PARSE("2026-06-24 5pm") => 2026-06-24T00:00:00.000Z
+DATETIME_PARSE("24/06/2026") => #ERROR
+DATETIME_PARSE("6.24.2026") => 2026-06-24T00:00:00.000Z
+DATETIME_PARSE("6/24/26") => 2026-06-24T00:00:00.000Z
+DATETIME_PARSE("June 24th, 2026") => #ERROR
+DAY("x") => #ERROR
+DAY("2026-01-01T00:30:00+02:00") => 31
+DAY(SET_TIMEZONE("2026-01-01T00:30:00.000Z","America/New_York")) => 1
+ENCODE_URL_COMPONENT("é&/") => %C3%A9%26%2F
+ENCODE_URL_COMPONENT(5) => 5
+ENCODE_URL_COMPONENT(BLANK()) => #ERROR
+ENCODE_URL_COMPONENT(TRUE()) => #ERROR
+ERROR()&"a" => #ERROR
+EVEN(0) => 0
+EVEN(3) => 4
+EVEN(-3) => -4
+EVEN(2.2) => 4
+EVEN(2) => 2
+EXP(1) => 2.718281828459045
+FALSE()!=BLANK() => TRUE
+FALSE()!=0 => FALSE
+FALSE()&"a" => FALSEa
+FIND("2",123) => #ERROR
+FIND(2,"123") => 2
+FIND("a",BLANK()) =>
+FIND("R",TRUE()) => #ERROR
+FIND("T",TODAY()) => 11
+FIND("a","abca",0) => 1
+FIND("a","abca",-1) => 1
+FLOOR(1.99,0.1) => 1.9
+FLOOR(5,0) => 0
+FLOOR(-5,2) => -6
+FROMNOW(DATEADD(NOW(),-3,"hours")) => 3 hours
+FROMNOW(DATEADD(NOW(),3,"days")) => 3 days
+FROMNOW(NOW()) => a few seconds
+FROMNOW("x") => Invalid date
+HOUR("2026-07-01T12:34:56Z") => 12
+HOUR(SET_TIMEZONE("2026-01-01T00:30:00.000Z","America/New_York")) => 19
+IF(1 / 0 = 1 / 0, 1, 0) => 1
+IF(TRUE(), 7, 1 / 0) => 7
+IF(FALSE(), 1 / 0, "ok") => ok
+IF(FALSE(), "unused") =>
+IF(ERROR(), 1, 2) => #ERROR
+IF(ISERROR(1 / 0), "caught", "missed") => caught
+IF(IS_SAME("2026-07-01", "2026-07-31", "months"), 1, 0) => 1
+IF(IS_SAME("2026-07-01", "2025-07-01", "month"), 1, 0) => 0
+IF(IS_SAME("2026-07-01", "2026-08-01", "quarter"), 1, 0) => 1
+IF(IS_SAME("2026-07-01", "2026-07-01T23:59:00Z", "days"), 1, 0) => 1
+IF(IS_SAME("2026-07-01", "2026-07-02", "day"), 1, 0) => 0
+IF(IS_SAME("2026-07-01T00:00:00.100Z", "2026-07-01T00:00:00.900Z"), 1, 0) => 1
+IF(IS_SAME("2026-07-01T00:00:00.100Z", "2026-07-01T00:00:01Z"), 1, 0) => 0
+IF(IS_SAME("2026-01-01T00:30:00+02:00", "2025-12-31", "day"), 1, 0) => 1
+IF(1) =>
+IF(0) =>
+IF(0,1) =>
+IF(1/0,1,2) => 1
+IF(" ",1,2) => 1
+IF("0",1,2) => 1
+IF(ERROR(),1,2) => #ERROR
+IF(0/0,1,2) => 2
+IF("a"+1,1,2) => 2
+IF() =>
+IF(TODAY()>BLANK(),1,2) => #ERROR
+IF(YEAR(""),1,2) => 2
+IF(AVERAGE(),1,2) => 2
+IF(DATESTR("x"),1,2) => #ERROR
+IF(DATEADD("x",1,"day"),1,2) => #ERROR
+IF(DATETIME_DIFF("x","y","day"),1,2) => 2
+IF("5"*2,1,2) => #ERROR
+IF("5"/2,1,2) => #ERROR
+IF(-"a",1,2) => 2
+IF(HOUR("x"),1,2) => 2
+IF(MOD(7,0),1,2) => #ERROR
+IF(SQRT(-1),1,2) => #ERROR
+IF(REGEX_EXTRACT("a","b"),1,2) => #ERROR
+IF(IS_BEFORE(BLANK(),"2026-01-01"),1,2) => #ERROR
+IF(WORKDAY_DIFF("x","2026-06-26"),1,2) => #ERROR
+IF(WEEKDAY("x"),1,2) => 2
+IF(TODAY()+1,1,2) => #ERROR
+INT("2.5") => 2
+ISERROR(BLANK()) => 0
+ISERROR(IS_BEFORE("x","2026-01-01")) => 0
+ISERROR(1,2) => 0
+ISERROR(LEN(123)) => 1
+IS_AFTER("2026-01-01") => #ERROR
+IS_AFTER("2026-01-02","2026-01-01","month") => TRUE
+IS_BEFORE("2026-01-01","x") => FALSE
+IS_BEFORE("x","2026-01-01") => FALSE
+IS_BEFORE("2026-01-01",5) => #ERROR
+IS_BEFORE("2026-01-01","2026-01-01") => FALSE
+IS_SAME("2026-07-01", "2026-07-01", "no-unit") => TRUE
+IS_SAME(BLANK(), "2026-07-01") => #ERROR
+IS_SAME("x","2026-01-01") => FALSE
+IS_SAME(BLANK(),"2026-01-01") => #ERROR
+IS_SAME(SET_TIMEZONE("2026-01-01T00:30:00.000Z","America/New_York"),"2025-12-31","day") => FALSE
+IS_SAME("2026-01-01","2026-01-01","fortnight") => TRUE
+IS_SAME("2026-01-01","2026-01-02","fortnight") => FALSE
+IS_SAME("2026-01-01T01:00:00.000Z","2026-01-01T02:00:00.000Z") => FALSE
+LEFT("abc", -1) =>
+LEFT("abc", 99) => abc
+LEFT("A😀BC", 2) => A😀
+LEFT("abc", 0) =>
+LEFT("abc", "bad") => #ERROR
+LEFT(BLANK(), 3) => #ERROR
+LEFT(123,1) => #ERROR
+LEFT(BLANK(),1) => #ERROR
+LEFT(TODAY(),2) => 20
+LEFT("abc",-1) =>
+LEFT("abc",1.9) => a
+LEFT("abc") => a
+LEFT("abc","2") => ab
+LEN(123) => #ERROR
+LEN(BLANK()) => #ERROR
+LEN(TODAY()) => 24
+LEN((1/0)&"") => 8
+LEN((0/0)&"") => 3
+LEN("ab","c") => 2
+LEN("\\") => 1
+LOG(8,2) => 3
+LOG(1000) => 2.9999999999999996
+LOG(0) => #ERROR
+LOG(-1) => #ERROR
+LOWER(5) => #ERROR
+LOWER(BLANK()) => #ERROR
+LOWER("AB",1) => ab
+MAX(1,"5") => 1
+MAX("a",1) => 1
+MAX(-1,BLANK()) => -1
+MAX(BLANK()) => 0
+MAX() => 0
+MAX(0/0,1) => #ERROR
+MID("abc", 0, 1) =>
+MID("abc",2,99) => bc
+MID("A😀BC", 2, 2) => 😀B
+MID("abc", 9, 2) =>
+MID(123,1,1) => 1
+MID("abc",0,1) =>
+MID("abc",0,2) =>
+MID("abc",-1,3) =>
+MID("abc",2,-1) =>
+MID("abc",2) => #ERROR
+MIN("a",2) => 2
+MIN("3",5) => 5
+MIN(BLANK()) => 0
+MIN(TRUE(),5) => 5
+MINUTE("2026-07-01T12:34:56Z") => 34
+MOD(-7,3) => 1
+MOD(7,-3) => -1
+MOD(-7,-3) => -1
+MOD(7.5,2) => 1.5
+MOD(7,3) => 1
+MOD(BLANK(),3) => #ERROR
+MONTH("2026-01-01T00:30:00+02:00") => 12
+MONTH("not a date") => #ERROR
+MONTH("06/2026") => #ERROR
+MONTH(SET_TIMEZONE("2026-01-01T00:30:00.000Z","America/New_York")) => 12
+NOT("a") => FALSE
+NOT("0") => FALSE
+NOT() => TRUE
+NOT(1/0) => FALSE
+NOT(0/0) => TRUE
+NOT(LEN(123)) => #ERROR
+ODD(0) => -1
+ODD(2) => 3
+ODD(-2) => -3
+ODD(1) => 1
+OR(TRUE(), ERROR()) => #ERROR
+OR() => FALSE
+OR(0/0,1) => TRUE
+POWER("2",3) => 8
+POWER(2,BLANK()) => #ERROR
+REGEX_EXTRACT("abc","a(b)c") => b
+REGEX_EXTRACT("abc","(a)(b)") => a
+REGEX_EXTRACT("abc","b") => b
+REGEX_EXTRACT("abc","(?:a)b") => ab
+REGEX_EXTRACT(BLANK(),"a") => #ERROR
+REGEX_EXTRACT("ac","a(b)?c") =>
+REGEX_MATCH(12,"1") => #ERROR
+REGEX_MATCH(BLANK(),"a") => #ERROR
+REGEX_MATCH("a.b","a\.b") => TRUE
+REGEX_MATCH("ab","a\.b") => FALSE
+REGEX_MATCH("a\nb","a.b") => FALSE
+REGEX_REPLACE("ab","a","[$0]") => [$0]b
+REGEX_REPLACE("ab","a","[$&]") => [a]b
+REGEX_REPLACE("ab","(a)","\\1x") => \1xb
+REGEX_REPLACE("ab","z","y") => ab
+REGEX_REPLACE("ab","[","y") => #ERROR
+REGEX_REPLACE(12,"1","y") => #ERROR
+REGEX_REPLACE("ab","(a)","$1x") => axb
+REGEX_REPLACE("ab","(a)","$2") => $2b
+REPLACE("abc",0,1,"x") => xabc
+REPLACE("abc",9,1,"x") => abcx
+REPLACE("abc",2,0,"x") => axbc
+REPLACE("abc",2,-1,"x") => axabc
+REPLACE("abc",2,9,"x") => ax
+REPLACE(12345,2,1,"x") => #ERROR
+REPLACE(BLANK(),1,1,"x") => #ERROR
+REPT(5,2) => 55
+REPT("ab",2.7) => #ERROR
+REPT("a",-1) =>
+REPT("a") => #ERROR
+REPT(BLANK(),2) => nullnull
+REPT(TRUE(),2) => truetrue
+REPT("a",0) =>
+RIGHT("abc", 99) =>
+RIGHT("abc", 4) =>
+RIGHT("abc", 5) =>
+RIGHT("abc", 3) => abc
+RIGHT("abcdef", 99) =>
+RIGHT("A😀BC", 3) => 😀BC
+RIGHT("abc", 0) =>
+RIGHT("abc",-1) =>
+RIGHT("abc",0) =>
+RIGHT("abc",1.9) => bc
+RIGHT("abc") => c
+RIGHT("a😀",1)="😀" => TRUE
+ROUND(1.005,2) => 1
+ROUND("2.5",0) => 3
+ROUND(BLANK(),0) => #ERROR
+ROUND("a",0) => #ERROR
+ROUND(1/0,0)>5 => TRUE
+ROUNDDOWN(1.9) => #ERROR
+ROUNDDOWN(-1.9,0) => -1
+ROUNDUP(1.1) => #ERROR
+ROUNDUP(1.111,2) => 1.12
+ROUNDUP(1250,-2) => 1300
+SEARCH("2",123) => #ERROR
+SEARCH("a",BLANK()) => #ERROR
+SEARCH("a","abca",2) => 4
+SEARCH("z","abc") => 0
+SECOND("2026-07-01T12:34:56Z") => 56
+SECOND("2026-06-24T01:02:03.900Z") => 3
+SET_TIMEZONE("2026-01-01T00:30:00.000Z","America/New_York") => 2026-01-01T00:30:00.000Z
+SQRT("9") => 3
+SUBSTITUTE("abc", "a", "x", 0) => abc
+SUBSTITUTE("gold mold", "old", "et") => get met
+SUBSTITUTE("gold mold", "old", "et", 2) => gold met
+SUBSTITUTE("gold mold", "old", "et", 9) => gold mold
+SUBSTITUTE("a.a.a", ".", "$&", 2) => a.a$&a
+SUBSTITUTE("aaa", "aa", "x") => xa
+SUBSTITUTE("abc", "", "x") => abc
+SUBSTITUTE(121,"1","x") => #ERROR
+SUBSTITUTE("121",1,"x") => #ERROR
+SUBSTITUTE(BLANK(),"a","b") =>
+SUBSTITUTE("aaa","a","b",0) => aaa
+SUBSTITUTE("aaa","a","b",2) => aba
+SUBSTITUTE("aaa","a","b",9) => aaa
+SUBSTITUTE("aaa","","b") => aaa
+SUM() => 0
+SUM("a",1) => 1
+SUM(TRUE(),1) => 2
+SUM(BLANK()) => 0
+SUM("1,5",1) => 1
+SUM(ERROR(),1) => #ERROR
+SUM(0/0,1) => #ERROR
+SWITCH(1, "1", "same") =>
+SWITCH(ERROR(), 1, "one", "other") => other
+SWITCH(2, 1, ERROR(), 2, "two", ERROR()) => two
+SWITCH(9, 1, "one", 2, "two", "other") => other
+SWITCH(9, 1, "one", 2, "two") =>
+SWITCH(1,"1",7,8) => 8
+SWITCH("a","A",7,8) => 8
+SWITCH(BLANK(),"",7,8) => 8
+SWITCH(1,2,3) =>
+SWITCH(1,2) => 2
+T(TODAY())=TODAY()&"" => TRUE
+T("a") => a
+T(TRUE()) =>
+TIMESTR(SET_TIMEZONE("2026-01-01T00:30:00.000Z","America/New_York")) => 19:30:00
+TIMESTR("2026-01-01T07:05:09.000Z") => 07:05:09
+TIMESTR("x") => #ERROR
+TIMESTR(SET_TIMEZONE(DATEADD("2026-01-01T00:30:00.000Z",0,"day"),"Europe/Paris")) => 01:30:00
+TODAY()>BLANK() => #ERROR
+TODAY()>=BLANK() => #ERROR
+TODAY()=BLANK() => FALSE
+TODAY()!=BLANK() => TRUE
+TODAY()>"" => TRUE
+TODAY()="" => FALSE
+TODAY()=0 => FALSE
+TODAY()>TRUE() => #ERROR
+TODAY(1)=TODAY() => TRUE
+TODAY()=TODAY()&"" => TRUE
+TODAY()>=TODAY()&"" => TRUE
+TODAY()&"" = DATESTR(NOW())&"T00:00:00.000Z" => TRUE
+TODAY()+1=0 => #ERROR
+TODAY()-TODAY() => #ERROR
+TODAY()*1>5 => #ERROR
+TONOW(DATEADD(NOW(),3,"days")) => 3 days
+TRIM("  a  b  ") => a  b
+TRIM(5) => #ERROR
+TRIM(BLANK()) => #ERROR
+TRUE() + 2 => 3
+TRUE()!=1 => FALSE
+TRUE()="1" => TRUE
+TRUE()>FALSE() => TRUE
+TRUE()>"a" => FALSE
+TRUE()>0 => TRUE
+TRUE()+1 => 2
+TRUE()*2 => 2
+TRUE()&"a" => TRUEa
+TRUE(1) => TRUE
+TRUE()=TRUE() => TRUE
+UPPER(5) => #ERROR
+UPPER(TODAY())=TODAY()&"" => TRUE
+VALUE("1e2") => 12
+VALUE("abc") => 0
+VALUE("") => 0
+VALUE("$1,234.50") => 1234.5
+VALUE(" -12.5 ") => -12.5
+VALUE(5) => #ERROR
+VALUE(BLANK()) => #ERROR
+VALUE("FT-3") => -3
+VALUE("1e3") => 13
+VALUE("-") => 0
+VALUE("1-2") => -12
+WEEKDAY(SET_TIMEZONE("2026-01-01T00:30:00.000Z","America/New_York")) => 3
+WEEKDAY("2026-06-22","Sunday") => 1
+WEEKDAY("2026-06-22","MONDAY") => 0
+WEEKNUM("2021-01-01","Monday") => 53
+WEEKNUM("2021-01-03","Monday") => 53
+WEEKNUM("2021-01-04","Monday") => 1
+WEEKNUM("2021-01-03") => 2
+WEEKNUM("2026-12-31") => 1
+WEEKNUM("2021-01-04","x") => #ERROR
+WORKDAY("2026-06-27",1) => 2026-06-29T00:00:00.000Z
+WORKDAY("2026-06-27",0) => 2026-06-27T00:00:00.000Z
+WORKDAY("2026-06-27",-1) => 2026-06-26T00:00:00.000Z
+WORKDAY("2026-06-24T15:00:00.000Z",1) => 2026-06-25T15:00:00.000Z
+WORKDAY("2026-06-24",1,"2026-06-25") => 2026-06-26T00:00:00.000Z
+WORKDAY("2026-06-24",1,"junk") => #ERROR
+WORKDAY_DIFF("2026-06-27","2026-06-28") => 0
+WORKDAY_DIFF("2026-06-26","2026-06-29") => 2
+WORKDAY_DIFF("2026-06-29","2026-06-26") => -2
+WORKDAY_DIFF("2026-06-24","2026-06-26","2026-06-25") => 2
+WORKDAY_DIFF("x","2026-06-26") => #ERROR
+XOR() => FALSE
+XOR("a",1) => FALSE
+XOR(1) => TRUE
+XOR(0/0,1) => TRUE
+YEAR("2025-02-29") => #ERROR
+YEAR("2026-01-01T00:30:00+02:00") => 2025
+YEAR("2024-02-29") => 2024
+YEAR(BLANK()) => #ERROR
+YEAR() => #ERROR
+YEAR(5) => #ERROR
+DATETIME_FORMAT("June 24, 2026 17:00 EST","HH:mm") => 22:00
+DATETIME_FORMAT("June 24, 2026 17:00 GMT+2","HH:mm") => 15:00
+DATETIME_FORMAT("June 24, 2026 17:00 +02:00","HH:mm") => 15:00
+DATETIME_FORMAT("Wed Jun 24 2026 17:00:00 GMT-0400 (Eastern Daylight Time)","HH:mm") => 21:00
+DATETIME_FORMAT("Wed, 24 Jun 2026 17:00:00 +0200","HH:mm") => 15:00
+DATETIME_FORMAT(DATETIME_PARSE("10:00","HH:mm"),"HH:mm") => 10:00
+DATESTR(DATETIME_PARSE("10:00","HH:mm"))=DATESTR(TODAY()) => TRUE
+DATETIME_FORMAT(DATETIME_PARSE("March","MMMM"),"MM-DD") => 03-01
+LEN(REPT("a",100000)) => 100000
+DATESTR(WORKDAY("2026-01-01",3000)) => 2037-07-02
+WORKDAY_DIFF("1900-01-01","2100-01-01") => 52180
+REGEX_REPLACE("aba","a","$$") => $b$
+REGEX_REPLACE("abc","","-") => -a-b-c-
+DATETIME_FORMAT(SET_LOCALE("2026-07-10","fr"),"MMMM") => juillet
+DATETIME_FORMAT(SET_TIMEZONE("1900-06-01T12:00:00Z","Europe/Paris"),"HH:mm Z") => 12:09 +00:09
+`
