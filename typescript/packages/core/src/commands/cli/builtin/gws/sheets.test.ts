@@ -18,11 +18,13 @@ import { SheetsClient } from '../../../../core/gsheets/api.ts'
 import { materialize } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import { write as docsWrite } from './docs/write.ts'
-import { googleApiAccessor } from './index.ts'
-import { append } from './sheets/append.ts'
-import { read } from './sheets/read.ts'
-import { write } from './sheets/write.ts'
+import { GWS, googleApiAccessor } from './index.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+
+const docsWrite = leafVerb(GWS, 'docs write')
+const append = leafVerb(GWS, 'sheets append')
+const read = leafVerb(GWS, 'sheets read')
+const write = leafVerb(GWS, 'sheets write')
 
 const mocks = vi.hoisted(() => ({
   updateValues: vi.fn(),

@@ -20,7 +20,9 @@ import { PathSpec } from '../../../../types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import type { Context } from '../../../config.ts'
 import { HIMALAYA } from './index.ts'
-import { mailboxList } from './mailbox.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+
+const mailboxList = leafVerb(HIMALAYA, 'mailbox list')
 
 const client = vi.hoisted(() => ({
   listFolderEntries: vi.fn(),

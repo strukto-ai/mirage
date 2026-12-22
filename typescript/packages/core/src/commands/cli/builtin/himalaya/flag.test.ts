@@ -19,8 +19,12 @@ import { materialize, type IOResult } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import type { Context } from '../../../config.ts'
-import { flagAdd, flagRemove, flagSet } from './flag.ts'
 import { HIMALAYA } from './index.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+
+const flagAdd = leafVerb(HIMALAYA, 'flag add')
+const flagRemove = leafVerb(HIMALAYA, 'flag remove')
+const flagSet = leafVerb(HIMALAYA, 'flag set')
 
 const client = vi.hoisted(() => ({ storeFlags: vi.fn() }))
 

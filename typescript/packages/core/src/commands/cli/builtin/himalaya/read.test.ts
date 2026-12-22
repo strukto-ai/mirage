@@ -19,8 +19,10 @@ import { renderMime } from '../../../../core/email/mime.ts'
 import { materialize, type IOResult } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { Context } from '../../../config.ts'
-import { guarded } from './printer.ts'
-import { read } from './read.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+import { HIMALAYA } from './index.ts'
+
+const read = leafVerb(HIMALAYA, 'message read')
 
 const client = vi.hoisted(() => ({
   fetchRawMessage: vi.fn(),
@@ -113,7 +115,7 @@ it('marks the message seen when asked', async () => {
 
 it('reports a failure on stdout', async () => {
   raw = new Uint8Array()
-  const result = await guarded(read)(EMAIL, [], ['7'], context())
+  const result = await read(EMAIL, [], ['7'], context())
   const [, io] = result as [Uint8Array, IOResult]
   expect(io.exitCode).toBe(1)
   expect(

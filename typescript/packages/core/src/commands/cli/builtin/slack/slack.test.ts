@@ -23,26 +23,6 @@ import '../../../../clis/slack.ts'
 import { MountMode, PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
-import { deleteMessage } from './delete_message.ts'
-import { deleteScheduledMessage } from './delete_scheduled_message.ts'
-import { editMessage } from './edit_message.ts'
-import { emojiList } from './emoji_list.ts'
-import { listChannels } from './list_channels.ts'
-import { listFiles } from './list_files.ts'
-import { listMembers } from './list_members.ts'
-import { listPins } from './list_pins.ts'
-import { listScheduledMessages } from './list_scheduled_messages.ts'
-import { memberInfo } from './member_info.ts'
-import { openConversation } from './open_conversation.ts'
-import { pinMessage } from './pin_message.ts'
-import { react } from './react.ts'
-import { reactions } from './reactions.ts'
-import { readMessages } from './read_messages.ts'
-import { scheduleMessage } from './schedule_message.ts'
-import { search } from './search.ts'
-import { sendMessage } from './send_message.ts'
-import { unpinMessage } from './unpin_message.ts'
-import { uploadFile } from './upload_file.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import {
@@ -53,6 +33,28 @@ import {
   SEARCHER,
   SlackWorkspace,
 } from '../../../../../tests/core/slack/workspace.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+
+const deleteMessage = leafVerb(SLACK, 'delete-message')
+const deleteScheduledMessage = leafVerb(SLACK, 'delete-scheduled-message')
+const editMessage = leafVerb(SLACK, 'edit-message')
+const emojiList = leafVerb(SLACK, 'emoji-list')
+const listChannels = leafVerb(SLACK, 'list-channels')
+const listFiles = leafVerb(SLACK, 'list-files')
+const listMembers = leafVerb(SLACK, 'list-members')
+const listPins = leafVerb(SLACK, 'list-pins')
+const listScheduledMessages = leafVerb(SLACK, 'list-scheduled-messages')
+const memberInfo = leafVerb(SLACK, 'member-info')
+const openConversation = leafVerb(SLACK, 'open-conversation')
+const pinMessage = leafVerb(SLACK, 'pin-message')
+const react = leafVerb(SLACK, 'react')
+const reactions = leafVerb(SLACK, 'reactions')
+const readMessages = leafVerb(SLACK, 'read-messages')
+const scheduleMessage = leafVerb(SLACK, 'schedule-message')
+const search = leafVerb(SLACK, 'search')
+const sendMessage = leafVerb(SLACK, 'send-message')
+const unpinMessage = leafVerb(SLACK, 'unpin-message')
+const uploadFile = leafVerb(SLACK, 'upload-file')
 
 function leafSpec(leaf: string): CommandSpec {
   const spec = SLACK.spec.subcommands.find((s) => s.name === leaf)

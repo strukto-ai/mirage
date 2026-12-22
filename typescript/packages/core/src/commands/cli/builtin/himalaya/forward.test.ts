@@ -19,7 +19,10 @@ import { materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { Context } from '../../../config.ts'
 import type { FlagValue } from '../../../spec/types.ts'
-import { forward } from './forward.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+import { HIMALAYA } from './index.ts'
+
+const forward = leafVerb(HIMALAYA, 'message forward')
 
 const mocks = vi.hoisted(() => ({ fetchMessage: vi.fn(), deliver: vi.fn() }))
 

@@ -18,7 +18,10 @@ import { buildEmailConfig } from '../../../../core/email/config.ts'
 import { materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
 import type { Context } from '../../../config.ts'
-import { listEnvelopes } from './list.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+import { HIMALAYA } from './index.ts'
+
+const listEnvelopes = leafVerb(HIMALAYA, 'envelope list')
 
 const client = vi.hoisted(() => ({
   listMessageUids: vi.fn(),
