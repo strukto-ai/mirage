@@ -1512,7 +1512,6 @@ async function main(): Promise<void> {
         send(ana, 'reactions.remove', { ...tada, timestamp: '1.000000' }),
         send(ana, 'reactions.remove', { ...tada, name: 'eyes' }),
         send(ana, 'reactions.remove', { ...tada, name: '' }),
-        send(ana, 'reactions.add', { ...tada, name: '' }),
       ]),
       [
         'no_item_specified',
@@ -1520,7 +1519,49 @@ async function main(): Promise<void> {
         'message_not_found',
         'no_reaction',
         'invalid_name',
-        'invalid_name',
+      ],
+    )
+    // As live Slack answered each on 2026-12-22.
+    const refusals = async (method: string): Promise<JsonValue> =>
+      await results(
+        [
+          {},
+          { channel: 'C1', timestamp: tada.timestamp },
+          { timestamp: tada.timestamp, name: 'tada' },
+          { channel: 'C1', name: 'tada' },
+          { channel: '', timestamp: '', name: '' },
+          { ...tada, timestamp: '' },
+          { ...tada, timestamp: '1.000000', name: '' },
+          { ...tada, name: '' },
+          { ...tada, name: ':tada:' },
+        ].map((body) => send(ana, method, body)),
+      )
+    eq(
+      'a reaction call says which argument is left out, blank or wrong',
+      [await refusals('reactions.add'), await refusals('reactions.remove')],
+      [
+        [
+          'invalid_arguments',
+          'invalid_arguments',
+          'invalid_arguments',
+          'invalid_arguments',
+          'channel_not_found',
+          'bad_timestamp',
+          'message_not_found',
+          'invalid_name',
+          'invalid_name',
+        ],
+        [
+          'invalid_arguments',
+          'invalid_arguments',
+          'no_item_specified',
+          'bad_timestamp',
+          'channel_not_found',
+          'bad_timestamp',
+          'message_not_found',
+          'invalid_name',
+          'no_reaction',
+        ],
       ],
     )
     // Slack's `users` may leave out some whom `count` counts, and a world may
@@ -1639,7 +1680,7 @@ async function main(): Promise<void> {
     )
     peopleDb.prepare("UPDATE Channel SET isArchived = 1 WHERE id = 'C3'").run()
     eq(
-      'only a public channel there is, and not archived, is joined, nor is an archived one reacted in',
+      'only a public channel there is, and not archived, is joined, though an archived one is reacted in',
       await results([
         join(ana, 'C4'),
         join(cam, dm),
@@ -1656,7 +1697,7 @@ async function main(): Promise<void> {
         'method_not_supported_for_channel_type',
         'is_archived',
         'invalid_arguments',
-        'is_archived',
+        true,
       ],
     )
     const create = async (token: string, body: Json): Promise<Json> =>
@@ -1753,6 +1794,11 @@ async function main(): Promise<void> {
       'and a new channel, its name as long as may be, takes a free one',
       (await create(ana, { name: 'a'.repeat(80) })).ok ?? null,
       true,
+    )
+    eq(
+      'a name is needed, and its letters may be of any script',
+      await results([create(ben, {}), create(ben, { name: 'café-日本-2' })]),
+      ['invalid_arguments', true],
     )
     const dee = { id: 'U7', name: 'dee', realName: 'Dee Lin', email: 'dee@x.com' }
     await addUsers([{ ...dee, displayName: 'Dee', tz: 'America/Los_Angeles', isAdmin: true }])

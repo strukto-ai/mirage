@@ -190,6 +190,7 @@ function nameError(name: string): string | null {
 export async function conversationsCreate(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = fieldsOf(ctx)
+  if (payload.name === undefined) return fail('invalid_arguments')
   const name = str(payload.name)
   const refused = nameError(name)
   if (refused !== null) return fail(refused)
@@ -219,21 +220,24 @@ interface Reacting {
 }
 
 // What a reaction call names: the message, its reactions and who is asking, or
-// why Slack refuses it.
-async function reactingTo(ctx: Ctx): Promise<Reacting | string> {
+// why Slack refuses it, checked in the order live Slack did on 2026-12-22. An
+// argument left out is told from a blank one.
+async function reactingTo(ctx: Ctx, required: string[]): Promise<Reacting | string> {
   if (!authed(ctx)) return 'not_authed'
   const payload = fieldsOf(ctx)
+  if (required.some((key) => payload[key] === undefined)) return 'invalid_arguments'
+  if (payload.channel === undefined) return 'no_item_specified'
   const channel = str(payload.channel)
   const timestamp = str(payload.timestamp)
   const name = str(payload.name)
-  if (channel === '' || timestamp === '') return 'no_item_specified'
-  if (name === '') return 'invalid_name'
   const writer = await personOf(ctx)
   const row = await channelById(ctx.sql, ctx.tenant, channel)
   if (row === null || !seenBy(writer, row)) return 'channel_not_found'
   if (writer === undefined && !row.isMember) return 'not_in_channel'
+  if (Number(timestamp) === 0) return 'bad_timestamp'
   const msg = await messageAt(ctx.sql, nowSeconds(ctx), ctx.tenant, channel, timestamp)
   if (msg === null) return 'message_not_found'
+  if (name === '') return 'invalid_name'
   const reactions = reactionsOf(msg.reactionsJson)
   return { row, timestamp, name, user: writer ?? BOT_USER_ID, reactions }
 }
@@ -248,11 +252,13 @@ function madeBy(to: Reacting): Reaction | undefined {
   return to.reactions.find((r) => r.name === to.name && r.users.includes(to.user))
 }
 
+// reactions.add: refuses `:eyes:`, whose name is `eyes`. An archived channel
+// takes a reaction, as live Slack does though its reference lists is_archived.
 export async function reactionsAdd(ctx: Ctx): Promise<Reply> {
-  const to = await reactingTo(ctx)
+  const to = await reactingTo(ctx, ['name', 'timestamp', 'channel'])
   if (typeof to === 'string') return fail(to)
   const { name, user, reactions } = to
-  if (to.row.isArchived) return fail('is_archived')
+  if (name.startsWith(':')) return fail('invalid_name')
   if (madeBy(to) !== undefined) return fail('already_reacted')
   const existing = reactions.find((r) => r.name === name)
   if (existing === undefined) reactions.push({ name, users: [user], count: 1 })
@@ -266,7 +272,7 @@ export async function reactionsAdd(ctx: Ctx): Promise<Reply> {
 // reactions.remove: takes back the caller's own reaction, and the emoji with it
 // when no one else used it.
 export async function reactionsRemove(ctx: Ctx): Promise<Reply> {
-  const to = await reactingTo(ctx)
+  const to = await reactingTo(ctx, ['name'])
   if (typeof to === 'string') return fail(to)
   const held = madeBy(to)
   if (held === undefined) return fail('no_reaction')
