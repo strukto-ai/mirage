@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import {
   existsSync,
   linkSync,
@@ -434,7 +435,7 @@ describe.each<[SqliteJournalMode, number]>([
     }
   })
 
-  it('blocks competing processes and releases the lock after a child running SqliteDriver dies with SIGKILL', async () => {
+  it('keeps the owner alive and blocks competing processes until SIGKILL releases the lock', async () => {
     const dir = makeTempDir()
     const dbPath = join(dir, `kill-${journalMode}.db`)
     const child = spawn(
@@ -456,7 +457,6 @@ describe.each<[SqliteJournalMode, number]>([
           ]);
           await driver.sync();
           process.stdout.write('LOCKED\\n');
-          // Keep the owner reachable until SIGKILL so GC cannot release its lock.
           setInterval(() => {}, 10000, driver);
         `,
         DRIVER_MODULE,
@@ -465,6 +465,13 @@ describe.each<[SqliteJournalMode, number]>([
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     )
+    const killOwner = async (): Promise<boolean> => {
+      if (child.exitCode !== null || child.signalCode !== null) return false
+      const exited = once(child, 'exit')
+      const killed = child.kill('SIGKILL')
+      await exited
+      return killed
+    }
 
     try {
       await new Promise<void>((resolveReady, rejectReady) => {
@@ -509,12 +516,7 @@ describe.each<[SqliteJournalMode, number]>([
         await expect(driver.sync()).rejects.toThrow(/database is locked/)
         expect(driver.exclusive).toBe(false)
 
-        child.kill('SIGKILL')
-        await new Promise<void>((resolveExit) => {
-          child.once('exit', () => {
-            resolveExit()
-          })
-        })
+        expect(await killOwner()).toBe(true)
 
         await driver.sync()
         expect(driver.exclusive).toBe(true)
@@ -523,7 +525,7 @@ describe.each<[SqliteJournalMode, number]>([
         await driver.close()
       }
     } finally {
-      if (child.exitCode === null) child.kill('SIGKILL')
+      await killOwner()
     }
   })
 })
