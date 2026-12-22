@@ -16,6 +16,7 @@
     {
       "id": "at_head_under_cap_answers",
       "seq": 720201,
+      "clear_cache": true,
       "targets": [
         "airtable"
       ],
@@ -23,6 +24,24 @@
       "expect": {
         "exit": 0,
         "stdout": "Backlog item 01\nBacklog item 02\nBacklog item 03\nBacklog item 04\nBacklog item 05\n",
+        "requests": [
+          { "method": "GET", "path": "/v0/meta/bases" },
+          { "method": "GET", "path": "/v0/meta/bases/appRoadmapBase001/tables" },
+          {
+            "method": "GET",
+            "path": "/v0/appRoadmapBase001/tblBacklog0000003",
+            "query": { "pageSize": "100", "maxRecords": "5" }
+          },
+          {
+            "method": "GET",
+            "path": "/v0/appRoadmapBase001/tblBacklog0000003",
+            "query": {
+              "pageSize": "100",
+              "maxRecords": "5",
+              "offset": "itr00000000000004/recBack0000000005"
+            }
+          }
+        ],
         "stderr": ""
       }
     },
@@ -81,6 +100,7 @@
     {
       "id": "at_head_byte_read_past_cap_answers",
       "seq": 720206,
+      "clear_cache": true,
       "targets": [
         "airtable"
       ],
@@ -88,6 +108,15 @@
       "expect": {
         "exit": 0,
         "stdout": "{\"record_id\"",
+        "requests": [
+          { "method": "GET", "path": "/v0/meta/bases" },
+          { "method": "GET", "path": "/v0/meta/bases/appRoadmapBase001/tables" },
+          {
+            "method": "GET",
+            "path": "/v0/appRoadmapBase001/tblBacklog0000003",
+            "query": { "pageSize": "100", "maxRecords": "21" }
+          }
+        ],
         "stderr": ""
       }
     }

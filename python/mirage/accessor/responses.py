@@ -16,6 +16,8 @@ import time
 from collections.abc import Awaitable, Callable, Hashable
 from typing import Generic, TypeVar
 
+from mirage.cache.index.constants import LISTING_TRUST_WINDOW
+from mirage.cache.index.scope import sole_command_started
 from mirage.types import ReadPolicy, ReadSpec
 
 K = TypeVar("K", bound=Hashable)
@@ -72,22 +74,88 @@ class ResponseCache(Generic[K, V]):
         """
         if self._ttl is not None and self._ttl <= 0:
             return await fetch()
-        now = time.monotonic()
-        kept = self._answers.get(key)
-        if kept is not None and (kept[0] is None or now < kept[0]):
+        kept = self._kept(key)
+        if kept is not None:
             return kept[1]
         generation = self._generation
         value = await fetch()
         # A clear while the service answered may be for the very write
         # this answer predates, so it is handed back but not kept.
         if generation == self._generation:
-            expires = (
-                None if self._ttl is None else time.monotonic() + self._ttl
-            )
-            self._answers[key] = (expires, value)
+            self._keep(key, value)
         return value
+
+    def _kept(self, key: K) -> tuple[float | None, V] | None:
+        kept = self._answers.get(key)
+        if kept is not None and (
+            kept[0] is None or time.monotonic() < kept[0]
+        ):
+            return kept
+        return None
+
+    def _keep(self, key: K, value: V) -> None:
+        expires = None if self._ttl is None else time.monotonic() + self._ttl
+        self._answers[key] = (expires, value)
 
     def clear(self) -> None:
         """Drop every kept answer, and any answer still on its way."""
         self._generation += 1
         self._answers.clear()
+
+
+_MAX_FILES = 64
+_MAX_BYTES = 64 * 1024
+
+
+class ListingBodies(ResponseCache[str, bytes]):
+    """Small files already rendered to size a listing, for one command.
+
+    Register with the accessor so a fresh mount keeps nothing and a
+    write drops pending fills as well as previously rendered files.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(LISTING_TRUST_WINDOW)
+        self._started: int | None = None
+        self._size = 0
+
+    def clear(self) -> None:
+        super().clear()
+        self._size = 0
+
+    def collector(self) -> Callable[[str, bytes], None]:
+        """Capture the generation before fetching a listing."""
+        started = sole_command_started()
+        if started is None or self._ttl == 0:
+            return lambda key, body: None
+        if self._started != started:
+            self.clear()
+            self._started = started
+        generation = self._generation
+
+        def keep(key: str, body: bytes) -> None:
+            if generation != self._generation:
+                return
+            old = self._answers.pop(key, None)
+            if old is not None:
+                self._size -= len(old[1])
+            if (
+                len(self._answers) < _MAX_FILES
+                and self._size + len(body) <= _MAX_BYTES
+            ):
+                self._keep(key, body)
+                self._size += len(body)
+
+        return keep
+
+    def find(self, key: str) -> bytes | None:
+        """Read a body from this command's listing, if still trusted.
+
+        Args:
+            key (str): The file's identity within this mount.
+        """
+        started = sole_command_started()
+        if started is None or self._started != started:
+            return None
+        kept = self._kept(key)
+        return kept[1] if kept is not None else None

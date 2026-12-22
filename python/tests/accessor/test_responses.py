@@ -16,7 +16,8 @@ import asyncio
 
 import pytest
 
-from mirage.accessor.responses import ResponseCache
+from mirage.accessor.responses import ListingBodies, ResponseCache
+from mirage.cache.index.scope import command_scope
 from mirage.types import ReadPolicy, ReadSpec
 
 
@@ -129,3 +130,63 @@ async def test_an_answer_that_raced_a_clear_is_not_kept():
         return "after"
 
     assert await cache.get("q", after) == "after"
+
+
+@pytest.mark.asyncio
+async def test_listed_bodies_belong_to_one_command_and_respect_invalidation():
+    bodies = ListingBodies()
+    bodies.collector()("x", b"outside")
+    assert bodies.find("x") is None
+    async with command_scope():
+        keep = bodies.collector()
+        keep("x", b"listed")
+        assert bodies.find("x") == b"listed"
+    async with command_scope():
+        assert bodies.find("x") is None
+        keep = bodies.collector()
+        bodies.clear()
+        keep("x", b"late")
+        assert bodies.find("x") is None
+        bodies.govern(ReadSpec(policy=ReadPolicy.FRESH))
+        bodies.collector()("x", b"fresh")
+        assert bodies.find("x") is None
+
+
+@pytest.mark.asyncio
+async def test_listed_bodies_share_file_and_byte_bounds_across_listings():
+    bodies = ListingBodies()
+    async with command_scope():
+        keep = bodies.collector()
+        keep("a", bytes(64 * 1024))
+        bodies.collector()("b", b"x")
+        assert bodies.find("b") is None
+        keep("a", bytes(64 * 1024 + 1))
+        assert bodies.find("a") is None
+        for i in range(64):
+            keep(str(i), b"")
+        bodies.collector()("b", b"x")
+        assert bodies.find("63") == b""
+        assert bodies.find("b") is None
+    async with command_scope():
+        bodies.collector()("b", b"x")
+        assert bodies.find("b") == b"x"
+
+
+@pytest.mark.asyncio
+async def test_listed_bodies_expire_from_arrival_not_from_last_hit(
+    monkeypatch,
+):
+    now = [0.0]
+    monkeypatch.setattr(
+        "mirage.accessor.responses.time.monotonic", lambda: now[0]
+    )
+    bodies = ListingBodies()
+    bodies.govern(ReadSpec(policy=ReadPolicy.BOUNDED, ttl=60))
+    async with command_scope():
+        keep = bodies.collector()
+        now[0] = 10.0
+        keep("x", b"listed")
+        now[0] = 10.4
+        assert bodies.find("x") == b"listed"
+        now[0] = 11.0
+        assert bodies.find("x") is None

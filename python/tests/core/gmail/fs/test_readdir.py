@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 from unittest.mock import patch
 
 import pytest
@@ -26,10 +27,11 @@ from mirage.core.gmail.fs.readdir import (
 )
 from mirage.core.gmail.fs.readdir import readdir as gmail_readdir
 from mirage.core.gmail.messages import message_json_bytes
+from mirage.core.google.client import GoogleApiError
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.gmail import GmailVFS
-from tests.fixtures.google_account import MESSAGES, GoogleAccount
+from tests.fixtures.google_account import MESSAGE, MESSAGES, GoogleAccount
 from tests.fixtures.mounted import mounted
 
 # Monday 2026-04-27, at noon UTC and an hour later.
@@ -175,7 +177,13 @@ async def test_readdir_date_dir_returns_msg_files_not_date_strings(
 ):
     x1 = await mailbox.message("Hi 27", "hello", date=NOON_27)
     x2 = await mailbox.message("Bye 27", "bye", date=ONE_27)
-    result = await readdir(accessor, spec("/gmail/INBOX/2026-04-27"))
+    # Hold the first message until the second request reaches Gmail.
+    second = asyncio.Event()
+    await mailbox.run.before_next([("GET", MESSAGE)], second.wait)
+    await mailbox.run.before_next([("GET", MESSAGE)], second.set)
+    result = await asyncio.wait_for(
+        readdir(accessor, spec("/gmail/INBOX/2026-04-27")), timeout=5
+    )
     # Newest first, as Gmail lists them.
     assert result == [
         f"/gmail/INBOX/2026-04-27/Bye_27__{x2}.gmail.json",
@@ -186,6 +194,17 @@ async def test_readdir_date_dir_returns_msg_files_not_date_strings(
         assert basename.endswith(".gmail.json"), (
             f"expected .gmail.json file, got: {basename}"
         )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_message_fails_the_listing(mailbox, accessor):
+    await mailbox.message("Hi 27", "hello", date=NOON_27)
+    await mailbox.message("Bye 27", "bye", date=ONE_27)
+    await mailbox.run.answer_next(
+        "GET", MESSAGE, 403, {"error": {"message": "message refused"}}
+    )
+    with pytest.raises(GoogleApiError, match="message refused"):
+        await gmail_readdir(accessor, spec("/gmail/INBOX"), LABEL)
 
 
 @pytest.mark.asyncio

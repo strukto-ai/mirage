@@ -121,6 +121,21 @@ async def test_a_ranged_read_of_a_binary_file_asks_drive_for_the_range(
 
 
 @pytest.mark.asyncio
+async def test_head_transfers_only_the_requested_drive_bytes(google_account):
+    await google_account.upload("large.txt", b"x" * 131072)
+    await google_account.run.record_requests("range")
+    with _workspace(google_account) as ws:
+        result = await ws.shell("head -c 64 /drive/large.txt")
+        assert (result.exit_code, result.stdout) == (0, b"x" * 64)
+    report = await google_account.run.stop_requests()
+    assert [
+        (r["headers"], r["response_body_bytes_written"])
+        for r in report["requests"]
+        if r["route"] == FILE and r["query"] == MEDIA_QUERY
+    ] == [({"range": "bytes=0-63"}, 64)]
+
+
+@pytest.mark.asyncio
 async def test_a_ranged_read_of_a_rendered_file_slices_what_we_rendered(
     google_account,
 ):

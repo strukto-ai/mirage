@@ -392,19 +392,22 @@ async def test_a_warm_long_listing_batches_its_rows(redis_prefix, rows):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "command,expected,window",
+    "command,large,expected,window",
     [
-        ("head -c 3", b"abc", "bytes=0-2"),
-        ("head -n 1 --bytes=4", b"abc\n", "bytes=0-3"),
-        ("head -c 3 -n 1 -z", b"abc\ndef\n", "bytes=0-65535"),
-        ("head -c -2", b"abc\nde", "bytes=0-65535"),
-        ("head -c 8", b"abc\ndef\n", "bytes=0-65535"),
+        ("head -c 3 /s3/log", False, b"abc", "bytes=0-2"),
+        ("head -n 1 --bytes=4 /s3/log", False, b"abc\n", "bytes=0-3"),
+        ("head -c 3 -n 1 -z /s3/log", False, b"abc\ndef\n", "bytes=0-65535"),
+        ("head -c -2 /s3/log", False, b"abc\nde", "bytes=0-65535"),
+        ("head -c 8 /s3/log", False, b"abc\ndef\n", "bytes=0-65535"),
+        ("head -c 64 /s3/log", True, b"abc\ndef\n" * 8, "bytes=0-63"),
+        ("cat /s3/log | head -c 64", True, b"abc\ndef\n" * 8, "bytes=0-65535"),
+        ("cat /s3/log | head", True, b"abc\ndef\n" * 5, "bytes=0-65535"),
     ],
 )
 async def test_s3_head_requests_only_the_selected_prefix(
-    command, expected, window
+    command, large, expected, window
 ):
-    data = b"abc\ndef\n"
+    data = b"abc\ndef\n" * 8 + b"x" * (128 * 1024) if large else b"abc\ndef\n"
     session = MultiBucketSession({"bucket": {"log": data}})
     client = session._client
     with (
@@ -413,7 +416,7 @@ async def test_s3_head_requests_only_the_selected_prefix(
     ):
         ws = Workspace({"/s3": (_s3_vfs(), MountMode.READ)})
         try:
-            result = await ws.shell(f"{command} /s3/log")
+            result = await ws.shell(command)
             assert await result.materialize_stdout() == expected
             assert (result.exit_code, await result.stderr_str()) == (0, "")
             assert counts == {"head": 1}

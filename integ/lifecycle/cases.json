@@ -4917,6 +4917,61 @@
       ]
     },
     {
+      "id": "stream_cat_grep_head_bounds_source_bytes",
+      "note": "Every line matches. Allow two 64 KiB pipes, one 16 KiB chunk in flight per pipe and grep's 96 KiB binary probe.",
+      "settings": {
+        "mounts": {
+          "/data": {
+            "vfs": "tracked-stream",
+            "config": {
+              "files": {
+                "/log.txt": "hit\n"
+              },
+              "chunk_size": 16384,
+              "repeat": 262144
+            }
+          }
+        },
+        "mode": "read",
+        "cache": {
+          "type": "ram"
+        }
+      },
+      "steps": [
+        {
+          "op": "exec",
+          "command": "cat /data/log.txt | grep hit | head -n 1",
+          "expect": {
+            "value": {
+              "stdout": "hit\n",
+              "stderr": "",
+              "exit_code": 0
+            }
+          }
+        },
+        {
+          "op": "drain_processes"
+        },
+        {
+          "op": "stream_stats",
+          "path": "/data",
+          "max_bytes": 262144,
+          "expect": {
+            "value": {
+              "closed": 1
+            }
+          }
+        },
+        {
+          "op": "cached",
+          "path": "/data/log.txt",
+          "expect": {
+            "value": null
+          }
+        }
+      ]
+    },
+    {
       "id": "stream_cli_pipeline_stops_on_early_consumer_exit",
       "settings": {
         "mounts": {

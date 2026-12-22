@@ -36,7 +36,8 @@
       "expect": {
         "exit": 0,
         "stdout": "/repo/docs/architecture.md\n/repo/docs/contributing.md\n/repo/docs/release.md\n",
-        "stderr": ""
+        "stderr": "",
+        "requests": []
       }
     },
     {

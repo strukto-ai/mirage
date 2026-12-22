@@ -16,7 +16,9 @@ import json
 
 import pytest
 
+from mirage.cache.index.scope import command_scope
 from mirage.core.linear.fs.read import read
+from mirage.core.linear.fs.readdir import readdir
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.vfs.linear import LinearVFS
 from mirage.workspace import Workspace
@@ -62,6 +64,25 @@ async def test_read_comments_jsonl(accessor):
     line = json.loads(result.decode().strip())
     assert line["comment_id"] == "CMT1"
     assert line["issue_id"] == "ISSUE1"
+
+
+@pytest.mark.asyncio
+async def test_comments_do_not_inherit_an_older_listings_issue_key(accessor):
+    parent = FileStat(
+        name="ENG-1__ISSUE1",
+        type=FileType.DIRECTORY,
+        extra={"issue_key": "OLD-1"},
+    )
+    async with command_scope():
+        await readdir(
+            accessor, PathSpec.from_str_path(f"/{ISSUE_DIR}/"), parent
+        )
+        body = await read(
+            accessor,
+            PathSpec.from_str_path(f"/{ISSUE_DIR}/comments.jsonl"),
+            parent=parent,
+        )
+        assert json.loads(body)["issue_key"] == "ENG-1"
 
 
 @pytest.mark.asyncio

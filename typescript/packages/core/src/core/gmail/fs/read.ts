@@ -27,7 +27,10 @@ async function readMessage(
   entry: FileStat | null,
 ): Promise<Uint8Array> {
   if (entry === null) throw enoent(path)
-  const raw = await accessor.gmail.getMessageRaw(String(entry.extra.message_id))
+  const mid = String(entry.extra.message_id)
+  const body = accessor.bodies.find(mid)
+  if (body !== undefined) return body
+  const raw = await accessor.gmail.getMessageRaw(mid)
   return messageJsonBytes(raw)
 }
 

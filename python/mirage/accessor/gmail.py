@@ -12,9 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from typing import Any
 
 from mirage.accessor.google_api import GoogleApiAccessor
+from mirage.accessor.responses import ListingBodies, ResponseCache
 from mirage.core.google.client import TokenManager
 from mirage.vfs.gmail.config import GmailConfig
 
@@ -38,3 +40,7 @@ class GmailAccessor(GoogleApiAccessor):
         """
         super().__init__(config, token_manager)
         self.capped = capped
+        self.bodies = ListingBodies()
+
+    def caches(self) -> Iterable[ResponseCache[Any, Any]]:
+        return (self.bodies,)

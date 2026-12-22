@@ -66,8 +66,9 @@ export async function* queryDataSourcePages(
   transport: NotionTransport,
   dataSourceId: string,
   body: JsonObject = {},
+  pageSize = MAX_PAGE_SIZE,
 ): AsyncGenerator<JsonObject[], void> {
-  const baseArgs = { ...body, page_size: MAX_PAGE_SIZE }
+  const baseArgs = { ...body, page_size: Math.min(pageSize, MAX_PAGE_SIZE) }
   for await (const page of cursorPages((cursor) =>
     queryDataSourcePage(
       transport,

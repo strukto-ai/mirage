@@ -1,6 +1,26 @@
 {
   "cases": [
     {
+      "id": "tr_listed_card_read",
+      "seq": 549999,
+      "targets": [
+        "trello"
+      ],
+      "clear_cache": true,
+      "command": "cat /board/workspaces/Strukto__org_strukto/boards/Roadmap_Q3__brd_roadmap/lists/To_Do__lst_todo/cards/*/card.json | jq -r '.card_name'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Add full-text search\nCSV export for reports\n",
+        "stderr": "",
+        "requests": [
+          { "method": "GET", "path": "/members/me/organizations" },
+          { "method": "GET", "path": "/organizations/org_strukto/boards" },
+          { "method": "GET", "path": "/boards/brd_roadmap/lists" },
+          { "method": "GET", "path": "/lists/lst_todo/cards" }
+        ]
+      }
+    },
+    {
       "id": "tr_card_cat_jq",
       "seq": 550007,
       "targets": [

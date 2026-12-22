@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { GmailAccessor } from '../../../accessor/gmail.ts'
+import { boundedMap } from '../../../concurrency/limiter.ts'
 import { NAME_MAX_BYTES, byteLength, sanitizeLabel } from '../../../utils/sanitize.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { ContentType, DirListing, FileStat, FileType } from '../../../types.ts'
@@ -28,6 +29,7 @@ import { dateDirToGmailQuery, spanToGmailQuery } from '../date_query.ts'
 const TITLE_MAX = 80
 export const MSG_SUFFIX = '.gmail.json'
 const MAX_MESSAGES = 50
+const MESSAGE_WORKERS = 4
 
 export const sanitize = (text: string, maxBytes?: number): string =>
   sanitizeLabel(text, {
@@ -77,6 +79,7 @@ function attachmentEntries(raw: GmailMessageRaw): FileStat[] {
 function dateChildren(
   raws: readonly GmailMessageRaw[],
   keepText: boolean,
+  keep: (id: string, body: Uint8Array) => void,
 ): { children: FileStat[]; seeds: Map<string, FileStat[]> } {
   const children: FileStat[] = []
   const seeds = new Map<string, FileStat[]>()
@@ -91,6 +94,7 @@ function dateChildren(
     // the one field that changes after the listing, which a search declines
     // to rule on instead.
     const rendered = messageJsonBytes(raw)
+    keep(mid, rendered)
     children.push(
       new FileStat({
         name: filename,
@@ -127,8 +131,9 @@ async function groupByDate(
   msgIds: readonly { id: string }[],
 ): Promise<Map<string, GmailMessageRaw[]>> {
   const groups = new Map<string, GmailMessageRaw[]>()
-  for (const m of msgIds) {
-    const raw = await accessor.gmail.getMessageRaw(m.id)
+  const gmail = accessor.gmail
+  const raws = await boundedMap(msgIds, (m) => gmail.getMessageRaw(m.id), MESSAGE_WORKERS)
+  for (const raw of raws) {
     const dateStr = dateFromInternal(raw.internalDate)
     let bucket = groups.get(dateStr)
     if (bucket === undefined) {
@@ -163,6 +168,7 @@ async function listLabel(
   // way to reach a day older than it.
   const span = globSpan(match.pattern)
   const labelId = String(own.extra.label_id)
+  const keep = accessor.bodies.collector()
   const msgIds = await accessor.gmail.listMessages({
     labelId,
     query: span === null ? null : spanToGmailQuery(span[0], span[1]),
@@ -176,7 +182,11 @@ async function listLabel(
     entries.push(
       new FileStat({ name: dateStr, type: FileType.DIRECTORY, extra: { label_id: labelId } }),
     )
-    const { children, seeds: attSeeds } = dateChildren(groups.get(dateStr) ?? [], accessor.capped())
+    const { children, seeds: attSeeds } = dateChildren(
+      groups.get(dateStr) ?? [],
+      accessor.capped(),
+      keep,
+    )
     seeds.set(dateStr, children)
     for (const [attDir, attEntries] of attSeeds) seeds.set(`${dateStr}/${attDir}`, attEntries)
   }
@@ -190,13 +200,14 @@ async function listDay(accessor: GmailAccessor, match: ScopeMatch, own: FileStat
   const day = match.slots.day ?? ''
   const dateQuery = dateDirToGmailQuery(day)
   if (dateQuery === null) return []
+  const keep = accessor.bodies.collector()
   const msgIds = await accessor.gmail.listMessages({
     labelId: String(own.extra.label_id),
     query: dateQuery,
     maxResults: MAX_MESSAGES,
   })
   const groups = await groupByDate(accessor, msgIds)
-  const { children, seeds } = dateChildren(groups.get(day) ?? [], accessor.capped())
+  const { children, seeds } = dateChildren(groups.get(day) ?? [], accessor.capped(), keep)
   return new DirListing({ entries: children, seeds, window: true })
 }
 

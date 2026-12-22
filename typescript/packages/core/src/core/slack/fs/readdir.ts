@@ -213,6 +213,7 @@ async function dayListing(
   channelId: string,
   dateStr: string,
 ): Promise<DirListing> {
+  const keep = accessor.bodies.collector()
   const messages = await fetchMessagesForDay(accessor, channelId, dateStr)
   const blobs: FileStat[] = []
   for (const msg of messages) {
@@ -255,12 +256,14 @@ async function dayListing(
       )
     }
   }
+  const body = jsonlBytes(messages)
+  keep(`${channelId}/${dateStr}`, body)
   const entries = [
     new FileStat({
       name: 'chat.jsonl',
       type: FileType.FILE,
       content: ContentType.TEXT,
-      size: jsonlBytes(messages).byteLength,
+      size: body.byteLength,
       extra: { channel_id: channelId },
     }),
     new FileStat({

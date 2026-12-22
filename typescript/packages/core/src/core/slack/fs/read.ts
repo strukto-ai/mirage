@@ -40,7 +40,10 @@ async function readChat(
 ): Promise<Uint8Array> {
   await guardDay(accessor, match, path.virtual)
   const channelId = dayChannelId(path, entry, parent)
-  return refusalsDenied(path, () => getHistoryJsonl(accessor, channelId, match.slots.day ?? ''))
+  const day = match.slots.day ?? ''
+  const body = accessor.bodies.find(`${channelId}/${day}`)
+  if (body !== undefined) return body
+  return refusalsDenied(path, () => getHistoryJsonl(accessor, channelId, day))
 }
 
 async function readThread(

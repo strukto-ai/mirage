@@ -21,8 +21,9 @@ from mirage.accessor.gmail import GmailAccessor
 from mirage.core.gmail.fs.read import read
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
-from mirage.vfs.gmail import GmailVFS
-from tests.fixtures.google_account import GoogleAccount
+from mirage.vfs.gmail import GmailConfig, GmailVFS
+from mirage.workspace import Workspace
+from tests.fixtures.google_account import MESSAGE, GoogleAccount
 from tests.fixtures.mounted import Mounted
 
 
@@ -95,6 +96,34 @@ async def test_a_cold_read_lists_its_way_to_the_message(mailbox, accessor):
     )
     parsed = json.loads(result)
     assert parsed["subject"] == "Hello World"
+
+
+@pytest.mark.asyncio
+async def test_a_cold_cat_fetches_the_listed_message_once(mailbox):
+    msg = await mailbox.message(
+        "Hello", "content", date="Mon, 27 Apr 2026 00:00:00 +0000"
+    )
+    await mailbox.run.record_requests()
+    with Workspace({"/gmail": GmailVFS(mailbox.config(GmailConfig))}) as ws:
+        result = await ws.shell(
+            f"cat /gmail/INBOX/2026-04-27/Hello__{msg}.gmail.json"
+        )
+        assert json.loads(await result.stdout_str())["body_text"] == "content"
+        assert len(await mailbox.asked("GET", MESSAGE)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_later_command_reads_changed_labels(mailbox):
+    msg = await mailbox.message(
+        "Hello", "content", date="Mon, 27 Apr 2026 00:00:00 +0000"
+    )
+    with Workspace({"/gmail": GmailVFS(mailbox.config(GmailConfig))}) as ws:
+        assert (await ws.shell("ls /gmail/INBOX")).exit_code == 0
+        await mailbox.modify(msg, add=("STARRED",))
+        result = await ws.shell(
+            f"cat /gmail/INBOX/2026-04-27/Hello__{msg}.gmail.json"
+        )
+        assert "STARRED" in json.loads(await result.stdout_str())["labels"]
 
 
 @pytest.mark.asyncio
