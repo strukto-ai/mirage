@@ -128,6 +128,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 //     holds a mailbox for. Another address bounces only where the world holds
 //     others of that domain, gmail.com aside; no mail is marked important,
 //     filtered or sorted by its content
+//   - a thread id the mailbox lacks answers 404 however it is spelled. Gmail
+//     answers 400 to one that is not hexadecimal, but a world names its own
 //   - a key naming no person sends mail that reaches no one
 //   - Gmail search matches whole words, not their stems, and knows no AROUND,
 //     size or list operators

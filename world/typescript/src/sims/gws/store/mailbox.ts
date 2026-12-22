@@ -43,9 +43,14 @@ export function domainOf(address: string): string {
   return address.slice(address.lastIndexOf('@') + 1).toLowerCase()
 }
 
-/** The key mail is delivered by: no capitals or `+tag`, and no dots at gmail.com. */
-export function mailboxKey(address: string): string {
+/** An address as Gmail compares two: no capitals, and no dots at gmail.com. */
+export function addressKey(address: string): string {
   const domain = domainOf(address)
-  const local = address.slice(0, address.lastIndexOf('@')).toLowerCase().split('+')[0] ?? ''
+  const local = address.slice(0, address.lastIndexOf('@')).toLowerCase()
   return `${domain === GMAIL_DOMAIN ? local.replaceAll('.', '') : local}@${domain}`
+}
+
+/** The key mail is delivered by: the address without its `+tag`. */
+export function mailboxKey(address: string): string {
+  return addressKey(address.replace(/\+[^@]*(?=@[^@]*$)/, ''))
 }

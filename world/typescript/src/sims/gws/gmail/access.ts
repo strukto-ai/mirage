@@ -12,11 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { addressKey } from '../store/mailbox.ts'
 import { googleError, noRoute, unauthenticated } from '../wire/reply.ts'
 import type { GwsState } from '../store/state.ts'
 import type { Reply } from '../../../engine/index.ts'
 
 const GMAIL = '/gmail/'
+const NOT_A_USER = 'Invalid user id specified in request/Delegation denied'
 
 /** The refusal of a Gmail request whose key does not open the mailbox its path names, or null. */
 export function refuseMailbox(
@@ -30,6 +32,8 @@ export function refuseMailbox(
   if (st.viewer === undefined) return userId === 'me' ? null : noRoute(method, pathname)
   const own = st.mailboxOf(st.viewer)
   if (own === undefined) return unauthenticated()
-  if (userId === 'me' || st.mailboxOf(userId) === own) return null
-  return googleError(403, `Delegation denied for ${st.viewer}`, 'PERMISSION_DENIED')
+  const address = own.address ?? st.defaultAccount().emailAddress
+  if (userId === 'me' || addressKey(userId) === addressKey(address)) return null
+  const why = userId.includes('@') ? `Delegation denied for ${st.viewer}` : NOT_A_USER
+  return googleError(403, why, 'PERMISSION_DENIED')
 }

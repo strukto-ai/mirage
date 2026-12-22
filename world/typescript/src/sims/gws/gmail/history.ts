@@ -17,6 +17,7 @@ import type { GwsState } from '../store/state.ts'
 import type { GmailLabel, GmailMessage } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { googleError, ok } from '../wire/reply.ts'
+import { messageRef } from './message.ts'
 
 const DEFAULT_HISTORY_RESULTS = 100
 const MAX_HISTORY_RESULTS = 500
@@ -59,9 +60,8 @@ export function listHistory(st: GwsState, query: URLSearchParams): Reply {
   const changes = st.gmailChanges.filter((c) => c.seq > after)
   const page = changes.slice(start, start + maxResults)
   const history = page.map((c): JsonValue => {
-    const message: JsonObj = { id: c.messageId, threadId: c.threadId }
-    const now = st.messages.get(c.messageId)
-    if (c.kind === 'messagesAdded' && now !== undefined) message.labelIds = [...now.labelIds]
+    const now = c.kind === 'messagesAdded' ? st.messages.get(c.messageId) : undefined
+    const message = now === undefined ? { id: c.messageId, threadId: c.threadId } : messageRef(now)
     const item: JsonObj =
       c.kind === 'labelsAdded' || c.kind === 'labelsRemoved'
         ? { message, labelIds: [...c.labelIds] }

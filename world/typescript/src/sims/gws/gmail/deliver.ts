@@ -14,18 +14,31 @@
 
 import type { Reply } from '../../../engine/index.ts'
 import { GMAIL_DOMAIN } from '../store/constants.ts'
-import { domainOf, mailboxKey } from '../store/mailbox.ts'
+import { addressKey, domainOf, mailboxKey } from '../store/mailbox.ts'
 import type { Mailbox } from '../store/mailbox.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailHeader, GmailMessage } from '../store/types.ts'
 import { googleError } from '../wire/reply.ts'
 import { newestFirst } from './list.ts'
-import { addMessage, gmailHeader } from './message.ts'
+import { addMessage, gmailHeader, gmailHeaders } from './message.ts'
 import type { ParsedMessage } from './mime.ts'
+import { refuseThread } from './threads.ts'
 
 const ARRIVED = ['INBOX', 'UNREAD']
 const REPLACED = ['from', 'message-id', 'date']
-const NAMING = ['message-id', 'in-reply-to', 'references']
+const ANSWERING = ['In-Reply-To', 'References']
+
+// What Gmail leaves out of a subject to compare two: a `[tag]`, and the marks of an answer it
+// knows. It takes `FYI:`, `RV:` and `Re (2):` for part of the subject.
+const TAG = String.raw`\[[^\]]*\]`
+const MARK = String.raw`(?:re|r|res|rif|fwd?|aw|antw(?:ort)?|sv|vs|wg|tr|betreff|odp|ang|ynt|enc|回复|答复|转发)(?:\[\d+\])?\s*:`
+const MARKS = new RegExp(String.raw`^(?:\s*(?:${TAG}|${MARK}))+`, 'iu')
+const ANSWER = new RegExp(String.raw`^(?:\s*${TAG})*\s*${MARK}`, 'iu')
+
+const HOUR_MS = 3_600_000
+const ANSWER_MS = 7 * 24 * HOUR_MS
+// A plain subject said again joined after 6 hours and not after 12.
+const REPEAT_MS = 6 * HOUR_MS
 
 interface Recipient {
   address: string
@@ -43,13 +56,22 @@ function addressesIn(value: string): string[] {
   return value.match(/[^\s<>,;:()]+@[^\s<>,;:()]+/g) ?? []
 }
 
+function sendersOf(mail: ParsedMessage): string[] {
+  return gmailHeaders(mail, 'From').flatMap((value) => addressesIn(unquoted(value)))
+}
+
+// The addresses of a header, each repeat of it read, without the names beside them.
+function namedBy(mail: ParsedMessage, field: string): string[] {
+  return gmailHeaders(mail, field).flatMap((value) =>
+    addressesIn(unquoted(value).replace(/[^<>,;:]*</g, '<')),
+  )
+}
+
 // Everyone a mail goes to, once each however often it names them.
 function recipientsOf(mail: ParsedMessage): Map<string, Recipient> {
   const out = new Map<string, Recipient>()
   for (const field of ['To', 'Cc', 'Bcc']) {
-    for (const address of addressesIn(
-      unquoted(gmailHeader(mail, field)).replace(/[^<>,;:]*</g, '<'),
-    )) {
+    for (const address of namedBy(mail, field)) {
       const key = mailboxKey(address)
       out.set(key, { address, ...(field === 'Bcc' ? { bcc: address } : {}) })
     }
@@ -57,10 +79,9 @@ function recipientsOf(mail: ParsedMessage): Map<string, Recipient> {
   return out
 }
 
-/** Whether a mail's From is the asker's own address, and no one else's. */
-export function fromAsker(st: GwsState, mail: ParsedMessage): boolean {
-  const from = addressesIn(unquoted(gmailHeader(mail, 'From')))
-  return from.length > 0 && from.every((address) => st.mailboxOf(address) === st.mailbox)
+/** Whether a mail's From names the asker, alone or not. */
+export function namesAsker(st: GwsState, mail: ParsedMessage): boolean {
+  return sendersOf(mail).some((address) => st.mailboxOf(address) === st.mailbox)
 }
 
 function dateHeader(ms: number): string {
@@ -68,25 +89,47 @@ function dateHeader(ms: number): string {
 }
 
 function subjectOf(mail: ParsedMessage): string {
-  return gmailHeader(mail, 'Subject')
-    .replace(/^(?:\s*(?:re|fwd?)\s*:)+/i, '')
-    .trim()
+  return gmailHeader(mail, 'Subject').replace(MARKS, '').trim().replace(/\s+/g, ' ')
 }
 
-// The mails a mail names: itself, and those it answers.
-function namedIn(mail: ParsedMessage): Set<string> {
-  const values = mail.headers.filter((h) => NAMING.includes(h.name.toLowerCase()))
-  return new Set(values.flatMap((h) => h.value.match(/<[^<>\s]+>/g) ?? []))
+function idsIn(mail: ParsedMessage, fields: string[]): string[] {
+  return fields
+    .flatMap((field) => gmailHeaders(mail, field))
+    .flatMap((value) => value.match(/<[^<>\s]+>/g) ?? [])
 }
 
-// The newest mail of the same subject that names a mail this one names too gives the thread.
-function threadIn(box: Mailbox, mail: ParsedMessage): string | undefined {
-  const named = namedIn(mail)
+function shares<T>(a: T[], b: T[]): boolean {
+  return a.some((one) => b.includes(one))
+}
+
+// Whether a mail that names none it answers still continues an earlier one of its subject: an
+// answer does for a week among the same people, a plain mail for hours from the same sender.
+function continues(owner: string, mail: GmailMessage, earlier: GmailMessage): boolean {
+  const answers = ANSWER.test(gmailHeader(mail, 'Subject'))
+  const apart = Math.abs(mail.internalDate - earlier.internalDate)
+  if (apart > (answers ? ANSWER_MS : REPEAT_MS)) return false
+  const others = (one: GmailMessage): string[] =>
+    [...sendersOf(one), ...(answers ? [...namedBy(one, 'To'), ...namedBy(one, 'Cc')] : [])]
+      .map(addressKey)
+      .filter((address) => mailboxKey(address) !== mailboxKey(owner))
+  return shares(others(mail), others(earlier))
+}
+
+// The newest mail an arriving one follows gives the thread. The two have one subject, and either
+// name a common mail or, where the arriving one answers none by id, `continues` holds.
+function threadIn(st: GwsState, box: Mailbox, mail: GmailMessage): string | undefined {
+  const named = idsIn(mail, ['Message-ID', ...ANSWERING])
+  const byId = idsIn(mail, ANSWERING).length > 0
   const subject = subjectOf(mail)
+  const owner = box.address ?? st.defaultAccount().emailAddress
   const drafts = new Set([...box.drafts.values()].map((draft) => draft.messageId))
   return [...box.messages.values()]
     .filter((msg) => !drafts.has(msg.id) && subjectOf(msg) === subject)
-    .filter((msg) => [...namedIn(msg)].some((id) => named.has(id)))
+    .filter(
+      (msg) =>
+        shares(idsIn(msg, ['Message-ID', ...ANSWERING]), named) ||
+        (!byId && subject !== '' && continues(owner, mail, msg)),
+    )
     .sort(newestFirst)[0]?.threadId
 }
 
@@ -99,7 +142,7 @@ function deliver(st: GwsState, box: Mailbox, to: Recipient, sent: GmailMessage):
   ]
   const mail = { ...sent, headers }
   const labels = [...ARRIVED, 'CATEGORY_PERSONAL']
-  addMessage(st, mail, labels, threadIn(box, mail), sent.internalDate, box)
+  addMessage(st, mail, labels, threadIn(st, box, mail), sent.internalDate, box)
 }
 
 // An unknown address surely does not exist only where the world holds others of its domain.
@@ -131,6 +174,20 @@ function bounce(st: GwsState, address: string, sent: GmailMessage): void {
   addMessage(st, mail, [...ARRIVED, 'CATEGORY_UPDATES'], sent.threadId, at)
 }
 
+/** Set what Gmail's server sets on a person's own mail: a From that is theirs, Date, Message-Id. */
+export function stampHeaders(st: GwsState, msg: GmailMessage): void {
+  const { emailAddress, displayName } = st.account()
+  const named = /^[\w -]+$/.test(displayName) ? displayName : JSON.stringify(displayName)
+  const from = sendersOf(msg)
+  const theirs = from.length > 0 && from.every((one) => st.mailboxOf(one) === st.mailbox)
+  msg.headers = [
+    { name: 'From', value: theirs ? gmailHeader(msg, 'From') : `${named} <${emailAddress}>` },
+    ...msg.headers.filter((h) => !REPLACED.includes(h.name.toLowerCase())),
+    { name: 'Date', value: dateHeader(msg.internalDate) },
+    { name: 'Message-Id', value: `<${msg.id}@mail.gmail.com>` },
+  ]
+}
+
 /** Send a mail as the request's person, with a copy to each recipient the world holds. */
 export function sendMail(
   st: GwsState,
@@ -141,20 +198,12 @@ export function sendMail(
   if (recipients.length === 0) {
     return googleError(400, 'Recipient address required', 'INVALID_ARGUMENT')
   }
+  const refused = refuseThread(st, threadId)
+  if (refused !== null) return refused
   const toSelf = recipients.some((to) => st.mailboxOf(to.address) === st.mailbox)
   const labels = ['SENT', ...(toSelf ? ARRIVED : [])]
   const sent = addMessage(st, mail, labels, threadId, st.nowMs())
-  const { emailAddress, displayName } = st.account()
-  const named = /^[\w -]+$/.test(displayName) ? displayName : JSON.stringify(displayName)
-  sent.headers = [
-    {
-      name: 'From',
-      value: fromAsker(st, mail) ? gmailHeader(mail, 'From') : `${named} <${emailAddress}>`,
-    },
-    ...mail.headers.filter((h) => !REPLACED.includes(h.name.toLowerCase())),
-    { name: 'Date', value: dateHeader(sent.internalDate) },
-    { name: 'Message-Id', value: `<${sent.id}@mail.gmail.com>` },
-  ]
+  stampHeaders(st, sent)
   for (const to of recipients) {
     const box = st.mailboxOf(to.address)
     if (box === undefined) {

@@ -3513,6 +3513,13 @@ async function testMailboxes(): Promise<void> {
     assert.equal(obj(other.body.error).message, `Delegation denied for ${carlos}`)
     const own = await as(carlos, 'GET', `/gmail/v1/users/${carlos.toUpperCase()}/profile`)
     assert.equal(own.body.emailAddress, carlos)
+    for (const [user, why] of [
+      ['carlos%2Bx@acme.test', `Delegation denied for ${carlos}`],
+      ['carlos', 'Invalid user id specified in request/Delegation denied'],
+    ] as const) {
+      const denied = await as(carlos, 'GET', `/gmail/v1/users/${user}/profile`)
+      assert.deepEqual([denied.status, obj(denied.body.error).message], [403, why])
+    }
 
     const quiet = await historyId(dan)
     const sent = await send(carlos, {
@@ -3544,6 +3551,19 @@ async function testMailboxes(): Promise<void> {
     assert.deepEqual(labels(hidden), ARRIVED)
     assert.notEqual(hidden.threadId, 'seeded', 'a subject alone joins no thread')
     assert.equal((await find(teresa, 'deliveredto:teresa')).length, 1)
+    assert.deepEqual(await find(teresa, 'deliveredto:me'), [], 'Gmail takes no `me` here')
+    const mail = { raw: raw({ To: dan, Subject: 'Astray' }) }
+    for (const threadId of ['nowhere', String(got.threadId)]) {
+      for (const [path, body] of [
+        ['messages/send', { ...mail, threadId }],
+        ['messages', { ...mail, threadId }],
+        ['drafts', { message: { ...mail, threadId } }],
+      ] as const) {
+        const astray = await as(carlos, 'POST', `${box}/${path}`, body)
+        assert.equal(astray.status, 404, `${path} into a thread carlos does not have`)
+      }
+    }
+    assert.deepEqual(await find(carlos, 'subject:astray'), [], 'and nothing is kept')
 
     assert.deepEqual(await find(dan), [])
     assert.equal(await historyId(dan), quiet, "another's mail is no change to this mailbox")
@@ -3582,13 +3602,50 @@ async function testMailboxes(): Promise<void> {
     }
     await send(carlos, old)
     assert.equal((await newest(eve)).threadId, 'seeded', 'a reply to an old mail joins it')
-    for (const [name, headers] of Object.entries({
-      'another subject': { Subject: 'Rent?', References: '<seeded@acme.test>' },
-      'no References': { Subject: 'Re: Rent' },
-    })) {
-      await send(carlos, { To: eve, ...headers })
-      const alone = await newest(eve)
-      assert.equal(alone.threadId, alone.id, name)
+    await send(carlos, { To: eve, Subject: 'Rent?', References: '<seeded@acme.test>' })
+    const alone = await newest(eve)
+    assert.equal(alone.threadId, alone.id, 'another subject starts a thread')
+
+    // What an arrival from teresa joins in dan's mailbox: the subject and headers of an earlier
+    // mail, how many hours ago it came, and what hers has.
+    const now = Number(alone.internalDate)
+    const early = (References = '<early@acme.test>'): Record<string, string> => ({ References })
+    const joining: [string, Record<string, string>, number, Record<string, string>, boolean][] = [
+      ['again', { From: teresa }, 5, { Subject: 'again' }, true],
+      ['later', { From: teresa }, 12, { Subject: 'later' }, false],
+      ['tag', { From: 'teresa+x@acme.test' }, 1, { Subject: 'tag' }, false],
+      ['answer', { From: teresa }, 167, { Subject: 'Re: answer' }, true],
+      ['late answer', { From: teresa }, 169, { Subject: 'Re: late answer' }, false],
+      ['stranger', { From: eve, To: dan }, 1, { Subject: 'Re: stranger' }, false],
+      ['copied', { From: eve, To: dan, Cc: teresa }, 1, { Subject: 'Re: copied' }, true],
+      ['copied plain', { From: eve, To: dan, Cc: teresa }, 1, { Subject: 'copied plain' }, false],
+      ['asked', { From: dan, To: teresa }, 1, { Subject: 'Fwd: asked' }, true],
+      ['asked plain', { From: dan, To: teresa }, 1, { Subject: 'asked plain' }, false],
+      ['astray', { From: teresa }, 1, { Subject: 'Re: astray', ...early('<x@acme.test>') }, false],
+      ['', { From: teresa }, 1, { Subject: '' }, false],
+      ['old', { From: eve }, 999, { Subject: 'old', ...early() }, true],
+      ['Aw', { From: eve }, 999, { Subject: 'Aw: Aw', ...early() }, true],
+      ['count', { From: eve }, 999, { Subject: 'RE[2]: count', ...early() }, true],
+      ['[a] list', { From: eve }, 999, { Subject: '回复: [b] list', ...early() }, true],
+      ['two  spaces', { From: eve }, 999, { Subject: 'Re: two spaces', ...early() }, true],
+      ['fyi', { From: eve }, 999, { Subject: 'FYI: fyi', ...early() }, false],
+      ['Case', { From: eve }, 999, { Subject: 'Re: case', ...early() }, false],
+    ]
+    for (const [subject, headers, hours, hers, joins] of joining) {
+      const id = `early-${subject}`
+      const all = { Subject: subject, 'Message-ID': '<early@acme.test>', ...headers }
+      const placed = await add({
+        messages: [{ id, mailbox: dan, threadId: id, internalDate: now - hours * 3_600_000 }],
+        messageHeaders: Object.entries(all).map(([name, value]) => ({
+          messageId: id,
+          name,
+          value,
+        })),
+      })
+      assert.equal(placed.status, 200, await placed.text())
+      await send(teresa, { To: dan, ...hers })
+      const came = await newest(dan)
+      assert.equal(came.threadId, joins ? id : came.id, `${subject}: ${JSON.stringify(hers)}`)
     }
     const lost = { To: dan, Subject: 'Lost', 'In-Reply-To': '<never@acme.test>' }
     await send(carlos, lost)
@@ -3611,7 +3668,7 @@ async function testMailboxes(): Promise<void> {
 
     await as(teresa, 'POST', `${box}/messages/${String(got.id)}/trash`)
     assert.equal((await as(carlos, 'DELETE', `${box}/messages/${String(sent.id)}`)).status, 204)
-    assert.deepEqual(labels(await read(teresa, got.id)), ['CATEGORY_PERSONAL', 'TRASH'])
+    assert.deepEqual(labels(await read(teresa, got.id)), ['CATEGORY_PERSONAL', 'TRASH', 'UNREAD'])
     assert.deepEqual(labels(await read(eve, hidden.id)), ARRIVED)
 
     const before = (await find(carlos)).length
@@ -3656,6 +3713,13 @@ async function testMailboxes(): Promise<void> {
     await send(carlos, { To: 'Br.ook+x@gmail.com', Subject: 'Dots' })
     assert.equal(head(await newest(brook), 'subject'), 'Dots', 'gmail.com ignores dots')
 
+    const lines = { raw: raw({ To: eve, Subject: 'Two lines' }, `To: ${brook}\r\n`) }
+    assert.equal((await as(carlos, 'POST', `${box}/messages/send`, lines)).status, 200)
+    for (const who of [eve, brook]) {
+      const subject = (await newest(who, 'subject:"two lines"')).snippet
+      assert.equal(subject, 'hello', `${who} is on a To line of its own`)
+    }
+
     const total = (await find(carlos)).length
     const nobody = await as(carlos, 'POST', `${box}/messages/send`, { raw: raw({ Subject: 'x' }) })
     assert.deepEqual(
@@ -3665,6 +3729,9 @@ async function testMailboxes(): Promise<void> {
     assert.equal((await find(carlos)).length, total, 'and nothing is kept')
     const draft = { message: { raw: raw({ To: dan, Subject: 'Plan' }) } }
     const made = (await as(carlos, 'POST', `${box}/drafts`, draft)).body
+    const kept = await read(carlos, obj(made.message).id)
+    assert.equal(head(kept, 'from'), `Carlos <${carlos}>`, 'a draft is from its writer already')
+    assert.ok(head(kept, 'date') !== undefined && head(kept, 'message-id') !== undefined)
     const out = (await as(carlos, 'POST', `${box}/drafts/send`, { id: made.id ?? '' })).body
     assert.notEqual(out.id, obj(made.message).id, 'a sent draft is a new message')
     assert.equal(out.threadId, obj(made.message).threadId)
@@ -3697,7 +3764,8 @@ async function testMailboxes(): Promise<void> {
     }
     assert.deepEqual(await insert(carlos, carlos), ['SENT'])
     assert.deepEqual(await insert(carlos, carlos, ['SENT']), ['SENT'])
-    assert.deepEqual(await insert(carlos, teresa), [])
+    assert.deepEqual(await insert(carlos, `${teresa}, ${carlos}`), ['SENT'])
+    assert.equal(await insert(carlos, teresa), null, 'a mail with no label states no labelIds')
     assert.equal(head(await newest(dan), 'subject'), 'Swapped', 'an insert sends nothing')
 
     const boundary = 'Content-Type: multipart/mixed; boundary="b"\r\n'
@@ -3744,7 +3812,7 @@ async function testMailboxes(): Promise<void> {
     assert.equal(head(await newest(nameless), 'subject'), 'Hello')
     assert.equal((await as(nameless, 'GET', `/gmail/v1/users/${integ}/profile`)).status, 404)
     assert.deepEqual(await find(nameless, 'deliveredto:integ'), [], 'it searches as it always did')
-    assert.deepEqual(await insert(nameless, integ), [])
+    assert.equal(await insert(nameless, integ), null)
     const plan = { method: 'GET', route: `${box}/profile`, status: 503, times: 1 }
     const faults = { method: 'POST', body: JSON.stringify({ plans: [plan] }) }
     assert.equal((await fetch(`${home.endpoint}/_world/faults`, faults)).status, 200)

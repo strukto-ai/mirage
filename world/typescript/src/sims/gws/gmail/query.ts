@@ -68,8 +68,8 @@ function operator(st: GwsState, name: string, value: string): Test {
   const delivered = name === 'deliveredto' && st.viewer !== undefined ? 'Delivered-To' : undefined
   const header = Object.hasOwn(HEADERS, name) ? HEADERS[name] : delivered
   if (header !== undefined) {
-    const wanted =
-      value.toLowerCase() === 'me' && name !== 'subject' ? st.account().emailAddress : value
+    const asker = value.toLowerCase() === 'me' && !['subject', 'deliveredto'].includes(name)
+    const wanted = asker ? st.account().emailAddress : value
     return (msg) => holds(gmailHeader(msg, header), wanted)
   }
   const lower = value.toLowerCase()

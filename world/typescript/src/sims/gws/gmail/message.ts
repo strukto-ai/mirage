@@ -26,6 +26,17 @@ export function gmailHeader(msg: ParsedMessage, name: string): string {
   return found === undefined ? '' : found.value
 }
 
+/** Each value of a header a mail may repeat. */
+export function gmailHeaders(msg: ParsedMessage, name: string): string[] {
+  return msg.headers.filter((h) => h.name.toLowerCase() === name.toLowerCase()).map((h) => h.value)
+}
+
+/** A message's ids and labels; with no label it has no `labelIds`, as Gmail answers. */
+export function messageRef(msg: GmailMessage): JsonObj {
+  const labels = msg.labelIds.length === 0 ? {} : { labelIds: [...msg.labelIds] }
+  return { id: msg.id, threadId: msg.threadId, ...labels }
+}
+
 export function gmailSnippet(text: string): string {
   const flat = text
     .split(/\s+/)
@@ -68,9 +79,7 @@ export function gmailRaw(msg: GmailMessage): Buffer {
 export function fmtGmailMessage(msg: GmailMessage, format: string | null = null): JsonObj {
   if (format === 'raw') {
     return {
-      id: msg.id,
-      threadId: msg.threadId,
-      labelIds: [...msg.labelIds],
+      ...messageRef(msg),
       snippet: gmailSnippet(msg.bodyText),
       internalDate: String(msg.internalDate),
       sizeEstimate: gmailSizeEstimate(msg),
@@ -117,9 +126,7 @@ export function fmtGmailMessage(msg: GmailMessage, format: string | null = null)
     }
   }
   return {
-    id: msg.id,
-    threadId: msg.threadId,
-    labelIds: [...msg.labelIds],
+    ...messageRef(msg),
     snippet: gmailSnippet(msg.bodyText),
     internalDate: String(msg.internalDate),
     sizeEstimate: gmailSizeEstimate(msg),

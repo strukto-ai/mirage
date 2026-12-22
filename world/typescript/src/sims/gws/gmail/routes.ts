@@ -21,7 +21,7 @@ import { asObj, asStr, asStrArr } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { googleError, isReply, noContent, ok } from '../wire/reply.ts'
 import { listGmailDrafts, listGmailMessages } from './list.ts'
-import { fromAsker, sendMail } from './deliver.ts'
+import { namesAsker, sendMail, stampHeaders } from './deliver.ts'
 import { fmtLabel, listHistory, profile, relabel } from './history.ts'
 import {
   ensureLabel,
@@ -29,9 +29,10 @@ import {
   gmailHeader,
   insertGmailMessage,
   labelByName,
+  messageRef,
 } from './message.ts'
 import { b64url, b64urlDecode, parseRfc822 } from './mime.ts'
-import { editLabels, labelEdit, threadRoutes, trash, untrash } from './threads.ts'
+import { editLabels, labelEdit, refuseThread, threadRoutes, trash, untrash } from './threads.ts'
 import type { GwsCtx } from '../wire/route.ts'
 
 const MISSING_RAW = "'raw' RFC822 payload is required."
@@ -45,14 +46,17 @@ function insert(ctx: GwsCtx): Reply {
   const body = asObj(ctx.json())
   const raw = asStr(body.raw)
   if (raw === undefined) return googleError(400, MISSING_RAW, 'INVALID_ARGUMENT')
+  const threadId = asStr(body.threadId)
+  const refused = refuseThread(ctx.db, threadId)
+  if (refused !== null) return refused
   const msg = insertGmailMessage(
     ctx.db,
     b64urlDecode(raw),
     asStrArr(body.labelIds) ?? [],
-    asStr(body.threadId),
+    threadId,
     ctx.query.get('internalDateSource') === 'dateHeader',
   )
-  if (ctx.db.viewer !== undefined && fromAsker(ctx.db, msg)) {
+  if (ctx.db.viewer !== undefined && namesAsker(ctx.db, msg)) {
     msg.labelIds = [...new Set([...msg.labelIds, ensureLabel(ctx.db, 'SENT').id])]
   }
   return sentReply(msg)
@@ -67,7 +71,7 @@ function fromOwner(st: GwsState, msg: GmailMessage): void {
 
 function sentReply(msg: GmailMessage | Reply): Reply {
   if (isReply(msg)) return msg
-  return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
+  return ok(messageRef(msg))
 }
 
 function send(ctx: GwsCtx): Reply {
@@ -78,6 +82,8 @@ function send(ctx: GwsCtx): Reply {
   if (ctx.db.viewer !== undefined) {
     return sentReply(sendMail(ctx.db, parseRfc822(b64urlDecode(raw)), threadId))
   }
+  const refused = refuseThread(ctx.db, threadId)
+  if (refused !== null) return refused
   const msg = insertGmailMessage(ctx.db, b64urlDecode(raw), ['SENT'], threadId, false)
   fromOwner(ctx.db, msg)
   return sentReply(msg)
@@ -88,10 +94,7 @@ function send(ctx: GwsCtx): Reply {
 function fmtDraft(draft: GmailDraft, msg: GmailMessage, format?: string | null): JsonObj {
   return {
     id: draft.id,
-    message:
-      format === undefined
-        ? { id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] }
-        : fmtGmailMessage(msg, format),
+    message: format === undefined ? messageRef(msg) : fmtGmailMessage(msg, format),
   }
 }
 
@@ -106,7 +109,12 @@ function draftMessage(st: GwsState, body: JsonObj): GmailMessage | Reply {
   const message = asObj(body.message)
   const raw = asStr(message.raw)
   if (raw === undefined) return googleError(400, MISSING_RAW, 'INVALID_ARGUMENT')
-  return insertGmailMessage(st, b64urlDecode(raw), ['DRAFT'], asStr(message.threadId), false)
+  const threadId = asStr(message.threadId)
+  const refused = refuseThread(st, threadId)
+  if (refused !== null) return refused
+  const msg = insertGmailMessage(st, b64urlDecode(raw), ['DRAFT'], threadId, false)
+  if (st.viewer !== undefined) stampHeaders(st, msg)
+  return msg
 }
 
 // drafts.update, and drafts.send given a message: the draft takes a new
@@ -249,7 +257,7 @@ function modifyMessage(ctx: GwsCtx): Reply {
   const edit = labelEdit(ctx.db, asObj(ctx.json()))
   if (isReply(edit)) return edit
   editLabels(ctx.db, msg, edit)
-  return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
+  return ok(messageRef(msg))
 }
 
 function onMessage(edit: (st: GwsState, msg: GmailMessage) => void): (ctx: GwsCtx) => Reply {
@@ -257,7 +265,7 @@ function onMessage(edit: (st: GwsState, msg: GmailMessage) => void): (ctx: GwsCt
     const msg = ctx.db.messages.get(ctx.params.id ?? '')
     if (msg === undefined) return notFound()
     edit(ctx.db, msg)
-    return ok({ id: msg.id, threadId: msg.threadId, labelIds: [...msg.labelIds] })
+    return ok(messageRef(msg))
   }
 }
 
