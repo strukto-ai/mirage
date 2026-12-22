@@ -19,6 +19,7 @@ from typing import Literal
 from pydantic import TypeAdapter
 
 from mirage.commands.builtin.grep_binary import GrepFlags
+from mirage.commands.builtin.rg_glob import IgnoreRules
 from mirage.commands.builtin.rg_search import RgFlags
 from mirage.commands.builtin.types import RegexSyntax
 from mirage.rs.stream import OpenStream
@@ -167,6 +168,7 @@ class SearchBinding:
             str | None,
             SearchOriginals | None,
             OpenStream | None,
+            IgnoreRules | None,
         ],
         Awaitable[SearchInputs],
     ]

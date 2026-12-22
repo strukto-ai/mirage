@@ -419,6 +419,7 @@ async def grep_generic(
                 else None,
                 grep_originals(inline, f, utf8),
                 stream,
+                None,
             )
         except BaseException:
             stream.close()

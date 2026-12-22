@@ -2723,6 +2723,9 @@ export async function cpGeneric(
   // The mount a path lives on, which a -l link cannot leave; undefined where
   // one mount holds every path.
   deviceOf?: (path: string) => string,
+  // Whether a source's mount copies it to its target by itself, so nothing
+  // reads it; undefined where every source may be read.
+  duplicates?: (src: PathSpec, target: PathSpec) => boolean,
   // Told the files a copy that skips none is about to read, in order.
   reads?: (files: readonly PathSpec[]) => void,
   // How many folders the mount serving a path lists at once.
@@ -2911,7 +2914,13 @@ export async function cpGeneric(
     return [null, new IOResult({ stderr: stderrOf([...flags.warnings, said]), exitCode: 1 })]
   }
   if (!flags.recursive)
-    reads?.(pairs.filter(([src, target]) => keyOf(src) !== keyOf(target)).map(([src]) => src))
+    reads?.(
+      pairs
+        .filter(
+          ([src, target]) => keyOf(src) !== keyOf(target) && duplicates?.(src, target) !== true,
+        )
+        .map(([src]) => src),
+    )
   for (const [src, dest] of pairs) {
     let target = dest
     // /dev/stdin is Linux's link to the descriptor, which no store holds, so

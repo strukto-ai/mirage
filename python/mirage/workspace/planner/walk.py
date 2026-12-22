@@ -17,6 +17,7 @@ import heapq
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
+from itertools import takewhile
 from typing import Any, Protocol, TypeVar, cast
 
 from mirage.cache.index.constants import ROW_BYTES
@@ -32,7 +33,12 @@ from mirage.runtime.types import DispatchFn
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import CycleError
 from mirage.view.constants import WALK_REMAINING_DEPTH
-from mirage.view.types import LinkView, MountView, _DirectoryReadDepth
+from mirage.view.types import (
+    LinkView,
+    MountRoot,
+    MountView,
+    _DirectoryReadDepth,
+)
 from mirage.workspace.planner.constants import LISTINGS_HELD, WALK_ROWS
 
 logger = logging.getLogger(__name__)
@@ -627,10 +633,13 @@ class SiblingReads:
         stat: _Stat,
         paths: list[PathSpec],
         opens: Callable[[str, FileStat], bool] | None = None,
+        root_of: MountRoot | None = None,
     ) -> _Stat:
         """``stat`` for a line's operands, asked a window at a time: each is
         answered, or its failure raised, when the command comes to it. The
-        directories among them are the operands read ahead.
+        directories among them are the operands read ahead. A window ends
+        where another mount serves the next operand, since that one has its
+        own limit and may be slower to answer.
 
         Args:
             stat (Callable): the command's stat of an operand.
@@ -638,6 +647,8 @@ class SiblingReads:
             opens (Callable[[str, FileStat], bool] | None): whether the
                 walk opens a directory the line names, by its virtual path
                 and its row; None for every one.
+            root_of (MountRoot | None): the mount serving a path; None where
+                one serves every operand.
         """
         if self.width is None or len(paths) < 2:
             return stat
@@ -652,6 +663,13 @@ class SiblingReads:
             place = places.get(id(path), -1)
             if place >= asked:
                 batch = paths[place : place + width(path.virtual)]
+                if root_of is not None:
+                    root = root_of(path.virtual)
+                    batch = list(
+                        takewhile(
+                            lambda each: root_of(each.virtual) == root, batch
+                        )
+                    )
                 asked = place + len(batch)
                 rows = await asyncio.gather(
                     *(stat(each) for each in batch), return_exceptions=True

@@ -1363,7 +1363,9 @@ async def _rendered(
         cross_stat = statted
     stat_operand = stat_path
     if stat_path is not None and reads is not None:
-        stat_operand = reads.stats(stat_path, paths)
+        stat_operand = reads.stats(
+            stat_path, paths, root_of=mounts.root_of if mounts else None
+        )
     live = not (flags.json or flags.prune or flags.du)
     roots: list[_TreeNode] = []
     stopped: list[str] = []

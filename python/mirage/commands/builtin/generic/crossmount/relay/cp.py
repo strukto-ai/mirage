@@ -55,6 +55,28 @@ def _device_of(
     return mounts.root_of(parent_followed(reader, virtual))
 
 
+def _duplicates(
+    reader: NamespaceReader, mounts: MountView, src: PathSpec, target: PathSpec
+) -> bool:
+    """Whether a source is copied without a read: it and its target sit on
+    one mount once the links above both are followed, and that mount's
+    store copies.
+
+    Args:
+        reader (NamespaceReader): the links as the session sees them.
+        mounts (MountView): the mount boundaries.
+        src (PathSpec): the source.
+        target (PathSpec): where its copy goes.
+    """
+    here = parent_followed(reader, src.virtual)
+    there = parent_followed(reader, target.virtual)
+    return (
+        mounts.root_of(here) == mounts.root_of(there)
+        and mounts.answers is not None
+        and mounts.answers(here, "copy")
+    )
+
+
 async def _own_filesystem(
     readdir: Callable[..., Awaitable[list[str]]],
     mounts: MountView,
@@ -178,6 +200,11 @@ async def run_cp(
         cwd=cwd,
         device_of=(
             partial(_device_of, reader_of(vfs), mounts)
+            if vfs is not None and mounts is not None
+            else None
+        ),
+        duplicates=(
+            partial(_duplicates, reader_of(vfs), mounts)
             if vfs is not None and mounts is not None
             else None
         ),

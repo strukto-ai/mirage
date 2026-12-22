@@ -25,6 +25,7 @@ import {
 } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { GrepFlags } from './grep_binary.ts'
+import type { IgnoreRules } from './rg_glob.ts'
 import type { RgFlags } from './rg_search.ts'
 import { RegexSyntax } from './types.ts'
 
@@ -140,6 +141,7 @@ export interface SearchBinding {
     fixedPattern: string | null,
     originals: SearchOriginals | null,
     stream: OpenStream | null,
+    ignores: IgnoreRules | null,
   ) => Promise<SearchInputs>
 }
 

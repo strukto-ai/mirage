@@ -629,6 +629,7 @@ export async function rgGeneric(
         null,
         originals,
         pat !== null && fl.asPaths('ignore_file').length === 0 ? pat.stream : null,
+        walk.ignores,
       )
       read = inputs.read
       readdir = inputs.readdir

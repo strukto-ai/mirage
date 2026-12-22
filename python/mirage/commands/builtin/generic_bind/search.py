@@ -45,7 +45,7 @@ from mirage.commands.builtin.grep_select import (
     file_admitted,
 )
 from mirage.commands.builtin.grep_stream import stream_input
-from mirage.commands.builtin.rg_glob import walk_candidate
+from mirage.commands.builtin.rg_glob import IgnoreRules, walk_candidate
 from mirage.commands.builtin.rg_search import RgFlags, Tally
 from mirage.commands.builtin.rg_stream import RgProgram, stream_haystack
 from mirage.commands.builtin.types import SearchTerms
@@ -1492,16 +1492,21 @@ def _rule_files(f: GrepFlags | RgFlags) -> frozenset[str]:
 
 
 def _admitted(
-    f: GrepFlags | RgFlags, paths: list[PathSpec], cwd: str
+    f: GrepFlags | RgFlags,
+    paths: list[PathSpec],
+    cwd: str,
+    ignores: IgnoreRules,
 ) -> Callable[[str, bool], bool] | None:
     """Whether the walk takes an entry below its operands, by its virtual
     path and whether it is a folder, as the line's own rules on names tell
-    (a rule file may still leave it out); None where they take every one.
+    (a rule file the walk meets may still say otherwise); None where they
+    take every one.
 
     Args:
         f (GrepFlags | RgFlags): the flags.
         paths (list[PathSpec]): the operands.
         cwd (str): the session's working directory.
+        ignores (IgnoreRules): --ignore-file's rules.
     """
     if isinstance(f, GrepFlags):
         filters = f.filters
@@ -1512,9 +1517,13 @@ def _admitted(
             if is_dir
             else file_admitted(path, filters)
         )
-    if f.hidden and not (f.globs or f.iglobs or f.type_selections):
+    if (
+        f.hidden
+        and ignores.empty
+        and not (f.globs or f.iglobs or f.type_selections)
+    ):
         return None
-    walk = walk_filter(f)
+    walk = walk_filter(f, ignores=ignores)
     return lambda entry, is_dir: any(
         walk.admits(
             walk_candidate(
@@ -1554,7 +1563,10 @@ def _reads_listed(
 
 
 def _passes_over(
-    f: GrepFlags | RgFlags, paths: list[PathSpec], cwd: str
+    f: GrepFlags | RgFlags,
+    paths: list[PathSpec],
+    cwd: str,
+    ignores: IgnoreRules,
 ) -> Callable[[str], bool] | None:
     """Whether the walk passes over a folder it meets, by the folder's
     virtual path; None for a walk that opens every one.
@@ -1563,16 +1575,19 @@ def _passes_over(
         f (GrepFlags | RgFlags): the flags.
         paths (list[PathSpec]): the operands.
         cwd (str): the session's working directory.
+        ignores (IgnoreRules): --ignore-file's rules.
     """
     if isinstance(f, GrepFlags):
         if not f.filters.exclude_dir:
             return None
     elif f.sort not in (None, "none", "path") or (
-        f.hidden and not (f.globs or f.iglobs or _rule_files(f))
+        f.hidden
+        and ignores.empty
+        and not (f.globs or f.iglobs or _rule_files(f))
     ):
         # A time sort reads what the namespace sets on a file.
         return None
-    admits = _admitted(f, paths, cwd)
+    admits = _admitted(f, paths, cwd, ignores)
     return lambda folder: admits is not None and not admits(folder, True)
 
 
@@ -1587,6 +1602,7 @@ async def search_inputs(
     fixed_pattern: str | None,
     originals: SearchOriginals | None = None,
     stream: OpenStream | None = None,
+    ignores: IgnoreRules | None = None,
 ) -> SearchInputs:
     """Bind grep's or rg's walker and matcher to one search of each scope.
 
@@ -1596,6 +1612,7 @@ async def search_inputs(
     A declined grouped query leaves the scope to the existing search hooks.
     """
     grep = f if isinstance(f, GrepFlags) else None
+    rules = ignores if ignores is not None else IgnoreRules()
     whole = (
         not isinstance(f, RgFlags) or f.max_depth is None
     ) and files.answers("read_tree")
@@ -1613,9 +1630,11 @@ async def search_inputs(
     reads_all = reads_ahead and not (
         f.filters.file_globs or f.filters.exclude_dir
         if isinstance(f, GrepFlags)
-        else f.globs or f.iglobs or f.type_selections
+        else f.globs or f.iglobs or f.type_selections or not rules.empty
     )
-    admits = _admitted(f, paths, ctx.cwd.virtual) if reads_ahead else None
+    admits = (
+        _admitted(f, paths, ctx.cwd.virtual, rules) if reads_ahead else None
+    )
     reads = None if admits is None else _reads_listed(admits, paths)
     room = memory_room() if grep else None
     subtree_limit = (
@@ -1632,7 +1651,7 @@ async def search_inputs(
     if grep is not None and grep.filters.exclude_dir:
         paged = False
     skips = (
-        _passes_over(f, paths, ctx.cwd.virtual)
+        _passes_over(f, paths, ctx.cwd.virtual, rules)
         if files.answers("walk_tree")
         and not any(lists_locally(mounts_of(ctx), path) for path in paths)
         else None

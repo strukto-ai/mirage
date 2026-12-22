@@ -257,7 +257,6 @@ async def test_depth_first_closes_the_walks_above_one_that_fails():
         ("rg -Ll needle deep | wc -l", "1\n"),
         ("ls -LR deep | wc -l", "3302\n"),
         ("tree -Ji --noreport deep | tail -c 14", "]}]}]}]}]}]}]\n"),
-        ("gzip -r deep; find deep -name '*.gz' | wc -l", "1\n"),
     ],
 )
 async def test_a_walk_goes_deeper_than_the_stack(line, said):

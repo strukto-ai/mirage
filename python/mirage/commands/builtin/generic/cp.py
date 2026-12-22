@@ -3550,6 +3550,7 @@ async def cp_generic(
     umask: int | None = None,
     cwd: str = "/",
     device_of: Callable[[str], str] | None = None,
+    duplicates: Callable[[PathSpec, PathSpec], bool] | None = None,
     reads: Callable[[Iterable[PathSpec]], None] | None = None,
     concurrent_reads: Callable[[str], int] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
@@ -3592,6 +3593,9 @@ async def cp_generic(
         device_of (Callable[[str], str] | None): the mount a path lives
             on, which a ``-l`` link cannot leave; None where one mount
             holds every path.
+        duplicates (Callable | None): whether a source's mount copies it to
+            its target by itself, so nothing reads it; None where every
+            source may be read.
         reads (Callable[[Iterable[PathSpec]], None] | None): told the
             files a copy that skips none is about to read, in order.
         concurrent_reads (Callable[[str], int] | None): how many folders
@@ -3790,7 +3794,12 @@ async def cp_generic(
             stderr=stderr_of([*flags.warnings, said]), exit_code=1
         )
     if reads is not None and not flags.recursive:
-        reads(src for src, target in pairs if key_of(src) != key_of(target))
+        reads(
+            src
+            for src, target in pairs
+            if key_of(src) != key_of(target)
+            and not (duplicates is not None and duplicates(src, target))
+        )
     for src, target in pairs:
         # /dev/stdin is Linux's link to the descriptor, which no store
         # holds, so the policy copies it as it does a namespace link.

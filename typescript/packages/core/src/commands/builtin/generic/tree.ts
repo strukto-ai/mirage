@@ -1184,7 +1184,7 @@ async function* rendered(
   const flags = treeOpts.flags
   const asked = (p: PathSpec): Promise<FileStat | null> =>
     statPath === undefined ? Promise.resolve(null) : statPath(p)
-  const statOperand = reads?.stats(asked, targets) ?? asked
+  const statOperand = reads?.stats(asked, targets, null, treeOpts.mounts?.rootOf) ?? asked
   const live = !(flags.json || flags.prune || flags.du)
   const roots: TreeNode[] = []
   let totalDirs = 0

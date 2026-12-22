@@ -825,6 +825,7 @@ async def rg_generic(
                 None,
                 originals,
                 pat.stream if pat and not fl.as_paths("ignore_file") else None,
+                walk.ignores,
             )
             read, readdir, stat = inputs.read, inputs.readdir, inputs.stat
             refused_operands = inputs.refused_operands

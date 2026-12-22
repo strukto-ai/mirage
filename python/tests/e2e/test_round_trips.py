@@ -574,3 +574,74 @@ async def test_a_failed_batch_leaves_each_file_to_its_own_read(
     assert {r.levelno for r in failed} == {logging.DEBUG}
     kinds = [call.split()[0] for call in vfs.calls]
     assert kinds.count("read") == 2
+
+
+# Another mount has its own limits, and may be slower: nothing of it is asked
+# for before the walk comes to it.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", [Listed, Trees])
+async def test_a_tree_reads_ahead_on_the_mount_it_is_on(kind):
+    near, far = kind(), kind()
+    far.calls = near.calls
+    with Workspace(
+        {"/near": (near, MountMode.READ), "/far": (far, MountMode.READ)}
+    ) as ws:
+        out = await ws.shell("tree /near/a00 /near/a01 /far/a02 /far/a03")
+        assert out.exit_code == 0
+    asked = [call.split()[1].split("/")[1] for call in near.calls]
+    assert asked == sorted(asked, reverse=True)
+    assert set(asked) == {"near", "far"}
+
+
+class NoCopy(Rounds):
+    """The same mount, copying nothing by itself."""
+
+    copy = None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", [Rounds, NoCopy])
+async def test_a_copy_reads_ahead_only_what_no_mount_copies(kind):
+    near, far = Rounds(), kind()
+    far._store.dirs.add("/to")
+    with Workspace(
+        {"/near": (near, MountMode.WRITE), "/far": (far, MountMode.WRITE)}
+    ) as ws:
+        out = await ws.shell(
+            "cp /near/a00/AGENT.md /far/a01/automations/x0/config.json"
+            " /far/a01/automations/x0/prompt.md /far/to"
+        )
+        assert out.exit_code == 0
+    assert "read /near/a00/AGENT.md" in near.calls
+    ahead = [
+        "read /far/a01/automations/x0/config.json",
+        "read /far/a01/automations/x0/prompt.md",
+    ]
+    reads = [i for i, call in enumerate(far.calls) if call.startswith("read ")]
+    assert [far.calls[i] for i in reads] == ([] if kind is Rounds else ahead)
+    # Side by side, before the first copy is made.
+    assert kind is Rounds or reads[1] == reads[0] + 1
+
+
+# --ignore-file's rules are in hand before the walk, so a file they leave out
+# is not fetched. One an .ignore below brings back is still searched.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", [Rounds, Trees])
+@pytest.mark.parametrize("back", [False, True])
+async def test_a_search_fetches_no_file_its_ignore_file_names(kind, back):
+    vfs, rules = kind(), RAMVFS()
+    rules._store.files["/skip"] = b"prompt.md\n"
+    if back:
+        vfs._store.files["/a03/.ignore"] = b"!prompt.md\n"
+    with Workspace(
+        {"/m": (vfs, MountMode.READ), "/rules": (rules, MountMode.READ)}
+    ) as ws:
+        out = await ws.shell(
+            "rg -l --sort path --ignore-file /rules/skip needle /m"
+        )
+        found = (await out.stdout_str()).splitlines()
+    kept = [f"/m/a03/automations/x{i}/prompt.md" for i in (0, 1)]
+    assert found == (kept if back else [])
+    assert {call for call in vfs.calls if call.endswith("/prompt.md")} == {
+        f"read {path}" for path in found
+    }

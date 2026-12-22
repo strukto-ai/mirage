@@ -62,6 +62,20 @@ function deviceOf(reader: NamespaceReader, mounts: MountView, virtual: string): 
   return mounts.rootOf(parentFollowed(reader, virtual))
 }
 
+// Whether a source is copied without a read: it and its target sit on one
+// mount once the links above both are followed, and that mount's store copies.
+// Mirrors Python's _duplicates.
+function duplicates(
+  reader: NamespaceReader,
+  mounts: MountView,
+  src: PathSpec,
+  target: PathSpec,
+): boolean {
+  const here = parentFollowed(reader, src.virtual)
+  const there = parentFollowed(reader, target.virtual)
+  return mounts.rootOf(here) === mounts.rootOf(there) && mounts.answers(here, 'copy')
+}
+
 // Copy operands that span mounts via the shared generic cp. Pure wiring: the
 // generic runs in its primitive (no native copy) mode, reading from the
 // source mount and writing to the destination mount through dispatch-relayed
@@ -127,6 +141,9 @@ export async function runCp(
     vfs === undefined || view === undefined
       ? undefined
       : (path: string) => deviceOf(readerOf(vfs), view, path),
+    vfs === undefined || view === undefined
+      ? undefined
+      : (src: PathSpec, target: PathSpec) => duplicates(readerOf(vfs), view, src, target),
     reads,
     view?.concurrentReads,
   )

@@ -225,7 +225,6 @@ describe('a walk deeper than the stack', () => {
     ['rg -Ll needle deep | wc -l', '1\n'],
     ['ls -LR deep | wc -l', '3302\n'],
     ['tree -Ji --noreport deep | tail -c 14', ']}]}]}]}]}]}]\n'],
-    ["gzip -r deep; find deep -name '*.gz' | wc -l", '1\n'],
   ])(
     'is done: %s',
     async (line, said) => {

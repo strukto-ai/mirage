@@ -523,3 +523,84 @@ it.each(['comm', 'diff', 'paste', 'sort', "awk '{print}'"])(
     expect(vfs.calls.filter((call) => call.startsWith('read '))).toHaveLength(2)
   },
 )
+
+// Another mount has its own limits, and may be slower: nothing of it is asked
+// for before the walk comes to it.
+it.each([
+  ['listed', Listed],
+  ['trees', Trees],
+])('reads a tree ahead on the mount it is on: %s', async (_name, Kind) => {
+  const [near, far] = [new Kind(), new Kind()]
+  const asked: string[] = []
+  for (const vfs of [near, far]) {
+    const push = vfs.calls.push.bind(vfs.calls)
+    vfs.calls.push = (...calls) => {
+      asked.push(...calls.map((call) => (call.split(' ')[1] ?? '').split('/')[1] ?? ''))
+      return push(...calls)
+    }
+  }
+  const ws = new Workspace({ '/near': [near, MountMode.READ], '/far': [far, MountMode.READ] })
+  try {
+    const out = await ws.shell('tree /near/a00 /near/a01 /far/a02 /far/a03')
+    expect(out.exitCode).toBe(0)
+  } finally {
+    await ws.close()
+  }
+  expect(asked).toEqual([...asked].sort().reverse())
+  expect(new Set(asked)).toEqual(new Set(['near', 'far']))
+})
+
+/** The same mount, copying nothing by itself. */
+class NoCopy extends Rounds {
+  override readonly copy = undefined as never
+}
+
+it.each([
+  ['a mount that copies', Rounds, false],
+  ['a mount that does not', NoCopy, true],
+])('reads ahead for a copy only what no mount copies: %s', async (_name, Kind, ahead) => {
+  const [near, far] = [new Rounds(), new Kind()]
+  far.store.dirs.add('/to')
+  const ws = new Workspace({ '/near': [near, MountMode.WRITE], '/far': [far, MountMode.WRITE] })
+  try {
+    const out = await ws.shell(
+      'cp /near/a00/AGENT.md /far/a01/automations/x0/config.json' +
+        ' /far/a01/automations/x0/prompt.md /far/to',
+    )
+    expect(out.exitCode).toBe(0)
+  } finally {
+    await ws.close()
+  }
+  expect(near.calls).toContain('read /near/a00/AGENT.md')
+  const first = far.calls.findIndex((call) => call.startsWith('read '))
+  const wanted = ['config.json', 'prompt.md'].map((name) => `read /far/a01/automations/x0/${name}`)
+  expect(far.calls.filter((call) => call.startsWith('read '))).toEqual(ahead ? wanted : [])
+  // Side by side, before the first copy is made.
+  if (ahead) expect(far.calls.slice(first, first + 2)).toEqual(wanted)
+})
+
+// --ignore-file's rules are in hand before the walk, so a file they leave out
+// is not fetched. One an .ignore below brings back is still searched.
+it.each([
+  ['rounds', Rounds, false],
+  ['rounds', Rounds, true],
+  ['trees', Trees, false],
+  ['trees', Trees, true],
+])('fetches no file its ignore file names: %s, brought back %s', async (_name, Kind, back) => {
+  const [vfs, rules] = [new Kind(), new RAMVFS()]
+  rules.store.files.set('/skip', ENC.encode('prompt.md\n'))
+  if (back) vfs.store.files.set('/a03/.ignore', ENC.encode('!prompt.md\n'))
+  const ws = new Workspace({ '/m': [vfs, MountMode.READ], '/rules': [rules, MountMode.READ] })
+  let found: string[]
+  try {
+    const out = await ws.shell('rg -l --sort path --ignore-file /rules/skip needle /m')
+    found = DEC.decode(out.stdout).split('\n').filter(Boolean)
+  } finally {
+    await ws.close()
+  }
+  const kept = [0, 1].map((i) => `/m/a03/automations/x${String(i)}/prompt.md`)
+  expect(found).toEqual(back ? kept : [])
+  expect(new Set(vfs.calls.filter((call) => call.endsWith('/prompt.md')))).toEqual(
+    new Set(found.map((path) => `read ${path}`)),
+  )
+})

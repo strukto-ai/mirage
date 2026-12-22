@@ -120,6 +120,7 @@ const cp: CommandFn = async (_accessor, paths, _texts, ctx) => {
     sessionUmask(ctx.session?.access()),
     cwd,
     undefined,
+    undefined,
     files.readsFiles,
     mounts?.concurrentReads,
   )

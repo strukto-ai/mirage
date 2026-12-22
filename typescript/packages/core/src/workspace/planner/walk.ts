@@ -24,7 +24,7 @@ import { type WalkDeclinedError, WalkLimitError } from '../../errors/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
-import type { LinkView, MountView } from '../../view/types.ts'
+import type { LinkView, MountRoot, MountView } from '../../view/types.ts'
 import { CycleError } from '../../utils/path.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import { LISTINGS_HELD, WALK_ROWS } from './constants.ts'
@@ -506,12 +506,15 @@ export class SiblingReads {
    * `stat` for a line's operands, asked a window at a time: each is answered,
    * or its failure raised, when the command comes to it. The directories among
    * them are the operands read ahead, less those `opens` says the walk leaves
-   * closed, by virtual path and row.
+   * closed, by virtual path and row. A window ends where another mount serves
+   * the next operand, by `rootOf`, since that one has its own limit and may be
+   * slower to answer.
    */
   stats<S extends FileStat | null>(
     stat: (path: PathSpec) => Promise<S>,
     paths: readonly PathSpec[],
     opens: ((virtual: string, row: FileStat) => boolean) | null = null,
+    rootOf?: MountRoot,
   ): (path: PathSpec) => Promise<S> {
     const width = this.width
     if (width === undefined || paths.length < 2) return stat
@@ -522,7 +525,12 @@ export class SiblingReads {
     return async (path) => {
       const place = places.get(path) ?? -1
       if (place >= asked) {
-        const batch = paths.slice(place, place + Math.floor(width(path.virtual)))
+        let batch = paths.slice(place, place + Math.floor(width(path.virtual)))
+        if (rootOf !== undefined) {
+          const root = rootOf(path.virtual)
+          const other = batch.findIndex((each) => rootOf(each.virtual) !== root)
+          if (other >= 0) batch = batch.slice(0, other)
+        }
         asked = place + batch.length
         const rows = await Promise.allSettled(batch.map((each) => stat(each)))
         batch.forEach((each, index) => {
