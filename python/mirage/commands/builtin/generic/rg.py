@@ -87,7 +87,6 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagBag, FlagView
 from mirage.commands.spec.types import FlagValue
-from mirage.context.session_context import current_caller, with_caller
 from mirage.errors.constants import FS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import is_confirmed_missing, walk_refusal
 from mirage.errors.types import WalkLimitError
@@ -568,19 +567,21 @@ class RgResult(IOResult):
     drains.
 
     Args:
-        searched_files (bool): whether the run searched a file.
-        holds_files (Callable | None): asks the run's own walk for a file,
-            where an index named none and nothing was listed.
+        searched_files (bool): whether the run searched a file. An index
+            that named none and spared the listing counts as a search.
+        ignore_notes (bytes): what the run said of its ignore files, all
+            it says beside a status of 1.
     """
 
     searched_files: bool = True
-    holds_files: Callable[[], Awaitable[bool]] | None = None
+    ignore_notes: bytes = b""
 
-    async def had_files(self) -> bool:
-        """Whether the run had a file to search, listing for one only
-        where an index answered in the listing's place."""
-        return self.searched_files or (
-            self.holds_files is not None and await self.holds_files()
+    async def failed(self) -> bool:
+        """Whether the status is a failure's. One of 1 is not, unless a
+        command wrapping this rg said something of its own."""
+        return self.exit_code > 1 or (
+            self.exit_code == 1
+            and await self.materialize_stderr() != self.ignore_notes
         )
 
 
@@ -918,8 +919,6 @@ async def rg_generic(
         boundary = mounts if f.one_file_system else None
         stopped: set[str] = set()
         concurrent_reads = mounts.concurrent_reads if mounts else None
-        # Read while the run is on: `holds_files` may walk after it.
-        home = mount_root(ctx)
 
         def files_found(
             readdir_fn: Callable[[str], Awaitable[list[str]]],
@@ -929,7 +928,7 @@ async def rg_generic(
         ) -> AsyncIterator[Haystack]:
             return haystacks(
                 paths,
-                mount_parent_readdir(readdir_fn, mounts, home),
+                mount_parent_readdir(readdir_fn, mounts, mount_root(ctx)),
                 stat_fn,
                 cwd,
                 walk,
@@ -953,25 +952,20 @@ async def rg_generic(
             stat_all: Callable[[PathSpec], Awaitable[FileStat]],
         ) -> bool:
             """Whether the walk has a file to search, asked where an index
-            answer that named none stood in for the listing. A search made
-            of several runs asks once they are all done."""
-            every = with_caller(
-                files_found(
-                    lambda path: list_all(to_pathspec(path)),
-                    mount_parent_stat(
-                        lambda path: stat_all(to_pathspec(path)), mounts
-                    ),
-                    [],
-                    [],
+            answer that named none stood in for the listing."""
+            every = files_found(
+                lambda path: list_all(to_pathspec(path)),
+                mount_parent_stat(
+                    lambda path: stat_all(to_pathspec(path)), mounts
                 ),
-                caller,
+                [],
+                [],
             )
             try:
                 return await anext(every, None) is not None
             finally:
                 await close_quietly(every)
 
-        caller = current_caller()
         found = files_found(operand_readdir, st, warnings, notes)
         if f.sort not in (None, "none") and not (
             f.sort == "path" and not f.sort_reverse
@@ -1036,6 +1030,8 @@ async def _noted(
     out, io = result
     if notes and not (f.no_messages or f.no_ignore_messages):
         io.stderr = format_records(notes) + (await materialize(io.stderr))
+        if isinstance(io, RgResult):
+            io.ignore_notes = format_records(notes)
     return out, io
 
 
@@ -1870,12 +1866,11 @@ async def _search_all(
             if not f.no_messages:
                 shown.append(NOTHING_SEARCHED)
             code = 2
-        if searched == 0:
-            io.searched_files = False
-            io.holds_files = holds_files
+        io.searched_files = searched > 0 or holds_files is not None
         io.exit_code = code
         if shown:
             io.stderr = await materialize(io.stderr) + format_records(shown)
+        io.ignore_notes = await materialize(io.stderr)
 
 
 def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:

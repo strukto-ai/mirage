@@ -469,7 +469,6 @@ export async function runSearch(
     let printed = false
     let openRecord = false
     let searched = false
-    const withoutFiles: RgResult[] = []
     let refusal = false
     try {
       for await (const scope of scopes()) {
@@ -540,13 +539,15 @@ export async function runSearch(
           // Recorded even when the reader stops inside this run, so what it
           // already found is reported.
           codes.push(run.exitCode)
-          // Mirage's own rg fails with 2, so what it says beside a 1 is an ignore
-          // file's bad line. A user command promises neither that nor what it
-          // searched.
-          const unmatched = run instanceof RgResult && run.exitCode === 1
-          errored.push(run.exitCode !== 0 && run.stderr !== null && !unmatched)
-          if (run instanceof RgResult && !run.searchedFiles) withoutFiles.push(run)
-          else searched = true
+          // A user command promises neither what a status of 1 means nor whether
+          // it searched.
+          if (run instanceof RgResult) {
+            errored.push(await run.failed())
+            searched ||= run.searchedFiles
+          } else {
+            errored.push(run.exitCode !== 0 && run.stderr !== null)
+            searched = true
+          }
           if (run.stderr !== null) {
             const err = await materialize(run.stderr)
             said.push(
@@ -563,7 +564,7 @@ export async function runSearch(
       }
       if (rg !== null && !rg.listFiles && !searched && !codes.some((code) => code !== 1)) {
         if (codes.length === 0) footers = rg.stats === true || jsonSummary(rg)
-        if (paths.some(isImplicitCwd) && !(await anyHadFiles(withoutFiles))) {
+        if (paths.some(isImplicitCwd)) {
           codes.push(2)
           if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
         }
@@ -601,12 +602,6 @@ function cutFooter(
   totals.merge(part)
   const blank = !summary && headed(f) && runsParallel(f)
   return [blank && head.length > 0 && walked ? head.subarray(0, -1) : head, true]
-}
-
-/** Whether any of these runs, which searched no file, had one after all. */
-async function anyHadFiles(runs: readonly RgResult[]): Promise<boolean> {
-  for (const run of runs) if (await run.hadFiles()) return true
-  return false
 }
 
 /**

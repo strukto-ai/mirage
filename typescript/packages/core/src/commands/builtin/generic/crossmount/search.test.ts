@@ -39,10 +39,8 @@ const file: DispatchFn = (_op, path) =>
 /** A RAM mount whose index covers its tree and names no file. */
 class CoveringRAM extends RAMVFS {
   override readonly searchCoversTree = true
-  asked = 0
 
   override async *searchFiles(): AsyncGenerator<never> {
-    this.asked += 1
     await Promise.resolve()
     yield* []
   }
@@ -1399,46 +1397,55 @@ describe('rg split over a nested mount', () => {
     }
   })
 
-  // /db/a gives a final answer and then gains a file; /db/b's index names none,
-  // so only its own run can say whether it had one.
-  it.each([
-    ['no file', '', false, false, 2],
-    ['a file', '', true, false, 1],
-    ['ignored file', 'b/w.txt\n', true, false, 2],
-    ['ignored file its rg admits', 'b/w.txt\n', true, true, 1],
-  ])(
-    'lets a run whose index named nothing answer for itself: %s',
-    async (_, rule, held, ownFlag, code) => {
-      const index = new CoveringRAM()
-      const mounts = { '/db': new RAMVFS(), '/db/a': new RAMVFS(), '/db/b': index }
-      mounts['/db'].store.files.set('/.ignore', encodeText(rule))
-      if (held) index.store.files.set('/w.txt', encodeText('other\n'))
-      const ws = new Workspace(mounts, { mode: MountMode.WRITE })
-      const builtin = generic('rg')
-      const thenGrows: typeof builtin.fn = async (accessor, paths, texts, ctx) => {
-        const result = await builtin.fn(accessor, paths, texts, ctx)
-        if (result === null) return null
-        const data = await materialize(result[0])
-        mounts['/db/a'].store.files.set('/new.txt', encodeText('other\n'))
-        return [data, result[1]]
-      }
-      const unfiltered: typeof builtin.fn = (accessor, paths, texts, ctx) =>
-        builtin.fn(accessor, paths, texts, { ...ctx, flags: { ...ctx.flags, no_ignore: true } })
-      try {
-        ws.mount('/db/a').registerCommands(
-          registerCommand({ name: 'rg', spec: builtin.spec, vfs: null, fn: thenGrows }),
-        )
-        if (ownFlag)
-          ws.mount('/db/b').registerCommands(
-            registerCommand({ name: 'rg', spec: builtin.spec, vfs: null, fn: unfiltered }),
-          )
-        const result = await ws.shell('cd /db && rg nothere')
-        expect(index.asked).toBe(1)
-        expect(result.exitCode).toBe(code)
-        expect(result.stderrText !== '').toBe(code === 2)
-      } finally {
-        await ws.close()
-      }
-    },
-  )
+  it('counts a failure a user rg adds to the builtin result', async () => {
+    const ws = new Workspace(nestedRam(tree), { mode: MountMode.WRITE })
+    const builtin = generic('rg')
+    const failing: typeof builtin.fn = async (accessor, paths, texts, ctx) => {
+      const result = await builtin.fn(accessor, paths, texts, ctx)
+      if (result === null) return null
+      const data = await materialize(result[0])
+      result[1].exitCode = 1
+      result[1].stderr = encodeText('rg: backend down\n')
+      return [data, result[1]]
+    }
+    try {
+      ws.mount('/db/team/old').registerCommands(
+        registerCommand({ name: 'rg', spec: builtin.spec, vfs: null, fn: failing }),
+      )
+      const result = await ws.shell("rg -l 'invoice B' /db")
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([
+        1,
+        '/db/team/b.txt\n',
+        'rg: backend down\n',
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // No later run may change that: /db/z empties /db/a after its search.
+  it('counts an index that named no file as a search', async () => {
+    const index = new CoveringRAM()
+    index.store.files.set('/miss.txt', encodeText('other\n'))
+    const ws = new Workspace(
+      { '/db': new RAMVFS(), '/db/a': index, '/db/z': new RAMVFS() },
+      { mode: MountMode.WRITE },
+    )
+    const builtin = generic('rg')
+    const ran: boolean[] = []
+    const deletes: typeof builtin.fn = (accessor, paths, texts, ctx) => {
+      ran.push(index.store.files.delete('/miss.txt'))
+      return builtin.fn(accessor, paths, texts, ctx)
+    }
+    try {
+      ws.mount('/db/z').registerCommands(
+        registerCommand({ name: 'rg', spec: builtin.spec, vfs: null, fn: deletes }),
+      )
+      const result = await ws.shell('cd /db && rg nothere')
+      expect(ran).toEqual([true])
+      expect([result.exitCode, result.stdoutText, result.stderrText]).toEqual([1, '', ''])
+    } finally {
+      await ws.close()
+    }
+  })
 })

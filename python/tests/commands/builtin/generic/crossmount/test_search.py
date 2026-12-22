@@ -1554,71 +1554,71 @@ async def test_a_file_that_appears_after_an_empty_run_changes_nothing():
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_a_failure_a_user_rg_adds_to_the_builtin_result_counts():
+    ws = Workspace(_nested_ram(NESTED_TREE), mode=MountMode.WRITE)
+    builtin = generic("rg")
+
+    async def failing(accessor, paths, texts, ctx):
+        out, io = await builtin.fn(accessor, paths, texts, ctx)
+        data = await materialize(out)
+        io.exit_code, io.stderr = 1, b"rg: backend down\n"
+        return data, io
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command(
+                "rg", spec=builtin.spec, vfs=None, filetype=None, fn=failing
+            )
+        )
+        result = await ws.shell("rg -l 'invoice B' /db")
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            1,
+            b"/db/team/b.txt\n",
+            b"rg: backend down\n",
+        )
+    finally:
+        await ws.close()
+
+
 class CoveringRAM(RAMVFS):
     """A RAM mount whose index covers its tree and names no file."""
 
     search_covers_tree = True
 
-    def __init__(self) -> None:
-        super().__init__()
-        self.asked = 0
-
     async def search_files(self, scope, query, *, controls):
-        self.asked += 1
         for entry in ():
             yield entry
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("rule", "held", "own_flag", "code"),
-    [
-        ("", False, False, 2),
-        ("", True, False, 1),
-        ("b/w.txt\n", True, False, 2),
-        ("b/w.txt\n", True, True, 1),
-    ],
-    ids=["no file", "a file", "ignored file", "ignored file its rg admits"],
-)
-async def test_a_run_whose_index_named_nothing_answers_for_itself(
-    rule, held, own_flag, code
-):
-    # /db/a gives a final answer and then gains a file; /db/b's index names
-    # none, so only its own run can say whether it had one.
+async def test_an_index_that_named_no_file_counts_as_a_search():
+    # No later run may change that: /db/z empties /db/a after its search.
     index = CoveringRAM()
-    mounts = {"/db": RAMVFS(), "/db/a": RAMVFS(), "/db/b": index}
-    mounts["/db"]._store.files["/.ignore"] = rule.encode()
-    if held:
-        index._store.files["/w.txt"] = b"other\n"
-    ws = Workspace(mounts, mode=MountMode.WRITE)
+    index._store.files["/miss.txt"] = b"other\n"
+    ws = Workspace(
+        {"/db": RAMVFS(), "/db/a": index, "/db/z": RAMVFS()},
+        mode=MountMode.WRITE,
+    )
     builtin = generic("rg")
+    ran = []
 
-    async def then_grows(accessor, paths, texts, ctx):
-        out, io = await builtin.fn(accessor, paths, texts, ctx)
-        data = await materialize(out)
-        mounts["/db/a"]._store.files["/new.txt"] = b"other\n"
-        return data, io
-
-    async def unfiltered(accessor, paths, texts, ctx):
-        flags = copy(ctx.flags)
-        flags["no_ignore"] = True
-        return await builtin.fn(
-            accessor, paths, texts, replace(ctx, flags=flags)
-        )
+    async def deletes(accessor, paths, texts, ctx):
+        ran.append(index._store.files.pop("/miss.txt"))
+        return await builtin.fn(accessor, paths, texts, ctx)
 
     try:
-        wrappers = [("/db/a", then_grows)]
-        if own_flag:
-            wrappers.append(("/db/b", unfiltered))
-        for root, fn in wrappers:
-            ws.mount(root).register(
-                Command(
-                    "rg", spec=builtin.spec, vfs=None, filetype=None, fn=fn
-                )
+        ws.mount("/db/z").register(
+            Command(
+                "rg", spec=builtin.spec, vfs=None, filetype=None, fn=deletes
             )
+        )
         result = await ws.shell("cd /db && rg nothere")
-        assert index.asked == 1
-        assert result.exit_code == code
-        assert bool(await result.stderr_str()) == (code == 2)
+        assert ran == [b"other\n"]
+        assert (result.exit_code, result.stdout, result.stderr or b"") == (
+            1,
+            b"",
+            b"",
+        )
     finally:
         await ws.close()

@@ -16,7 +16,6 @@ import { GzipDataError, decodeStream } from '../../../utils/compress.ts'
 import { mountParentReaddir, mountParentStat, toPathspec } from '../utils/wrap.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import { IOResult, materialize, UnreadableInput, type ByteSource } from '../../../io/types.ts'
-import { currentCaller, withCaller } from '../../../context/session_context.ts'
 import type { MountView } from '../../../view/types.ts'
 import {
   FileStat,
@@ -445,20 +444,23 @@ export async function ignoreRules(
  * file to search. Settled, as the status is, once the output drains.
  */
 export class RgResult extends IOResult {
-  /** Whether the run searched a file. */
-  searchedFiles = true
   /**
-   * Asks the run's own walk for a file, where an index named none and nothing
-   * was listed.
+   * Whether the run searched a file. An index that named none and spared the
+   * listing counts as a search.
    */
-  holdsFiles: (() => Promise<boolean>) | undefined
+  searchedFiles = true
+  /** What the run said of its ignore files, all it says beside a status of 1. */
+  ignoreNotes: Uint8Array = new Uint8Array()
 
   /**
-   * Whether the run had a file to search, listing for one only where an index
-   * answered in the listing's place.
+   * Whether the status is a failure's. One of 1 is not, unless a command
+   * wrapping this rg said something of its own.
    */
-  async hadFiles(): Promise<boolean> {
-    return this.searchedFiles || ((await this.holdsFiles?.()) ?? false)
+  async failed(): Promise<boolean> {
+    if (this.exitCode !== 1) return this.exitCode > 1
+    const said = await this.materializeStderr()
+    const notes = this.ignoreNotes
+    return said.length !== notes.length || said.some((byte, i) => byte !== notes[i])
   }
 }
 
@@ -739,21 +741,16 @@ export async function rgGeneric(
             : { width: (path: PathSpec) => concurrentReads(path.virtual) }),
         },
       )
-    const caller = currentCaller()
     // Whether the walk has a file to search, asked where an index answer that
-    // named none stood in for the listing. A search made of several runs asks
-    // once they are all done.
+    // named none stood in for the listing.
     const holdsFiles = async ([listAll, statAll]: NonNullable<
       SearchInputs['unpruned']
     >): Promise<boolean> => {
-      const every = withCaller(
-        filesFound(
-          (path) => listAll(toPathspec(path)),
-          mountParentStat((path: string) => statAll(toPathspec(path)), mounts),
-          [],
-          [],
-        ),
-        caller,
+      const every = filesFound(
+        (path) => listAll(toPathspec(path)),
+        mountParentStat((path: string) => statAll(toPathspec(path)), mounts),
+        [],
+        [],
       )
       try {
         return (await every.next()).done !== true
@@ -827,11 +824,13 @@ async function noted(
   f: RgFlags,
 ): Promise<[ByteSource | null, IOResult]> {
   const [out, io] = result
-  if (notes.length > 0 && !(f.noMessages || f.noIgnoreMessages === true))
+  if (notes.length > 0 && !(f.noMessages || f.noIgnoreMessages === true)) {
     io.stderr = concat([
       formatRecords(notes),
       io.stderr === null ? new Uint8Array() : await materialize(io.stderr),
     ])
+    if (io instanceof RgResult) io.ignoreNotes = formatRecords(notes)
+  }
   return [out, io]
 }
 
@@ -1506,12 +1505,10 @@ async function* searchAll(
       if (!f.noMessages) shown.push(NOTHING_SEARCHED)
       code = 2
     }
-    if (searched === 0) {
-      io.searchedFiles = false
-      io.holdsFiles = holdsFiles
-    }
+    io.searchedFiles = searched > 0 || holdsFiles !== undefined
     io.exitCode = code
     if (shown.length > 0) io.stderr = concat([await materialize(io.stderr), formatRecords(shown)])
+    io.ignoreNotes = await materialize(io.stderr)
   }
 }
 

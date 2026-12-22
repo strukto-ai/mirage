@@ -137,18 +137,6 @@ class SearchContext:
 _RECORD_SWITCHES = frozenset({"ignore_case", "line_number"})
 
 
-async def _any_had_files(runs: Sequence[RgResult]) -> bool:
-    """Whether any of these runs had a file to search after all.
-
-    Args:
-        runs (Sequence[RgResult]): the runs that searched none.
-    """
-    for run in runs:
-        if await run.had_files():
-            return True
-    return False
-
-
 def _separates_grep_records(request: SearchRequest, view: FlagView) -> bool:
     """Whether the runs of this grep print plain records that a run's
     missing final newline must not join to the next run's first record.
@@ -621,7 +609,6 @@ async def run_search(
         printed = False
         open_record = False
         searched = False
-        without_files: list[RgResult] = []
         refused = False
         silent = bool(grep and grep.no_messages or rg and rg.no_messages)
         discovered = scopes()
@@ -720,20 +707,15 @@ async def run_search(
                     # Recorded even when the reader stops inside this run,
                     # so what it already found is reported.
                     codes.append(run.exit_code)
-                    # Mirage's own rg fails with 2, so what it says beside
-                    # a 1 is an ignore file's bad line. A user command
-                    # promises neither that nor what it searched.
-                    unmatched = isinstance(run, RgResult) and (
-                        run.exit_code == 1
-                    )
-                    errored.append(
-                        run.exit_code != 0
-                        and run.stderr is not None
-                        and not unmatched
-                    )
-                    if isinstance(run, RgResult) and not run.searched_files:
-                        without_files.append(run)
+                    # A user command promises neither what a status of 1
+                    # means nor whether it searched.
+                    if isinstance(run, RgResult):
+                        errored.append(await run.failed())
+                        searched = searched or run.searched_files
                     else:
+                        errored.append(
+                            run.exit_code != 0 and run.stderr is not None
+                        )
                         searched = True
                     if run.stderr is not None:
                         err = await materialize(run.stderr)
@@ -750,9 +732,7 @@ async def run_search(
             ):
                 if not codes:
                     footers = rg.stats or json_summary(rg)
-                if any(
-                    is_implicit_cwd(path) for path in paths
-                ) and not await _any_had_files(without_files):
+                if any(is_implicit_cwd(path) for path in paths):
                     codes.append(2)
                     if not rg.no_messages:
                         said.append(format_records([NOTHING_SEARCHED]))
