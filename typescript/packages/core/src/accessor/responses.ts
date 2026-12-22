@@ -134,33 +134,26 @@ export class ListingBodies extends ResponseCache<string, Uint8Array> {
     return started !== null && this.started === started && this.kept(key) !== undefined
   }
 
-  /** Attribute the hit to its file on hosts where unrelated callers can
-   * overlap. A direct read of this path or two possible owners require a live fetch. */
+  /** A read outside the file cache has no owner. Ignore unrelated fills,
+   * but fetch live for a direct read or two possible owners of this path. */
   find(key: string, path?: PathSpec): Uint8Array | undefined {
     const started = soleCommandStarted()
     if (started === null || this.started !== started) return undefined
     const kept = this.kept(key)
     if (kept === undefined) return undefined
     let owner: ListingRead | null = null
-    let tracked = false
     for (const { listingRead } of liveCallers()) {
       if (listingRead === null) continue
-      if (listingRead.direct) {
-        if (
-          path === undefined ||
-          listingRead.path === undefined ||
-          listingRead.path === path.virtual
-        ) {
-          return undefined
-        }
+      if (
+        path !== undefined &&
+        listingRead.path !== undefined &&
+        listingRead.path !== path.virtual
+      ) {
         continue
       }
-      tracked = true
-      if (path !== undefined && listingRead.path !== path.virtual) continue
-      if (owner !== null && owner !== listingRead) return undefined
+      if (listingRead.direct || (owner !== null && owner !== listingRead)) return undefined
       owner = listingRead
     }
-    if (tracked && owner === null) return undefined
     if (owner !== null) owner.reused = true
     return kept.value.slice()
   }

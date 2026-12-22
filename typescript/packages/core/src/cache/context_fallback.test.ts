@@ -200,6 +200,8 @@ it.each(['eager', 'stream'])(
       })
       try {
         await started
+        // A bounded read skips the shared fill and has no tracker of its own.
+        expect(bodies.find('a', pathA)).toEqual(listed)
         const a = await read(pathA, () => Promise.resolve(bodies.find('a', pathA) ?? live))
         expect(a).toEqual(listed)
       } finally {
