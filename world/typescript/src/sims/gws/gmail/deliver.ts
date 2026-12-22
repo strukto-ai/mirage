@@ -13,7 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Reply } from '../../../engine/index.ts'
-import { GMAIL_DOMAIN, domainOf, mailboxKey } from '../store/mailbox.ts'
+import { GMAIL_DOMAIN } from '../store/constants.ts'
+import { domainOf, mailboxKey } from '../store/mailbox.ts'
 import type { Mailbox } from '../store/mailbox.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailHeader, GmailMessage } from '../store/types.ts'
@@ -31,9 +32,11 @@ interface Recipient {
   bcc?: string
 }
 
-// A header's value without its quoted names and comments.
+// A header's value without its quoted names and comments, which nest.
 function unquoted(value: string): string {
-  return value.replace(/"(?:\\.|[^"\\])*"|\((?:[^()]|\([^()]*\))*\)/g, '')
+  let bare = value.replace(/"(?:\\.|[^"\\])*"/g, '')
+  while (/\([^()]*\)/.test(bare)) bare = bare.replace(/\([^()]*\)/g, '')
+  return bare
 }
 
 function addressesIn(value: string): string[] {

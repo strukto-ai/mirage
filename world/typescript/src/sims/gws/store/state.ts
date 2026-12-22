@@ -12,9 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { TICK_MS } from '../../../engine/index.ts'
+import { SeedError, TICK_MS } from '../../../engine/index.ts'
 import type { Clock } from '../../../engine/index.ts'
-import { mailboxKey, newMailbox } from './mailbox.ts'
+import { addSystemLabels, mailboxKey, newMailbox } from './mailbox.ts'
 import type { Mailbox } from './mailbox.ts'
 import type {
   CalendarEntry,
@@ -319,8 +319,16 @@ export class GwsState {
     }
   }
 
+  // A person's mail can reach the world's own account, so its system labels are built in too.
   declareMailbox(address: string): void {
-    this.mailboxes.set(mailboxKey(address), newMailbox(address))
+    const key = mailboxKey(address)
+    const taken = this.mailboxes.get(key)?.address
+    if (taken !== undefined) {
+      throw new SeedError(`gmailUsers gives ${address} the mailbox of ${String(taken)}`)
+    }
+    const box = newMailbox(address)
+    this.mailboxes.set(key, box)
+    for (const one of [this.ownMailbox, box]) addSystemLabels(one)
   }
 
   // Whose mailbox mail to an address lands in, if this world holds it.

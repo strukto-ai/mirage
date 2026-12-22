@@ -36,7 +36,7 @@ import { pdfOf, pdfText } from './drive/pdf.ts'
 import { matchesQ } from './calendar/event.ts'
 import { gmailQuery } from './gmail/query.ts'
 import type { CalendarEvent } from './store/types.ts'
-import { SYSTEM_LABELS } from './store/mailbox.ts'
+import { SYSTEM_LABELS } from './store/constants.ts'
 import { GwsState } from './store/state.ts'
 import { newTab, rangeValues, wholeTab, writeValues } from './sheets/grid.ts'
 import { gridData } from './sheets/spreadsheet.ts'
@@ -3437,6 +3437,22 @@ async function testAuthentication(): Promise<void> {
   }
 }
 
+function raw(headers: Record<string, string>, type = ''): string {
+  const lines = Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`)
+  return Buffer.from(`${lines.join('')}${type}\r\nhello\r\n`).toString('base64url')
+}
+
+function head(msg: Obj, name: string): string | undefined {
+  const all = arr(obj(msg.payload).headers).map(obj)
+  const values = all.filter((h) => String(h.name).toLowerCase() === name).map((h) => h.value)
+  assert.ok(values.length < 2, `${name} appears once`)
+  return values[0] === undefined ? undefined : String(values[0])
+}
+
+function labels(msg: Obj): string[] {
+  return arr(msg.labelIds).map(String).sort()
+}
+
 // Sending, delivery and threading are checked against what real Gmail did on 2026-12-21.
 async function testMailboxes(): Promise<void> {
   const { home, as } = await keyedSim()
@@ -3448,10 +3464,6 @@ async function testMailboxes(): Promise<void> {
   const box = '/gmail/v1/users/me'
   const add = (rows: JsonValue): Promise<Response> =>
     fetch(`${home.endpoint}/_world/rows`, { method: 'POST', body: JSON.stringify(rows) })
-  const raw = (headers: Record<string, string>, type = ''): string => {
-    const head = Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`)
-    return Buffer.from(`${head.join('')}${type}\r\nhello\r\n`).toString('base64url')
-  }
   const read = async (who: string, id: JsonValue | undefined): Promise<Obj> =>
     (await as(who, 'GET', `${box}/messages/${String(id)}`)).body
   const send = async (
@@ -3470,13 +3482,6 @@ async function testMailboxes(): Promise<void> {
     return Promise.all(field(listed.body.messages, 'id').map((id) => read(who, id)))
   }
   const newest = async (who: string, q?: string): Promise<Obj> => (await find(who, q))[0] ?? {}
-  const head = (msg: Obj, name: string): string | undefined => {
-    const all = arr(obj(msg.payload).headers).map(obj)
-    const values = all.filter((h) => String(h.name).toLowerCase() === name).map((h) => h.value)
-    assert.ok(values.length < 2, `${name} appears once`)
-    return values[0] === undefined ? undefined : String(values[0])
-  }
-  const labels = (msg: Obj): string[] => arr(msg.labelIds).map(String).sort()
   const historyId = async (who: string): Promise<JsonValue | undefined> =>
     (await as(who, 'GET', `${box}/profile`)).body.historyId
   const ARRIVED = ['CATEGORY_PERSONAL', 'INBOX', 'UNREAD']
@@ -3625,7 +3630,7 @@ async function testMailboxes(): Promise<void> {
       await send(carlos, { To: nobody, Subject: 'Typo' })
       assert.equal(head(await newest(carlos), 'x-failed-recipients'), nobody)
     }
-    const forms = `Eve (${dan}) <${eve}>; team: ${teresa} (T (W) ${dan}), ${dan} <${brook}>;`
+    const forms = `Eve (${dan}) <${eve}>; team: ${teresa} (${dan} (T (W))), ${dan} <${brook}>;`
     const formed = await send(carlos, { To: forms, Subject: 'Forms' })
     for (const who of [eve, teresa, brook]) {
       assert.equal(head(await newest(who), 'subject'), 'Forms', who)
@@ -3749,14 +3754,23 @@ async function testMailboxes(): Promise<void> {
       method: 'DELETE',
     })
     assert.equal(system.status, 200, await system.text())
-    await insert(nameless, integ, ['INBOX'])
+    assert.deepEqual(await insert(nameless, integ, ['INBOX']), ['INBOX'])
     await send(teresa, { To: integ, Subject: 'Unlabelled' })
-    const inbox = await find(nameless, 'in:inbox')
-    assert.equal(inbox.length, 2, 'a world that states no system label gets one INBOX')
-    assert.equal((await find(nameless, 'is:unread subject:unlabelled')).length, 1)
-    const [sentId] = arr(await insert(integ, integ))
-    const label = await as(integ, 'GET', `${box}/labels/${String(sentId)}`)
-    assert.equal(label.body.name, 'SENT')
+    const placed = labels(await newest(nameless, 'in:inbox'))
+    assert.deepEqual(placed, ARRIVED, 'in a world that states no system label')
+    const topic = { Subject: 'Topic', References: '<topic@acme.test>' }
+    await as(nameless, 'POST', `${box}/drafts`, { message: { raw: raw(topic) } })
+    await send(teresa, { To: integ, ...topic })
+    const arrived = await newest(nameless, 'in:inbox')
+    assert.equal(arrived.threadId, arrived.id, 'a draft gives no thread there either')
+
+    const alias = 'Teresa+x@acme.test'
+    assert.equal((await add({ gmailUsers: [{ email: alias }] })).status, 200)
+    const twins = await as(carlos, 'GET', `${box}/profile`)
+    assert.equal(twins.status, 500)
+    assert.match(JSON.stringify(twins.body), /Teresa\+x@acme\.test/)
+    const gone = `${home.endpoint}/_world/rows/gmailUsers?email=${encodeURIComponent(alias)}`
+    assert.equal((await fetch(gone, { method: 'DELETE' })).status, 200)
     const rows = { labels: [{ id: 'x', mailbox: 'ghost@acme.test', name: 'X', type: 'user' }] }
     assert.equal((await add(rows)).status, 200)
     const lostOwner = await as(carlos, 'GET', `${box}/profile`)

@@ -127,18 +127,18 @@ export function fmtGmailMessage(msg: GmailMessage, format: string | null = null)
   }
 }
 
-export function labelByName(st: GwsState, name: string, box = st.mailbox): GmailLabel | undefined {
+export function labelByName(st: GwsState, name: string): GmailLabel | undefined {
   const lower = name.toLowerCase()
-  return [...box.labels.values()].find(
+  return [...st.labels.values()].find(
     (label) => label.name.toLowerCase() === lower || label.id.toLowerCase() === lower,
   )
 }
 
-export function ensureLabel(st: GwsState, name: string, box = st.mailbox): GmailLabel {
-  const existing = labelByName(st, name, box)
+export function ensureLabel(st: GwsState, name: string): GmailLabel {
+  const existing = labelByName(st, name)
   if (existing !== undefined) return existing
   const label: GmailLabel = { id: st.nextId('label'), name, type: 'user' }
-  box.labels.set(label.id, label)
+  st.labels.set(label.id, label)
   return label
 }
 
@@ -155,7 +155,7 @@ export function addMessage(
   const msg: GmailMessage = {
     id,
     threadId: threadId !== undefined && threadId !== '' ? threadId : id,
-    labelIds: labels.map((name) => ensureLabel(st, name, box).id),
+    labelIds: labels.map((name) => ensureLabel(st, name).id),
     internalDate,
     headers: mail.headers,
     bodyText: mail.bodyText,

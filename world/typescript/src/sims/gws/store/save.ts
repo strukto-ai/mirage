@@ -16,7 +16,7 @@ import type { SQLInputValue } from 'node:sqlite'
 import { BYTES, bytes, counted, stmt, tablesOf, transaction } from '../../../engine/index.ts'
 import type { Table } from '../../../engine/index.ts'
 import type { Db } from './client.ts'
-import { SYSTEM_LABELS } from './mailbox.ts'
+import { SYSTEM_LABELS } from './constants.ts'
 import type { GwsState } from './state.ts'
 import type { DocTab, Revision } from './types.ts'
 

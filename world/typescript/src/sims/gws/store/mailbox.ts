@@ -12,26 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { GMAIL_DOMAIN, SYSTEM_LABELS } from './constants.ts'
 import type { GmailChange, GmailDraft, GmailLabel, GmailMessage } from './types.ts'
-
-export const GMAIL_DOMAIN = 'gmail.com'
-
-export const SYSTEM_LABELS = [
-  'INBOX',
-  'SENT',
-  'DRAFT',
-  'UNREAD',
-  'TRASH',
-  'SPAM',
-  'STARRED',
-  'IMPORTANT',
-  'CHAT',
-  'CATEGORY_PERSONAL',
-  'CATEGORY_SOCIAL',
-  'CATEGORY_PROMOTIONS',
-  'CATEGORY_UPDATES',
-  'CATEGORY_FORUMS',
-]
 
 /** One account's mail: all that a key opening it can reach. */
 export interface Mailbox {
@@ -43,13 +25,15 @@ export interface Mailbox {
   readonly changes: GmailChange[]
 }
 
-/** An empty mailbox; a declared person's has the system labels built in. */
+export function addSystemLabels(box: Mailbox): void {
+  for (const id of SYSTEM_LABELS) box.labels.set(id, { id, name: id, type: 'system' })
+}
+
 export function newMailbox(address: string | null): Mailbox {
-  const system = address === null ? [] : SYSTEM_LABELS
   return {
     address,
     messages: new Map(),
-    labels: new Map(system.map((id) => [id, { id, name: id, type: 'system' }])),
+    labels: new Map(),
     drafts: new Map(),
     changes: [],
   }

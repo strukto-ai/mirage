@@ -14,7 +14,7 @@
 
 import type { JsonValue, Route, Reply } from '../../../engine/index.ts'
 import { route } from '../wire/route.ts'
-import { SYSTEM_LABELS } from '../store/mailbox.ts'
+import { SYSTEM_LABELS } from '../store/constants.ts'
 import type { GwsState } from '../store/state.ts'
 import type { GmailDraft, GmailLabel, GmailMessage } from '../store/types.ts'
 import { asObj, asStr, asStrArr } from '../wire/json.ts'
