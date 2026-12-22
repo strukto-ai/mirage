@@ -3372,7 +3372,7 @@ jobs:
         run: |
           failed=""
           eager_flags=(--expose-gc --no-liftoff --no-wasm-lazy-compilation --single-threaded)
-          pnpm exec tsx --expose-gc --wasm-sync-tier-up runners/typescript/main.ts --facet turbofan --strict || failed="$failed turbofan"
+          bash turbofan/tier_up/check.sh || failed="$failed turbofan"
           pnpm exec tsx "${eager_flags[@]}" runners/typescript/main.ts --facet turbofan-eager --strict || failed="$failed turbofan-eager"
           pnpm exec tsx "${eager_flags[@]}" turbofan/eager/shell.ts || failed="$failed turbofan-eager-shell"
           if [ -n "$failed" ]; then echo "failed TurboFan checks:$failed"; exit 1; fi

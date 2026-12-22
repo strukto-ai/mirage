@@ -4734,7 +4734,8 @@
       "facet": "turbofan",
       "node_flags": [
         "--expose-gc",
-        "--wasm-sync-tier-up"
+        "--wasm-sync-tier-up",
+        "--trace-wasm-compilation-times"
       ],
       "hosts": [
         "typescript-node"

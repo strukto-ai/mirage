@@ -483,6 +483,37 @@ describe('office under max_memory', () => {
   })
 })
 
+it('skips the catalog for an already aborted command', async () => {
+  await expect(officeCatalog(AbortSignal.abort('before'))).rejects.toMatchObject({
+    name: 'AbortError',
+    cause: 'before',
+  })
+})
+
+it('checks cancellation again between a successful load and catalog creation', async () => {
+  vi.resetModules()
+  const cold = await import('./run.ts')
+  const loader = await import('../../../../rs/module.ts')
+  const load = loader.loadModule
+  const controller = new AbortController()
+  const spy = vi.spyOn(loader, 'loadModule').mockImplementationOnce(async (source, signal) => {
+    const compiled = await load(source, signal)
+    controller.abort('loaded')
+    return compiled
+  })
+  try {
+    await expect(cold.officeCatalog(controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+      cause: 'loaded',
+    })
+    expect((await cold.officeCatalog()).byteLength).toBeGreaterThan(0)
+    expect(spy).toHaveBeenCalledTimes(2)
+  } finally {
+    spy.mockRestore()
+    vi.resetModules()
+  }
+})
+
 it('reads the catalog once for helps started together, one aborted, after a failed load', async () => {
   const { default: source } = await import('#mirage-office-catalog-wasm')
   const module = source instanceof WebAssembly.Module ? source : await source()
