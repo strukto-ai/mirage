@@ -452,7 +452,7 @@ describe('treeWalk', () => {
       undefined,
       undefined,
       undefined,
-      new SiblingReads(() => 2, '/m'),
+      new SiblingReads(() => 2),
     )
     await listing(at('/m'))
     await listing(at('/m/a'), undefined, 3)
@@ -1286,7 +1286,7 @@ it('returns the first directory before a stalled sibling and aborts the wait for
     controller.signal,
     undefined,
     undefined,
-    new SiblingReads(() => 2, '/m', null, null, controller.signal),
+    new SiblingReads(() => 2, { signal: controller.signal }),
   )
   await list(at('/m'))
   expect(await list(at('/m/a'))).toEqual(['/m/a/leaf'])
@@ -1398,7 +1398,7 @@ function folders(root: string, width: number, depth: number): Record<string, str
 describe('SiblingReads', () => {
   it.each([1, 3, 8])('lists each folder once and no wider than its mount (%i)', async (width) => {
     const levels = new Levels(folders('/m', 5, 2))
-    const reads = new SiblingReads(() => width, '/m')
+    const reads = new SiblingReads(() => width)
     const opened = await levels.walked(reads, '/m')
     await reads.close()
     expect(opened).toEqual(Object.keys(levels.tree).sort())
@@ -1410,12 +1410,10 @@ describe('SiblingReads', () => {
     const tree = folders('/m', 3, 2)
     tree['/m']?.push('.git/')
     const levels = new Levels(tree)
-    const reads = new SiblingReads(
-      () => 8,
-      '/m',
-      2,
-      (name) => name !== '.git' && name !== 'b',
-    )
+    const reads = new SiblingReads(() => 8, {
+      maxDepth: 2,
+      enters: (virtual) => virtual !== '/m/.git' && virtual !== '/m/b',
+    })
     const opened = await levels.walked(reads, '/m', 2, ['.git', 'b'])
     await reads.close()
     expect(opened).toEqual(['/m', '/m/a', '/m/c'])
@@ -1429,7 +1427,7 @@ describe('SiblingReads', () => {
     const skips = Array.from('abdefhijlm')
     for (const name of skips) Object.assign(tree, folders(`/m/${name}`, 20, 1))
     const levels = new Levels(tree)
-    const reads = new SiblingReads(() => 2, '/m')
+    const reads = new SiblingReads(() => 2)
     const opened = await levels.walked(reads, '/m', Infinity, skips)
     expect(reads.pending.size).toBeLessThanOrEqual(2 * LISTINGS_HELD + 1)
     await reads.close()
@@ -1452,7 +1450,7 @@ describe('SiblingReads', () => {
     }
     const logged: string[] = []
     const stop = onLog('mirage.workspace.planner.walk', 'debug', (message) => logged.push(message))
-    const reads = new SiblingReads(() => 4, '/m')
+    const reads = new SiblingReads(() => 4)
     try {
       const [listing] = treeWalk(
         read,
@@ -1469,7 +1467,7 @@ describe('SiblingReads', () => {
         expect(await listing(at(`/m/${name}`))).toEqual([`/m/${name}/leaf`])
         for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve))
       }
-      expect(reads.pending.has('/m/f01')).toBe(false)
+      expect(reads.pending.has('0:/m/f01')).toBe(false)
     } finally {
       await reads.close()
       stop()
@@ -1480,7 +1478,7 @@ describe('SiblingReads', () => {
   it('counts the listings the walk went past toward what it holds', async () => {
     const levels = new Levels(folders('/m', 20, 1))
     const mount = new Mount()
-    const reads = new SiblingReads(() => 2, '/m')
+    const reads = new SiblingReads(() => 2)
     const [listing] = treeWalk(
       levels.readTree,
       mount.readdir,
@@ -1504,7 +1502,7 @@ describe('SiblingReads', () => {
   it('holds a few listings of an abandoned walk and ends them', async () => {
     const levels = new Levels(folders('/m', 26, 2))
     const mount = new Mount()
-    const reads = new SiblingReads(() => 2, '/m')
+    const reads = new SiblingReads(() => 2)
     const [listing] = treeWalk(
       levels.readTree,
       mount.readdir,
@@ -1526,19 +1524,173 @@ describe('SiblingReads', () => {
     expect(levels.open).toBe(0)
   })
 
-  it('starts its own window at the next operand', async () => {
-    const levels = new Levels({
-      ...folders('/m/a', 2, 1),
-      ...folders('/m/b', 2, 2),
-      '/m': [],
-    })
-    const reads = new SiblingReads(() => 4, '/', 2)
-    for (const root of ['/m/a', '/m/b']) {
-      await reads.begin(root)
+  it('reads on into the next operands', async () => {
+    const names = Array.from('abcdef', (name) => `/m/${name}`)
+    const levels = new Levels(
+      Object.assign({}, ...names.map((name) => folders(name, 2, 2))) as Record<string, string[]>,
+    )
+    const reads = new SiblingReads(() => 4, { operands: names.map(at), maxDepth: 2 })
+    for (const root of names) {
       expect(await levels.walked(reads, root, 2)).toEqual([root, `${root}/a`, `${root}/b`])
     }
     await reads.close()
-    expect(levels.asked).toHaveLength(6)
+    expect(levels.asked).toHaveLength(18)
+    expect(new Set(levels.asked).size).toBe(18)
+    expect(levels.peak).toBe(4)
+  })
+
+  it.each([
+    [['/m', '/m/a']],
+    [['/m/a', '/m']],
+    [['/m/b', '/m/a', '/m/b']],
+    [['/m/c', '/m/a', '/m/b']],
+  ])('walks each of the operands %j in full where they overlap', async (roots) => {
+    const tree = folders('/m', 3, 2)
+    const levels = new Levels(tree)
+    const reads = new SiblingReads(() => 4, { operands: roots.map(at) })
+    const below = (root: string): string[] =>
+      Object.keys(tree)
+        .filter((folder) => `${folder}/`.startsWith(`${root}/`))
+        .sort()
+    for (const root of roots) expect(await levels.walked(reads, root)).toEqual(below(root))
+    // A folder two operands hold is listed for each of them, never more.
+    expect(reads.pending.size).toBe(0)
+    await reads.close()
+    expect([...levels.asked].sort()).toEqual(roots.flatMap(below).sort())
+  })
+
+  it('walks again after it was closed', async () => {
+    const levels = new Levels(folders('/m', 3, 1))
+    const reads = new SiblingReads(() => 4)
+    for (let i = 0; i < 2; i++) {
+      expect(await levels.walked(reads, '/m')).toEqual(['/m', '/m/a', '/m/b', '/m/c'])
+      await reads.close()
+    }
+    expect(levels.asked).toHaveLength(8)
+  })
+
+  it('asks for the stats of the operands a window at a time', async () => {
+    const asked: string[] = []
+    const stat = (path: PathSpec): Promise<FileStat> => {
+      asked.push(path.virtual)
+      if (path.virtual === '/m/b') return Promise.reject(eacces(path.virtual))
+      const type = path.virtual === '/m/c' ? FILE : DIR
+      return Promise.resolve(new FileStat({ name: path.virtual.slice(3), type }))
+    }
+    const paths = Array.from('abcde', (name) => at(`/m/${name}`))
+    const [a, b, c, , e] = paths as [PathSpec, PathSpec, PathSpec, PathSpec, PathSpec]
+    const reads = new SiblingReads(() => 3)
+    const stated = reads.stats(stat, paths)
+    expect((await stated(a)).type).toBe(DIR)
+    expect(asked).toEqual(['/m/a', '/m/b', '/m/c'])
+    await expect(stated(b)).rejects.toMatchObject({ code: 'EACCES' })
+    expect((await stated(c)).type).toBe(FILE)
+    expect(asked).toHaveLength(3)
+    expect((await stated(e)).type).toBe(DIR)
+    // One the command passed over is asked for only if it comes back to it.
+    expect(asked).toEqual(['/m/a', '/m/b', '/m/c', '/m/e'])
+    expect((await stated(a)).type).toBe(DIR)
+    expect(asked).toHaveLength(5)
+    expect(reads.operands.map((spec) => spec.virtual)).toEqual(['/m/a', '/m/e'])
+  })
+
+  it('reads no operand ahead that the walk leaves closed', async () => {
+    const stat = (path: PathSpec): Promise<FileStat> =>
+      Promise.resolve(new FileStat({ name: path.virtual.slice(3), type: DIR }))
+    const paths = Array.from('abc', (name) => at(`/m/${name}`))
+    const reads = new SiblingReads(() => 3)
+    const stated = reads.stats(stat, paths, (_, row) => row.name !== 'b')
+    for (const path of paths) expect((await stated(path)).type).toBe(DIR)
+    expect(reads.operands.map((spec) => spec.virtual)).toEqual(['/m/a', '/m/c'])
+  })
+
+  /** Operands read whole, each answering `size` entries. */
+  class Subtrees {
+    readonly asked: [string, number | undefined][] = []
+    rounds = 0
+    private landing: Promise<void> | undefined
+    constructor(private readonly size: number) {}
+    readTree: ReadTree = async (path, limit, level = false) => {
+      expect(level).toBe(false)
+      this.asked.push([path.virtual, limit])
+      if (this.landing === undefined) {
+        this.rounds += 1
+        this.landing = this.land()
+      }
+      await this.landing
+      if (limit !== undefined && this.size > limit) return null
+      return new Map(
+        Array.from({ length: this.size }, (_, i) => {
+          const name = `f${String(i).padStart(5, '0')}`
+          return [name, new FileStat({ name, type: FILE })]
+        }),
+      )
+    }
+    // A round takes every read asked for before the loop has no more.
+    private async land(): Promise<void> {
+      for (let turn = 0; turn < 5; turn++)
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      this.landing = undefined
+    }
+    /** How many entries each operand lists, walked in turn. */
+    async listed(names: readonly string[], limit?: number): Promise<number[]> {
+      const mount = new Mount()
+      const reads = new SiblingReads(() => 8, { operands: names.map(at), whole: true })
+      const [listing] = treeWalk(
+        this.readTree,
+        mount.readdir,
+        mount.stat,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        reads,
+      )
+      const sizes: number[] = []
+      for (const name of names) {
+        const spec = at(name)
+        sizes.push((await listing(spec, undefined, limit)).length)
+      }
+      await reads.close()
+      return sizes
+    }
+  }
+
+  it('reads whole operands ahead once one answers', async () => {
+    const names = Array.from('abcdefghij', (name) => `/m/${name}`)
+    const subtrees = new Subtrees(3)
+    expect(await subtrees.listed(names)).toEqual(names.map(() => 3))
+    expect(subtrees.asked.map(([name]) => name).sort()).toEqual(names)
+    expect(subtrees.rounds).toBe(3)
+  })
+
+  it('ends the reading ahead at a large operand', async () => {
+    const names = Array.from('abcdef', (name) => `/m/${name}`)
+    const subtrees = new Subtrees(WALK_ROWS + 1)
+    expect(await subtrees.listed(names)).toEqual(names.map(() => WALK_ROWS + 1))
+    // Only the second was read ahead, and then again without the bound.
+    expect(subtrees.asked).toEqual([
+      ['/m/b', WALK_ROWS],
+      ['/m/a', undefined],
+      ...names.slice(1).map((name) => [name, undefined]),
+    ])
+  })
+
+  it.each([
+    [5, 5],
+    [WALK_ROWS + 9, WALK_ROWS],
+    [undefined, WALK_ROWS],
+  ])('reads an operand ahead no further than a walk of %s reads', async (limit, asked) => {
+    const names = ['/m/a', '/m/b', '/m/c']
+    const subtrees = new Subtrees(3)
+    expect(await subtrees.listed(names, limit)).toEqual([3, 3, 3])
+    expect(new Map(subtrees.asked)).toEqual(
+      new Map([
+        ['/m/a', limit],
+        ['/m/b', asked],
+        ['/m/c', asked],
+      ]),
+    )
   })
 })
 

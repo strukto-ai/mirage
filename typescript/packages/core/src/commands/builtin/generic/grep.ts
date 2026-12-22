@@ -46,6 +46,7 @@ import type { OpenStream } from '../../../rs/stream.ts'
 import type { LineRegex } from '../../../rs/regex.ts'
 import { excludedBy, fileAdmitted, dirAdmitted, parseFileGlobs } from '../grep_select.ts'
 import { resolveSource } from '../utils/stream.ts'
+import { depthFirst, type Nested } from '../utils/tree.ts'
 import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { UsageError } from '../../errors.ts'
 import { WalkLimitError } from '../../../errors/types.ts'
@@ -341,6 +342,7 @@ export async function grepGeneric(
         lookup !== 'none' && f.fixedString && !f.ignoreCase ? resolution.pattern : null,
         grepOriginals(inline, f, utf8),
         searcher,
+        null,
       )
       read = inputs.read
       readdir = inputs.readdir
@@ -451,7 +453,7 @@ export async function grepGeneric(
     p: PathSpec,
     walked = false,
     chain: readonly string[] = [],
-  ): AsyncIterable<Uint8Array> {
+  ): Nested<Uint8Array> {
     let info: FileStat
     let entries: string[] = []
     try {
@@ -514,7 +516,7 @@ export async function grepGeneric(
           }
           if (probe.type === FileType.DIRECTORY) continue
         }
-        yield* scan(child, true, chain)
+        yield scan(child, true, chain)
         if (f.quiet && matched) break
       }
       return
@@ -560,7 +562,7 @@ export async function grepGeneric(
     try {
       for (const path of paths) {
         try {
-          for await (const chunk of scan(path)) {
+          for await (const chunk of depthFirst(scan(path))) {
             said()
             yield chunk
           }

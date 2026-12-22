@@ -37,6 +37,7 @@ from mirage.commands.builtin.utils.links import (
     mounts_of,
 )
 from mirage.commands.builtin.utils.stream import stdin_stream
+from mirage.commands.builtin.utils.tree import Nested, depth_first
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
@@ -292,21 +293,21 @@ async def _du_walk(
     entries: list[tuple[str, int]] | None,
     follow: Dereference | None = None,
     skip: Callable[[str], bool] | None = None,
-) -> int:
+) -> Nested[int]:
     try:
         info = await walk.stat(path)
     except Exception as exc:
         _account_for_walk_error(exc, path, tally)
-        return 0
+        return
     if follow is not None:
         counted = await _counted(follow, path, info, tally)
         if counted is None:
-            return 0
+            return
         info = counted
     elif tally.counted is not None:
         key = "/" + path.virtual.strip("/")
         if key in tally.counted:
-            return 0
+            return
         tally.counted.add(key)
     if tally.clock is not None:
         stamp = time_of(info, tally.clock)
@@ -316,10 +317,11 @@ async def _du_walk(
         size = tally.measure(info)
         if entries is not None:
             entries.append(("/" + path.virtual.strip("/"), size))
-        return size
+        yield size
+        return
     tally.directories.append(path.virtual)
     if not scan.opens(path.virtual):
-        return 0
+        return
     if follow is not None and follow.count_links:
         real = follow.links.resolve(path.virtual)
         follow = replace(follow, inside=(*follow.inside, real))
@@ -332,8 +334,7 @@ async def _du_walk(
         )
     except Exception as exc:
         _account_for_walk_error(exc, path, tally)
-        return 0
-    total = 0
+        return
     for child in children:
         if not scan.spend(path.virtual):
             break
@@ -345,10 +346,7 @@ async def _du_walk(
             resolved=False,
             vfs_path=child.strip("/"),
         )
-        total += await _du_walk(
-            walk, child_spec, tally, scan, entries, follow, skip
-        )
-    return total
+        yield _du_walk(walk, child_spec, tally, scan, entries, follow, skip)
 
 
 def _skipped(
@@ -411,19 +409,18 @@ async def _walk_operand(
     scan = WalkBudget(path, tally.mounts)
     state = follow.operand(path) if follow is not None else None
     skip = partial(_skipped, tally.excludes, path) if tally.excludes else None
-    total = await _du_walk(walk, path, tally, scan, entries, state, skip)
+    total = 0
+    operand = _du_walk(walk, path, tally, scan, entries, state, skip)
+    async for size in depth_first(operand):
+        total += size
     if state is not None:
         for link, real in state.waiting:
-            if real not in state.counted:
-                total += await _du_walk(
-                    walk,
-                    link,
-                    tally,
-                    scan,
-                    entries,
-                    replace(state, tree=link.virtual),
-                    skip,
-                )
+            if real in state.counted:
+                continue
+            under = replace(state, tree=link.virtual)
+            linked = _du_walk(walk, link, tally, scan, entries, under, skip)
+            async for size in depth_first(linked):
+                total += size
     tally.stopped.extend(
         line for line in scan.stopped if line not in tally.stopped
     )
@@ -499,49 +496,51 @@ async def du(
     if follow is None and not fl.as_bool("count_links"):
         tally.counted = set()
 
-    def ahead(path: PathSpec) -> SiblingReads:
-        # A walk that may pass over a folder, or enters one through a
-        # link, asks for each as it opens it.
-        opens_all = not (
-            files.answers("read_tree")
-            or follow is not None
-            or flags.excludes
-            or bound is not None
-            or lists_locally(mounts, path)
-        )
-        return SiblingReads(
-            mounts.concurrent_reads if mounts and opens_all else None,
-            path.virtual,
-        )
+    whole = files.answers("read_tree")
+    # A walk that may pass over a folder, or enters one through a link,
+    # asks for each as it opens it.
+    opens_all = whole or not (
+        follow is not None or flags.excludes or bound is not None
+    )
+    reads = SiblingReads(
+        mounts.concurrent_reads
+        if mounts
+        and opens_all
+        and not any(lists_locally(mounts, path) for path in paths)
+        else None,
+        whole=whole,
+    )
 
     async def compute_size(path: PathSpec) -> int:
-        async with aclosing(ahead(path)) as reads:
-            return await walk_size(
-                _tree_of(files, listing, reads), tally, follow, path
-            )
+        return await walk_size(
+            _tree_of(files, listing, reads), tally, follow, path
+        )
 
     async def compute_entries(path: PathSpec) -> DuEntries:
-        async with aclosing(ahead(path)) as reads:
-            return await walk_entries(
-                _tree_of(files, listing, reads), tally, follow, path
-            )
+        return await walk_entries(
+            _tree_of(files, listing, reads), tally, follow, path
+        )
 
-    return await du_generic(
-        flags,
-        paths,
-        list(texts),
-        ctx,
-        files.resolve_glob,
-        files.stat,
-        compute_size,
-        compute_entries,
-        stopped=lambda: tally.stopped,
-        unreadable=lambda: tally.unreadable,
-        directories=lambda: tally.directories,
-        inaccessible=lambda: tally.inaccessible,
-        repeated=follow.repeated if follow is not None else tally.repeated,
-        times=lambda: tally.times,
-    )
+    async with aclosing(reads):
+        return await du_generic(
+            flags,
+            paths,
+            list(texts),
+            ctx,
+            files.resolve_glob,
+            files.stat,
+            compute_size,
+            compute_entries,
+            stopped=lambda: tally.stopped,
+            unreadable=lambda: tally.unreadable,
+            directories=lambda: tally.directories,
+            inaccessible=lambda: tally.inaccessible,
+            repeated=(
+                follow.repeated if follow is not None else tally.repeated
+            ),
+            times=lambda: tally.times,
+            reads=reads,
+        )
 
 
 BUILDER = GenericCommand("du", du, facts=facts)

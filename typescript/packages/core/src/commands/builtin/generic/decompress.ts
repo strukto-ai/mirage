@@ -48,7 +48,7 @@ import { pathExists } from '../utils/copy.ts'
 import type { LinkResolver } from '../utils/links.ts'
 import { descendantPath } from '../utils/paths.ts'
 import { stdinStream } from '../utils/stream.ts'
-import { beforeFullWalk } from '../utils/tree.ts'
+import { beforeFullWalk, depthFirst, type Nested } from '../utils/tree.ts'
 import { rstripChars } from '../../../utils/text.ts'
 import { getLogger } from '../../../utils/log.ts'
 
@@ -375,7 +375,7 @@ export async function* walked(
     readdir: ReaddirFn,
     root: PathSpec,
     directory: PathSpec,
-  ): AsyncGenerator<PathSpec> {
+  ): Nested<PathSpec> {
     let names: string[]
     try {
       names = [...(await readdir(directory))].sort(compareCodePoints)
@@ -386,7 +386,7 @@ export async function* walked(
     }
     for (const name of names) {
       const child = descendantPath(root, rstripSlash(name))
-      if (await isDirectory(stat, child)) yield* below(stat, readdir, root, child)
+      if (await isDirectory(stat, child)) yield below(stat, readdir, root, child)
       else yield child
     }
   }
@@ -402,7 +402,7 @@ export async function* walked(
       yield [path, false]
       continue
     }
-    for await (const found of below(stat, readdir, path, path)) yield [found, true]
+    for await (const found of depthFirst(below(stat, readdir, path, path))) yield [found, true]
   }
 }
 

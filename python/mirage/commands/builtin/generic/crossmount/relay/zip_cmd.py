@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import functools
+from collections.abc import Iterable
+from typing import Callable
 
 from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import (
@@ -46,6 +48,7 @@ async def run_zip(
     stdin: ByteSource | None = None,
     env: dict[str, str] | None = None,
     ids: IdSource | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
 ) -> CrossResult:
     """Run a zip whose archive and operands span mounts.
 
@@ -67,6 +70,8 @@ async def run_zip(
             ``TZ`` a member's DOS time is written in.
         ids (IdSource | None): the workspace's random source, which a
             new archive's temporary name is drawn from.
+        reads (Callable[[Iterable[PathSpec]], None] | None): told the
+            files the command is about to read, in order.
     """
     prim = transfer_primitives(dispatch)
     links = link_view(vfs)
@@ -91,6 +96,7 @@ async def run_zip(
             functools.partial(owed_names, vfs),
             "zip",
             tree,
+            mount_view(vfs),
         ),
         flags=parse_flags(flag_kwargs),
         links=links,
@@ -98,4 +104,5 @@ async def run_zip(
         stdin=stdin,
         zone=zone_from_env(env),
         ids=ids,
+        reads=reads,
     )

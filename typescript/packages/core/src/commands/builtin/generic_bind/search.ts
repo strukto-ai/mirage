@@ -53,7 +53,7 @@ import type { Tally } from '../rg_search.ts'
 import { UsageError } from '../../errors.ts'
 import { walkFilter, type RgFlags } from '../generic/rg.ts'
 import { dirAdmitted, excludedBy, fileAdmitted } from '../grep_select.ts'
-import { walkCandidate } from '../rg_glob.ts'
+import { IgnoreRules, walkCandidate } from '../rg_glob.ts'
 import type {
   CompiledHints,
   SearchOriginals,
@@ -291,6 +291,12 @@ function linked(links: LinkView | undefined, virtual: string): boolean {
   }
 }
 
+type CappedReads = [
+  ReadStreamFn,
+  (p: PathSpec, batch: FileBatch | null) => number | null,
+  ReadStreamFn,
+]
+
 /**
  * Readers for ordinary walks and for complete path-only index answers. A file counts
  * once against the deepest walked operand above it, so a file named as an
@@ -309,7 +315,7 @@ export function cappedReads(
   mounts: MountView | undefined,
   links?: LinkView,
   chargeWalkRead?: WalkCharge,
-): [ReadStreamFn, (p: PathSpec, batch: FileBatch | null) => number | null, ReadStreamFn] {
+): CappedReads {
   const limits = new Map<string, number>()
   const indexedLimits = new Map<string, number>()
   if (mounts?.walkLimit !== undefined) {
@@ -1003,7 +1009,7 @@ class SearchWalk {
   private reads?: SiblingReads
   enabled = false
   quietPrefix = false
-  capped?: ReturnType<typeof cappedReads>
+  capped?: CappedReads
 
   async close(): Promise<void> {
     await this.reads?.close()
@@ -1022,8 +1028,7 @@ class SearchWalk {
     signal: AbortSignal | undefined,
   ): SiblingReads | undefined {
     if (this.reads !== undefined) return this.reads
-    const [first] = paths
-    if (first === undefined || mounts === undefined) return undefined
+    if (mounts === undefined) return undefined
     if (paths.some((p) => listsLocally(mounts, p))) return undefined
     let maxDepth: number | null = null
     let hidden = true
@@ -1036,13 +1041,13 @@ class SearchWalk {
     }
     if (maxDepth !== null && paths.length !== 1) return undefined
     this.enabled = true
-    this.reads = new SiblingReads(
-      mounts.concurrentReads,
-      first.virtual,
+    this.reads = new SiblingReads(mounts.concurrentReads, {
       maxDepth,
-      hidden ? null : (name) => !name.startsWith('.'),
+      enters: hidden
+        ? null
+        : (virtual) => !virtual.slice(virtual.lastIndexOf('/') + 1).startsWith('.'),
       signal,
-    )
+    })
     return this.reads
   }
 
@@ -1069,8 +1074,10 @@ class SearchWalk {
         }
         if (batches !== null) {
           const [level, levelStat] = treeWalk<string[], FileStat>(
+            // A folder the stream has begun is listed on its own, and what is
+            // below it still comes from the stream.
             (dir, bound, onlyLevel, depth) =>
-              !onlyLevel && dir.virtual === root
+              !onlyLevel && (dir.virtual === root || this.cursor?.unreached !== true)
                 ? Promise.resolve(null)
                 : files.readTree(dir, bound, onlyLevel, depth),
             files.readdir,
@@ -1102,7 +1109,7 @@ export async function searchBinding(
   try {
     const binding: SearchBinding = {
       lookup,
-      inputs: (flags, hints, fixedPattern, originals, matcher) =>
+      inputs: (flags, hints, fixedPattern, originals, matcher, ignores) =>
         searchInputs(
           files,
           paths,
@@ -1114,6 +1121,7 @@ export async function searchBinding(
           fixedPattern,
           originals,
           matcher,
+          ignores,
         ),
     }
     result = await run(binding)
@@ -1183,32 +1191,89 @@ function ruleFiles(f: GrepFlags | RgFlags): ReadonlySet<string> {
   return names
 }
 
+/** Whether the walk takes an entry below its operands, by its virtual path and
+ * whether it is a folder, as the line's own rules on names tell (a rule file
+ * the walk meets may still say otherwise); null where they take every one.
+ * Mirrors Python's `_admitted`. */
+function admitted(
+  f: GrepFlags | RgFlags,
+  paths: PathSpec[],
+  cwd: string,
+  ignores: IgnoreRules,
+): ((path: string, isDir: boolean) => boolean) | null {
+  if ('recursive' in f) {
+    const filters = f.filters
+    if (filters.fileGlobs.length === 0 && filters.excludeDir.length === 0) return null
+    return (path, isDir) => (isDir ? dirAdmitted(path, filters) : fileAdmitted(path, filters))
+  }
+  if (
+    f.hidden &&
+    ignores.empty &&
+    f.globs.length === 0 &&
+    f.iglobs.length === 0 &&
+    f.typeSelections.length === 0
+  )
+    return null
+  const walk = walkFilter(f, undefined, ignores)
+  return (entry, isDir) => {
+    const name = entry.slice(entry.lastIndexOf('/') + 1)
+    return paths.some(
+      (path) =>
+        entry.startsWith(rstripSlash(path.virtual) + '/') &&
+        walk.admits(walkCandidate(respellOne(entry, path.virtual, path.rawPath), cwd), name, isDir),
+    )
+  }
+}
+
+/** Whether the walk reads a file it lists: one `admits` takes, in folders it
+ * takes. Mirrors Python's
+ * `_reads_listed`. */
+function readsListed(
+  admits: (path: string, isDir: boolean) => boolean,
+  paths: PathSpec[],
+): (path: string) => boolean {
+  const entered = new Map([['/', true]])
+  for (const path of paths) entered.set(rstripSlash(path.virtual), true)
+  const enters = (folder: string): boolean => {
+    const above: string[] = []
+    let at = folder
+    let taken = entered.get(at)
+    while (taken === undefined) {
+      above.push(at)
+      at = parent(at)
+      taken = entered.get(at)
+    }
+    for (const name of above.reverse()) {
+      taken = taken && admits(name, true)
+      entered.set(name, taken)
+    }
+    return taken
+  }
+  return (path) => enters(parent(path)) && admits(path, false)
+}
+
 /** Whether the walk passes over a folder it meets, by the folder's virtual
  * path; null for a walk that opens every one. Mirrors Python's `_passes_over`. */
 function passesOver(
   f: GrepFlags | RgFlags,
   paths: PathSpec[],
   cwd: string,
+  ignores: IgnoreRules,
 ): ((folder: string) => boolean) | null {
   if ('recursive' in f) {
-    const filters = f.filters
-    return filters.excludeDir.length === 0 ? null : (folder) => !dirAdmitted(folder, filters)
-  }
-  if (
+    if (f.filters.excludeDir.length === 0) return null
+  } else if (
     // A time sort reads what the namespace sets on a file.
     (f.sort !== null && f.sort !== 'none' && f.sort !== 'path') ||
-    (f.hidden && f.globs.length === 0 && f.iglobs.length === 0 && ruleFiles(f).size === 0)
+    (f.hidden &&
+      ignores.empty &&
+      f.globs.length === 0 &&
+      f.iglobs.length === 0 &&
+      ruleFiles(f).size === 0)
   )
     return null
-  const walk = walkFilter(f)
-  return (folder) => {
-    const name = folder.slice(folder.lastIndexOf('/') + 1)
-    return !paths.some(
-      (path) =>
-        folder.startsWith(rstripSlash(path.virtual) + '/') &&
-        walk.admits(walkCandidate(respellOne(folder, path.virtual, path.rawPath), cwd), name, true),
-    )
-  }
+  const admits = admitted(f, paths, cwd, ignores)
+  return (folder) => admits !== null && !admits(folder, true)
 }
 
 /**
@@ -1229,9 +1294,11 @@ async function searchInputs(
   fixedPattern: string | null,
   originals: SearchOriginals | null = null,
   matcher: OpenStream | null = null,
+  ignores: IgnoreRules | null = null,
 ): Promise<SearchInputs> {
   const grep = 'recursive' in f ? f : null
   const rg = 'listFiles' in f ? f : null
+  const rules = ignores ?? new IgnoreRules()
   const whole = rg?.maxDepth == null && files.answers('read_tree')
   // -q can finish in the first directory. Stats, JSON and a global
   // sort still need the rest of the walk. -m limits each file alone.
@@ -1241,16 +1308,19 @@ async function searchInputs(
       rg !== null &&
       (rg.stats === true || rg.json === true || (rg.sort !== null && rg.sort !== 'none'))
     )
-  // A search no hint narrows reads every file its walk lists, unless it
-  // stops at the first match or a name rule leaves files out.
+  // A search no hint narrows reads every file its walk lists and takes by
+  // name, unless it stops at the first match or a size leaves files out.
+  const readsAhead = !early && ('recursive' in f || f.maxFilesize === null)
   const readsAll =
-    !early &&
+    readsAhead &&
     ('recursive' in f
       ? f.filters.fileGlobs.length === 0 && f.filters.excludeDir.length === 0
       : f.globs.length === 0 &&
         f.iglobs.length === 0 &&
         f.typeSelections.length === 0 &&
-        f.maxFilesize === null)
+        rules.empty)
+  const admits = readsAhead ? admitted(f, paths, ctx.cwd.virtual, rules) : null
+  const reads = admits === null ? null : readsListed(admits, paths)
   const room = grep === null ? null : memoryRoom()
   const subtreeLimit =
     room !== null && room <= 32 * 1024 * 1024
@@ -1264,7 +1334,7 @@ async function searchInputs(
     (grep === null || grep.filters.excludeDir.length === 0)
   const skips =
     files.answers('walk_tree') && !paths.some((path) => listsLocally(mountsOf(ctx), path))
-      ? passesOver(f, paths, ctx.cwd.virtual)
+      ? passesOver(f, paths, ctx.cwd.virtual, rules)
       : null
   const missing = new Map<string, unknown>()
   const refusals = new Map<string, string>()
@@ -1407,7 +1477,7 @@ async function searchInputs(
     )
   }
   if (blind && indexOnly.size === 0) {
-    if (readsAll) files.readsEvery()
+    if (readsAhead) files.readsEvery(reads)
     return inputs(stream)
   }
   // Without a query the operand walk can classify directories itself.
@@ -1559,13 +1629,13 @@ async function searchInputs(
   const takeOnce = early && root !== undefined && treeBatches.has(root.virtual)
   const pruned = treeBatches.size > 0 ? listing : undefined
   if (terms === null && batches.size === 0) {
-    if (readsAll) files.readsEvery()
+    if (readsAhead) files.readsEvery(reads)
     return inputs(stream, undefined, pruned, refusedOperands)
   }
 
   const dropsMark = rg !== null && rg.encoding !== 'none'
   if (batches.size === 0 && misses === null && !lines) {
-    if (readsAll) files.readsEvery()
+    if (readsAhead) files.readsEvery(reads)
     return inputs(stream, undefined, undefined, refusedOperands)
   }
 

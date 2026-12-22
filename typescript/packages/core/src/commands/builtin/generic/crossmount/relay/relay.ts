@@ -92,20 +92,45 @@ export async function runRelay(
   if (cmdName === 'wc')
     return runWc(scopes, flagKwargs, dispatch, runSingle, cwd, vfs, stdin, sessionView?.snapshot())
   if (cmdName === 'ls') return runLs(scopes, flagKwargs, dispatch, vfs, sessionView)
-  // Their walks read what they list, so each read warms the files after it,
-  // as on one mount.
-  if (['cp', 'mv', 'tar', 'zip'].includes(cmdName)) dispatch = new ReadAhead(dispatch, []).dispatch
-  if (cmdName === 'cp') return runCp(scopes, flagKwargs, dispatch, storageKey, vfs, cwd, stdin)
+  // A copy or an archive reads what its walk lists, so each read warms the
+  // files after it, as on one mount.
+  const ahead = new ReadAhead(dispatch, [])
+  const reads = (files: readonly PathSpec[]): void => {
+    ahead.readsFiles(files)
+  }
+  if (['cp', 'mv', 'tar', 'zip'].includes(cmdName)) dispatch = ahead.dispatch
+  if (cmdName === 'cp')
+    return runCp(scopes, flagKwargs, dispatch, storageKey, vfs, cwd, stdin, reads)
   if (cmdName === 'mv') {
-    return runMv(scopes, flagKwargs, dispatch, storageKey, vfs, stdin, checkUnlink)
+    return runMv(scopes, flagKwargs, dispatch, storageKey, vfs, stdin, checkUnlink, reads)
   }
   if (cmdName === 'tar')
-    return runTar(scopes, textArgs, flagKwargs, dispatch, cwd, vfs, stdin, sessionView?.snapshot())
+    return runTar(
+      scopes,
+      textArgs,
+      flagKwargs,
+      dispatch,
+      cwd,
+      vfs,
+      stdin,
+      sessionView?.snapshot(),
+      reads,
+    )
   if (cmdName === 'tee') return runTee(scopes, flagKwargs, dispatch, stdin, storageKey)
   if (cmdName === 'unzip')
     return runUnzip(scopes, textArgs, flagKwargs, dispatch, cwd, sessionView?.snapshot())
   if (cmdName === 'zip')
-    return runZip(scopes, flagKwargs, dispatch, vfs, cwd, stdin, sessionView?.snapshot(), ids)
+    return runZip(
+      scopes,
+      flagKwargs,
+      dispatch,
+      vfs,
+      cwd,
+      stdin,
+      sessionView?.snapshot(),
+      ids,
+      reads,
+    )
   const builder = DISPATCH_BUILDERS.get(cmdName)
   if (builder !== undefined) {
     return runDispatch(

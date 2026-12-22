@@ -8,6 +8,7 @@ from mirage.commands.builtin.generic.decompress import (
     gzip_suffix,
     list_inputs,
     suffix_refusal,
+    walked,
 )
 from mirage.io.types import materialize
 from mirage.types import FileStat, FileType, MountMode, PathSpec
@@ -1103,3 +1104,32 @@ async def test_gunzip_refusals_answer_as_gnu_does(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+# The walk alone: a mount this deep would spend the test on its listings.
+@pytest.mark.asyncio
+async def test_walked_goes_deeper_than_the_stack():
+    leaf = "/deep" + "/d" * 1100
+
+    async def stat(path):
+        is_file = path.virtual == f"{leaf}/f"
+        kind = FileType.FILE if is_file else FileType.DIRECTORY
+        return FileStat(name=path.virtual, type=kind)
+
+    async def readdir(path):
+        below = "f" if path.virtual == leaf else "d"
+        return [f"{path.virtual}/{below}"]
+
+    said: list[str] = []
+    found = [
+        (path.virtual, below)
+        async for path, below in walked(
+            [PathSpec.from_str_path("/deep")],
+            lambda line, code, warning: said.append(line),
+            recursive=True,
+            stat=stat,
+            readdir=readdir,
+        )
+    ]
+    assert found == [(f"{leaf}/f", True)]
+    assert said == []

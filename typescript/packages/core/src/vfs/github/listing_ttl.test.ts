@@ -477,7 +477,7 @@ const FRESH_BUDGET: [string, [number, number, number]][] = [
   ['x=(/gh/*/*.txt); echo ${x[@]}', [1, 0, 0]],
   ['f() { local x=(/gh/*/*.txt); echo ${x[@]}; }; f', [1, 0, 0]],
   ['select f in /gh/*/*.txt; do break; done <<< 1 2>/dev/null', [1, 0, 0]],
-  ['cp /gh/d1/*.txt /r/', [1, 0, 3]],
+  ['cp /gh/d1/*.txt /r/', [1, 0, 1]],
 ]
 
 describe('a fresh mount re-lists once per command', () => {

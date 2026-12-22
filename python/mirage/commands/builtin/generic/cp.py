@@ -12,10 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import errno
 import logging
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Callable, overload
@@ -3165,6 +3166,7 @@ async def walk(
     cmd_name: str = "cp",
     errors: list[str] | None = None,
     links: LinkView | None = None,
+    concurrent_reads: Callable[[str], int] | None = None,
 ) -> list[tuple[PathSpec, FileType]]:
     """List a tree as ``(path, kind)`` pairs, parents before children.
 
@@ -3189,42 +3191,72 @@ async def walk(
         errors (list[str] | None): where a per-entry refusal is reported.
         links (LinkView | None): Namespace links handled separately, which
             this byte traversal skips instead of opening as regular files.
+        concurrent_reads (Callable[[str], int] | None): how many folders
+            the mount serving a path lists at once; None lists one.
     """
     info = await stat(root)
     if info.type != FileType.DIRECTORY:
         return [(root, info.type)]
     entries = [(root, FileType.DIRECTORY)]
     queue = deque([root])
-    while queue:
-        directory = queue.popleft()
-        try:
-            children = await readdir(directory)
-        except PermissionError as exc:
-            if errors is None:
-                raise
-            errors.append(
-                f"{cmd_name}: cannot access '{directory.raw_path}': "
-                f"{fs_strerror(exc)}"
-            )
-            continue
-        for child_virtual in children:
-            child = descendant_path(root, child_virtual.rstrip("/"))
-            if links is not None and links.stat_at(child.virtual) is not None:
-                continue
+    width = concurrent_reads or (lambda _: 1)
+    listed: deque[asyncio.Future[list[str]]] = deque()
+    try:
+        while queue:
+            if not listed:
+                batch: list[PathSpec] = []
+                for directory in queue:
+                    # Each folder's own mount says how many it may go out with.
+                    if len(batch) >= width(directory.virtual):
+                        break
+                    batch.append(directory)
+                listed.extend(map(asyncio.ensure_future, map(readdir, batch)))
+            directory = queue.popleft()
             try:
-                child_info = await stat(child)
+                children = await listed.popleft()
             except PermissionError as exc:
                 if errors is None:
                     raise
                 errors.append(
-                    f"{cmd_name}: cannot stat '{child.raw_path}': "
+                    f"{cmd_name}: cannot access '{directory.raw_path}': "
                     f"{fs_strerror(exc)}"
                 )
                 continue
-            entries.append((child, child_info.type))
-            if child_info.type == FileType.DIRECTORY:
-                queue.append(child)
+            for child_virtual in children:
+                child = descendant_path(root, child_virtual.rstrip("/"))
+                if (
+                    links is not None
+                    and links.stat_at(child.virtual) is not None
+                ):
+                    continue
+                try:
+                    child_info = await stat(child)
+                except PermissionError as exc:
+                    if errors is None:
+                        raise
+                    errors.append(
+                        f"{cmd_name}: cannot stat '{child.raw_path}': "
+                        f"{fs_strerror(exc)}"
+                    )
+                    continue
+                entries.append((child, child_info.type))
+                if child_info.type == FileType.DIRECTORY:
+                    queue.append(child)
+    finally:
+        # A walk that ends on one leaves the later ones unread.
+        for unread in listed:
+            unread.cancel()
+        await asyncio.gather(*listed, return_exceptions=True)
     return entries
+
+
+def files_of(entries: list[tuple[PathSpec, FileType]]) -> list[PathSpec]:
+    """The files among a walked tree's entries, in the order they are copied.
+
+    Args:
+        entries (list[tuple[PathSpec, FileType]]): ``walk`` output.
+    """
+    return [path for path, kind in entries if kind != FileType.DIRECTORY]
 
 
 async def copy_entries(
@@ -3518,6 +3550,9 @@ async def cp_generic(
     umask: int | None = None,
     cwd: str = "/",
     device_of: Callable[[str], str] | None = None,
+    duplicates: Callable[[PathSpec, PathSpec], bool] | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
+    concurrent_reads: Callable[[str], int] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Copy sources to a destination, fanning out into a directory.
 
@@ -3558,6 +3593,13 @@ async def cp_generic(
         device_of (Callable[[str], str] | None): the mount a path lives
             on, which a ``-l`` link cannot leave; None where one mount
             holds every path.
+        duplicates (Callable | None): whether a source's mount copies it to
+            its target by itself, so nothing reads it; None where every
+            source may be read.
+        reads (Callable[[Iterable[PathSpec]], None] | None): told the
+            files a copy that skips none is about to read, in order.
+        concurrent_reads (Callable[[str], int] | None): how many folders
+            the mount serving a path lists at once.
 
     Returns:
         tuple[ByteSource | None, IOResult]: Verbose output, with
@@ -3613,6 +3655,16 @@ async def cp_generic(
         )
     if readdir is None and isinstance(strategy, PrimitiveCopy):
         readdir = strategy.readdir
+    if (
+        not isinstance(strategy, PrimitiveCopy)
+        or flags.no_clobber
+        or flags.interactive
+        or update_gates(flags.update)
+        or flags.link
+        or flags.attributes_only
+        or flags.reflink == "always"
+    ):
+        reads = None
     kept = flags.preserve & {"mode", "ownership", "timestamps", "xattr"}
     keeper = (
         Keeper(
@@ -3740,6 +3792,13 @@ async def cp_generic(
         said = f"cp: {error_virtual_path(refused)}: {fs_strerror(refused)}"
         return None, IOResult(
             stderr=stderr_of([*flags.warnings, said]), exit_code=1
+        )
+    if reads is not None and not flags.recursive:
+        reads(
+            src
+            for src, target in pairs
+            if key_of(src) != key_of(target)
+            and not (duplicates is not None and duplicates(src, target))
         )
     for src, target in pairs:
         # /dev/stdin is Linux's link to the descriptor, which no store
@@ -4074,6 +4133,7 @@ async def cp_generic(
                     "cp",
                     errors,
                     copies.links if copies is not None else None,
+                    concurrent_reads,
                 )
                 if into_itself:
                     entries = [
@@ -4081,6 +4141,8 @@ async def cp_generic(
                         for path, kind in entries
                         if not within(path.virtual, target.virtual)
                     ]
+                if reads is not None:
+                    reads(files_of(entries))
                 left_out: list[str] = []
                 await copy_entries(
                     "cp",

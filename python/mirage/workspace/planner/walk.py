@@ -17,7 +17,8 @@ import heapq
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any, Protocol, cast
+from itertools import takewhile
+from typing import Any, Protocol, TypeVar, cast
 
 from mirage.cache.index.constants import ROW_BYTES
 from mirage.errors.types import (
@@ -34,6 +35,7 @@ from mirage.utils.path import CycleError
 from mirage.view.constants import WALK_REMAINING_DEPTH
 from mirage.view.types import (
     LinkView,
+    MountRoot,
     MountView,
     WalkRows,
     _DirectoryReadDepth,
@@ -44,6 +46,7 @@ logger = logging.getLogger(__name__)
 
 ReadTree = Callable[..., Awaitable[dict[str, FileStat] | None]]
 WalkCall = Callable[..., Awaitable[Any]]
+_Stat = TypeVar("_Stat", bound=Callable[..., Awaitable[FileStat | None]])
 
 
 class WalkTree(Protocol):
@@ -571,6 +574,8 @@ DirectoryLevel = (
     tuple[dict[str, FileStat], list[str] | None, int | None] | None
 )
 LevelOutcome = asyncio.Task[DirectoryLevel]
+# Where a walk is: which operand it is in, and the path's components.
+_Place = tuple[int, list[str]]
 
 
 @dataclass
@@ -578,7 +583,8 @@ class SiblingReads:
     """The listings a walk in name order reads ahead of itself: the
     directories it has met and not opened yet, asked in the order it opens
     them, as many at a time as their mount reads at once. A listing read
-    ahead names more of them, so the window runs on into the levels below.
+    ahead names more of them, so the window runs on into the levels below,
+    and past an operand's last one into the operands after it.
     A directory the walk passes over after all (an ignore file named it)
     costs a listing it does not use, and the window moves past it: the
     listing the walk opens next goes out beside those, so a slow one it
@@ -589,39 +595,108 @@ class SiblingReads:
     Args:
         width (Callable[[str], int] | None): how many listings the mount
             serving a path reads at once; None reads none ahead.
-        root (str): the walked directory, whose entries are the first
-            level (``begin`` moves on to another operand).
+        operands (list[PathSpec]): the directories the line names, in the
+            order the walk takes them. One inside an earlier one is left
+            to the walk, and one missing here is added as it is opened.
         maxdepth (int | None): the last level the walk shows, whose
             directories it does not open; None for every level.
-        enters (Callable[[str], bool] | None): whether the walk opens a
-            directory it meets, by name; None for every one.
+        enters (Callable[[str, FileStat], bool] | None): whether the walk
+            opens a directory it meets, by the directory's virtual path
+            and its row; None for every one.
+        whole (bool): the walk reads each operand as one subtree
+            (``subtree``), so it is those that are read ahead.
     """
 
     width: Callable[[str], int] | None
-    root: str = "/"
+    operands: list[PathSpec] = field(default_factory=list)
     maxdepth: int | None = None
-    enters: Callable[[str], bool] | None = None
-    pending: dict[str, LevelOutcome] = field(default_factory=dict)
-    # Paths by component, which sort as the walk opens them: a directory
-    # after the one holding it, before that one's next sibling.
-    _met: list[tuple[list[str], str, int]] = field(
+    enters: Callable[[str, FileStat], bool] | None = None
+    whole: bool = False
+    pending: dict[tuple[int, str], LevelOutcome] = field(default_factory=dict)
+    # By operand, then by path component, which sort as the walk opens them:
+    # a directory after the one holding it, before that one's next sibling.
+    # An operand has no depth of its own and takes the last one's.
+    _met: list[tuple[_Place, str, int | None]] = field(
         default_factory=list, init=False, repr=False
     )
-    _at: list[str] = field(default_factory=list, init=False, repr=False)
+    _runs: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    _at: _Place = field(default=(0, []), init=False, repr=False)
     _running: set[LevelOutcome] = field(
         default_factory=set, init=False, repr=False
     )
     _limit: int | None = field(default=None, init=False, repr=False)
+    _depth: int = field(default=1, init=False, repr=False)
+    # How many subtrees to hold: one until it answers, then twice as many.
+    _room: int = field(default=1, init=False, repr=False)
 
-    async def begin(self, root: str) -> None:
-        """Go on to another operand, letting go of what the last walk
-        read ahead and did not open.
+    def __post_init__(self) -> None:
+        named, self.operands = self.operands, []
+        for operand in named:
+            self._add(operand)
+
+    def stats(
+        self,
+        stat: _Stat,
+        paths: list[PathSpec],
+        opens: Callable[[str, FileStat], bool] | None = None,
+        root_of: MountRoot | None = None,
+    ) -> _Stat:
+        """``stat`` for a line's operands, asked a window at a time: each is
+        answered, or its failure raised, when the command comes to it. The
+        directories among them are the operands read ahead. A window ends
+        where another mount serves the next operand, since that one has its
+        own limit and may be slower to answer.
 
         Args:
-            root (str): the operand's virtual path.
+            stat (Callable): the command's stat of an operand.
+            paths (list[PathSpec]): the operands, in the order it asks.
+            opens (Callable[[str, FileStat], bool] | None): whether the
+                walk opens a directory the line names, by its virtual path
+                and its row; None for every one.
+            root_of (MountRoot | None): the mount serving a path; None where
+                one serves every operand.
         """
-        await self.aclose()
-        self.root = root
+        if self.width is None or len(paths) < 2:
+            return stat
+        width = self.width
+        # By identity: `a` and `a/` name one path and stat apart.
+        places = {id(path): place for place, path in enumerate(paths)}
+        held: dict[int, FileStat | None | BaseException] = {}
+        asked = 0
+
+        async def answered(path: PathSpec) -> FileStat | None:
+            nonlocal asked
+            place = places.get(id(path), -1)
+            if place >= asked:
+                batch = paths[place : place + width(path.virtual)]
+                if root_of is not None:
+                    root = root_of(path.virtual)
+                    batch = list(
+                        takewhile(
+                            lambda each: root_of(each.virtual) == root, batch
+                        )
+                    )
+                asked = place + len(batch)
+                rows = await asyncio.gather(
+                    *(stat(each) for each in batch), return_exceptions=True
+                )
+                for each, row in zip(batch, rows):
+                    held[id(each)] = row
+                    if (
+                        isinstance(row, FileStat)
+                        and row.type is FileType.DIRECTORY
+                        and _answerable(each)
+                        and (opens is None or opens(each.virtual, row))
+                    ):
+                        self._add(each)
+            if id(path) not in held:
+                return await stat(path)
+            row = held.pop(id(path))
+            if isinstance(row, BaseException):
+                raise row
+            return row
+
+        return cast(_Stat, answered)
 
     async def level(
         self,
@@ -639,34 +714,123 @@ class SiblingReads:
             limit (int | None): the listing's limit.
             remaining_depth (int): useful descendant levels for this walk.
         """
-        if self.width is None:
+        if self.width is None or self.whole:
             return await _level(read_tree, path, limit, remaining_depth)
-        virtual = path.virtual.rstrip("/") or "/"
-        self._at = virtual.split("/")
+        key = self._enter(path)
         self._limit = limit
-        task = self.pending.pop(virtual, None)
+        if key[1] in self._runs:
+            self._depth = remaining_depth
+        task = self.pending.pop(key, None)
         if task is None:
-            task = self._ask(read_tree, path, remaining_depth)
+            task = self._ask(read_tree, key, path, remaining_depth)
         self._fill(read_tree)
         return await task
+
+    async def subtree(
+        self, read_tree: ReadTree, path: PathSpec, limit: int | None
+    ) -> dict[str, FileStat] | None:
+        """Everything below ``path``, read ahead or read now, with the
+        operands after it asked for beside it.
+
+        Args:
+            read_tree (ReadTree): the walk's ``read_tree``.
+            path (PathSpec): the directory the walk opens.
+            limit (int | None): the most entries to read whole.
+        """
+        ahead = await self.ahead(read_tree, path, limit)
+        if ahead is not None:
+            del self.pending[self._enter(path)]
+            self._fill(read_tree)
+            return ahead
+        return await (
+            read_tree(path) if limit is None else read_tree(path, limit=limit)
+        )
+
+    async def ahead(
+        self, read_tree: ReadTree, path: PathSpec, limit: int | None
+    ) -> dict[str, FileStat] | None:
+        """What was read ahead below ``path``, kept for ``subtree``, with
+        the operands after it asked for; None where nothing was, or the
+        read declined.
+
+        Args:
+            read_tree (ReadTree): the walk's ``read_tree``.
+            path (PathSpec): the directory the walk opens.
+            limit (int | None): the most entries to read whole.
+        """
+        if self.width is None or not self.whole:
+            return None
+        key = self._enter(path)
+        self._limit = limit
+        self._fill(read_tree)
+        task = self.pending.get(key)
+        level = None
+        if task is not None:
+            try:
+                level = await task
+            finally:
+                if level is None:
+                    del self.pending[key]
+        return None if level is None else level[0]
+
+    def _add(self, operand: PathSpec) -> int:
+        """An operand's place among those walked, its own or that of the
+        one holding it.
+
+        Args:
+            operand (PathSpec): the directory.
+        """
+        virtual = operand.virtual.rstrip("/") or "/"
+        folder = virtual
+        while folder not in self._runs and folder != "/":
+            folder = folder.rpartition("/")[0] or "/"
+        if folder in self._runs:
+            return self._runs[folder]
+        run = self._runs[virtual] = len(self.operands)
+        self.operands.append(operand)
+        heapq.heappush(self._met, ((run, _parts(virtual)), virtual, None))
+        return run
+
+    def _enter(self, path: PathSpec) -> tuple[int, str]:
+        """Move on to ``path``, in this operand, or in the one it is or is
+        in where the walk has left this one.
+
+        Args:
+            path (PathSpec): the directory the walk opens.
+        """
+        virtual = path.virtual.rstrip("/") or "/"
+        run = self._at[0]
+        if self._runs.get(virtual, -1) > run or not (
+            self.operands and _within(virtual, self.operands[run].virtual)
+        ):
+            run = self._add(path)
+        self._at = run, _parts(virtual)
+        return run, virtual
 
     def _ask(
         self,
         read_tree: ReadTree,
+        key: tuple[int, str],
         path: PathSpec,
         remaining_depth: int,
     ) -> LevelOutcome:
         limit = self._limit
 
         async def asked() -> DirectoryLevel:
+            if self.whole:
+                found = await _bounded(read_tree, path, limit)
+                # One of more entries than that has to be read again, so
+                # none is read ahead after it.
+                self._room = 0 if found is None else 2 * self._room
+                return None if found is None else (found, None, None)
             level = await _level(read_tree, path, limit, remaining_depth)
             if level is not None:
-                self._meet(path, level[0], remaining_depth)
+                self._meet(key, level[0], remaining_depth)
             return level
 
         def ended(task: LevelOutcome) -> None:
             self._running.discard(task)
-            if path.virtual in self.pending:
+            if key in self.pending:
                 # Ahead of the walk, which asks for more itself once it has
                 # charged a listing it waits for.
                 self._fill(read_tree)
@@ -677,29 +841,35 @@ class SiblingReads:
         return task
 
     def _meet(
-        self, path: PathSpec, rows: dict[str, FileStat], remaining_depth: int
+        self,
+        key: tuple[int, str],
+        rows: dict[str, FileStat],
+        remaining_depth: int,
     ) -> None:
-        base = path.virtual.rstrip("/") + "/"
-        depth = base.count("/", len(self.root.rstrip("/")))
+        run, virtual = key
+        base = virtual.rstrip("/") + "/"
+        depth = base.count("/", len(self.operands[run].virtual.rstrip("/")))
         if self.maxdepth is not None and depth >= self.maxdepth:
             return
         for name, row in rows.items():
+            child = base + name
             if row.type is FileType.DIRECTORY and (
-                self.enters is None or self.enters(name)
+                self.enters is None or self.enters(child, row)
             ):
-                virtual = base + name
                 heapq.heappush(
                     self._met,
-                    (virtual.split("/"), virtual, max(1, remaining_depth - 1)),
+                    ((run, _parts(child)), child, max(1, remaining_depth - 1)),
                 )
 
     def _fill(self, read_tree: ReadTree) -> None:
         """Ask for the next directories while the mount reads more at once,
         holding no more listings than the walk soon opens, nor than it may
-        still list."""
+        still list, and no more subtrees than the mount reads at once."""
         if self.width is None:
             return
-        passed = [at for at in self.pending if at.split("/") < self._at]
+        passed = [
+            key for key in self.pending if (key[0], _parts(key[1])) < self._at
+        ]
         waiting = len(self.pending) - len(passed)
         # A walk goes on past listings that ended together before any of
         # them is taken out.
@@ -710,7 +880,9 @@ class SiblingReads:
                 heapq.heappop(self._met)
                 continue
             width = self.width(virtual)
-            held = width * LISTINGS_HELD
+            held = (
+                min(width, self._room) if self.whole else width * LISTINGS_HELD
+            )
             if self._limit is not None:
                 held = min(held, self._limit - 2)
             if passed and waiting + len(passed) >= held:
@@ -721,23 +893,31 @@ class SiblingReads:
             waiting += 1
             running += 1
             heapq.heappop(self._met)
-            spec = PathSpec(
-                virtual=virtual,
-                directory=virtual,
-                resolved=False,
-                vfs_path=virtual.strip("/"),
+            key = place[0], virtual
+            self.pending[key] = self._ask(
+                read_tree,
+                key,
+                self.operands[place[0]]
+                if remaining_depth is None
+                else PathSpec(
+                    virtual=virtual,
+                    directory=virtual,
+                    resolved=False,
+                    vfs_path=virtual.strip("/"),
+                ),
+                remaining_depth or self._depth,
             )
-            self.pending[virtual] = self._ask(read_tree, spec, remaining_depth)
 
-    def _drop(self, passed: Iterable[str]) -> None:
+    def _drop(self, passed: Iterable[tuple[int, str]]) -> None:
         """Let go of listings the walk went past, ending those still
         read; ``aclose`` waits for them.
 
         Args:
-            passed (Iterable[str]): their directories.
+            passed (Iterable[tuple[int, str]]): their operands' places and
+                directories.
         """
-        for virtual in passed:
-            task = self.pending.pop(virtual)
+        for key in passed:
+            task = self.pending.pop(key)
             task.cancel()
             task.add_done_callback(_log_failure)
 
@@ -751,6 +931,33 @@ class SiblingReads:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self._met.clear()
+
+
+def _parts(virtual: str) -> list[str]:
+    return virtual.rstrip("/").split("/")
+
+
+def _within(virtual: str, root: str) -> bool:
+    base = root.rstrip("/")
+    return virtual == (base or "/") or virtual.startswith(base + "/")
+
+
+async def _bounded(
+    read_tree: ReadTree, path: PathSpec, limit: int | None
+) -> dict[str, FileStat] | None:
+    """A subtree read ahead of the walk, None past WALK_ROWS entries, or
+    the fewer the walk would read whole.
+
+    Args:
+        read_tree (ReadTree): the walk's ``read_tree``.
+        path (PathSpec): the operand.
+        limit (int | None): the walk's own limit.
+    """
+    most = WALK_ROWS if limit is None or limit < 0 else min(limit, WALK_ROWS)
+    try:
+        return await read_tree(path, limit=most)
+    except (WalkDeclinedError, NotADirectoryError):
+        return None
 
 
 def _log_failure(task: LevelOutcome) -> None:
@@ -865,8 +1072,8 @@ def tree_walk(
         listing_for (Callable | None): supply a listing after completed
             subtrees are released. None requests the ordinary walk.
         reads (SiblingReads | None): listings read ahead, for a walk that
-            opens the directories it meets in name order and reads no
-            subtree whole.
+            opens the directories it meets in name order, or the operands'
+            subtrees where it reads those whole.
     """
     if read_tree is None and listing_for is None:
         return readdir, stat
@@ -943,11 +1150,14 @@ def tree_walk(
                 else min(limit, most)
             )
             try:
-                found = await (
-                    read_tree(path)
-                    if bound is None
-                    else read_tree(path, limit=bound)
-                )
+                if reads is not None and reads.whole:
+                    found = await reads.subtree(read_tree, path, bound)
+                else:
+                    found = await (
+                        read_tree(path)
+                        if bound is None
+                        else read_tree(path, limit=bound)
+                    )
             except (WalkDeclinedError, NotADirectoryError):
                 found = None
             if found is not None:

@@ -400,7 +400,6 @@ describe('tree sizes, orders and JSON', () => {
       ctx({}),
       sizedReaddir,
       sizedStat,
-      undefined,
       readGitignore,
     )) as [Uint8Array, IOResult]
     expect([DEC.decode(out), io.exitCode]).toEqual([expected, 0])

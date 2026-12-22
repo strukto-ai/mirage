@@ -846,6 +846,15 @@
     "DocumentQuery": "Python uses decorated Typer/FastAPI handlers and request models; TypeScript registers matching routes and commands as closures with typed inputs. Cross-host document and session behavior is covered by integ/access."
    }
   },
+  "workspace/planner/walk": {
+   "typescript_only": {
+    "keyOf": "A Map compares object keys by reference, so a place in a walk is keyed by its spelling; Python's dict takes the (operand, directory) tuple.",
+    "comparePlaces": "Places are ordered by operand, then by component, with a function; Python compares their tuples."
+   },
+   "python_only": {
+    "_parts": "Splits a directory into the components its place sorts by; TypeScript compares two with compareComponents."
+   }
+  },
   "workspace/node/explain": {
    "typescript_only": {
     "Scope": "explainedLine groups judgments by the scope they were evaluated from; Python keys a dict by (parent occurrence, text), which needs no named shape.",

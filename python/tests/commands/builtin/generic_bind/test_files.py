@@ -720,7 +720,7 @@ async def test_a_live_source_read_file_by_file_holds_as_many_as_it_reads_at_once
                 ["08", "09", "10", "11"],
             ],
         ),
-        ("grep -rc --include='f0[05]' x /r/d", ["00", "05"], []),
+        ("grep -rc --include='f0[05]' x /r/d", [], [["00", "05"]]),
     ],
     ids=["reads-all", "filtered"],
 )
@@ -728,8 +728,8 @@ async def test_a_walk_warms_ahead_only_while_it_reads_what_it_lists(
     line, reads, batches
 ):
     # A search no hint narrows reads every file it lists, so it warms from
-    # its first file; one whose --include leaves files out warms nothing it
-    # skips.
+    # its first file; one whose --include leaves files out warms the others
+    # and nothing it skips.
     vfs = BatchedRAM()
     vfs._store.dirs.add("/d")
     vfs._store.files.update({f"/d/f{i:02}": b"x\n" for i in range(12)})
@@ -791,7 +791,7 @@ async def test_a_glob_read_on_a_local_mount_is_answered_from_held_batches():
                 ["08", "09", "10", "11"],
             ],
         ),
-        ("grep -rc --include='f0[05]' x /r/d", ["00", "05"], []),
+        ("grep -rc --include='f0[05]' x /r/d", [], [["00", "05"]]),
     ],
     ids=["reads-all", "filtered"],
 )
@@ -1048,6 +1048,48 @@ async def test_subtree_answers_past_walk_rows_go_once_read_into():
     await ahead.dispatch("read", _path("/r/a/f0"))
     await ahead.dispatch("read_tree", _path("/r/c"))
     assert [tree.root for tree in ahead.trees] == ["/r/b", "/r/c"]
+
+
+@pytest.mark.asyncio
+async def test_files_named_after_a_walk_are_read_ahead_across_its_folders():
+    # A copy names its files once its walk is done: they go out together
+    # beside the first whatever folder lists them, sized as their listing
+    # sized them, and a file it does not name is never fetched.
+    changes = RecentChanges(ManualClock(), 1)
+    batches: list[tuple[list[str], dict[str, FileStat]]] = []
+
+    async def inner(
+        name: str, path: PathSpec, **options: Any
+    ) -> tuple[Any, IOResult]:
+        if name == "read_tree":
+            rows = {
+                key: FileStat(name=key, type=FileType.FILE, size=2)
+                for key in ("kept", "left")
+            }
+            return rows, IOResult()
+        if name == "batch_read":
+            paths = [p.virtual for p in (path, *options["paths"])]
+            batches.append((paths, options["stats"]))
+            held = {p: HeldFile(p, p.encode()) for p in paths}
+            return ReadBatch(
+                holds=True, held=held, changes=changes, count=changes.count
+            ), IOResult()
+        assert (name, path.virtual) == ("read", "/r/d0/kept")
+        return path.virtual.encode(), IOResult()
+
+    ahead = ReadAhead(inner, [])
+    folders = [f"/r/d{i}" for i in range(6)]
+    for folder in folders:
+        await ahead.dispatch("read_tree", _path(folder), level=True)
+    files = [f"{folder}/kept" for folder in folders]
+    ahead.reads_files(_path(name) for name in files)
+    for name in files:
+        data, _ = await ahead.dispatch("read", _path(name))
+        assert data == name.encode()
+    assert [names for names, _ in batches] == [files[1:]]
+    assert {n: row.size for n, row in batches[0][1].items()} == dict.fromkeys(
+        files[1:], 2
+    )
 
 
 @pytest.mark.asyncio

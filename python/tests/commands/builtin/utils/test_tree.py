@@ -18,6 +18,7 @@ import posixpath
 import pytest
 
 from mirage.cache.index import NULL_INDEX
+from mirage.commands.builtin.utils.tree import Nested, depth_first
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -194,5 +195,84 @@ async def test_a_directory_the_mount_cannot_list_is_the_walks_to_report(
             assert await kept.stdout_str() == (
                 "/s/locked/x.txt\n\n/out:\nc\n\n/out/c:\n"
             )
+    finally:
+        await ws.close()
+
+
+async def nested(
+    level: int, depth: int, closed: list[int], fails: int | None = None
+) -> Nested[str]:
+    try:
+        yield f"in {level}"
+        if level == fails:
+            raise ValueError(level)
+        if level < depth:
+            yield nested(level + 1, depth, closed, fails)
+        yield f"out {level}"
+    finally:
+        closed.append(level)
+
+
+@pytest.mark.asyncio
+async def test_depth_first_runs_each_walk_where_it_stands():
+    closed: list[int] = []
+    found = [item async for item in depth_first(nested(0, 2, closed))]
+    assert found == ["in 0", "in 1", "in 2", "out 2", "out 1", "out 0"]
+    assert closed == [2, 1, 0]
+
+
+@pytest.mark.asyncio
+async def test_depth_first_goes_deeper_than_the_stack():
+    closed: list[int] = []
+    found = [item async for item in depth_first(nested(0, 20000, closed))]
+    assert found[20000:20002] == ["in 20000", "out 20000"]
+    assert len(found) == 40002
+
+
+@pytest.mark.asyncio
+async def test_depth_first_left_early_closes_every_open_walk():
+    closed: list[int] = []
+    walk = depth_first(nested(0, 5, closed))
+    async for item in walk:
+        if item == "in 3":
+            break
+    await walk.aclose()
+    assert closed == [3, 2, 1, 0]
+
+
+@pytest.mark.asyncio
+async def test_depth_first_closes_the_walks_above_one_that_fails():
+    closed: list[int] = []
+    with pytest.raises(ValueError):
+        async for _ in depth_first(nested(0, 5, closed, fails=3)):
+            pass
+    assert closed == [3, 2, 1, 0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        ("grep -Rl needle deep | wc -l", "1\n"),
+        ("rg -Ll needle deep | wc -l", "1\n"),
+        ("ls -LR deep | wc -l", "3302\n"),
+        ("tree -Ji --noreport deep | tail -c 14", "]}]}]}]}]}]}]\n"),
+    ],
+)
+async def test_a_walk_goes_deeper_than_the_stack(line, said):
+    vfs = RAMVFS()
+    folder = "/deep"
+    vfs._store.dirs.add(folder)
+    for _ in range(1100):
+        folder += "/d"
+        vfs._store.dirs.add(folder)
+    vfs._store.files[f"{folder}/f.txt"] = b"needle\n"
+    ws = Workspace({"/m": vfs}, mode=MountMode.WRITE)
+    try:
+        result = await ws.shell(f"cd /m; {line}")
+        assert (await result.stdout_str(), result.stderr or b"") == (
+            said,
+            b"",
+        )
     finally:
         await ws.close()

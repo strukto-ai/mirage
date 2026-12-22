@@ -31,6 +31,7 @@ from mirage.commands.builtin.rg_glob import (
     walk_candidate,
 )
 from mirage.commands.builtin.utils.links import LinkResolver
+from mirage.commands.builtin.utils.tree import Nested, depth_first
 from mirage.commands.builtin.utils.types import AsyncReaddirFn
 from mirage.errors.classify import classify
 from mirage.errors.constants import WALK_ERRORS
@@ -608,8 +609,17 @@ async def walk_haystacks(
             if said and (warnings is None or f"rg: {said}" not in warnings):
                 walker.warn(f"rg: {said}")
     top = walker.named(shown_root)
-    async for found in walker.below(
-        root, root, shown_root, 0, ((root, top),), False, stack, logical_root
+    async for found in depth_first(
+        walker.below(
+            root,
+            root,
+            shown_root,
+            0,
+            ((root, top),),
+            False,
+            stack,
+            logical_root,
+        )
     ):
         yield found
 
@@ -731,7 +741,7 @@ class _Walker:
         linked: bool,
         stack: IgnoreStack | None = None,
         logical: str | None = None,
-    ) -> AsyncIterator[Haystack]:
+    ) -> Nested[Haystack]:
         """The files under one directory the walk lists.
 
         Args:
@@ -778,10 +788,9 @@ class _Walker:
             ruled = respell_one(child, base, walked)
             if self.is_link(child):
                 if self.follow:
-                    async for found in self.through(
+                    yield self.through(
                         child, shown, depth, chain, rules, ruled
-                    ):
-                        yield found
+                    )
                 continue
             if self.visit is not None and not self.visit(child):
                 continue
@@ -807,7 +816,7 @@ class _Walker:
                 if not self.walk.admits(candidate, name, True, files):
                     continue
                 if self.whole is None or not self.whole(child):
-                    async for found in self.below(
+                    yield self.below(
                         child,
                         base,
                         shown_base,
@@ -816,8 +825,7 @@ class _Walker:
                         linked,
                         rules,
                         logical,
-                    ):
-                        yield found
+                    )
                     continue
             elif s.type is not FileType.FILE or not self.walk.admits_file(
                 candidate, name, s, files, child
@@ -840,7 +848,7 @@ class _Walker:
         chain: tuple[tuple[str, str], ...],
         rules: IgnoreStack | None,
         ruled: str,
-    ) -> AsyncIterator[Haystack]:
+    ) -> Nested[Haystack]:
         """What -L walks in place of one link.
 
         The ignore crate's order: the link is followed first, so one that
@@ -881,7 +889,7 @@ class _Walker:
             if self.boundary is not None and self.boundary(target):
                 return
             if self.walk.admits(candidate, name, True, files):
-                async for found in self.below(
+                yield self.below(
                     target,
                     target,
                     shown,
@@ -890,8 +898,7 @@ class _Walker:
                     True,
                     rules,
                     ruled,
-                ):
-                    yield found
+                )
         elif s.type is FileType.FILE and self.walk.admits_file(
             candidate, name, s, files, link
         ):

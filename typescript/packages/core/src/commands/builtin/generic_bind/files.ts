@@ -166,6 +166,11 @@ export interface CommandFiles {
    * `reads` names, so they are read ahead from the first.
    */
   readonly readsEvery: (reads?: ((path: string) => boolean) | null) => void
+  /**
+   * Say the command reads each of these files its walk named whole, in order,
+   * so they are read ahead across the folders that hold them.
+   */
+  readonly readsFiles: (files: readonly PathSpec[]) => void
   /** Read ahead the files of a complete path-only tree in walk order. */
   readonly readsTree: (root: string, names: Iterable<string>) => void
   /** The last `n` lines; null when the file is to be read. */
@@ -452,7 +457,39 @@ export class ReadAhead {
   }
 
   /**
-   * Drop files the batch already answered, so read-ahead skips them.
+   * Say the command reads each of these files whole, in this order, now that
+   * its walk has named them, so they are read ahead from the first, past the
+   * end of each folder. They follow every operand it does not name, which it
+   * may never read.
+   */
+  readsFiles(files: readonly PathSpec[]): void {
+    this.everyOperand = true
+    const found = files.filter((path) => !isStdin(path))
+    for (const path of found) {
+      if (this.stats.has(path.virtual)) continue
+      const row = this.listedRow(path.virtual)
+      if (row !== undefined) this.stats.set(path.virtual, row)
+    }
+    this.answered(found.map((path) => path.virtual))
+    this.noted(found)
+  }
+
+  // What a listing or subtree answer still held says of a file. Mirrors
+  // Python's `_listed`.
+  private listedRow(virtual: string): FileStat | undefined {
+    const rows = this.runs.get(virtual.slice(0, virtual.lastIndexOf('/')) || '/')?.rows
+    if (rows != null) return rows.get(virtual)
+    for (const tree of [...this.trees].reverse()) {
+      const base = rstripSlash(tree.root) + '/'
+      const row = virtual.startsWith(base) ? tree.rows.get(virtual.slice(base.length)) : undefined
+      if (row !== undefined) return row
+    }
+    return undefined
+  }
+
+  /**
+   * Drop operands from their run (the batch already answered them), so
+   * read-ahead skips them.
    *
    * @param names the files' virtual paths.
    */
@@ -460,6 +497,9 @@ export class ReadAhead {
     const run = this.operands
     const gone = new Set([...names].filter((name) => this.specs.delete(name)))
     if (gone.size === 0) return
+    // The first is read on its own, beside the batch after it.
+    const before = run.names.slice(0, run.sent).filter((name) => gone.has(name)).length
+    run.sent = Math.max(1, run.sent - before)
     const kept = run.names.filter((name) => !gone.has(name))
     run.names.length = 0
     for (const name of kept) run.names.push(name)
@@ -1505,6 +1545,9 @@ export function commandFiles(
     },
     readsEvery: (reads?: ((path: string) => boolean) | null) => {
       ahead.readsEvery(reads ?? null)
+    },
+    readsFiles: (files) => {
+      ahead.readsFiles(files)
     },
     readsTree: (root, names) => {
       ahead.readsTree(root, names, mounts?.searchLimit?.(root) ?? null)

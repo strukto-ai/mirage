@@ -1423,7 +1423,7 @@ class _Levels:
                 if (
                     row.type is DIR
                     and name not in skips
-                    and (reads.enters is None or reads.enters(name))
+                    and (reads.enters is None or reads.enters(child, row))
                     and (reads.maxdepth is None or depth < reads.maxdepth)
                 ):
                     below.append((child, depth + 1))
@@ -1447,7 +1447,7 @@ async def test_a_walk_lists_each_folder_once_and_no_wider_than_its_mount(
     width,
 ):
     levels = _Levels(_folders("/m", 5, 2))
-    async with aclosing(SiblingReads(lambda _: width, "/m")) as reads:
+    async with aclosing(SiblingReads(lambda _: width)) as reads:
         opened = await levels.walked(reads, "/m")
     assert opened == sorted(levels.tree)
     assert sorted(levels.asked) == opened
@@ -1460,7 +1460,9 @@ async def test_a_walk_reads_ahead_only_the_folders_it_opens():
     tree["/m"].append(".git/")
     levels = _Levels(tree)
     reads = SiblingReads(
-        lambda _: 8, "/m", 2, lambda name: name not in (".git", "b")
+        lambda _: 8,
+        maxdepth=2,
+        enters=lambda virtual, row: virtual not in ("/m/.git", "/m/b"),
     )
     async with aclosing(reads):
         opened = await levels.walked(reads, "/m")
@@ -1477,7 +1479,7 @@ async def test_folders_a_walk_passes_over_leave_its_window_open():
     for name in skips:
         tree.update(_folders(f"/m/{name}", 20, 1))
     levels = _Levels(tree)
-    async with aclosing(SiblingReads(lambda _: 2, "/m")) as reads:
+    async with aclosing(SiblingReads(lambda _: 2)) as reads:
         opened = await levels.walked(reads, "/m", skips)
         assert len(reads.pending) <= 2 * LISTINGS_HELD + 1
     assert opened == [
@@ -1509,7 +1511,7 @@ async def test_a_walk_lets_go_of_the_listings_it_went_past(caplog):
                 ended.set()
         return {"leaf": FileStat(name="leaf", type=FILE)}
 
-    async with aclosing(SiblingReads(lambda _: 4, "/m")) as reads:
+    async with aclosing(SiblingReads(lambda _: 4)) as reads:
         listing, _ = tree_walk(
             read, mount.readdir, mount.stat, False, reads=reads
         )
@@ -1532,7 +1534,7 @@ async def test_listings_the_walk_went_past_count_toward_what_it_holds():
     levels = _Levels(_folders("/m", 20, 1))
     mount = _Mount()
     held = 2 * LISTINGS_HELD
-    async with aclosing(SiblingReads(lambda _: 2, "/m")) as reads:
+    async with aclosing(SiblingReads(lambda _: 2)) as reads:
         listing, _ = tree_walk(
             levels.read_tree, mount.readdir, mount.stat, False, reads=reads
         )
@@ -1549,7 +1551,7 @@ async def test_listings_the_walk_went_past_count_toward_what_it_holds():
 async def test_an_abandoned_walk_holds_a_few_listings_and_ends_them():
     levels = _Levels(_folders("/m", 26, 2))
     mount = _Mount()
-    async with aclosing(SiblingReads(lambda _: 2, "/m")) as reads:
+    async with aclosing(SiblingReads(lambda _: 2)) as reads:
         listing, _ = tree_walk(
             levels.read_tree, mount.readdir, mount.stat, False, reads=reads
         )
@@ -1564,20 +1566,197 @@ async def test_an_abandoned_walk_holds_a_few_listings_and_ends_them():
     assert levels.open == 0
 
 
+def _specs(*paths: str) -> list[PathSpec]:
+    return [PathSpec.from_str_path(path) for path in paths]
+
+
 @pytest.mark.asyncio
-async def test_the_next_operand_starts_its_own_window():
-    levels = _Levels(
-        _folders("/m/a", 2, 1) | _folders("/m/b", 2, 2) | {"/m": []}
-    )
-    async with aclosing(SiblingReads(lambda _: 4, maxdepth=2)) as reads:
-        for root in ("/m/a", "/m/b"):
-            await reads.begin(root)
+async def test_a_walk_reads_on_into_its_next_operands():
+    names = [f"/m/{name}" for name in "abcdef"]
+    tree = {}
+    for name in names:
+        tree.update(_folders(name, 2, 2))
+    levels = _Levels(tree)
+    async with aclosing(
+        SiblingReads(lambda _: 4, _specs(*names), maxdepth=2)
+    ) as reads:
+        for root in names:
             assert await levels.walked(reads, root) == [
                 root,
                 f"{root}/a",
                 f"{root}/b",
             ]
-    assert len(levels.asked) == 6
+    assert len(levels.asked) == len(set(levels.asked)) == 18
+    assert levels.peak == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "roots",
+    [
+        ("/m", "/m/a"),
+        ("/m/a", "/m"),
+        ("/m/b", "/m/a", "/m/b"),
+        ("/m/c", "/m/a", "/m/b"),
+    ],
+)
+async def test_operands_that_overlap_are_each_walked_in_full(roots):
+    tree = _folders("/m", 3, 2)
+    levels = _Levels(tree)
+    async with aclosing(SiblingReads(lambda _: 4, _specs(*roots))) as reads:
+        for root in roots:
+            assert await levels.walked(reads, root) == sorted(
+                folder
+                for folder in tree
+                if folder == root or folder.startswith(f"{root}/")
+            )
+        # A folder two operands hold is listed for each of them, never more.
+        assert not reads.pending
+    walked = [
+        f for root in roots for f in tree if f"{f}/".startswith(f"{root}/")
+    ]
+    assert sorted(levels.asked) == sorted(walked)
+
+
+@pytest.mark.asyncio
+async def test_operand_stats_go_out_a_window_at_a_time():
+    asked: list[str] = []
+
+    async def stat(path: PathSpec) -> FileStat:
+        asked.append(path.virtual)
+        if path.virtual == "/m/b":
+            raise eacces(path.virtual)
+        kind = FILE if path.virtual == "/m/c" else DIR
+        return FileStat(name=path.virtual[-1], type=kind)
+
+    paths = _specs(*(f"/m/{name}" for name in "abcde"))
+    reads = SiblingReads(lambda _: 3)
+    stated = reads.stats(stat, paths)
+    assert (await stated(paths[0])).type is DIR
+    assert asked == ["/m/a", "/m/b", "/m/c"]
+    with pytest.raises(PermissionError):
+        await stated(paths[1])
+    assert (await stated(paths[2])).type is FILE
+    assert len(asked) == 3
+    assert (await stated(paths[4])).type is DIR
+    # One the command passed over is asked for only if it comes back to it.
+    assert asked == ["/m/a", "/m/b", "/m/c", "/m/e"]
+    assert (await stated(paths[0])).type is DIR
+    assert len(asked) == 5
+    assert [spec.virtual for spec in reads.operands] == ["/m/a", "/m/e"]
+
+
+@pytest.mark.asyncio
+async def test_an_operand_the_walk_leaves_closed_is_not_read_ahead():
+    async def stat(path: PathSpec) -> FileStat:
+        return FileStat(name=path.virtual[-1], type=DIR)
+
+    paths = _specs(*(f"/m/{name}" for name in "abc"))
+    reads = SiblingReads(lambda _: 3)
+    stated = reads.stats(stat, paths, lambda virtual, row: row.name != "b")
+    for path in paths:
+        assert (await stated(path)).type is DIR
+    assert [spec.virtual for spec in reads.operands] == ["/m/a", "/m/c"]
+
+
+class _Subtrees:
+    """Operands read whole, each answering ``rows`` entries."""
+
+    def __init__(self, rows: dict[str, int]) -> None:
+        self.rows = rows
+        self.asked: list[tuple[str, int | None]] = []
+        self.rounds = 0
+        self._landing: asyncio.Future[None] | None = None
+
+    async def read_tree(self, path, *, limit=None, level=False):
+        assert not level
+        self.asked.append((path.virtual, limit))
+        if self._landing is None:
+            self.rounds += 1
+            self._landing = asyncio.get_running_loop().create_future()
+            self._lands = asyncio.create_task(self._land())
+        await self._landing
+        size = self.rows[path.virtual]
+        if limit is not None and size > limit:
+            return None
+        return {
+            f"f{at:05}": FileStat(name=f"f{at:05}", type=FILE)
+            for at in range(size)
+        }
+
+    async def _land(self) -> None:
+        # A round takes every read asked for before the loop has no more.
+        for _ in range(50):
+            await asyncio.sleep(0)
+        assert self._landing is not None
+        self._landing.set_result(None)
+        self._landing = None
+
+
+@pytest.mark.asyncio
+async def test_operands_read_whole_are_read_ahead_once_one_answers():
+    names = [f"/m/{name}" for name in "abcdefghij"]
+    mount = _Mount()
+    subtrees = _Subtrees(dict.fromkeys(names, 3))
+    async with aclosing(
+        SiblingReads(lambda _: 8, _specs(*names), whole=True)
+    ) as reads:
+        listing, _ = tree_walk(
+            subtrees.read_tree, mount.readdir, mount.stat, reads=reads
+        )
+        for name in names:
+            assert len(await listing(PathSpec.from_str_path(name))) == 3
+    assert [name for name, _ in subtrees.asked] == names
+    assert subtrees.rounds == 3
+
+
+@pytest.mark.asyncio
+async def test_a_large_operand_ends_the_reading_ahead():
+    names = [f"/m/{name}" for name in "abcdef"]
+    mount = _Mount()
+    subtrees = _Subtrees(dict.fromkeys(names, WALK_ROWS + 1))
+    async with aclosing(
+        SiblingReads(lambda _: 8, _specs(*names), whole=True)
+    ) as reads:
+        listing, _ = tree_walk(
+            subtrees.read_tree, mount.readdir, mount.stat, reads=reads
+        )
+        for name in names:
+            found = await listing(PathSpec.from_str_path(name))
+            assert len(found) == WALK_ROWS + 1
+    # Only the second was read ahead, and then again without the bound.
+    assert subtrees.asked == [
+        ("/m/a", None),
+        ("/m/b", WALK_ROWS),
+        *((name, None) for name in names[1:]),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("limit", "asked"),
+    [(5, 5), (WALK_ROWS + 9, WALK_ROWS), (None, WALK_ROWS)],
+)
+async def test_an_operand_is_read_ahead_no_further_than_the_walk_reads(
+    limit, asked
+):
+    names = [f"/m/{name}" for name in "abc"]
+    mount = _Mount()
+    subtrees = _Subtrees(dict.fromkeys(names, 3))
+    async with aclosing(
+        SiblingReads(lambda _: 8, _specs(*names), whole=True)
+    ) as reads:
+        listing, _ = tree_walk(
+            subtrees.read_tree, mount.readdir, mount.stat, reads=reads
+        )
+        for name in names:
+            found = await listing(PathSpec.from_str_path(name), limit=limit)
+            assert len(found) == 3
+    assert subtrees.asked == [
+        ("/m/a", limit),
+        ("/m/b", asked),
+        ("/m/c", asked),
+    ]
 
 
 @pytest.mark.parametrize(

@@ -16,7 +16,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView, typedText } from '../../spec/flag_view.ts'
 import { REFUSED } from '../../spec/constants.ts'
 import type { ParsedFlagValue } from '../../spec/types.ts'
-import { Follow, LineFacts, PathSpec, type LsTimeKind } from '../../../types.ts'
+import { type FileStat, Follow, LineFacts, PathSpec, type LsTimeKind } from '../../../types.ts'
 import type { Context } from '../../config.ts'
 import { IOResult, type ByteSource, type PathRecord } from '../../../io/types.ts'
 import { pathsScoped } from '../../../view/namespace_view.ts'
@@ -46,6 +46,7 @@ import { listedNames } from '../utils/files0.ts'
 import { stdinStream } from '../utils/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import type { MountView, StatPath } from '../../../view/types.ts'
+import type { SiblingReads } from '../../../workspace/planner/walk.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 
 import { posixPhrase } from '../../../errors/posix.ts'
@@ -572,11 +573,11 @@ async function duOperandExists(
  * the dispatcher finds. Mirrors Python's _listed_stat.
  */
 async function listedStat(
-  stat: (p: PathSpec) => Promise<unknown>,
+  stat: (p: PathSpec) => Promise<FileStat>,
   statPath: StatPath | undefined,
   cwd: PathSpec,
   path: PathSpec,
-): Promise<unknown> {
+): Promise<FileStat> {
   const gate = currentCaller().gate
   const named = PathSpec.fromStrPath(path.rawPath, undefined, cwd.virtual).virtual
   if (
@@ -612,12 +613,14 @@ async function duOperands(
   paths: PathSpec[],
   cwd: PathSpec | string,
   resolveGlob: (targets: PathSpec[]) => Promise<PathSpec[]>,
-  stat: (p: PathSpec) => Promise<unknown>,
+  stat: (p: PathSpec) => Promise<FileStat>,
   hasContent?: (p: PathSpec) => Promise<boolean>,
   statPath: StatPath | null = null,
   // An operand an --exclude pattern matches is dropped before it is stat'ed,
   // so a missing one is not reported either.
   excludes: readonly string[] = [],
+  // What the walk reads ahead, which asks for the operands' stats together.
+  reads?: SiblingReads,
 ): Promise<{ present: PathSpec[]; missing: [string, string, number][] }> {
   const targets = paths.length > 0 ? paths : [cwdSpec(cwd)]
   const resolved = await resolveGlob(targets)
@@ -630,14 +633,15 @@ async function duOperands(
       if (!excluded(excludes, p.rawPath)) missing.push([p.rawPath, posixPhrase('ENOENT'), 0])
     }
   }
-  for (const path of resolved) {
-    if (excluded(excludes, path.rawPath)) continue
+  const named = resolved.filter((p) => !excluded(excludes, p.rawPath))
+  const statOperand = reads?.stats(stat, named) ?? stat
+  for (const path of named) {
     // A missing path is the diagnostic, not an error to propagate. Any
     // other backend failure (403, a driver fault) is real and must surface
     // rather than being renamed "No such file or directory".
     let stattable = true
     try {
-      await stat(path)
+      await statOperand(path)
     } catch (err) {
       if ((err as { code?: string }).code === 'EACCES') {
         missing.push([path.rawPath, fsStrerror(err) ?? posixPhrase('EACCES'), present.length])
@@ -1140,7 +1144,7 @@ export async function duGeneric(
   paths: PathSpec[],
   ctx: Context,
   resolveGlob: (targets: PathSpec[]) => Promise<PathSpec[]>,
-  stat: (p: PathSpec) => Promise<unknown>,
+  stat: (p: PathSpec) => Promise<FileStat>,
   computeSize: ComputeSize,
   computeEntries: ComputeEntries,
   stopped?: () => readonly string[],
@@ -1149,6 +1153,8 @@ export async function duGeneric(
   inaccessible?: () => readonly (readonly [string, string | null])[],
   repeated?: (p: PathSpec) => boolean,
   times?: () => ReadonlyMap<string, string>,
+  // What the walk reads ahead.
+  reads?: SiblingReads,
 ): Promise<[ByteSource, IOResult]> {
   let refused: string[] = []
   if (flags.listed !== undefined) {
@@ -1181,6 +1187,7 @@ export async function duGeneric(
           (p) => duHasContent(computeEntries, p),
           vfsStatPath(ctx.vfs) ?? null,
           flags.excludes ?? [],
+          reads,
         )
       : { present: [], missing: [] }
   const out = await du(

@@ -128,6 +128,7 @@ async def cp(
             mkdir=mkdir,
         )
     links = links_of(ctx)
+    mounts = mounts_of(ctx)
     cwd = ctx.cwd.virtual
     return await generic_cp(
         resolved,
@@ -143,7 +144,7 @@ async def cp(
                 links,
                 ctx.vfs.dispatch,
                 cwd,
-                partial(serves, mounts_of(ctx), mount_root(ctx)),
+                partial(serves, mounts, mount_root(ctx)),
             )
             if links is not None and ctx.vfs is not None
             else None
@@ -154,6 +155,8 @@ async def cp(
             ctx.session.access() if ctx.session is not None else None
         ),
         cwd=cwd,
+        reads=files.reads_files,
+        concurrent_reads=mounts.concurrent_reads if mounts else None,
     )
 
 

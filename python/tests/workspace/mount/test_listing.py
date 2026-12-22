@@ -1101,19 +1101,16 @@ async def test_cached_prefix_stops_before_unproven_siblings():
 
 
 @pytest.mark.asyncio
-async def test_cached_walk_pauses_at_the_descendant_limit():
+async def test_a_cached_walk_comes_in_bounded_batches():
     tree = {"d": FileStat(name="d", type=FileType.DIRECTORY)}
     for i in range(4200):
         name = str(i)
         tree[f"d/{name}"] = FileStat(name=name, type=FileType.FILE)
     rows = 0
-    ends = []
     async for batch in stored_walk(tree):
         assert len(batch) <= 4096
         rows += len(batch)
-        ends.append(rows)
     assert rows == 4202
-    assert 4097 in ends
     assert [rel for rel, _ in batch] == [""]
 
 

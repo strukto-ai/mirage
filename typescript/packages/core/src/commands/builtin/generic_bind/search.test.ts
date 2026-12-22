@@ -309,6 +309,84 @@ class RemotePagedRAM extends PagedRAM {
   }
 }
 
+// Twin of test_a_search_past_one_walks_rows_lists_no_folder_again: more rows
+// than a walk holds, in folders of two files, are still named by the pages.
+it.each(['rg -l ada /tree', 'grep -rl ada /tree'])(
+  'lists no folder again past what a walk holds: %s',
+  async (line) => {
+    class ListedRAM extends RemotePagedRAM {
+      listed: string[] = []
+      override readdir(path: PathSpec): Promise<FileStat[]> {
+        this.listed.push(path.virtual)
+        return super.readdir(path)
+      }
+    }
+    const vfs = new ListedRAM()
+    vfs.walkLimit = -1
+    vfs.store.dirs.add('/tree')
+    const expected: string[] = []
+    for (let i = 0; i < WALK_ROWS / 2; i++) {
+      const folder = `/tree/${String(i).padStart(4, '0')}`
+      vfs.store.dirs.add(folder)
+      for (const name of ['a', 'b'])
+        vfs.store.files.set(`${folder}/${name}`, ENC.encode(i % 500 === 0 ? 'ada\n' : 'hay\n'))
+      if (i % 500 === 0) expected.push(`${folder}/a\n${folder}/b\n`)
+    }
+    expect(await run(vfs, line)).toEqual([expected.join(''), '', 0])
+    expect(vfs.listed.length).toBeLessThanOrEqual(2)
+  },
+)
+
+// Twin of test_a_search_reads_a_folder_past_an_ignored_one_whole.
+it('reads a folder past an ignored one whole', async () => {
+  class CountedRAM extends RemotePagedRAM {
+    trees: string[] = []
+    listed: string[] = []
+    override readTree(path: PathSpec): ReturnType<RAMVFS['readTree']> {
+      this.trees.push(path.virtual)
+      return super.readTree(path)
+    }
+    override readdir(path: PathSpec): Promise<FileStat[]> {
+      this.listed.push(path.virtual)
+      return super.readdir(path)
+    }
+  }
+  const vfs = tree(new CountedRAM(), '/tree/node_modules')
+  vfs.store.files.set('/tree/.ignore', ENC.encode('node_modules/\n'))
+  vfs.store.dirs.add('/tree/src')
+  for (let i = 0; i < 6; i++) {
+    vfs.store.dirs.add(`/tree/src/${String(i)}`)
+    vfs.store.files.set(`/tree/src/${String(i)}/a.md`, ENC.encode('ada\n'))
+  }
+  expect(await run(vfs, 'rg -l ada /tree | wc -l')).toEqual(['7\n', '', 0])
+  expect(vfs.trees).toContain('/tree/src')
+  expect(vfs.listed.filter((folder) => folder.startsWith('/tree/src'))).toEqual([])
+})
+
+// Twin of test_a_search_reads_ahead_no_file_it_leaves_out.
+it.each(['--exclude-dir=skip', "--include='*.md'", "--exclude='*.txt'"])(
+  'reads ahead no file %s leaves out',
+  async (options) => {
+    const vfs = new ReadManyRAM()
+    vfs.store.dirs.add('/tree')
+    for (const [folder, ext] of [
+      ['a', 'md'],
+      ['skip', 'txt'],
+      ['z', 'md'],
+    ] as const) {
+      vfs.store.dirs.add(`/tree/${folder}`)
+      for (let i = 0; i < 20; i++)
+        vfs.store.files.set(
+          `/tree/${folder}/${String(i).padStart(2, '0')}.${ext}`,
+          ENC.encode('ada\n'),
+        )
+    }
+    const [out] = await run(vfs, `grep -rl ${options} ada /tree | wc -l`)
+    expect(out.trim()).toBe('40')
+    expect(vfs.singles + vfs.batches.reduce((sum, n) => sum + n, 0)).toBe(40)
+  },
+)
+
 // `vfs` holding more than WALK_ROWS files at `skipped`, and /tree/z/a.
 // Mirrors _tree.
 function tree<T extends RAMVFS>(vfs: T, skipped: string): T {

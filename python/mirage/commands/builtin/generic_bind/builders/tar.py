@@ -110,7 +110,7 @@ async def tar(
         counts.append(len(found))
     parsed = matched(parsed, counts)
     dispatch = dispatch_of(ctx)
-    walk = walk_of(files, dispatch, "tar")
+    walk = walk_of(files, dispatch, "tar", mounts_of(ctx))
 
     async def set_attrs(path: PathSpec, fields: SetAttrFields) -> None:
         await files.set_attrs(path, fields)
@@ -145,6 +145,7 @@ async def tar(
         walk,
         is_dir_of(files),
         set_attrs=set_attrs,
+        reads=files.reads_files,
     )
 
 

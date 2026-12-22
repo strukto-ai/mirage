@@ -314,32 +314,6 @@ function settlesAt(rel: string, isDir: boolean): string {
 }
 
 /**
- * End a batch every `size` buffered descendants of any open level.
- * Each level consumes its own children immediately. Subtract them and
- * the starting position from the rows sent, modulo the batch size.
- */
-export function walkBoundary(size: number): (rel: string) => boolean {
-  const ancestors: number[] = []
-  let current = 0
-  let sent = 0
-  return (rel) => {
-    let depth = 0
-    for (let at = rel.indexOf('/'); at !== -1; at = rel.indexOf('/', at + 1)) depth++
-    while (depth > ancestors.length) {
-      ancestors.push(current)
-      current = sent
-    }
-    if (depth < ancestors.length) {
-      current = ancestors[depth] ?? 0
-      ancestors.length = depth
-    }
-    current = (current + 1) % size
-    sent = (sent + 1) % size
-    return ancestors.includes(sent)
-  }
-}
-
-/**
  * Build `walkTree` over one driver: the recursive listing `readTree` takes,
  * handed on as its pages arrive, in a walk's order (`walkKey`), a batch at a
  * time, so a walk that stops early lists no further. Rows are `readTree`'s: a
@@ -406,7 +380,6 @@ export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A,
     }
     const batchSize = 128
     let batch: [string, FileStat][] = []
-    const boundary = limit === undefined ? undefined : walkBoundary(batchSize)
     const settle = (reached: string | null): boolean => {
       for (
         let top = held[0];
@@ -418,7 +391,7 @@ export function makeWalkTree<A extends Accessor, C>(driver: ObjectStoreDriver<A,
         if (row.type === FileType.FILE && files.get(rel) !== row) continue
         files.delete(rel)
         batch.push([rel, row])
-        if (boundary?.(rel) === true || batch.length === batchSize) return true
+        if (batch.length === batchSize) return true
       }
       return limit === undefined && batch.length > 0
     }

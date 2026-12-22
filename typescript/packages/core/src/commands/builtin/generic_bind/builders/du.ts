@@ -19,6 +19,7 @@ import { IOResult } from '../../../../io/types.ts'
 import { respellOne } from '../../../../utils/path.ts'
 import { timeOf } from '../../utils/formatting.ts'
 import { stdinStream } from '../../utils/stream.ts'
+import { depthFirst, type Nested } from '../../utils/tree.ts'
 import {
   listsLocally,
   SiblingReads,
@@ -276,7 +277,7 @@ async function counted(
   return target
 }
 
-async function duWalk(
+async function* duWalk(
   walk: Walk,
   path: PathSpec,
   tally: DuTally,
@@ -284,21 +285,21 @@ async function duWalk(
   entries: [string, number][] | null,
   follow: Dereference | null,
   skip: ((virtual: string) => boolean) | null = null,
-): Promise<number> {
+): Nested<number> {
   let info
   try {
     info = await walk.stat(path)
   } catch (err) {
     accountForWalkError(err, path, tally)
-    return 0
+    return
   }
   if (follow !== null) {
     const row = await counted(follow, path, info, tally)
-    if (row === null) return 0
+    if (row === null) return
     info = row
   } else if (tally.counted !== null) {
     const key = `/${stripSlash(path.virtual)}`
-    if (tally.counted.has(key)) return 0
+    if (tally.counted.has(key)) return
     tally.counted.add(key)
   }
   if (tally.clock !== null) {
@@ -308,10 +309,11 @@ async function duWalk(
   if (info.type !== FileType.DIRECTORY) {
     const size = tally.measure(info)
     if (entries !== null) entries.push([`/${stripSlash(path.virtual)}`, size])
-    return size
+    yield size
+    return
   }
   tally.directories.push(path.virtual)
-  if (!scan.opens(path.virtual)) return 0
+  if (!scan.opens(path.virtual)) return
   if (follow?.countLinks === true) follow = follow.into(follow.links.resolve(path.virtual))
   const limit = scan.listingLimit(path.virtual)
   let children: string[]
@@ -319,15 +321,13 @@ async function duWalk(
     children = await (limit === null ? walk.readdir(path) : walk.readdir(path, false, limit))
   } catch (err) {
     accountForWalkError(err, path, tally)
-    return 0
+    return
   }
-  let total = 0
   for (const child of children) {
     if (!scan.spend(path.virtual)) break
     if (skip?.(child) === true) continue
-    total += await duWalk(walk, PathSpec.fromStrPath(child), tally, scan, entries, follow, skip)
+    yield duWalk(walk, PathSpec.fromStrPath(child), tally, scan, entries, follow, skip)
   }
-  return total
 }
 
 /**
@@ -359,12 +359,14 @@ async function walkOperand(
     tally.excludes.length === 0
       ? null
       : (virtual: string): boolean => skipped(tally.excludes, path, virtual)
-  let total = await duWalk(walk, path, tally, scan, entries, state, skip)
+  let total = 0
+  const operand = duWalk(walk, path, tally, scan, entries, state, skip)
+  for await (const size of depthFirst(operand)) total += size
   if (state !== null) {
     for (const [link, real] of state.waiting) {
-      if (!state.counted.has(real)) {
-        total += await duWalk(walk, link, tally, scan, entries, state.under(link), skip)
-      }
+      if (state.counted.has(real)) continue
+      const linked = duWalk(walk, link, tally, scan, entries, state.under(link), skip)
+      for await (const size of depthFirst(linked)) total += size
     }
   }
   for (const line of scan.stopped) {
@@ -436,56 +438,40 @@ const du: CommandFn = async (_accessor, paths, _texts, ctx) => {
       : null
   if (follow === null && !flags.asBool('count_links')) tally.counted = new Set()
   const mounts = mountsOf(ctx)
-  const ahead = (path: PathSpec): SiblingReads => {
-    // A walk that may pass over a folder, or enters one through a link, asks
-    // for each as it opens it.
-    const opensAll = !(
-      files.answers('read_tree') ||
-      follow !== null ||
-      tally.excludes.length > 0 ||
-      bound !== undefined ||
-      listsLocally(mounts, path)
-    )
-    return new SiblingReads(
-      opensAll ? mounts?.concurrentReads : undefined,
-      path.virtual,
-      null,
-      null,
-      files.signal,
-    )
-  }
-  const computeSize: ComputeSize = async (p) => {
-    const reads = ahead(p)
-    try {
-      return await walkSize(treeOf(files, listing, reads), tally, follow, p)
-    } finally {
-      await reads.close()
-    }
-  }
-  const computeEntries: ComputeEntries = async (p) => {
-    const reads = ahead(p)
-    try {
-      return await walkEntries(treeOf(files, listing, reads), tally, follow, p)
-    } finally {
-      await reads.close()
-    }
-  }
-
-  return duGeneric(
-    parsed,
-    paths,
-    ctx,
-    files.resolveGlob,
-    files.stat,
-    computeSize,
-    computeEntries,
-    () => tally.stopped,
-    () => tally.unreadable,
-    () => tally.directories,
-    () => tally.inaccessible,
-    follow === null ? (p) => tally.repeated(p) : (p) => follow.repeated(p),
-    () => tally.times,
+  const whole = files.answers('read_tree')
+  // A walk that may pass over a folder, or enters one through a link, asks for
+  // each as it opens it.
+  const opensAll = whole || !(follow !== null || tally.excludes.length > 0 || bound !== undefined)
+  const reads = new SiblingReads(
+    opensAll && !paths.some((path) => listsLocally(mounts, path))
+      ? mounts?.concurrentReads
+      : undefined,
+    { whole, signal: files.signal },
   )
+  const computeSize: ComputeSize = (p) => walkSize(treeOf(files, listing, reads), tally, follow, p)
+  const computeEntries: ComputeEntries = (p) =>
+    walkEntries(treeOf(files, listing, reads), tally, follow, p)
+
+  try {
+    return await duGeneric(
+      parsed,
+      paths,
+      ctx,
+      files.resolveGlob,
+      files.stat,
+      computeSize,
+      computeEntries,
+      () => tally.stopped,
+      () => tally.unreadable,
+      () => tally.directories,
+      () => tally.inaccessible,
+      follow === null ? (p) => tally.repeated(p) : (p) => follow.repeated(p),
+      () => tally.times,
+      reads,
+    )
+  } finally {
+    await reads.close()
+  }
 }
 
 export const BUILDER: GenericCommand = {

@@ -66,6 +66,8 @@ export async function runMv(
   stdin: ByteSource | null = null,
   // Refuses a source whose mount cannot condition the delete.
   checkUnlink?: (path: PathSpec) => void,
+  // Told the files the command is about to read, in order.
+  reads?: (files: readonly PathSpec[]) => void,
 ): Promise<CrossResult> {
   const flat = flatScopes(scopes)
   const stat = statOp(dispatch)
@@ -107,5 +109,7 @@ export async function runMv(
       ? undefined
       : (src: PathSpec, target: PathSpec) => renames(readerOf(vfs), mounts, src, target),
     mounts === undefined ? undefined : (p: string) => mounts.rootOf(p),
+    reads,
+    mounts?.concurrentReads,
   )
 }

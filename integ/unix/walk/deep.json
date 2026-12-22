@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {
+      "id": "walk_1000_directories_deep",
+      "seq": 16100282,
+      "targets": [
+        "ram"
+      ],
+      "command": "(p=$(printf '/d%.0s' $(seq 1000)) && cd /data && mkdir -p deep$p && echo needle | tee deep/a.txt > deep$p/f.txt; grep -rl needle deep | sort | wc -lc; rg -l needle deep | sort | wc -lc; find deep -name f.txt | wc -c; ls -R deep | wc -lc; du --apparent-size -a deep | wc -l; tree deep | tail -1; tree -J deep | tail -4; tree --prune -P f.txt deep | tail -1; diff -r deep/d deep | wc -lc; getfattr -R deep; rm -rv deep | wc -l; ls -d deep)",
+      "expect": {
+        "exit": 2,
+        "stdout": "      2    2022\n      2    2022\n2011\n   3003 1010018\n1003\n1001 directories, 2 files\n  ]}\n,\n  {\"type\":\"report\",\"directories\":1001,\"files\":2}\n]\n1001 directories, 1 file\n      3    4054\n1003\n",
+        "stderr": "ls: cannot access 'deep': No such file or directory\n"
+      }
+    }
+  ]
+}

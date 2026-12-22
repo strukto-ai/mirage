@@ -23,7 +23,11 @@ from mirage.commands.builtin.utils.links import LinkResolver
 from mirage.commands.builtin.utils.operands import normalized_read
 from mirage.commands.builtin.utils.paths import descendant_path
 from mirage.commands.builtin.utils.stream import stdin_stream
-from mirage.commands.builtin.utils.tree import before_full_walk
+from mirage.commands.builtin.utils.tree import (
+    Nested,
+    before_full_walk,
+    depth_first,
+)
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import eloop, enoent, fs_strerror, is_unopened
 from mirage.errors.render import fs_error_line
@@ -432,7 +436,7 @@ async def walked(
 
     async def below(
         stat: StatFn, readdir: ReaddirFn, root: PathSpec, directory: PathSpec
-    ) -> AsyncIterator[PathSpec]:
+    ) -> Nested[PathSpec]:
         try:
             names = sorted(await readdir(directory))
         except FS_ERRORS as exc:
@@ -441,8 +445,7 @@ async def walked(
         for name in names:
             child = descendant_path(root, name.rstrip("/"))
             if await _is_directory(stat, child):
-                async for found in below(stat, readdir, root, child):
-                    yield found
+                yield below(stat, readdir, root, child)
             else:
                 yield child
 
@@ -456,7 +459,7 @@ async def walked(
         ):
             yield path, False
             continue
-        async for found in below(stat, readdir, path, path):
+        async for found in depth_first(below(stat, readdir, path, path)):
             yield found, True
 
 

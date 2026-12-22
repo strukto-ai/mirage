@@ -24,7 +24,11 @@ from mirage.commands.builtin.utils.stream import (
     stdin_stat,
     stdin_stream,
 )
-from mirage.commands.builtin.utils.tree import before_full_walk
+from mirage.commands.builtin.utils.tree import (
+    Nested,
+    before_full_walk,
+    depth_first,
+)
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.compile import compile_spec
@@ -752,8 +756,9 @@ async def _diff_dirs(
     absent: Absent = PRESENT,
     above: tuple[tuple[str, ...], tuple[str, ...]] = ((), ()),
     start: str | None = None,
-) -> bool:
-    """Compare two directories, one of which -N may read as empty.
+) -> Nested[bool]:
+    """Compare two directories, one of which -N may read as empty, and
+    yield whether each pair in them differed.
 
     Without -r only their own entries are compared: a directory on both
     sides, or one -N reads as empty on the other, is named as common and
@@ -773,9 +778,6 @@ async def _diff_dirs(
             to.
         start (str | None): the -S name the operands' own entries start
             at; the directories below them are compared whole.
-
-    Returns:
-        bool: whether any pair differed.
     """
     flags = walk.flags
     real = walk.real
@@ -791,17 +793,16 @@ async def _diff_dirs(
     names_b = await _entries(walk, dir_b, absent[1], start)
     left = _name(dir_a).rstrip("/")
     right = _name(dir_b).rstrip("/")
-    differ = False
     for name_a, name_b in _paired(names_a, names_b, flags.ignore_name_case):
         in_a = name_a is not None
         in_b = name_b is not None
         if name_b is None and not flags.new_file:
             parts.append(f"Only in {left}: {name_a}\n".encode())
-            differ = True
+            yield True
             continue
         if name_a is None and not flags.new_first:
             parts.append(f"Only in {right}: {name_b}\n".encode())
-            differ = True
+            yield True
             continue
         child_a = _child_spec(dir_a, name_a or name_b or "")
         child_b = _child_spec(dir_b, name_b or name_a or "")
@@ -827,7 +828,7 @@ async def _diff_dirs(
             said, changed = _link_pair(walk, (child_a, child_b), texts, peers)
             if said is not None:
                 parts.append(said)
-            differ = differ or changed
+            yield changed
             continue
         row_a = await _entry_row(walk, child_a) if in_a else None
         row_b = await _entry_row(walk, child_b) if in_b else None
@@ -856,17 +857,14 @@ async def _diff_dirs(
                     f"diff: {named}: recursive directory loop\n".encode()
                 )
                 continue
-            changed = await _diff_dirs(
-                child_a, child_b, walk, parts, gone, opened
-            )
-            differ = differ or changed
+            yield _diff_dirs(child_a, child_b, walk, parts, gone, opened)
         elif not a_dir and not b_dir:
             result = await _diff_pair(child_a, child_b, walk, gone)
             body = result.output
             walk.status = max(walk.status, result.status)
             if result.stderr:
                 walk.trouble.extend(result.stderr)
-            differ = differ or result.outcome == "different"
+            yield result.outcome == "different"
             # Side by side shows an equal pair's common lines too, so its
             # header comes with every pair the lines are not suppressed for.
             if not flags.options.brief and (
@@ -885,7 +883,7 @@ async def _diff_dirs(
             parts.extend(body)
         else:
             assert row_a is not None and row_b is not None
-            differ = True
+            yield True
             parts.append(
                 _mismatch(
                     walk,
@@ -893,7 +891,6 @@ async def _diff_dirs(
                     (_kind_name(row_a), _kind_name(row_b)),
                 )
             )
-    return differ
 
 
 async def _operand_row(
@@ -1223,14 +1220,18 @@ async def _compare(
                     await before_full_walk(dispatch, path, "diff", exit_code=2)
             output: list[ByteSource] = []
             try:
-                differ = await _diff_dirs(
-                    paths[0],
-                    paths[1],
-                    walk,
-                    output,
-                    absent,
-                    start=flags.starting_file,
-                )
+                differ = False
+                async for changed in depth_first(
+                    _diff_dirs(
+                        paths[0],
+                        paths[1],
+                        walk,
+                        output,
+                        absent,
+                        start=flags.starting_file,
+                    )
+                ):
+                    differ = differ or changed
             except BaseException:
                 await settle(owned_task(_close_parts(output)))
                 raise

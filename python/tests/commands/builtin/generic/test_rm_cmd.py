@@ -101,6 +101,29 @@ async def test_remove_tree_skips_a_child_gone_before_its_stat():
     assert calls == [("rmdir", "/t/inner")]
 
 
+@pytest.mark.asyncio
+async def test_remove_tree_goes_deeper_than_the_stack():
+    calls: list[tuple[str, str]] = []
+    deepest = "/t" + "/d" * 1100
+    ops = _tree_ops(calls)
+
+    async def readdir(path):
+        return [] if path.virtual == deepest else [f"{path.virtual}/d"]
+
+    async def stat(path):
+        return FileStat(name=path.virtual, type=FileType.DIRECTORY)
+
+    removed, failures = await remove_tree(
+        _spec("/t"),
+        **{**ops, "readdir": readdir, "stat": stat},
+        mounts=None,
+        force=False,
+    )
+    assert failures == []
+    assert len(removed) == 1101
+    assert (calls[0], calls[-1]) == (("rmdir", deepest), ("rmdir", "/t"))
+
+
 def test_rm_d(env):
     env.run("mkdir /data/emptydir")
     env.run("rm -d /data/emptydir")

@@ -14,6 +14,7 @@
 
 import { readdirOp } from '../../../../commands/builtin/generic/crossmount/utils.ts'
 import { dispatchedReadTree, treeWalk, WalkBudget, type WalkCall } from '../../../planner/walk.ts'
+import { depthFirst, type Nested } from '../../../../commands/builtin/utils/tree.ts'
 import { specOf } from '../../../../commands/spec/builtins.ts'
 import { FlagView } from '../../../../commands/spec/flag_view.ts'
 import { parseCommand, parseToKwargs } from '../../../../commands/spec/parser.ts'
@@ -88,7 +89,7 @@ function escaped(name: string): number[] {
   return out
 }
 
-async function walk(
+async function* walk(
   dispatch: DispatchFn,
   calls: [WalkCall<string[]>, WalkCall<FileStat>],
   links: NamespaceLinks,
@@ -98,9 +99,9 @@ async function walk(
   deref: boolean,
   budget: WalkBudget,
   home: string | null = null,
-): Promise<[PathSpec, string][]> {
+): Nested<[PathSpec, string]> {
   const [readdir, lstat] = calls
-  const entries: [PathSpec, string][] = [[path, shown]]
+  yield [path, shown]
   let stat: unknown
   try {
     stat = await lstat(path)
@@ -109,15 +110,15 @@ async function walk(
     }
   } catch (err) {
     const code = classify(err)
-    if (code === 'ENOENT' || code === 'ENOTDIR') return entries
+    if (code === 'ENOENT' || code === 'ENOTDIR') return
     throw err
   }
-  if (!(stat instanceof FileStat) || stat.type !== FileType.DIRECTORY) return entries
+  if (!(stat instanceof FileStat) || stat.type !== FileType.DIRECTORY) return
   const here = links.follow(path.virtual)
   // A directory a link leads onto another mount is reported, not listed, as
   // nftw stays on the operand's device.
-  if (home !== null && budget.mounts?.rootOf(here) !== home) return entries
-  if (!budget.opens(here)) return entries
+  if (home !== null && budget.mounts?.rootOf(here) !== home) return
+  if (!budget.opens(here)) return
   const limit = budget.listingLimit(here)
   const children = await (limit === null ? readdir(path) : readdir(path, false, limit))
   for (const child of children) {
@@ -126,21 +127,18 @@ async function walk(
     const name = bare.slice(bare.lastIndexOf('/') + 1)
     if (home !== null && budget.mounts?.rootOf(`${rstripSlash(here)}/${name}`) !== home) continue
     const below = `${rstripSlash(shown)}/${name}`
-    entries.push(
-      ...(await walk(
-        dispatch,
-        calls,
-        links,
-        PathSpec.fromStrPath(bare),
-        below,
-        logical,
-        logical,
-        budget,
-        home,
-      )),
+    yield walk(
+      dispatch,
+      calls,
+      links,
+      PathSpec.fromStrPath(bare),
+      below,
+      logical,
+      logical,
+      budget,
+      home,
     )
   }
-  return entries
 }
 
 interface Wanted {
@@ -279,19 +277,23 @@ export async function handleGetfattr(
   for (const target of targets) {
     const typed = target.rawPath
     const budget = new WalkBudget(target, mounts)
-    const entries = fl.asBool('recursive')
-      ? await walk(
-          dispatch,
-          calls,
-          links,
-          target,
-          typed,
-          fl.asBool('logical'),
-          !fl.asBool('physical'),
-          budget,
-          fl.asBool('one_file_system') ? mounts.rootOf(links.follow(target.virtual)) : null,
-        )
-      : ([[target, typed]] as [PathSpec, string][])
+    let entries: [PathSpec, string][] = [[target, typed]]
+    if (fl.asBool('recursive')) {
+      const home = fl.asBool('one_file_system') ? mounts.rootOf(links.follow(target.virtual)) : null
+      const below = walk(
+        dispatch,
+        calls,
+        links,
+        target,
+        typed,
+        fl.asBool('logical'),
+        !fl.asBool('physical'),
+        budget,
+        home,
+      )
+      entries = []
+      for await (const entry of depthFirst(below)) entries.push(entry)
+    }
     for (const [path, label] of entries) {
       const header = !absolute && label.startsWith('/') ? label.replace(/^\/+/, '') || '.' : label
       let block: Uint8Array

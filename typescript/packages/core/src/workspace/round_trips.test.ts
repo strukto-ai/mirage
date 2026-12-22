@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
+import { MissingPathError } from '../errors/fs.ts'
 import type { ByteSource } from '../io/types.ts'
 import {
   type FileEntry,
@@ -191,8 +192,15 @@ const CASES: [line: string, cwd: string, listed: Waited, trees: Waited, searched
   ['du -s /m', '/', [9, 50], [2, 2], [2, 2]],
   ['ls -R /m', '/', [8, 49], [1, 1], [1, 1]],
   ['ls -Rr /m', '/', [49, 49], [1, 1], [1, 1]],
-  ['ls -R /m/a00 /m/a01', '/', [4, 8], [2, 2], [2, 2]],
-  ['tree /m/a00 /m/a01', '/', [8, 10], [4, 4], [4, 4]],
+  ['ls -R /m/a00 /m/a01', '/', [4, 8], [1, 2], [1, 2]],
+  ['tree /m/a00 /m/a01', '/', [4, 10], [2, 4], [2, 4]],
+  ['tree -L 1 /m/a00 /m/a01 /m/a02', '/', [2, 6], [2, 6], [2, 6]],
+  ['find /m -name x0 -prune -o -print', '/', [8, 38], [8, 38], [8, 38]],
+  ['find . -name x0 -prune -o -print', '/m', [9, 39], [9, 39], [9, 39]],
+  ['find /m -name prompt.md -print0', '/', [9, 50], [2, 2], [2, 2]],
+  ['find /m -name prompt.md -quit', '/', [5, 5], [3, 3], [3, 3]],
+  ['find /m/* -name prompt.md', '/', [8, 49], [5, 13], [5, 13]],
+  ['du -s /m/*', '/', [8, 49], [4, 13], [4, 13]],
   ['cat /m/*/automations/x0/config.json', '/', [6, 25], [6, 25], [6, 25]],
   ['ls /m/*/automations/x0/config.json', '/', [6, 25], [6, 25], [6, 25]],
   ['sort /m/*/AGENT.md', '/', [5, 25], [5, 25], [5, 25]],
@@ -229,6 +237,130 @@ it.each(CASES)('%s in %s waits for its mount no more than it must', async (...ro
   }
   expect(waited).toEqual([listed, trees, searched])
 })
+
+// A copy or an archive knows every file it reads once its walk is done, so they
+// are read together whatever folder each is in. `-n` may leave some at the
+// source, so it reads each as it comes to it.
+it.each<[line: string, listed: Waited, trees: Waited]>([
+  ['cp -r /m/a00 /out', [7, 11], [4, 8]],
+  ['cp -rn /m/a00 /out', [11, 11], [8, 8]],
+  [
+    'cp /m/a00/AGENT.md /m/a00/automations/x0/prompt.md /m/a01/automations/x1/config.json /tmp',
+    [4, 6],
+    [4, 6],
+  ],
+  ['mv /m/a00 /out', [7, 11], [4, 8]],
+  ['tar -cf /out.tar /m/a00', [6, 11], [4, 8]],
+  ['tar -cf /out.tar --exclude=prompt.md /m/a00', [6, 9], [4, 6]],
+  ['zip -qr /out.zip /m/a00', [6, 11], [4, 8]],
+])('%s reads its files together', async (line, listed, trees) => {
+  const made: Map<string, string>[] = []
+  const waited: Waited[] = []
+  const plainMount = new RAMVFS()
+  fill(plainMount)
+  for (const vfs of [plainMount, new Listed(), new Trees()]) {
+    const root = new RAMVFS()
+    const ws = new Workspace({ '/': [root, MountMode.WRITE], '/m': [vfs, MountMode.WRITE] })
+    try {
+      const out = await ws.shell(`mkdir -p /tmp && ${line}`)
+      expect(out.exitCode, DEC.decode(out.stderr)).toBe(0)
+      if (vfs instanceof Rounds) waited.push([vfs.rounds, vfs.calls.length])
+      const unpacked = await ws.shell(
+        'mkdir /x && cd /x && for f in /out.*; do case $f in' +
+          ' *.tar) tar -xf $f ;; *.zip) unzip -q $f ;; esac; done',
+      )
+      expect(unpacked.exitCode, DEC.decode(unpacked.stderr)).toBe(0)
+    } finally {
+      await ws.close()
+    }
+    made.push(
+      new Map(
+        [...root.store.files]
+          .filter(([name]) => !name.startsWith('/out.'))
+          .map(([name, data]) => [name, DEC.decode(data)]),
+      ),
+    )
+  }
+  expect(made[0]?.size).toBeGreaterThan(0)
+  expect(made[1]).toEqual(made[0])
+  expect(made[2]).toEqual(made[0])
+  expect(waited).toEqual([listed, trees])
+})
+
+// A source that is the destination itself, or one its own mount renames, is not
+// among the files the line copies.
+it.each([
+  ['cp /a/a01/automations/x0/prompt.md /b/a00/AGENT.md /b/a00', 1],
+  ['rm /b/a00/AGENT.md && mv /a/a01/automations/x0/prompt.md /b/a01/AGENT.md /b/a00', 0],
+])('%s reads no file that stays on its mount', async (line, exitCode) => {
+  const [source, target] = [new Rounds(), new Rounds()]
+  const ws = new Workspace({ '/a': [source, MountMode.WRITE], '/b': [target, MountMode.WRITE] })
+  try {
+    const out = await ws.shell(line)
+    expect(out.exitCode, DEC.decode(out.stderr)).toBe(exitCode)
+  } finally {
+    await ws.close()
+  }
+  expect(source.calls).toContain('read /a/a01/automations/x0/prompt.md')
+  expect(target.calls.filter((call) => call.startsWith('read '))).toEqual([])
+})
+
+it('leaves out of a search a folder nested past the stack', async () => {
+  const vfs = new Trees()
+  let folder = '/deep'
+  for (let depth = 0; depth < 1100; depth++) {
+    vfs.store.dirs.add(folder)
+    folder += '/d'
+  }
+  vfs.store.dirs.add(folder)
+  vfs.store.files.set(`${folder}/prompt.md`, new TextEncoder().encode('needle\n'))
+  expect(await ran(vfs, "grep -rl --exclude-dir=deep 'needle a00 x0' /m")).toEqual([
+    0,
+    '/m/a00/automations/x0/prompt.md\n',
+    '',
+  ])
+})
+
+it('reads no operand an archive excludes', async () => {
+  const kept = AGENTS.slice(0, 3).map((agent) => `${agent}/automations/x0/config.json`)
+  const [first = '', ...rest] = kept
+  const line = `tar -cf - --exclude=AGENT.md ${first} a00/AGENT.md ${rest.join(' ')} | tar -t`
+  const vfs = new Rounds()
+  expect(await ran(vfs, line, '/m')).toEqual(await plain(line, '/m'))
+  expect(vfs.calls.filter((call) => call.startsWith('read '))).toEqual(
+    kept.map((name) => `read /m/${name}`),
+  )
+})
+
+it.each([Listed, Trees])('lists no start point find prunes (%o)', async (Kind) => {
+  const line = 'find /m/a00 /m/a01 /m/a02 -name a01 -prune -o -print'
+  const vfs = new Kind()
+  expect(await ran(vfs, line)).toEqual(await plain(line, '/'))
+  expect(vfs.calls.some((call) => call.endsWith(' /m/a02'))).toBe(true)
+  expect(vfs.calls.filter((call) => call.includes('/m/a01'))).toEqual(['stat /m/a01'])
+})
+
+/** The same mount, whose walks stop after five entries. */
+class Limited extends Rounds {
+  override readonly walkLimit = 5
+  readonly limits: (number | undefined)[] = []
+  override async readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
+    this.limits.push(handed?.limit)
+    await this.trip('readTree', path)
+    return super.readTree(path, handed)
+  }
+}
+
+it.each(['du -s', 'ls -R', 'tree', 'find'])(
+  '%s asks for no more ahead of itself than a limited walk reads',
+  async (command) => {
+    const vfs = new Limited()
+    const [, , stderr] = await ran(vfs, `${command} /m/a00 /m/a01 /m/a02`)
+    expect(stderr).toContain('stopped after 5 files')
+    expect(vfs.limits.length).toBeGreaterThan(0)
+    expect(Math.max(...vfs.limits.map((limit) => limit ?? Infinity))).toBeLessThanOrEqual(6)
+  },
+)
 
 it.each(['find /m', 'tree /m', 'du -s /m', 'ls -R /m', 'rg x /m'])(
   '%s asks for each folder once',
@@ -312,6 +444,29 @@ class Batched extends Rounds {
   }
 }
 
+/** The same mount, whose batch says which operands are not there. */
+class Reported extends Trees {
+  override async *readMany(
+    paths: readonly PathSpec[],
+  ): AsyncGenerator<FileRead | MissingPathError> {
+    const [first] = paths
+    if (first !== undefined) await this.trip('readMany', first)
+    for (const path of paths) if (path.virtual === '/m/gone') yield new MissingPathError(path)
+  }
+}
+
+it.each(['ls -R /m/a00 /m/gone /m/a01', 'ls -R /m/gone /m/a00'])(
+  '%s lists the operands beside a missing one',
+  async (line) => {
+    const vfs = new Reported()
+    const expected = await plain(line, '/')
+    expect(expected[0]).toBe(2)
+    expect(expected[1]).toContain('/m/a00/automations/x1:')
+    expect(await ran(vfs, line)).toEqual(expected)
+    expect(vfs.calls[0]).toMatch(/^readMany /)
+  },
+)
+
 // How many batches and single reads each line makes: none before its options
 // hold, nor of a file it may leave alone. Into a pipe its reader may close, the
 // first file is read on its own and the next ahead of it.
@@ -368,3 +523,84 @@ it.each(['comm', 'diff', 'paste', 'sort', "awk '{print}'"])(
     expect(vfs.calls.filter((call) => call.startsWith('read '))).toHaveLength(2)
   },
 )
+
+// Another mount has its own limits, and may be slower: nothing of it is asked
+// for before the walk comes to it.
+it.each([
+  ['listed', Listed],
+  ['trees', Trees],
+])('reads a tree ahead on the mount it is on: %s', async (_name, Kind) => {
+  const [near, far] = [new Kind(), new Kind()]
+  const asked: string[] = []
+  for (const vfs of [near, far]) {
+    const push = vfs.calls.push.bind(vfs.calls)
+    vfs.calls.push = (...calls) => {
+      asked.push(...calls.map((call) => (call.split(' ')[1] ?? '').split('/')[1] ?? ''))
+      return push(...calls)
+    }
+  }
+  const ws = new Workspace({ '/near': [near, MountMode.READ], '/far': [far, MountMode.READ] })
+  try {
+    const out = await ws.shell('tree /near/a00 /near/a01 /far/a02 /far/a03')
+    expect(out.exitCode).toBe(0)
+  } finally {
+    await ws.close()
+  }
+  expect(asked).toEqual([...asked].sort().reverse())
+  expect(new Set(asked)).toEqual(new Set(['near', 'far']))
+})
+
+/** The same mount, copying nothing by itself. */
+class NoCopy extends Rounds {
+  override readonly copy = undefined as never
+}
+
+it.each([
+  ['a mount that copies', Rounds, false],
+  ['a mount that does not', NoCopy, true],
+])('reads ahead for a copy only what no mount copies: %s', async (_name, Kind, ahead) => {
+  const [near, far] = [new Rounds(), new Kind()]
+  far.store.dirs.add('/to')
+  const ws = new Workspace({ '/near': [near, MountMode.WRITE], '/far': [far, MountMode.WRITE] })
+  try {
+    const out = await ws.shell(
+      'cp /near/a00/AGENT.md /far/a01/automations/x0/config.json' +
+        ' /far/a01/automations/x0/prompt.md /far/to',
+    )
+    expect(out.exitCode).toBe(0)
+  } finally {
+    await ws.close()
+  }
+  expect(near.calls).toContain('read /near/a00/AGENT.md')
+  const first = far.calls.findIndex((call) => call.startsWith('read '))
+  const wanted = ['config.json', 'prompt.md'].map((name) => `read /far/a01/automations/x0/${name}`)
+  expect(far.calls.filter((call) => call.startsWith('read '))).toEqual(ahead ? wanted : [])
+  // Side by side, before the first copy is made.
+  if (ahead) expect(far.calls.slice(first, first + 2)).toEqual(wanted)
+})
+
+// --ignore-file's rules are in hand before the walk, so a file they leave out
+// is not fetched. One an .ignore below brings back is still searched.
+it.each([
+  ['rounds', Rounds, false],
+  ['rounds', Rounds, true],
+  ['trees', Trees, false],
+  ['trees', Trees, true],
+])('fetches no file its ignore file names: %s, brought back %s', async (_name, Kind, back) => {
+  const [vfs, rules] = [new Kind(), new RAMVFS()]
+  rules.store.files.set('/skip', ENC.encode('prompt.md\n'))
+  if (back) vfs.store.files.set('/a03/.ignore', ENC.encode('!prompt.md\n'))
+  const ws = new Workspace({ '/m': [vfs, MountMode.READ], '/rules': [rules, MountMode.READ] })
+  let found: string[]
+  try {
+    const out = await ws.shell('rg -l --sort path --ignore-file /rules/skip needle /m')
+    found = DEC.decode(out.stdout).split('\n').filter(Boolean)
+  } finally {
+    await ws.close()
+  }
+  const kept = [0, 1].map((i) => `/m/a03/automations/x${String(i)}/prompt.md`)
+  expect(found).toEqual(back ? kept : [])
+  expect(new Set(vfs.calls.filter((call) => call.endsWith('/prompt.md')))).toEqual(
+    new Set(found.map((path) => `read ${path}`)),
+  )
+})

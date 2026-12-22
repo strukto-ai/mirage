@@ -24,7 +24,7 @@ import { type WalkDeclinedError, WalkLimitError } from '../../errors/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
-import { type LinkView, type MountView, WalkRows } from '../../view/types.ts'
+import { type LinkView, type MountRoot, type MountView, WalkRows } from '../../view/types.ts'
 import { CycleError } from '../../utils/path.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
 import { LISTINGS_HELD, WALK_ROWS } from './constants.ts'
@@ -433,32 +433,52 @@ function needsMore(bound: number | undefined, limit: number | undefined): boolea
   return bound !== undefined && (limit === undefined || limit > bound)
 }
 
+/** Where a walk is: which operand it is in, and the directory. */
+interface Place {
+  run: number
+  virtual: string
+}
+
 /**
  * The listings a walk in name order reads ahead of itself: the directories
  * it has met and not opened yet, asked in the order it opens them, as many at
  * a time as their mount reads at once. A listing read ahead names more of
- * them, so the window runs on into the levels below. A directory the walk
- * passes over after all (an ignore file named it) costs a listing it does not
- * use, and the window moves past it: the listing the walk opens next goes out
- * beside those, so a slow one it does not need never holds it up, and the
- * mount reads one more at once until it ends. One walk owns every outstanding
- * read, including on early exit.
+ * them, so the window runs on into the levels below, and past an operand's
+ * last one into the operands after it. A directory the walk passes over after
+ * all (an ignore file named it) costs a listing it does not use, and the
+ * window moves past it: the listing the walk opens next goes out beside
+ * those, so a slow one it does not need never holds it up, and the mount reads
+ * one more at once until it ends. One walk owns every outstanding read,
+ * including on early exit.
  *
  * `width` is how many listings the mount serving a path reads at once,
- * undefined to read none ahead; `root` the walked directory, whose entries
- * are the first level (`begin` moves on to another operand); `maxDepth` the
- * last level the walk shows, whose directories it does not open; `enters`
- * whether the walk opens a directory it meets, by name; `signal` the line's
- * abort. Mirrors Python's `SiblingReads`.
+ * undefined to read none ahead; `operands` the directories the line names, in
+ * the order the walk takes them (one inside an earlier one is left to the
+ * walk, and one missing here is added as it is opened); `maxDepth` the last
+ * level the walk shows, whose directories it does not open; `enters` whether
+ * the walk opens a directory it meets, by the directory's virtual path and its
+ * row; `whole` that the walk reads each operand as one subtree (`subtree`), so
+ * it is those that are read ahead; `signal` the line's abort. Mirrors Python's
+ * `SiblingReads`.
  */
 export class SiblingReads {
-  readonly pending = new Map<string, Promise<LevelOutcome>>()
-  // By component, as the walk opens them, a directory after the one holding it
-  // and before that one's next sibling; the one it opens next is last.
-  private readonly met: [virtual: string, remainingDepth: number | undefined][] = []
-  private at = ''
+  readonly operands: PathSpec[] = []
+  readonly whole: boolean
+  readonly pending = new Map<string, { place: Place; answer: Promise<LevelOutcome> }>()
+  // By operand, then by component, as the walk opens them, a directory after
+  // the one holding it and before that one's next sibling; the one it opens
+  // next is last. An operand has no depth of its own and takes the last one's.
+  private readonly met: { place: Place; remainingDepth: number | undefined }[] = []
+  private readonly runs = new Map<string, number>()
+  private at: Place = { run: 0, virtual: '' }
   private limit: number | undefined
+  private depth: number | undefined
+  // How many subtrees to hold: one until it answers, then twice as many.
+  private room = 1
   private readonly running = new Set<Promise<LevelOutcome>>()
+  private readonly maxDepth: number | null
+  readonly enters: ((virtual: string, row: FileStat) => boolean) | null
+  private readonly signal: AbortSignal | undefined
   private stop = new AbortController()
   private stopped: AbortSignal | undefined
   // Whom the reads ahead are made as, null where a runtime cannot tell which
@@ -466,21 +486,73 @@ export class SiblingReads {
   private caller: Caller | null = null
 
   constructor(
-    private readonly width: ((path: string) => number) | undefined,
-    private root = '/',
-    private readonly maxDepth: number | null = null,
-    private readonly enters: ((name: string) => boolean) | null = null,
-    private readonly signal?: AbortSignal,
+    readonly width: ((path: string) => number) | undefined,
+    options: {
+      operands?: readonly PathSpec[]
+      maxDepth?: number | null
+      enters?: ((virtual: string, row: FileStat) => boolean) | null
+      whole?: boolean
+      signal?: AbortSignal | undefined
+    } = {},
   ) {
-    if (width !== undefined) this.stopped = mergeSignals(signal, this.stop.signal)
+    this.maxDepth = options.maxDepth ?? null
+    this.enters = options.enters ?? null
+    this.whole = options.whole ?? false
+    this.signal = options.signal
+    if (width !== undefined) this.stopped = mergeSignals(this.signal, this.stop.signal)
+    for (const operand of options.operands ?? []) this.add(operand)
   }
 
-  /** Go on to another operand, letting go of what the last walk read ahead and did not open. */
-  async begin(root: string): Promise<void> {
-    await this.close()
-    this.stop = new AbortController()
-    this.stopped = mergeSignals(this.signal, this.stop.signal)
-    this.root = root
+  /**
+   * `stat` for a line's operands, asked a window at a time: each is answered,
+   * or its failure raised, when the command comes to it. The directories among
+   * them are the operands read ahead, less those `opens` says the walk leaves
+   * closed, by virtual path and row. A window ends where another mount serves
+   * the next operand, by `rootOf`, since that one has its own limit and may be
+   * slower to answer.
+   */
+  stats<S extends FileStat | null>(
+    stat: (path: PathSpec) => Promise<S>,
+    paths: readonly PathSpec[],
+    opens: ((virtual: string, row: FileStat) => boolean) | null = null,
+    rootOf?: MountRoot,
+  ): (path: PathSpec) => Promise<S> {
+    const width = this.width
+    if (width === undefined || paths.length < 2) return stat
+    // By identity: `a` and `a/` name one path and stat apart.
+    const places = new Map(paths.map((path, place) => [path, place]))
+    const held = new Map<PathSpec, PromiseSettledResult<S>>()
+    let asked = 0
+    return async (path) => {
+      const place = places.get(path) ?? -1
+      if (place >= asked) {
+        let batch = paths.slice(place, place + Math.floor(width(path.virtual)))
+        if (rootOf !== undefined) {
+          const root = rootOf(path.virtual)
+          const other = batch.findIndex((each) => rootOf(each.virtual) !== root)
+          if (other >= 0) batch = batch.slice(0, other)
+        }
+        asked = place + batch.length
+        const rows = await Promise.allSettled(batch.map((each) => stat(each)))
+        batch.forEach((each, index) => {
+          const row = rows[index]
+          if (row === undefined) return
+          held.set(each, row)
+          if (
+            row.status === 'fulfilled' &&
+            row.value?.type === FileType.DIRECTORY &&
+            answerable(each) &&
+            (opens === null || opens(each.virtual, row.value))
+          )
+            this.add(each)
+        })
+      }
+      const row = held.get(path)
+      if (row === undefined) return stat(path)
+      held.delete(path)
+      if (row.status === 'rejected') throw row.reason
+      return row.value
+    }
   }
 
   /** One level of `path`, read ahead or read now, with the directories after it asked for beside it. */
@@ -490,21 +562,56 @@ export class SiblingReads {
     limit: number | undefined,
     remainingDepth: number | undefined,
   ): Promise<DirectoryLevel> {
-    if (this.width === undefined) return level(readTree, path, limit, remainingDepth)
-    this.stopped?.throwIfAborted()
-    const virtual = rstripSlash(path.virtual) || '/'
-    this.at = virtual
+    if (this.width === undefined || this.whole) return level(readTree, path, limit, remainingDepth)
+    const place = this.enter(path)
     this.limit = limit
-    if (asyncContextIsolatesTasks) {
-      const caller = currentCaller()
-      // A shared caller stack would expose the walk signal to unrelated operations.
-      const fileSignal = mergeSignals(caller.fileSignal, this.stopped)
-      this.caller = fileSignal === undefined ? caller : { ...caller, fileSignal }
-    }
-    let ready = this.pending.get(virtual)
-    if (ready === undefined) ready = this.ask(readTree, path, remainingDepth, false)
-    else this.pending.delete(virtual)
+    if (this.runs.has(place.virtual)) this.depth = remainingDepth
+    const ready =
+      this.pending.get(keyOf(place))?.answer ??
+      this.ask(readTree, place, path, remainingDepth, false)
+    this.pending.delete(keyOf(place))
     this.fill(readTree)
+    return this.settled(ready)
+  }
+
+  /** Everything below `path`, read ahead or read now, with the operands after it asked for beside it. */
+  async subtree(
+    readTree: ReadTree,
+    path: PathSpec,
+    limit: number | undefined,
+  ): Promise<Map<string, FileStat> | null> {
+    const ahead = await this.ahead(readTree, path, limit)
+    if (ahead === null) return readTree(path, limit)
+    this.pending.delete(keyOf(this.enter(path)))
+    this.fill(readTree)
+    return ahead
+  }
+
+  /**
+   * What was read ahead below `path`, kept for `subtree`, with the operands
+   * after it asked for; null where nothing was, or the read declined.
+   */
+  async ahead(
+    readTree: ReadTree,
+    path: PathSpec,
+    limit: number | undefined,
+  ): Promise<Map<string, FileStat> | null> {
+    if (this.width === undefined || !this.whole) return null
+    const key = keyOf(this.enter(path))
+    this.limit = limit
+    this.fill(readTree)
+    const ready = this.pending.get(key)
+    if (ready === undefined) return null
+    let found: DirectoryLevel = null
+    try {
+      found = await this.settled(ready.answer)
+    } finally {
+      if (found === null) this.pending.delete(key)
+    }
+    return found === null ? null : found[0]
+  }
+
+  private async settled(ready: Promise<LevelOutcome>): Promise<DirectoryLevel> {
     // On a shared stack, settle the batch before the walk leaves its caller frames.
     if (!asyncContextIsolatesTasks) await Promise.all(this.running)
     const outcome = await abortable(ready, this.stopped)
@@ -512,27 +619,72 @@ export class SiblingReads {
     return outcome.answer
   }
 
+  /** An operand's place among those walked, its own or that of the one holding it. */
+  private add(operand: PathSpec): number {
+    const virtual = rstripSlash(operand.virtual) || '/'
+    let folder = virtual
+    while (!this.runs.has(folder) && folder !== '/')
+      folder = folder.slice(0, folder.lastIndexOf('/')) || '/'
+    const holding = this.runs.get(folder)
+    if (holding !== undefined) return holding
+    const run = this.operands.length
+    this.runs.set(virtual, run)
+    this.operands.push(operand)
+    this.insert([{ place: { run, virtual }, remainingDepth: undefined }])
+    return run
+  }
+
+  /** Move on to `path`, in this operand, or in the one it is or is in where the walk has left this one. */
+  private enter(path: PathSpec): Place {
+    this.stopped?.throwIfAborted()
+    if (asyncContextIsolatesTasks) {
+      const caller = currentCaller()
+      // A shared caller stack would expose the walk signal to unrelated operations.
+      const fileSignal = mergeSignals(caller.fileSignal, this.stopped)
+      this.caller = fileSignal === undefined ? caller : { ...caller, fileSignal }
+    }
+    const virtual = rstripSlash(path.virtual) || '/'
+    let run = this.at.run
+    const operand = this.operands[run]
+    if (
+      (this.runs.get(virtual) ?? -1) > run ||
+      operand === undefined ||
+      !within(virtual, operand.virtual)
+    )
+      run = this.add(path)
+    this.at = { run, virtual }
+    return this.at
+  }
+
   private ask(
     readTree: ReadTree,
+    place: Place,
     path: PathSpec,
     remainingDepth: number | undefined,
     ahead: boolean,
   ): Promise<LevelOutcome> {
     const limit = this.limit
     const caller = ahead ? this.caller : null
-    const read = (): Promise<DirectoryLevel> => level(readTree, path, limit, remainingDepth)
+    const read = async (): Promise<DirectoryLevel> => {
+      if (!this.whole) return level(readTree, path, limit, remainingDepth)
+      const found = await bounded(readTree, path, limit)
+      // One of more entries than that has to be read again, so none is read
+      // ahead after it.
+      this.room = found === null ? 0 : 2 * this.room
+      return found === null ? null : [found, undefined, undefined]
+    }
     const task = (caller === null ? read() : bindCaller(caller, read)).then(
       (answer): LevelOutcome => {
         this.running.delete(task)
-        if (answer !== null) this.meet(path, answer[0], remainingDepth)
+        if (answer !== null && !this.whole) this.meet(place, answer[0], remainingDepth)
         // Ahead of the walk, which asks for more itself once it has charged a
         // listing it waits for.
-        if (asyncContextIsolatesTasks && this.pending.has(path.virtual)) this.fill(readTree)
+        if (asyncContextIsolatesTasks && this.pending.has(keyOf(place))) this.fill(readTree)
         return { answer }
       },
       (error: unknown): LevelOutcome => {
         this.running.delete(task)
-        if (asyncContextIsolatesTasks && this.pending.has(path.virtual)) this.fill(readTree)
+        if (asyncContextIsolatesTasks && this.pending.has(keyOf(place))) this.fill(readTree)
         return { error }
       },
     )
@@ -541,77 +693,100 @@ export class SiblingReads {
   }
 
   private meet(
-    path: PathSpec,
+    place: Place,
     rows: Map<string, FileStat>,
     remainingDepth: number | undefined,
   ): void {
-    const virtual = rstripSlash(path.virtual) || '/'
-    const base = rstripSlash(virtual) + '/'
-    const depth = base.slice(rstripSlash(this.root).length).split('/').length - 1
+    const operand = this.operands[place.run]
+    if (operand === undefined) return
+    const base = rstripSlash(place.virtual) + '/'
+    const depth = base.slice(rstripSlash(operand.virtual).length).split('/').length - 1
     if (this.maxDepth !== null && depth >= this.maxDepth) return
     const left = remainingDepth === undefined ? undefined : Math.max(1, remainingDepth - 1)
     const below = [...rows]
       .filter(
         ([name, row]) =>
-          row.type === FileType.DIRECTORY && (this.enters === null || this.enters(name)),
+          row.type === FileType.DIRECTORY &&
+          (this.enters === null || this.enters(base + name, row)),
       )
       .map(([name]) => name)
       .sort(compareCodePoints)
       .reverse()
-    // A directory's children lie together, before everything the walk opens
-    // after it.
+    this.insert(
+      below.map((name) => ({
+        place: { run: place.run, virtual: base + name },
+        remainingDepth: left ?? 1,
+      })),
+    )
+  }
+
+  /**
+   * Add directories that lie together, latest first, before everything the walk
+   * opens after them.
+   */
+  private insert(items: { place: Place; remainingDepth: number | undefined }[]): void {
+    const first = items[0]
+    if (first === undefined) return
     let low = 0
     let high = this.met.length
     while (low < high) {
       const middle = (low + high) >> 1
       const other = this.met[middle]
-      if (other !== undefined && compareComponents(other[0], virtual) > 0) low = middle + 1
+      if (other !== undefined && comparePlaces(other.place, first.place) > 0) low = middle + 1
       else high = middle
     }
     const after = this.met.splice(low)
-    for (const name of below) this.met.push([base + name, left])
+    for (const item of items) this.met.push(item)
     for (const item of after) this.met.push(item)
   }
 
   /**
    * Ask for the next directories while the mount reads more at once, holding
-   * no more listings than the walk soon opens, nor than it may still list.
+   * no more listings than the walk soon opens, nor than it may still list, and
+   * no more subtrees than the mount reads at once.
    */
   private fill(readTree: ReadTree): void {
     if (this.width === undefined || this.stopped?.aborted === true) return
-    const passed = [...this.pending.keys()].filter(
-      (virtual) => compareComponents(virtual, this.at) < 0,
-    )
+    const passed: string[] = []
+    for (const [key, { place }] of this.pending)
+      if (comparePlaces(place, this.at) < 0) passed.push(key)
     let waiting = this.pending.size - passed.length
     for (;;) {
       const next = this.met.at(-1)
       if (next === undefined) return
-      const [virtual, remainingDepth] = next
-      if (compareComponents(virtual, this.at) <= 0) {
+      const { place, remainingDepth } = next
+      if (comparePlaces(place, this.at) <= 0) {
         this.met.pop()
         continue
       }
-      const width = Math.floor(this.width(virtual))
-      const held = Math.min(width * LISTINGS_HELD, (this.limit ?? Infinity) - 2)
+      const width = Math.floor(this.width(place.virtual))
+      const held = Math.min(
+        this.whole ? Math.min(width, this.room) : width * LISTINGS_HELD,
+        (this.limit ?? Infinity) - 2,
+      )
       if (passed.length > 0 && waiting + passed.length >= held) this.drop(passed.splice(0))
       if (this.running.size >= width || waiting >= held) return
       waiting++
       this.met.pop()
-      const spec = new PathSpec({
-        virtual,
-        directory: virtual,
-        vfsPath: stripSlash(virtual),
-        resolved: false,
-      })
-      this.pending.set(virtual, this.ask(readTree, spec, remainingDepth, true))
+      const operand = remainingDepth === undefined ? this.operands[place.run] : undefined
+      const spec =
+        operand ??
+        new PathSpec({
+          virtual: place.virtual,
+          directory: place.virtual,
+          vfsPath: stripSlash(place.virtual),
+          resolved: false,
+        })
+      const answer = this.ask(readTree, place, spec, remainingDepth ?? this.depth, true)
+      this.pending.set(keyOf(place), { place, answer })
     }
   }
 
   /** Let go of listings the walk went past; `close` waits for those still read. */
   private drop(passed: readonly string[]): void {
-    for (const virtual of passed) {
-      void this.pending.get(virtual)?.then(logFailure)
-      this.pending.delete(virtual)
+    for (const key of passed) {
+      void this.pending.get(key)?.answer.then(logFailure)
+      this.pending.delete(key)
     }
   }
 
@@ -621,6 +796,40 @@ export class SiblingReads {
     this.stop.abort()
     await Promise.all(this.running)
     this.met.length = 0
+    if (this.width === undefined) return
+    this.stop = new AbortController()
+    this.stopped = mergeSignals(this.signal, this.stop.signal)
+  }
+}
+
+function keyOf(place: Place): string {
+  return `${String(place.run)}:${place.virtual}`
+}
+
+function comparePlaces(a: Place, b: Place): number {
+  return a.run - b.run || compareComponents(a.virtual, b.virtual)
+}
+
+function within(virtual: string, root: string): boolean {
+  const base = rstripSlash(root)
+  return virtual === (base || '/') || virtual.startsWith(base + '/')
+}
+
+/**
+ * A subtree read ahead of the walk, null past WALK_ROWS entries, or the fewer
+ * the walk would read whole. Mirrors Python's `_bounded`.
+ */
+async function bounded(
+  readTree: ReadTree,
+  path: PathSpec,
+  limit: number | undefined,
+): Promise<Map<string, FileStat> | null> {
+  const most = limit === undefined || limit < 0 ? WALK_ROWS : Math.min(limit, WALK_ROWS)
+  try {
+    return await readTree(path, most)
+  } catch (err) {
+    if ((err as Partial<WalkDeclinedError>).declined === true || isEnotdir(err)) return null
+    throw err
   }
 }
 
@@ -709,7 +918,8 @@ async function level(
  * A null result requests the ordinary walk. Mirrors Python's `tree_walk`.
  *
  * `reads` holds the listings read ahead, for a walk that opens the
- * directories it meets in name order and reads no subtree whole.
+ * directories it meets in name order, or the operands' subtrees where it reads
+ * those whole.
  *
  * An answer from the tree resolves in a microtask, so the walk spends a
  * yield budget under `signal` (the line's abort and deadline) and stops once
@@ -783,14 +993,15 @@ export function treeWalk<D, S>(
       asked.add(virtual)
       let found: Map<string, FileStat> | null
       try {
-        found = await readTree(
-          path,
+        const bound =
           limit === undefined || most === undefined
             ? (limit ?? most)
             : most < 0
               ? limit
-              : Math.min(limit, most),
-        )
+              : Math.min(limit, most)
+        found = await (reads?.whole === true
+          ? reads.subtree(readTree, path, bound)
+          : readTree(path, bound))
       } catch (err) {
         if ((err as Partial<WalkDeclinedError>).declined !== true && !isEnotdir(err)) throw err
         found = null

@@ -557,6 +557,8 @@ export async function tarGeneric(
     // -t, -x and -d open it past a member's data they pass over, as GNU's
     // tar seeks; left off, it is read through.
     sized?: (p: PathSpec) => Promise<number | null>
+    // Told the files the archive takes, in order, before the first is read.
+    reads?: (files: readonly PathSpec[]) => void
   },
   relay = false,
 ): Promise<CommandFnResult> {
@@ -698,8 +700,11 @@ export async function tarGeneric(
     if (archive.walkError !== null) {
       config.unopened = byteView(fsStrerror(walkRefusal(archive)) ?? '')
     }
-    const reads: PathSpec[] = [archive]
     const planned = plan.members
+    // -u reads only the files newer than their members.
+    if (flags.create || flags.append)
+      deps.reads?.(planned.map((member) => member.path).filter((path) => path !== null))
+    const reads: PathSpec[] = [archive]
     // A member is described as the stream asks for its batch, and the file
     // it reads joins the host's operands then; each pass over the plan
     // starts them over.

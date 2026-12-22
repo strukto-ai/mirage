@@ -119,7 +119,7 @@ export interface MountView {
   isRoot: MountIsRoot
   // The mount serving a path, so a walker can tell "still mine" from
   // "another backend" before it tries to read something it cannot.
-  rootOf(path: string): string
+  rootOf: MountRoot
   // Whether the VFS serving a path answers the function `name` itself (the
   // dispatcher's name; `read_range` for a ranged read), so a command takes
   // its shortcut only where one stands. A walk through the dispatcher has no

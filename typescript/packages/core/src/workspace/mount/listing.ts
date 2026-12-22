@@ -15,7 +15,7 @@
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { IndexView } from '../../cache/index/view.ts'
 import { entryOrWarm } from '../../cache/index/warm.ts'
-import { walkBoundary, walkKey } from '../../core/object_store/fs/readdir.ts'
+import { walkKey } from '../../core/object_store/fs/readdir.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../types.ts'
@@ -207,7 +207,6 @@ export async function* storedPrefix(
   limit: number,
 ): AsyncGenerator<[string, FileStat][]> {
   const pending: [string, Iterator<[string, FileStat]>][] = []
-  const boundary = walkBoundary(WALK_ROWS)
   let batch: [string, FileStat][] = []
   let folder = ''
   while (limit > 0) {
@@ -232,7 +231,7 @@ export async function* storedPrefix(
       const [name, row] = next.value
       const rel = base + name
       batch.push([rel, row])
-      if (boundary(rel) || batch.length === WALK_ROWS) {
+      if (batch.length === WALK_ROWS) {
         yield batch
         batch = []
       }
@@ -261,7 +260,6 @@ export function storedWalk(
   return {
     [Symbol.asyncIterator]: () => {
       let at = 0
-      const boundary = names.length > WALK_ROWS ? walkBoundary(WALK_ROWS) : undefined
       return {
         next: () => {
           if (at > names.length) return Promise.resolve({ done: true, value: undefined })
@@ -276,7 +274,7 @@ export function storedWalk(
             const row = tree.get(rel)
             if (row === undefined) continue
             value.push([rel, row])
-            if (boundary?.(rel) === true || value.length === WALK_ROWS) break
+            if (value.length === WALK_ROWS) break
           }
           return Promise.resolve({ done: false, value })
         },

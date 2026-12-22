@@ -1,6 +1,13 @@
 import logging
 import posixpath
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
 from datetime import timezone, tzinfo
 from functools import partial
@@ -631,6 +638,7 @@ async def tar(
     zone: tzinfo = timezone.utc,
     umask: int | None = None,
     sized: Callable[[PathSpec], Awaitable[int | None]] | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Plan what the host decides and run mirage-rs's tar over it: ``-c``,
     ``-r`` and ``-u`` walk their operands and check every ``-C`` here,
@@ -668,6 +676,8 @@ async def tar(
             archive's length where ``stream`` reads it a range at a time,
             so ``-t``, ``-x`` and ``-d`` open it past a member's data
             they pass over, as GNU's tar seeks; None reads it through.
+        reads (Callable[[Iterable[PathSpec]], None] | None): told the
+            files the archive takes, in order, before the first is read.
     """
     # With no -f the archive is standard input or output, which is GNU
     # tar's compiled-in default (no TAPE in the environment).
@@ -790,14 +800,17 @@ async def tar(
                     [notice.line for notice in plan.notices]
                 ),
             )
-        reads = [archive]
         planned = plan.members
+        # -u reads only the files newer than their members.
+        if reads is not None and (flags.create or flags.append):
+            reads(member.path for member in planned if member.path)
+        opened = [archive]
 
         def members() -> Iterator[JsonValue]:
             # A member is described as the stream asks for its batch, and
             # the file it reads joins the host's operands then; each pass
             # over the plan starts them over.
-            del reads[1:]
+            del opened[1:]
             for member in planned:
                 item: dict[str, JsonValue] = {
                     "name": byte_view(member.name),
@@ -809,9 +822,9 @@ async def tar(
                     "mode": member.mode,
                 }
                 if member.path is not None:
-                    reads.append(member.path)
+                    opened.append(member.path)
                     item["path"] = byte_view(member.path.raw_path)
-                    item["operand"] = len(reads)
+                    item["operand"] = len(opened)
                 yield item
 
         if archive.walk_error is not None:
@@ -845,7 +858,7 @@ async def tar(
             "mtime": stored_time,
             "unavailable": unavailable,
         }
-        host = StreamHost(reads, stream, None, dispatch, cwd, dash=False)
+        host = StreamHost(opened, stream, None, dispatch, cwd, dash=False)
         host.plan(members)
     elif flags.catenate:
         named = [_listed_operand(name, base) for name, base in listed.names]
@@ -942,6 +955,7 @@ async def tar_generic(
     set_attrs: Callable[[PathSpec, SetAttrFields], Awaitable[None]]
     | None = None,
     sized: Callable[[PathSpec], Awaitable[int | None]] | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     return await tar(
         paths,
@@ -963,6 +977,7 @@ async def tar_generic(
             ctx.session.access() if ctx.session is not None else None
         ),
         sized=sized,
+        reads=reads,
     )
 
 

@@ -24,6 +24,7 @@ from mirage.commands.builtin.utils.paths import (
     vfs_readdir_path,
     vfs_stat_path,
 )
+from mirage.commands.builtin.utils.tree import Nested, depth_first
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
@@ -847,59 +848,60 @@ def _read_below(
 
 
 async def _walk_tree(
-    path: PathSpec,
+    node: _TreeNode,
     readdir: ReaddirFn,
     stat: StatFn,
     opts: _TreeOpts,
     depth: int,
     rules: Sequence[_Ignore] = (),
-) -> tuple[list[_TreeNode] | None, str, int]:
-    """One directory's whole subtree: its drawn entries, the note its own
-    line carries, and how many directories below it (itself included)
-    could not be opened.
+) -> Nested[int]:
+    """Fill in one directory's whole subtree: its drawn entries, the note
+    its own line carries and its size. Yields how many of the directories
+    it met, itself included, could not be opened.
 
     Args:
-        path (PathSpec): the directory.
+        node (_TreeNode): the directory.
         readdir (ReaddirFn): the listing this subtree is read through.
         stat (StatFn): the stat this subtree is read through.
         opts (_TreeOpts): the operand's walk.
         depth (int): how far down it is.
         rules (Sequence[_Ignore]): the ignore rules read above it.
     """
-    listing = await _open_dir(path, readdir, stat, opts, rules)
+    listing = await _open_dir(node.spec, readdir, stat, opts, rules)
+    node.note = listing.note
+    yield listing.unopened
     if listing.nodes is None:
-        return None, listing.note, listing.unopened
+        return
     nodes = listing.nodes
-    unopened = 0
-    for node in nodes:
-        if not _opens(opts, node, depth):
+    for child in nodes:
+        if not _opens(opts, child, depth):
             continue
-        sub_readdir, sub_stat = _read_below(opts, listing, node, readdir, stat)
-        node.children, node.note, node.unopened = await _walk_tree(
-            node.spec, sub_readdir, sub_stat, opts, depth + 1, listing.rules
+        sub_readdir, sub_stat = _read_below(
+            opts, listing, child, readdir, stat
         )
-        if node.children is not None:
-            node.du += sum(child.du for child in node.children)
-        unopened += node.unopened
+        yield _walk_tree(
+            child, sub_readdir, sub_stat, opts, depth + 1, listing.rules
+        )
     if opts.flags.prune and not opts.flags.dirs_only:
         nodes = [
             n
             for n in nodes
             if n.stat.type != FileType.DIRECTORY or n.children or n.note
         ]
-    return nodes, "", unopened
+    node.children = nodes
+    node.du += sum(child.du for child in nodes)
 
 
 def _counts(nodes: Sequence[_TreeNode]) -> tuple[int, int]:
     dirs = files = 0
-    for node in nodes:
-        if not node.is_dir:
+    pending = list(nodes)
+    while pending:
+        node = pending.pop()
+        if node.is_dir:
+            dirs += 1
+            pending.extend(node.children or ())
+        else:
             files += 1
-            continue
-        dirs += 1
-        sub_dirs, sub_files = _counts(node.children or ())
-        dirs += sub_dirs
-        files += sub_files
     return dirs, files
 
 
@@ -1112,12 +1114,16 @@ def _text_lines(
     flags: TreeFlags, nodes: Sequence[_TreeNode], prefix: str
 ) -> list[str]:
     lines: list[str] = []
-    for i, node in enumerate(nodes):
+    pending = [(nodes, 0, prefix)]
+    while pending:
+        nodes, i, prefix = pending.pop()
+        if i == len(nodes):
+            continue
         last = i == len(nodes) - 1
-        lines.append(_text_line(flags, node, prefix, last))
-        if node.children:
-            extension = _INDENT if last else _VERTICAL
-            lines.extend(_text_lines(flags, node.children, prefix + extension))
+        lines.append(_text_line(flags, nodes[i], prefix, last))
+        pending.append((nodes, i + 1, prefix))
+        extension = _INDENT if last else _VERTICAL
+        pending.append((nodes[i].children or (), 0, prefix + extension))
     return lines
 
 
@@ -1135,7 +1141,7 @@ async def _draw(
     depth: int,
     prefix: str,
     drawing: _Drawing,
-) -> AsyncIterator[bytes]:
+) -> Nested[bytes]:
     """A listed directory's lines, each written once its own listing is
     read. What is drawn so far goes out before the next directory is
     opened, so a reader that stops early stops the walk.
@@ -1174,7 +1180,7 @@ async def _draw(
             yield _flushed(drawing)
         if below is None:
             continue
-        async for piece in _draw(
+        yield _draw(
             below,
             sub_readdir,
             sub_stat,
@@ -1182,8 +1188,7 @@ async def _draw(
             depth + 1,
             prefix + (_INDENT if last else _VERTICAL),
             drawing,
-        ):
-            yield piece
+        )
 
 
 _JSON_TYPES = {
@@ -1193,16 +1198,13 @@ _JSON_TYPES = {
 }
 
 
-def _json_entry(
-    flags: TreeFlags, node: _TreeNode, level: int, root: bool = False
-) -> str:
-    """One entry as ``-J`` writes it: its fields on one line, a directory's
-    contents below it one level in, all on one line under ``-i``.
+def _json_fields(flags: TreeFlags, node: _TreeNode, root: bool) -> str:
+    """One entry's own fields as ``-J`` writes them, its object left open.
 
     Args:
         flags (TreeFlags): the options.
         node (_TreeNode): the entry.
-        level (int): how deep it is, the operand at 1.
+        root (bool): whether it is the operand.
     """
     name = node.spec.raw_path if flags.full_path or root else node.stat.name
     kind = _JSON_TYPES.get(node.stat.type, "file")
@@ -1224,22 +1226,43 @@ def _json_entry(
         text += f',"size":{_size(flags, node)}'
     if flags.dates:
         text += f',"time":"{_time_text(flags, node)}"'
-    if node.note:
-        error = node.note.strip().removeprefix("[").removesuffix("]")
+    return text
+
+
+def _json_entry(flags: TreeFlags, root: _TreeNode) -> str:
+    """An operand as ``-J`` writes it: each entry's fields on one line, a
+    directory's contents below it one level in, all on one line under
+    ``-i``.
+
+    Args:
+        flags (TreeFlags): the options.
+        root (_TreeNode): the operand.
+    """
+    written: list[str] = []
+    pending: list[str | tuple[_TreeNode, int]] = [(root, 1)]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            written.append(item)
+            continue
+        node, level = item
+        written.append(_json_fields(flags, node, node is root))
         newline, indent = ("", "") if flags.no_indent else ("\n", "  " * level)
-        return f'{text},"contents":[{{"error": "{error}"}}{newline}{indent}]}}'
-    if not node.children:
-        return text + "}"
-    if flags.no_indent:
-        inner = ",".join(
-            _json_entry(flags, child, level + 1) for child in node.children
-        )
-        return f'{text},"contents":[{inner}]}}'
-    pad = "  " * (level + 1)
-    inner = ",\n".join(
-        pad + _json_entry(flags, child, level + 1) for child in node.children
-    )
-    return f'{text},"contents":[\n{inner}\n{"  " * level}]}}'
+        if node.note:
+            error = node.note.strip().removeprefix("[").removesuffix("]")
+            written.append(f',"contents":[{{"error": "{error}"}}')
+        elif node.children:
+            written.append(',"contents":[')
+        else:
+            written.append("}")
+            continue
+        pending.append(f"{newline}{indent}]}}")
+        if node.note:
+            continue
+        pad = "" if flags.no_indent else f"\n{indent}  "
+        for i, child in reversed(list(enumerate(node.children or ()))):
+            pending += [(child, level + 1), f",{pad}" if i else pad]
+    return "".join(written)
 
 
 def _summary(dirs: int, files: int, dirs_only: bool) -> str:
@@ -1338,6 +1361,11 @@ async def _rendered(
             return stat
 
         cross_stat = statted
+    stat_operand = stat_path
+    if stat_path is not None and reads is not None:
+        stat_operand = reads.stats(
+            stat_path, paths, root_of=mounts.root_of if mounts else None
+        )
     live = not (flags.json or flags.prune or flags.du)
     roots: list[_TreeNode] = []
     stopped: list[str] = []
@@ -1370,7 +1398,9 @@ async def _rendered(
         # non-directory exists, so it is counted and the exit stays 0; a
         # path that is not there is not counted and exits 2.
         try:
-            start = await stat_path(path) if stat_path is not None else None
+            start = (
+                await stat_operand(path) if stat_operand is not None else None
+            )
         except FS_ERRORS as exc:
             # A path tree cannot stat is drawn as one not there.
             logger.debug("tree: %s not statted: %s", path.virtual, exc)
@@ -1410,16 +1440,14 @@ async def _rendered(
         )
         if flags.follow and opts.resolve is not None:
             opts.seen.add(opts.resolve(path.virtual))
-        if reads is not None:
-            await reads.begin(path.virtual)
         if live:
             listing = await _open_dir(spec, readdir, stat, opts, ())
             root.children, root.note = listing.nodes, listing.note
             drawing = _Drawing(
                 [_root_line(flags, root)], unopened=listing.unopened
             )
-            async for piece in _draw(
-                listing, readdir, stat, opts, 0, "", drawing
+            async for piece in depth_first(
+                _draw(listing, readdir, stat, opts, 0, "", drawing)
             ):
                 yield piece
             if drawing.lines:
@@ -1427,13 +1455,12 @@ async def _rendered(
             root.unopened = drawing.unopened
             counted = (drawing.dirs, drawing.files)
         else:
-            root.children, root.note, root.unopened = await _walk_tree(
-                spec, readdir, stat, opts, 0
-            )
+            async for unopened in depth_first(
+                _walk_tree(root, readdir, stat, opts, 0)
+            ):
+                root.unopened += unopened
             counted = _counts(root.children or ())
         stopped.extend(f"tree: {line}" for line in budget.stopped)
-        if root.children is not None:
-            root.du += sum(child.du for child in root.children)
         # With stat_path wired the two clear cases are already answered
         # above, so this covers a directory that exists but could not be
         # read (a permission error): tree 2.2.1 counts it as a file, as
@@ -1468,16 +1495,14 @@ async def _rendered(
     elif flags.json:
         report = _json_report(flags, total_dirs, total_files, du)
         if flags.no_indent:
-            entries = [_json_entry(flags, root, 1, True) for root in roots]
+            entries = [_json_entry(flags, root) for root in roots]
             if not flags.no_report:
                 entries.append(report)
             yield encode_text(f"[{','.join(entries)}]\n")
         else:
             yield encode_text(
                 "[\n"
-                + ",\n".join(
-                    "  " + _json_entry(flags, root, 1, True) for root in roots
-                )
+                + ",\n".join("  " + _json_entry(flags, root) for root in roots)
                 + ("\n,\n  " + report if not flags.no_report else "\n")
                 + "\n]\n"
             )
@@ -1591,7 +1616,7 @@ __all__ = ["facts", "tree"]
 
 
 def listing_reads(
-    flags: TreeFlags, mounts: MountView | None
+    flags: TreeFlags, mounts: MountView | None, whole: bool
 ) -> SiblingReads | None:
     """The listings a walk under ``flags`` reads ahead; None where it does
     not open every folder its line shows in name order: another sort, a
@@ -1601,10 +1626,14 @@ def listing_reads(
     Args:
         flags (TreeFlags): the options.
         mounts (MountView | None): the mount boundaries.
+        whole (bool): the walk reads each operand as one subtree.
     """
+    if mounts is None:
+        return None
+    if whole:
+        return SiblingReads(mounts.concurrent_reads, whole=True)
     if (
-        mounts is None
-        or flags.sort != "name"
+        flags.sort != "name"
         or flags.reverse
         or flags.follow
         or flags.gitignore
@@ -1614,13 +1643,43 @@ def listing_reads(
     return SiblingReads(
         mounts.concurrent_reads,
         maxdepth=flags.max_depth,
-        enters=lambda name: (
-            (flags.show_hidden or not name.startswith("."))
-            and not (
-                flags.ignore_pattern
-                and _hit(flags, flags.ignore_pattern, name)
-            )
+        enters=lambda virtual, row: opens_name(
+            flags, virtual.rpartition("/")[2]
         ),
+    )
+
+
+def reads_types_only(flags: TreeFlags) -> bool:
+    """Whether a drawing reads no more of an entry than its name and type,
+    which a directory listing holds.
+
+    Args:
+        flags (TreeFlags): the options.
+    """
+    return flags.sort in ("name", "version", "none") and not (
+        flags.sizes
+        or flags.human
+        or flags.si
+        or flags.du
+        or flags.dates
+        or flags.change_time
+        or flags.perms
+        or flags.classify
+        or flags.owner
+        or flags.group
+        or flags.inodes
+    )
+
+
+def opens_name(flags: TreeFlags, name: str) -> bool:
+    """Whether the drawing goes into a folder, by its name.
+
+    Args:
+        flags (TreeFlags): the options.
+        name (str): the folder's own name.
+    """
+    return (flags.show_hidden or not name.startswith(".")) and not (
+        flags.ignore_pattern and _hit(flags, flags.ignore_pattern, name)
     )
 
 
@@ -1717,7 +1776,6 @@ async def tree_generic(
     ctx: Context,
     readdir: ReaddirFn,
     stat: StatFn,
-    unbounded: tuple[ReaddirFn, StatFn] | None = None,
     read: ReadStreamFn | None = None,
     reads: SiblingReads | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
@@ -1730,19 +1788,10 @@ async def tree_generic(
         ctx (Context): the dispatcher context.
         readdir (ReaddirFn): the walk's readdir.
         stat (StatFn): the walk's stat.
-        unbounded (tuple[ReaddirFn, StatFn] | None): the walk to take when
-            no ``-L`` bounds it (one the mount answers whole), else
-            ``readdir`` and ``stat``.
         read (ReadStreamFn | None): the mount's reader, for
             ``--gitignore``.
         reads (SiblingReads | None): the listings ``readdir`` reads ahead.
     """
-    if (
-        unbounded is not None
-        and parsed.max_depth is None
-        and not parsed.follow
-    ):
-        readdir, stat = unbounded
     output = parsed.output
     if output is not None:
         if ctx.vfs is None:

@@ -284,7 +284,7 @@ async def test_find_reuses_only_the_complete_descendant_listings(read):
         )
         assert [path for path, _ in provider.asked] == ["/m/d", "/m/d/c"]
 
-        output = await ws.shell("find /m/d -maxdepth 3 -name end")
+        output = await ws.shell("find /m/d -maxdepth 3 -name end -print")
         assert (output.stdout, output.stderr, output.exit_code) == (
             b"/m/d/a/deep/end\n/m/d/c/deep/end\n",
             None,
@@ -308,7 +308,6 @@ async def test_find_reuses_only_the_complete_descendant_listings(read):
         ("find /m/d -maxdepth 3 -empty", 600),
         ("find /m/d -maxdepth 3 -name b -prune", 600),
         ("find /m/d -maxdepth 3 -name deep -quit", 600),
-        ("find /m/d -maxdepth 3 -print", 600),
         ("find /m/d -maxdepth 3", 0),
     ],
 )

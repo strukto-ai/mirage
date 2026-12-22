@@ -51,6 +51,7 @@ from mirage.utils.quote import shell_quote, shell_quote_always
 from mirage.utils.stat_view import DIR_SIZE
 from mirage.view.namespace_view import paths_scoped
 from mirage.view.types import MountView, StatPath
+from mirage.workspace.planner.walk import SiblingReads
 
 logger = logging.getLogger(__name__)
 
@@ -547,6 +548,7 @@ async def du_operands(
     has_content: Callable[[PathSpec], Awaitable[bool]] | None = None,
     stat_path: StatPath | None = None,
     excludes: Sequence[str] = (),
+    reads: SiblingReads | None = None,
 ) -> tuple[list[PathSpec], list[tuple[str, str, int]]]:
     """Split the operands into the ones du can read and the ones it cannot.
 
@@ -583,6 +585,8 @@ async def du_operands(
         excludes (Sequence[str]): the ``--exclude`` patterns; an operand
             one matches is dropped before it is stat'ed, so a missing
             one is not reported either.
+        reads (SiblingReads | None): what the walk reads ahead, which asks
+            for the operands' stats together.
 
     Returns:
         tuple[list[PathSpec], list[tuple[str, str, int]]]: readable
@@ -602,9 +606,10 @@ async def du_operands(
             for p in targets
             if not excluded(excludes, p.raw_path)
         ]
-    for path in resolved:
-        if excluded(excludes, path.raw_path):
-            continue
+    named = [p for p in resolved if not excluded(excludes, p.raw_path)]
+    if reads is not None:
+        stat = reads.stats(stat, named)
+    for path in named:
         try:
             await stat(path)
             stattable = True
@@ -1383,6 +1388,7 @@ async def du_generic(
     inaccessible: Callable[[], Sequence[tuple[str, str | None]]] | None = None,
     repeated: Callable[[PathSpec], bool] | None = None,
     times: Callable[[], Mapping[str, str]] | None = None,
+    reads: SiblingReads | None = None,
 ) -> tuple[ByteSource, IOResult]:
     """Run one whole ``du`` invocation over flags already read
     (``read_flags``), to rendered bytes.
@@ -1425,7 +1431,7 @@ async def du_generic(
             operand's walk already counted an operand.
         times (Callable[[], Mapping[str, str]] | None): Each entry's time
             the walks met, under ``--time``.
-
+        reads (SiblingReads | None): What the walk reads ahead.
     """
     refused: list[str] = []
     if flags.listed is not None:
@@ -1457,6 +1463,7 @@ async def du_generic(
             partial(du_has_content, compute_entries),
             stat_path=vfs_stat_path(ctx.vfs),
             excludes=flags.excludes,
+            reads=reads,
         )
     out = await du(
         present,

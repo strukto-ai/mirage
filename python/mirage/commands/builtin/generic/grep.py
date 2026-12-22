@@ -53,6 +53,7 @@ from mirage.commands.builtin.utils.stream import (
     resolve_source,
     stdin_stream,
 )
+from mirage.commands.builtin.utils.tree import Nested, depth_first
 from mirage.commands.builtin.utils.wrap import (
     mount_parent_readdir,
     mount_parent_stat,
@@ -418,6 +419,7 @@ async def grep_generic(
                 else None,
                 grep_originals(inline, f, utf8),
                 stream,
+                None,
             )
         except BaseException:
             stream.close()
@@ -520,7 +522,7 @@ async def grep_generic(
 
     async def scan(
         p: PathSpec, walked: bool = False, chain: tuple[str, ...] = ()
-    ) -> AsyncGenerator[bytes, None]:
+    ) -> Nested[bytes]:
         nonlocal failed, matched, printed
         try:
             # The probes below go by `virtual`, which cannot carry the
@@ -579,9 +581,7 @@ async def grep_generic(
                     except WALK_ERRORS as exc:
                         warn(f"grep: {child.raw_path}: {_reason(exc)}")
                         continue
-                async with aclosing(scan(child, True, chain)) as child_stream:
-                    async for chunk in child_stream:
-                        yield chunk
+                yield scan(child, True, chain)
                 if f.quiet and matched:
                     break
             return
@@ -630,7 +630,7 @@ async def grep_generic(
         try:
             for path in paths:
                 try:
-                    async with aclosing(scan(path)) as output:
+                    async with aclosing(depth_first(scan(path))) as output:
                         async for chunk in output:
                             said()
                             yield chunk

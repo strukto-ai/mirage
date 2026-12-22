@@ -100,6 +100,7 @@ const cp: CommandFn = async (_accessor, paths, _texts, ctx) => {
           ...(mkdir === undefined ? {} : { mkdir: (p: PathSpec) => mkdir(p) }),
         }
   const links = linksOf(ctx) ?? null
+  const mounts = mountsOf(ctx)
   const cwd = ctx.cwd.virtual
   return cpGeneric(
     resolved,
@@ -112,12 +113,16 @@ const cp: CommandFn = async (_accessor, paths, _texts, ctx) => {
     links === null || ctx.vfs === undefined
       ? undefined
       : transferLinksOf(links, ctx.vfs.dispatch, cwd, (virtual) =>
-          serves(mountsOf(ctx), mountRoot(ctx), virtual),
+          serves(mounts, mountRoot(ctx), virtual),
         ),
     ctx.stdin,
     dispatchOf(ctx),
     sessionUmask(ctx.session?.access()),
     cwd,
+    undefined,
+    undefined,
+    files.readsFiles,
+    mounts?.concurrentReads,
   )
 }
 

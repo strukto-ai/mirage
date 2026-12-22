@@ -41,6 +41,7 @@ import {
   targetDirError,
   transferFile,
   updateMode,
+  walk,
   type CpFlags,
   type TransferLinks,
 } from './cp.ts'
@@ -1503,4 +1504,98 @@ it.each(copyCases.cross_mount_refusals)(
 it.each(copyCases.stdin_links)('cp sees the stdin names in %s as Linux links', async (...row) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   await checkCopyCase(ws, row)
+})
+
+it('lists no more folders together than the mount of each reads', async () => {
+  // /t/n is a mount below /t whose store reads one folder at a time.
+  const folders: Record<string, string[]> = {
+    '/t': ['/t/a/', '/t/b/', '/t/c/', '/t/n/'],
+    '/t/n': ['/t/n/x/', '/t/n/y/', '/t/n/z/'],
+  }
+  const rounds: string[][] = [[]]
+  const entries = await walk(
+    async (path) => {
+      rounds.at(-1)?.push(path.virtual)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      if (rounds.at(-1)?.length !== 0) rounds.push([])
+      return folders[path.virtual] ?? []
+    },
+    (path) =>
+      Promise.resolve(
+        new FileStat({
+          name: path.virtual.slice(path.virtual.lastIndexOf('/') + 1),
+          type: FileType.DIRECTORY,
+        }),
+      ),
+    PathSpec.fromStrPath('/t'),
+    'cp',
+    undefined,
+    undefined,
+    (path) => (path.startsWith('/t/n') ? 1 : 8),
+  )
+  expect(entries).toHaveLength(8)
+  expect(rounds.slice(0, -1)).toEqual([
+    ['/t'],
+    ['/t/a', '/t/b', '/t/c'],
+    ['/t/n'],
+    ['/t/n/x'],
+    ['/t/n/y'],
+    ['/t/n/z'],
+  ])
+})
+
+it('reports a failed folder without waiting for later ones', async () => {
+  const walked = walk(
+    (path) => {
+      if (path.virtual === '/t') return Promise.resolve(['/t/a/', '/t/b/', '/t/c/'])
+      if (path.virtual === '/t/a') return Promise.reject(new Error('Input/output error'))
+      if (path.virtual === '/t/b') return Promise.reject(new Error("a later folder's error"))
+      return new Promise<string[]>(() => undefined)
+    },
+    (path) =>
+      Promise.resolve(
+        new FileStat({
+          name: path.virtual.slice(path.virtual.lastIndexOf('/') + 1),
+          type: FileType.DIRECTORY,
+        }),
+      ),
+    PathSpec.fromStrPath('/t'),
+    'cp',
+    undefined,
+    undefined,
+    () => 8,
+  )
+  await expect(walked).rejects.toThrow('Input/output error')
+})
+
+it('goes on past a refused folder in order', async () => {
+  const errors: string[] = []
+  const entries = await walk(
+    (path) => {
+      if (path.virtual === '/t') return Promise.resolve(['/t/a/', '/t/b/', '/t/c/'])
+      if (path.virtual === '/t/b') return Promise.reject(eacces(path.virtual))
+      return Promise.resolve([`${path.virtual}/f`])
+    },
+    (path) =>
+      Promise.resolve(
+        new FileStat({
+          name: path.virtual.slice(path.virtual.lastIndexOf('/') + 1),
+          type: path.virtual.endsWith('f') ? FileType.FILE : FileType.DIRECTORY,
+        }),
+      ),
+    PathSpec.fromStrPath('/t'),
+    'cp',
+    errors,
+    undefined,
+    () => 8,
+  )
+  expect(entries.map(({ path }) => path)).toEqual([
+    '/t',
+    '/t/a',
+    '/t/b',
+    '/t/c',
+    '/t/a/f',
+    '/t/c/f',
+  ])
+  expect(errors).toEqual(["cp: cannot access '/t/b': Permission denied"])
 })

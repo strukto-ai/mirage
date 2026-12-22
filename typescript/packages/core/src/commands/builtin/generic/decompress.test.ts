@@ -6,7 +6,14 @@ import { gzip } from '../../../utils/compress.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { eisdir, enoent } from '../../../errors/fs.ts'
-import { decompressInputs, gzipRatio, gzipSuffix, listInputs, suffixRefusal } from './decompress.ts'
+import {
+  decompressInputs,
+  gzipRatio,
+  gzipSuffix,
+  listInputs,
+  suffixRefusal,
+  walked,
+} from './decompress.ts'
 import { FaultRAM } from '../../../test-utils.ts'
 
 const enc = new TextEncoder()
@@ -735,4 +742,25 @@ it.each([
   } finally {
     await ws.close()
   }
+})
+
+// The walk alone: a mount this deep would spend the test on its listings.
+it('walks deeper than the stack', async () => {
+  const leaf = '/deep' + '/d'.repeat(1100)
+  const said: string[] = []
+  const found: [string, boolean][] = []
+  const files = walked([PathSpec.fromStrPath('/deep')], (line) => said.push(line), {
+    recursive: true,
+    stat: (path) =>
+      Promise.resolve(
+        new FileStat({
+          name: path.virtual,
+          type: path.virtual === `${leaf}/f` ? FileType.FILE : FileType.DIRECTORY,
+        }),
+      ),
+    readdir: (path) => Promise.resolve([`${path.virtual}/${path.virtual === leaf ? 'f' : 'd'}`]),
+  })
+  for await (const [path, below] of files) found.push([path.virtual, below])
+  expect(found).toEqual([[`${leaf}/f`, true]])
+  expect(said).toEqual([])
 })

@@ -67,6 +67,7 @@ import { followedStat } from '../../../view/namespace_view.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { respellOne, posixNormpath } from '../../../utils/path.ts'
 import { formatRecords } from '../utils/output.ts'
+import { depthFirst, type Nested } from '../utils/tree.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { contentSize } from '../../../utils/stat_view.ts'
 import { quoteName } from '../../../utils/quote.ts'
@@ -370,13 +371,10 @@ export function listingReads(
   ) {
     return null
   }
-  return new SiblingReads(
-    mounts.concurrentReads,
-    '/',
-    null,
-    (name) => listsName(flags, name),
+  return new SiblingReads(mounts.concurrentReads, {
+    enters: (virtual) => listsName(flags, virtual.slice(virtual.lastIndexOf('/') + 1)),
     signal,
-  )
+  })
 }
 
 /** Whether a listing shows an entry, and -R opens it, by its name. Mirrors
@@ -1619,7 +1617,7 @@ export async function lsGeneric(
     chain: readonly string[],
     spell: (virtual: string) => string,
     opts: WalkOpts,
-  ): AsyncGenerator<Walked> {
+  ): Nested<Walked> {
     const real = deref && links !== null ? (virtual: string) => links.resolve(virtual) : null
     const open = real !== null && chain.length === 0 ? [real(path.virtual)] : chain
     for (const s of entries) {
@@ -1660,7 +1658,7 @@ export async function lsGeneric(
       for (const [, note] of child.notes ?? []) yield note
       for (const [dirSpec, listed] of child.groups) {
         yield [dirSpec, listed]
-        yield* below(dirSpec, listed, under, spell, opts)
+        yield below(dirSpec, listed, under, spell, opts)
       }
     }
   }
@@ -1675,7 +1673,7 @@ export async function lsGeneric(
     for (const [, note] of operand.notes ?? []) yield note
     for (const [dirSpec, entries] of operand.groups) {
       yield [dirSpec, entries]
-      if (recursive) yield* below(dirSpec, entries, [], spell, opts)
+      if (recursive) yield* depthFirst(below(dirSpec, entries, [], spell, opts))
     }
     for (const line of budget?.stopped ?? []) yield { message: `ls: ${line}`, serious: false }
     finished.add(operand)

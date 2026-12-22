@@ -16,6 +16,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from mirage.commands.builtin.utils.paths import descendant_path
+from mirage.commands.builtin.utils.tree import Nested, depth_first
 from mirage.commands.spec.usage import missing_operand_error
 from mirage.errors.constants import FS_ERRORS
 from mirage.io.types import ByteSource, IOResult
@@ -87,21 +88,23 @@ async def remove_tree(
         while directory not in mount_parents:
             mount_parents.add(directory)
             directory = parent(directory)
-    removed: list[tuple[PathSpec, bool]] = []
     failures: list[tuple[PathSpec, OSError]] = []
+    stays: set[str] = set()
 
-    async def remove(path: PathSpec, is_dir: bool) -> bool:
+    async def remove(
+        path: PathSpec, is_dir: bool
+    ) -> Nested[tuple[PathSpec, bool]]:
         try:
             if not is_dir:
                 await unlink(path)
-                removed.append((path, False))
-                return True
+                yield path, False
+                return
             names = await readdir(path)
         except FS_ERRORS as exc:
-            if force and isinstance(exc, FileNotFoundError):
-                return True
-            failures.append((path, exc))
-            return False
+            if not (force and isinstance(exc, FileNotFoundError)):
+                failures.append((path, exc))
+                stays.add(path.virtual)
+            return
         cleared = True
         for name in names:
             child = descendant_path(root, name.rstrip("/"))
@@ -118,21 +121,21 @@ async def remove_tree(
                 failures.append((child, exc))
                 cleared = False
                 continue
-            gone = await remove(child, info.type == FileType.DIRECTORY)
-            cleared = cleared and gone
+            yield remove(child, info.type == FileType.DIRECTORY)
+            cleared = cleared and child.virtual not in stays
         if not cleared or (path.virtual.rstrip("/") or "/") in mount_parents:
-            return False
+            stays.add(path.virtual)
+            return
         try:
             await rmdir(path)
         except FS_ERRORS as exc:
-            if force and isinstance(exc, FileNotFoundError):
-                return True
-            failures.append((path, exc))
-            return False
-        removed.append((path, True))
-        return True
+            if not (force and isinstance(exc, FileNotFoundError)):
+                failures.append((path, exc))
+                stays.add(path.virtual)
+            return
+        yield path, True
 
-    await remove(root, True)
+    removed = [entry async for entry in depth_first(remove(root, True))]
     return removed, failures
 
 

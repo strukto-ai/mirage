@@ -17,12 +17,20 @@ import { currentCaller, bindCaller } from '../../context/session_context.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import { CacheManager } from '../../cache/manager.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
-import { modifiedTs, RUN_ROWS, TreeCursor, walkFind, type WalkFindDeps } from './find.ts'
+import {
+  folderTest,
+  modifiedTs,
+  RUN_ROWS,
+  TreeCursor,
+  walkFind,
+  type WalkFindDeps,
+} from './find.ts'
 import type { PredNode } from './types.ts'
 import { eacces, isEnoent } from '../../errors/fs.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { parseFindExpression } from '../../rs/find.ts'
 import { collected } from '../../test-utils.ts'
+import { stripSlash } from '../../utils/slash.ts'
 
 const walk = async (...args: Parameters<typeof walkFind>): Promise<string[]> =>
   (await collected(walkFind(...args))).flat()
@@ -534,35 +542,31 @@ describe('walkFind over a streamed read', () => {
     await cursor.close()
   })
 
-  it('releases a batch too large for the remaining lookahead', async () => {
-    let closed = false
+  it('leaves the stream of a wide folder to the folders after it', async () => {
+    // No batch ends where the lookahead does, and `a` alone overfills it.
+    const names = Array.from({ length: 10 }, (_, i) => `a/${String(i)}`)
+    const rows: [string, FileStat][] = [
+      ['a', dir('a')],
+      ...names.map((name): [string, FileStat] => [name, file(name.slice(2))]),
+      ['b', dir('b')],
+      ['b/x', file('x')],
+      ['c', file('c')],
+    ]
     const cursor = new TreeCursor(
       '/r',
       (async function* (): AsyncGenerator<[string, FileStat][]> {
-        try {
-          yield [
-            ['a', dir('a')],
-            ['a/x', file('x')],
-          ]
-          yield await Promise.resolve(
-            Array.from<unknown, [string, FileStat]>({ length: 10 }, (_, i) => [
-              'a/' + String(i),
-              file(String(i)),
-            ]),
-          )
-        } finally {
-          closed = true
-        }
+        for (let i = 0; i < rows.length; i += 3) yield await Promise.resolve(rows.slice(i, i + 3))
       })(),
     )
-    const fallback = vi
-      .fn<WalkFindDeps['readdir']>()
-      .mockResolvedValueOnce(['/r/a/'])
-      .mockResolvedValueOnce(['/r/a/current'])
+    const listed = ['/r/a/', '/r/b/', '/r/c']
+    const fallback = vi.fn<WalkFindDeps['readdir']>().mockResolvedValue(listed)
     const read = cursor.levels(fallback, 4)
-    expect(await read(PathSpec.fromStrPath('/r'), false)).toEqual(['/r/a/'])
-    expect(await read(PathSpec.fromStrPath('/r/a'), false)).toEqual(['/r/a/current'])
-    expect(closed).toBe(true)
+    expect(await read(PathSpec.fromStrPath('/r'), false)).toEqual(listed)
+    expect(await read(PathSpec.fromStrPath('/r/a'), false)).toEqual(
+      names.map((name) => `/r/${name}`),
+    )
+    expect(await read(PathSpec.fromStrPath('/r/b'), false)).toEqual(['/r/b/x'])
+    expect(fallback).toHaveBeenCalledTimes(1)
     await cursor.close()
   })
 
@@ -715,4 +719,60 @@ describe('walkFind over a streamed read', () => {
     stop.abort()
     await expect(rows).rejects.toThrow()
   })
+})
+
+it.each<[string, string[] | null]>([
+  ['-name node_modules -prune -o -print', ['/m/a', '/m/a/b']],
+  ['-path /m/a/b -prune -o -print', ['/m/a', '/m/node_modules']],
+  ['-maxdepth 3 -name b -prune', ['/m/a', '/m/node_modules']],
+  ['-type f -name a', ['/m/a', '/m/a/b', '/m/node_modules']],
+  ['-empty -prune -o -print', null],
+  ['-regex .*/a -prune -o -print', null],
+])('opens the folders no prune of %s holds for', (expression, opened) => {
+  const { tree } = parseFindExpression(expression.split(' '))
+  const opens = folderTest([PathSpec.fromStrPath('/m')], { tree })
+  const found =
+    opens === null
+      ? null
+      : ['/m/a', '/m/a/b', '/m/node_modules'].filter((folder) =>
+          opens(
+            folder,
+            new FileStat({
+              name: folder.slice(folder.lastIndexOf('/') + 1),
+              type: FileType.DIRECTORY,
+            }),
+          ),
+        )
+  expect(found).toEqual(opened)
+})
+
+it.each<[string[], string, string[]]>([
+  // Each start point prints a folder under the name it was typed with.
+  [['/m/d', './d'], '-path /m/d/b -prune', ['/m/d', '/m/d/a']],
+  [['./d', '/m/d'], '-path /m/d/b -prune', ['/m/d', '/m/d/a']],
+  [['/m', './d'], '-path ./d/b -prune', ['/m/d', '/m/d/a']],
+  // A start point is judged at depth 0, like any folder below it.
+  [['/m/d', '/m/d/b/'], '-name b -prune', ['/m/d', '/m/d/a']],
+  [['/m/d'], '-mindepth 1 -name d -prune', ['/m/d', '/m/d/a', '/m/d/b']],
+  [['/m/d'], '-mindepth 2 -name b -prune', ['/m/d', '/m/d/a', '/m/d/b']],
+  [['/'], '-path /m/d -prune', ['/m/d/a', '/m/d/b']],
+])('opens a folder of %j under %s only where every walk does', (typed, expression, opened) => {
+  const { tree, minDepth } = parseFindExpression(expression.split(' '))
+  const searches = typed.map((name) => {
+    const virtual = name.replace('./', '/m/')
+    return new PathSpec({
+      virtual,
+      directory: virtual,
+      vfsPath: stripSlash(virtual),
+      rawPath: name,
+    })
+  })
+  const opens = folderTest(searches, { tree, minDepth })
+  const found = ['/m/d', '/m/d/a', '/m/d/b'].filter((folder) =>
+    opens?.(
+      folder,
+      new FileStat({ name: folder.slice(folder.lastIndexOf('/') + 1), type: FileType.DIRECTORY }),
+    ),
+  )
+  expect(found).toEqual(opened)
 })

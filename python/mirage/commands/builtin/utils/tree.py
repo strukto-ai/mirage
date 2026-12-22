@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
+from collections.abc import AsyncGenerator
 
 from mirage.commands.errors import UsageError
 from mirage.errors.classify import classify
@@ -21,6 +22,10 @@ from mirage.runtime.types import DispatchFn
 from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)
+
+# A walk that yields what it finds, and for a directory below it the walk
+# of that directory.
+type Nested[T] = AsyncGenerator[T | Nested[T], None]
 
 # The conditions under which a guard's path reaches no directory to walk.
 _REPORTED_BY_WALK = (
@@ -73,3 +78,27 @@ async def before_full_walk(
         if classify(exc) not in _REPORTED_BY_WALK:
             raise
         logger.debug("walk guard at %s: %s", path.virtual, exc)
+
+
+async def depth_first[T](walk: Nested[T]) -> AsyncGenerator[T, None]:
+    """What a walk finds, each walk it yields run to its end where it
+    stands, so a tree of any depth takes no more of the stack.
+
+    Args:
+        walk (Nested[T]): the walk of the topmost directory.
+    """
+    above = [walk]
+    try:
+        while above:
+            try:
+                found = await anext(above[-1])
+            except StopAsyncIteration:
+                above.pop()
+                continue
+            if isinstance(found, AsyncGenerator):
+                above.append(found)
+            else:
+                yield found
+    finally:
+        while above:
+            await above.pop().aclose()

@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator, Sequence
 
 import pytest
 
-from mirage import MountMode, Workspace
+from mirage import MissingPathError, MountMode, Workspace
 from mirage.types import (
     FileEntry,
     FileRead,
@@ -180,8 +180,15 @@ class Searched(Trees):
         ("du -s /m", "/", (9, 50), (2, 2), (2, 2)),
         ("ls -R /m", "/", (8, 49), (1, 1), (1, 1)),
         ("ls -Rr /m", "/", (49, 49), (1, 1), (1, 1)),
-        ("ls -R /m/a00 /m/a01", "/", (4, 8), (2, 2), (2, 2)),
-        ("tree /m/a00 /m/a01", "/", (8, 10), (4, 4), (4, 4)),
+        ("ls -R /m/a00 /m/a01", "/", (4, 8), (1, 2), (1, 2)),
+        ("tree /m/a00 /m/a01", "/", (4, 10), (2, 4), (2, 4)),
+        ("tree -L 1 /m/a00 /m/a01 /m/a02", "/", (2, 6), (2, 6), (2, 6)),
+        ("find /m -name x0 -prune -o -print", "/", (8, 38), (8, 38), (8, 38)),
+        ("find . -name x0 -prune -o -print", "/m", (9, 39), (9, 39), (9, 39)),
+        ("find /m -name prompt.md -print0", "/", (9, 50), (2, 2), (2, 2)),
+        ("find /m -name prompt.md -quit", "/", (5, 5), (3, 3), (3, 3)),
+        ("find /m/* -name prompt.md", "/", (8, 49), (5, 13), (5, 13)),
+        ("du -s /m/*", "/", (8, 49), (4, 13), (4, 13)),
         (
             "cat /m/*/automations/x0/config.json",
             "/",
@@ -256,6 +263,132 @@ async def test_a_line_waits_for_its_mount_no_more_than_it_must(
         assert await ran(vfs, line, cwd) == expected
         waited.append((vfs.rounds, len(vfs.calls)))
     assert waited == [listed, trees, searched]
+
+
+# A copy or an archive knows every file it reads once its walk is done, so
+# they are read together whatever folder each is in. ``-n`` may leave some
+# at the source, so it reads each as it comes to it.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "listed", "trees"),
+    [
+        ("cp -r /m/a00 /out", (7, 11), (4, 8)),
+        ("cp -rn /m/a00 /out", (11, 11), (8, 8)),
+        (
+            "cp /m/a00/AGENT.md /m/a00/automations/x0/prompt.md"
+            " /m/a01/automations/x1/config.json /tmp",
+            (4, 6),
+            (4, 6),
+        ),
+        ("mv /m/a00 /out", (7, 11), (4, 8)),
+        ("tar -cf /out.tar /m/a00", (6, 11), (4, 8)),
+        ("tar -cf /out.tar --exclude=prompt.md /m/a00", (6, 9), (4, 6)),
+        ("zip -qr /out.zip /m/a00", (6, 11), (4, 8)),
+    ],
+)
+async def test_a_copy_reads_its_files_together(line, listed, trees):
+    made = []
+    waited = []
+    for vfs in (RAMVFS(), Listed(), Trees()):
+        if not isinstance(vfs, Rounds):
+            vfs._store.dirs |= Rounds()._store.dirs
+            vfs._store.files.update(Rounds()._store.files)
+        root = RAMVFS()
+        with Workspace(
+            {"/": (root, MountMode.WRITE), "/m": (vfs, MountMode.WRITE)}
+        ) as ws:
+            out = await ws.shell(f"mkdir -p /tmp && {line}")
+            assert out.exit_code == 0, await out.stderr_str()
+            if isinstance(vfs, Rounds):
+                waited.append((vfs.rounds, len(vfs.calls)))
+            unpacked = await ws.shell(
+                "mkdir /x && cd /x && for f in /out.*; do case $f in"
+                " *.tar) tar -xf $f ;; *.zip) unzip -q $f ;; esac; done"
+            )
+            assert unpacked.exit_code == 0, await unpacked.stderr_str()
+        made.append(
+            {
+                name: data
+                for name, data in root._store.files.items()
+                if not name.startswith("/out.")
+            }
+        )
+    assert made[0] and made[0] == made[1] == made[2]
+    assert waited == [listed, trees]
+
+
+# A source that is the destination itself, or one its own mount renames, is
+# not among the files the line copies.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "exit_code"),
+    [
+        ("cp /a/a01/automations/x0/prompt.md /b/a00/AGENT.md /b/a00", 1),
+        ("mv /a/a01/automations/x0/prompt.md /b/a01/AGENT.md /b/a00", 0),
+    ],
+)
+async def test_a_file_that_stays_on_its_mount_is_not_read(line, exit_code):
+    if line.startswith("mv"):
+        line = f"rm /b/a00/AGENT.md && {line}"
+    source, target = Rounds(), Rounds()
+    with Workspace(
+        {"/a": (source, MountMode.WRITE), "/b": (target, MountMode.WRITE)}
+    ) as ws:
+        out = await ws.shell(line)
+        assert out.exit_code == exit_code, await out.stderr_str()
+    assert "read /a/a01/automations/x0/prompt.md" in source.calls
+    assert not [call for call in target.calls if call.startswith("read ")]
+
+
+@pytest.mark.asyncio
+async def test_an_excluded_operand_is_not_read():
+    kept = [f"{agent}/automations/x0/config.json" for agent in AGENTS[:3]]
+    line = (
+        f"tar -cf - --exclude=AGENT.md {kept[0]} a00/AGENT.md"
+        f" {kept[1]} {kept[2]} | tar -t"
+    )
+    vfs = Rounds()
+    assert await ran(vfs, line, "/m") == await plain(line, "/m")
+    assert [c for c in vfs.calls if c.startswith("read ")] == [
+        f"read /m/{name}" for name in kept
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", [Listed, Trees])
+async def test_a_pruned_start_point_is_not_listed(kind):
+    line = "find /m/a00 /m/a01 /m/a02 -name a01 -prune -o -print"
+    vfs = kind()
+    assert await ran(vfs, line) == await plain(line)
+    assert any(call.endswith(" /m/a02") for call in vfs.calls)
+    assert [c for c in vfs.calls if "/m/a01" in c] == ["stat /m/a01"]
+
+
+class Limited(Rounds):
+    """The same mount, whose walks stop after five entries."""
+
+    walk_limit = 5
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.limits: list[int | None] = []
+
+    async def read_tree(
+        self, path: PathSpec, limit: int | None = None
+    ) -> dict[str, FileStat] | None:
+        self.limits.append(limit)
+        await self._trip("read_tree", path)
+        return await super().read_tree(path, limit)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["du -s", "ls -R", "tree", "find"])
+async def test_a_limited_walk_asks_for_no_more_ahead_of_itself(command):
+    vfs = Limited()
+    _, _, stderr = await ran(vfs, f"{command} /m/a00 /m/a01 /m/a02")
+    assert "stopped after 5 files" in stderr
+    assert vfs.limits
+    assert max(limit or 1_000_000 for limit in vfs.limits) <= 6
 
 
 @pytest.mark.asyncio
@@ -340,6 +473,47 @@ class Batched(Rounds):
             yield FileRead(path, data, row)
 
 
+class Reported(Trees):
+    """The same mount, whose batch says which operands are not there."""
+
+    async def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> AsyncIterator[FileRead | MissingPathError]:
+        await self._trip("read_many", *paths)
+        for path in paths:
+            if path.virtual == "/m/gone":
+                yield MissingPathError(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line", ["ls -R /m/a00 /m/gone /m/a01", "ls -R /m/gone /m/a00"]
+)
+async def test_a_missing_operand_leaves_the_others_listed(line):
+    vfs = Reported()
+    expected = await plain(line)
+    assert expected[0] == 2 and "/m/a00/automations/x1:" in expected[1]
+    assert await ran(vfs, line) == expected
+    assert vfs.calls[0].startswith("read_many ")
+
+
+@pytest.mark.asyncio
+async def test_a_search_leaves_out_a_folder_nested_past_the_stack():
+    vfs = Trees()
+    folder = "/deep"
+    for _ in range(1100):
+        vfs._store.dirs.add(folder)
+        folder += "/d"
+    vfs._store.dirs.add(folder)
+    vfs._store.files[f"{folder}/prompt.md"] = b"needle\n"
+    line = "grep -rl --exclude-dir=deep 'needle a00 x0' /m"
+    assert await ran(vfs, line) == (0, "/m/a00/automations/x0/prompt.md\n", "")
+
+
 # How many batches and single reads each line makes: none before its options
 # hold, nor of a file it may leave alone. Into a pipe its reader may close,
 # the first file is read on its own and the next ahead of it.
@@ -400,3 +574,74 @@ async def test_a_failed_batch_leaves_each_file_to_its_own_read(
     assert {r.levelno for r in failed} == {logging.DEBUG}
     kinds = [call.split()[0] for call in vfs.calls]
     assert kinds.count("read") == 2
+
+
+# Another mount has its own limits, and may be slower: nothing of it is asked
+# for before the walk comes to it.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", [Listed, Trees])
+async def test_a_tree_reads_ahead_on_the_mount_it_is_on(kind):
+    near, far = kind(), kind()
+    far.calls = near.calls
+    with Workspace(
+        {"/near": (near, MountMode.READ), "/far": (far, MountMode.READ)}
+    ) as ws:
+        out = await ws.shell("tree /near/a00 /near/a01 /far/a02 /far/a03")
+        assert out.exit_code == 0
+    asked = [call.split()[1].split("/")[1] for call in near.calls]
+    assert asked == sorted(asked, reverse=True)
+    assert set(asked) == {"near", "far"}
+
+
+class NoCopy(Rounds):
+    """The same mount, copying nothing by itself."""
+
+    copy = None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", [Rounds, NoCopy])
+async def test_a_copy_reads_ahead_only_what_no_mount_copies(kind):
+    near, far = Rounds(), kind()
+    far._store.dirs.add("/to")
+    with Workspace(
+        {"/near": (near, MountMode.WRITE), "/far": (far, MountMode.WRITE)}
+    ) as ws:
+        out = await ws.shell(
+            "cp /near/a00/AGENT.md /far/a01/automations/x0/config.json"
+            " /far/a01/automations/x0/prompt.md /far/to"
+        )
+        assert out.exit_code == 0
+    assert "read /near/a00/AGENT.md" in near.calls
+    ahead = [
+        "read /far/a01/automations/x0/config.json",
+        "read /far/a01/automations/x0/prompt.md",
+    ]
+    reads = [i for i, call in enumerate(far.calls) if call.startswith("read ")]
+    assert [far.calls[i] for i in reads] == ([] if kind is Rounds else ahead)
+    # Side by side, before the first copy is made.
+    assert kind is Rounds or reads[1] == reads[0] + 1
+
+
+# --ignore-file's rules are in hand before the walk, so a file they leave out
+# is not fetched. One an .ignore below brings back is still searched.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", [Rounds, Trees])
+@pytest.mark.parametrize("back", [False, True])
+async def test_a_search_fetches_no_file_its_ignore_file_names(kind, back):
+    vfs, rules = kind(), RAMVFS()
+    rules._store.files["/skip"] = b"prompt.md\n"
+    if back:
+        vfs._store.files["/a03/.ignore"] = b"!prompt.md\n"
+    with Workspace(
+        {"/m": (vfs, MountMode.READ), "/rules": (rules, MountMode.READ)}
+    ) as ws:
+        out = await ws.shell(
+            "rg -l --sort path --ignore-file /rules/skip needle /m"
+        )
+        found = (await out.stdout_str()).splitlines()
+    kept = [f"/m/a03/automations/x{i}/prompt.md" for i in (0, 1)]
+    assert found == (kept if back else [])
+    assert {call for call in vfs.calls if call.endswith("/prompt.md")} == {
+        f"read {path}" for path in found
+    }

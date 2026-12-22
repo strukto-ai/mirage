@@ -39,7 +39,7 @@ import {
   treeReadsStat,
   timeTestsFailing,
 } from './find_eval.ts'
-import { type FindArgs, type FindEntry, type PrintfKind } from './types.ts'
+import { type FindArgs, type FindEntry, type PredNode, type PrintfKind } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { walkKey } from '../object_store/fs/readdir.ts'
 
@@ -177,6 +177,11 @@ export class TreeCursor {
   private readonly rows = new Map<string, FileStat>()
   private done = false
   private readonly budget: YieldBudget
+  /**
+   * The read has handed on nothing below the directory `levels` last listed on
+   * its own, so a reader may take that one whole.
+   */
+  unreached = false
 
   /**
    * Each row the cursor takes, passed over or not, spends a yield budget under
@@ -189,15 +194,11 @@ export class TreeCursor {
     this.budget = new YieldBudget(signal)
   }
 
-  private async head(room?: number): Promise<[string, FileStat] | undefined> {
+  private async head(): Promise<[string, FileStat] | undefined> {
     while (this.at >= this.pending.length && !this.done) {
       const step = await this.iterator.next()
       if (step.done === true) this.done = true
-      else if (room !== undefined && step.value.length > room + 1) {
-        await this.close()
-        this.done = true
-        throw Object.assign(new Error('walk batch exceeds lookahead'), { code: 'ENOTSUP' })
-      } else {
+      else {
         this.pending = step.value
         this.at = 0
       }
@@ -243,9 +244,10 @@ export class TreeCursor {
   }
 
   /**
-   * Give a capped walk complete sibling lists before it descends. If more
-   * than `lookahead` descendants separate siblings, list just their parent.
-   * Keep the descendants and the stream for the next level.
+   * Give a capped walk complete sibling lists before it descends. Take no
+   * further batch once `lookahead` descendants wait beyond the current listing.
+   * If more separate two siblings, list just their parent, and keep the
+   * descendants and the stream for the next level.
    */
   levels(
     fallback: WalkFindDeps['readdir'],
@@ -265,11 +267,11 @@ export class TreeCursor {
       let overflow = false
       try {
         while (limit === undefined || rows.length < limit) {
-          if (this.at >= this.pending.length && held > 0 && held === lookahead) {
+          if (this.at >= this.pending.length && held >= lookahead) {
             overflow = true
             break
           }
-          const head = this.pending[this.at] ?? (await this.head(lookahead - held))
+          const head = this.pending[this.at] ?? (await this.head())
           if (head === undefined) break
           const pause = this.budget.run()
           if (pause !== undefined) await pause
@@ -281,13 +283,7 @@ export class TreeCursor {
           }
           const parent = rel.substring(0, rel.lastIndexOf('/'))
           if (parent === folder) rows.push(head)
-          else if (held + this.pending.length - this.at > lookahead) {
-            failed = true
-            this.pending = []
-            waiting.clear()
-            await this.close()
-            break
-          } else {
+          else {
             let children = waiting.get(parent)
             if (children === undefined) {
               children = []
@@ -310,7 +306,10 @@ export class TreeCursor {
         failed = true
         waiting.clear()
       }
-      if (overflow || failed) return fallback(path, nofollow, limit)
+      if (overflow || failed) {
+        this.unreached = failed || rows.length === 0
+        return fallback(path, nofollow, limit)
+      }
       return rows.map(([rel, row]) => {
         const name = `${this.root}/${rel}`
         if (markDirs && row.type === FileType.DIRECTORY) return name + '/'
@@ -634,6 +633,56 @@ export async function* walkFind(
     for (const frame of frames) await closeQuietly(frame.left)
   }
   if (run.length > 0) yield run
+}
+
+/**
+ * Whether a directory is opened by every walk that meets it, which a `-prune`
+ * decides, by the directory's virtual path and its row as its parent lists it;
+ * null where a test before the `-prune` may read more than those (`-empty`,
+ * `-regex`, what a link leads to). Start points that overlap each judge a
+ * directory by the name they print it under. Mirrors Python's `folder_test`.
+ */
+export function folderTest(
+  searches: readonly PathSpec[],
+  options: FindArgs,
+): ((virtual: string, row: FileStat) => boolean) | null {
+  const expression = argsToTree(options)
+  if (treeHas(expression, ['empty', 'regex']) || treeReadsLink(expression)) return null
+  const timed = treeHasTime(expression)
+  const trees = new Map<string, { tree: PredNode; failing: PredNode }[]>()
+  for (const search of searches) {
+    const tree = bindTree(expression, '', search.virtual, search.rawPath)
+    const bound = { tree, failing: timeTestsFailing(tree) }
+    const root = rstripSlash(search.virtual)
+    const held = trees.get(root)
+    if (held === undefined) trees.set(root, [bound])
+    else held.push(bound)
+  }
+  return (virtual, row) => {
+    let base = rstripSlash(virtual)
+    const key = base || '/'
+    const name = base.slice(base.lastIndexOf('/') + 1)
+    const mtime = modifiedTs(row.modified)
+    for (let depth = 0; ; depth++) {
+      for (const { tree, failing } of trees.get(base) ?? []) {
+        const entry: FindEntry = {
+          key,
+          name,
+          kind: 'd',
+          depth,
+          isEmpty: null,
+          mtime,
+          stat: row,
+          xkind: null,
+          target: null,
+        }
+        if (verdict(entry, timed && mtime === null ? failing : tree, options.minDepth)[1])
+          return false
+      }
+      if (base === '') return true
+      base = base.slice(0, base.lastIndexOf('/'))
+    }
+  }
 }
 
 /**

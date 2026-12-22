@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -570,3 +571,80 @@ async def test_s3_find_lists_no_sibling_sharing_the_folder_name(walk_limit):
             assert counts["list"] == 4
         finally:
             await ws.close()
+
+
+def _read_keys(session: MultiBucketSession) -> tuple[list[str], Any]:
+    """The keys a line fetches, filled as it runs, and the patch that fills
+    them.
+
+    Args:
+        session (MultiBucketSession): the bucket's fake.
+    """
+    client = session._client
+    original = client.get_object
+    keys: list[str] = []
+
+    async def get(**kwargs):
+        keys.append(kwargs["Key"])
+        return await original(**kwargs)
+
+    return keys, patch.object(client, "get_object", get)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line", ["rg -l needle /b/d", "grep -rl needle /b/d"])
+async def test_a_search_past_one_walks_rows_lists_no_folder_again(line):
+    # 2,000 folders of two files are more rows than a walk holds; the pages
+    # that name them still name every folder's files.
+    objects = {
+        f"d/{i // 2:04}/{i % 2}.txt": b"needle" if i % 1000 == 0 else b"hay"
+        for i in range(4000)
+    }
+    session = MultiBucketSession({"bucket": objects})
+    session._client.page_size = 1000
+    vfs = _s3_vfs()
+    vfs.walk_limit = -1
+    with _counted(session) as counts:
+        with Workspace({"/b": vfs}) as ws:
+            out = await ws.shell(f"{line} | sort")
+            found = (await out.stdout_str()).split()
+    assert found == [
+        f"/b/{key}" for key, data in objects.items() if data == b"needle"
+    ]
+    assert counts["list"] <= 8
+
+
+@pytest.mark.asyncio
+async def test_a_search_reads_a_folder_past_an_ignored_one_whole():
+    # The ignored folder fills what the walk holds, so the pages never reach
+    # `src`, whose folders then take one request together.
+    objects = {".ignore": b"node_modules/\n"}
+    objects |= {f"node_modules/{i:04}.md": b"needle" for i in range(6000)}
+    objects |= {f"src/{i}/{i}.md": b"needle" for i in range(6)}
+    session = MultiBucketSession({"bucket": objects})
+    session._client.page_size = 1000
+    with _counted(session) as counts:
+        with Workspace({"/b": _s3_vfs()}) as ws:
+            out = await ws.shell("rg -l needle /b | wc -l")
+            assert (await out.stdout_str()).strip() == "6"
+    assert counts["list"] <= 7
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "options",
+    ["--exclude-dir=skip", "--include='*.md'", "--exclude='*.txt'"],
+)
+async def test_a_search_reads_ahead_no_file_it_leaves_out(options):
+    objects = {
+        f"d/{folder}/{i:02}.{ext}": b"needle\n"
+        for folder, ext in (("a", "md"), ("skip", "txt"), ("z", "md"))
+        for i in range(20)
+    }
+    session = MultiBucketSession({"bucket": objects})
+    keys, counting = _read_keys(session)
+    with patch_s3_session(session), counting:
+        with Workspace({"/b": _s3_vfs()}) as ws:
+            out = await ws.shell(f"grep -rl {options} needle /b/d | wc -l")
+            assert (await out.stdout_str()).strip() == "40"
+    assert sorted(keys) == sorted(k for k in objects if "skip" not in k)
