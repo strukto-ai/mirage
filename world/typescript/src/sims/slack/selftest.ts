@@ -883,6 +883,8 @@ async function main(): Promise<void> {
             files: [
               { id: 'F1', channelId: 'C2' },
               { id: 'F2', channelId: 'C1' },
+              { id: 'F3', channelId: 'C2' },
+              { id: 'F4', channelId: 'C404' },
             ].map((row) => ({
               ...row,
               messageTs: '1.000001',
@@ -894,6 +896,7 @@ async function main(): Promise<void> {
             shares: [
               { fileId: 'F1', channelId: 'C1', messageTs: '2.000001' },
               { fileId: 'F2', channelId: 'C2', messageTs: '2.000001' },
+              { fileId: 'F3', channelId: 'C404', messageTs: '2.000001' },
             ],
           },
         },
@@ -1089,8 +1092,7 @@ async function main(): Promise<void> {
         ((await ask(token, 'search.messages', { query: 'ours' })).messages as Json)
           .matches as Json[]
       ).map((m) => String((m.channel as Json).name))
-    const [oneGroup, otherGroup] = await named(ana)
-    check('groups of the same people have their own names', oneGroup !== otherGroup)
+    eq('groups of the same people have their own names', new Set(await named(ana)).size, 2)
     const self = await opened(ana, 'U1')
     await opened(ana, 'U1')
     eq('a DM with oneself is not the one with the bot', await ims(ana), [
@@ -1210,6 +1212,11 @@ async function main(): Promise<void> {
       'a file downloads for whoever sees one of its posts',
       [await fetched(cam, 'F1'), await fetched(cam, 'F2')],
       [200, 200],
+    )
+    eq(
+      'a post in a channel that is gone shows its file to no one new',
+      [await fetched(cam, 'F3'), await fetched(ana, 'F3'), await fetched(bot, 'F4')],
+      [404, 200, 200],
     )
 
     const due = Math.floor(Date.now() / 1000) + 600

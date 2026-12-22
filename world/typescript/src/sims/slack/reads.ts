@@ -494,16 +494,20 @@ export function emojiList(): Reply {
 // hand-rolled the parse and read `bytes=-5` as the FIRST six bytes rather than
 // the last five, which is the same defect the dropbox and box sims each had
 // independently; rangeReply is the engine's, so there is one implementation now.
-// A file shared only in conversations the caller does not see is not found.
+// A file shared only in conversations the caller does not see is not found. One
+// whose conversations are all gone has none to hide it.
 export async function download(ctx: Ctx): Promise<Reply> {
   const file = await fileById(ctx.sql, ctx.tenant, ctx.params.id ?? '')
   if (file === null) return { status: 404, body: { error: 'not_found' } }
   const person = await personOf(ctx)
   const shares = (await sharesOf(ctx.sql, ctx.tenant)).filter((share) => share.fileId === file.id)
-  const hidden = await Promise.all(
-    [file, ...shares].map((share) => hiddenFrom(ctx, person, share.channelId)),
+  const rows = await Promise.all(
+    [file, ...shares].map((share) => channelById(ctx.sql, ctx.tenant, share.channelId)),
   )
-  if (hidden.every(Boolean)) return { status: 404, body: { error: 'not_found' } }
+  const posted = rows.filter((row) => row !== null)
+  if (posted.length > 0 && !posted.some((row) => seenBy(person, row))) {
+    return { status: 404, body: { error: 'not_found' } }
+  }
   return rangeReply(ctx.headers, fileBytes(file), file.mimetype)
 }
 
