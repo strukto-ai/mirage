@@ -495,11 +495,17 @@ export class ReadAhead {
       )
       // A batch sizes the files ahead of the read by their stats; the one
       // being read needs its stat no more.
+      const row = this.copyPipe === null ? undefined : this.stats.get(path.virtual)
       this.stats.delete(path.virtual)
       if (held !== null) return [held, new IOResult()]
       if (asked.stream === true) {
         const pipe = this.copyPipe
-        if (pipe !== null) kwargs = { ...kwargs, check_remaining: pipe.checkRemaining.bind(pipe) }
+        if (pipe !== null) {
+          // An unsized file may fetch a page for each pull. Once its
+          // reader leaves, never pull more just to fill the pipe.
+          if (row?.type === FileType.FILE && row.size === null) pipe.fedUnsteadily = true
+          kwargs = { ...kwargs, check_remaining: pipe.checkRemaining.bind(pipe) }
+        }
         if (this.consumeAll && (pipe === null || (pipe.drainsToEof && !pipe.closedReader)))
           kwargs = { ...kwargs, consume_all: true }
       }

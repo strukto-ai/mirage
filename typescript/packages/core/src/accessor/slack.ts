@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Accessor } from './base.ts'
-import { ResponseCache } from './responses.ts'
+import { ListingBodies, ResponseCache } from './responses.ts'
 import { LISTING_TRUST_WINDOW } from '../cache/index/constants.ts'
 import { TimeRange } from '../core/time_range.ts'
 import { NodeSlackTransport, type SlackTransport } from '../core/slack/client.ts'
@@ -21,6 +21,7 @@ import type { SlackConfig } from '../core/slack/config.ts'
 
 export class SlackAccessor extends Accessor {
   readonly timeRange: TimeRange
+  readonly bodies = new ListingBodies()
   // The words of the workspace's names and the channels search covers while a
   // search fetches them, so the patterns of one grep share one users.list and
   // one channel listing.
@@ -38,7 +39,7 @@ export class SlackAccessor extends Accessor {
   }
 
   override caches(): readonly ResponseCache<unknown, unknown>[] {
-    return [this.sizedThread]
+    return [this.sizedThread, this.bodies]
   }
 }
 

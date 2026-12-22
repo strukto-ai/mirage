@@ -17,7 +17,7 @@ import { MountMode } from '../../../types.ts'
 import { GmailVFS } from '../../../vfs/gmail/gmail.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
-import { GoogleAccount } from '../../../../tests/core/google/account.ts'
+import { GoogleAccount, MESSAGE } from '../../../../tests/core/google/account.ts'
 
 let origin: string
 let account: GoogleAccount
@@ -46,6 +46,39 @@ async function readAt(path: string): Promise<Uint8Array> {
 }
 
 describe('gmail read through a mount', () => {
+  it('fetches the listed message once for a cold cat', async () => {
+    const msg = await account.message('Hello', 'content', {
+      date: 'Mon, 27 Apr 2026 00:00:00 +0000',
+    })
+    await account.run.recordRequests()
+    const ws = new Workspace({ '/gmail': new GmailVFS(account.config()) })
+    try {
+      const result = await ws.shell(`cat /gmail/INBOX/2026-04-27/Hello__${msg}.gmail.json`)
+      expect(JSON.parse(new TextDecoder().decode(result.stdout))).toMatchObject({
+        body_text: 'content',
+      })
+      expect(await account.asked('GET', MESSAGE)).toHaveLength(1)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('reads changed labels in a later command', async () => {
+    const msg = await account.message('Hello', 'content', {
+      date: 'Mon, 27 Apr 2026 00:00:00 +0000',
+    })
+    const ws = new Workspace({ '/gmail': new GmailVFS(account.config()) })
+    try {
+      expect((await ws.shell('ls /gmail/INBOX')).exitCode).toBe(0)
+      await account.modify(msg, ['STARRED'])
+      const result = await ws.shell(`cat /gmail/INBOX/2026-04-27/Hello__${msg}.gmail.json`)
+      const parsed = JSON.parse(new TextDecoder().decode(result.stdout)) as { labels: string[] }
+      expect(parsed.labels).toContain('STARRED')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('lists its way to a message on a cold read', async () => {
     const msg = await account.message('Hello World', 'hi', {
       sender: 'Alice <alice@example.com>',

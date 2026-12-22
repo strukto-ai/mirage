@@ -116,6 +116,9 @@ async def _read_card_json(
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
+    body = accessor.bodies.find(match.vfs_path)
+    if body is not None:
+        return body
     card = await get_card(accessor, match.slots["card_id"])
     return json_bytes(normalize_card(card))
 

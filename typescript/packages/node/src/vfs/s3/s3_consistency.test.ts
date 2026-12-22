@@ -552,24 +552,28 @@ describe('S3 cache consistency (mocked)', () => {
   })
 
   it.each([
-    ['head -c 3', 'abc', 'bytes=0-2'],
-    ['head -n 1 --bytes=4', 'abc\n', 'bytes=0-3'],
-    ['head -c 3 -n 1 -z', 'abc\ndef\n', 'bytes=0-65535'],
-    ['head -c -2', 'abc\nde', 'bytes=0-65535'],
-    ['head -c 8', 'abc\ndef\n', 'bytes=0-65535'],
-  ] as const)('%s requests only the selected prefix', async (command, expected, range) => {
-    const data = 'abc\ndef\n'
+    ['head -c 3 /s3/log', false, 'abc', 'bytes=0-2'],
+    ['head -n 1 --bytes=4 /s3/log', false, 'abc\n', 'bytes=0-3'],
+    ['head -c 3 -n 1 -z /s3/log', false, 'abc\ndef\n', 'bytes=0-65535'],
+    ['head -c -2 /s3/log', false, 'abc\nde', 'bytes=0-65535'],
+    ['head -c 8 /s3/log', false, 'abc\ndef\n', 'bytes=0-65535'],
+    ['head -c 64 /s3/log', true, 'abc\ndef\n'.repeat(8), 'bytes=0-63'],
+    ['cat /s3/log | head -c 64', true, 'abc\ndef\n'.repeat(8), 'bytes=0-65535'],
+    ['cat /s3/log | head', true, 'abc\ndef\n'.repeat(5), 'bytes=0-65535'],
+  ] as const)('%s requests only the selected prefix', async (command, large, expected, range) => {
+    const data = large ? 'abc\ndef\n'.repeat(8) + 'x'.repeat(128 * 1024) : 'abc\ndef\n'
     mock.store.set(BUCKET, 'log', ENC.encode(data))
     const ws = new Workspace({ '/s3/': new S3VFS(makeConfig()) }, { mode: MountMode.READ })
     try {
       mock.resetCalls()
-      const result = await ws.shell(`${command} /s3/log`)
+      const result = await ws.shell(command)
       expect([DEC.decode(result.stdout), result.exitCode, DEC.decode(result.stderr)]).toEqual([
         expected,
         0,
         '',
       ])
       expect(mock.commandCalls(HeadObjectCommand)).toBe(1)
+      expect(mock.commandCalls(ListObjectsV2Command)).toBe(0)
       expect(mock.commandCalls(GetObjectCommand)).toBe(1)
       expect(mock.commandCalls(GetObjectCommand, { Range: range })).toBe(1)
       // A partial read must never become the file in the read cache.

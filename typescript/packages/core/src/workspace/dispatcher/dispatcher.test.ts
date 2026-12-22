@@ -2135,6 +2135,7 @@ class Tape extends BaseVFS {
   override readonly name: string = 'tape'
   override readonly cachesReads: boolean = true
   readonly files = new Map<string, Uint8Array>([['a.txt', ENC.encode('0123456789'.repeat(5))]])
+  failAt: number | null = null
   delay = 0
   pulled = 0
   reads = 0
@@ -2171,6 +2172,7 @@ class Tape extends BaseVFS {
     try {
       for (let at = 0; at < data.byteLength; at += 10) {
         await sleep(this.delay)
+        if (at === this.failAt) throw new Error('tape snapped')
         this.pulled += 1
         yield data.subarray(at, at + 10)
       }
@@ -2450,6 +2452,38 @@ describe('concurrent cold reads of one file', () => {
 })
 
 describe('a streamed read', () => {
+  it('stops at the window before a cold cache drains the file', async () => {
+    const tape = new Tape()
+    const ws = new Workspace({ '/tape': tape }, { cache: {} })
+    try {
+      const stream = await ws.vfs.read(TAPE, { offset: 8, size: 4, stream: true })
+      expect(await pullAll(stream)).toEqual(['8901'])
+      expect([tape.reads, tape.pulled, tape.closed]).toEqual([1, 2, true])
+      expect(DEC.decode(await ws.vfs.read(TAPE))).toBe(WHOLE)
+      const warm = await ws.vfs.read(TAPE, { offset: 13, size: 4, stream: true })
+      expect(await pullAll(warm)).toEqual(['3456'])
+      expect([tape.reads, tape.pulled]).toEqual([2, 7])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('only sees errors in the requested prefix of a bounded stream', async () => {
+    const tape = new Tape()
+    tape.failAt = 10
+    const ws = new Workspace({ '/tape': tape }, { cache: {} })
+    try {
+      const stream = await ws.vfs.read(TAPE, { offset: 8, size: 2, stream: true })
+      expect(await pullAll(stream)).toEqual(['89'])
+      await expect(ws.vfs.read(TAPE, { offset: 8, size: 3, stream: true })).rejects.toThrow(
+        'tape snapped',
+      )
+      expect(tape.reads).toBe(2)
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('arrives as it is pulled and fills the cache', async () => {
     const tape = new Tape()
     const ws = new Workspace({ '/tape': tape }, { cache: {}, mode: MountMode.WRITE })

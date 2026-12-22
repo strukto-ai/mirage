@@ -13,8 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { commandScope } from '../cache/index/scope.ts'
 import { ReadPolicy } from '../types.ts'
-import { ResponseCache } from './responses.ts'
+import { ListingBodies, ResponseCache } from './responses.ts'
 
 function service(): () => Promise<number> {
   let asked = 0
@@ -111,5 +112,75 @@ describe('ResponseCache', () => {
     release()
     expect(await asking).toBe('before')
     expect(await cache.get('q', () => Promise.resolve('after'))).toBe('after')
+  })
+})
+
+describe('ListingBodies', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('keeps independent copies within one command and respects invalidation', async () => {
+    const bodies = new ListingBodies()
+    bodies.collector()('x', new Uint8Array([1]))
+    expect(bodies.find('x')).toBeUndefined()
+    await commandScope(() => {
+      const bytes = new Uint8Array([2])
+      bodies.collector()('x', bytes)
+      bytes.fill(0)
+      expect(bodies.find('x')).toEqual(new Uint8Array([2]))
+      bodies.find('x')?.fill(0)
+      expect(bodies.find('x')).toEqual(new Uint8Array([2]))
+      return Promise.resolve()
+    })
+    await commandScope(() => {
+      expect(bodies.find('x')).toBeUndefined()
+      const keep = bodies.collector()
+      bodies.clear()
+      keep('x', new Uint8Array([3]))
+      expect(bodies.find('x')).toBeUndefined()
+      bodies.govern({ policy: ReadPolicy.FRESH, ttl: 600 })
+      bodies.collector()('x', new Uint8Array([4]))
+      expect(bodies.find('x')).toBeUndefined()
+      return Promise.resolve()
+    })
+  })
+
+  it('shares file and byte bounds across listings', async () => {
+    const bodies = new ListingBodies()
+    await commandScope(() => {
+      const keep = bodies.collector()
+      keep('a', new Uint8Array(64 * 1024))
+      bodies.collector()('b', new Uint8Array([1]))
+      expect(bodies.find('b')).toBeUndefined()
+      keep('a', new Uint8Array(64 * 1024 + 1))
+      expect(bodies.find('a')).toBeUndefined()
+      for (let i = 0; i < 64; i++) keep(String(i), new Uint8Array())
+      bodies.collector()('b', new Uint8Array([1]))
+      expect(bodies.find('63')).toEqual(new Uint8Array())
+      expect(bodies.find('b')).toBeUndefined()
+      return Promise.resolve()
+    })
+    await commandScope(() => {
+      bodies.collector()('b', new Uint8Array([1]))
+      expect(bodies.find('b')).toEqual(new Uint8Array([1]))
+      return Promise.resolve()
+    })
+  })
+
+  it('expires listed bodies from arrival, independent of hits', async () => {
+    vi.useFakeTimers({ now: 0 })
+    const bodies = new ListingBodies()
+    bodies.govern({ policy: ReadPolicy.BOUNDED, ttl: 60 })
+    await commandScope(() => {
+      const keep = bodies.collector()
+      vi.setSystemTime(10_000)
+      keep('x', new Uint8Array([1]))
+      vi.setSystemTime(10_400)
+      expect(bodies.find('x')).toEqual(new Uint8Array([1]))
+      vi.setSystemTime(11_000)
+      expect(bodies.find('x')).toBeUndefined()
+      return Promise.resolve()
+    })
   })
 })

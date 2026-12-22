@@ -162,6 +162,54 @@
           }
         ]
       }
+    },
+    {
+      "id": "lf_dataset_first_match_stops_before_next_page",
+      "seq": 600072,
+      "clear_cache": true,
+      "targets": ["langfuse"],
+      "command": "grep -m 1 . /lf/datasets/eval-paged/items.jsonl | wc -l",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": "",
+        "requests": [
+          { "method": "GET", "path": "/api/public/v2/datasets/eval-paged" },
+          {
+            "method": "GET",
+            "path": "/api/public/dataset-items",
+            "query": {
+              "datasetName": "eval-paged",
+              "page": "1",
+              "limit": "100"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "lf_dataset_piped_head_stops_before_next_page",
+      "seq": 600073,
+      "clear_cache": true,
+      "targets": ["langfuse"],
+      "command": "cat /lf/datasets/eval-paged/items.jsonl | head -n 1 | wc -l",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": "",
+        "requests": [
+          { "method": "GET", "path": "/api/public/v2/datasets/eval-paged" },
+          {
+            "method": "GET",
+            "path": "/api/public/dataset-items",
+            "query": {
+              "datasetName": "eval-paged",
+              "page": "1",
+              "limit": "100"
+            }
+          }
+        ]
+      }
     }
   ]
 }

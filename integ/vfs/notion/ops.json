@@ -847,6 +847,14 @@
       "expect": {
         "exit": 0,
         "stdout": "-\n2\n2123\n",
+        "requests": [
+          { "method": "POST", "path": "/v1/search" },
+          { "method": "GET", "path": "/v1/databases/eeee1111-2222-3333-4444-555566667777" },
+          { "method": "GET", "path": "/v1/databases/eeee1111-2222-3333-4444-555566667777" },
+          { "method": "GET", "path": "/v1/data_sources/d5000000-2222-3333-4444-555566667777" },
+          { "method": "POST", "path": "/v1/data_sources/d5000000-2222-3333-4444-555566667777/query" },
+          { "method": "POST", "path": "/v1/data_sources/d5000000-2222-3333-4444-555566667777/query" }
+        ],
         "stderr": ""
       }
     },

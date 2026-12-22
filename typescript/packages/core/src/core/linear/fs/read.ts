@@ -64,11 +64,15 @@ async function readMember(
 }
 
 async function readIssueJson(accessor: LinearAccessor, match: ScopeMatch): Promise<Uint8Array> {
+  const body = accessor.bodies.find(match.vfsPath)
+  if (body !== undefined) return body
   const issue = await getIssue(accessor.transport, match.slots.issue_id ?? '')
   return jsonBytes(normalizeIssue(issue))
 }
 
 async function readComments(accessor: LinearAccessor, match: ScopeMatch): Promise<Uint8Array> {
+  const body = accessor.bodies.find(match.vfsPath)
+  if (body !== undefined) return body
   const issueId = match.slots.issue_id ?? ''
   const issue = await getIssue(accessor.transport, issueId)
   const normIssue = normalizeIssue(issue)

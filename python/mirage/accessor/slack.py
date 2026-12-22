@@ -17,7 +17,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from mirage.accessor.base import SessionAccessor
-from mirage.accessor.responses import ResponseCache
+from mirage.accessor.responses import ListingBodies, ResponseCache
 from mirage.cache.index.constants import LISTING_TRUST_WINDOW
 from mirage.core.slack.config import SlackConfig
 from mirage.core.time_range import TimeRange
@@ -30,6 +30,7 @@ class SlackAccessor(SessionAccessor):
         super().__init__(config.timeout)
         self.config = config
         self.time_range = time_range
+        self.bodies = ListingBodies()
         # The words of the workspace's names and the channels search
         # covers while a search fetches them, so the patterns of one grep
         # share one users.list and one channel listing.
@@ -45,4 +46,4 @@ class SlackAccessor(SessionAccessor):
         self.sized_thread_key: tuple[int, str, str] | None = None
 
     def caches(self) -> Iterable[ResponseCache[Any, Any]]:
-        return (self.sized_thread,)
+        return (self.sized_thread, self.bodies)

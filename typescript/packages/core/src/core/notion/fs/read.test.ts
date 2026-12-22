@@ -391,6 +391,7 @@ describe('Notion streaming rows', () => {
     expect(concat(parts)).toEqual(EXPECTED)
     expect(parts).toHaveLength(2)
     expect(transport.invocations).toHaveLength(3)
+    for (const { args } of transport.invocations) expect(args.page_size).toBe(100)
     expect(await read(makeAccessor(streamTransport()), path)).toEqual(EXPECTED)
   })
 
@@ -400,6 +401,9 @@ describe('Notion streaming rows', () => {
     const result = await firstLines(makeAccessor(transport), path, prefix.n, parentFor(path))
     expect(result).toEqual(jsonlBytes(ROWS.slice(0, prefix.n).map(normalizeRow)))
     expect(transport.invocations).toHaveLength(prefix.requests)
+    for (const { args } of transport.invocations) {
+      expect(args.page_size).toBe(Math.min(100, prefix.n))
+    }
   })
 
   it('closes before requesting another page', async () => {

@@ -12,11 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 from functools import partial
 from typing import Any
 
 from mirage.accessor.gmail import GmailAccessor
+from mirage.concurrency.limiter import bounded_map
 from mirage.core.gmail.date_query import (
     date_dir_to_gmail_query,
     span_to_gmail_query,
@@ -40,6 +42,7 @@ from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length, sanitize_label
 TITLE_MAX = 80
 MSG_SUFFIX = ".gmail.json"
 MAX_MESSAGES = 50
+MESSAGE_WORKERS = 4
 
 _sanitize = partial(sanitize_label, fallback="No_Subject", max_len=TITLE_MAX)
 
@@ -93,6 +96,7 @@ def _attachment_entries(payload: GmailPayload) -> list[FileStat]:
 def _date_children(
     raws: list[GmailMessageRaw],
     keep_text: bool,
+    keep: Callable[[str, bytes], None],
 ) -> tuple[list[FileStat], dict[str, list[FileStat]]]:
     """One date directory's children, plus its attachment-dir seeds.
 
@@ -100,6 +104,7 @@ def _date_children(
         raws (list[dict]): the date's full message payloads.
         keep_text (bool): whether each message's row keeps its rendered
             text, lowercased, for grep (a ``walk_limit`` of 0 or more).
+        keep (Callable): offer the rendered message to this command's cache.
     """
     children: list[FileStat] = []
     seeds: dict[str, list[FileStat]] = {}
@@ -109,6 +114,7 @@ def _date_children(
         subject = _extract_header(headers, "Subject") or "No Subject"
         size_estimate = raw.get("sizeEstimate")
         rendered = message_json_bytes(raw)
+        keep(mid, rendered)
         # The listing already fetched the full message, so the exact
         # rendered .gmail.json length and text are free; sizeEstimate is
         # the source message size and stays in extra. The kept text
@@ -147,8 +153,11 @@ async def _group_by_date(
     accessor: GmailAccessor, msg_ids: list[GmailMessageStub]
 ) -> dict[str, list[GmailMessageRaw]]:
     groups: dict[str, list[GmailMessageRaw]] = {}
-    for m in msg_ids:
-        raw = await accessor.gmail.get_message_raw(m["id"])
+    gmail = accessor.gmail
+    raws = await bounded_map(
+        msg_ids, lambda m: gmail.get_message_raw(m["id"]), MESSAGE_WORKERS
+    )
+    for raw in raws:
         date_str = _date_from_internal(raw.get("internalDate", "0"))
         groups.setdefault(date_str, []).append(raw)
     return groups
@@ -179,6 +188,7 @@ async def _list_label(
     # which is the only way to reach a day older than it.
     span = glob_span(match.pattern)
     label_id = str(own.extra["label_id"])
+    keep = accessor.bodies.collector()
     msg_ids = await accessor.gmail.list_messages(
         label_id=label_id,
         query=span_to_gmail_query(*span) if span else None,
@@ -196,7 +206,7 @@ async def _list_label(
             )
         )
         children, att_seeds = _date_children(
-            groups[date_str], accessor.capped()
+            groups[date_str], accessor.capped(), keep
         )
         seeds[date_str] = children
         for att_dir, att_entries in att_seeds.items():
@@ -215,6 +225,7 @@ async def _list_day(
     date_query = date_dir_to_gmail_query(match.slots["day"])
     if date_query is None:
         return []
+    keep = accessor.bodies.collector()
     msg_ids = await accessor.gmail.list_messages(
         label_id=str(own.extra["label_id"]),
         query=date_query,
@@ -224,6 +235,7 @@ async def _list_day(
     children, att_seeds = _date_children(
         groups.get(match.slots["day"], []),
         accessor.capped(),
+        keep,
     )
     return DirListing(entries=children, seeds=att_seeds, window=True)
 

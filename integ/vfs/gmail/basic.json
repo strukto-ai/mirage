@@ -1,6 +1,55 @@
 {
   "cases": [
     {
+      "id": "gm_cold_cat_headers",
+      "seq": 9,
+      "targets": [
+        "gmail"
+      ],
+      "clear_cache": true,
+      "command": "cat /mail/INBOX/2026-01-05/Q2_Budget_Review__msg0001.gmail.json | jq -r '.from.email + \" \" + .subject'",
+      "expect": {
+        "exit": 0,
+        "stdout": "lila@example.com Q2 Budget Review\n",
+        "stderr": "",
+        "requests": [
+          { "method": "POST", "path": "/token" },
+          {
+            "method": "GET",
+            "path": "/gmail/v1/users/me/labels"
+          },
+          {
+            "method": "GET",
+            "path": "/gmail/v1/users/me/messages",
+            "query": {
+              "maxResults": "50",
+              "labelIds": "INBOX"
+            }
+          },
+          {
+            "method": "GET",
+            "path": "/gmail/v1/users/me/messages/msg0001",
+            "query": { "format": "full" }
+          },
+          {
+            "method": "GET",
+            "path": "/gmail/v1/users/me/messages/msg0002",
+            "query": { "format": "full" }
+          },
+          {
+            "method": "GET",
+            "path": "/gmail/v1/users/me/messages/msg0003",
+            "query": { "format": "full" }
+          },
+          {
+            "method": "GET",
+            "path": "/gmail/v1/users/me/messages/msg0005",
+            "query": { "format": "full" }
+          }
+        ]
+      }
+    },
+    {
       "id": "gm_root_ls",
       "seq": 530000,
       "targets": [

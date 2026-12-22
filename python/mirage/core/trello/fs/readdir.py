@@ -192,21 +192,24 @@ async def _list_list(
 async def _list_cards(
     accessor: TrelloAccessor, match: ScopeMatch, entry: FileStat
 ) -> list[FileStat]:
+    keep = accessor.bodies.collector()
     cards = await list_list_cards(accessor, match.slots["list_id"])
     rows = []
     for card in cards:
         # card.json's normalizer only uses fields the card listing already
         # carries, so its exact size is free here.
-        extra: dict[str, Any] = {
-            "json_size": len(json_bytes(normalize_card(card)))
-        }
+        name = card_dirname(card)
+        value = normalize_card(card)
+        body = json_bytes(value)
+        keep(f"{match.vfs_path.rstrip('/')}/{name}/card.json", body)
+        extra: dict[str, Any] = {"json_size": len(body)}
         if accessor.capped():
             extra["unsearched"] = unsearched_text(
-                normalize_card(card).items(), SEARCHED_FIELDS
+                value.items(), SEARCHED_FIELDS
             )
         rows.append(
             CARD(
-                card_dirname(card),
+                name,
                 card["id"],
                 modified=card.get("dateLastActivity"),
                 extra=extra,

@@ -3767,12 +3767,12 @@ export class Dispatcher {
    * A cold read keeps the whole file it fetched for the next reader,
    * through the mount's own manager, the one a command's read fills: a
    * write racing the fetch retires its generation, so the bytes it read
-   * are not kept. A ranged read comes from the store only where the store
-   * can serve one; elsewhere the read op would fetch the whole file and
-   * slice it for every range, so the whole file is read once, kept, and
-   * each range sliced from it. A raw read uses the store's range support
-   * even when the file has a renderer. A renderer can register while the
-   * mount opens, so the fill checks again before keeping any bytes.
+   * are not kept. Without native ranges, eager reads share one whole
+   * fetch. A bounded stream leaves the window on the mount so it can
+   * close a source as soon as those bytes arrive. A raw read uses the
+   * store's range support even when the file has a renderer. A renderer
+   * can register while the mount opens, so the fill checks again before
+   * keeping any bytes.
    * Mirrors Python's Dispatcher._filler.
    */
   private filler(call: Call, mount: MountEntry): CacheManager | null {
@@ -3782,6 +3782,7 @@ export class Dispatcher {
       !call.direct &&
       DISPATCH_READ_OPS.has(call.name) &&
       size !== 0 &&
+      (size === null || !call.stream) &&
       (whole || !mount.vfs.readsRanges) &&
       !this.rendersRead(call, mount)
       ? mount.cacheManager

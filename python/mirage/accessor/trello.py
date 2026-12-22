@@ -12,9 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from typing import Any
 
 from mirage.accessor.base import SessionAccessor
+from mirage.accessor.responses import ListingBodies, ResponseCache
 from mirage.core.trello.config import TrelloConfig
 
 
@@ -34,3 +36,7 @@ class TrelloAccessor(SessionAccessor):
         super().__init__(config.timeout)
         self.config = config
         self.capped = capped
+        self.bodies = ListingBodies()
+
+    def caches(self) -> Iterable[ResponseCache[Any, Any]]:
+        return (self.bodies,)

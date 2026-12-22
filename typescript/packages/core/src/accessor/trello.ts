@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Accessor } from './base.ts'
+import { ListingBodies, type ResponseCache } from './responses.ts'
 import type { TrelloTransport } from '../core/trello/client.ts'
 
 /**
@@ -32,6 +33,7 @@ export class TrelloAccessor extends Accessor {
    * card's unsearched text for the search.
    */
   readonly capped: () => boolean
+  readonly bodies = new ListingBodies()
 
   constructor(
     transport: TrelloTransport,
@@ -42,5 +44,9 @@ export class TrelloAccessor extends Accessor {
     this.workspaceId = options.workspaceId ?? null
     this.boardIds = options.boardIds ?? null
     this.capped = options.capped ?? (() => true)
+  }
+
+  override caches(): readonly ResponseCache<unknown, unknown>[] {
+    return [this.bodies]
   }
 }

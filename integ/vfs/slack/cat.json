@@ -6,8 +6,14 @@
       "targets": [
         "slack"
       ],
+      "clear_cache": true,
       "command": "cat /slack/channels/engineering__C3/2026-01-19/chat.jsonl",
       "expect": {
+        "requests": [
+          { "method": "GET", "path": "/api/conversations.list" },
+          { "method": "GET", "path": "/api/conversations.history" },
+          { "method": "GET", "path": "/api/conversations.history" }
+        ],
         "exit": 0,
         "stdout": "{\"type\":\"message\",\"user\":\"U8\",\"text\":\"PR #326 is up for the cache refactor, can someone review\",\"ts\":\"1768819073.000650\",\"thread_ts\":\"1768819073.000650\",\"reply_count\":1,\"reply_users_count\":1,\"latest_reply\":\"1768819111.000651\",\"reply_users\":[\"U4\"],\"is_locked\":false,\"subscribed\":false}\n{\"type\":\"message\",\"user\":\"U5\",\"text\":\"deploy #2064 succeeded on preview\",\"ts\":\"1768827382.000652\"}\n",
         "stderr": ""

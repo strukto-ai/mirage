@@ -2512,6 +2512,7 @@ class Tape(BaseVFS):
     def __init__(self) -> None:
         super().__init__()
         self.files = {"a.txt": b"0123456789" * 5}
+        self.fail_at: int | None = None
         self.pulled = 0
         self.reads = 0
         self.closed = False
@@ -2553,6 +2554,8 @@ class Tape(BaseVFS):
         try:
             for at in range(0, len(data), 10):
                 await asyncio.sleep(0)
+                if at == self.fail_at:
+                    raise OSError("tape snapped")
                 self.pulled += 1
                 yield data[at : at + 10]
         finally:
@@ -2565,6 +2568,31 @@ class ReadsResults(Policy):
 
 
 TAPE = PathSpec.from_str_path("/tape/a.txt")
+
+
+@pytest.mark.asyncio
+async def test_a_bounded_stream_stops_before_a_cold_cache_drains_the_file():
+    tape = Tape()
+    with Workspace({"/tape/": tape}, cache=CacheConfig()) as ws:
+        stream = await ws.vfs.read(TAPE, offset=8, size=4, stream=True)
+        assert [chunk async for chunk in stream] == [b"8901"]
+        assert (tape.reads, tape.pulled, tape.closed) == (1, 2, True)
+        assert await ws.vfs.read(TAPE) == tape.files["a.txt"]
+        warm = await ws.vfs.read(TAPE, offset=13, size=4, stream=True)
+        assert [chunk async for chunk in warm] == [b"3456"]
+        assert (tape.reads, tape.pulled) == (2, 7)
+
+
+@pytest.mark.asyncio
+async def test_a_bounded_stream_only_sees_errors_in_the_requested_prefix():
+    tape = Tape()
+    tape.fail_at = 10
+    with Workspace({"/tape/": tape}, cache=CacheConfig()) as ws:
+        stream = await ws.vfs.read(TAPE, offset=8, size=2, stream=True)
+        assert [chunk async for chunk in stream] == [b"89"]
+        with pytest.raises(OSError, match="tape snapped"):
+            await ws.vfs.read(TAPE, offset=8, size=3, stream=True)
+        assert tape.reads == 2
 
 
 @pytest.mark.asyncio

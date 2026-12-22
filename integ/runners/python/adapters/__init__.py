@@ -3780,10 +3780,17 @@ def fault_base(service: "Service | None", target: dict) -> str | None:
         service (Service | None): the target's service, None for none.
         target (dict): the target.
     """
-    if isinstance(service, GwsService):
+    if isinstance(service, (GwsService, GitHubService)):
         return service.url
-    if isinstance(service, (AirtableService, HubSpotService, LinearService)):
+    if isinstance(
+        service,
+        (AirtableService, HubSpotService, LinearService, TrelloService),
+    ):
         return service.base
+    if isinstance(service, NotionService):
+        return f"{service.base}?_tenant={service.token}"
+    if isinstance(service, SlackService):
+        return f"{service.url}?_tenant={service.workspace}"
     if isinstance(service, (BoxService, OneDriveService, SharePointService)):
         return f"{service.url}?_tenant={service.token}"
     if isinstance(service, DropboxService):

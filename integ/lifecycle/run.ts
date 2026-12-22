@@ -99,7 +99,8 @@ interface Case {
 
 type Step = (
   | ({ op: 'mount'; path: string; mode?: MountMode } & ResourceConfig)
-  | { op: 'unmount' | 'read' | 'readdir' | 'cached' | 'stream_stats'; path: string }
+  | { op: 'unmount' | 'read' | 'readdir' | 'cached'; path: string }
+  | { op: 'stream_stats'; path: string; max_bytes?: number }
   | { op: 'stat'; path: string; fresh?: boolean }
   | { op: 'change'; mount: string; path: string; data?: string }
   | { op: 'write'; path: string; data: string }
@@ -314,9 +315,10 @@ class LimitedRAMVFS extends RAMVFS {
   }
 }
 
-/** A chunked source whose pull and close counts are shared corpus assertions. */
+/** A chunked source tracking pulls, bytes delivered and closes. */
 class TrackedStreamVFS extends CachedRAMVFS {
   pulls = 0
+  bytesRead = 0
   closed = 0
   onStall: (() => void) | undefined
 
@@ -354,7 +356,9 @@ class TrackedStreamVFS extends CachedRAMVFS {
         if (this.failAfter !== undefined && offset / this.chunkSize >= this.failAfter) {
           throw Object.assign(new Error('stream tail fetched'), { code: this.failErrno })
         }
-        yield data.subarray(offset, offset + this.chunkSize)
+        const chunk = data.subarray(offset, offset + this.chunkSize)
+        this.bytesRead += chunk.byteLength
+        yield chunk
       }
     } finally {
       this.closed++
@@ -563,7 +567,10 @@ async function action(
     case 'stream_stats': {
       const vfs = ws.mount(step.path).vfs
       if (!(vfs instanceof TrackedStreamVFS)) throw new Error('expected tracked stream')
-      return { pulls: vfs.pulls, closed: vfs.closed }
+      if (step.max_bytes !== undefined && vfs.bytesRead > step.max_bytes) {
+        throw new Error(`source delivered ${vfs.bytesRead} bytes, limit ${step.max_bytes}`)
+      }
+      return { pulls: vfs.pulls, bytes_read: vfs.bytesRead, closed: vfs.closed }
     }
     case 'change': {
       const vfs = ws.mount(step.mount).vfs

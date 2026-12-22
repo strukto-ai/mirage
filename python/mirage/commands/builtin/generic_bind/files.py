@@ -527,12 +527,20 @@ class ReadAhead:
             )
             # A batch sizes the files ahead of the read by their stats; the
             # one being read needs its stat no more.
-            self.stats.pop(path.virtual, None)
+            row = self.stats.pop(path.virtual, None)
             if held is not None:
                 return held, IOResult()
             if options.get("stream"):
                 pipe = self.copy_pipe
                 if pipe is not None:
+                    # An unsized file may fetch a page for each pull. Once its
+                    # reader leaves, never pull more just to fill the pipe.
+                    if (
+                        row is not None
+                        and row.type is FileType.FILE
+                        and row.size is None
+                    ):
+                        pipe.fed_unsteadily = True
                     options["check_remaining"] = pipe.check_remaining
                 if self.consume_all and (
                     pipe is None

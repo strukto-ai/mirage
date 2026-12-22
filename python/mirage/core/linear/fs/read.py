@@ -77,6 +77,9 @@ async def _read_issue_json(
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
+    body = accessor.bodies.find(match.vfs_path)
+    if body is not None:
+        return body
     issue = await get_issue(accessor, match.slots["issue_id"])
     return json_bytes(normalize_issue(issue))
 
@@ -88,6 +91,9 @@ async def _read_comments(
     entry: FileStat | None,
     parent: FileStat | None,
 ) -> bytes:
+    body = accessor.bodies.find(match.vfs_path)
+    if body is not None:
+        return body
     issue_id = match.slots["issue_id"]
     issue = await get_issue(accessor, issue_id)
     norm_issue = normalize_issue(issue)

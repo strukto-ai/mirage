@@ -16,7 +16,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { DirListing, FileStat, FileType, PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { serve } from '../../../../tests/fixtures/simworld_server.ts'
-import { GoogleAccount } from '../../../../tests/core/google/account.ts'
+import { GoogleAccount, MESSAGE } from '../../../../tests/core/google/account.ts'
 import { readdir } from './readdir.ts'
 
 let origin: string
@@ -71,6 +71,34 @@ describe('gmail readdir windows', () => {
     expect(listing).toBeInstanceOf(DirListing)
     expect((listing as DirListing).window).toBe(true)
     expect((listing as DirListing).entries.map((one) => one.name)).toEqual([
+      `Hi_27__${x1}.gmail.json`,
+    ])
+  })
+
+  it('fails the listing when a message is refused', async () => {
+    await account.message('Bye 27', 'bye', { date: 'Mon, 27 Apr 2026 13:00:00 +0000' })
+    await account.run.answerNext('GET', MESSAGE, 403, { error: { message: 'message refused' } })
+    await expect(
+      readdir(account.gmailAccessor(), spec('/gmail/INBOX'), row('INBOX')),
+    ).rejects.toThrow('message refused')
+  })
+
+  it('overlaps message requests and keeps the order Gmail listed', async () => {
+    const x2 = await account.message('Bye 27', 'bye', { date: 'Mon, 27 Apr 2026 13:00:00 +0000' })
+    // Hold the first message until the second request reaches Gmail.
+    let release = (): void => undefined
+    const second = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await account.run.beforeNext([['GET', MESSAGE]], () => second)
+    await account.run.beforeNext([['GET', MESSAGE]], release)
+    const listing = await readdir(
+      account.gmailAccessor(),
+      spec('/gmail/INBOX/2026-04-27'),
+      row('2026-04-27'),
+    )
+    expect((listing as DirListing).entries.map((one) => one.name)).toEqual([
+      `Bye_27__${x2}.gmail.json`,
       `Hi_27__${x1}.gmail.json`,
     ])
   })

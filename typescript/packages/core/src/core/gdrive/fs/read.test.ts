@@ -116,6 +116,24 @@ function workspace(clock?: ManualClock): Workspace {
 }
 
 describe('a cold gdrive read through a mount', () => {
+  it('head transfers only the requested Drive bytes', async () => {
+    await account.upload('large.txt', 'x'.repeat(131072))
+    await account.run.recordRequests('range')
+    const ws = workspace()
+    try {
+      const result = await ws.shell('head -c 64 /drive/large.txt')
+      expect([result.exitCode, DEC.decode(result.stdout)]).toEqual([0, 'x'.repeat(64)])
+    } finally {
+      await ws.close()
+    }
+    const { requests } = await account.run.stopRequests()
+    expect(
+      requests
+        .filter((r) => r.route === FILE && r.query === MEDIA_QUERY)
+        .map((r) => [r.headers, r.response_body_bytes_written]),
+    ).toEqual([[{ range: 'bytes=0-63' }, 64]])
+  })
+
   it('lists its parent first', async () => {
     const made = await account.upload('report.pdf', 'pdf-bytes')
     await account.run.recordRequests()
