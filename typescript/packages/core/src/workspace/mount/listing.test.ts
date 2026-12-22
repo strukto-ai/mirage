@@ -17,7 +17,15 @@ import { ListingCheckStore, RAMIndexCacheStore } from '../../cache/index/ram.ts'
 import { commandScope } from '../../cache/index/scope.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { enoent } from '../../errors/fs.ts'
-import { DirListing, FileStat, FileType, MountMode, PathSpec } from '../../types.ts'
+import {
+  DEFAULT_READ_TTL,
+  DirListing,
+  FileStat,
+  FileType,
+  MountMode,
+  PathSpec,
+  ReadPolicy,
+} from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { BaseVFS } from '../../vfs/base.ts'
 import type { Handed } from '../../vfs/types.ts'
@@ -642,6 +650,7 @@ describe('a window', () => {
 /** A store addressed by path, as Dropbox is: its stat asks by path. */
 class Keys extends BaseVFS {
   override readonly name: string = 'keys'
+  override readonly sizesAlwaysKnown = true
   override readonly handed = { read: ['entry'] } as const
   readonly calls: [string, string][] = []
 
@@ -649,7 +658,7 @@ class Keys extends BaseVFS {
     super()
   }
 
-  override readdir(path: PathSpec): Promise<FileStat[]> {
+  override readdir(path: PathSpec): Promise<FileStat[] | DirListing> {
     this.calls.push(['list', path.vfsPath.replace(/^\/+|\/+$/g, '')])
     return Promise.resolve(
       [...this.files.entries()]
@@ -679,6 +688,109 @@ class Keys extends BaseVFS {
 function keysWorkspace(keys: Keys): Workspace {
   return new Workspace({ '/k': keys })
 }
+
+it.each(['rg --sort path --files --max-filesize 2 /k', 'find /k -maxdepth 1 -type f -size 2c'])(
+  'zero TTL reuses visible rows only for the current walk of %s',
+  async (command) => {
+    const keys = new Keys(
+      new Map([
+        ['a', ENC.encode('aa')],
+        ['b', ENC.encode('bbb')],
+        ['private', ENC.encode('xx')],
+      ]),
+    )
+    const ws = new Workspace({ '/k': keys }, { index: { ttl: 0 } })
+    try {
+      ws.createSession('viewer', { profile: { paths: { hide: ['/k/private'] } } })
+      const first = await ws.shell(command, { sessionId: 'viewer' })
+      expect([first.exitCode, new TextDecoder().decode(first.stdout)]).toEqual([0, '/k/a\n'])
+      expect(keys.calls).toEqual([['list', '']])
+
+      keys.files.set('a', ENC.encode('aaa'))
+      keys.files.set('b', ENC.encode('bb'))
+      keys.calls.length = 0
+      const second = await ws.shell(command, { sessionId: 'viewer' })
+      expect([second.exitCode, new TextDecoder().decode(second.stdout)]).toEqual([0, '/k/b\n'])
+      expect(keys.calls).toEqual([['list', '']])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+it.each(['partial', 'window', 'unsized', 'retired'])(
+  'zero TTL checks unreliable rows by path (%s)',
+  async (kind) => {
+    const keys = new Keys(new Map([['f', ENC.encode('aa')]]))
+    const ws = new Workspace({ '/k': keys }, { index: { ttl: 0 } })
+    keys.readdir = async () => {
+      if (kind === 'retired') await ws.mount('/k').indexStore.invalidateMissing(['/k/new'])
+      const row = new FileStat({
+        name: 'f',
+        type: FileType.FILE,
+        size: kind === 'unsized' ? null : 2,
+      })
+      return new DirListing({
+        entries: [row],
+        partial: kind === 'partial',
+        window: kind === 'window',
+      })
+    }
+    try {
+      const result = await ws.shell('find /k -maxdepth 1 -type f -size 2c')
+      expect([result.exitCode, new TextDecoder().decode(result.stdout)]).toEqual([0, '/k/f\n'])
+      expect(keys.calls).toEqual([['stat', 'f']])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+it.each(['', '.', '..', 'd/f', 'f'])(
+  'zero TTL requires distinct direct children next to f (%s)',
+  async (name) => {
+    const keys = new Keys(new Map([['f', ENC.encode('aa')]]))
+    const original = keys.readdir.bind(keys)
+    keys.readdir = async (path) => {
+      const rows = await original(path)
+      if (rows instanceof DirListing) throw new Error('expected a list')
+      return [...rows, new FileStat({ name, type: FileType.FILE, size: 3 })]
+    }
+    const ws = new Workspace({ '/k': keys }, { index: { ttl: 0 } })
+    try {
+      expect(await ws.dispatch('read_tree', '/k', [], { level: true })).toBeNull()
+      expect(keys.calls).toEqual([['list', '']])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+it('zero TTL declines the level before listing a pinned revision', async () => {
+  const keys = new Keys(new Map([['f', ENC.encode('aa')]]))
+  const ws = new Workspace({ '/k': keys }, { index: { ttl: 0 } })
+  try {
+    ws.mount('/k').revisions.set('/k/f', 'r1')
+    expect(await ws.dispatch('read_tree', '/k', [], { level: true })).toBeNull()
+    expect(keys.calls).toEqual([])
+  } finally {
+    await ws.close()
+  }
+})
+
+it('fresh reads decline the one level shortcut', async () => {
+  const keys = new Keys(new Map([['f', ENC.encode('aa')]]))
+  const ws = new Workspace(
+    { '/k': keys },
+    { read: { policy: ReadPolicy.FRESH, ttl: DEFAULT_READ_TTL } },
+  )
+  try {
+    expect(await ws.dispatch('read_tree', '/k', [], { level: true })).toBeNull()
+    expect(keys.calls).toEqual([])
+  } finally {
+    await ws.close()
+  }
+})
 
 describe('a name a listing leaves out', () => {
   it('is asked by path past an earlier listing', async () => {

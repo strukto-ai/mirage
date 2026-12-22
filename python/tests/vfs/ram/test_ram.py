@@ -75,6 +75,24 @@ async def test_load_state_lists_a_file_without_a_write_timestamp():
     (row,) = await vfs.readdir(PathSpec.from_str_path("/"))
     assert row.name == "note"
     assert row.fingerprint is None
+    assert vfs.listed_stat(row) is row
+
+
+@pytest.mark.asyncio
+async def test_a_restored_orphan_lists_its_parent_but_cannot_stat_it():
+    vfs = RAMVFS()
+    vfs.load_state({"files": {"/missing/note": b"x"}, "dirs": ["/real"]})
+    missing, real = await vfs.readdir(PathSpec.from_str_path("/"))
+    assert (missing.name, real.name) == ("missing", "real")
+    assert vfs.listed_stat(missing) is None
+    assert vfs.listed_stat(real) is real
+    ws = Workspace({"/ram": vfs})
+    try:
+        result = await ws.shell("find /ram -maxdepth 1 -type d")
+        assert result.stdout == b"/ram\n/ram/real\n"
+        assert result.exit_code == 0
+    finally:
+        await ws.close()
 
 
 @pytest.mark.parametrize("state", [{}, {"dirs": []}, {"dirs": ["/child"]}])

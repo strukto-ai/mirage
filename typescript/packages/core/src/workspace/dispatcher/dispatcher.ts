@@ -4183,6 +4183,14 @@ export class Dispatcher {
           await this.evictFailedWrite(name, p, dst, others, lostPaths(line))
           throw err
         }
+      } else if (
+        name === 'read_tree' &&
+        fullKwargs.level === true &&
+        mount.index.ttl <= 0 &&
+        (await this.policies.wantsFor('postVfs', this.sessionId()))
+      ) {
+        // Keep the per-entry decisions a zero-TTL walk would see.
+        result = null
       } else if (name === 'before_full_walk' && !(await isDirectory(mount, p))) {
         result = null
       } else if (name === 'before_full_walk' && !vfs.supports(name)) {

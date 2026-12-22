@@ -146,6 +146,39 @@ async def test_recursive_walks_share_complete_index(counted_s3):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rg --sort path --max-depth 2 --files /s3",
+        "find /s3 -maxdepth 2 -type f",
+    ],
+)
+async def test_depth_limited_walk_uses_only_listings_at_zero_ttl(command):
+    objects = {
+        "c.txt": b"v1",
+        "d/a.txt": b"a",
+        "d/b.txt": b"b",
+        "d/more/c.txt": b"c",
+    }
+    session = MultiBucketSession({"bucket": objects})
+    with patch_s3_session(session):
+        ws = Workspace({"/s3": _s3_vfs()}, index=IndexConfig(ttl=0))
+        try:
+            result = await ws.shell(command)
+            assert result.exit_code == 0
+            assert await result.stderr_str() == ""
+            assert (
+                await result.stdout_str()
+                == "/s3/c.txt\n/s3/d/a.txt\n/s3/d/b.txt\n"
+            )
+            assert session._client.bucket_calls == {
+                ("list_objects_v2", "bucket"): 2
+            }
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_writing_an_object_preserves_its_existing_prefix_in_walks():
     objects = {"a/child": b"hello"}
     session = MultiBucketSession({"bucket": objects})

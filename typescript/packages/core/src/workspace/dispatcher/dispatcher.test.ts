@@ -4321,6 +4321,35 @@ describe('hides answer before any policy', () => {
   })
 })
 
+it('keeps each postVfs decision on a zero-TTL walk', async () => {
+  const seen: [string, string][] = []
+  const policy: Policy = {
+    postVfs(ctx) {
+      seen.push([ctx.call.name, ctx.path.virtual])
+      return ctx.call.name === 'stat' && ctx.path.virtual === '/r/a'
+        ? { kind: 'deny', reason: 'blocked' }
+        : null
+    },
+  }
+  const ram = new RAMVFS()
+  ram.store.files.set('/a', ENC.encode('hello'))
+  const ws = new Workspace({ '/r/': ram }, { policies: [policy] })
+  try {
+    const result = await ws.shell('rg --max-depth 1 --files /r')
+    expect(seen).toEqual([
+      ['stat', '/r'],
+      ['read_tree', '/r'],
+      ['readdir', '/r'],
+      ['stat', '/r/a'],
+    ])
+    expect(result.stdoutText).toBe('')
+    expect(result.exitCode).toBe(2)
+    expect(DEC.decode(result.stderr)).toContain('Permission denied')
+  } finally {
+    await ws.close()
+  }
+})
+
 describe('retained reads use the shared policy boundary', () => {
   it.each(['/data/file', '/unmounted'])(
     'checks pre and post policy at %s without fetching',

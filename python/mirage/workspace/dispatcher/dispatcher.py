@@ -4369,6 +4369,16 @@ class Dispatcher:
                 )
             elif call.name in SERIAL_WRITE_OPS:
                 result = await self._serial_write(call, mount)
+            elif (
+                call.name == "read_tree"
+                and kwargs.get("level")
+                and mount.index.ttl <= 0
+                and await self._namespace.registry.policies.wants_for(
+                    "post_vfs", _session_id(call.caller)
+                )
+            ):
+                # Keep the per-entry decisions a zero-TTL walk would see.
+                result = None
             elif call.name == "before_full_walk" and not await _is_directory(
                 mount, call.path
             ):

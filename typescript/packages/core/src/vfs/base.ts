@@ -30,7 +30,7 @@ import type {
   SearchQuery,
   SetAttrFields,
 } from '../types.ts'
-import { CapacityState, ListingVersion } from '../types.ts'
+import { CapacityState, FileType, ListingVersion } from '../types.ts'
 import { methodName, vfsCall } from './call.ts'
 import type { StorageUsage } from './capacity.ts'
 import { UNSEARCHABLE, WALK_LIMIT } from './constants.ts'
@@ -424,6 +424,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
   @vfsCall({ effect: Effect.READ, target: Target.DIR })
   readdir(path: PathSpec, _options?: ReadDirOptions): Promise<readonly FileStat[] | DirListing> {
     return Promise.reject(enotsup(this.name, 'readdir', path))
+  }
+
+  /** Return the same row if it answers stat, or null to ask the backend. Mirrors Python's `listed_stat`. */
+  listedStat(row: FileStat): FileStat | null {
+    if (row.size === null && row.type === FileType.FILE && this.sizesAlwaysKnown) return null
+    return row
   }
 
   /**

@@ -187,6 +187,31 @@ describe('S3 cache consistency (mocked)', () => {
     })
   }
 
+  it.each(['rg --sort path --max-depth 2 --files /s3', 'find /s3 -maxdepth 2 -type f'])(
+    'a depth-limited walk uses only listings at zero ttl: %s',
+    async (command) => {
+      mock.store.set(BUCKET, 'd/a.txt', ENC.encode('a'))
+      mock.store.set(BUCKET, 'd/b.txt', ENC.encode('b'))
+      mock.store.set(BUCKET, 'd/more/c.txt', ENC.encode('c'))
+      const ws = new Workspace(
+        { '/s3': new S3VFS(makeConfig()) },
+        { index: { type: IndexType.RAM, ttl: 0 } },
+      )
+      try {
+        mock.resetCalls()
+        const result = await ws.shell(command)
+        expect(result.exitCode).toBe(0)
+        expect(DEC.decode(result.stderr)).toBe('')
+        expect(DEC.decode(result.stdout)).toBe('/s3/c.txt\n/s3/d/a.txt\n/s3/d/b.txt\n')
+        expect(mock.commandCalls(ListObjectsV2Command)).toBe(2)
+        expect(mock.commandCalls(HeadObjectCommand)).toBe(0)
+        expect(mock.commandCalls(GetObjectCommand)).toBe(0)
+      } finally {
+        await ws.close()
+      }
+    },
+  )
+
   it('writing an object preserves its existing prefix in walks', async () => {
     mock.store.objects(BUCKET).clear()
     mock.store.set(BUCKET, 'a/child', ENC.encode('hello'))

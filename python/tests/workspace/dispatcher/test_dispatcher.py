@@ -3465,6 +3465,32 @@ class _ScopingGate:
         return virtual == self.scope
 
 
+@pytest.mark.asyncio
+async def test_zero_ttl_walk_keeps_each_post_vfs_decision():
+    seen = []
+
+    class JudgeStats(Policy):
+        async def post_vfs(self, ctx: VfsResultContext) -> Action | None:
+            seen.append((ctx.call.name, ctx.path.virtual))
+            if ctx.call.name == "stat" and ctx.path.virtual == "/r/a":
+                return Deny("blocked")
+            return None
+
+    ram = RAMVFS()
+    ram._store.files["/a"] = b"hello"
+    with Workspace({"/r/": ram}, policies=[JudgeStats()]) as ws:
+        result = await ws.shell("rg --max-depth 1 --files /r")
+    assert seen == [
+        ("stat", "/r"),
+        ("read_tree", "/r"),
+        ("readdir", "/r"),
+        ("stat", "/r/a"),
+    ]
+    assert result.stdout == b""
+    assert result.exit_code == 2
+    assert b"Permission denied" in result.stderr
+
+
 class SeenReads(Policy):
     async def post_vfs(self, ctx: VfsResultContext) -> Action | None:
         return None
