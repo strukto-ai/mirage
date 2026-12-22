@@ -14,7 +14,7 @@
 
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { matchesWords, parseQuery, withinDates } from './query.ts'
-import type { ParsedQuery } from './query.ts'
+import type { ParsedQuery, Place } from './query.ts'
 import { personOf } from './reads.ts'
 import { channels, filesSharedIn, messagesBy, sharesOf, users } from './store.ts'
 import type { MessageRow } from './store.ts'
@@ -23,15 +23,13 @@ import { argsOf, fail, peerOf, reactionsOf, requestToken, seenBy } from './wire.
 
 interface Scope {
   parsed: ParsedQuery
-  channelId?: string
   fromUserId?: string
   fromMissing: boolean
-  channelMissing: boolean
   count: number
   display: (id: string) => string
   isPrivate: (id: string) => boolean
-  // Whether the query leaves the conversation out, with `-in:`.
-  leftOut: (id: string) => boolean
+  // Whether the query looks in the conversation, by its `in:` and `-in:`.
+  within: (id: string) => boolean
   // Whether the token's holder sees the conversation, so search may name it.
   seen: (id: string) => boolean
   userName: Map<string, string>
@@ -79,17 +77,12 @@ async function scopeOf(ctx: Ctx): Promise<Scope> {
     if (ch === undefined) return ''
     return ch.name !== '' ? ch.name : (peerName(ch) ?? ch.id)
   }
-  // Whether `who` is the id or the name of a DM's other side.
-  const isWith = (ch: ChannelRow | undefined, who: string): boolean =>
-    ch !== undefined && (peerOf(person, ch) === who || peerName(ch) === who)
-  let channelId: string | undefined
-  if (parsed.channelId !== undefined) {
-    channelId = byId.get(parsed.channelId)?.id
-  } else if (parsed.channelName !== undefined) {
-    channelId = chans.find((c) => c.name === parsed.channelName)?.id
-  } else if (parsed.dmName !== undefined) {
-    const who = parsed.dmName
-    channelId = chans.find((c) => seenBy(person, c) && isWith(c, who))?.id
+  const isAt = (id: string, { by, name }: Place): boolean => {
+    if (by === 'id') return id === name
+    const ch = byId.get(id)
+    if (ch === undefined || name === '') return false
+    const isPerson = peerOf(person, ch) === name || peerName(ch) === name
+    return (by !== 'person' && ch.name === name) || (by !== 'channel' && isPerson)
   }
   let fromUserId: string | undefined
   let fromMissing = false
@@ -106,18 +99,15 @@ async function scopeOf(ctx: Ctx): Promise<Scope> {
   const out: Scope = {
     parsed,
     fromMissing,
-    channelMissing:
-      [parsed.channelId, parsed.channelName, parsed.dmName].some((asked) => asked !== undefined) &&
-      channelId === undefined,
     count: Math.min(100, Math.max(1, Number.parseInt(raw ?? '20', 10) || 20)),
     display,
     isPrivate: (id) => {
       const ch = byId.get(id)
       return ch === undefined || ch.isPrivate || ch.kind !== 'channel'
     },
-    leftOut: (id) =>
-      parsed.notInId.includes(id) ||
-      parsed.notIn.some((name) => name === display(id) || isWith(byId.get(id), name)),
+    within: (id) =>
+      (parsed.in.length === 0 || parsed.in.some((place) => isAt(id, place))) &&
+      !parsed.notIn.some((place) => isAt(id, place)),
     seen: (id) => {
       const ch = byId.get(id)
       return ch !== undefined && seenBy(person, ch)
@@ -125,7 +115,6 @@ async function scopeOf(ctx: Ctx): Promise<Scope> {
     userName,
     realName: new Map(people.map((u) => [u.id, u.realName || u.name])),
   }
-  if (channelId !== undefined) out.channelId = channelId
   if (fromUserId !== undefined) out.fromUserId = fromUserId
   return out
 }
@@ -146,17 +135,16 @@ export async function searchMessages(ctx: Ctx): Promise<Reply> {
   const way = argsOf(ctx).get('sort_dir') ?? 'desc'
   if (way !== 'asc' && way !== 'desc') return fail('invalid_arguments')
   const s = await scopeOf(ctx)
-  const rows: MessageRow[] =
-    s.fromMissing || s.channelMissing
-      ? []
-      : await messagesBy(ctx.sql, ctx.tenant, s.channelId, s.fromUserId)
+  const rows: MessageRow[] = s.fromMissing
+    ? []
+    : await messagesBy(ctx.sql, ctx.tenant, s.fromUserId)
   const matches = rows
     .filter(
       (m) =>
         s.seen(m.channelId) &&
         matchesWords([m.text], s.parsed) &&
         !s.parsed.notFrom.some((who) => who === m.userId || who === s.userName.get(m.userId)) &&
-        !s.leftOut(m.channelId) &&
+        s.within(m.channelId) &&
         m.text !== '' &&
         m.subtype !== 'channel_join' &&
         m.subtype !== 'channel_leave' &&
@@ -195,12 +183,11 @@ export async function searchFiles(ctx: Ctx): Promise<Reply> {
   // or has:: query can never match a file; return an empty set rather than
   // silently ignoring it.
   const rows: FileRow[] =
-    s.channelMissing ||
     s.parsed.fromName !== undefined ||
     s.parsed.fromId !== undefined ||
     s.parsed.reaction !== undefined
       ? []
-      : await filesSharedIn(ctx.sql, ctx.tenant, s.channelId)
+      : await filesSharedIn(ctx.sql, ctx.tenant, undefined)
   const later = await sharesOf(ctx.sql, ctx.tenant)
   const matches: JsonValue[] = []
   for (const f of rows.filter(
@@ -218,14 +205,7 @@ export async function searchFiles(ctx: Ctx): Promise<Reply> {
     ].filter((post) => s.seen(post.channelId))
     // A scoped search finds the file only through a post the holder sees in
     // that channel, never through its posts elsewhere.
-    if (
-      !posts.some(
-        ({ channelId }) =>
-          (s.channelId === undefined || channelId === s.channelId) && !s.leftOut(channelId),
-      )
-    ) {
-      continue
-    }
+    if (!posts.some((post) => s.within(post.channelId))) continue
     const shares: Record<string, Record<string, JsonValue[]>> = {}
     for (const post of posts) {
       const kind = s.isPrivate(post.channelId) ? 'private' : 'public'

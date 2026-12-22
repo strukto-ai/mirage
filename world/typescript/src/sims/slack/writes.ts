@@ -32,6 +32,7 @@ import {
   setReactions,
   uploadById,
 } from './store.ts'
+import type { NewMessage } from './store.ts'
 import { targetOf } from './conversations.ts'
 import { hiddenFrom, personOf } from './reads.ts'
 import { argsOf, authed, channelJson, fail, isIn, obj, reactionsOf, seenBy, str } from './wire.ts'
@@ -94,6 +95,19 @@ export async function chatDelete(ctx: Ctx): Promise<Reply> {
 }
 
 // A message from `user`, at the next synthetic ts.
+function messageFrom(
+  ctx: Ctx,
+  user: string,
+  channel: string,
+  text: string,
+  threadTs: string | null,
+  subtype: string | null,
+): NewMessage {
+  const seq = ctx.minter.next('post')
+  const ts = `${String(POST_TS_BASE)}.${String(seq).padStart(6, '0')}`
+  return { channelId: channel, ts, userId: user, text, threadTs, subtype, seq }
+}
+
 async function post(
   ctx: Ctx,
   user: string,
@@ -102,10 +116,9 @@ async function post(
   threadTs: string | null,
   subtype: string | null = null,
 ): Promise<string> {
-  const n = ctx.minter.next('post')
-  const ts = `${String(POST_TS_BASE)}.${String(n).padStart(6, '0')}`
-  await addMessage(ctx.sql, ctx.tenant, channel, ts, user, text, threadTs, subtype, n)
-  return ts
+  const message = messageFrom(ctx, user, channel, text, threadTs, subtype)
+  await addMessage(ctx.sql, ctx.tenant, message)
+  return message.ts
 }
 
 // conversations.join: the token's user joins a public channel, whose history
@@ -125,9 +138,9 @@ export async function conversationsJoin(ctx: Ctx): Promise<Reply> {
     return { status: 200, body: { ok: true, channel: channelJson(row, person), ...again } }
   }
   const user = person ?? BOT_USER_ID
-  // The message first, so that one it cannot write leaves them out.
-  await post(ctx, user, channel, `<@${user}> has joined the channel`, null, 'channel_join')
-  await joinChannel(ctx.sql, ctx.tenant, row, person)
+  const text = `<@${user}> has joined the channel`
+  const message = messageFrom(ctx, user, channel, text, null, 'channel_join')
+  await joinChannel(ctx.sql, ctx.tenant, row, person, message)
   const joined = (await channelById(ctx.sql, ctx.tenant, channel)) ?? row
   return { status: 200, body: { ok: true, channel: channelJson(joined, person) } }
 }

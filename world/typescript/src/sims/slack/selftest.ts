@@ -188,6 +188,9 @@ async function main(): Promise<void> {
   eq('during: takes a month', [june.after!.slice(5), june.before!.slice(5)], ['05-31', '07-01'])
   const year = parseQuery('during:2026')
   eq('during: takes a year', [year.after!, year.before!], ['2025-12-31', '2027-01-01'])
+  const labelled = performance.now()
+  parseQuery(`-from:${'|'.repeat(200_000)}`)
+  eq('a label that never closes is read in one pass', performance.now() - labelled < 1000, true)
   for (const [text, found, missed] of SEARCHED) {
     const hits = [...found, ...missed].filter((q) => matchesWords([text], parseQuery(q)))
     eq('a message is found by what finds it on Slack', hits, found)
@@ -1166,6 +1169,42 @@ async function main(): Promise<void> {
       [1, 1, 0, 0, 0, 0, 1, 2, 0, 2, 0],
     )
     eq(
+      'a label holds spaces',
+      [
+        await found(ana, 'hello in:<#C1|my channel>'),
+        await found(ana, 'hello -in:<#C1|my channel>'),
+        await found(ana, 'hi in:<@U2|ben smith>'),
+        await found(ana, 'hi from:<@U2|ben smith>'),
+        await found(ana, 'hi -from:<@U2|ben smith>'),
+      ],
+      [1, 0, 2, 1, 1],
+    )
+    const inOne = Number(await found(ana, 'in:<#C1>'))
+    eq(
+      'a search in several conversations finds what is in any there is',
+      [
+        await found(ana, `in:<#C1> in:<#${String(dm)}>`),
+        await found(ana, 'in:@ben in:#general'),
+        await found(ana, 'in:<#C404> in:#general'),
+        await found(ana, 'in:#general in:<#C404>'),
+        await found(ana, 'in:#general in:#nosuch'),
+        await found(ana, 'in:#nosuch in:<#C404>'),
+        await found(ana, 'in:#general -in:#general'),
+      ],
+      [inOne + 2, inOne + 2, inOne, inOne, inOne, 0, 0],
+    )
+    eq(
+      'a # names only a channel, an @ only a person, and a bare name either',
+      [
+        ...[await found(ana, 'hi in:ben'), await found(ana, 'hi in:U2')],
+        ...[await found(ana, 'hi in:#ben'), await found(ana, 'hi in:#U2')],
+        ...[await found(ana, 'hello in:general'), await found(ana, 'hello in:@general')],
+        ...[await found(ana, 'hi -in:ben'), await found(ana, 'hi -in:#ben')],
+        ...[await found(ana, 'hello -in:general'), await found(ana, 'hello -in:@general')],
+      ],
+      [2, 2, 0, 0, 1, 0, 0, 2, 0, 1],
+    )
+    eq(
       'a search hit names a DM by its other side',
       (
         ((await ask(ben, 'search.messages', { query: 'hi' })).messages as Json).matches as Json[]
@@ -1430,6 +1469,17 @@ async function main(): Promise<void> {
         (await speak(ana, 'C3', 'x')).error!,
       ],
       [false, ['U3'], 'not_in_channel'],
+    )
+    peopleDb.exec(
+      'CREATE TRIGGER full BEFORE UPDATE OF membersJson ON Channel ' +
+        "BEGIN SELECT RAISE(ABORT, 'no room'); END",
+    )
+    const refusedJoin = await join(ana, 'C3')
+    peopleDb.exec('DROP TRIGGER full')
+    eq(
+      'a join that cannot add the person says nothing in the history',
+      [refusedJoin.ok === true, ((await read(ana, 'C3')) as string[])[0]!],
+      [false, 'U3: before anyone joins'],
     )
     const joined = await join(ana, 'C3')
     eq(

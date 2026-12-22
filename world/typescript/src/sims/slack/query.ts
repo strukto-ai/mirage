@@ -17,6 +17,8 @@
 //   in:#channel   scope to a channel by name (also in:##channel)
 //   in:<#C…>      scope to a conversation by its own ID
 //   in:@user      scope to a DM by the other member's name or ID (also in:<@U…>)
+//   in:name       scope to a channel, or a DM, by any of those names
+//                 Several scope to all they name; -in: leaves out what it names.
 //   from:@user    only messages authored by that user (name resolved to id)
 //   from:<@U…>    only messages authored by that user ID
 //   after:DATE    strictly after that UTC day (DATE = YYYY-MM-DD)
@@ -31,18 +33,22 @@ import { holdsWords, stem } from '../../engine/index.ts'
 
 const WORDS = /[\p{L}\p{N}]+/gu
 
+// What an `in:` or `-in:` names: a conversation's own id, a channel's name, the
+// other side of a DM, or either of the last two. Tried on real Slack.
+export interface Place {
+  by: 'id' | 'channel' | 'person' | 'name'
+  name: string
+}
+
 export interface ParsedQuery {
   // Words or quoted phrases a match holds, and ones it must not.
   wanted: { text: string; quoted: boolean }[]
   unwanted: string[]
-  // The channels and people left out, by name or by mention. Slack takes a
-  // conversation's own id only as a mention, so those are apart.
-  notIn: string[]
-  notInId: string[]
+  // The conversations searched, all of them when empty, and the ones left out.
+  in: Place[]
+  notIn: Place[]
+  // The people left out, by name or id.
   notFrom: string[]
-  channelName?: string
-  channelId?: string
-  dmName?: string
   fromName?: string
   fromId?: string
   after?: string
@@ -51,14 +57,12 @@ export interface ParsedQuery {
   reaction?: string
 }
 
-const TOKEN_RE = /"([^"]*)"|(\S+)/g
+// A mention's label may hold spaces.
+const TOKEN_RE = /"([^"]*)"|(-?(?:in|from):<[^<>\n]*>|\S+)/g
 
-type Single = 'channelName' | 'dmName' | 'fromName' | 'after' | 'before' | 'on'
+type Single = 'fromName' | 'after' | 'before' | 'on'
 
 const PREFIXES: [string, Single][] = [
-  ['in:#', 'channelName'],
-  ['in:@', 'dmName'],
-  ['in:', 'channelName'],
   ['from:@', 'fromName'],
   ['from:', 'fromName'],
   ['after:', 'after'],
@@ -96,30 +100,35 @@ function around(value: string): { after: string; before: string } | null {
   }
 }
 
+// The id a mention names, whatever its label: `<@U1>`, `<@U1|ana>`, `<#C1>`.
+const MENTION_RE = /^<([#@])([A-Z0-9_]+)(?:\|[^>]*)?>$/
+
+function placeOf(term: string): Place {
+  const mention = MENTION_RE.exec(term)
+  if (mention !== null) return { by: mention[1] === '#' ? 'id' : 'person', name: mention[2]! }
+  if (term.startsWith('#')) return { by: 'channel', name: term.replace(/^#+/, '') }
+  if (term.startsWith('@')) return { by: 'person', name: term.slice(1) }
+  return { by: 'name', name: term }
+}
+
 export function parseQuery(query: string): ParsedQuery {
-  const out: ParsedQuery = { wanted: [], unwanted: [], notIn: [], notInId: [], notFrom: [] }
+  const out: ParsedQuery = { wanted: [], unwanted: [], in: [], notIn: [], notFrom: [] }
   for (const { value, quoted } of tokenize(query)) {
-    const room = quoted ? null : /^(-?)in:<#([A-Z0-9_]+)(?:\|[^>]*)?>$/.exec(value)
-    if (room !== null) {
-      if (room[1] === '-') out.notInId.push(room[2]!)
-      else out.channelId = room[2]!
+    const place = quoted ? null : /^(-?)in:(.*)$/.exec(value)
+    if (place !== null) {
+      ;(place[1] === '-' ? out.notIn : out.in).push(placeOf(place[2]!))
       continue
     }
-    const not = quoted ? null : /^-(?:(in|from):)?([^\s-].*)$/.exec(value)
+    const not = quoted ? null : /^-(from:)?([^\s-].*)$/.exec(value)
     if (not !== null) {
-      const list = not[1] === 'in' ? out.notIn : not[1] === 'from' ? out.notFrom : out.unwanted
-      list.push(not[1] === undefined ? not[2]! : not[2]!.replace(/^[<#@]+|(?:\|[^>]*)?>$/g, ''))
+      if (not[1] === undefined) out.unwanted.push(not[2]!)
+      else out.notFrom.push(MENTION_RE.exec(not[2]!)?.[2] ?? not[2]!.replace(/^@/, ''))
       continue
     }
-    const mention = quoted ? null : /^from:<@([A-Z0-9_]+)(?:\|[^>]*)?>$/.exec(value)
-    if (mention !== null) {
+    const mention = !quoted && value.startsWith('from:') ? MENTION_RE.exec(value.slice(5)) : null
+    if (mention?.[1] === '@') {
       delete out.fromName
-      out.fromId = mention[1]!
-      continue
-    }
-    const dm = quoted ? null : /^in:<@([A-Z0-9_]+)(?:\|[^>]*)?>$/.exec(value)
-    if (dm !== null) {
-      out.dmName = dm[1]!
+      out.fromId = mention[2]!
       continue
     }
     const reaction = quoted ? null : /^has::([^:\s]+):$/.exec(value)
@@ -138,7 +147,6 @@ export function parseQuery(query: string): ParsedQuery {
     if (hit !== undefined) {
       const [prefix, key] = hit
       out[key] = value.slice(prefix.length)
-      if (key === 'channelName') out.channelName = out.channelName!.replace(/^#+/, '')
       if (key === 'fromName') delete out.fromId
       continue
     }

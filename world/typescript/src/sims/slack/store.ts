@@ -245,15 +245,10 @@ export async function historyOf(
 export async function messagesBy(
   db: Db,
   tenant: string,
-  channelId: string | undefined,
   userId: string | undefined,
 ): Promise<MessageRow[]> {
   const terms = ['tenant = ?']
   const params: SQLInputValue[] = [tenant]
-  if (channelId !== undefined) {
-    terms.push('channelId = ?')
-    params.push(channelId)
-  }
   if (userId !== undefined) {
     terms.push('userId = ?')
     params.push(userId)
@@ -271,30 +266,34 @@ export async function repliesIn(db: Db, tenant: string, channelId: string): Prom
   )
 }
 
-export async function addMessage(
-  db: Db,
-  tenant: string,
-  channelId: string,
-  ts: string,
-  userId: string,
-  text: string,
-  threadTs: string | null,
-  subtype: string | null,
-  seq: number,
-): Promise<void> {
+export interface NewMessage {
+  channelId: string
+  ts: string
+  userId: string
+  text: string
+  threadTs: string | null
+  subtype: string | null
+  seq: number
+}
+
+function insertMessage(db: Db, tenant: string, message: NewMessage): void {
   exec(
     db,
     'INSERT INTO Message (tenant, channelId, ts, userId, text, threadTs, subtype, reactionsJson, ' +
       'seq) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)',
     tenant,
-    channelId,
-    ts,
-    userId,
-    text,
-    threadTs,
-    subtype,
-    seq,
+    message.channelId,
+    message.ts,
+    message.userId,
+    message.text,
+    message.threadTs,
+    message.subtype,
+    message.seq,
   )
+}
+
+export async function addMessage(db: Db, tenant: string, message: NewMessage): Promise<void> {
+  insertMessage(db, tenant, message)
 }
 
 export async function setMessageText(
@@ -566,22 +565,27 @@ export async function addConversation(
   )
 }
 
-// Puts a person in a channel, or the bot when undefined.
+// Puts a person in a channel, or the bot when undefined, along with the message
+// its history says so by.
 export async function joinChannel(
   db: Db,
   tenant: string,
   channel: ChannelRow,
   person: string | undefined,
+  message: NewMessage,
 ): Promise<void> {
   const members = JSON.parse(channel.membersJson) as string[]
-  changeOne(
-    db,
-    'UPDATE Channel SET membersJson = ?, isMember = ? WHERE tenant = ? AND id = ?',
-    JSON.stringify(person === undefined ? members : [...members, person]),
-    person === undefined || channel.isMember ? 1 : 0,
-    tenant,
-    channel.id,
-  )
+  transaction(db, () => {
+    changeOne(
+      db,
+      'UPDATE Channel SET membersJson = ?, isMember = ? WHERE tenant = ? AND id = ?',
+      JSON.stringify(person === undefined ? members : [...members, person]),
+      person === undefined || channel.isMember ? 1 : 0,
+      tenant,
+      channel.id,
+    )
+    insertMessage(db, tenant, message)
+  })
 }
 
 export interface ScheduledRow {
