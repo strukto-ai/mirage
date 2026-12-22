@@ -30,12 +30,18 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.core.generic import find_eval
 from mirage.core.generic import types as find_types
-from mirage.core.generic.find import TreeCursor, modified_ts, walk_find
+from mirage.core.generic.find import (
+    TreeCursor,
+    folder_test,
+    modified_ts,
+    walk_find,
+)
 from mirage.core.generic.find_eval import printf_kind
 from mirage.errors.constants import MISS_ERRORS
 from mirage.errors.fs import fs_strerror, strerror_of, walk_refusal
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
+from mirage.io.stream import OutputStream
 from mirage.io.types import ByteSource, IOResult, PathRecord
 from mirage.rs.find import FindExpr, parse_find_expression
 from mirage.shell.bytes import utf8_locale
@@ -406,30 +412,59 @@ async def find_generic(
         empty=parsed.empty,
     )
     expression = find_eval.args_to_tree(args)
-    # A walk that opens every folder it meets can list several at once.
-    opens_all = (
-        not bounded
-        and not parsed.follow
-        and not find_eval.tree_has_action(expression)
-        and not find_eval.tree_has_prune(expression)
-        and not find_eval.tree_has_empty(expression)
-    )
-    batch = opens_all and args.maxdepth is not None
     # A walk that prunes reads a level at a time, as GNU's lists each
     # folder it enters: a whole or streamed subtree read would list the
     # folders it prunes, which it never opens (a ``-prune`` under
     # ``-depth`` prunes nothing).
     prunes = find_eval.tree_has_prune(expression) and not args.depth_first
-    shared = (
-        None
-        if batch
-        else tree_walk(
-            read_tree,
-            readdir,
-            stat,
-            whole and args.maxdepth is None and not prunes,
+    subtrees = whole and args.maxdepth is None and not prunes
+    tests = (
+        {
+            search.virtual.rstrip("/"): folder_test(search, args)
+            for search in searches
+        }
+        if prunes
+        else {}
+    )
+    # A walk that knows which folders it opens as it lists them can list
+    # several at once. Every action waits for the walk to end but -quit,
+    # which ends it.
+    lists_ahead = not find_eval.tree_has(expression, (find_types.Quit,)) and (
+        subtrees
+        or not (
+            bounded
+            or parsed.follow
+            or None in tests.values()
+            or (
+                args.maxdepth is not None
+                and find_eval.tree_has_empty(expression)
+            )
         )
     )
+    batch = lists_ahead and args.maxdepth is not None
+    local = any(lists_locally(mounts, search) for search in searches)
+    reads = SiblingReads(
+        mounts.concurrent_reads
+        if mounts and lists_ahead and (batch or not local)
+        else None,
+        maxdepth=args.maxdepth,
+        enters=lambda search, virtual, row: (
+            (opens := tests.get(search.virtual.rstrip("/"))) is None
+            or opens(virtual, row)
+        ),
+        whole=subtrees,
+    )
+    if stat_path is not None:
+        stat_path = reads.stats(
+            stat_path,
+            [
+                search
+                for search in searches
+                if search.walk_error is None
+                and (links is None or links.stat_at(search.virtual) is None)
+            ],
+        )
+    shared = tree_walk(read_tree, readdir, stat, subtrees, reads=reads)
     streams = (
         walk_tree is not None
         and not prunes
@@ -600,6 +635,7 @@ async def find_generic(
                 args.maxdepth
                 if hint_depth
                 and batch
+                and not prunes
                 and not follows_operands
                 and resolve_path(search.raw_path, ctx.cwd.virtual)
                 == (search.virtual.rstrip("/") or "/")
@@ -617,14 +653,6 @@ async def find_generic(
                 )
 
             reached: dict[str, tuple[int, ...]] = {}
-            reads = SiblingReads(
-                mounts.concurrent_reads if mounts else None,
-                search.virtual,
-                args.maxdepth,
-            )
-            ahead = batch or (
-                opens_all and not whole and not lists_locally(mounts, search)
-            )
             batches = None
             bound = budget.listing_limit(search.virtual) if streams else None
             if (
@@ -644,7 +672,11 @@ async def find_generic(
                 )
             ):
                 try:
-                    batches = await walk_tree(search, bound)
+                    if (
+                        read_tree is None
+                        or await reads.ahead(read_tree, search) is None
+                    ):
+                        batches = await walk_tree(search, bound)
                 except (
                     PermissionError,
                     FileNotFoundError,
@@ -662,15 +694,9 @@ async def find_generic(
             )
             capped = cursor is not None and bound is not None
             list_dir, entry_stat = (
-                shared
-                if shared is not None and not capped and not ahead
-                else tree_walk(
-                    read_tree,
-                    readdir,
-                    stat,
-                    False,
-                    reads=reads if ahead else None,
-                )
+                tree_walk(read_tree, readdir, stat, False)
+                if capped
+                else shared
             )
             if cursor is not None and capped:
                 list_dir = cursor.levels(list_dir, WALK_ROWS)
@@ -699,7 +725,7 @@ async def find_generic(
             # order, after the directory's own row, and exits 1 like a
             # start point it could not read.
             try:
-                async with aclosing(reads), aclosing(walked) as runs:
+                async with aclosing(walked) as runs:
                     async for keys in runs:
                         rows = [
                             (
@@ -732,7 +758,7 @@ async def find_generic(
             for line in budget.stopped:
                 say(f"find: {line}")
 
-    return stream(), io
+    return OutputStream(stream(), reads.aclose), io
 
 
 def _start_follow(fl: FlagView) -> Follow:

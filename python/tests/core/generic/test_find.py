@@ -9,12 +9,18 @@ import pytest
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.index.ram import RAMIndexCacheStore
 from mirage.cache.manager import CacheManager
+from mirage.commands.builtin.generic.find import parse_find_args
 from mirage.context.session_context import (
     bind_caller,
     current_caller,
     reset_caller,
 )
-from mirage.core.generic.find import RUN_ROWS, TreeCursor, walk_find
+from mirage.core.generic.find import (
+    RUN_ROWS,
+    TreeCursor,
+    folder_test,
+    walk_find,
+)
 from mirage.core.generic.types import FindArgs
 from mirage.io.yield_budget import YIELD_CALLS
 from mirage.types import FileStat, FileType, PathSpec
@@ -287,23 +293,28 @@ async def test_consumed_batch_uses_no_lookahead() -> None:
 
 
 @pytest.mark.asyncio
-async def test_oversized_batch_releases_the_stream() -> None:
-    closed = False
-
-    async def batches() -> AsyncIterator[list[tuple[str, FileStat]]]:
-        nonlocal closed
-        try:
-            yield [("a", _dir("a")), ("a/x", _file("x"))]
-            yield [(f"a/{n}", _file(str(n))) for n in range(10)]
-        finally:
-            closed = True
-
-    cursor = TreeCursor("/r", batches())
-    fallback = AsyncMock(side_effect=[["/r/a/"], ["/r/a/current"]])
+async def test_a_wide_folder_leaves_the_stream_to_the_folders_after_it():
+    # No batch ends where the lookahead does, and `a` alone overfills it.
+    names = [f"a/{n}" for n in range(10)]
+    rows = [
+        ("a", _dir("a")),
+        *((name, _file(name[2:])) for name in names),
+        ("b", _dir("b")),
+        ("b/x", _file("x")),
+        ("c", _file("c")),
+    ]
+    cursor = TreeCursor(
+        "/r", _streamed([], *(rows[at : at + 3] for at in range(0, 14, 3)))
+    )
+    fallback = AsyncMock(return_value=["/r/a/", "/r/b/", "/r/c"])
     read = cursor.levels(fallback, 4)
-    assert await read(PathSpec.from_str_path("/r")) == ["/r/a/"]
-    assert await read(PathSpec.from_str_path("/r/a")) == ["/r/a/current"]
-    assert closed
+    root = PathSpec.from_str_path("/r")
+    assert await read(root) == fallback.return_value
+    assert await read(PathSpec.from_str_path("/r/a")) == [
+        f"/r/{name}" for name in names
+    ]
+    assert await read(PathSpec.from_str_path("/r/b")) == ["/r/b/x"]
+    fallback.assert_awaited_once_with(root, limit=None)
     await cursor.close()
 
 
@@ -468,3 +479,33 @@ async def test_a_streamed_walk_lets_other_work_in_while_it_passes_rows_over():
 
     assert rows == ["/r", "/r/a", "/r/b.txt"]
     assert order == ["other", "walked"]
+
+
+@pytest.mark.parametrize(
+    ("expression", "opened"),
+    [
+        ("-name node_modules -prune -o -print", ["/m/a", "/m/a/b"]),
+        ("-path /m/a/b -prune -o -print", ["/m/a", "/m/node_modules"]),
+        (
+            "-maxdepth 3 -name b -prune",
+            ["/m/a", "/m/node_modules"],
+        ),
+        ("-type f -name a", ["/m/a", "/m/a/b", "/m/node_modules"]),
+        ("-empty -prune -o -print", None),
+        ("-regex .*/a -prune -o -print", None),
+    ],
+)
+def test_folder_test_opens_what_no_prune_holds_for(expression, opened):
+    opens = folder_test(
+        PathSpec.from_str_path("/m"), parse_find_args(expression.split())
+    )
+    folders = ["/m/a", "/m/a/b", "/m/node_modules"]
+    found = opens and [
+        folder
+        for folder in folders
+        if opens(
+            folder,
+            FileStat(name=folder.rpartition("/")[2], type=FileType.DIRECTORY),
+        )
+    ]
+    assert found == opened

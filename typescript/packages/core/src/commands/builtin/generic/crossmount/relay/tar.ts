@@ -45,6 +45,8 @@ export async function runTar(
   stdin: ByteSource | null = null,
   // The session's environment, whose TZ --mtime is read in.
   env?: Record<string, string>,
+  // Told the files the command is about to read, in order.
+  reads?: (files: readonly PathSpec[]) => void,
 ): Promise<CrossResult> {
   const links = linkView(vfs)
   const tree =
@@ -74,8 +76,15 @@ export async function runTar(
     {
       stream: fileStreamOp(dispatch),
       stat: statOp(dispatch),
-      walk: relayWalkOf(dispatch, (dir: string) => owedNames(vfs, dir), 'tar', tree),
+      walk: relayWalkOf(
+        dispatch,
+        (dir: string) => owedNames(vfs, dir),
+        'tar',
+        tree,
+        mountView(vfs),
+      ),
       isDir: relayIsDirOf(dispatch),
+      ...(reads !== undefined ? { reads } : {}),
     },
     true,
   )

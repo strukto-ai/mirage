@@ -155,6 +155,9 @@ class CommandFiles:
         reads_every (Callable): say the command reads every file its
             walks list, or every listed file a test names, so they are
             read ahead from the first.
+        reads_files (Callable): say the command reads each of these files
+            its walk named whole, in order, so they are read ahead across
+            the folders that hold them.
         reads_tree (Callable): read ahead the files of a complete
             path-only tree in walk order.
         first_lines (Callable): the first ``n`` lines; None when the file
@@ -215,6 +218,7 @@ class CommandFiles:
     read_many: Callable[..., Awaitable[None]]
     read_operands: Callable[..., None]
     reads_every: Callable[[Callable[[str], bool] | None], None]
+    reads_files: Callable[[Iterable[PathSpec]], None]
     reads_tree: Callable[[str, Iterable[str]], None]
     first_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
     last_lines: Callable[[PathSpec, int], Awaitable[bytes | None]]
@@ -487,6 +491,39 @@ class ReadAhead:
                 self.specs[path.virtual] = path
                 cast(dict[str, int], run.order)[path.virtual] = len(run.names)
                 run.names.append(path.virtual)
+
+    def reads_files(self, files: Iterable[PathSpec]) -> None:
+        """Say the command reads each of these files whole, in this order,
+        now that its walk has named them, so they are read ahead from the
+        first, past the end of each folder.
+
+        Args:
+            files (Iterable[PathSpec]): the files.
+        """
+        self.every_operand = True
+        found = [path for path in files if not is_stdin(path)]
+        for path in found:
+            row = self._listed(path.virtual)
+            if row is not None:
+                self.stats.setdefault(path.virtual, row)
+        self.noted(found)
+
+    def _listed(self, virtual: str) -> FileStat | None:
+        """What a listing or subtree answer still held says of a file.
+
+        Args:
+            virtual (str): the file's virtual path.
+        """
+        run = self.runs.get(virtual.rpartition("/")[0] or "/")
+        if run is not None and run.rows is not None:
+            return run.rows.get(virtual)
+        for tree in reversed(self.trees):
+            base = tree.root.rstrip("/") + "/"
+            if virtual.startswith(base):
+                row = tree.rows.get(virtual[len(base) :])
+                if row is not None:
+                    return row
+        return None
 
     def answered(self, names: Iterable[str]) -> None:
         """Drop files the batch already answered, so read-ahead skips
@@ -1886,6 +1923,7 @@ def command_files(
         read_many=read_many,
         read_operands=read_operands,
         reads_every=ahead.reads_every,
+        reads_files=ahead.reads_files,
         reads_tree=lambda root, names: ahead.reads_tree(
             root,
             names,

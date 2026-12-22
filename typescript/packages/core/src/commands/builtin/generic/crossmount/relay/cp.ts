@@ -80,6 +80,8 @@ export async function runCp(
   cwd = '/',
   // Where -i reads its answers.
   stdin: ByteSource | null = null,
+  // Told the files the command is about to read, in order.
+  reads?: (files: readonly PathSpec[]) => void,
 ): Promise<CrossResult> {
   const flat = flatScopes(scopes)
   const stat = statOp(dispatch)
@@ -125,5 +127,7 @@ export async function runCp(
     vfs === undefined || view === undefined
       ? undefined
       : (path: string) => deviceOf(readerOf(vfs), view, path),
+    reads,
+    view?.concurrentReads,
   )
 }

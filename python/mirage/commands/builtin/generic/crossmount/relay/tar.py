@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import functools
+from collections.abc import Iterable
+from typing import Callable
 
 from mirage.commands.builtin.generic.crossmount.types import CrossResult
 from mirage.commands.builtin.generic.crossmount.utils import (
@@ -49,6 +51,7 @@ async def run_tar(
     cwd: str,
     stdin: ByteSource | None = None,
     env: dict[str, str] | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
 ) -> CrossResult:
     """Run a tar whose archive, operands and -C destination span mounts.
 
@@ -71,6 +74,8 @@ async def run_tar(
         stdin (ByteSource | None): The archive input when ``-f -`` is used.
         env (dict[str, str] | None): The session's environment, whose
             ``TZ`` ``--mtime`` is read in.
+        reads (Callable[[Iterable[PathSpec]], None] | None): told the
+            files the command is about to read, in order.
     """
     parsed = parse_flags(flag_kwargs)
     if isinstance(parsed, IOResult):
@@ -104,6 +109,7 @@ async def run_tar(
             functools.partial(owed_names, vfs),
             "tar",
             tree,
+            mount_view(vfs),
         ),
         is_dir=relay_is_dir_of(dispatch),
         dispatch=dispatch,
@@ -115,4 +121,5 @@ async def run_tar(
         set_attrs=set_attrs if vfs is not None else None,
         zone=zone_from_env(env),
         umask=session_umask(),
+        reads=reads,
     )

@@ -144,13 +144,21 @@ async def run_relay(
         )
     if cmd_name == Cmd.LS:
         return await run_ls(scopes, flag_kwargs, dispatch, vfs, session_view)
+    # A copy or an archive reads what its walk lists, so each read warms the
+    # files after it, as on one mount.
+    ahead = ReadAhead(dispatch, ())
     if cmd_name in (Cmd.CP, Cmd.MV, Cmd.TAR, Cmd.ZIP):
-        # Their walks read what they list, so each read warms the files
-        # after it, as on one mount.
-        dispatch = ReadAhead(dispatch, ()).dispatch
+        dispatch = ahead.dispatch
     if cmd_name == Cmd.CP:
         return await run_cp(
-            scopes, flag_kwargs, dispatch, storage_key, vfs, cwd, stdin
+            scopes,
+            flag_kwargs,
+            dispatch,
+            storage_key,
+            vfs,
+            cwd,
+            stdin,
+            ahead.reads_files,
         )
     if cmd_name == Cmd.MV:
         return await run_mv(
@@ -161,6 +169,7 @@ async def run_relay(
             vfs,
             stdin,
             check_unlink,
+            ahead.reads_files,
         )
     if cmd_name == Cmd.TAR:
         return await run_tar(
@@ -172,6 +181,7 @@ async def run_relay(
             cwd,
             stdin,
             session_view.snapshot() if session_view is not None else None,
+            ahead.reads_files,
         )
     if cmd_name == Cmd.TEE:
         return await run_tee(scopes, flag_kwargs, dispatch, stdin, storage_key)
@@ -194,6 +204,7 @@ async def run_relay(
             stdin,
             session_view.snapshot() if session_view is not None else None,
             ids,
+            ahead.reads_files,
         )
     if cmd_name in DISPATCH_BUILDERS:
         return await run_dispatch(

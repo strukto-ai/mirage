@@ -1,7 +1,7 @@
 # Refusal wording from Info-ZIP Zip 3.0 (Info-ZIP license; see
 # licenses/third_party/info-zip.txt).
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import timezone, tzinfo
 
@@ -123,6 +123,7 @@ async def zip_generic(
     stdin: ByteSource | None = None,
     zone: tzinfo = timezone.utc,
     ids: IdSource | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Walk the operands and hand what they hold to mirage-rs's zip,
     which names each member, refuses a name two paths share, deflates
@@ -151,12 +152,14 @@ async def zip_generic(
         ids (IdSource | None): the workspace's random source, which a
             new archive's temporary name is drawn from; None draws from
             the system's.
+        reads (Callable[[Iterable[PathSpec]], None] | None): told the
+            files the archive takes, in order, before the first is read.
     """
     if not paths:
         raise ValueError("zip: usage: zip archive.zip file1 [file2 ...]")
     archive = paths[0]
     to_stdout = archive.raw_path == "-"
-    reads = [] if to_stdout else [archive]
+    opened = [] if to_stdout else [archive]
     # Each operand's members, stamped as its walk found them (the local
     # time, then what recorded_stamp gives), with the base and spelling they
     # are named by.
@@ -251,13 +254,22 @@ async def zip_generic(
         # Info-ZIP walks a bare `.` with an empty prefix, so what it finds
         # there is named bare.
         scans.append((stamped, base, "" if raw == "." else raw))
-    planned = len(reads)
+    if reads is not None and not (
+        flags.exclude or flags.include or flags.update or flags.freshen
+    ):
+        reads(
+            entry.read
+            for stamped, _, _ in scans
+            for entry, _ in stamped
+            if entry.read is not None
+        )
+    planned = len(opened)
 
     def found() -> Iterator[JsonValue]:
         # A member is described as the stream asks for its batch, and the
         # file it reads joins the host's operands then; each pass over the
         # plan starts them over.
-        del reads[planned:]
+        del opened[planned:]
         for stamped, base, spelling in scans:
             for entry, (local, mtime, mode, size) in stamped:
                 read = entry.read
@@ -274,9 +286,9 @@ async def zip_generic(
                     "source": byte_view(entry.name_path),
                 }
                 if read is not None:
-                    reads.append(read)
+                    opened.append(read)
                     item["path"] = byte_view(read.raw_path)
-                    item["operand"] = len(reads)
+                    item["operand"] = len(opened)
                 yield item
 
     source = SystemIdSource() if ids is None else ids
@@ -310,7 +322,7 @@ async def zip_generic(
         "seed": [source.random_u32(), source.random_u32()],
     }
     host = StreamHost(
-        reads, stream, None, dispatch, cwd, dash=False, links=links, zone=zone
+        opened, stream, None, dispatch, cwd, dash=False, links=links, zone=zone
     )
     host.plan(found)
     io = IOResult()

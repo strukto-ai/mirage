@@ -1161,6 +1161,9 @@ async function* rendered(
   io: IOResult,
 ): AsyncGenerator<Uint8Array> {
   const flags = treeOpts.flags
+  const asked = (p: PathSpec): Promise<FileStat | null> =>
+    statPath === undefined ? Promise.resolve(null) : statPath(p)
+  const statOperand = reads?.stats(asked, targets) ?? asked
   const live = !(flags.json || flags.prune || flags.du)
   const roots: TreeNode[] = []
   let totalDirs = 0
@@ -1192,7 +1195,7 @@ async function* rendered(
     // the exit stays 0; a path that is not there is not counted and exits 2.
     let start: FileStat | null = null
     try {
-      start = statPath === undefined ? null : await statPath(p)
+      start = await statOperand(p)
     } catch (err) {
       // A path tree cannot stat is drawn as one not there.
       if (!isFsError(err)) throw err
@@ -1230,7 +1233,6 @@ async function* rendered(
     const budget = new WalkBudget(p, treeOpts.mounts)
     const opts: TreeOpts = { ...treeOpts, budget, root: p.virtual, seen: new Set() }
     if (opts.flags.follow && opts.resolve !== null) opts.seen.add(opts.resolve(p.virtual))
-    await reads?.begin(p.virtual)
     let counted: [number, number]
     if (live) {
       const listing = await openDir(readdir, stat, spec, opts, [])
@@ -1313,14 +1315,13 @@ async function* rendered(
 
 /**
  * Run tree over resolved operands, tree's drawing or its -J JSON, under one
- * summary. `unbounded` is the walk to take when no `-L` bounds it (one the
- * mount answers whole), else `readdir` and `stat`; `read` is the mount's
- * reader, for --gitignore; `reads` holds the listings `readdir` reads ahead,
- * let go when the drawing ends. Mirrors Python's `tree_generic` and `tree`;
- * `parsed` holds the options, read before the operands were. The drawing is
- * written as the walk goes, unless an option needs a directory's whole subtree
- * before its first line: -J, --prune and --du. The status and any stderr
- * settle into the returned IOResult when the output has been read.
+ * summary. `read` is the mount's reader, for --gitignore; `reads` holds the
+ * listings `readdir` reads ahead, let go when the drawing ends. Mirrors
+ * Python's `tree_generic` and `tree`; `parsed` holds the options, read before
+ * the operands were. The drawing is written as the walk goes, unless an option
+ * needs a directory's whole subtree before its first line: -J, --prune and
+ * --du. The status and any stderr settle into the returned IOResult when the
+ * output has been read.
  */
 export async function treeGeneric(
   parsed: TreeFlags,
@@ -1328,13 +1329,9 @@ export async function treeGeneric(
   ctx: Context,
   readdir: (p: PathSpec, nofollow?: boolean, limit?: number) => Promise<string[]>,
   stat: (p: PathSpec) => Promise<FileStat>,
-  unbounded?: [(p: PathSpec) => Promise<string[]>, (p: PathSpec) => Promise<FileStat>],
   read: ReadStreamFn | null = null,
   reads: SiblingReads | null = null,
 ): Promise<CommandFnResult> {
-  if (unbounded !== undefined && parsed.maxDepth === null && !parsed.follow) {
-    ;[readdir, stat] = unbounded
-  }
   const utf8 = utf8Locale(ctx.env)
   const flags: TreeFlags = {
     ...parsed,
@@ -1434,16 +1431,19 @@ export async function treeGeneric(
 /**
  * The listings a walk under `flags` reads ahead; null where it does not open
  * every folder its line shows in name order: another sort, a link it follows,
- * or a folder `--gitignore` or `--filelimit` closes once it is listed. Mirrors
- * Python's `listing_reads`.
+ * or a folder `--gitignore` or `--filelimit` closes once it is listed. `whole`
+ * says the walk reads each operand as one subtree. Mirrors Python's
+ * `listing_reads`.
  */
 export function listingReads(
   flags: TreeFlags,
   mounts: MountView | undefined,
+  whole: boolean,
   signal?: AbortSignal,
 ): SiblingReads | null {
+  if (mounts === undefined) return null
+  if (whole) return new SiblingReads(mounts.concurrentReads, { whole, signal })
   if (
-    mounts === undefined ||
     flags.sort !== 'name' ||
     flags.reverse ||
     flags.follow ||
@@ -1452,15 +1452,41 @@ export function listingReads(
   ) {
     return null
   }
-  const { showHidden, ignorePattern } = flags
-  return new SiblingReads(
-    mounts.concurrentReads,
-    '/',
-    flags.maxDepth,
-    (name) =>
-      (showHidden || !name.startsWith('.')) &&
-      !(ignorePattern !== null && hit(flags, ignorePattern, name)),
+  return new SiblingReads(mounts.concurrentReads, {
+    maxDepth: flags.maxDepth,
+    enters: (_, virtual) => opensName(flags, virtual.slice(virtual.lastIndexOf('/') + 1)),
     signal,
+  })
+}
+
+/**
+ * Whether a drawing reads no more of an entry than its name and type, which a
+ * directory listing holds. Mirrors Python's `reads_types_only`.
+ */
+export function readsTypesOnly(flags: TreeFlags): boolean {
+  return (
+    ['name', 'version', 'none'].includes(flags.sort) &&
+    !(
+      flags.sizes ||
+      flags.human ||
+      flags.si ||
+      flags.du ||
+      flags.dates ||
+      flags.changeTime ||
+      flags.perms ||
+      flags.classify ||
+      flags.owner ||
+      flags.group ||
+      flags.inodes
+    )
+  )
+}
+
+/** Whether the drawing goes into a folder, by its name. Mirrors Python's `opens_name`. */
+export function opensName(flags: TreeFlags, name: string): boolean {
+  return (
+    (flags.showHidden || !name.startsWith('.')) &&
+    !(flags.ignorePattern !== null && hit(flags, flags.ignorePattern, name))
   )
 }
 

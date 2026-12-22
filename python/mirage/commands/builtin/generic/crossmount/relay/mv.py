@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import functools
+from collections.abc import Iterable
 from typing import Callable
 
 from mirage.commands.builtin.generic.crossmount.types import CrossResult
@@ -75,6 +76,7 @@ async def run_mv(
     vfs: Files | None = None,
     stdin: ByteSource | None = None,
     check_unlink: CheckFn | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
 ) -> CrossResult:
     """Move operands that span mounts via the shared generic mv.
 
@@ -94,6 +96,8 @@ async def run_mv(
         stdin (ByteSource | None): where ``-i`` reads its answers.
         check_unlink (CheckFn | None): Refuses a source whose mount
             cannot condition the delete, before anything is copied.
+        reads (Callable[[Iterable[PathSpec]], None] | None): told the
+            files the command is about to read, in order.
     """
     links = link_view(vfs)
     mounts = mount_view(vfs)
@@ -130,4 +134,6 @@ async def run_mv(
             if vfs is not None and mounts is not None
             else None
         ),
+        reads=reads,
+        concurrent_reads=mounts.concurrent_reads if mounts else None,
     )

@@ -370,13 +370,10 @@ export function listingReads(
   ) {
     return null
   }
-  return new SiblingReads(
-    mounts.concurrentReads,
-    '/',
-    null,
-    (name) => listsName(flags, name),
+  return new SiblingReads(mounts.concurrentReads, {
+    enters: (_, virtual) => listsName(flags, virtual.slice(virtual.lastIndexOf('/') + 1)),
     signal,
-  )
+  })
 }
 
 /** Whether a listing shows an entry, and -R opens it, by its name. Mirrors

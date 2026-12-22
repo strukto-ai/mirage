@@ -1022,23 +1022,20 @@ describe('a streamed subtree read', () => {
     }
   })
 
-  it('pauses a cached walk at the descendant limit', async () => {
+  it('hands a cached walk over in bounded batches', async () => {
     const tree = new Map([['d', new FileStat({ name: 'd', type: FileType.DIRECTORY })]])
     for (let i = 0; i < 4200; i++) {
       const name = String(i)
       tree.set('d/' + name, new FileStat({ name, type: FileType.FILE }))
     }
     let rows = 0
-    const ends = []
     let last: string[] = []
     for await (const batch of storedWalk(tree)) {
       expect(batch.length).toBeLessThanOrEqual(4096)
       rows += batch.length
-      ends.push(rows)
       last = batch.map(([rel]) => rel)
     }
     expect(rows).toBe(4202)
-    expect(ends).toContain(4097)
     expect(last).toEqual([''])
   })
 

@@ -180,8 +180,15 @@ class Searched(Trees):
         ("du -s /m", "/", (9, 50), (2, 2), (2, 2)),
         ("ls -R /m", "/", (8, 49), (1, 1), (1, 1)),
         ("ls -Rr /m", "/", (49, 49), (1, 1), (1, 1)),
-        ("ls -R /m/a00 /m/a01", "/", (4, 8), (2, 2), (2, 2)),
-        ("tree /m/a00 /m/a01", "/", (8, 10), (4, 4), (4, 4)),
+        ("ls -R /m/a00 /m/a01", "/", (4, 8), (1, 2), (1, 2)),
+        ("tree /m/a00 /m/a01", "/", (4, 10), (2, 4), (2, 4)),
+        ("tree -L 1 /m/a00 /m/a01 /m/a02", "/", (2, 6), (2, 6), (2, 6)),
+        ("find /m -name x0 -prune -o -print", "/", (8, 38), (8, 38), (8, 38)),
+        ("find . -name x0 -prune -o -print", "/m", (9, 39), (9, 39), (9, 39)),
+        ("find /m -name prompt.md -print0", "/", (9, 50), (2, 2), (2, 2)),
+        ("find /m -name prompt.md -quit", "/", (5, 5), (3, 3), (3, 3)),
+        ("find /m/* -name prompt.md", "/", (8, 49), (5, 13), (5, 13)),
+        ("du -s /m/*", "/", (8, 49), (4, 13), (4, 13)),
         (
             "cat /m/*/automations/x0/config.json",
             "/",
@@ -256,6 +263,58 @@ async def test_a_line_waits_for_its_mount_no_more_than_it_must(
         assert await ran(vfs, line, cwd) == expected
         waited.append((vfs.rounds, len(vfs.calls)))
     assert waited == [listed, trees, searched]
+
+
+# A copy or an archive knows every file it reads once its walk is done, so
+# they are read together whatever folder each is in. ``-n`` may leave some
+# at the source, so it reads each as it comes to it.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "listed", "trees"),
+    [
+        ("cp -r /m/a00 /out", (7, 11), (4, 8)),
+        ("cp -rn /m/a00 /out", (11, 11), (8, 8)),
+        (
+            "cp /m/a00/AGENT.md /m/a00/automations/x0/prompt.md"
+            " /m/a01/automations/x1/config.json /tmp",
+            (4, 6),
+            (4, 6),
+        ),
+        ("mv /m/a00 /out", (7, 11), (4, 8)),
+        ("tar -cf /out.tar /m/a00", (6, 11), (4, 8)),
+        ("tar -cf /out.tar --exclude=prompt.md /m/a00", (6, 9), (4, 6)),
+        ("zip -qr /out.zip /m/a00", (6, 11), (4, 8)),
+    ],
+)
+async def test_a_copy_reads_its_files_together(line, listed, trees):
+    made = []
+    waited = []
+    for vfs in (RAMVFS(), Listed(), Trees()):
+        if not isinstance(vfs, Rounds):
+            vfs._store.dirs |= Rounds()._store.dirs
+            vfs._store.files.update(Rounds()._store.files)
+        root = RAMVFS()
+        with Workspace(
+            {"/": (root, MountMode.WRITE), "/m": (vfs, MountMode.WRITE)}
+        ) as ws:
+            out = await ws.shell(f"mkdir -p /tmp && {line}")
+            assert out.exit_code == 0, await out.stderr_str()
+            if isinstance(vfs, Rounds):
+                waited.append((vfs.rounds, len(vfs.calls)))
+            unpacked = await ws.shell(
+                "mkdir /x && cd /x && for f in /out.*; do case $f in"
+                " *.tar) tar -xf $f ;; *.zip) unzip -q $f ;; esac; done"
+            )
+            assert unpacked.exit_code == 0, await unpacked.stderr_str()
+        made.append(
+            {
+                name: data
+                for name, data in root._store.files.items()
+                if not name.startswith("/out.")
+            }
+        )
+    assert made[0] and made[0] == made[1] == made[2]
+    assert waited == [listed, trees]
 
 
 @pytest.mark.asyncio

@@ -2117,6 +2117,8 @@ async function mirrorDirs(
 // refused it below the operand), is GNU's `cannot access` / `cannot stat`
 // line when `errors` is given and the walk goes on without its contents;
 // with no channel the refusal propagates rather than leave a silent gap.
+// `concurrentReads` is how many folders the mount serving a path lists at
+// once; left off, one.
 export async function walk(
   readdir: ReaddirFn,
   stat: StatFn,
@@ -2124,6 +2126,7 @@ export async function walk(
   cmdName = 'cp',
   errors?: string[],
   links?: LinkView,
+  concurrentReads?: (path: string) => number,
 ): Promise<{ path: string; kind: FileType }[]> {
   const info = await stat(root)
   if (info.type !== FileType.DIRECTORY) return [{ path: root.virtual, kind: info.type }]
@@ -2132,16 +2135,20 @@ export async function walk(
   ]
   // An array iterator reaches what is pushed while it runs: the walk's queue.
   const queue: PathSpec[] = [root]
-  for (const directory of queue) {
-    let children: string[]
-    try {
-      children = await readdir(directory)
-    } catch (err) {
+  const width = concurrentReads?.(root.virtual) ?? 1
+  let answers: PromiseSettledResult<string[]>[] = []
+  for (const [at, directory] of queue.entries()) {
+    if (answers.length === 0)
+      answers = await Promise.allSettled(queue.slice(at, at + width).map((each) => readdir(each)))
+    const answer = answers.shift()
+    if (answer === undefined) break
+    if (answer.status === 'rejected') {
+      const err: unknown = answer.reason
       if (errors === undefined || !isEacces(err)) throw err
       errors.push(`${cmdName}: cannot access '${directory.rawPath}': ${String(fsStrerror(err))}`)
       continue
     }
-    for (const listed of children) {
+    for (const listed of answer.value) {
       const child = rstripSlash(listed)
       const childSpec = descendantPath(root, child)
       if (links?.statAt(childSpec.virtual) != null) continue
@@ -2158,6 +2165,17 @@ export async function walk(
     }
   }
   return entries
+}
+
+/** The files among a walked tree's entries, in the order they are copied.
+ * Mirrors Python's files_of. */
+export function filesOf(
+  root: PathSpec,
+  entries: readonly { path: string; kind: FileType }[],
+): PathSpec[] {
+  return entries
+    .filter(({ kind }) => kind !== FileType.DIRECTORY)
+    .map(({ path }) => descendantPath(root, path))
 }
 
 // Copy a walked source tree entry by entry with GNU per-entry errors: the
@@ -2695,6 +2713,10 @@ export async function cpGeneric(
   // The mount a path lives on, which a -l link cannot leave; undefined where
   // one mount holds every path.
   deviceOf?: (path: string) => string,
+  // Told the files a copy that skips none is about to read, in order.
+  reads?: (files: readonly PathSpec[]) => void,
+  // How many folders the mount serving a path lists at once.
+  concurrentReads?: (path: string) => number,
 ): Promise<[ByteSource | null, IOResult]> {
   const keyOf = backendKey ?? backendKeyDefault
   let sources: PathSpec[]
@@ -2759,6 +2781,17 @@ export async function cpGeneric(
   if (versionReaddir === undefined && isPrimitiveCopy(strategy)) {
     versionReaddir = strategy.readdir
   }
+  if (
+    !isPrimitiveCopy(strategy) ||
+    flags.noClobber ||
+    flags.interactive ||
+    updateGates(flags.update) ||
+    flags.link !== null ||
+    flags.attributesOnly ||
+    flags.reflink === 'always'
+  )
+    reads = undefined
+  if (!flags.recursive) reads?.(sources)
   const kept = new Set(
     [...flags.preserve].filter((word) =>
       ['mode', 'ownership', 'timestamps', 'xattr'].includes(word),
@@ -3166,10 +3199,19 @@ export async function cpGeneric(
       const srcBase = rstripSlash(src.virtual)
       const dstBase = rstripSlash(target.virtual)
       if (isPrimitiveCopy(strategy)) {
-        const walked = await walk(strategy.readdir, stat, src, 'cp', errors, copies?.links)
+        const walked = await walk(
+          strategy.readdir,
+          stat,
+          src,
+          'cp',
+          errors,
+          copies?.links,
+          concurrentReads,
+        )
         const entries = intoItself
           ? walked.filter((entry) => !within(entry.path, target.virtual))
           : walked
+        reads?.(filesOf(src, entries))
         const leftOut: string[] = []
         await copyEntries('cp', strategy, stat, src, target, entries, errors, {
           policy,

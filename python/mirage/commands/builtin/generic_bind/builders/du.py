@@ -499,49 +499,51 @@ async def du(
     if follow is None and not fl.as_bool("count_links"):
         tally.counted = set()
 
-    def ahead(path: PathSpec) -> SiblingReads:
-        # A walk that may pass over a folder, or enters one through a
-        # link, asks for each as it opens it.
-        opens_all = not (
-            files.answers("read_tree")
-            or follow is not None
-            or flags.excludes
-            or bound is not None
-            or lists_locally(mounts, path)
-        )
-        return SiblingReads(
-            mounts.concurrent_reads if mounts and opens_all else None,
-            path.virtual,
-        )
+    whole = files.answers("read_tree")
+    # A walk that may pass over a folder, or enters one through a link,
+    # asks for each as it opens it.
+    opens_all = whole or not (
+        follow is not None or flags.excludes or bound is not None
+    )
+    reads = SiblingReads(
+        mounts.concurrent_reads
+        if mounts
+        and opens_all
+        and not any(lists_locally(mounts, path) for path in paths)
+        else None,
+        whole=whole,
+    )
 
     async def compute_size(path: PathSpec) -> int:
-        async with aclosing(ahead(path)) as reads:
-            return await walk_size(
-                _tree_of(files, listing, reads), tally, follow, path
-            )
+        return await walk_size(
+            _tree_of(files, listing, reads), tally, follow, path
+        )
 
     async def compute_entries(path: PathSpec) -> DuEntries:
-        async with aclosing(ahead(path)) as reads:
-            return await walk_entries(
-                _tree_of(files, listing, reads), tally, follow, path
-            )
+        return await walk_entries(
+            _tree_of(files, listing, reads), tally, follow, path
+        )
 
-    return await du_generic(
-        flags,
-        paths,
-        list(texts),
-        ctx,
-        files.resolve_glob,
-        files.stat,
-        compute_size,
-        compute_entries,
-        stopped=lambda: tally.stopped,
-        unreadable=lambda: tally.unreadable,
-        directories=lambda: tally.directories,
-        inaccessible=lambda: tally.inaccessible,
-        repeated=follow.repeated if follow is not None else tally.repeated,
-        times=lambda: tally.times,
-    )
+    async with aclosing(reads):
+        return await du_generic(
+            flags,
+            paths,
+            list(texts),
+            ctx,
+            files.resolve_glob,
+            files.stat,
+            compute_size,
+            compute_entries,
+            stopped=lambda: tally.stopped,
+            unreadable=lambda: tally.unreadable,
+            directories=lambda: tally.directories,
+            inaccessible=lambda: tally.inaccessible,
+            repeated=(
+                follow.repeated if follow is not None else tally.repeated
+            ),
+            times=lambda: tally.times,
+            reads=reads,
+        )
 
 
 BUILDER = GenericCommand("du", du, facts=facts)

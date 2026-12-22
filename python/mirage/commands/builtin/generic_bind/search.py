@@ -1356,9 +1356,12 @@ class SearchWalk:
         self.enabled = True
         self.reads = SiblingReads(
             mounts.concurrent_reads,
-            paths[0].virtual,
-            maxdepth,
-            None if hidden else lambda name: not name.startswith("."),
+            maxdepth=maxdepth,
+            enters=None
+            if hidden
+            else lambda _, virtual, row: (
+                not virtual.rpartition("/")[2].startswith(".")
+            ),
         )
         return self.reads
 
@@ -1381,7 +1384,13 @@ class SearchWalk:
             *,
             remaining_depth: int = 1,
         ) -> dict[str, FileStat] | None:
-            if not level and path.virtual == root:
+            # A folder the stream has begun is listed on its own, and what
+            # is below it still comes from the stream.
+            if not level and (
+                path.virtual == root
+                or self.cursor is None
+                or not self.cursor.unreached
+            ):
                 return None
             return await files.read_tree(
                 path, limit, level, remaining_depth=remaining_depth
@@ -1482,6 +1491,63 @@ def _rule_files(f: GrepFlags | RgFlags) -> frozenset[str]:
     return frozenset(names)
 
 
+def _admitted(
+    f: GrepFlags | RgFlags, paths: list[PathSpec], cwd: str
+) -> Callable[[str, bool], bool] | None:
+    """Whether the walk takes an entry below its operands, by its virtual
+    path and whether it is a folder, as the line's own rules on names tell
+    (a rule file may still leave it out); None where they take every one.
+
+    Args:
+        f (GrepFlags | RgFlags): the flags.
+        paths (list[PathSpec]): the operands.
+        cwd (str): the session's working directory.
+    """
+    if isinstance(f, GrepFlags):
+        filters = f.filters
+        if not (filters.file_globs or filters.exclude_dir):
+            return None
+        return lambda path, is_dir: (
+            dir_admitted(path, filters)
+            if is_dir
+            else file_admitted(path, filters)
+        )
+    if f.hidden and not (f.globs or f.iglobs or f.type_selections):
+        return None
+    walk = walk_filter(f)
+    return lambda entry, is_dir: any(
+        walk.admits(
+            walk_candidate(
+                respell_one(entry, path.virtual, path.raw_path), cwd
+            ),
+            entry.rsplit("/", 1)[-1],
+            is_dir,
+        )
+        for path in paths
+        if entry.startswith(path.virtual.rstrip("/") + "/")
+    )
+
+
+def _reads_listed(
+    admits: Callable[[str, bool], bool], paths: list[PathSpec]
+) -> Callable[[str], bool]:
+    """Whether the walk reads a file it lists: one ``admits`` takes, in
+    folders it takes.
+
+    Args:
+        admits (Callable[[str, bool], bool]): the line's rules on names.
+        paths (list[PathSpec]): the operands.
+    """
+    entered = {"/": True} | {p.virtual.rstrip("/"): True for p in paths}
+
+    def enters(folder: str) -> bool:
+        if folder not in entered:
+            entered[folder] = enters(parent(folder)) and admits(folder, True)
+        return entered[folder]
+
+    return lambda path: enters(parent(path)) and admits(path, False)
+
+
 def _passes_over(
     f: GrepFlags | RgFlags, paths: list[PathSpec], cwd: str
 ) -> Callable[[str], bool] | None:
@@ -1494,32 +1560,15 @@ def _passes_over(
         cwd (str): the session's working directory.
     """
     if isinstance(f, GrepFlags):
-        filters = f.filters
-        if not filters.exclude_dir:
+        if not f.filters.exclude_dir:
             return None
-        return lambda folder: not dir_admitted(folder, filters)
-    if f.sort not in (None, "none", "path") or (
+    elif f.sort not in (None, "none", "path") or (
         f.hidden and not (f.globs or f.iglobs or _rule_files(f))
     ):
         # A time sort reads what the namespace sets on a file.
         return None
-    walk = walk_filter(f)
-
-    def skips(folder: str) -> bool:
-        name = folder.rsplit("/", 1)[-1]
-        return not any(
-            walk.admits(
-                walk_candidate(
-                    respell_one(folder, path.virtual, path.raw_path), cwd
-                ),
-                name,
-                True,
-            )
-            for path in paths
-            if folder.startswith(path.virtual.rstrip("/") + "/")
-        )
-
-    return skips
+    admits = _admitted(f, paths, cwd)
+    return lambda folder: admits is not None and not admits(folder, True)
 
 
 async def search_inputs(
@@ -1551,14 +1600,18 @@ async def search_inputs(
         isinstance(f, RgFlags)
         and (f.stats or f.json or f.sort not in (None, "none"))
     )
-    # A search no hint narrows reads every file its walk lists, unless it
-    # stops at the first match or a name rule leaves files out.
-    reads_all = not early and (
-        not (f.filters.file_globs or f.filters.exclude_dir)
-        if isinstance(f, GrepFlags)
-        else not (f.globs or f.iglobs or f.type_selections)
-        and f.max_filesize is None
+    # A search no hint narrows reads every file its walk lists and takes by
+    # name, unless it stops at the first match or a size leaves files out.
+    reads_ahead = not early and (
+        isinstance(f, GrepFlags) or f.max_filesize is None
     )
+    reads_all = reads_ahead and not (
+        f.filters.file_globs or f.filters.exclude_dir
+        if isinstance(f, GrepFlags)
+        else f.globs or f.iglobs or f.type_selections
+    )
+    admits = _admitted(f, paths, ctx.cwd.virtual) if reads_ahead else None
+    reads = None if admits is None else _reads_listed(admits, paths)
     room = memory_room() if grep else None
     subtree_limit = (
         max(1, min(1024, room // 4096))
@@ -1757,8 +1810,8 @@ async def search_inputs(
             mounts.concurrent_reads if mounts else None,
         )
     if blind and not index_only:
-        if reads_all:
-            files.reads_every(None)
+        if reads_ahead:
+            files.reads_every(reads)
         return inputs(read)
     # Without a query the operand walk can classify directories itself.
     probe_dirs = (
@@ -1968,8 +2021,8 @@ async def search_inputs(
     take_once = early and root is not None and root.virtual in tree_batches
     pruned = listing if tree_batches else None
     if terms is None and not batches:
-        if reads_all:
-            files.reads_every(None)
+        if reads_ahead:
+            files.reads_every(reads)
         return inputs(
             read,
             listing=pruned,
@@ -1979,8 +2032,8 @@ async def search_inputs(
     drops_mark = isinstance(f, RgFlags) and f.encoding != "none"
     needs_size = isinstance(f, RgFlags) and f.max_filesize is not None
     if not batches and misses is None and not lines:
-        if reads_all:
-            files.reads_every(None)
+        if reads_ahead:
+            files.reads_every(reads)
         return inputs(read, refused_operands=refused_operands)
 
     covered = (

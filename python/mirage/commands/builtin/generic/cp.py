@@ -12,12 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import errno
 import logging
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
+from itertools import islice
 from typing import Any, Callable, overload
 
 from mirage.commands.builtin.utils.backup import backup_control, backup_target
@@ -3165,6 +3167,7 @@ async def walk(
     cmd_name: str = "cp",
     errors: list[str] | None = None,
     links: LinkView | None = None,
+    concurrent_reads: Callable[[str], int] | None = None,
 ) -> list[tuple[PathSpec, FileType]]:
     """List a tree as ``(path, kind)`` pairs, parents before children.
 
@@ -3189,19 +3192,33 @@ async def walk(
         errors (list[str] | None): where a per-entry refusal is reported.
         links (LinkView | None): Namespace links handled separately, which
             this byte traversal skips instead of opening as regular files.
+        concurrent_reads (Callable[[str], int] | None): how many folders
+            the mount serving a path lists at once; None lists one.
     """
     info = await stat(root)
     if info.type != FileType.DIRECTORY:
         return [(root, info.type)]
     entries = [(root, FileType.DIRECTORY)]
     queue = deque([root])
+    width = 1 if concurrent_reads is None else concurrent_reads(root.virtual)
+    listed: deque[list[str] | BaseException] = deque()
     while queue:
+        if not listed:
+            listed.extend(
+                await asyncio.gather(
+                    *(
+                        readdir(directory)
+                        for directory in islice(queue, width)
+                    ),
+                    return_exceptions=True,
+                )
+            )
         directory = queue.popleft()
-        try:
-            children = await readdir(directory)
-        except PermissionError as exc:
-            if errors is None:
-                raise
+        children = listed.popleft()
+        if isinstance(children, BaseException):
+            exc = children
+            if errors is None or not isinstance(exc, PermissionError):
+                raise exc
             errors.append(
                 f"{cmd_name}: cannot access '{directory.raw_path}': "
                 f"{fs_strerror(exc)}"
@@ -3225,6 +3242,15 @@ async def walk(
             if child_info.type == FileType.DIRECTORY:
                 queue.append(child)
     return entries
+
+
+def files_of(entries: list[tuple[PathSpec, FileType]]) -> list[PathSpec]:
+    """The files among a walked tree's entries, in the order they are copied.
+
+    Args:
+        entries (list[tuple[PathSpec, FileType]]): ``walk`` output.
+    """
+    return [path for path, kind in entries if kind != FileType.DIRECTORY]
 
 
 async def copy_entries(
@@ -3518,6 +3544,8 @@ async def cp_generic(
     umask: int | None = None,
     cwd: str = "/",
     device_of: Callable[[str], str] | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
+    concurrent_reads: Callable[[str], int] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Copy sources to a destination, fanning out into a directory.
 
@@ -3558,6 +3586,10 @@ async def cp_generic(
         device_of (Callable[[str], str] | None): the mount a path lives
             on, which a ``-l`` link cannot leave; None where one mount
             holds every path.
+        reads (Callable[[Iterable[PathSpec]], None] | None): told the
+            files a copy that skips none is about to read, in order.
+        concurrent_reads (Callable[[str], int] | None): how many folders
+            the mount serving a path lists at once.
 
     Returns:
         tuple[ByteSource | None, IOResult]: Verbose output, with
@@ -3613,6 +3645,18 @@ async def cp_generic(
         )
     if readdir is None and isinstance(strategy, PrimitiveCopy):
         readdir = strategy.readdir
+    if (
+        not isinstance(strategy, PrimitiveCopy)
+        or flags.no_clobber
+        or flags.interactive
+        or update_gates(flags.update)
+        or flags.link
+        or flags.attributes_only
+        or flags.reflink == "always"
+    ):
+        reads = None
+    if reads is not None and not flags.recursive:
+        reads(sources)
     kept = flags.preserve & {"mode", "ownership", "timestamps", "xattr"}
     keeper = (
         Keeper(
@@ -4074,6 +4118,7 @@ async def cp_generic(
                     "cp",
                     errors,
                     copies.links if copies is not None else None,
+                    concurrent_reads,
                 )
                 if into_itself:
                     entries = [
@@ -4081,6 +4126,8 @@ async def cp_generic(
                         for path, kind in entries
                         if not within(path.virtual, target.virtual)
                     ]
+                if reads is not None:
+                    reads(files_of(entries))
                 left_out: list[str] = []
                 await copy_entries(
                     "cp",

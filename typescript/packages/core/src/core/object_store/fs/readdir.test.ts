@@ -282,29 +282,6 @@ describe('object_store makeWalkTree', () => {
     )
   })
 
-  it('pauses capped batches at the lookahead of each open level', async () => {
-    const keys = [
-      'first',
-      'a/a',
-      'a/b',
-      'a/c',
-      ...Array.from({ length: 4200 }, (_, n) => 'b/c/d/' + String(n).padStart(4, '0')),
-    ]
-    const walk = makeWalkTree(
-      makeDriver(new FakeStore(Object.fromEntries(keys.map((k) => [k, ''])))),
-    )
-    for (const prefix of ['', 'b/', 'b/c/']) {
-      let held = 0
-      for await (const batch of walk(accessor, spec('/'), 5000)) {
-        held += batch.filter(
-          ([rel]) => rel.startsWith(prefix) && rel.slice(prefix.length).includes('/'),
-        ).length
-        if (held >= 4096) break
-      }
-      expect(held).toBe(4096)
-    }
-  })
-
   it('bounds capped batches on final settlement', async () => {
     const keys = Array.from<unknown, [string, string]>({ length: 9999 }, (_, i) => [
       'a/!' + String(i).padStart(4, '0'),

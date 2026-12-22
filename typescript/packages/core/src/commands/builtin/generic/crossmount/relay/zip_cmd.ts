@@ -48,6 +48,8 @@ export async function runZip(
   // The workspace's random source, which a new archive's temporary name is
   // drawn from.
   ids?: IdSource,
+  // Told the files the command is about to read, in order.
+  reads?: (files: readonly PathSpec[]) => void,
 ): Promise<CrossResult> {
   const links = linkView(vfs)
   const tree =
@@ -72,7 +74,14 @@ export async function runZip(
     {
       stream: fileStreamOp(dispatch),
       stat: statOp(dispatch),
-      walk: relayWalkOf(dispatch, (dir: string) => owedNames(vfs, dir), 'zip', tree),
+      walk: relayWalkOf(
+        dispatch,
+        (dir: string) => owedNames(vfs, dir),
+        'zip',
+        tree,
+        mountView(vfs),
+      ),
+      ...(reads !== undefined ? { reads } : {}),
     },
   )
   return result ?? [null, new IOResult()]

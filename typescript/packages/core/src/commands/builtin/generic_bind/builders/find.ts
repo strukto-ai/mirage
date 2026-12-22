@@ -14,7 +14,7 @@
 
 import { FlagView } from '../../../spec/flag_view.ts'
 import { specOf } from '../../../spec/builtins.ts'
-import { TreeCursor, walkFind } from '../../../../core/generic/find.ts'
+import { folderTest, TreeCursor, walkFind } from '../../../../core/generic/find.ts'
 import { argsToTree, treeHas } from '../../../../core/generic/find_eval.ts'
 import { facts, findGeneric, streams } from '../../generic/find.ts'
 import { landingRoot, linksOf, mountsOf } from '../../utils/links.ts'
@@ -32,6 +32,7 @@ import { type CommandFiles, commandFiles, resolveOrEmpty } from '../files.ts'
 import { isEacces, isEnoent, isEnotdir } from '../../../../errors/fs.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import { norm, resolvePath } from '../../../../utils/path.ts'
+import { rstripSlash } from '../../../../utils/slash.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.builders.find')
 
@@ -83,29 +84,17 @@ export function findWalk(
     resolved,
     texts,
     ctx,
-    async function* (root, options, start) {
-      // A walk -maxdepth bounds reads its own levels, not the whole tree; one
-      // that prunes reads a level at a time, as GNU's lists each folder it
-      // enters: a whole or streamed subtree read would list the folders it
-      // prunes, which it never opens (a -prune under -depth prunes nothing).
+    async function* (root, options, start, reads) {
       const expression = argsToTree(options)
+      // A walk that prunes reads a level at a time, listing each folder it
+      // enters: a whole or streamed subtree read would list the folders it
+      // prunes, which it never opens (a `-prune` under `-depth` prunes nothing).
       const prunes = treeHas(expression, ['prune']) && options.depthFirst !== true
       const whole = files.answers('read_tree') && options.maxDepth == null && !prunes
-      // A walk that opens every folder it meets can list several at once.
-      const opensAll =
-        !follow && !bounded && !treeHas(expression, ['empty', 'action', 'prune', 'quit'])
-      const mayBatch = opensAll && options.maxDepth != null
-      const ahead = mayBatch || (opensAll && !whole && !listsLocally(mounts, root))
-      const reads = new SiblingReads(
-        ahead ? mounts?.concurrentReads : undefined,
-        root.virtual,
-        options.maxDepth ?? null,
-        null,
-        files.signal,
-      )
       const depthBound = options.maxDepth ?? 0
       const advisesDepth =
-        mayBatch &&
+        reads?.width !== undefined &&
+        !prunes &&
         followMode !== 'H' &&
         Number.isSafeInteger(depthBound) &&
         depthBound > 1 &&
@@ -123,7 +112,8 @@ export function findWalk(
         (bound === null || (bound > WALK_ROWS + 1 && !treeHas(expression, ['quit'])))
       ) {
         try {
-          batches = await files.walkTree(root, bound ?? undefined)
+          if (((await reads?.ahead(files.readTree, root)) ?? null) === null)
+            batches = await files.walkTree(root, bound ?? undefined)
         } catch (err) {
           if (!isEnoent(err) && !isEnotdir(err) && !isEacces(err)) throw err
           // Listed folder by folder instead, where the failure is named for
@@ -141,7 +131,7 @@ export function findWalk(
         files.signal,
         undefined,
         undefined,
-        ahead ? reads : undefined,
+        capped ? undefined : reads,
       )
       try {
         yield* walkFind(
@@ -169,7 +159,6 @@ export function findWalk(
           options,
         )
       } finally {
-        await reads.close()
         await cursor?.close()
       }
       for (const item of budget.stopped) stopped.push(item)
@@ -188,6 +177,37 @@ export function findWalk(
       const places = reached.get(key)
       reached.delete(key)
       return places
+    },
+    (options, targets) => {
+      const expression = argsToTree(options)
+      const prunes = treeHas(expression, ['prune']) && options.depthFirst !== true
+      const subtrees = files.answers('read_tree') && options.maxDepth == null && !prunes
+      const tests = new Map(
+        prunes ? targets.map((root) => [rstripSlash(root.virtual), folderTest(root, options)]) : [],
+      )
+      // A walk that knows which folders it opens as it lists them can list
+      // several at once. Every action waits for the walk to end but -quit,
+      // which ends it.
+      const listsAhead =
+        !treeHas(expression, ['quit']) &&
+        (subtrees ||
+          !(
+            bounded ||
+            follow ||
+            [...tests.values()].includes(null) ||
+            (options.maxDepth != null && treeHas(expression, ['empty']))
+          ))
+      const local = targets.some((root) => listsLocally(mounts, root))
+      return new SiblingReads(
+        listsAhead && (options.maxDepth != null || !local) ? mounts?.concurrentReads : undefined,
+        {
+          maxDepth: options.maxDepth ?? null,
+          enters: (root, virtual, row) =>
+            tests.get(rstripSlash(root.virtual))?.(virtual, row) ?? true,
+          whole: subtrees,
+          signal: files.signal,
+        },
+      )
     },
   )
 }

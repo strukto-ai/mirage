@@ -18,7 +18,7 @@ import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 import { walkOf } from '../archive_io.ts'
-import { dispatchOf } from '../../utils/links.ts'
+import { dispatchOf, mountsOf } from '../../utils/links.ts'
 
 const zipCmd: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
@@ -26,7 +26,8 @@ const zipCmd: CommandFn = async (_accessor, paths, _texts, ctx) => {
   return zipGeneric(resolved, ctx, {
     stream: files.read,
     stat: async (p: PathSpec): Promise<FileStat> => files.stat(p),
-    walk: walkOf(files, dispatchOf(ctx), 'zip'),
+    walk: walkOf(files, dispatchOf(ctx), 'zip', mountsOf(ctx)),
+    reads: files.readsFiles,
   })
 }
 

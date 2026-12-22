@@ -133,20 +133,15 @@ class TreeCursor:
         self._rows: dict[str, FileStat] = {}
         self._done = False
         self._budget = YieldBudget()
+        # The read has handed on nothing below the directory `levels` last
+        # listed on its own, so a reader may take that one whole.
+        self.unreached = False
 
-    async def _head(
-        self, room: int | None = None
-    ) -> tuple[str, FileStat] | None:
+    async def _head(self) -> tuple[str, FileStat] | None:
         while not self._pending and not self._done:
             batch = await anext(self._batches, None)
             if batch is None:
                 self._done = True
-            elif room is not None and len(batch) > room + 1:
-                await self.close()
-                self._done = True
-                raise OperationNotSupportedError(
-                    "walk batch exceeds lookahead"
-                )
             else:
                 self._pending.extend(batch)
         return self._pending[0] if self._pending else None
@@ -202,14 +197,15 @@ class TreeCursor:
     ) -> ReaddirFn:
         """Give a capped walk complete sibling lists before it descends.
 
-        Hold at most `lookahead` descendants beyond the current listing.
-        If more separate two siblings, list just their parent through the
-        dispatcher. The next directory can still use the buffered rows
-        and resume the stream where it stopped.
+        Take no further batch once `lookahead` descendants wait beyond the
+        current listing. If more separate two siblings, list just their
+        parent through the dispatcher. The next directory can still use the
+        buffered rows and resume the stream where it stopped.
 
         Args:
             fallback (ReaddirFn): ordinary one-level listing.
-            lookahead (int): maximum pending descendant rows.
+            lookahead (int): the pending descendant rows that end the wait
+                for a sibling.
             mark_dirs (bool): mark directories with a slash or keep their stat.
         """
         waiting: dict[str, list[tuple[str, FileStat]]] = {}
@@ -219,7 +215,7 @@ class TreeCursor:
         async def listing(
             path: PathSpec, *, limit: int | None = None
         ) -> list[str]:
-            nonlocal held, failed
+            nonlocal failed, held
             if failed:
                 return await fallback(path, limit=limit)
             folder = path.virtual.rstrip("/")[len(self._root) + 1 :]
@@ -229,13 +225,13 @@ class TreeCursor:
             overflow = False
             try:
                 while limit is None or len(rows) < limit:
-                    if not self._pending and held and held == lookahead:
+                    if not self._pending and held >= lookahead:
                         overflow = True
                         break
                     head = (
                         self._pending[0]
                         if self._pending
-                        else await self._head(lookahead - held)
+                        else await self._head()
                     )
                     if head is None:
                         break
@@ -249,12 +245,6 @@ class TreeCursor:
                     parent = rel.rpartition("/")[0]
                     if parent == folder:
                         rows.append(self._pending.popleft())
-                    elif held + len(self._pending) > lookahead:
-                        failed = True
-                        self._pending.clear()
-                        waiting.clear()
-                        await self.close()
-                        break
                     else:
                         waiting.setdefault(parent, []).append(
                             self._pending.popleft()
@@ -274,6 +264,7 @@ class TreeCursor:
                 failed = True
                 waiting.clear()
             if overflow or failed:
+                self.unreached = failed or not rows
                 return await fallback(path, limit=limit)
             names = []
             for rel, row in rows:
@@ -709,6 +700,51 @@ async def walk_find(
             await close_quietly(frame[3])
     if run:
         yield run
+
+
+def folder_test(
+    search_path: PathSpec, args: find_types.FindArgs
+) -> Callable[[str, FileStat], bool] | None:
+    """Whether a walk of ``search_path`` opens a directory it meets, which
+    a ``-prune`` decides, by the directory's virtual path and its row as
+    its parent lists it; None where a test before the ``-prune`` may read
+    more than those (``-empty``, ``-regex``, what a link leads to).
+
+    Args:
+        search_path (PathSpec): the start point.
+        args (find_types.FindArgs): parsed find expression.
+    """
+    tree = find_eval.bind_tree(
+        find_eval.args_to_tree(args),
+        "",
+        search_path.virtual,
+        search_path.raw_path,
+    )
+    if find_eval.tree_has(
+        tree, (find_types.Empty, find_types.Regex)
+    ) or find_eval.tree_reads_link(tree):
+        return None
+    timed = find_eval.tree_has_time(tree)
+    failing = find_eval.time_tests_failing(tree)
+    base = search_path.virtual.rstrip("/")
+
+    def opens(virtual: str, row: FileStat) -> bool:
+        mtime = modified_ts(row.modified)
+        _, pruned = find_eval.verdict(
+            find_types.FindEntry(
+                key=virtual,
+                name=virtual.rpartition("/")[2],
+                kind="d",
+                depth=virtual.count("/", len(base)),
+                mtime=mtime,
+                stat=row,
+            ),
+            failing if timed and mtime is None else tree,
+            args.mindepth,
+        )
+        return not pruned
+
+    return opens
 
 
 def depth_first_order(path: str) -> tuple[tuple[str, int], ...]:

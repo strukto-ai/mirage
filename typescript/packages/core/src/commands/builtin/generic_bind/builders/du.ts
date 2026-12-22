@@ -436,56 +436,40 @@ const du: CommandFn = async (_accessor, paths, _texts, ctx) => {
       : null
   if (follow === null && !flags.asBool('count_links')) tally.counted = new Set()
   const mounts = mountsOf(ctx)
-  const ahead = (path: PathSpec): SiblingReads => {
-    // A walk that may pass over a folder, or enters one through a link, asks
-    // for each as it opens it.
-    const opensAll = !(
-      files.answers('read_tree') ||
-      follow !== null ||
-      tally.excludes.length > 0 ||
-      bound !== undefined ||
-      listsLocally(mounts, path)
-    )
-    return new SiblingReads(
-      opensAll ? mounts?.concurrentReads : undefined,
-      path.virtual,
-      null,
-      null,
-      files.signal,
-    )
-  }
-  const computeSize: ComputeSize = async (p) => {
-    const reads = ahead(p)
-    try {
-      return await walkSize(treeOf(files, listing, reads), tally, follow, p)
-    } finally {
-      await reads.close()
-    }
-  }
-  const computeEntries: ComputeEntries = async (p) => {
-    const reads = ahead(p)
-    try {
-      return await walkEntries(treeOf(files, listing, reads), tally, follow, p)
-    } finally {
-      await reads.close()
-    }
-  }
-
-  return duGeneric(
-    parsed,
-    paths,
-    ctx,
-    files.resolveGlob,
-    files.stat,
-    computeSize,
-    computeEntries,
-    () => tally.stopped,
-    () => tally.unreadable,
-    () => tally.directories,
-    () => tally.inaccessible,
-    follow === null ? (p) => tally.repeated(p) : (p) => follow.repeated(p),
-    () => tally.times,
+  const whole = files.answers('read_tree')
+  // A walk that may pass over a folder, or enters one through a link, asks for
+  // each as it opens it.
+  const opensAll = whole || !(follow !== null || tally.excludes.length > 0 || bound !== undefined)
+  const reads = new SiblingReads(
+    opensAll && !paths.some((path) => listsLocally(mounts, path))
+      ? mounts?.concurrentReads
+      : undefined,
+    { whole, signal: files.signal },
   )
+  const computeSize: ComputeSize = (p) => walkSize(treeOf(files, listing, reads), tally, follow, p)
+  const computeEntries: ComputeEntries = (p) =>
+    walkEntries(treeOf(files, listing, reads), tally, follow, p)
+
+  try {
+    return await duGeneric(
+      parsed,
+      paths,
+      ctx,
+      files.resolveGlob,
+      files.stat,
+      computeSize,
+      computeEntries,
+      () => tally.stopped,
+      () => tally.unreadable,
+      () => tally.directories,
+      () => tally.inaccessible,
+      follow === null ? (p) => tally.repeated(p) : (p) => follow.repeated(p),
+      () => tally.times,
+      reads,
+    )
+  } finally {
+    await reads.close()
+  }
 }
 
 export const BUILDER: GenericCommand = {

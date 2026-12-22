@@ -135,6 +135,8 @@ export async function zipGeneric(
     stream: (p: PathSpec) => AsyncIterable<Uint8Array>
     stat: StatFn
     walk: WalkFn
+    // Told the files the archive takes, in order, before the first is read.
+    reads?: (files: readonly PathSpec[]) => void
   },
 ): Promise<CommandFnResult> {
   const flags = parseFlags(ctx.flags)
@@ -229,6 +231,12 @@ export async function zipGeneric(
     // is named bare.
     scans.push([stamped, base, raw === '.' ? '' : raw])
   }
+  if (flags.exclude.length === 0 && flags.include.length === 0 && !flags.update && !flags.freshen)
+    deps.reads?.(
+      scans.flatMap(([stamped]) =>
+        stamped.map(([entry]) => entry.read ?? null).filter((path) => path !== null),
+      ),
+    )
   const planned = reads.length
   // A member is described as the stream asks for its batch, and the file it
   // reads joins the host's operands then; each pass over the plan starts

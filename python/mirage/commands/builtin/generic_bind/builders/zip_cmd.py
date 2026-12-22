@@ -26,6 +26,7 @@ from mirage.commands.builtin.utils.links import (
     dispatch_of,
     links_of,
     mount_view,
+    mounts_of,
 )
 from mirage.commands.builtin.utils.operands import normalized_read
 from mirage.commands.config import Context
@@ -49,13 +50,14 @@ async def zip_cmd(
         dispatch=dispatch_of(ctx),
         cwd=ctx.cwd,
         stat=files.stat,
-        walk=walk_of(files, dispatch_of(ctx), "zip"),
+        walk=walk_of(files, dispatch_of(ctx), "zip", mounts_of(ctx)),
         flags=parse_flags(ctx.flags),
         links=links_of(ctx),
         mounts=mount_view(ctx.vfs),
         stdin=ctx.stdin,
         zone=zone_from_env(ctx.env),
         ids=ctx.ids,
+        reads=files.reads_files,
     )
 
 

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Iterable
 from dataclasses import replace
 from functools import partial
 from typing import Any, Callable
@@ -110,6 +110,7 @@ async def run_cp(
     vfs: Files | None = None,
     cwd: str = "/",
     stdin: ByteSource | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
 ) -> CrossResult:
     """Copy operands that span mounts via the shared generic cp.
 
@@ -128,6 +129,8 @@ async def run_cp(
         cwd (str): The working directory a typed link source resolves
             against.
         stdin (ByteSource | None): where ``-i`` reads its answers.
+        reads (Callable[[Iterable[PathSpec]], None] | None): told the
+            files the command is about to read, in order.
     """
     mounts = mount_view(vfs)
     fl = FlagView(flag_kwargs, spec=SPECS["cp"])
@@ -178,4 +181,6 @@ async def run_cp(
             if vfs is not None and mounts is not None
             else None
         ),
+        reads=reads,
+        concurrent_reads=mounts.concurrent_reads if mounts else None,
     )

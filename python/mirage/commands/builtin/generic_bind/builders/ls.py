@@ -33,6 +33,7 @@ from mirage.io.stream import OutputStream
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 from mirage.workspace.planner.walk import (
+    SiblingReads,
     lists_locally,
     paged_subtrees,
     tree_walk,
@@ -72,7 +73,16 @@ def _listing(program: str) -> CommandFn:
         whole = flags.recursive and files.answers("read_tree")
         mounts = mounts_of(ctx)
         local = any(lists_locally(mounts, path) for path in resolved)
-        reads = None if whole or local else listing_reads(flags, mounts)
+        reads = None
+        if whole and mounts is not None and not local:
+            # An operand the batch above answered is no directory to list.
+            reads = SiblingReads(
+                mounts.concurrent_reads,
+                [p for p in resolved if await files.batch_stat(p) is None],
+                whole=True,
+            )
+        elif not local:
+            reads = listing_reads(flags, mounts)
         read_tree = files.read_tree if metadata else None
         if (
             read_tree is not None

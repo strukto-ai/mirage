@@ -191,8 +191,15 @@ const CASES: [line: string, cwd: string, listed: Waited, trees: Waited, searched
   ['du -s /m', '/', [9, 50], [2, 2], [2, 2]],
   ['ls -R /m', '/', [8, 49], [1, 1], [1, 1]],
   ['ls -Rr /m', '/', [49, 49], [1, 1], [1, 1]],
-  ['ls -R /m/a00 /m/a01', '/', [4, 8], [2, 2], [2, 2]],
-  ['tree /m/a00 /m/a01', '/', [8, 10], [4, 4], [4, 4]],
+  ['ls -R /m/a00 /m/a01', '/', [4, 8], [1, 2], [1, 2]],
+  ['tree /m/a00 /m/a01', '/', [4, 10], [2, 4], [2, 4]],
+  ['tree -L 1 /m/a00 /m/a01 /m/a02', '/', [2, 6], [2, 6], [2, 6]],
+  ['find /m -name x0 -prune -o -print', '/', [8, 38], [8, 38], [8, 38]],
+  ['find . -name x0 -prune -o -print', '/m', [9, 39], [9, 39], [9, 39]],
+  ['find /m -name prompt.md -print0', '/', [9, 50], [2, 2], [2, 2]],
+  ['find /m -name prompt.md -quit', '/', [5, 5], [3, 3], [3, 3]],
+  ['find /m/* -name prompt.md', '/', [8, 49], [5, 13], [5, 13]],
+  ['du -s /m/*', '/', [8, 49], [4, 13], [4, 13]],
   ['cat /m/*/automations/x0/config.json', '/', [6, 25], [6, 25], [6, 25]],
   ['ls /m/*/automations/x0/config.json', '/', [6, 25], [6, 25], [6, 25]],
   ['sort /m/*/AGENT.md', '/', [5, 25], [5, 25], [5, 25]],
@@ -228,6 +235,55 @@ it.each(CASES)('%s in %s waits for its mount no more than it must', async (...ro
     waited.push([vfs.rounds, vfs.calls.length])
   }
   expect(waited).toEqual([listed, trees, searched])
+})
+
+// A copy or an archive knows every file it reads once its walk is done, so they
+// are read together whatever folder each is in. `-n` may leave some at the
+// source, so it reads each as it comes to it.
+it.each<[line: string, listed: Waited, trees: Waited]>([
+  ['cp -r /m/a00 /out', [7, 11], [4, 8]],
+  ['cp -rn /m/a00 /out', [11, 11], [8, 8]],
+  [
+    'cp /m/a00/AGENT.md /m/a00/automations/x0/prompt.md /m/a01/automations/x1/config.json /tmp',
+    [4, 6],
+    [4, 6],
+  ],
+  ['mv /m/a00 /out', [7, 11], [4, 8]],
+  ['tar -cf /out.tar /m/a00', [6, 11], [4, 8]],
+  ['tar -cf /out.tar --exclude=prompt.md /m/a00', [6, 9], [4, 6]],
+  ['zip -qr /out.zip /m/a00', [6, 11], [4, 8]],
+])('%s reads its files together', async (line, listed, trees) => {
+  const made: Map<string, string>[] = []
+  const waited: Waited[] = []
+  const plainMount = new RAMVFS()
+  fill(plainMount)
+  for (const vfs of [plainMount, new Listed(), new Trees()]) {
+    const root = new RAMVFS()
+    const ws = new Workspace({ '/': [root, MountMode.WRITE], '/m': [vfs, MountMode.WRITE] })
+    try {
+      const out = await ws.shell(`mkdir -p /tmp && ${line}`)
+      expect(out.exitCode, DEC.decode(out.stderr)).toBe(0)
+      if (vfs instanceof Rounds) waited.push([vfs.rounds, vfs.calls.length])
+      const unpacked = await ws.shell(
+        'mkdir /x && cd /x && for f in /out.*; do case $f in' +
+          ' *.tar) tar -xf $f ;; *.zip) unzip -q $f ;; esac; done',
+      )
+      expect(unpacked.exitCode, DEC.decode(unpacked.stderr)).toBe(0)
+    } finally {
+      await ws.close()
+    }
+    made.push(
+      new Map(
+        [...root.store.files]
+          .filter(([name]) => !name.startsWith('/out.'))
+          .map(([name, data]) => [name, DEC.decode(data)]),
+      ),
+    )
+  }
+  expect(made[0]?.size).toBeGreaterThan(0)
+  expect(made[1]).toEqual(made[0])
+  expect(made[2]).toEqual(made[0])
+  expect(waited).toEqual([listed, trees])
 })
 
 it.each(['find /m', 'tree /m', 'du -s /m', 'ls -R /m', 'rg x /m'])(

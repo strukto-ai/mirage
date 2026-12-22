@@ -110,7 +110,7 @@ it.each([1, 2])(
       stop.signal,
       undefined,
       undefined,
-      new SiblingReads(() => width, '/m', null, null, stop.signal),
+      new SiblingReads(() => width, { signal: stop.signal }),
     )
     try {
       await list(PathSpec.fromStrPath('/m'))

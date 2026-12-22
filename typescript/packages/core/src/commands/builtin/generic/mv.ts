@@ -61,6 +61,7 @@ import {
   backupDisplaces,
   backupRaw,
   copyEntries,
+  filesOf,
   walk,
   destKind,
   justCreatedError,
@@ -391,6 +392,10 @@ export async function mvGeneric(
   renames?: (src: PathSpec, target: PathSpec) => boolean,
   // The root of the mount a path lives on; undefined outside a workspace.
   mountOf?: (path: string) => string,
+  // Told the files a move that skips none is about to copy, in order.
+  reads?: (files: readonly PathSpec[]) => void,
+  // How many folders the mount serving a path lists at once.
+  concurrentReads?: (path: string) => number,
 ): Promise<[ByteSource | null, IOResult]> {
   if (copies !== undefined) stat = (path) => linkStat(copies, path)
   const keyOf = backendKey ?? backendKeyDefault
@@ -418,6 +423,16 @@ export async function mvGeneric(
   if (versionReaddir === undefined && isPrimitiveMove(strategy)) {
     versionReaddir = strategy.readdir
   }
+  if (
+    !(
+      flags.noClobber ||
+      flags.interactive ||
+      updateGates(flags.update) ||
+      flags.exchange ||
+      flags.noCopy
+    )
+  )
+    reads?.(sources)
   const errors: string[] = []
   const accepted: string[] = []
   const policy: TransferPolicy = {
@@ -622,7 +637,7 @@ export async function mvGeneric(
     if (isPrimitiveMove(move) && srcIsDir && !sourceLink) {
       await beforeFullWalk(dispatch, src, 'mv')
       const unlisted: string[] = []
-      listed = await walk(move.readdir, stat, src, 'mv', unlisted)
+      listed = await walk(move.readdir, stat, src, 'mv', unlisted, undefined, concurrentReads)
       if (unlisted.length > 0) {
         errors.push(...unlisted)
         continue
@@ -691,6 +706,7 @@ export async function mvGeneric(
       // entry's mode, owner and times, as a rename would.
       const verbose = flags.verbose ? lines : undefined
       const entries = listed ?? (await walk(move.readdir, stat, src))
+      reads?.(filesOf(src, entries))
       const keeper = dispatch !== undefined ? new Keeper(MOVE_KEEPS, stat, dispatch) : null
       const copiedAll = await copyEntries('mv', move, stat, src, target, entries, errors, {
         copies,

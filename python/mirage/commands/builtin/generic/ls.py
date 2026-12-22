@@ -803,7 +803,10 @@ def listing_reads(
     ):
         return None
     return SiblingReads(
-        mounts.concurrent_reads, enters=lambda name: lists_name(flags, name)
+        mounts.concurrent_reads,
+        enters=lambda _, virtual, row: lists_name(
+            flags, virtual.rpartition("/")[2]
+        ),
     )
 
 

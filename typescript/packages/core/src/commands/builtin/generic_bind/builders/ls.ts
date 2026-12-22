@@ -24,8 +24,13 @@ import {
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { OutputStream } from '../../../../io/stream.ts'
-import { listsLocally, pagedSubtrees, treeWalk } from '../../../../workspace/planner/walk.ts'
-import type { FileStat } from '../../../../types.ts'
+import {
+  listsLocally,
+  pagedSubtrees,
+  SiblingReads,
+  treeWalk,
+} from '../../../../workspace/planner/walk.ts'
+import type { FileStat, PathSpec } from '../../../../types.ts'
 import type { CommandFn, CommandFnResult } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
@@ -48,7 +53,21 @@ const listing =
     const whole = flags.recursive && files.answers('read_tree')
     const mounts = mountsOf(ctx)
     const local = resolved.some((path) => listsLocally(mounts, path))
-    const reads = whole || local ? null : listingReads(flags, mounts, files.signal)
+    let reads: SiblingReads | null = null
+    if (whole && mounts !== undefined && !local) {
+      // An operand the batch above answered is no directory to list.
+      const operands: PathSpec[] = []
+      for (const path of resolved) {
+        if ((await files.batchStat(path)) === null) operands.push(path)
+      }
+      reads = new SiblingReads(mounts.concurrentReads, {
+        operands,
+        whole: true,
+        signal: files.signal,
+      })
+    } else if (!local) {
+      reads = listingReads(flags, mounts, files.signal)
+    }
     let readTree = metadata ? files.readTree : undefined
     if (
       readTree !== undefined &&
@@ -91,13 +110,14 @@ const listing =
       await reads?.close()
       throw error
     }
-    if (reads === null || result === null) return result
+    const held = reads
+    if (held === null || result === null) return result
     const [output, io] = result
     if (output === null || output instanceof Uint8Array) {
-      await reads.close()
+      await held.close()
       return result
     }
-    return [new OutputStream(output[Symbol.asyncIterator](), () => reads.close()), io]
+    return [new OutputStream(output[Symbol.asyncIterator](), () => held.close()), io]
   }
 
 export const BUILDER: GenericCommand = {

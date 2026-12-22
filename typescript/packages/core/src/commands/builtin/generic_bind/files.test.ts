@@ -805,8 +805,9 @@ it('answers a glob read on a local mount from held batches', async () => {
 })
 
 // A search no hint narrows reads every file it lists, so it warms from its
-// first file; one whose --include leaves files out warms nothing it skips.
-it.each([
+// first file; one whose --include leaves files out warms the others and nothing
+// it skips.
+it.each<[line: string, reads: string[], batches: string[][]]>([
   [
     'grep -rc x /r/d',
     [],
@@ -815,7 +816,7 @@ it.each([
       ['08', '09', '10', '11'],
     ],
   ],
-  ["grep -rc --include='f0[05]' x /r/d", ['00', '05'], []],
+  ["grep -rc --include='f0[05]' x /r/d", [], [['00', '05']]],
 ])('warms ahead of a walk only while it reads what it lists: %s', async (line, reads, batches) => {
   const vfs = new BatchedRAM()
   vfs.store.dirs.add('/d')
@@ -852,7 +853,7 @@ it.each([false, true])(
 // the first batch, one file after two read in a row, only learns that the
 // mount holds its data; the read that lands on it reads ahead from itself, and
 // the pace doubles on each read a batch answers.
-it.each([
+it.each<[line: string, reads: string[], batches: string[][]]>([
   [
     'grep -rc x /r/d',
     [],
@@ -861,7 +862,7 @@ it.each([
       ['08', '09', '10', '11'],
     ],
   ],
-  ["grep -rc --include='f0[05]' x /r/d", ['00', '05'], []],
+  ["grep -rc --include='f0[05]' x /r/d", [], [['00', '05']]],
 ])(
   'holds ahead of a walk on a local mount only while it reads what it lists: %s',
   async (line, reads, batches) => {
@@ -1101,6 +1102,49 @@ it('drops a subtree answer past WALK_ROWS once the reads move into it', async ()
   await ahead.dispatch('read', at('/r/a/f0'))
   await ahead.dispatch('read_tree', at('/r/c'))
   expect(roots()).toEqual(['/r/b', '/r/c'])
+})
+
+// Twin of test_files_named_after_a_walk_are_read_ahead_across_its_folders: a
+// copy names its files once its walk is done, so they go out together beside
+// the first whatever folder lists them, sized as their listing sized them, and
+// a file it does not name is never fetched.
+it('reads files named after a walk ahead across its folders', async () => {
+  const changes = new RecentChanges(new ManualClock(), 1)
+  const batches: [string[], ReadonlyMap<string, FileStat>][] = []
+  const inner: DispatchFn = (name, p, _args, options) => {
+    if (name === 'read_tree') {
+      const rows = ['kept', 'left'].map(
+        (key) => [key, new FileStat({ name: key, type: FileType.FILE, size: 2 })] as const,
+      )
+      return Promise.resolve([new Map(rows), new IOResult()])
+    }
+    if (name === 'batch_read') {
+      const paths = [p, ...(options?.paths as PathSpec[])].map((path) => path.virtual)
+      batches.push([paths, options?.stats as ReadonlyMap<string, FileStat>])
+      const held = new Map(
+        paths.map((path) => [path, { path, data: ENC.encode(path) } as unknown as HeldFile]),
+      )
+      return Promise.resolve([
+        new ReadBatch({ holds: true, held, changes, count: changes.count }),
+        new IOResult(),
+      ])
+    }
+    expect([name, p.virtual]).toEqual(['read', '/r/d0/kept'])
+    return Promise.resolve([ENC.encode(p.virtual), new IOResult()])
+  }
+  const ahead = new ReadAhead(inner, [])
+  const folders = Array.from({ length: 6 }, (_, i) => `/r/d${String(i)}`)
+  for (const folder of folders) await ahead.dispatch('read_tree', at(folder), [], { level: true })
+  const files = folders.map((folder) => `${folder}/kept`)
+  ahead.readsFiles(files.map((file) => at(file)))
+  for (const file of files) {
+    const [data] = await ahead.dispatch('read', at(file))
+    expect(DEC.decode(data as Uint8Array)).toBe(file)
+  }
+  expect(batches.map(([names]) => names)).toEqual([files.slice(1)])
+  expect([...(batches[0]?.[1] ?? [])].map(([name, row]) => [name, row.size])).toEqual(
+    files.slice(1).map((name) => [name, 2]),
+  )
 })
 
 // Twin of test_a_filtered_walk_tests_each_file_it_passes_over_once: a walk

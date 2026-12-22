@@ -177,6 +177,11 @@ export class TreeCursor {
   private readonly rows = new Map<string, FileStat>()
   private done = false
   private readonly budget: YieldBudget
+  /**
+   * The read has handed on nothing below the directory `levels` last listed on
+   * its own, so a reader may take that one whole.
+   */
+  unreached = false
 
   /**
    * Each row the cursor takes, passed over or not, spends a yield budget under
@@ -189,15 +194,11 @@ export class TreeCursor {
     this.budget = new YieldBudget(signal)
   }
 
-  private async head(room?: number): Promise<[string, FileStat] | undefined> {
+  private async head(): Promise<[string, FileStat] | undefined> {
     while (this.at >= this.pending.length && !this.done) {
       const step = await this.iterator.next()
       if (step.done === true) this.done = true
-      else if (room !== undefined && step.value.length > room + 1) {
-        await this.close()
-        this.done = true
-        throw Object.assign(new Error('walk batch exceeds lookahead'), { code: 'ENOTSUP' })
-      } else {
+      else {
         this.pending = step.value
         this.at = 0
       }
@@ -243,9 +244,10 @@ export class TreeCursor {
   }
 
   /**
-   * Give a capped walk complete sibling lists before it descends. If more
-   * than `lookahead` descendants separate siblings, list just their parent.
-   * Keep the descendants and the stream for the next level.
+   * Give a capped walk complete sibling lists before it descends. Take no
+   * further batch once `lookahead` descendants wait beyond the current listing.
+   * If more separate two siblings, list just their parent, and keep the
+   * descendants and the stream for the next level.
    */
   levels(
     fallback: WalkFindDeps['readdir'],
@@ -265,11 +267,11 @@ export class TreeCursor {
       let overflow = false
       try {
         while (limit === undefined || rows.length < limit) {
-          if (this.at >= this.pending.length && held > 0 && held === lookahead) {
+          if (this.at >= this.pending.length && held >= lookahead) {
             overflow = true
             break
           }
-          const head = this.pending[this.at] ?? (await this.head(lookahead - held))
+          const head = this.pending[this.at] ?? (await this.head())
           if (head === undefined) break
           const pause = this.budget.run()
           if (pause !== undefined) await pause
@@ -281,13 +283,7 @@ export class TreeCursor {
           }
           const parent = rel.substring(0, rel.lastIndexOf('/'))
           if (parent === folder) rows.push(head)
-          else if (held + this.pending.length - this.at > lookahead) {
-            failed = true
-            this.pending = []
-            waiting.clear()
-            await this.close()
-            break
-          } else {
+          else {
             let children = waiting.get(parent)
             if (children === undefined) {
               children = []
@@ -310,7 +306,10 @@ export class TreeCursor {
         failed = true
         waiting.clear()
       }
-      if (overflow || failed) return fallback(path, nofollow, limit)
+      if (overflow || failed) {
+        this.unreached = failed || rows.length === 0
+        return fallback(path, nofollow, limit)
+      }
       return rows.map(([rel, row]) => {
         const name = `${this.root}/${rel}`
         if (markDirs && row.type === FileType.DIRECTORY) return name + '/'
@@ -634,6 +633,38 @@ export async function* walkFind(
     for (const frame of frames) await closeQuietly(frame.left)
   }
   if (run.length > 0) yield run
+}
+
+/**
+ * Whether a walk of `path` opens a directory it meets, which a `-prune`
+ * decides, by the directory's virtual path and its row as its parent lists it;
+ * null where a test before the `-prune` may read more than those (`-empty`,
+ * `-regex`, what a link leads to). Mirrors Python's `folder_test`.
+ */
+export function folderTest(
+  path: PathSpec,
+  options: FindArgs,
+): ((virtual: string, row: FileStat) => boolean) | null {
+  const tree = bindTree(argsToTree(options), '', path.virtual, path.rawPath)
+  if (treeHas(tree, ['empty', 'regex']) || treeReadsLink(tree)) return null
+  const timed = treeHasTime(tree)
+  const failing = timeTestsFailing(tree)
+  const base = rstripSlash(path.virtual)
+  return (virtual, row) => {
+    const mtime = modifiedTs(row.modified)
+    const entry: FindEntry = {
+      key: virtual,
+      name: virtual.slice(virtual.lastIndexOf('/') + 1),
+      kind: 'd',
+      depth: virtual.slice(base.length).split('/').length - 1,
+      isEmpty: null,
+      mtime,
+      stat: row,
+      xkind: null,
+      target: null,
+    }
+    return !verdict(entry, timed && mtime === null ? failing : tree, options.minDepth)[1]
+  }
 }
 
 /**

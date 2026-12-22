@@ -14,7 +14,7 @@
 
 import errno
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import Callable
@@ -27,6 +27,7 @@ from mirage.commands.builtin.generic.cp import (
     backup_raw,
     copy_entries,
     dest_kind,
+    files_of,
     just_created_error,
     link_stat,
     make_backup,
@@ -438,6 +439,8 @@ async def mv_generic(
     dispatch: DispatchFn | None = None,
     renames: Callable[[PathSpec, PathSpec], bool] | None = None,
     mount_of: Callable[[str], str] | None = None,
+    reads: Callable[[Iterable[PathSpec]], None] | None = None,
+    concurrent_reads: Callable[[str], int] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Move sources to a destination, fanning out into a directory.
 
@@ -484,6 +487,10 @@ async def mv_generic(
             ``dispatch`` instead of copying it; None copies every source.
         mount_of (Callable | None): the root of the mount a path lives
             on; None outside a workspace.
+        reads (Callable[[Iterable[PathSpec]], None] | None): told the
+            files a move that skips none is about to copy, in order.
+        concurrent_reads (Callable[[str], int] | None): how many folders
+            the mount serving a path lists at once.
 
     Returns:
         tuple[ByteSource | None, IOResult]: Verbose output, with
@@ -511,6 +518,14 @@ async def mv_generic(
         dst_exists, dst_is_dir, dst_err = await dest_kind(stat, dst)
     if readdir is None and isinstance(strategy, PrimitiveMove):
         readdir = strategy.readdir
+    if reads is not None and not (
+        flags.no_clobber
+        or flags.interactive
+        or update_gates(flags.update)
+        or flags.exchange
+        or flags.no_copy
+    ):
+        reads(sources)
     errors: list[str] = []
     accepted: list[str] = []
     policy = TransferPolicy(
@@ -761,7 +776,14 @@ async def mv_generic(
             # made the destination directory by then).
             await before_full_walk(dispatch, src, "mv")
             unlisted: list[str] = []
-            listed = await walk(move.readdir, stat, src, "mv", unlisted)
+            listed = await walk(
+                move.readdir,
+                stat,
+                src,
+                "mv",
+                unlisted,
+                concurrent_reads=concurrent_reads,
+            )
             if unlisted:
                 errors.extend(unlisted)
                 continue
@@ -836,6 +858,8 @@ async def mv_generic(
                 if listed is not None
                 else await walk(move.readdir, stat, src)
             )
+            if reads is not None:
+                reads(files_of(entries))
             keeper = (
                 Keeper(MOVE_KEEPS, stat, dispatch)
                 if dispatch is not None

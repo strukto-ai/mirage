@@ -1338,6 +1338,9 @@ async def _rendered(
             return stat
 
         cross_stat = statted
+    stat_operand = stat_path
+    if stat_path is not None and reads is not None:
+        stat_operand = reads.stats(stat_path, paths)
     live = not (flags.json or flags.prune or flags.du)
     roots: list[_TreeNode] = []
     stopped: list[str] = []
@@ -1370,7 +1373,9 @@ async def _rendered(
         # non-directory exists, so it is counted and the exit stays 0; a
         # path that is not there is not counted and exits 2.
         try:
-            start = await stat_path(path) if stat_path is not None else None
+            start = (
+                await stat_operand(path) if stat_operand is not None else None
+            )
         except FS_ERRORS as exc:
             # A path tree cannot stat is drawn as one not there.
             logger.debug("tree: %s not statted: %s", path.virtual, exc)
@@ -1410,8 +1415,6 @@ async def _rendered(
         )
         if flags.follow and opts.resolve is not None:
             opts.seen.add(opts.resolve(path.virtual))
-        if reads is not None:
-            await reads.begin(path.virtual)
         if live:
             listing = await _open_dir(spec, readdir, stat, opts, ())
             root.children, root.note = listing.nodes, listing.note
@@ -1591,7 +1594,7 @@ __all__ = ["facts", "tree"]
 
 
 def listing_reads(
-    flags: TreeFlags, mounts: MountView | None
+    flags: TreeFlags, mounts: MountView | None, whole: bool
 ) -> SiblingReads | None:
     """The listings a walk under ``flags`` reads ahead; None where it does
     not open every folder its line shows in name order: another sort, a
@@ -1601,10 +1604,14 @@ def listing_reads(
     Args:
         flags (TreeFlags): the options.
         mounts (MountView | None): the mount boundaries.
+        whole (bool): the walk reads each operand as one subtree.
     """
+    if mounts is None:
+        return None
+    if whole:
+        return SiblingReads(mounts.concurrent_reads, whole=True)
     if (
-        mounts is None
-        or flags.sort != "name"
+        flags.sort != "name"
         or flags.reverse
         or flags.follow
         or flags.gitignore
@@ -1614,13 +1621,43 @@ def listing_reads(
     return SiblingReads(
         mounts.concurrent_reads,
         maxdepth=flags.max_depth,
-        enters=lambda name: (
-            (flags.show_hidden or not name.startswith("."))
-            and not (
-                flags.ignore_pattern
-                and _hit(flags, flags.ignore_pattern, name)
-            )
+        enters=lambda _, virtual, row: opens_name(
+            flags, virtual.rpartition("/")[2]
         ),
+    )
+
+
+def reads_types_only(flags: TreeFlags) -> bool:
+    """Whether a drawing reads no more of an entry than its name and type,
+    which a directory listing holds.
+
+    Args:
+        flags (TreeFlags): the options.
+    """
+    return flags.sort in ("name", "version", "none") and not (
+        flags.sizes
+        or flags.human
+        or flags.si
+        or flags.du
+        or flags.dates
+        or flags.change_time
+        or flags.perms
+        or flags.classify
+        or flags.owner
+        or flags.group
+        or flags.inodes
+    )
+
+
+def opens_name(flags: TreeFlags, name: str) -> bool:
+    """Whether the drawing goes into a folder, by its name.
+
+    Args:
+        flags (TreeFlags): the options.
+        name (str): the folder's own name.
+    """
+    return (flags.show_hidden or not name.startswith(".")) and not (
+        flags.ignore_pattern and _hit(flags, flags.ignore_pattern, name)
     )
 
 
@@ -1717,7 +1754,6 @@ async def tree_generic(
     ctx: Context,
     readdir: ReaddirFn,
     stat: StatFn,
-    unbounded: tuple[ReaddirFn, StatFn] | None = None,
     read: ReadStreamFn | None = None,
     reads: SiblingReads | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
@@ -1730,19 +1766,10 @@ async def tree_generic(
         ctx (Context): the dispatcher context.
         readdir (ReaddirFn): the walk's readdir.
         stat (StatFn): the walk's stat.
-        unbounded (tuple[ReaddirFn, StatFn] | None): the walk to take when
-            no ``-L`` bounds it (one the mount answers whole), else
-            ``readdir`` and ``stat``.
         read (ReadStreamFn | None): the mount's reader, for
             ``--gitignore``.
         reads (SiblingReads | None): the listings ``readdir`` reads ahead.
     """
-    if (
-        unbounded is not None
-        and parsed.max_depth is None
-        and not parsed.follow
-    ):
-        readdir, stat = unbounded
     output = parsed.output
     if output is not None:
         if ctx.vfs is None:

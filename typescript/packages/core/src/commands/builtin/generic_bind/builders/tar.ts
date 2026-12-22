@@ -57,7 +57,7 @@ const tar: CommandFn = async (_accessor, paths, texts, ctx) => {
   const parsed = matched(typed, counts)
   const dispatch = dispatchOf(ctx)
   if (dispatch === undefined) throw new TypeError('tar: no workspace files')
-  const walk = walkOf(files, dispatch, 'tar')
+  const walk = walkOf(files, dispatch, 'tar', mountsOf(ctx))
   if (!parsed.create && !parsed.append && !parsed.update) {
     // -t reads and -x writes wherever cwd or -C says, which need not
     // be this mount, so both run on dispatch-relayed calls and each
@@ -83,6 +83,7 @@ const tar: CommandFn = async (_accessor, paths, texts, ctx) => {
     stat: async (p: PathSpec): Promise<FileStat> => files.stat(p),
     walk,
     isDir: isDirOf(files),
+    reads: files.readsFiles,
   })
 }
 
