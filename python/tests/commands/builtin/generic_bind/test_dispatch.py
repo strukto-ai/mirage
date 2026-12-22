@@ -428,11 +428,12 @@ async def test_policy_installed_during_cache_sizing_sees_full_stat(
 
 
 @pytest.mark.asyncio
-async def test_policy_installed_during_session_scope_check_sees_full_stat():
+@pytest.mark.parametrize("install", [False, True])
+async def test_projected_stat_checks_the_session_once(install):
     vfs = _SparseVFS()
     ws = Workspace({"/m": vfs})
     seen = []
-    installed = False
+    checks = 0
 
     class Observe(Policy):
         async def post_vfs(self, ctx):
@@ -441,18 +442,19 @@ async def test_policy_installed_during_session_scope_check_sees_full_stat():
 
     class Dormant(Policy, SessionScopedMixin):
         async def wants_for(self, method, session_id):
-            nonlocal installed
+            nonlocal checks
             if (
                 method == "post_vfs"
-                and not installed
-                and any(mask == _BASIC for _, mask in vfs.stats)
+                and vfs.stats
+                and vfs.stats[-1][1] == _BASIC
             ):
-                # The host adds an observer while this scope check is suspended.
-                installed = True
-                asyncio.get_running_loop().call_soon(
-                    ws.policies.add, Observe()
-                )
-                await asyncio.sleep(0)
+                checks += 1
+                if install and checks == 1:
+                    # Add an observer while this scope check is suspended.
+                    asyncio.get_running_loop().call_soon(
+                        ws.policies.add, Observe()
+                    )
+                    await asyncio.sleep(0)
             return False
 
         async def post_vfs(self, ctx):
@@ -462,8 +464,12 @@ async def test_policy_installed_during_session_scope_check_sees_full_stat():
     try:
         result = await ws.shell("stat -c %n /m/empty")
         assert (result.exit_code, result.stdout) == (0, b"/m/empty\n")
-        assert seen == [3]
-        assert vfs.stats == [("empty", _BASIC), ("empty", MetadataFields.ALL)]
+        assert checks == 1
+        assert seen == ([3] if install else [])
+        expected = [("empty", _BASIC)]
+        if install:
+            expected.append(("empty", MetadataFields.ALL))
+        assert vfs.stats == expected
     finally:
         await ws.close()
 

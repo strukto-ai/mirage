@@ -3146,21 +3146,22 @@ class Dispatcher:
             and name in ("stat", "read_tree")
             and result is not None
         ):
-            # A scoped policy can suspend this check. A new observer may
-            # have joined after wants_for took its snapshot.
-            policies = registry.policies
+            # Make one decision for the projected row. A second scope
+            # check in complete() could suspend on a different snapshot.
+            policies = boundary.policies
             generation = policies.generation
             if (
-                await policies.wants_for("post_vfs", _session_id(caller))
-                or policies.generation != generation
+                not await policies.wants_for("post_vfs", boundary.session_id)
+                and policies.generation == generation
             ):
-                call.metadata_fields = MetadataFields.ALL
-                # Decline a held level so every child is admitted again.
-                result = (
-                    self._filter(call, await self._call(call, mount, None))
-                    if name == "stat"
-                    else None
-                )
+                return result
+            call.metadata_fields = MetadataFields.ALL
+            # Decline a held level so every child is admitted again.
+            result = (
+                self._filter(call, await self._call(call, mount, None))
+                if name == "stat"
+                else None
+            )
         result = await boundary.complete(mark, call.path, call.write, result)
         if name in DISPATCH_READ_OPS or name in READ_SHORTCUT_OPS:
             if (

@@ -2554,19 +2554,20 @@ export class Dispatcher {
     await this.dateMade(made, false)
     if (!CALLS.has(name)) result = this.customAnswer(call, vfs.name, result)
     if (call.projected && (name === 'stat' || name === 'read_tree') && result != null) {
-      // A scoped policy can suspend this check. A new observer may
-      // have joined after wantsFor took its snapshot.
-      const generation = this.policies.generation
+      // Make one decision for the projected row. A second scope
+      // check in complete() could suspend on a different snapshot.
+      const policies = boundary.policies
+      const generation = policies.generation
       if (
-        (await this.policies.wantsFor('postVfs', this.sessionId())) ||
-        this.policies.generation !== generation
-      ) {
-        // Decline a held level so every child is admitted again.
-        result =
-          name === 'stat'
-            ? this.filter(call, (await this.callBackend(call, mount, vfs, scope, mode))[0])
-            : null
-      }
+        !(await policies.wantsFor('postVfs', boundary.sessionId)) &&
+        policies.generation === generation
+      )
+        return result
+      // Decline a held level so every child is admitted again.
+      result =
+        name === 'stat'
+          ? this.filter(call, (await this.callBackend(call, mount, vfs, scope, mode))[0])
+          : null
     }
     // The transfer already happened, so a limit changes what the caller
     // receives, not what the backend moved; the report above already
