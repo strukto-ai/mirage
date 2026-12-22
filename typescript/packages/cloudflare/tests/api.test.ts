@@ -836,13 +836,15 @@ describe('the server API in workerd', () => {
     expect((await call('POST', '/v1/workspaces', { id: 'git-a', config })).status).toBe(201)
     expect((await call('POST', '/v1/workspaces', { id: 'git-b', config })).status).toBe(201)
     const [a, b] = await Promise.all([
-      shell('git-a', 'git init /work/r && git -C /work/r status'),
-      shell('git-b', 'git init /work/r && git -C /work/r status'),
+      shell('git-a', 'git init /work/r && git -C /work/r config --get core.bare'),
+      shell('git-b', 'git init /work/r && git -C /work/r config --get core.bare'),
     ])
     expect(a.exit_code).toBe(0)
     expect(b.exit_code).toBe(0)
-    expect(a.stdout).toContain('On branch')
-    expect(b.stdout).toContain('On branch')
+    expect(a.stdout).toContain('Initialized empty Git repository')
+    expect(b.stdout).toContain('Initialized empty Git repository')
+    expect(a.stdout.trimEnd().endsWith('false')).toBe(true)
+    expect(b.stdout.trimEnd().endsWith('false')).toBe(true)
   }, 60_000)
 
   it('closes a workspace', async () => {

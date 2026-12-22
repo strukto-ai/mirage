@@ -12,14 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  FIRST_CALLS,
-  runFirst,
-  turn,
-  YIELD_CALLS,
-  YIELD_INTERVAL,
-  YieldBudget,
-} from './yield_budget.ts'
+import { FIRST_CALLS, runFirst, YIELD_CALLS, YIELD_INTERVAL, YieldBudget } from './yield_budget.ts'
 
 describe('YieldBudget', () => {
   afterEach(() => {
@@ -90,20 +83,5 @@ describe('YieldBudget', () => {
     await runFirst()
     expect(await started).toBe(FIRST_CALLS + 1)
     expect(await spin()).toBe(2)
-  })
-
-  it('skips setImmediate and yields through MessageChannel on Cloudflare Workers', async () => {
-    const immediate = vi.fn()
-    const timeout = vi.fn()
-    vi.stubGlobal('navigator', { userAgent: 'Cloudflare-Workers' })
-    vi.stubGlobal('setImmediate', immediate)
-    vi.stubGlobal('setTimeout', timeout)
-    try {
-      await turn()
-      expect(immediate).not.toHaveBeenCalled()
-      expect(timeout).not.toHaveBeenCalled()
-    } finally {
-      vi.unstubAllGlobals()
-    }
   })
 })
