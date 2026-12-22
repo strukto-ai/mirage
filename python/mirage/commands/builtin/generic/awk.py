@@ -221,7 +221,11 @@ async def awk_generic(
     if not engine.busy():
         return None, IOResult(exit_code=2, stderr=engine.take_stderr())
     local = partial(served_here, vfs, mount_prefix)
-    if read_operands is not None and _LEAVES_UNREAD.search(source) is None:
+    if (
+        read_operands is not None
+        and _LEAVES_UNREAD.search(source) is None
+        and not any(p.raw_path.startswith("ARGC=") for p in paths)
+    ):
         read_operands(
             [p for p in paths if not is_assignment(p.raw_path) and local(p)],
             stops=True,

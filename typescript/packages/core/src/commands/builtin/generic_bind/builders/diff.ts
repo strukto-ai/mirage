@@ -21,6 +21,23 @@ import { utf8Locale } from '../../../../shell/bytes.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, fileSize, resolveOrEmpty } from '../files.ts'
+import type { PathSpec } from '../../../../types.ts'
+import { CycleError } from '../../../../utils/path.ts'
+
+/**
+ * Whether the operands name two files to read. A link loop names none, and
+ * `diffGeneric` reports it. Mirrors Python's `_two_files`.
+ */
+function twoFiles(real: ((virtual: string) => string) | null, paths: readonly PathSpec[]): boolean {
+  const [one, two] = paths
+  if (one === undefined || two === undefined || paths.length !== 2) return false
+  try {
+    return !sameFile(real, one, two)
+  } catch (err) {
+    if (!(err instanceof CycleError)) throw err
+    return false
+  }
+}
 
 const diff: CommandFn = async (_accessor, paths, _texts, given) => {
   // One stdin cursor for the -X files and the comparison, so a `-X -` read
@@ -33,12 +50,7 @@ const diff: CommandFn = async (_accessor, paths, _texts, given) => {
   const resolved = await resolveOrEmpty(files, paths)
   const links = linksOf(ctx)
   const real = links === undefined ? null : (virtual: string) => links.resolve(virtual)
-  const [one, two] = resolved
-  if (
-    !(parsed.recursive || parsed.brief) &&
-    !(one !== undefined && two !== undefined && sameFile(real, one, two))
-  )
-    files.readOperands(resolved)
+  if (!(parsed.recursive || parsed.brief) && twoFiles(real, resolved)) files.readOperands(resolved)
   return diffGeneric(
     parsed,
     resolved,

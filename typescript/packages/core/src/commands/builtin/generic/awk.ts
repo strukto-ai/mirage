@@ -172,7 +172,11 @@ export async function awkGeneric(
     engine.close()
     return [null, new IOResult({ exitCode: 2, stderr })]
   }
-  if (readOperands !== undefined && !LEAVES_UNREAD.test(program)) {
+  if (
+    readOperands !== undefined &&
+    !LEAVES_UNREAD.test(program) &&
+    !paths.some((p) => p.rawPath.startsWith('ARGC='))
+  ) {
     readOperands(
       paths.filter((p) => !isAssignment(p.rawPath) && servedHere(ctx, p)),
       { stops: true },

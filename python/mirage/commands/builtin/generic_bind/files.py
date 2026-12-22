@@ -1681,14 +1681,21 @@ def command_files(
 
     async def fetch_operands() -> None:
         """Ask for the operands ``read_operands`` named, at the first look
-        at one; a look beside it waits for the same answer."""
+        at one; a look beside it waits for the same answer. Where the mount
+        fails to answer, each operand is read on its own, as it would be
+        without the batch."""
         nonlocal operands_due
         if operands_due is None and not fetching.locked():
             return
         async with fetching:
             if operands_due is not None:
                 named, operands_due = operands_due, None
-                await read_many(named)
+                try:
+                    await read_many(named)
+                except Exception as exc:
+                    logger.debug(
+                        "read-ahead from %s failed: %s", named[0].virtual, exc
+                    )
 
     async def window(
         path: PathSpec, n: int, name: str, requested: int | None

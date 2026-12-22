@@ -1240,7 +1240,8 @@ export function commandFiles(
   let operandsDue: readonly PathSpec[] | null = null
   let fetching: Promise<void> | null = null
   // Ask for the operands `readOperands` named, at the first look at one; a
-  // look beside it waits for the same answer, which the first reports failing.
+  // look beside it waits for the same answer. Where the mount fails to answer,
+  // each operand is read on its own, as it would be without the batch.
   const fetchOperands = async (): Promise<void> => {
     if (operandsDue === null) {
       await fetching
@@ -1248,12 +1249,15 @@ export function commandFiles(
     }
     const named = operandsDue
     operandsDue = null
-    const asked = readMany(named)
-    const settled = (): void => {
-      fetching = null
-    }
-    fetching = asked.then(settled, settled)
-    await asked
+    fetching = readMany(named)
+      .catch((err: unknown) => {
+        if (hasAborted(ctx.signal)) throw err
+        logger.debug?.(`read-ahead from ${named[0]?.virtual ?? ''} failed: ${String(err)}`)
+      })
+      .finally(() => {
+        fetching = null
+      })
+    await fetching
   }
   let takeOnce = false
   let prefix: number | undefined

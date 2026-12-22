@@ -29,6 +29,7 @@ import { rstripSlash, stripSlash } from '../utils/slash.ts'
 import { BaseVFS } from '../vfs/base.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import type { FileSearchControls, Handed } from '../vfs/types.ts'
+import { captureLogs } from '../test-utils.ts'
 import { Workspace } from './workspace/workspace.ts'
 
 const ENC = new TextEncoder()
@@ -324,6 +325,7 @@ it.each<[line: string, batches: number, reads: number]>([
   ["awk '{' A B", 0, 0],
   ['diff A A', 0, 0],
   [`awk 'NR==1 {ARGV[2]=""} {print}' A B`, 0, 1],
+  ["awk '{print}' A ARGC=2 B", 0, 1],
   ['comm A B | head -n 1', 1, 1],
   ['paste -s A B | head -n 1', 1, 1],
   ['comm A B', 1, 0],
@@ -341,3 +343,28 @@ it.each<[line: string, batches: number, reads: number]>([
   const made = (kind: string): number => kinds.filter((name) => name === kind).length
   expect([made('readMany'), made('read')]).toEqual([batches, reads])
 })
+
+// The same mount, whose batches fail.
+class Unanswered extends Batched {
+  protected override async trip(name: string, path: PathSpec): Promise<void> {
+    await super.trip(name, path)
+    if (name === 'readMany') throw new Error('no answer')
+  }
+}
+
+it.each(['comm', 'diff', 'paste', 'sort', "awk '{print}'"])(
+  '%s reads each file on its own where the batch fails',
+  async (command) => {
+    const line = `${command} /m/a00/AGENT.md /m/a01/AGENT.md`
+    const vfs = new Unanswered()
+    const logs = captureLogs()
+    try {
+      expect(await ran(vfs, line)).toEqual(await plain(line, '/'))
+    } finally {
+      logs.restore()
+    }
+    const failed = logs.records.filter((record) => record.message.includes('no answer'))
+    expect(new Set(failed.map((record) => record.level))).toEqual(new Set(['debug']))
+    expect(vfs.calls.filter((call) => call.startsWith('read '))).toHaveLength(2)
+  },
+)

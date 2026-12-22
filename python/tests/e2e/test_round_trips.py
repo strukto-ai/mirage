@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import logging
 import re
 from collections.abc import AsyncIterator, Sequence
 
@@ -355,6 +356,7 @@ class Batched(Rounds):
         ("awk '{' A B", 0, 0),
         ("diff A A", 0, 0),
         ("awk 'NR==1 {ARGV[2]=\"\"} {print}' A B", 0, 1),
+        ("awk '{print}' A ARGC=2 B", 0, 1),
         ("comm A B | head -n 1", 1, 1),
         ("paste -s A B | head -n 1", 1, 1),
         ("comm A B", 1, 0),
@@ -372,3 +374,29 @@ async def test_a_line_reads_its_files_together_once_it_looks_at_one(
     assert await ran(vfs, line) == await plain(line)
     kinds = [call.split()[0] for call in vfs.calls]
     assert (kinds.count("read_many"), kinds.count("read")) == (batches, reads)
+
+
+class Unanswered(Batched):
+    """The same mount, whose batches fail."""
+
+    async def _trip(self, name: str, *paths: PathSpec) -> None:
+        await super()._trip(name, *paths)
+        if name == "read_many":
+            raise RuntimeError("no answer")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command", ["comm", "diff", "paste", "sort", "awk '{print}'"]
+)
+async def test_a_failed_batch_leaves_each_file_to_its_own_read(
+    command, caplog
+):
+    line = f"{command} /m/a00/AGENT.md /m/a01/AGENT.md"
+    vfs = Unanswered()
+    with caplog.at_level(logging.DEBUG, logger="mirage"):
+        assert await ran(vfs, line) == await plain(line)
+    failed = [r for r in caplog.records if "no answer" in r.getMessage()]
+    assert {r.levelno for r in failed} == {logging.DEBUG}
+    kinds = [call.split()[0] for call in vfs.calls]
+    assert kinds.count("read") == 2
