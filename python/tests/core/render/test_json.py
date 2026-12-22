@@ -154,8 +154,8 @@ def test_stringify_writes_what_json_stringify_writes():
     assert stringify([1e-7, 1e16, -0.0, float("nan"), float("inf")]) == (
         "[1e-7,10000000000000000,0,null,null]"
     )
-    assert stringify({"é\ud800": "\ud83d\ude00 \U0001f600"}) == (
-        '{"é\\ud800":"\\ud83d\\ude00 \U0001f600"}'
+    assert stringify({"é\ud800": "\ud83d\ude00\ud83d"}) == (
+        '{"é\\ud800":"\U0001f600\\ud83d"}'
     )
 
 

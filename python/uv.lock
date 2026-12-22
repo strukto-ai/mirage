@@ -9,7 +9,11 @@ resolution-markers = [
 ]
 
 [manifest]
-excludes = ["orjson"]
+
+[[manifest.dependency-metadata]]
+name = "chromadb-client"
+version = "1.5.9"
+requires-dist = ["numpy>=1.22.5", "opentelemetry-api>=1.2.0", "opentelemetry-exporter-otlp-proto-grpc>=1.2.0", "opentelemetry-sdk>=1.2.0", "overrides>=7.3.1", "pydantic>=2.0", "pydantic-settings>=2.0", "typing-extensions>=4.5.0", "tenacity>=8.2.3", "pyyaml>=6.0.0", "meteorjson[orjson]>=3.13,<4", "httpx>=0.27.0", "jsonschema>=4.19.0", "pybase64>=1.4.1"]
 
 [[package]]
 name = "agno"
@@ -838,6 +842,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
     { name = "jsonschema" },
+    { name = "meteorjson", extra = ["orjson"] },
     { name = "numpy" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-grpc" },
@@ -2984,7 +2989,6 @@ dev = [
     { name = "aioresponses" },
     { name = "fakeredis", extra = ["lua"] },
     { name = "google-auth-oauthlib" },
-    { name = "meteorjson", extra = ["orjson"] },
     { name = "moto", extra = ["s3", "server"] },
     { name = "mypy" },
     { name = "opentelemetry-sdk" },
@@ -3115,7 +3119,6 @@ dev = [
     { name = "aioresponses", specifier = ">=0.7.6" },
     { name = "fakeredis", extras = ["lua"], specifier = ">=2.35.1" },
     { name = "google-auth-oauthlib", specifier = ">=1.3.1" },
-    { name = "meteorjson", extras = ["orjson"], specifier = ">=3.13,<4" },
     { name = "moto", extras = ["s3", "server"], specifier = ">=5.1.22" },
     { name = "mypy", specifier = ">=2.3.0" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.2" },

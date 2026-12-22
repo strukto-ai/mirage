@@ -248,13 +248,6 @@ e2b = [
 ]
 
 [tool.uv]
-# orjson's newest release (3.13.0) has an unpatched heap overflow
-# (GHSA-x24x-6cph-g679) and chromadb-client still requires it, so the lock
-# leaves it out and the dev group's meteorjson[orjson], Trail of Bits'
-# patched fork, answers its `import orjson`. The fork is maintained until
-# 2027-05-31: drop both lines once chromadb-client moves off orjson or
-# orjson ships a fix.
-exclude-dependencies = ["orjson"]
 # uv rebuilds the project only when one of these changes; by default that
 # is pyproject.toml alone, which would leave a Rust edit unbuilt.
 cache-keys = [
@@ -274,6 +267,31 @@ cache-keys = [
   { file = "../rust/vendor/imara-diff/src/**/*.rs" },
 ]
 
+# chromadb-client's own requirements, with orjson replaced: its newest release
+# (3.13.0) has an unpatched heap overflow (GHSA-x24x-6cph-g679), and
+# meteorjson[orjson], Trail of Bits' patched fork, answers `import orjson` in
+# its place. The fork is maintained until 2027-05-31: drop this once
+# chromadb-client moves off orjson or orjson ships a fix.
+[[tool.uv.dependency-metadata]]
+name = "chromadb-client"
+version = "1.5.9"
+requires-dist = [
+    "numpy>=1.22.5",
+    "opentelemetry-api>=1.2.0",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.2.0",
+    "opentelemetry-sdk>=1.2.0",
+    "overrides>=7.3.1",
+    "pydantic>=2.0",
+    "pydantic-settings>=2.0",
+    "typing_extensions>=4.5.0",
+    "tenacity>=8.2.3",
+    "PyYAML>=6.0.0",
+    "meteorjson[orjson]>=3.13,<4",
+    "httpx>=0.27.0",
+    "jsonschema>=4.19.0",
+    "pybase64>=1.4.1",
+]
+
 [tool.uv.sources]
 simworld = { path = "../world/python", editable = true }
 
@@ -290,7 +308,6 @@ dev = [
     "pytest-xdist>=3.8.0",
     "mypy>=2.3.0",
     "websockets>=15.0.1",
-    "meteorjson[orjson]>=3.13,<4",
     "fakeredis[lua]>=2.35.1",
     "google-auth-oauthlib>=1.3.1",
     "typesafe-sdk>=0.7.5",

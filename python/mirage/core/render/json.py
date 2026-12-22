@@ -169,6 +169,10 @@ def stringify(
     try:
         text.encode()
     except UnicodeEncodeError:
+        # UTF-16 joins the two halves of a pair, so what is left is lone.
+        text = text.encode("utf-16-le", "surrogatepass").decode(
+            "utf-16-le", "surrogatepass"
+        )
         return _SURROGATE.sub(lambda one: f"\\u{ord(one.group()):04x}", text)
     return text
 
