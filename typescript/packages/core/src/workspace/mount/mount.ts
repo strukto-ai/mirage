@@ -1080,7 +1080,12 @@ export class MountEntry {
    * scope and the op's positional arguments.
    * Mirrors Python's `MountEntry._callers`.
    */
-  callers(name: string, filetype: string | null, vfs: BaseVFS = this.vfs): OpCall[] {
+  callers(
+    name: string,
+    filetype: string | null,
+    vfs: BaseVFS = this.vfs,
+    statChildren = false,
+  ): OpCall[] {
     if (name === 'read') {
       const levels: OpCall[] = []
       const renderer = filetype !== null ? vfs.renderers[filetype] : undefined
@@ -1146,7 +1151,11 @@ export class MountEntry {
                 ? advice()
                 : 1
             currentCaller().fileSignal?.throwIfAborted()
-            const options: ReadDirOptions = Object.freeze({ ...handedOf(kw), remainingDepth })
+            const options: ReadDirOptions = Object.freeze({
+              ...handedOf(kw),
+              remainingDepth,
+              ...(statChildren ? { statChildren: true } : {}),
+            })
             return vfs.readdir(scope, options)
           },
         ]
@@ -1950,7 +1959,7 @@ export class MountEntry {
     const filetype =
       named === null && !this.vfs.supports('read') ? getExtension(scope.virtual) : named
     const vfs = this.viewFor(access)
-    const levels = this.callers(name, filetype, vfs)
+    const levels = this.callers(name, filetype, vfs, level)
     if (levels.length === 0) {
       // A copy only reads its source, so the path it is refused at is the
       // destination it would have made.

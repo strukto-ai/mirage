@@ -1772,8 +1772,11 @@ export class Dispatcher {
       ]
     let result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
     if (levelGeneration !== undefined && result != null) {
-      // Check both the listing and each later child against current policy.
-      const current = () => this.policies.generation === levelGeneration
+      // Replacing a session profile swaps its visibility without changing
+      // the workspace policy generation. Check both on return and on reuse.
+      const vis = call.vis
+      const current = () =>
+        this.policies.generation === levelGeneration && sessionVisibility(this.access) === vis
       if (!current()) return [null, new IOResult()]
       if (Array.isArray(result)) {
         const names = result.map((entry: string) => entry.slice(entry.lastIndexOf('/') + 1))

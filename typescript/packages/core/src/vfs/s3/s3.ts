@@ -30,6 +30,7 @@ import { mkdir as s3Mkdir } from '../../core/s3/fs/mkdir.ts'
 import { readMany as s3ReadMany } from '../../core/s3/fs/read.ts'
 import {
   readdir as s3Readdir,
+  readdirForStat as s3ReaddirForStat,
   readTree as s3ReadTree,
   walkTree as s3WalkTree,
 } from '../../core/s3/fs/readdir.ts'
@@ -47,7 +48,7 @@ import type { DirListing, FileRead, FileStat, PathSpec } from '../../types.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { BaseVFS } from '../base.ts'
 import type { S3Config } from './config.ts'
-import type { BatchStream, Handed } from '../types.ts'
+import type { BatchStream, Handed, ReadDirOptions } from '../types.ts'
 import { getLogger } from '../../utils/log.ts'
 
 const logger = getLogger('mirage.vfs.s3.s3')
@@ -138,8 +139,9 @@ export class S3VFS extends BaseVFS<S3Accessor> {
     return this.stat === S3VFS.prototype.stat
   }
 
-  override readdir(path: PathSpec, handed?: Handed): Promise<FileStat[] | DirListing> {
-    return s3Readdir(this.accessor, path, handed?.limit)
+  override readdir(path: PathSpec, options?: ReadDirOptions): Promise<FileStat[] | DirListing> {
+    const listing = options?.statChildren === true ? s3ReaddirForStat : s3Readdir
+    return listing(this.accessor, path, options?.limit)
   }
 
   override read(

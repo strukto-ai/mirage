@@ -179,6 +179,34 @@ async def test_depth_limited_walk_uses_only_listings_at_zero_ttl(command):
 
 
 @pytest.mark.asyncio
+async def test_zero_ttl_walk_prefers_an_exact_object_to_its_prefix():
+    objects = {
+        "a": b"file",
+        "a/child": b"nested",
+        "c.txt": b"v1",
+        "d/child": b"child",
+    }
+    session = MultiBucketSession({"bucket": objects})
+    with patch_s3_session(session):
+        ws = Workspace({"/s3": _s3_vfs()}, index=IndexConfig(ttl=0))
+        try:
+            for predicate, expected in [
+                ("-type f", b"/s3/a\n/s3/c.txt\n"),
+                ("-type d", b"/s3\n/s3/d\n"),
+                ("-type f -size 4c", b"/s3/a\n"),
+            ]:
+                session._client.bucket_calls.clear()
+                result = await ws.shell(f"find /s3 -maxdepth 1 {predicate}")
+                assert (result.exit_code, result.stdout) == (0, expected)
+                assert not result.stderr
+                assert session._client.bucket_calls == {
+                    ("list_objects_v2", "bucket"): 1
+                }
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_writing_an_object_preserves_its_existing_prefix_in_walks():
     objects = {"a/child": b"hello"}
     session = MultiBucketSession({"bucket": objects})

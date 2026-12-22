@@ -212,6 +212,34 @@ describe('S3 cache consistency (mocked)', () => {
     },
   )
 
+  it('prefers an exact object to its prefix on a zero-TTL walk', async () => {
+    mock.store.set(BUCKET, 'a', ENC.encode('file'))
+    mock.store.set(BUCKET, 'a/child', ENC.encode('nested'))
+    mock.store.set(BUCKET, 'd/child', ENC.encode('child'))
+    const ws = new Workspace(
+      { '/s3': new S3VFS(makeConfig()) },
+      { index: { type: IndexType.RAM, ttl: 0 } },
+    )
+    try {
+      for (const [predicate, expected] of [
+        ['-type f', '/s3/a\n/s3/c.txt\n'],
+        ['-type d', '/s3\n/s3/d\n'],
+        ['-type f -size 4c', '/s3/a\n'],
+      ] as const) {
+        mock.resetCalls()
+        const result = await ws.shell(`find /s3 -maxdepth 1 ${predicate}`)
+        expect(result.exitCode).toBe(0)
+        expect(DEC.decode(result.stderr)).toBe('')
+        expect(DEC.decode(result.stdout)).toBe(expected)
+        expect(mock.commandCalls(ListObjectsV2Command)).toBe(1)
+        expect(mock.commandCalls(HeadObjectCommand)).toBe(0)
+        expect(mock.commandCalls(GetObjectCommand)).toBe(0)
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('writing an object preserves its existing prefix in walks', async () => {
     mock.store.objects(BUCKET).clear()
     mock.store.set(BUCKET, 'a/child', ENC.encode('hello'))

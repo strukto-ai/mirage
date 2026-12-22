@@ -37,6 +37,7 @@ from mirage.core.s3.fs.read import read as _read
 from mirage.core.s3.fs.read import read_many as _read_many
 from mirage.core.s3.fs.readdir import read_tree as _read_tree
 from mirage.core.s3.fs.readdir import readdir as _readdir
+from mirage.core.s3.fs.readdir import readdir_for_stat as _readdir_for_stat
 from mirage.core.s3.fs.readdir import walk_tree as _walk_tree
 from mirage.core.s3.fs.rename import rename as _rename
 from mirage.core.s3.fs.rm import rm_r as _rm_r
@@ -156,7 +157,8 @@ class S3VFS(BaseVFS):
     async def readdir(
         self, path: PathSpec, *, options: ReadDirOptions = ReadDirOptions()
     ) -> list[FileStat] | DirListing:
-        return await _readdir(self.accessor, path, options.limit)
+        listing = _readdir_for_stat if options.stat_children else _readdir
+        return await listing(self.accessor, path, options.limit)
 
     async def read(
         self,

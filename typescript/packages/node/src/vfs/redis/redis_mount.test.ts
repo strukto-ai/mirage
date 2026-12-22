@@ -89,6 +89,32 @@ describe.skipIf(skip)('RedisVFS as mount', () => {
     expect(stat).not.toHaveBeenCalledWith('/real/note')
   })
 
+  it('prefers a stored directory to a file at the same path', async () => {
+    await vfs.store.setFile('/both', new Uint8Array([1]))
+    await vfs.store.addDir('/both')
+    const root = PathSpec.fromStrPath('/')
+    const directory = await vfs.stat(PathSpec.fromStrPath('/both'))
+
+    const scanPaths = vfs.store.scanPaths.bind(vfs.store)
+    const scan = vi.spyOn(vfs.store, 'scanPaths').mockImplementation(async function* (prefix) {
+      const entries: [string, boolean][] = []
+      for await (const entry of scanPaths(prefix)) entries.push(entry)
+      yield* entries.reverse()
+    })
+    expect(await vfs.readdir(root)).toEqual([directory])
+    expect(await vfs.readTree(root, { limit: 1 })).toEqual(new Map([['both', directory]]))
+    scan.mockRestore()
+
+    // A descendant implies a folder but cannot override a stored file.
+    await vfs.store.setFile('/leaf', new Uint8Array([1]))
+    await vfs.store.setFile('/leaf/note', new Uint8Array([1]))
+    const leaf = await vfs.stat(PathSpec.fromStrPath('/leaf'))
+    expect(await vfs.readdir(root)).toEqual([directory, leaf])
+    const dirs = await ws.shell('find /data -maxdepth 1 -type d')
+    expect(dirs.exitCode).toBe(0)
+    expect(DEC.decode(dirs.stdout)).toBe('/data\n/data/both\n')
+  })
+
   it('tee writes to Redis then cat reads it back', async () => {
     await ws.shell('echo "hello world" | tee /data/hello.txt')
     const result = await ws.shell('cat /data/hello.txt')

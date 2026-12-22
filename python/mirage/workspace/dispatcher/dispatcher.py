@@ -2280,10 +2280,16 @@ class Dispatcher:
             name, kwargs, caller, call, mount, boundary, mark
         )
         if level_generation is not None and result is not None:
-            # A policy may have changed during the listing or before the
-            # walk asks for a child. Both must go through current policy.
+            # Replacing a session profile swaps its visibility without
+            # changing the workspace policy generation. Check both on
+            # return and again before serving a child from this listing.
+            vis = call.vis
+
             def current() -> bool:
-                return policies.generation == level_generation
+                return (
+                    policies.generation == level_generation
+                    and caller.visibility is vis
+                )
 
             if not current():
                 return None, IOResult()

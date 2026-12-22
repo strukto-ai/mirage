@@ -4392,6 +4392,33 @@ it.each(['during', 'after'])('rechecks policy added %s a zero-TTL listing', asyn
   }
 })
 
+it.each([false, true])(
+  'drops a zero-TTL level when its session hides a child (bound %s)',
+  async (bound) => {
+    const ram = new RAMVFS()
+    ram.store.files.set('/a', ENC.encode('hello'))
+    const ws = new Workspace({ '/r': ram })
+    try {
+      const files = bound ? (await ws.session('reader')).vfs : ws.vfs
+      const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+      const [readdir, stat] = treeWalk(
+        readTree,
+        (path) => files.readdir(path),
+        (path) => files.stat(path),
+        false,
+      )
+      expect(await readdir(PathSpec.fromStrPath('/r'))).toEqual(['/r/a'])
+      await ws.setSessionProfile(bound ? 'reader' : ws.defaultSessionId, {
+        paths: { hide: ['/r/a'] },
+      })
+      await expect(stat(PathSpec.fromStrPath('/r/a'))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readdir(PathSpec.fromStrPath('/r'))).toEqual([])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
 describe('retained reads use the shared policy boundary', () => {
   it.each(['/data/file', '/unmounted'])(
     'checks pre and post policy at %s without fetching',

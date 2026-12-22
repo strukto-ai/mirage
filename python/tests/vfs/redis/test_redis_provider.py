@@ -83,6 +83,36 @@ async def test_walk_checks_inferred_directories_but_reuses_file_rows(ws):
 
 
 @pytest.mark.asyncio
+async def test_walk_prefers_a_stored_directory_to_a_file_at_the_same_path(ws):
+    vfs = ws.mount("/data").vfs
+    store = vfs.accessor.store
+    await store.set_file("/both", b"x")
+    await store.add_dir("/both")
+    root = PathSpec.from_str_path("/")
+    directory = await vfs.stat(PathSpec.from_str_path("/both"))
+
+    scan_paths = store.scan_paths
+
+    async def directory_first(prefix):
+        entries = [entry async for entry in scan_paths(prefix)]
+        for entry in reversed(entries):
+            yield entry
+
+    with patch.object(store, "scan_paths", directory_first):
+        assert await vfs.readdir(root) == [directory]
+        assert await vfs.read_tree(root, limit=1) == {"both": directory}
+
+    # A descendant implies a folder but cannot override a stored file.
+    await store.set_file("/leaf", b"x")
+    await store.set_file("/leaf/note", b"x")
+    leaf = await vfs.stat(PathSpec.from_str_path("/leaf"))
+    assert await vfs.readdir(root) == [directory, leaf]
+    result = await ws.shell("find /data -maxdepth 1 -type d")
+    assert result.exit_code == 0
+    assert result.stdout == b"/data\n/data/both\n"
+
+
+@pytest.mark.asyncio
 async def test_ls(ws):
     await _run(ws, "echo a > /data/a.txt")
     await _run(ws, "echo b > /data/b.txt")

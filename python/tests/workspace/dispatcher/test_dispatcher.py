@@ -3531,6 +3531,29 @@ async def test_zero_ttl_walk_rechecks_policy_added_to_a_listing(when):
     assert seen == [*expected, ("stat", "/r/a")]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bound", [False, True])
+async def test_zero_ttl_walk_drops_a_level_when_its_session_hides_a_child(
+    bound,
+):
+    ram = RAMVFS()
+    ram._store.files["/a"] = b"hello"
+    with Workspace({"/r": ram}) as ws:
+        files = (await ws.session("reader")).vfs if bound else ws.vfs
+        read_tree = dispatched_read_tree(
+            files.dispatch, mount_view(files), None, False
+        )
+        readdir, stat = tree_walk(read_tree, files.readdir, files.stat, False)
+        assert await readdir(_path("/r")) == ["/r/a"]
+        await ws.set_session_profile(
+            "reader" if bound else ws.default_session_id,
+            {"paths": {"hide": ["/r/a"]}},
+        )
+        with pytest.raises(FileNotFoundError):
+            await stat(_path("/r/a"))
+        assert await readdir(_path("/r")) == []
+
+
 class SeenReads(Policy):
     async def post_vfs(self, ctx: VfsResultContext) -> Action | None:
         return None
