@@ -456,7 +456,8 @@ describe.each<[SqliteJournalMode, number]>([
           ]);
           await driver.sync();
           process.stdout.write('LOCKED\\n');
-          setInterval(() => {}, 10000);
+          // Keep the owner reachable until SIGKILL so GC cannot release its lock.
+          setInterval(() => {}, 10000, driver);
         `,
         DRIVER_MODULE,
         dbPath,
