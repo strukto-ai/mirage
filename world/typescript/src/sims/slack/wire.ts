@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Ctx, JsonValue } from '../../engine/index.ts'
+import { BOT_USER_ID } from './config.ts'
 
 export interface Reaction {
   name: string
@@ -108,20 +109,32 @@ export function requestToken(
 }
 
 // The user a user token belongs to, when it names one (`xoxp-<id>.<user>`).
-// Search runs as that user, who sees every public channel but only the private
-// channels and DMs they are in. A token naming no one reads as the workspace's
-// installing user, who is in every conversation the fixture holds.
+// Calls run as that user, who sees every public channel but only the private
+// channels and DMs they are in. A token naming no one, or the bot, reads as the
+// workspace's installing user, who sees every channel and the DMs the bot is in.
 export function holderOf(ctx: Ctx): string | undefined {
   const token = requestToken(ctx.headers, ctx.url, ctx.body) ?? ''
-  return /^xox[pc]-[^.]+\.([A-Z0-9_]+)$/.exec(token)?.[1]
+  const user = /^xox[pc]-[^.]+\.([A-Z0-9_]+)$/.exec(token)?.[1]
+  return user === BOT_USER_ID ? undefined : user
 }
 
-// Whether `holder` sees the conversation: a public channel, or one they are a
-// member of. A DM's other side is its `dmUserId`.
+// Whether `holder` is in the conversation, the bot when undefined.
+export function isIn(holder: string | undefined, c: ChannelRow): boolean {
+  if (holder === undefined) return c.isMember
+  return c.dmUserId === holder || (JSON.parse(c.membersJson) as string[]).includes(holder)
+}
+
+// Whether `holder` sees the conversation: a public channel, or one they are in.
 export function seenBy(holder: string | undefined, c: ChannelRow): boolean {
-  if (holder === undefined || (c.kind === 'channel' && !c.isPrivate)) return true
-  if (c.dmUserId === holder) return true
-  return (JSON.parse(c.membersJson) as string[]).includes(holder)
+  return (c.kind === 'channel' && (holder === undefined || !c.isPrivate)) || isIn(holder, c)
+}
+
+// The other side of a DM `holder` is in: `dmUserId` as the bot sees it, and as
+// that person does, the other member, the bot, or themself in their own DM.
+export function peerOf(holder: string | undefined, c: ChannelRow): string | null {
+  if (c.dmUserId === null || c.dmUserId !== holder) return c.dmUserId
+  const other = (JSON.parse(c.membersJson) as string[]).find((id) => id !== holder)
+  return other ?? (c.isMember ? BOT_USER_ID : holder)
 }
 
 // Slack answers 200 for a refused call and puts the failure in the body, so
@@ -145,9 +158,9 @@ export function userJson(u: UserRow): JsonValue {
   }
 }
 
-export function channelJson(c: ChannelRow): JsonValue {
+export function channelJson(c: ChannelRow, holder: string | undefined): JsonValue {
   if (c.kind === 'im' || c.kind === 'mpim') {
-    return { id: c.id, created: c.created, is_im: c.kind === 'im', user: c.dmUserId }
+    return { id: c.id, created: c.created, is_im: c.kind === 'im', user: peerOf(holder, c) }
   }
   return {
     id: c.id,

@@ -15,10 +15,11 @@
 import type { Ctx, JsonValue, Reply } from '../../engine/index.ts'
 import { matchesWords, parseQuery, withinDates } from './query.ts'
 import type { ParsedQuery } from './query.ts'
+import { personOf } from './reads.ts'
 import { channels, filesSharedIn, messagesBy, sharesOf, users } from './store.ts'
 import type { MessageRow } from './store.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
-import { argsOf, fail, holderOf, reactionsOf, requestToken, seenBy } from './wire.ts'
+import { argsOf, fail, holderOf, peerOf, reactionsOf, requestToken, seenBy } from './wire.ts'
 
 interface Scope {
   parsed: ParsedQuery
@@ -64,22 +65,26 @@ function searchPage(ctx: Ctx, matches: JsonValue[], count: number): JsonValue {
 async function scopeOf(ctx: Ctx): Promise<Scope> {
   const parsed = parseQuery(argsOf(ctx).get('query') ?? '')
   const holder = holderOf(ctx)
+  const person = await personOf(ctx)
   const chans: ChannelRow[] = await channels(ctx.sql, ctx.tenant)
   const people: UserRow[] = await users(ctx.sql, ctx.tenant)
   const userName = new Map(people.map((u) => [u.id, u.name]))
   const byId = new Map(chans.map((c) => [c.id, c]))
+  // The name of a DM's other side, null for any other conversation.
+  const peerName = (ch: ChannelRow): string | null => {
+    const peer = peerOf(person, ch)
+    return peer === null ? null : (userName.get(peer) ?? peer)
+  }
   const display = (id: string): string => {
     const ch = byId.get(id)
     if (ch === undefined) return ''
-    if (ch.name !== '') return ch.name
-    return ch.dmUserId !== null ? (userName.get(ch.dmUserId) ?? ch.dmUserId) : ch.id
+    return ch.name !== '' ? ch.name : (peerName(ch) ?? ch.id)
   }
   let channelId: string | undefined
   if (parsed.channelName !== undefined) {
     channelId = chans.find((c) => c.name === parsed.channelName)?.id
   } else if (parsed.dmName !== undefined) {
-    const dmUser = people.find((u) => u.name === parsed.dmName)
-    if (dmUser !== undefined) channelId = chans.find((c) => c.dmUserId === dmUser.id)?.id
+    channelId = chans.find((c) => seenBy(holder, c) && peerName(c) === parsed.dmName)?.id
   }
   let fromUserId: string | undefined
   let fromMissing = false

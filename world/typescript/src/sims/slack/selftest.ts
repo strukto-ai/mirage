@@ -33,6 +33,7 @@ type Json = Record<string, JsonValue>
 
 const TENANT = 'selftest-slack'
 const UNIT = 'selftest-unit'
+const PEOPLE = 'selftest-people'
 const THREAD = '1762352718.000015'
 const REPLY = '1762352873.000016'
 
@@ -855,6 +856,423 @@ async function main(): Promise<void> {
       eq(name, await walk('conversations.history', form), pages)
     }
     eq('a message needs text', await refused('chat.postMessage', { channel: 'C1' }), 'no_text')
+
+    // Writes as a person: ana, ben and cam share general, room is private to
+    // ana and ben, quiet is public and holds cam alone, without the bot, and D1
+    // is the bot's DM with ana.
+    await fetch(`${sim.endpoint}/_run/${PEOPLE}/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tenants: [PEOPLE],
+        world: {
+          tables: {
+            users: ['ana', 'ben', 'cam'].map((name, n) => ({
+              id: `U${String(n + 1)}`,
+              name,
+              realName: name,
+              email: '',
+            })),
+            channels: [
+              { id: 'C1', name: 'general', membersJson: ['U1', 'U2', 'U3'] },
+              { id: 'C2', name: 'room', isPrivate: true, membersJson: ['U1', 'U2'] },
+              { id: 'C3', name: 'quiet', isMember: false, membersJson: ['U3'] },
+              { id: 'C4', name: 'closed', isPrivate: true, isMember: false, membersJson: ['U3'] },
+            ].map((row) => ({ ...row, kind: 'channel', created: 1 })),
+            dms: [{ id: 'D1', name: '', kind: 'im', dmUserId: 'U1', created: 1 }],
+            files: [
+              { id: 'F1', channelId: 'C2' },
+              { id: 'F2', channelId: 'C1' },
+            ].map((row) => ({
+              ...row,
+              messageTs: '1.000001',
+              name: 'a',
+              title: 'a',
+              mimetype: 'text/plain',
+              filetype: 'text',
+            })),
+            shares: [
+              { fileId: 'F1', channelId: 'C1', messageTs: '2.000001' },
+              { fileId: 'F2', channelId: 'C2', messageTs: '2.000001' },
+            ],
+          },
+        },
+      }),
+    })
+    const ana = `xoxp-${PEOPLE}.U1`
+    const ben = `xoxp-${PEOPLE}.U2`
+    const cam = `xoxp-${PEOPLE}.U3`
+    const nobody = `xoxp-${PEOPLE}.U404`
+    const bot = `xoxb-${PEOPLE}`
+    const send = async (token: string, method: string, body: Json): Promise<Json> => {
+      const response = await fetch(`${sim.endpoint}/_run/${PEOPLE}/api/${method}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      return (await response.json()) as Json
+    }
+    const ask = async (
+      token: string,
+      method: string,
+      form: Record<string, string> = {},
+    ): Promise<Json> => await send(token, `${method}?${new URLSearchParams(form).toString()}`, {})
+    // Who wrote each message of a conversation and what it says, newest first.
+    const read = async (token: string, channel: JsonValue): Promise<JsonValue> => {
+      const page = await ask(token, 'conversations.history', { channel: String(channel) })
+      return page.ok === true
+        ? (page.messages as Json[]).map((m) => `${String(m.user)}: ${String(m.text)}`)
+        : page.error!
+    }
+    const speak = async (token: string, channel: JsonValue, text: string): Promise<Json> =>
+      await send(token, 'chat.postMessage', { channel, text })
+    const results = async (calls: Promise<Json>[]): Promise<JsonValue> =>
+      (await Promise.all(calls)).map((reply) => reply.error ?? reply.ok!)
+
+    const hello = await speak(ana, 'C1', 'hello')
+    const beep = await speak(bot, 'C1', 'beep')
+    const web = await speak(`xoxc-${PEOPLE}.U2`, 'C1', 'web')
+    const stray = await speak(`xoxp-${PEOPLE}`, 'C1', 'stray')
+    const ghost = await speak(nobody, 'C1', 'ghost')
+    eq(
+      'a post is by the person its token names, and by the bot when it names no one',
+      [hello, beep, web, stray, ghost].map((reply) => (reply.message as Json).user!),
+      ['U1', 'UBOT', 'U2', 'UBOT', 'UBOT'],
+    )
+    eq('a post is stored under its author', await read(ben, 'C1'), [
+      'UBOT: ghost',
+      'UBOT: stray',
+      'U2: web',
+      'UBOT: beep',
+      'U1: hello',
+    ])
+    eq(
+      'a person posts only where they are, whether or not the bot is there',
+      await results([
+        speak(cam, 'C2', 'x'),
+        speak(cam, 'D1', 'x'),
+        speak(ana, 'C3', 'x'),
+        speak(cam, 'C3', 'just me'),
+        speak(bot, 'C3', 'x'),
+      ]),
+      ['channel_not_found', 'channel_not_found', 'not_in_channel', true, 'not_in_channel'],
+    )
+    eq(
+      'a person reads any public channel, and the bot only its own',
+      [await read(cam, 'C3'), await read(ana, 'C3'), await read(bot, 'C3')],
+      [['U3: just me'], ['U3: just me'], 'not_in_channel'],
+    )
+    eq(
+      'the bot sees a private channel it is not in, and a person does not',
+      [await read(cam, 'C4'), await read(ana, 'C4'), await read(bot, 'C4')],
+      [[], 'channel_not_found', 'not_in_channel'],
+    )
+    const lost = await speak(nobody, 'C2', 'lost')
+    const lostAt = { channel: 'C2', ts: String(lost.ts), timestamp: String(lost.ts) }
+    eq(
+      'a token naming no one of the workspace reads as the bot what it wrote as the bot',
+      await results(
+        [nobody, bot].flatMap((token) => [
+          ask(token, 'conversations.replies', lostAt),
+          ask(token, 'reactions.get', lostAt),
+          ask(token, 'pins.list', lostAt),
+          ask(token, 'conversations.history', { channel: 'C3' }),
+          ask(token, 'conversations.replies', { channel: 'C3', ts: '1.000000' }),
+        ]),
+      ),
+      [nobody, bot].flatMap(() => [true, true, true, 'not_in_channel', 'not_in_channel']),
+    )
+
+    const toBen = await speak(ana, 'U2', 'hi ben')
+    const dm = toBen.channel!
+    const opened = async (token: string, users: string): Promise<JsonValue> =>
+      ((await send(token, 'conversations.open', { users })).channel as Json).id!
+    eq(
+      'two people have one DM, whoever opens it',
+      [
+        await opened(ben, 'U1'),
+        await opened(ana, 'U1,U2'),
+        await opened(ana, 'U2,U2'),
+        (await speak(ben, 'U1', 'hi ana')).channel!,
+      ],
+      [dm, dm, dm, dm],
+    )
+    eq(
+      'a DM reads the same from both sides and is not found by anyone else',
+      [await read(ana, dm), await read(ben, dm), await read(cam, dm), await read(bot, dm)],
+      [
+        ['U2: hi ana', 'U1: hi ben'],
+        ['U2: hi ana', 'U1: hi ben'],
+        'channel_not_found',
+        'channel_not_found',
+      ],
+    )
+    const botDm = await opened(bot, 'U2')
+    eq(
+      'a person reaches their DM with the bot by its id',
+      [await opened(ana, 'UBOT'), await opened(ben, 'UBOT')],
+      ['D1', botDm],
+    )
+    const ims = async (token: string): Promise<string[]> =>
+      ((await ask(token, 'conversations.list', { types: 'im' })).channels as Json[]).map(
+        (c) => `${String(c.id)} ${String(c.user)}`,
+      )
+    const between = (user: string): string => `${String(dm)} ${user}`
+    eq(
+      'a DM names the person on its other side',
+      [await ims(ana), await ims(ben), await ims(cam), await ims(bot)],
+      [
+        ['D1 UBOT', between('U2')],
+        [between('U1'), `${String(botDm)} UBOT`],
+        [],
+        ['D1 U1', `${String(botDm)} U2`],
+      ],
+    )
+    eq(
+      'conversations.info names the other side too',
+      ((await ask(ben, 'conversations.info', { channel: String(dm) })).channel as Json).user,
+      'U1',
+    )
+    const booted = async (token: string): Promise<JsonValue> => {
+      const reply = await ask(token, 'client.userBoot')
+      return [...Object.values(reply.self as Json), ...(reply.ims as Json[]).map((im) => im.user!)]
+    }
+    eq(
+      'client.userBoot is of the token holder',
+      [await booted(ben), await booted(cam), await booted(bot), await booted(nobody)],
+      [
+        ['U2', 'ben', 'U1', 'UBOT'],
+        ['U3', 'cam'],
+        ['UBOT', 'mirage-integ', 'U1', 'U2'],
+        ['UBOT', 'mirage-integ', 'U1', 'U2'],
+      ],
+    )
+    const found = async (token: string, query: string): Promise<JsonValue> =>
+      ((await ask(token, 'search.messages', { query })).messages as Json).total!
+    eq(
+      'a DM is searched by its other side, and only by its people',
+      [
+        await found(ana, 'hi in:@ben'),
+        await found(ben, 'hi in:@ana'),
+        await found(cam, 'hi'),
+        await found(`xoxp-${PEOPLE}`, 'hi'),
+      ],
+      [2, 2, 0, 0],
+    )
+    eq(
+      'a search hit names a DM by its other side',
+      (
+        ((await ask(ben, 'search.messages', { query: 'hi' })).messages as Json).matches as Json[]
+      ).map((m) => (m.channel as Json).name!),
+      ['ana', 'ana'],
+    )
+    const botGroup = await opened(bot, 'U1,U2,U3')
+    const group = await opened(ana, 'U2,U3')
+    eq(
+      'a group DM holds the person who opened it, apart from the bot group of the same people',
+      [await opened(cam, 'U1,U2'), await opened(bot, 'U1,U2,U3'), group === botGroup],
+      [group, botGroup, false],
+    )
+    const camBot = `${String(await opened(cam, 'UBOT'))} U3`
+    eq(
+      'the bot is in the conversations a person opens with it',
+      [
+        (await ims(bot)).includes(camBot),
+        (await opened(ana, 'U2,UBOT')) === (await opened(bot, 'U1,U2')),
+      ],
+      [true, true],
+    )
+    await speak(ana, group, 'ours')
+    await speak(bot, botGroup, 'ours')
+    const named = async (token: string): Promise<string[]> =>
+      (
+        ((await ask(token, 'search.messages', { query: 'ours' })).messages as Json)
+          .matches as Json[]
+      ).map((m) => String((m.channel as Json).name))
+    const [oneGroup, otherGroup] = await named(ana)
+    check('groups of the same people have their own names', oneGroup !== otherGroup)
+    const self = await opened(ana, 'U1')
+    await opened(ana, 'U1')
+    eq('a DM with oneself is not the one with the bot', await ims(ana), [
+      'D1 UBOT',
+      between('U2'),
+      `${String(self)} U1`,
+    ])
+    eq(
+      'a person cannot open a DM with no one',
+      (await send(ana, 'conversations.open', { users: 'U404' })).error,
+      'user_not_found',
+    )
+
+    const greeting = { channel: dm, ts: toBen.ts! }
+    const mark = { channel: dm, timestamp: toBen.ts!, name: 'eyes' }
+    const asked = { channel: String(dm), ts: String(toBen.ts), timestamp: String(toBen.ts) }
+    eq(
+      'a person reads a thread of their DM',
+      ((await ask(ben, 'conversations.replies', asked)).messages as Json[]).map((m) => m.text!),
+      ['hi ben'],
+    )
+    eq(
+      'someone outside a DM neither reads nor touches its messages',
+      await results(
+        [cam, bot].flatMap((token) => [
+          ask(token, 'conversations.replies', asked),
+          ask(token, 'reactions.get', asked),
+          ask(token, 'pins.list', asked),
+          send(token, 'chat.update', { ...greeting, text: 'x' }),
+          send(token, 'chat.delete', greeting),
+          send(token, 'reactions.add', mark),
+          send(token, 'pins.add', mark),
+          send(token, 'pins.remove', mark),
+          speak(token, dm, 'x'),
+        ]),
+      ),
+      Array<string>(18).fill('channel_not_found'),
+    )
+    eq(
+      'the author alone edits a message',
+      await results([
+        send(ben, 'chat.update', { ...greeting, text: 'x' }),
+        send(ana, 'chat.update', { channel: 'C1', ts: beep.ts!, text: 'x' }),
+        send(bot, 'chat.update', { channel: 'C1', ts: hello.ts!, text: 'x' }),
+        send(bot, 'chat.update', { channel: 'C1', ts: beep.ts!, text: 'boop' }),
+      ]),
+      ['cant_update_message', 'cant_update_message', 'cant_update_message', true],
+    )
+    const edited = await send(ana, 'chat.update', { ...greeting, text: 'hi Ben' })
+    eq('an edit answers as its author', (edited.message as Json | undefined)?.user, 'U1')
+
+    await send(ana, 'reactions.add', mark)
+    eq(
+      'a reaction is one per person',
+      await results([send(ana, 'reactions.add', mark), send(ben, 'reactions.add', mark)]),
+      ['already_reacted', true],
+    )
+    eq(
+      'a reaction names who reacted',
+      ((await ask(ben, 'reactions.get', asked)).message as Json).reactions!,
+      [{ name: 'eyes', users: ['U1', 'U2'], count: 2 }],
+    )
+    await send(ben, 'pins.add', mark)
+    const peopleDb = sim.runtime.pool.sql(PEOPLE)
+    eq(
+      'a pin keeps who pinned it',
+      peopleDb
+        .prepare('SELECT createdBy FROM Pin')
+        .all()
+        .map((row) => String(row.createdBy)),
+      ['U2'],
+    )
+
+    eq(
+      'the author alone deletes a message',
+      await results([
+        send(ben, 'chat.delete', greeting),
+        send(ana, 'chat.delete', { channel: 'C1', ts: beep.ts! }),
+        send(bot, 'chat.delete', { channel: 'C1', ts: hello.ts! }),
+        send(ana, 'chat.delete', greeting),
+      ]),
+      ['cant_delete_message', 'cant_delete_message', 'cant_delete_message', true],
+    )
+
+    const share = async (token: string, channel: JsonValue): Promise<Json> => {
+      const slot = await ask(token, 'files.getUploadURLExternal', {
+        filename: 'a.txt',
+        length: '2',
+      })
+      await fetch(String(slot.upload_url), { method: 'POST', body: 'hi' })
+      const done = await send(token, 'files.completeUploadExternal', {
+        files: [{ id: slot.file_id! }],
+        channel_id: channel,
+        initial_comment: 'a file',
+      })
+      return { ...done, id: slot.file_id! }
+    }
+    eq(
+      'a file is shared only where its sender is',
+      await results([share(cam, 'C2'), share(cam, dm), share(ana, 'C3')]),
+      ['channel_not_found', 'channel_not_found', 'not_in_channel'],
+    )
+    const file = await share(ana, dm)
+    eq('a file is shared by its sender', await read(ben, dm), ['U1: a file', 'U2: hi ana'])
+    const fetched = async (token: string, id = file.id): Promise<number> =>
+      (
+        await fetch(`${sim.endpoint}/_run/${PEOPLE}/files/download/${String(id)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+      ).status
+    eq(
+      'a file in a DM downloads for its people',
+      [await fetched(ben), await fetched(cam), await fetched(bot)],
+      [200, 404, 404],
+    )
+    eq(
+      'a file downloads for whoever sees one of its posts',
+      [await fetched(cam, 'F1'), await fetched(cam, 'F2')],
+      [200, 200],
+    )
+
+    const due = Math.floor(Date.now() / 1000) + 600
+    const held = await send(ana, 'chat.scheduleMessage', {
+      channel: 'U2',
+      text: 'soon',
+      post_at: due,
+    })
+    await send(bot, 'chat.scheduleMessage', { channel: 'C1', text: 'bot soon', post_at: due })
+    eq(
+      'a scheduled message is by its person',
+      [held.channel!, held.message!],
+      [dm, { type: 'message', user: 'U1', text: 'soon' }],
+    )
+    eq(
+      'a person schedules only where they are',
+      await results([
+        send(cam, 'chat.scheduleMessage', { channel: dm, text: 'x', post_at: due }),
+        send(ana, 'chat.scheduleMessage', { channel: 'C3', text: 'x', post_at: due }),
+        send(cam, 'chat.scheduledMessages.list', { channel: dm }),
+      ]),
+      ['channel_not_found', 'not_in_channel', 'invalid_channel'],
+    )
+    const planned = async (token: string): Promise<JsonValue> =>
+      ((await send(token, 'chat.scheduledMessages.list', {})).scheduled_messages as Json[]).map(
+        (m) => m.text!,
+      )
+    eq(
+      'a token lists the messages it scheduled',
+      [await planned(ana), await planned(ben), await planned(bot)],
+      [['soon'], [], ['bot soon']],
+    )
+    const cancel = { channel: dm, scheduled_message_id: held.scheduled_message_id! }
+    eq(
+      'a scheduled message is cancelled by its author alone',
+      [
+        (await send(ben, 'chat.deleteScheduledMessage', cancel)).error!,
+        (await send(ana, 'chat.deleteScheduledMessage', cancel)).ok!,
+      ],
+      ['invalid_scheduled_message_id', true],
+    )
+    await send(ana, 'chat.scheduleMessage', { channel: dm, text: 'now due', post_at: due })
+    peopleDb.prepare('UPDATE Message SET postAt = 1 WHERE text = ?').run('now due')
+    eq(
+      'a scheduled message posts as its author',
+      ((await read(ben, dm)) as string[])[0]!,
+      'U1: now due',
+    )
+    peopleDb.exec(`INSERT INTO User (tenant, id, name, realName, email, seq)
+      VALUES ('${PEOPLE}', 'UBOT', 'helper', '', '', 9)`)
+    peopleDb.exec(`INSERT INTO Channel (tenant, id, name, kind, created, dmUserId, seq)
+      VALUES ('${PEOPLE}', 'D9', '', 'im', 1, 'U404', 9)`)
+    const own = await opened(bot, 'UBOT')
+    eq(
+      'a workspace may list its bot as a user',
+      [
+        await opened(bot, 'UBOT'),
+        await read(`xoxp-${PEOPLE}.UBOT`, own),
+        await ims(`xoxp-${PEOPLE}.UBOT`),
+      ],
+      [own, [], await ims(bot)],
+    )
+    eq('someone not in the workspace has no view of a DM', await ims(nobody), ['D9 U404'])
     process.stdout.write(`slack selftest: ${String(checks)} checks passed\n`)
   } finally {
     await sim.close()

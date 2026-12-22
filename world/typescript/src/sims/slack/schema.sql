@@ -13,10 +13,12 @@
 
 -- `membersJson` is the member ids; conversations.list reports only their
 -- count (`num_members`), which is derived from it rather than stored beside it.
--- `isMember` is Slack's own `is_member`: whether the token's holder is in the
--- channel. Slack reads and posts there only for a member and answers
--- `not_in_channel` otherwise, so a fixture channel the bot never joined
--- spells it false.
+-- `isMember` is Slack's own `is_member` for the bot: Slack reads and posts there
+-- only for a member and answers `not_in_channel` otherwise, so a fixture channel
+-- the bot never joined spells it false. A user a token names is in a
+-- conversation whose `membersJson` holds them, or whose `dmUserId` they are.
+-- A DM is the bot's with `dmUserId`. One between two people holds both in
+-- `membersJson`, names one of them as `dmUserId` and spells `isMember` false.
 CREATE TABLE "Channel" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,

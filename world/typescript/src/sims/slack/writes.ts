@@ -32,7 +32,8 @@ import {
   uploadById,
 } from './store.ts'
 import { targetOf } from './conversations.ts'
-import { argsOf, authed, fail, obj, reactionsOf, str } from './wire.ts'
+import { hiddenFrom, personOf } from './reads.ts'
+import { argsOf, authed, fail, isIn, obj, reactionsOf, seenBy, str } from './wire.ts'
 
 export async function postMessage(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
@@ -42,33 +43,38 @@ export async function postMessage(ctx: Ctx): Promise<Reply> {
   if (channel === '') return fail('invalid_arguments')
   // The row has to land somewhere real, so an unknown channel is rejected
   // rather than left as an orphan message no listing can reach.
-  const row = await targetOf(ctx, channel)
+  const writer = await personOf(ctx)
+  const row = await targetOf(ctx, writer, channel)
   if (row === null) return fail('channel_not_found')
-  if (!row.isMember) return fail('not_in_channel')
+  if (!isIn(writer, row)) return fail('not_in_channel')
   if (row.isArchived) return fail('is_archived')
   if (text === '') return fail('no_text')
   const threadTs = str(payload.thread_ts) === '' ? null : str(payload.thread_ts)
   const shown = threadTs !== null && payload.reply_broadcast === true
-  const ts = await post(ctx, row.id, text, threadTs, shown ? 'thread_broadcast' : null)
-  const message: Record<string, JsonValue> = { type: 'message', user: BOT_USER_ID, text, ts }
+  const user = writer ?? BOT_USER_ID
+  const ts = await post(ctx, user, row.id, text, threadTs, shown ? 'thread_broadcast' : null)
+  const message: Record<string, JsonValue> = { type: 'message', user, text, ts }
   if (threadTs !== null) message.thread_ts = threadTs
   return { status: 200, body: { ok: true, channel: row.id, ts, message } }
 }
 
-// A bot token may only change what the bot posted.
+// A token may only change what its own user posted: the bot, or the person it
+// names. Slack also lets an admin delete others' messages; no one is one here.
 export async function chatUpdate(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
   const payload = obj(ctx.json())
   const channel = str(payload.channel)
   const ts = str(payload.ts)
   const text = str(payload.text)
+  const writer = await personOf(ctx)
+  if (await hiddenFrom(ctx, writer, channel)) return fail('channel_not_found')
   const msg = await messageAt(ctx.sql, ctx.tenant, channel, ts)
   if (msg === null) return fail('message_not_found')
-  if (msg.userId !== BOT_USER_ID) return fail('cant_update_message')
+  if (msg.userId !== (writer ?? BOT_USER_ID)) return fail('cant_update_message')
   await setMessageText(ctx.sql, ctx.tenant, channel, ts, text)
   return {
     status: 200,
-    body: { ok: true, channel, ts, text, message: { text, user: BOT_USER_ID } },
+    body: { ok: true, channel, ts, text, message: { text, user: msg.userId } },
   }
 }
 
@@ -77,16 +83,19 @@ export async function chatDelete(ctx: Ctx): Promise<Reply> {
   const payload = obj(ctx.json())
   const channel = str(payload.channel)
   const ts = str(payload.ts)
+  const writer = await personOf(ctx)
+  if (await hiddenFrom(ctx, writer, channel)) return fail('channel_not_found')
   const msg = await messageAt(ctx.sql, ctx.tenant, channel, ts)
   if (msg === null) return fail('message_not_found')
-  if (msg.userId !== BOT_USER_ID) return fail('cant_delete_message')
+  if (msg.userId !== (writer ?? BOT_USER_ID)) return fail('cant_delete_message')
   await deleteMessage(ctx.sql, ctx.tenant, channel, ts)
   return { status: 200, body: { ok: true, channel, ts } }
 }
 
-// A message from the bot, at the next synthetic ts.
+// A message from `user`, at the next synthetic ts.
 async function post(
   ctx: Ctx,
+  user: string,
   channel: string,
   text: string,
   threadTs: string | null,
@@ -94,7 +103,7 @@ async function post(
 ): Promise<string> {
   const n = ctx.minter.next('post')
   const ts = `${String(POST_TS_BASE)}.${String(n).padStart(6, '0')}`
-  await addMessage(ctx.sql, ctx.tenant, channel, ts, BOT_USER_ID, text, threadTs, subtype, n)
+  await addMessage(ctx.sql, ctx.tenant, channel, ts, user, text, threadTs, subtype, n)
   return ts
 }
 
@@ -104,14 +113,17 @@ export async function reactionsAdd(ctx: Ctx): Promise<Reply> {
   const channel = str(payload.channel)
   const timestamp = str(payload.timestamp)
   const name = str(payload.name)
+  const writer = await personOf(ctx)
+  if (await hiddenFrom(ctx, writer, channel)) return fail('channel_not_found')
   const msg = await messageAt(ctx.sql, ctx.tenant, channel, timestamp)
   if (msg === null) return fail('message_not_found')
+  const user = writer ?? BOT_USER_ID
   const reactions = reactionsOf(msg.reactionsJson)
   const existing = reactions.find((r) => r.name === name)
-  if (existing !== undefined && existing.users.includes(BOT_USER_ID)) return fail('already_reacted')
-  if (existing === undefined) reactions.push({ name, users: [BOT_USER_ID], count: 1 })
+  if (existing !== undefined && existing.users.includes(user)) return fail('already_reacted')
+  if (existing === undefined) reactions.push({ name, users: [user], count: 1 })
   else {
-    existing.users.push(BOT_USER_ID)
+    existing.users.push(user)
     existing.count = existing.users.length
   }
   await setReactions(ctx.sql, ctx.tenant, channel, timestamp, JSON.stringify(reactions))
@@ -124,6 +136,8 @@ export function pins(add: boolean) {
     const payload = obj(ctx.json())
     const channel = str(payload.channel)
     const timestamp = str(payload.timestamp)
+    const writer = await personOf(ctx)
+    if (await hiddenFrom(ctx, writer, channel)) return fail('channel_not_found')
     if ((await messageAt(ctx.sql, ctx.tenant, channel, timestamp)) === null) {
       return fail('message_not_found')
     }
@@ -135,7 +149,7 @@ export function pins(add: boolean) {
         ctx.tenant,
         channel,
         timestamp,
-        BOT_USER_ID,
+        writer ?? BOT_USER_ID,
         Math.floor(Number(timestamp)),
         ctx.minter.next('pin'),
       )
@@ -212,7 +226,7 @@ function completeArgs(ctx: Ctx): Record<string, JsonValue> | null {
 }
 
 // files.completeUploadExternal: share the uploaded files in `channel_id`, as
-// one bot message carrying `initial_comment`, in `thread_ts` when given.
+// one message of the sender's carrying `initial_comment`, in `thread_ts` when given.
 // Without a channel the files complete unshared, so nothing lists them.
 export async function completeUpload(ctx: Ctx): Promise<Reply> {
   if (!authed(ctx)) return fail('not_authed')
@@ -231,10 +245,12 @@ export async function completeUpload(ctx: Ctx): Promise<Reply> {
   let ts: string | null = null
   if (channel !== '') {
     const target = await channelById(ctx.sql, ctx.tenant, channel)
-    if (target === null) return fail('channel_not_found')
-    if (!target.isMember) return fail('not_in_channel')
+    const writer = await personOf(ctx)
+    if (target === null || !seenBy(writer, target)) return fail('channel_not_found')
+    if (!isIn(writer, target)) return fail('not_in_channel')
     const threadTs = str(args.thread_ts)
-    ts = await post(ctx, channel, str(args.initial_comment), threadTs === '' ? null : threadTs)
+    const comment = str(args.initial_comment)
+    ts = await post(ctx, writer ?? BOT_USER_ID, channel, comment, threadTs === '' ? null : threadTs)
   }
   for (const { row, title } of uploads) {
     await deleteUpload(ctx.sql, ctx.tenant, row.id)

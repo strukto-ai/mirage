@@ -14,7 +14,6 @@
 
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { BYTES, all, bytes, exec, one, transaction } from '../../engine/index.ts'
-import { BOT_USER_ID } from './config.ts'
 import type { ChannelRow, FileRow, UserRow } from './wire.ts'
 
 // The run's file over node:sqlite (engine sql.ts), on the tables schema.sql
@@ -139,14 +138,6 @@ export async function channelsMatching(
     db,
     `${CHANNEL} WHERE tenant = ? AND (${terms.join(' OR ')})${archived} ORDER BY id`,
     ...params,
-  ).map(toChannel)
-}
-
-export async function directMessages(db: Db, tenant: string): Promise<ChannelRow[]> {
-  return all<Flags<ChannelRow, 'isArchived' | 'isPrivate' | 'isMember'>>(
-    db,
-    `${CHANNEL} WHERE tenant = ? AND kind = 'im' ORDER BY id`,
-    tenant,
   ).map(toChannel)
 }
 
@@ -549,24 +540,28 @@ export async function deleteUpload(db: Db, tenant: string, id: string): Promise<
 }
 
 // A DM or group DM opened by a write, holding its people from the start.
+// `isMember` says whether the bot is in it, and a group's name ends by it, so
+// the same people with the bot and without have two names.
 export async function addConversation(
   db: Db,
   tenant: string,
   id: string,
   kind: 'im' | 'mpim',
   people: string[],
+  isMember: boolean,
   seq: number,
 ): Promise<void> {
   exec(
     db,
     'INSERT INTO Channel (tenant, id, name, kind, created, isArchived, isPrivate, dmUserId, ' +
-      "topic, purpose, membersJson, isMember, seq) VALUES (?, ?, ?, ?, 0, 0, 1, ?, '', '', ?, 1, ?)",
+      "topic, purpose, membersJson, isMember, seq) VALUES (?, ?, ?, ?, 0, 0, 1, ?, '', '', ?, ?, ?)",
     tenant,
     id,
-    kind === 'im' ? '' : `mpdm-${people.join('--')}-1`,
+    kind === 'im' ? '' : `mpdm-${people.join('--')}-${isMember ? '1' : '2'}`,
     kind,
     kind === 'im' ? (people[0] ?? null) : null,
     JSON.stringify(people),
+    isMember ? 1 : 0,
     seq,
   )
 }
@@ -574,24 +569,28 @@ export async function addConversation(
 export interface ScheduledRow {
   id: string
   channelId: string
+  userId: string
   text: string
   postAt: number
   created: number
 }
 
-const SCHEDULED = 'SELECT scheduledId AS id, channelId, text, postAt, created FROM Message'
+const SCHEDULED = 'SELECT scheduledId AS id, channelId, userId, text, postAt, created FROM Message'
 
-// The messages due after a time, every channel's when none is named.
+// The messages one user has due after a time, every channel's when none is named.
 export async function scheduledIn(
   db: Db,
   tenant: string,
+  userId: string,
   channelId: string,
   after: number,
 ): Promise<ScheduledRow[]> {
   return all<ScheduledRow>(
     db,
-    `${SCHEDULED} WHERE tenant = ? AND (? = '' OR channelId = ?) AND postAt > ? ` + 'ORDER BY seq',
+    `${SCHEDULED} WHERE tenant = ? AND userId = ? AND (? = '' OR channelId = ?) AND postAt > ? ` +
+      'ORDER BY seq',
     tenant,
+    userId,
     channelId,
     channelId,
     after,
@@ -613,7 +612,7 @@ export async function addScheduled(
     row.id,
     row.channelId,
     `${String(row.postAt)}.${String(seq).padStart(6, '0')}`,
-    BOT_USER_ID,
+    row.userId,
     row.text,
     row.postAt,
     threadTs,
