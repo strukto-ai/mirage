@@ -444,8 +444,11 @@ export async function ignoreRules(
  * file to search. Settled, as the status is, once the output drains.
  */
 export class RgResult extends IOResult {
-  /** Whether the run had a file to search. */
-  searchedFiles = true
+  /**
+   * Whether the run had a file to search, null where an index named none and
+   * nothing was listed.
+   */
+  searchedFiles: boolean | null = true
 }
 
 class DispatchReader implements IgnoreReader {
@@ -727,9 +730,9 @@ export async function rgGeneric(
       )
     // Whether the walk has a file to search, asked where an index answer that
     // named none stood in for the listing.
-    const holdsFiles = async (): Promise<boolean> => {
-      if (unpruned === undefined) return false
-      const [listAll, statAll] = unpruned
+    const holdsFiles = async ([listAll, statAll]: NonNullable<
+      SearchInputs['unpruned']
+    >): Promise<boolean> => {
       const every = filesFound(
         (path) => listAll(toPathspec(path)),
         mountParentStat((path: string) => statAll(toPathspec(path)), mounts),
@@ -767,7 +770,7 @@ export async function rgGeneric(
               ctx.signal,
               ctx.shell,
               notes,
-              holdsFiles,
+              unpruned === undefined ? undefined : holdsFiles.bind(null, unpruned),
             ),
           )
     return owned(pat, [out, io])
@@ -1487,7 +1490,7 @@ async function* searchAll(
       if (!f.noMessages) shown.push(NOTHING_SEARCHED)
       code = 2
     }
-    io.searchedFiles = searched > 0
+    if (searched === 0) io.searchedFiles = holdsFiles === undefined ? false : null
     io.exitCode = code
     if (shown.length > 0) io.stderr = concat([await materialize(io.stderr), formatRecords(shown)])
   }

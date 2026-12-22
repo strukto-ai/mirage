@@ -33,7 +33,7 @@ from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.errors.fs import enoent, enotdir
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.policy.base import Policy
 from mirage.policy.types import VfsContext
 from mirage.types import FileStat, FileType, Limit, PathSpec
@@ -1521,5 +1521,34 @@ async def test_a_user_rg_that_declines_leaves_the_builtins_answer():
         result = await ws.shell("rg -l invoice /db")
         assert (result.exit_code, result.stdout) == (0, b"/db/hit.txt\n")
         assert (await result.stderr_str()).count("error parsing glob") == 1
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_appears_after_an_empty_run_changes_nothing():
+    ws = Workspace(_nested_ram({}), mode=MountMode.WRITE)
+    builtin = generic("rg")
+    store = ws.mount("/db/team/old").vfs._store
+
+    async def then_grows(accessor, paths, texts, ctx):
+        out, io = await builtin.fn(accessor, paths, texts, ctx)
+        data = await materialize(out)
+        store.files["/new.txt"] = b"other\n"
+        return data, io
+
+    try:
+        ws.mount("/db/team/old").register(
+            Command(
+                "rg",
+                spec=builtin.spec,
+                vfs=None,
+                filetype=None,
+                fn=then_grows,
+            )
+        )
+        result = await ws.shell("cd /db && rg nothere")
+        assert result.exit_code == 2
+        assert "No files were searched" in await result.stderr_str()
     finally:
         await ws.close()

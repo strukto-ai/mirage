@@ -1359,4 +1359,31 @@ describe('rg split over a nested mount', () => {
       await ws.close()
     }
   })
+
+  it('keeps an empty run empty when a file appears after it', async () => {
+    const mounts = nestedRam({})
+    const ws = new Workspace(mounts, { mode: MountMode.WRITE })
+    const builtin = generic('rg')
+    try {
+      ws.mount('/db/team/old').registerCommands(
+        registerCommand({
+          name: 'rg',
+          spec: builtin.spec,
+          vfs: null,
+          fn: async (accessor, paths, texts, ctx) => {
+            const result = await builtin.fn(accessor, paths, texts, ctx)
+            if (result === null) return null
+            const data = await materialize(result[0])
+            mounts['/db/team/old']?.store.files.set('/new.txt', encodeText('other\n'))
+            return [data, result[1]]
+          },
+        }),
+      )
+      const result = await ws.shell('cd /db && rg nothere')
+      expect(result.exitCode).toBe(2)
+      expect(result.stderrText).toContain('No files were searched')
+    } finally {
+      await ws.close()
+    }
+  })
 })

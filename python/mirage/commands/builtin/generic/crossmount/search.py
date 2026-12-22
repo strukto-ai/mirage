@@ -458,8 +458,8 @@ async def run_search(
 
     async def keeps_a_file() -> bool:
         """Whether rg's walk of the operands, directories all, has a file
-        to search, asked where no run had one: an index may have ruled the
-        files out unseen."""
+        to search, asked where no run had one and an index may have ruled
+        some out unseen."""
         for operand in paths:
             found = walk_operand(operand)
             try:
@@ -642,6 +642,7 @@ async def run_search(
         printed = False
         open_record = False
         searched = False
+        unseen = False
         refused = False
         silent = bool(grep and grep.no_messages or rg and rg.no_messages)
         discovered = scopes()
@@ -751,11 +752,13 @@ async def run_search(
                         and run.stderr is not None
                         and not unmatched
                     )
-                    searched = (
-                        searched
-                        or not isinstance(run, RgResult)
-                        or run.searched_files
+                    had_files = (
+                        run.searched_files
+                        if isinstance(run, RgResult)
+                        else True
                     )
+                    searched = searched or had_files is True
+                    unseen = unseen or had_files is None
                     if run.stderr is not None:
                         err = await materialize(run.stderr)
                         said.append(err.removeprefix(noted) if noted else err)
@@ -772,7 +775,7 @@ async def run_search(
                 if not codes:
                     footers = rg.stats or json_summary(rg)
                 if any(is_implicit_cwd(path) for path in paths) and not (
-                    codes and await keeps_a_file()
+                    unseen and await keeps_a_file()
                 ):
                     codes.append(2)
                     if not rg.no_messages:

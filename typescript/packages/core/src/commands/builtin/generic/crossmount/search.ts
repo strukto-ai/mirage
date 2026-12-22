@@ -349,7 +349,7 @@ export async function runSearch(
   }
 
   // Whether rg's walk of the operands, directories all, has a file to search,
-  // asked where no run had one: an index may have ruled the files out unseen.
+  // asked where no run had one and an index may have ruled some out unseen.
   const keepsAFile = async (): Promise<boolean> => {
     for (const operand of paths) for await (const _ of walkOperand(operand)) return true
     return false
@@ -489,6 +489,7 @@ export async function runSearch(
     let printed = false
     let openRecord = false
     let searched = false
+    let unseen = false
     let refusal = false
     try {
       for await (const scope of scopes()) {
@@ -564,7 +565,9 @@ export async function runSearch(
           // searched.
           const unmatched = run instanceof RgResult && run.exitCode === 1
           errored.push(run.exitCode !== 0 && run.stderr !== null && !unmatched)
-          searched ||= !(run instanceof RgResult) || run.searchedFiles
+          const hadFiles = run instanceof RgResult ? run.searchedFiles : true
+          searched ||= hadFiles === true
+          unseen ||= hadFiles === null
           if (run.stderr !== null) {
             const err = await materialize(run.stderr)
             said.push(
@@ -581,7 +584,7 @@ export async function runSearch(
       }
       if (rg !== null && !rg.listFiles && !searched && !codes.some((code) => code !== 1)) {
         if (codes.length === 0) footers = rg.stats === true || jsonSummary(rg)
-        if (paths.some(isImplicitCwd) && !(codes.length > 0 && (await keepsAFile()))) {
+        if (paths.some(isImplicitCwd) && !(unseen && (await keepsAFile()))) {
           codes.push(2)
           if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
         }

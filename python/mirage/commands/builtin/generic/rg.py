@@ -567,10 +567,11 @@ class RgResult(IOResult):
     drains.
 
     Args:
-        searched_files (bool): whether the run had a file to search.
+        searched_files (bool | None): whether the run had a file to search,
+            None where an index named none and nothing was listed.
     """
 
-    searched_files: bool = True
+    searched_files: bool | None = True
 
 
 class _DispatchReader:
@@ -935,12 +936,12 @@ async def rg_generic(
                 else lambda path: concurrent_reads(path.virtual),
             )
 
-        async def holds_files() -> bool:
+        async def holds_files(
+            list_all: Callable[[PathSpec], Awaitable[list[str]]],
+            stat_all: Callable[[PathSpec], Awaitable[FileStat]],
+        ) -> bool:
             """Whether the walk has a file to search, asked where an index
             answer that named none stood in for the listing."""
-            if unpruned is None:
-                return False
-            list_all, stat_all = unpruned
             every = files_found(
                 lambda path: list_all(to_pathspec(path)),
                 mount_parent_stat(
@@ -978,7 +979,9 @@ async def rg_generic(
                     stopped,
                     ctx.shell,
                     notes,
-                    holds_files,
+                    None
+                    if unpruned is None
+                    else partial(holds_files, *unpruned),
                 )
             )
         )
@@ -1850,7 +1853,8 @@ async def _search_all(
             if not f.no_messages:
                 shown.append(NOTHING_SEARCHED)
             code = 2
-        io.searched_files = searched > 0
+        if searched == 0:
+            io.searched_files = False if holds_files is None else None
         io.exit_code = code
         if shown:
             io.stderr = await materialize(io.stderr) + format_records(shown)
