@@ -20,9 +20,7 @@
 import math
 import re
 
-import orjson
-
-from mirage.core.render.json import ecma_numbers, number_text
+from mirage.core.render.json import number_text, stringify
 from mirage.types import JsonValue
 
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
@@ -179,8 +177,7 @@ def json_text(value: JsonValue, pretty: bool) -> str:
         value (JsonValue): the value.
         pretty (bool): whether to indent.
     """
-    option = orjson.OPT_INDENT_2 if pretty else 0
-    return orjson.dumps(ecma_numbers(value), option=option).decode()
+    return stringify(value, indent=2 if pretty else 0)
 
 
 def pages_text(pages: list[JsonValue]) -> str:

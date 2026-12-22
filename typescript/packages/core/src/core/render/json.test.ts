@@ -73,6 +73,14 @@ describe('json render kit', () => {
     expect(DEC.decode(jsonlBytes([{ a: 1 }, { b: 2 }]))).toBe('{"a":1}\n{"b":2}\n')
   })
 
+  // A service cuts a message between the halves of an emoji; the rest of the
+  // file still reads.
+  it('escapes a lone surrogate in a jsonl row', () => {
+    expect(DEC.decode(jsonlBytes([{ text: 'cut \ud83d' }, { text: 'é' }]))).toBe(
+      '{"text":"cut \\ud83d"}\n{"text":"é"}\n',
+    )
+  })
+
   it('renders no rows as empty', () => {
     expect(jsonlBytes([])).toEqual(new Uint8Array())
   })

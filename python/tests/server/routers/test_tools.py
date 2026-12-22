@@ -1,9 +1,12 @@
 import asyncio
 import json
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from mirage.accessor.graphql import MAX_DEPTH, GraphQLAccessor
+from mirage.core.api.client import ApiResponse
 from mirage.execution.line.types import LineState
 from mirage.server import build_app
 from mirage.server.routers import tools as tools_router
@@ -291,6 +294,39 @@ async def test_clone_rebuilds_graphql_results_from_replacement_config(
             assert hit["outputSchema"]["properties"]["score"] == expected
             assert hit.get("cli") == ("work scores" if cli else None)
             assert hit["mcp"] == "mcp__tracker__scores"
+    await app.state.registry.close_all()
+
+
+@pytest.mark.asyncio
+async def test_a_graphql_reply_as_deep_as_it_may_be_is_written_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    levels = MAX_DEPTH - 2
+    deep = "[" * levels + "]" * levels
+    body = f'{{"data":{{"score":{deep}}}}}'.encode()
+    monkeypatch.setattr(
+        GraphQLAccessor,
+        "_request",
+        AsyncMock(return_value=ApiResponse(body, 200, {})),
+    )
+    app = build_app()
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        wid = await _create_workspace(client)
+        tracker = {
+            "source": {"graphql": "query Scores { score }"},
+            "config": {"base_url": "https://example.invalid/graphql"},
+            "interfaces": {"mcp": True},
+        }
+        added = await client.post(
+            f"/v1/workspaces/{wid}/tools", json={"tools": {"tracker": tracker}}
+        )
+        assert added.status_code == 204, added.text
+        call = {"name": "mcp__tracker__scores", "arguments": {}}
+        answer = await _tool(client, wid, "call", call)
+    assert answer["is_error"] is False
+    assert answer["text"] == f'{{"score":{deep}}}'
     await app.state.registry.close_all()
 
 

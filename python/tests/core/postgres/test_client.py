@@ -50,7 +50,7 @@ def test_quote_ident_neutralizes_injection():
 
 def test_canonicalize_value_drops_trailing_zero_on_whole_floats():
     # Postgres renders a whole-valued double as `5` (to_jsonb), and node-pg
-    # gives JS number 5; asyncpg gives Python float 5.0 which orjson would
+    # gives JS number 5; asyncpg gives Python float 5.0 which json.dumps would
     # print as `5.0`. Canonicalizing to int keeps py rows.jsonl byte-identical
     # to ts (and to Postgres canonical JSON).
     assert client.canonicalize_value(5.0) == 5

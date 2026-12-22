@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from decimal import Decimal
+
 import pytest
 
 from mirage.core.render.json import (
@@ -22,6 +24,7 @@ from mirage.core.render.json import (
     json_text,
     jsonl_bytes,
     number_text,
+    stringify,
     value_text,
 )
 from mirage.types import JsonValue
@@ -76,6 +79,15 @@ def test_compact_json_bytes_encodes_the_text():
 
 def test_jsonl_bytes_terminates_every_row():
     assert jsonl_bytes([{"a": 1}, {"b": 2}]) == b'{"a":1}\n{"b":2}\n'
+
+
+# A service cuts a message between the halves of an emoji; the rest of the
+# file still reads.
+def test_jsonl_bytes_escapes_a_lone_surrogate():
+    assert jsonl_bytes([{"text": "cut \ud83d"}, {"text": "é"}]) == (
+        '{"text":"cut \\ud83d"}\n{"text":"é"}\n'.encode()
+    )
+    assert value_text({"text": "cut \ud83d"}) == '{"text":"cut \\ud83d"}'
 
 
 def test_jsonl_bytes_renders_no_rows_as_empty():
@@ -140,6 +152,26 @@ def test_ecma_json_text_writes_what_json_stringify_writes():
     assert ecma_json_text('a \x7f\x01"\\\ud800') == (
         '"a \x7f\\u0001\\"\\\\\\ud800"'
     )
+
+
+def test_stringify_writes_what_json_stringify_writes():
+    assert stringify(PAYLOAD) == COMPACT
+    assert stringify(PAYLOAD, indent=2) == INDENTED
+    assert stringify([[], {}, [[1.0]]], indent=2) == (
+        "[\n  [],\n  {},\n  [\n    [\n      1\n    ]\n  ]\n]"
+    )
+    assert stringify([1e-7, 1e16, -0.0, float("nan"), float("inf")]) == (
+        "[1e-7,10000000000000000,0,null,null]"
+    )
+    assert stringify({"é\ud800": "\ud83d\ude00\ud83d"}) == (
+        '{"é\\ud800":"\U0001f600\\ud83d"}'
+    )
+
+
+def test_stringify_asks_default_for_a_type_json_lacks():
+    assert stringify({"a": [Decimal("1.50")]}, default=str) == '{"a":["1.50"]}'
+    with pytest.raises(TypeError, match="Decimal is not JSON serializable"):
+        stringify({"a": [Decimal("1.50")]})
 
 
 def test_ecma_json_text_refuses_what_json_cannot_hold_as_it_is():

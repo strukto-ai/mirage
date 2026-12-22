@@ -12,7 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import orjson
+import json
+import math
+import re
+
 from yarl import URL
 
 from mirage.accessor.http import HTTPAccessor
@@ -22,6 +25,51 @@ from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.render.json import compact_json_bytes
 from mirage.io.errors import MemoryExhausted
 from mirage.types import JsonValue
+
+# Pydantic, which writes the server's answers, stops at 255 levels, a few of
+# them the answer's own.
+MAX_DEPTH = 200
+SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
+
+
+def _finite(number: str) -> float:
+    value = float(number)
+    if not math.isfinite(value):
+        raise ValueError(f"{number} is not a JSON number")
+    return value
+
+
+def _parsed(body: bytes) -> JsonValue:
+    """The JSON value a reply holds, refusing one that could not be written
+    back out: a number past a double, a lone surrogate, or more than
+    ``MAX_DEPTH`` levels.
+
+    Args:
+        body (bytes): the reply.
+
+    Raises:
+        ValueError: the reply is not JSON, or is refused.
+        RecursionError: it nests past what the parser can follow.
+    """
+    text = body.decode("utf-8-sig")
+    value: JsonValue = json.loads(
+        text, parse_constant=_finite, parse_float=_finite
+    )
+    # Only an escape can spell a surrogate, and only a lone one fails here.
+    if SURROGATE_ESCAPE.search(text):
+        json.dumps(value, ensure_ascii=False).encode()
+    level: list[JsonValue] = [value]
+    for _ in range(MAX_DEPTH):
+        level = [
+            item
+            for held in level
+            if isinstance(held, (dict, list))
+            for item in (held.values() if isinstance(held, dict) else held)
+            if isinstance(item, (dict, list))
+        ]
+        if not level:
+            return value
+    raise ValueError("the reply nests too deep")
 
 
 class GraphQLAccessor(HTTPAccessor[GraphQLConfig]):
@@ -73,8 +121,8 @@ class GraphQLAccessor(HTTPAccessor[GraphQLConfig]):
             raise GraphQLRequestError("GraphQL request failed") from None
 
         try:
-            reply = orjson.loads(answer.data)
-        except orjson.JSONDecodeError:
+            reply = _parsed(answer.data)
+        except (ValueError, RecursionError):
             raise GraphQLRequestError("invalid GraphQL response") from None
         if not isinstance(reply, dict):
             raise GraphQLRequestError("invalid GraphQL response")
