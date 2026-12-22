@@ -54,6 +54,9 @@ const WORKER_ENTRIES = [
   'runtime/python/pyodide/worker.ts',
 ]
 
+// Walk ../node/src so core's Node eager chunk covers the pure core modules
+// @struktoai/mirage-node imports on startup (opt-in side-effect entries are
+// deferred automatically by bundleEager).
 function nodeCoreEntries() {
   const entry = join(nodeSrcDir, 'index.ts')
   if (!existsSync(entry)) {

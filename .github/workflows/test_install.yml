@@ -280,8 +280,8 @@ jobs:
       - name: Validate packed exports and types
         working-directory: typescript
         run: |
-          pnpm exec publint "$RUNNER_TEMP/minimal"/struktoai-mirage-core-*.tgz
-          pnpm exec publint "$RUNNER_TEMP/minimal"/struktoai-mirage-node-*.tgz
+          pnpm exec publint --strict "$RUNNER_TEMP/minimal"/struktoai-mirage-core-*.tgz
+          pnpm exec publint --strict "$RUNNER_TEMP/minimal"/struktoai-mirage-node-*.tgz
           pnpm exec attw --profile esm-only --exclude-entrypoints ./mirage_rs.wasm ./mirage_shell.wasm ./mirage_ast_grep.wasm ./mirage_gh.wasm ./mirage_pdf.wasm ./mirage_office_catalog.wasm -- "$RUNNER_TEMP/minimal"/struktoai-mirage-core-*.tgz
           pnpm exec attw --profile esm-only "$RUNNER_TEMP/minimal"/struktoai-mirage-node-*.tgz
 

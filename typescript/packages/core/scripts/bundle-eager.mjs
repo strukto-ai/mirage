@@ -140,19 +140,41 @@ function applyEdits(text, edits) {
   return out + text.slice(pos)
 }
 
-function replaceImportMetaUrl(ts, text, filePath, replacement) {
+function isImportMetaUrl(ts, node) {
+  return (
+    ts.isPropertyAccessExpression(node) &&
+    node.name.text === 'url' &&
+    ts.isMetaProperty(node.expression) &&
+    node.expression.keywordToken === ts.SyntaxKind.ImportKeyword &&
+    node.expression.name.text === 'meta'
+  )
+}
+
+function replaceImportMetaUrl(ts, text, filePath, outfile, finalFile, replacement) {
   if (!text.includes('import.meta.url')) return text
   const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.ES2022, true)
   const edits = []
   const visit = (node) => {
+    // Rebase `new URL('./rel', import.meta.url)` in place so static asset
+    // matchers (Next.js/Vercel nft, Vite, webpack) still recognize the literal.
     if (
-      ts.isPropertyAccessExpression(node) &&
-      node.name.text === 'url' &&
-      ts.isMetaProperty(node.expression) &&
-      node.expression.keywordToken === ts.SyntaxKind.ImportKeyword &&
-      node.expression.name.text === 'meta'
-    )
-      edits.push([node.getStart(sf), node.getEnd(), replacement])
+      ts.isNewExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'URL' &&
+      node.arguments?.length === 2 &&
+      ts.isStringLiteral(node.arguments[0]) &&
+      node.arguments[0].text.startsWith('.') &&
+      isImportMetaUrl(ts, node.arguments[1])
+    ) {
+      const rebased = relImport(outfile, resolve(dirname(finalFile), node.arguments[0].text))
+      edits.push([
+        node.arguments[0].getStart(sf),
+        node.arguments[0].getEnd(),
+        JSON.stringify(rebased),
+      ])
+      return
+    }
+    if (isImportMetaUrl(ts, node)) edits.push([node.getStart(sf), node.getEnd(), replacement])
     else ts.forEachChild(node, visit)
   }
   visit(sf)
@@ -221,6 +243,9 @@ function assertPureAscii(bytes, filePath, label) {
   }
 }
 
+// Flags non-declaration top-level statements, bare side-effect imports, and
+// class static blocks. Modules whose side effect lives inside a variable
+// initializer (e.g. top-level readFileSync or process.getuid) use deferredEntries.
 export function hasTopLevelSideEffect(ts, filePath, text) {
   const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.ES2022, false)
   for (const st of sf.statements) {
@@ -255,6 +280,7 @@ export async function bundleEager({
   outDir: rawOutDir,
   eagerEntries,
   extraEagerEntries = [],
+  deferredEntries = [],
   narrowEntries = [],
   workerEntries = [],
   excludeDirs = [],
@@ -388,10 +414,19 @@ export async function bundleEager({
   const baseSet = closure(eagerEntries, narrowSet)
   const extraSkip = new Set([...narrowSet, ...baseSet])
   const extraFull = closure(extraEagerEntries, extraSkip)
-  // Keep opt-in registration modules outside the shared eager chunk so importing
-  // the base entry never triggers extra-entry side effects, while still bundling
-  // their pure dependencies in the chunk.
-  const deferredSet = new Set([...extraFull].filter((f) => sideEffects.has(f)))
+  const explicitDeferred = new Set(
+    deferredEntries.map((r) => {
+      const f = resolve(srcDir, r)
+      if (!fileSet.has(f)) throw new Error(`${label}: deferred entry not found: ${r}`)
+      return f
+    }),
+  )
+  // Keep opt-in registration and top-level I/O/OS-state modules outside the shared
+  // eager chunk so importing the base entry or a leaf subpath never triggers them,
+  // while still bundling their pure dependencies in the chunk.
+  const deferredSet = new Set(
+    [...extraFull].filter((f) => sideEffects.has(f) || explicitDeferred.has(f)),
+  )
   let propagated = true
   while (propagated) {
     propagated = false
@@ -506,9 +541,17 @@ export async function bundleEager({
       }
       build.onLoad({ filter: /.*/, namespace: 'file' }, (args) => {
         if (!fileSet.has(args.path)) return null
-        const repl = `(typeof import.meta.url === 'string' ? new URL(${JSON.stringify(relImport(outfile, finalOf(args.path)))}, import.meta.url).href : undefined)`
+        const finalFile = finalOf(args.path)
+        const repl = `(typeof import.meta.url === 'string' ? new URL(${JSON.stringify(relImport(outfile, finalFile))}, import.meta.url).href : undefined)`
         return {
-          contents: replaceImportMetaUrl(ts, readFileSync(args.path, 'utf8'), args.path, repl),
+          contents: replaceImportMetaUrl(
+            ts,
+            readFileSync(args.path, 'utf8'),
+            args.path,
+            outfile,
+            finalFile,
+            repl,
+          ),
           loader: 'ts',
           resolveDir: dirname(args.path),
         }

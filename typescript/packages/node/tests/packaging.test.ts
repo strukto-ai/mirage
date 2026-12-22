@@ -295,6 +295,16 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         beforeProviders,
         afterCustom,
         pipeServerUrls: urls.filter((u) => u.endsWith('/mount/fsproto.js') || u.endsWith('/mount/sftp.js')),
+        unexpectedNodeUrls: urls.filter(
+          (u) =>
+            u.endsWith('/cache/file/redis.js') ||
+            u.endsWith('/execution/redis.js') ||
+            u.endsWith('/mount/constants.js') ||
+            u.endsWith('/shell/console/redis/constants.js') ||
+            u.endsWith('/workspace/mount/namespace/redis.js') ||
+            u.endsWith('/io/network.js') ||
+            u.includes('/node_modules/undici/'),
+        ),
       }))
     `) as {
       beforeClis: string[]
@@ -302,6 +312,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       beforeProviders: string[]
       afterCustom: string[]
       pipeServerUrls: string[]
+      unexpectedNodeUrls: string[]
     }
 
     expect(nodeLeaf.beforeClis).toEqual([])
@@ -309,6 +320,35 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
     expect(nodeLeaf.beforeProviders).toEqual([])
     expect(nodeLeaf.afterCustom).toEqual(['git'])
     expect(nodeLeaf.pipeServerUrls).toEqual([])
+    expect(nodeLeaf.unexpectedNodeUrls).toEqual([])
+
+    // Verify DiskVFS import does not touch Redis .lua files (even if .lua reads fail with EACCES)
+    // and does not prematurely freeze mount OWNER UID/GID before privilege drop.
+    const leafIsolation = runNodeJson(`
+      import fs from 'node:fs'
+      const origReadFileSync = fs.readFileSync
+      const luaReads = []
+      fs.readFileSync = function (p, ...args) {
+        const s = String(p)
+        if (s.endsWith('.lua')) {
+          luaReads.push(s)
+          const err = new Error('EACCES: permission denied, open ' + s)
+          err.code = 'EACCES'
+          throw err
+        }
+        return origReadFileSync.call(this, p, ...args)
+      }
+      process.getuid = () => 0
+      process.getgid = () => 0
+      await import('@struktoai/mirage-node/vfs/disk/disk')
+      process.getuid = () => 501
+      process.getgid = () => 20
+      const mountConstants = await import('@struktoai/mirage-node/mount/constants')
+      console.log(JSON.stringify({ luaReads, owner: mountConstants.OWNER }))
+    `) as { luaReads: string[]; owner: { uid: number; gid: number } }
+
+    expect(leafIsolation.luaReads).toEqual([])
+    expect(leafIsolation.owner).toEqual({ uid: 501, gid: 20 })
 
     const singleCli = runNodeJson(`
       const specs = await import('@struktoai/mirage-core/commands/cli/specs')
@@ -573,24 +613,31 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       const files: Record<string, string> = {
         'leaf.ts': 'export const LEAF = 1\n',
         'shared.ts': "import { LEAF } from './leaf.ts'\nexport const SHARED = LEAF\n",
+        'sub/asset_reader.ts':
+          "import { readFileSync } from 'node:fs'\nexport function readAsset() { return readFileSync(new URL('./asset.txt', import.meta.url), 'utf8').trim() }\n",
         'registry.ts':
           'export const ITEMS: string[] = []\nexport function registerItem(name: string) { ITEMS.push(name) }\n',
         'opt_def.ts': "export const OPT_VALUE = { name: 'opt' }\n",
         'opt_reg.ts':
           "import { OPT_VALUE } from './opt_def.ts'\nimport { registerItem } from './registry.ts'\nregisterItem(OPT_VALUE.name)\nexport { OPT_VALUE }\n",
         'index.ts':
-          "import { SHARED } from './shared.ts'\nimport { ITEMS } from './registry.ts'\nexport function run() { return SHARED }\nexport function registered() { return [...ITEMS] }\nexport async function lazy() { return (await import('./lazy_entry.ts')).go() }\n",
+          "import { SHARED } from './shared.ts'\nimport { ITEMS } from './registry.ts'\nimport { readAsset } from './sub/asset_reader.ts'\nexport function run() { return SHARED }\nexport function asset() { return readAsset() }\nexport function registered() { return [...ITEMS] }\nexport async function lazy() { return (await import('./lazy_entry.ts')).go() }\n",
         'lazy_entry.ts':
           "import { SECRET } from './lazy_priv.ts'\nexport function go() { return SECRET }\n",
         'lazy_priv.ts': "import { SHARED } from './shared.ts'\nexport const SECRET = SHARED + 41\n",
       }
       for (const [rel, code] of Object.entries(files)) {
-        writeFileSync(join(src, rel), code)
+        const srcFile = join(src, rel)
+        mkdirSync(dirname(srcFile), { recursive: true })
+        writeFileSync(srcFile, code)
         const emitted = ts.transpileModule(code, {
           compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
         }).outputText
-        writeFileSync(join(dist, rel.replace(/\.ts$/, '.js')), emitted.replaceAll('.ts', '.js'))
+        const distFile = join(dist, rel.replace(/\.ts$/, '.js'))
+        mkdirSync(dirname(distFile), { recursive: true })
+        writeFileSync(distFile, emitted.replaceAll('.ts', '.js'))
       }
+      mkdirSync(join(out, 'sub'), { recursive: true })
 
       const mod = (await import(
         pathToFileURL(join(CORE_ROOT, 'scripts/bundle-eager.mjs')).href
@@ -607,10 +654,13 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         narrowEntries: ['leaf.ts'],
         label: 'synthetic',
       })
+      mkdirSync(join(out, 'sub'), { recursive: true })
+      writeFileSync(join(out, 'sub/asset.txt'), 'hello-asset\n')
 
       const eagerText = readFileSync(join(out, '_chunks/eager.js'), 'utf8')
       expect(eagerText).not.toContain('SECRET')
       expect(eagerText).not.toContain('opt_reg')
+      expect(eagerText).toMatch(/new URL\(["']\.\.\/sub\/asset\.txt["'],\s*import\.meta\.url\)/)
       expect(readFileSync(join(out, 'leaf.js'), 'utf8')).not.toContain('_chunks/eager.js')
       expect(readFileSync(join(out, 'opt_reg.js'), 'utf8')).toContain('registerItem')
 
@@ -624,6 +674,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         const afterOpt = idx.registered()
         console.log(JSON.stringify({
           run: idx.run(),
+          asset: idx.asset(),
           lazy: await idx.lazy(),
           beforeOpt,
           afterOpt,
@@ -633,6 +684,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         tmp,
       ) as {
         run: number
+        asset: string
         lazy: number
         beforeOpt: string[]
         afterOpt: string[]
@@ -640,6 +692,7 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       }
       expect(loaded).toEqual({
         run: 1,
+        asset: 'hello-asset',
         lazy: 42,
         beforeOpt: [],
         afterOpt: ['opt'],
@@ -745,6 +798,27 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       join(NODE_DIST, '_chunks/eager.js'),
     ]) {
       assertPureAscii(file)
+    }
+
+    // All six Redis .lua asset reads must use literal `new URL("<rel>", import.meta.url)`
+    // (friendly to Next.js/Vercel nft, Vite, and webpack) and resolve to existing files on disk.
+    const luaSources: [string, string[]][] = [
+      ['cache/file/redis.js', ['./version.lua']],
+      ['shell/console/redis/constants.js', ['./append.lua']],
+      ['workspace/mount/namespace/redis.js', ['./cas.lua']],
+      ['execution/redis.js', ['./lease.lua', './pid.lua', './history.lua']],
+    ]
+    for (const [relFile, relLuas] of luaSources) {
+      const jsPath = join(NODE_DIST, relFile)
+      const jsText = readFileSync(jsPath, 'utf8')
+      for (const relLua of relLuas) {
+        expect(jsText, `${relFile} missing literal new URL(${relLua}, import.meta.url)`).toMatch(
+          new RegExp(
+            `new URL\\(["']${relLua.replaceAll('.', '\\.')}["'],\\s*import\\.meta\\.url\\)`,
+          ),
+        )
+        expect(existsSync(resolve(dirname(jsPath), relLua)), `missing asset ${relLua}`).toBe(true)
+      }
     }
   }, 60_000)
 })
