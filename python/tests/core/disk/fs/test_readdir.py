@@ -12,10 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+import os
+from threading import Event
+from unittest.mock import patch
+
 import pytest
 
+from mirage import Workspace
 from mirage.accessor.disk import DiskAccessor
-from mirage.core.disk.fs.readdir import readdir
+from mirage.core.disk.fs.readdir import _scan, readdir
 from mirage.core.disk.fs.stat import stat
 from mirage.types import (
     LINK_TARGET_KEY,
@@ -23,7 +29,9 @@ from mirage.types import (
     FileType,
     PathSpec,
 )
+from mirage.utils.abort import MirageAbortError
 from mirage.utils.key_prefix import mount_key
+from mirage.vfs.disk import DiskVFS
 
 
 def _paths(listing: DirListing, virtual: str) -> list[str]:
@@ -66,6 +74,10 @@ async def test_directory_with_subdirectories(tmp_path):
 async def test_each_row_is_what_stat_answers(tmp_path):
     (tmp_path / "sub").mkdir()
     (tmp_path / "file.txt").write_text("data")
+    (tmp_path / "copy.txt").write_text("data")
+    times = (1_704_067_200_250_499_999, 1_704_067_200_250_500_000)
+    for name in ("file.txt", "copy.txt"):
+        os.utime(tmp_path / name, ns=times)
     accessor = DiskAccessor(tmp_path)
     result = await readdir(
         accessor, PathSpec(vfs_path="", virtual="/", directory="/")
@@ -75,6 +87,40 @@ async def test_each_row_is_what_stat_answers(tmp_path):
             vfs_path=row.name, virtual=f"/{row.name}", directory=f"/{row.name}"
         )
         assert row == await stat(accessor, spec)
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_scan_keeps_the_workspace_usable(tmp_path):
+    (tmp_path / "item").write_text("data")
+    ws = Workspace({"/data": DiskVFS(str(tmp_path))})
+    loop = asyncio.get_running_loop()
+    entered = asyncio.Event()
+    drained = asyncio.Event()
+    cancel = asyncio.Event()
+    resume = Event()
+
+    def hold_scan(root, path, versioned):
+        loop.call_soon_threadsafe(entered.set)
+        resume.wait()
+        try:
+            return _scan(root, path, versioned)
+        finally:
+            loop.call_soon_threadsafe(drained.set)
+
+    try:
+        with patch("mirage.core.disk.fs.readdir._scan", hold_scan):
+            listing = asyncio.create_task(ws.shell("ls /data", cancel=cancel))
+            await asyncio.wait_for(entered.wait(), 5)
+            cancel.set()
+            resume.set()
+            with pytest.raises(MirageAbortError):
+                await listing
+            await asyncio.wait_for(drained.wait(), 5)
+        assert await (await ws.shell("ls /data")).stdout_str() == "item\n"
+    finally:
+        cancel.set()
+        resume.set()
+        await ws.close()
 
 
 @pytest.mark.asyncio

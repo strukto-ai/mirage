@@ -436,6 +436,8 @@ def _visible_entries(
         parent (str): the directory that was listed, as a virtual path.
         vis (Visibility | None): the session's view.
     """
+    if vis is None or vis.paths is None:
+        return entries
     base = parent.rstrip("/")
     return [
         e

@@ -522,11 +522,6 @@
     "settles": "TypeScript starts a name's probes before it knows it will await them, so a failure nothing awaits needs a logging handler; Python's walk runs each probe in turn on one worker thread."
    }
   },
-  "core/disk/fs/readdir": {
-   "python_only": {
-    "_scan": "Python moves the blocking os.scandir to a thread; Node's fs readdir is already async."
-   }
-  },
   "cli/tools": {
    "python_only": {
     "app": "Typer registers one function per command and holds the group in a module-level `app`; the TypeScript CLI builds the same commands on a commander program inside its register function."

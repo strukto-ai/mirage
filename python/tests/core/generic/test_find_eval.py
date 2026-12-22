@@ -7,6 +7,7 @@ from mirage.core.generic.find_eval import (
     evaluate,
     keep,
     printf_kind,
+    time_tests_failing,
     tree_has_action,
     tree_has_prune,
     tree_has_time,
@@ -54,6 +55,103 @@ def _entry(
         is_empty=is_empty,
         mtime=mtime,
     )
+
+
+def test_bound_literal_or_keeps_case_and_glob_rules():
+    plain = Or(
+        [
+            Name("report"),
+            Name(".dot"),
+            Name("K", icase=True),
+            Name("K", icase=True),
+            Name("S", icase=True),
+            Name("I", icase=True),
+            Name("a*b"),
+            Name("[ab]x"),
+            Name("\ufdd0"),
+            Name("café"),
+            Name(""),
+            Name("tail"),
+        ]
+    )
+    bound = bind_tree(plain, "")
+    for name, expected in (
+        ("report", True),
+        ("REPORT", False),
+        (".dot", True),
+        ("K", True),
+        ("ſ", False),
+        ("İ", False),
+        ("a\nb", True),
+        ("bx", True),
+        ("*", True),
+        ("café", True),
+        ("", True),
+        ("tail", True),
+        ("missing", False),
+    ):
+        entry = _entry(name=name)
+        assert evaluate(bound, entry, Effects()) is expected
+        assert evaluate(plain, entry, Effects()) is expected
+
+
+def test_bound_literal_or_uses_operand_spelling_and_preserves_precedence():
+    tree = Or(
+        [
+            And([Type("d"), Path("./dir")]),
+            Path("./file"),
+            Path("./other"),
+            Path("./UP", icase=True),
+            Path("./UPPER", icase=True),
+        ]
+    )
+    relative = bind_tree(tree, "/mount", "/mount/root", ".")
+    absolute = bind_tree(relative, "/mount", "/mount/root", "/mount/root")
+    assert evaluate(relative, _entry(key="/root/file"), Effects())
+    assert evaluate(relative, _entry(key="/root/up"), Effects())
+    assert not evaluate(relative, _entry(key="/root/dir"), Effects())
+    assert not evaluate(absolute, _entry(key="/root/file"), Effects())
+
+
+def test_bound_literal_or_preserves_effects_and_incoming_quit():
+    plain = Or(
+        [
+            Name("before"),
+            Name("early"),
+            And([Action("print", index=0), Not(TrueNode())]),
+            Name("after"),
+            Name("late"),
+            Action("print0", index=1),
+        ]
+    )
+    for tree in (plain, bind_tree(plain, "")):
+        for name, quit, expected, reached in (
+            ("early", False, True, []),
+            ("early", True, False, []),
+            ("late", False, True, [0]),
+            ("miss", False, True, [0, 1]),
+        ):
+            effects = Effects(quit=quit)
+            assert evaluate(tree, _entry(name=name), effects) is expected
+            assert effects.reached == reached
+
+
+def test_bound_literal_or_survives_time_and_prune_rewrites():
+    tree = bind_tree(
+        Or([Mtime(lo=100, hi=None), Name("first"), Name("last"), Prune()]), ""
+    )
+    entry = _entry(name="last", kind="d")
+    effects = Effects()
+    assert evaluate(tree, entry, effects)
+    assert len(effects.deferred) == 1
+    for rewritten in (
+        time_tests_failing(tree),
+        without_prune(time_tests_failing(tree)),
+    ):
+        effects = Effects()
+        assert evaluate(rewritten, entry, effects)
+        assert not effects.deferred
+        assert not effects.pruned
 
 
 def test_size_node_needs_a_stat_for_anything_but_a_directory():

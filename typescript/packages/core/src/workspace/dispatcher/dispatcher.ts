@@ -230,6 +230,7 @@ function appendsNothing(name: string, args: readonly unknown[]): boolean {
  * directory, the same normalization `mergeReaddir` dedups by.
  */
 function visibleEntries(entries: string[], parent: string, vis = sessionVisibility()): string[] {
+  if (vis?.paths == null) return entries
   const base = rstripSlash(parent)
   return entries.filter((e) => {
     const trimmed = rstripSlash(e)

@@ -12,17 +12,21 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { lstat, mkdir, symlink, writeFile } from 'node:fs/promises'
+import * as fs from 'node:fs'
+import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DiskAccessor } from '../../../accessor/disk.ts'
 import { type DirListing, FileType, LINK_TARGET_KEY, PathSpec } from '@struktoai/mirage-core/types'
+import { configureLogging } from '@struktoai/mirage-core/utils/log'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
+import { DiskVFS } from '../../../vfs/disk/disk.ts'
+import { Workspace } from '../../../workspace.ts'
 import { readdir } from './readdir.ts'
 import { stat } from './stat.ts'
 
-vi.mock('node:fs/promises', { spy: true })
+vi.mock('node:fs', { spy: true })
 
 let root: string
 let accessor: DiskAccessor
@@ -32,6 +36,7 @@ beforeEach(() => {
   ;({ root, accessor, cleanup } = tmpRoot('mirage-core-disk-readdir-'))
 })
 afterEach(() => {
+  vi.mocked(fs.lstat).mockReset()
   cleanup()
 })
 
@@ -40,13 +45,28 @@ function paths(listing: DirListing, virtual: string): string[] {
   return listing.entries.map((row) => `${base}/${row.name}`)
 }
 
-async function stopOnStatFailure(): Promise<void> {
-  for (let i = 0; i < 65; i++) await writeFile(join(root, String(i)), '')
-  const failure = new Error('stat failed')
-  vi.mocked(lstat).mockClear().mockRejectedValueOnce(failure)
-  await expect(readdir(accessor, spec('/'))).rejects.toBe(failure)
-  expect(lstat).toHaveBeenCalledTimes(32)
-  expect((await readdir(accessor, spec('/'))).entries).toHaveLength(65)
+function holdChildStats(count: number, submissionError?: Error) {
+  const captured = fs.lstatSync(root, { bigint: true })
+  let loaded = (): void => undefined
+  let settled = false
+  const submitted = new Promise<void>((resolve) => {
+    loaded = resolve
+  })
+  const active = new Map<number, (error: NodeJS.ErrnoException) => void>()
+  vi.mocked(fs.lstat).mockImplementation((_host, _options, callback) => {
+    const index = vi.mocked(fs.lstat).mock.calls.length - 1
+    if (index === count && submissionError !== undefined) throw submissionError
+    active.set(index, (error) => {
+      expect(settled).toBe(false)
+      active.delete(index)
+      callback(error, captured)
+    })
+    if (active.size === count) loaded()
+  })
+  const listing = readdir(accessor, spec('/')).finally(() => {
+    settled = true
+  })
+  return { active, listing, submitted, settled: () => settled }
 }
 
 describe('core/disk/fs/readdir', () => {
@@ -56,7 +76,132 @@ describe('core/disk/fs/readdir', () => {
     expect(paths(await readdir(accessor, spec('/')), '/')).toEqual(['/a', '/b'])
   })
 
-  it('limits outstanding stats and stops scheduling entries on a failure', stopOnStatFailure)
+  it('keeps the first observed error and drains admitted rows before rejecting', async () => {
+    for (let i = 0; i < 65; i++) await writeFile(join(root, String(i)), '')
+    const batch = holdChildStats(32)
+    const first = new Error('later-index stat failed first')
+    const second = new Error('earlier-index stat failed second')
+    const vanished = Object.assign(new Error('vanished child'), { code: 'ENOENT' })
+    const rejected = expect(batch.listing).rejects.toBe(first)
+    await batch.submitted
+    expect(fs.lstat).toHaveBeenCalledTimes(32)
+
+    batch.active.get(31)?.(first)
+    batch.active.get(0)?.(second)
+    batch.active.get(1)?.(vanished)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(fs.lstat).toHaveBeenCalledTimes(32)
+    expect(batch.settled()).toBe(false)
+    expect(batch.active.size).toBe(29)
+
+    for (const release of batch.active.values()) release(second)
+    await rejected
+    expect(batch.active.size).toBe(0)
+    expect(fs.lstat).toHaveBeenCalledTimes(32)
+
+    vi.mocked(fs.lstat).mockReset()
+    expect((await readdir(accessor, spec('/'))).entries).toHaveLength(65)
+  })
+
+  it('drains admitted rows after a throwing debug sink', async () => {
+    for (const name of ['a', 'b']) await writeFile(join(root, name), '')
+    const batch = holdChildStats(2)
+    await batch.submitted
+    const failure = new Error('log failed')
+    const previous = configureLogging({})
+    const rejected = expect(batch.listing).rejects.toBe(failure)
+    try {
+      configureLogging({
+        level: 'debug',
+        levels: {},
+        sink: {
+          ...previous.sink,
+          debug() {
+            throw failure
+          },
+        },
+      })
+      batch.active.get(0)?.(Object.assign(new Error('vanished'), { code: 'ENOENT' }))
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(batch.settled()).toBe(false)
+    } finally {
+      configureLogging(previous)
+      batch.active.get(1)?.(new Error('late failure'))
+    }
+    await rejected
+  })
+
+  it('drains previous submissions when lstat throws synchronously', async () => {
+    for (const name of ['a', 'b', 'c', 'd']) await writeFile(join(root, name), '')
+    const failure = new Error('could not submit stat')
+    const batch = holdChildStats(2, failure)
+    const rejected = expect(batch.listing).rejects.toBe(failure)
+    await batch.submitted
+    expect(fs.lstat).toHaveBeenCalledTimes(3)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(batch.settled()).toBe(false)
+
+    for (const release of batch.active.values()) release(new Error('late failure'))
+    await rejected
+    expect(batch.active.size).toBe(0)
+    expect(fs.lstat).toHaveBeenCalledTimes(3)
+  })
+
+  it('returns an empty listing when all children disappear before stat', async () => {
+    for (const name of ['a', 'b', 'c']) await writeFile(join(root, name), '')
+    const batch = holdChildStats(3)
+    await batch.submitted
+    const vanished = Object.assign(new Error('vanished child'), { code: 'ENOENT' })
+    for (const release of batch.active.values()) release(vanished)
+    expect((await batch.listing).entries).toEqual([])
+    expect(batch.active.size).toBe(0)
+    expect(fs.lstat).toHaveBeenCalledTimes(3)
+  })
+
+  it('classifies a replacement using its captured stat and applies link visibility', async () => {
+    const name = join(root, 'a')
+    await writeFile(name, '')
+    const real = await vi.importActual<typeof fs>('node:fs')
+    vi.mocked(fs.lstat).mockImplementationOnce((host, options, callback) => {
+      fs.unlinkSync(name)
+      fs.symlinkSync('../outside', name)
+      real.lstat(host, options, callback)
+    })
+    expect((await readdir(accessor, spec('/'))).entries).toEqual([])
+    expect(fs.lstat).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a workspace usable after aborting a shell listing during a stat', async () => {
+    await writeFile(join(root, 'item'), '')
+    const ws = new Workspace({ '/data': new DiskVFS({ root }) })
+    const controller = new AbortController()
+    const real = await vi.importActual<typeof fs>('node:fs')
+    let entered = (): void => undefined
+    const submitted = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let resume = (): void => undefined
+    vi.mocked(fs.lstat).mockImplementationOnce((host, options, callback) => {
+      resume = () => {
+        resume = (): void => undefined
+        real.lstat(host, options, callback)
+      }
+      entered()
+    })
+    try {
+      const listing = ws.shell('ls /data', { signal: controller.signal })
+      const interrupted = expect(listing).rejects.toMatchObject({ name: 'AbortError' })
+      await submitted
+      controller.abort()
+      resume()
+      await interrupted
+      expect((await ws.shell('ls /data')).stdoutText).toBe('item\n')
+    } finally {
+      controller.abort()
+      resume()
+      await ws.close()
+    }
+  })
 
   it('answers each row as stat does', async () => {
     await mkdir(join(root, 'sub'))

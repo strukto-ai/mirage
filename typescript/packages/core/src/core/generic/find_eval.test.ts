@@ -23,6 +23,7 @@ import {
   evaluate,
   keep,
   printfKind,
+  timeTestsFailing,
   treeHasAction,
   treeHasPrune,
   treeHasTime,
@@ -46,6 +47,131 @@ function effects(): Effects {
 function entry(over: Partial<FindEntry> = {}): FindEntry {
   return { key: '/data/a.txt', name: 'a.txt', kind: 'f', depth: 1, ...over }
 }
+
+describe('bound literal OR', () => {
+  it('keeps case and glob rules', () => {
+    const plain: PredNode = {
+      op: 'or',
+      kids: [
+        { op: 'name', pattern: 'report', icase: false },
+        { op: 'name', pattern: '.dot', icase: false },
+        { op: 'name', pattern: 'K', icase: true },
+        { op: 'name', pattern: 'K', icase: true },
+        { op: 'name', pattern: 'S', icase: true },
+        { op: 'name', pattern: 'I', icase: true },
+        { op: 'name', pattern: 'a*b', icase: false },
+        { op: 'name', pattern: '[ab]x', icase: false },
+        { op: 'name', pattern: '\ufdd0', icase: false },
+        { op: 'name', pattern: 'café', icase: false },
+        { op: 'name', pattern: '', icase: false },
+        { op: 'name', pattern: 'tail', icase: false },
+      ],
+    }
+    const bound = bindTree(plain, '')
+    const cases = [
+      ['report', true],
+      ['REPORT', false],
+      ['.dot', true],
+      ['K', true],
+      ['ſ', false],
+      ['İ', false],
+      ['a\nb', true],
+      ['bx', true],
+      ['*', true],
+      ['café', true],
+      ['', true],
+      ['tail', true],
+      ['missing', false],
+    ] as const
+    for (const [name, expected] of cases) {
+      expect(evaluate(bound, entry({ name }), effects())).toBe(expected)
+      expect(evaluate(plain, entry({ name }), effects())).toBe(expected)
+    }
+  })
+
+  it('uses operand spelling and preserves precedence', () => {
+    const tree: PredNode = {
+      op: 'or',
+      kids: [
+        {
+          op: 'and',
+          kids: [
+            { op: 'type', kind: 'd' },
+            { op: 'path', pattern: './dir' },
+          ],
+        },
+        { op: 'path', pattern: './file' },
+        { op: 'path', pattern: './other' },
+        { op: 'path', pattern: './UP', icase: true },
+        { op: 'path', pattern: './UPPER', icase: true },
+      ],
+    }
+    const relative = bindTree(tree, '/mount', '/mount/root', '.')
+    const absolute = bindTree(relative, '/mount', '/mount/root', '/mount/root')
+    expect(evaluate(relative, entry({ key: '/root/file' }), effects())).toBe(true)
+    expect(evaluate(relative, entry({ key: '/root/up' }), effects())).toBe(true)
+    expect(evaluate(relative, entry({ key: '/root/dir' }), effects())).toBe(false)
+    expect(evaluate(absolute, entry({ key: '/root/file' }), effects())).toBe(false)
+  })
+
+  it('preserves effects and incoming quit', () => {
+    const plain: PredNode = {
+      op: 'or',
+      kids: [
+        { op: 'name', pattern: 'before', icase: false },
+        { op: 'name', pattern: 'early', icase: false },
+        {
+          op: 'and',
+          kids: [
+            { op: 'action', kind: 'print', index: 0 },
+            { op: 'not', kid: { op: 'true' } },
+          ],
+        },
+        { op: 'name', pattern: 'after', icase: false },
+        { op: 'name', pattern: 'late', icase: false },
+        { op: 'action', kind: 'print0', index: 1 },
+      ],
+    }
+    const cases = [
+      ['early', false, true, []],
+      ['early', true, false, []],
+      ['late', false, true, [0]],
+      ['miss', false, true, [0, 1]],
+    ] as const
+    for (const tree of [plain, bindTree(plain, '')]) {
+      for (const [name, quit, expected, reached] of cases) {
+        const did: Effects = { ...effects(), quit }
+        expect(evaluate(tree, entry({ name }), did)).toBe(expected)
+        expect(did.reached).toEqual(reached)
+      }
+    }
+  })
+
+  it('survives time and prune rewrites', () => {
+    const tree = bindTree(
+      {
+        op: 'or',
+        kids: [
+          { op: 'mtime', lo: 100, hi: null },
+          { op: 'name', pattern: 'first', icase: false },
+          { op: 'name', pattern: 'last', icase: false },
+          { op: 'prune' },
+        ],
+      },
+      '',
+    )
+    const row = entry({ name: 'last', kind: 'd' })
+    const did = effects()
+    expect(evaluate(tree, row, did)).toBe(true)
+    expect(did.deferred).toHaveLength(1)
+    for (const rewritten of [timeTestsFailing(tree), withoutPrune(timeTestsFailing(tree))]) {
+      const checked = effects()
+      expect(evaluate(rewritten, row, checked)).toBe(true)
+      expect(checked.deferred).toEqual([])
+      expect(checked.pruned).toBe(false)
+    }
+  })
+})
 
 // The keys every `-prune` in the tree holds pending.
 describe('size', () => {

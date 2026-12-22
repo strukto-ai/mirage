@@ -15,6 +15,8 @@
 import asyncio
 import logging
 import os
+from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from stat import S_ISLNK
 
@@ -29,14 +31,18 @@ from mirage.core.disk.utils import (
 )
 from mirage.errors.fs import enoent, enotdir
 from mirage.types import DirListing, FileStat, PathSpec
-from mirage.utils.dates import wall_ns
+from mirage.utils.dates import ns_to_iso, wall_ns
 from mirage.utils.key_prefix import raw_path_of
 
 logger = logging.getLogger(__name__)
 
 
 def _row_of(
-    root: Path, entry: os.DirEntry[str], now_ns: int, versioned: bool
+    root: Path,
+    entry: os.DirEntry[str],
+    now_ns: int,
+    versioned: bool,
+    iso: Callable[[int], str],
 ) -> FileStat | None:
     """An entry as ``stat`` answers it, None for one removed during the
     scan or a link the mount hides.
@@ -46,6 +52,7 @@ def _row_of(
         entry (os.DirEntry[str]): the host entry.
         now_ns (int): the wall clock, read before the scan.
         versioned (bool): whether the mount stores folder versions.
+        iso (Callable[[int], str]): the scan's timestamp formatter.
     """
     try:
         st = entry.stat(follow_symlinks=False)
@@ -53,9 +60,9 @@ def _row_of(
         logger.debug("%s left during the scan: %s", entry.path, exc)
         return None
     if not S_ISLNK(st.st_mode):
-        return stat_of(entry.name, st, now_ns, versioned, entry.path)
+        return stat_of(entry.name, st, now_ns, versioned, entry.path, iso)
     target = shown_target(root, Path(entry.path))
-    return None if target is None else link_of(entry.name, st, target)
+    return None if target is None else link_of(entry.name, st, target, iso)
 
 
 def _scan(root: Path, p: Path, versioned: bool) -> DirListing:
@@ -75,10 +82,11 @@ def _scan(root: Path, p: Path, versioned: bool) -> DirListing:
     """
     now_ns = wall_ns()
     version = folder_version(p, now_ns) if versioned else None
+    iso = lru_cache(maxsize=1024)(ns_to_iso)
     rows = [
         row
         for entry in read_entries(p, links=True)
-        if (row := _row_of(root, entry, now_ns, versioned)) is not None
+        if (row := _row_of(root, entry, now_ns, versioned, iso)) is not None
     ]
     rows.sort(key=lambda row: row.name)
     return DirListing(rows, version=version)

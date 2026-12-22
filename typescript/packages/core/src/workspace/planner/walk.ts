@@ -52,7 +52,7 @@ export type WalkCall<R> = (
   remainingDepth?: number,
 ) => Promise<R>
 
-type DirectoryLevel = [Map<string, FileStat>, string[], number | undefined] | null
+type DirectoryLevel = [Map<string, FileStat>, string[] | undefined, number | undefined] | null
 type LevelOutcome = { answer: DirectoryLevel } | { error: unknown }
 
 /** Bind a walk's remaining depth to the directory being listed, alongside its entry limit. */
@@ -632,8 +632,9 @@ function logFailure(outcome: LevelOutcome): void {
  * One level of `path`: each child's stat by its name, and the listing, in the
  * order the answer gives it; null where the read gives way to the walk's own
  * listing. A name only an entry below implies (a link's parent the namespace
- * holds) is listed with no row, so its stat asks the dispatcher. Mirrors
- * Python's `_level`.
+ * holds) is listed with no row, so its stat asks the dispatcher. A level
+ * without implied names lists the keys of its direct rows. Mirrors Python's
+ * `_level`.
  */
 async function level(
   readTree: ReadTree,
@@ -652,13 +653,18 @@ async function level(
   }
   if (found === null) return null
   const rows = new Map<string, FileStat>()
-  const names = new Set<string>()
+  let names: Set<string> | undefined
   for (const [key, row] of found) {
-    const name = key.split('/', 1)[0] ?? key
-    names.add(name)
-    if (name === key) rows.set(name, row)
+    const slash = key.indexOf('/')
+    if (slash < 0) {
+      rows.set(key, row)
+      names?.add(key)
+    } else {
+      names ??= new Set(rows.keys())
+      names.add(key.slice(0, slash))
+    }
   }
-  return [rows, [...names], cutoff(found, limit)]
+  return [rows, names === undefined ? undefined : [...names], cutoff(found, limit)]
 }
 
 /**
@@ -811,8 +817,9 @@ export function treeWalk<D, S>(
         levels.set(virtual, answer)
       }
       if (answer != null) {
+        const [rows, names] = answer
         const base = rstripSlash(virtual) + '/'
-        return answer[1].map((name) => base + name) as D
+        return Array.from(names ?? rows.keys(), (name) => base + name) as D
       }
     }
     return readdir(path, nofollow, limit, remainingDepth)

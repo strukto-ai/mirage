@@ -25,7 +25,9 @@ import type {
   Effects,
   FindEntry,
   Ids,
+  Name,
   NoOwner,
+  Or,
   Owner,
   Path,
   PredNode,
@@ -38,6 +40,7 @@ const logger = getLogger('mirage.core.generic.find_eval')
 
 const ACCESS_BITS = { r: 0o400, w: 0o200, x: 0o100 } as const
 const PERMISSION_BITS = 0o7777
+const NON_LITERAL_CHARACTER = /[^A-Za-z0-9._/-]/
 
 /**
  * The path `-path` and `-regex` read: the entry as `find` prints it under
@@ -46,6 +49,59 @@ const PERMISSION_BITS = 0o7777
 export function shownPath(node: Path | Regex, key: string): string {
   const shown = displayPath(node.prefix ?? '', key)
   return node.root ? respellOne(shown, node.root, node.raw ?? '') : shown
+}
+
+class LiteralOr implements Or {
+  readonly op = 'or'
+  readonly kids: PredNode[]
+  readonly #first: Name | Path
+  readonly #literals: ReadonlySet<string>
+
+  constructor(kids: readonly (Name | Path)[], first: Name | Path) {
+    this.kids = [...kids]
+    this.#first = first
+    this.#literals = new Set(
+      kids.map((kid) => (first.icase === true ? kid.pattern.toLowerCase() : kid.pattern)),
+    )
+  }
+
+  matches(entry: FindEntry): boolean {
+    const first = this.#first
+    const text = first.op === 'path' ? shownPath(first, entry.key) : entry.name
+    return this.#literals.has(first.icase === true ? text.toLowerCase() : text)
+  }
+}
+
+/** Group adjacent literal tests of the same bound subject and case mode. */
+function groupLiteralArms(kids: PredNode[]): Or {
+  const grouped: PredNode[] = []
+  const run: (Name | Path)[] = []
+
+  const flush = (): void => {
+    const first = run[0]
+    if (first !== undefined && run.length > 1) grouped.push(new LiteralOr(run, first))
+    else grouped.push(...run)
+    run.length = 0
+  }
+
+  for (const kid of kids) {
+    if ((kid.op !== 'name' && kid.op !== 'path') || NON_LITERAL_CHARACTER.test(kid.pattern)) {
+      flush()
+      grouped.push(kid)
+      continue
+    }
+    const first = run[0]
+    if (
+      first !== undefined &&
+      (kid.op !== first.op || (kid.icase === true) !== (first.icase === true))
+    )
+      flush()
+    run.push(kid)
+  }
+  flush()
+  const first = grouped[0]
+  if (grouped.length === 1 && first instanceof LiteralOr) return first
+  return { op: 'or', kids: grouped }
 }
 
 function glob(text: string, pattern: string, icase: boolean): boolean {
@@ -206,6 +262,7 @@ export function evaluate(node: PredNode, entry: FindEntry, effects: Effects): bo
       return true
     }
     case 'or': {
+      if (node instanceof LiteralOr && effects.quit !== true) return node.matches(entry)
       const mark = effects.deferred.length
       for (const kid of node.kids) {
         const before = effects.deferred.length
@@ -280,7 +337,7 @@ export function bindTree(node: PredNode, prefix: string, root = '', raw = ''): P
     case 'and':
       return { op: 'and', kids: node.kids.map((kid) => bindTree(kid, prefix, root, raw)) }
     case 'or':
-      return { op: 'or', kids: node.kids.map((kid) => bindTree(kid, prefix, root, raw)) }
+      return groupLiteralArms(node.kids.map((kid) => bindTree(kid, prefix, root, raw)))
     default:
       return node
   }
@@ -393,6 +450,7 @@ export function withoutPrune(node: PredNode): PredNode {
     case 'and':
       return { op: 'and', kids: node.kids.map(withoutPrune) }
     case 'or':
+      if (node instanceof LiteralOr) return node
       return { op: 'or', kids: node.kids.map(withoutPrune) }
     default:
       return node
@@ -411,6 +469,7 @@ export function timeTestsFailing(node: PredNode): PredNode {
     case 'and':
       return { op: 'and', kids: node.kids.map(timeTestsFailing) }
     case 'or':
+      if (node instanceof LiteralOr) return node
       return { op: 'or', kids: node.kids.map(timeTestsFailing) }
     default:
       return node

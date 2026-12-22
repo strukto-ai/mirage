@@ -2669,6 +2669,9 @@ describe('a link at the final name', () => {
         .dispatcher
       const [listed] = await dispatcher.dispatch('readdir', reached)
       expect(listed).toEqual(['/data/d/f.txt'])
+      const names = (await ws.dispatch('readdir', '/data/d')) as string[]
+      names.push('/data/d/output-only')
+      expect(await ws.dispatch('readdir', '/data/d')).toEqual(['/data/d/f.txt'])
     } finally {
       await ws.close()
     }
