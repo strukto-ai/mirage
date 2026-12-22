@@ -62,7 +62,7 @@ export async function copyFrom(
     throw exdev(dst)
   }
   const { CopyObjectCommand } = await loadS3Module(config)
-  const { client, release } = await accessor.borrow(() => createS3Client(config))
+  const client = await createS3Client(config)
   const timer = startOp()
   try {
     await (client as unknown as { send: (cmd: unknown) => Promise<unknown> }).send(
@@ -77,7 +77,7 @@ export async function copyFrom(
     if ((err as { $metadata?: unknown }).$metadata !== undefined) throw exdev(dst)
     throw err
   } finally {
-    release()
+    ;(client as unknown as { destroy?: () => void }).destroy?.()
   }
   settleCopy(dst, DRIVER.vfs, timer)
 }

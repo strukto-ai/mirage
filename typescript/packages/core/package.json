@@ -164,7 +164,7 @@
     "vitest": "^4.1.12"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1147.0",
+    "@aws-sdk/client-s3": "^3.1116.0",
     "@modelcontextprotocol/client": "^2.3.0",
     "@octokit/auth-app": "^8.3.1",
     "@octokit/core": "^7.0.7",

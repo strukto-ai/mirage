@@ -900,6 +900,12 @@
     "DaemonMcpServer": "A Python Session call runs on the workspace runner's loop, so the daemon serves MCP with a subclass whose hop does it, as DaemonRpcServer does for RPC; TypeScript has one loop and hands its tool table to createMirageMcpServer."
    }
   },
+  "accessor/s3": {
+   "typescript_only": {
+    "S3Connections": "The HTTP handler a mount's reads share, which the JavaScript SDK takes apart from its client; Python's session keeps a whole client, connections included.",
+    "BorrowedConnections": "A read's hold on the shared S3Connections and how it lets go; Python's reads enter the session's client as a context manager."
+   }
+  },
   "accessor/mcp": {
    "python_only": {
     "CappedStream": "An httpx2 response hook can replace response.stream only with an AsyncByteStream, so Python's reply cap is a class; TypeScript pipes the fetch body through a TransformStream built inline in replyCap.",
@@ -1027,7 +1033,6 @@
   },
   "core/s3/driver": {
    "typescript_only": {
-    "putOnce": "The JavaScript SDK does not send a stream again, so TypeScript sends one on a connection no other request used; botocore replays the body itself.",
     "isMissingBucket": "TypeScript's isNotFoundError counts any 404, so lostCondition excludes a missing bucket by name; Python's _key_gone reads the same rule off the botocore response."
    }
   },
@@ -1085,23 +1090,15 @@
     "Handed": "Python hands the stats as keyword arguments a backend function declares; TypeScript has no keyword arguments, so they ride in one object."
    }
   },
-  "accessor/s3": {
-   "typescript_only": {
-    "BorrowedClient": "TypeScript counts who is using a mount's client, so it closes after the last one; Python's LoopClientCache keeps one per event loop until the accessor closes.",
-    "CLIENT_ENV": "A TypeScript mount follows AWS variables changed after it was built, as it did when each operation built its client; Python keeps the client it opened.",
-    "SharedClient": "TypeScript counts who is using a mount's client, so it closes after the last one; Python's LoopClientCache keeps one per event loop until the accessor closes.",
-    "clientEnv": "Reads CLIENT_ENV, on a host that may have no process environment."
-   }
-  },
   "core/s3/client": {
    "python_only": {
     "is_key_gone": "Python reads a conditioned request's 404 off the botocore response (status and code) beside is_not_found; TypeScript composes isNotFoundError with isMissingBucket inline in the driver's lostCondition."
    },
    "typescript_only": {
-    "openHttpAgent": "The JavaScript SDK makes its plain HTTP agent on the first request, one for each that runs together; botocore opens its pool with the client.",
-    "copyOf": "Copies the parts of a retry strategy for retryRequestsApart.",
-    "retryRequestsApart": "The JavaScript SDK draws a client's retries from one allowance, sized for one operation; Python leaves retries to botocore.",
-    "discardBody": "Python stops an unread body with the closing_body context manager; TypeScript has no async with, so a reader that gives up on a body calls discardBody, which cancels whichever stream the transport gave."
+    "discardBody": "Python stops an unread body with the closing_body context manager; TypeScript has no async with, so a reader that gives up on a body calls discardBody, which cancels whichever stream the transport gave.",
+    "openHandler": "Makes one JavaScript SDK HTTP handler for openReadConnections; aiobotocore keeps its connector inside the client.",
+    "openReadConnections": "The HTTP handlers a mount's reads share, one that keeps connections and one that does not; Python's session keeps a whole client, whose retries take a new connection.",
+    "isConnectionReset": "Tells openReadConnections to send a read again on a new connection; botocore's retry handler decides that inside the client."
    }
   },
   "runtime/mixin": {

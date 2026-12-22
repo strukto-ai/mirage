@@ -32,7 +32,6 @@ import { objectStat } from '../../object_store/fs/stat.ts'
 import { BATCH_READS, ERROR_CODE } from '../constants.ts'
 import { DRIVER, metaOf, quoted } from '../driver.ts'
 import {
-  createS3Client,
   isConditionLost,
   isDenied,
   isNotFound,
@@ -41,6 +40,7 @@ import {
   discardBody,
   streamToBuffer,
 } from '../client.ts'
+import { openReadClient } from '../read_client.ts'
 
 const logger = getLogger('mirage.core.s3.fs.read')
 
@@ -96,9 +96,9 @@ export async function read(
   }
   const range = rangeHeader(options.offset ?? 0, options.size ?? null)
   if (range !== null) input.Range = range
-  const { client, release } = await accessor.borrow(() => createS3Client(config))
-  const timer = startOp()
+  const { client, release } = await openReadClient(accessor)
   try {
+    const timer = startOp()
     const resp = await (client as unknown as { send(cmd: unknown): Promise<GetResponse> }).send(
       new GetObjectCommand(input),
     )

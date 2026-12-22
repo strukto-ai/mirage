@@ -21,7 +21,6 @@ import type { S3Accessor } from '../../../accessor/s3.ts'
 import { isUnsatisfiableRange, rangeHeader, windowSizes } from '../../../utils/ranges.ts'
 import { getLogger } from '../../../utils/log.ts'
 import {
-  createS3Client,
   discardBody,
   isConditionLost,
   isDenied,
@@ -29,6 +28,7 @@ import {
   loadS3Module,
   s3Key,
 } from '../client.ts'
+import { openReadClient } from '../read_client.ts'
 import { LAST_WINDOW, PREFETCH_WINDOW } from '../constants.ts'
 import { fpRevFromS3Response, read, total } from './read.ts'
 import { eacces, enoent, fsError, StaleReadError } from '../../../errors/fs.ts'
@@ -142,12 +142,6 @@ export async function* readStream(
 
   const { config } = accessor
   const { GetObjectCommand } = await loadS3Module(config)
-  const { client, release } = await accessor.borrow(() => createS3Client(config))
-  const send = (
-    client as unknown as {
-      send: (cmd: unknown, options?: { abortSignal?: AbortSignal }) => Promise<GetAnswer>
-    }
-  ).send.bind(client)
   const presigned = config.presignedUrlProvider !== undefined
   const drain = consumeAll && !presigned
   const ranged = !drain && !presigned
@@ -156,7 +150,8 @@ export async function* readStream(
   const asked: Record<string, unknown> = { Bucket: config.bucket, Key: s3Key(rawPath, config) }
   if (pinnedRevision !== null) asked.VersionId = pinnedRevision
   const ask = (offset: number | null, size: number, signal?: AbortSignal): Promise<GetAnswer> =>
-    send(
+    send.call(
+      client,
       new GetObjectCommand(
         offset === null ? asked : { ...asked, Range: rangeHeader(offset, size) ?? undefined },
       ),
@@ -167,6 +162,10 @@ export async function* readStream(
   let length = sizes.next().value
   let ahead: Promise<GetAnswer> | null = null
   let abortAhead = new AbortController()
+  const { client, release } = await openReadClient(accessor)
+  const { send } = client as unknown as {
+    send: (cmd: unknown, options?: { abortSignal?: AbortSignal }) => Promise<GetAnswer>
+  }
   try {
     let answer: GetAnswer
     try {

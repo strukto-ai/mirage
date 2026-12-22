@@ -45,7 +45,7 @@ export async function checksum(
   if (algorithm !== 'md5') return null
   const { config } = accessor
   const { HeadObjectCommand } = await loadS3Module(config)
-  const { client, release } = await accessor.borrow(() => createS3Client(config))
+  const client = await createS3Client(config)
   const input: Record<string, unknown> = {
     Bucket: config.bucket,
     Key: s3Key(rawPathOf(path), config),
@@ -68,7 +68,7 @@ export async function checksum(
     if (isDenied(err)) throw eacces(path)
     throw err
   } finally {
-    release()
+    ;(client as unknown as { destroy?: () => void }).destroy?.()
   }
   const sse = resp.ServerSideEncryption ?? null
   if ((resp.SSECustomerAlgorithm ?? null) !== null) return null

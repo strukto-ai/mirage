@@ -17,6 +17,7 @@ import { DEFAULT_TIMEOUT } from '../api/constants.ts'
 import type { S3Client } from '@aws-sdk/client-s3'
 import { missingPeer } from '../../utils/optional_peer.ts'
 import * as kp from '../../utils/key_prefix.ts'
+import type { S3Connections } from '../../accessor/s3.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import type { S3Module } from './types.ts'
 import { CONDITION_LOST_CODES, DENIED_CODES } from './constants.ts'
@@ -26,47 +27,6 @@ export function s3Key(path: string, config: S3Config): string {
 }
 
 let cachedModule: Promise<S3Module> | null = null
-
-function copyOf<T extends object>(value: T): T {
-  return Object.assign(Object.create(Object.getPrototypeOf(value) as object) as T, value)
-}
-
-/**
- * Give each request the retries a client of its own would have. The SDK draws
- * a client's retries from one allowance, and in adaptive mode one rate, which
- * many throttled requests at once would use up. The client's own strategy is
- * only copied, so it stays as the SDK made it.
- */
-function retryRequestsApart(client: S3Client): void {
-  const { config } = client
-  const shared = config.retryStrategy
-  config.retryStrategy = async () => {
-    const strategy = copyOf(await shared())
-    for (const [name, part] of Object.entries(strategy)) {
-      if (typeof part === 'object' && part !== null)
-        Object.assign(strategy, { [name]: copyOf(part as object) })
-    }
-    return strategy
-  }
-}
-
-/**
- * Have the SDK make its plain HTTP agent now, by handing it a request that is
- * already aborted, so nothing is sent. Otherwise each of the first requests
- * running together makes one, and `destroy()` closes only the last.
- */
-async function openHttpAgent(client: S3Client): Promise<void> {
-  const request = { protocol: 'http:', method: 'GET', path: '/', headers: {} }
-  try {
-    await client.config.requestHandler.handle(request as never, {
-      abortSignal: AbortSignal.abort(),
-    })
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') return
-    client.destroy()
-    throw err
-  }
-}
 
 /**
  * Load the S3 "command module" (GetObjectCommand etc.). When `config`
@@ -92,7 +52,11 @@ export async function loadS3Module(config?: S3Config): Promise<S3Module> {
   return cachedModule
 }
 
-export async function createS3Client(config: S3Config): Promise<S3Client> {
+/** @param connections send over these rather than ones the client opens. */
+export async function createS3Client(
+  config: S3Config,
+  connections?: S3Connections,
+): Promise<S3Client> {
   if (config.presignedUrlProvider !== undefined) {
     const { createBrowserS3Client } = await import('./client_browser.ts')
     return createBrowserS3Client(config) as unknown as S3Client
@@ -114,18 +78,64 @@ export async function createS3Client(config: S3Config): Promise<S3Client> {
       ...(config.sessionToken !== undefined ? { sessionToken: config.sessionToken } : {}),
     }
   }
-  options.requestHandler = {
+  options.requestHandler = connections ?? {
     connectionTimeout: (config.timeout ?? DEFAULT_TIMEOUT) * 1000,
     requestTimeout: (config.timeout ?? DEFAULT_TIMEOUT) * 1000,
-    // Operations share a client, and each may hold a connection open.
-    ...(config.httpAgentProvider !== undefined
-      ? await config.httpAgentProvider()
-      : { httpAgent: { maxSockets: Infinity }, httpsAgent: { maxSockets: Infinity } }),
+    ...(config.httpAgentProvider !== undefined ? await config.httpAgentProvider() : {}),
   }
-  const client = new mod.S3Client(options)
-  retryRequestsApart(client)
-  await openHttpAgent(client)
-  return client
+  return new mod.S3Client(options)
+}
+
+/**
+ * The SDK's HTTP handler with `agent` settings of its own. It makes its plain
+ * HTTP agent on the first request, one for each that runs together, and closes
+ * only the last; a request already aborted has it made now and sends nothing.
+ */
+async function openHandler(config: S3Config, agent: object): Promise<S3Connections> {
+  const client = await createS3Client({
+    ...config,
+    httpAgentProvider: () => ({ httpAgent: agent, httpsAgent: agent }),
+  })
+  const handler = client.config.requestHandler as S3Connections
+  try {
+    await handler.handle({ protocol: 'http:' } as never, { abortSignal: AbortSignal.abort() })
+  } catch (err) {
+    if (!(err instanceof Error && err.name === 'AbortError')) throw err
+  }
+  return handler
+}
+
+/** Whether a connection ended before its request was answered. */
+function isConnectionReset(err: unknown): boolean {
+  const { code } = err as { code?: string }
+  return code === 'ECONNRESET' || code === 'EPIPE'
+}
+
+/**
+ * Connections that reads share. A server may close a kept one just as a read
+ * takes it, so a read that finds its connection reset goes out once more on a
+ * new one, which is not kept.
+ */
+export async function openReadConnections(config: S3Config): Promise<S3Connections> {
+  const [kept, fresh] = await Promise.all([
+    openHandler(config, { keepAlive: true, maxSockets: Infinity }),
+    openHandler(config, { keepAlive: false, maxSockets: Infinity }),
+  ])
+  return {
+    ...(kept.metadata === undefined ? {} : { metadata: kept.metadata }),
+    async handle(request: Parameters<S3Connections['handle']>[0], options) {
+      try {
+        return await kept.handle(request, options)
+      } catch (err) {
+        if (!isConnectionReset(err)) throw err
+        return fresh.handle(request, options)
+      }
+    },
+    destroy() {
+      kept.destroy()
+      fresh.destroy()
+    },
+  }
 }
 
 export function isNotFound(err: unknown): boolean {

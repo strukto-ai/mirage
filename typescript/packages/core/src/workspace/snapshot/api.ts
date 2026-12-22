@@ -47,12 +47,7 @@ export async function snapshot(
     return writeSnapshotTar(manifest, blobs)
   })
   if (target !== undefined && options.s3 !== undefined && typeof tar !== 'number') {
-    const accessor = new S3Accessor(options.s3)
-    try {
-      await writeObject(accessor, keyPath(target), tar)
-    } finally {
-      await accessor.close()
-    }
+    await writeObject(new S3Accessor(options.s3), keyPath(target), tar)
   }
   return tar
 }

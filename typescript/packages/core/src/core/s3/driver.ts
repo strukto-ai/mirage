@@ -102,12 +102,12 @@ function keyPrefixOf(accessor: S3Accessor): string {
 async function connect(accessor: S3Accessor): Promise<ObjectStoreConnection<S3Conn>> {
   const { config } = accessor
   const mod = await loadS3Module(config)
-  const { client, release } = await accessor.borrow(() => createS3Client(config))
+  const client = await createS3Client(config)
   const send = (client as unknown as S3SendClient).send.bind(client)
   return {
     conn: { send, mod, config },
     close: () => {
-      release()
+      ;(client as unknown as { destroy?: () => void }).destroy?.()
       return Promise.resolve()
     },
   }
@@ -354,26 +354,6 @@ async function putIf(
   }
 }
 
-/**
- * `putIf` on a client of its own. The SDK does not send a stream again, so a
- * kept connection that turned out closed would fail the upload.
- */
-async function putOnce(
-  conn: S3Conn,
-  key: string,
-  data: Blob | AsyncIterable<Uint8Array>,
-  cond: WriteCondition,
-  size: number,
-): Promise<ObjectMeta> {
-  const client = await createS3Client(conn.config)
-  const own = client as unknown as S3SendClient & { destroy?: () => void }
-  try {
-    return await putIf({ ...conn, send: own.send.bind(own) }, key, data, cond, size)
-  } finally {
-    own.destroy?.()
-  }
-}
-
 async function putStream(
   conn: S3Conn,
   key: string,
@@ -392,9 +372,7 @@ async function putStream(
       const body = await spool.body(
         conn.config.presignedUrlProvider === undefined ? 'sdk' : 'fetch',
       )
-      return body instanceof Uint8Array
-        ? await putIf(conn, key, body, cond)
-        : await putOnce(conn, key, body, cond, spool.size)
+      return await putIf(conn, key, body, cond, spool.size)
     } finally {
       await spool.close()
     }

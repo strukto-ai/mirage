@@ -46,9 +46,12 @@ vi.mock('../client.ts', async (importOriginal) => {
         ? actual.loadS3Module(config)
         : Promise.resolve({ GetObjectCommand: Command }),
     createS3Client: (config: S3Config) =>
-      fake.send === null
-        ? actual.createS3Client(config)
-        : Promise.resolve({ send: fake.send, destroy: () => (fake.destroyed += 1) }),
+      fake.send === null ? actual.createS3Client(config) : Promise.resolve({ send: fake.send }),
+    openReadConnections: () =>
+      Promise.resolve({
+        handle: () => Promise.reject(new Error('no store')),
+        destroy: () => (fake.destroyed += 1),
+      }),
   }
 })
 
@@ -534,7 +537,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     expect(stalled?.aborted).toBe(true)
   })
 
-  it('lets its client go when a window asked ahead cannot be cancelled', async () => {
+  it('lets its connections go when a window asked ahead cannot be cancelled', async () => {
     const store = new RangedStore(new Uint8Array(8 * MIB).fill(4))
     const accessor = sdkAccessor(store)
     fake.send = (cmd) =>
@@ -549,6 +552,7 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
       read += next.value.byteLength
     }
     await expect(source.return?.(undefined)).rejects.toThrow('errored body')
+    expect(fake.destroyed).toBe(0)
     await accessor.close()
     expect(fake.destroyed).toBe(1)
   })

@@ -17,107 +17,18 @@ import { currentRequest } from '../io/web/request.ts'
 import type { S3Config } from '../vfs/s3/config.ts'
 import { Accessor } from './base.ts'
 
-/** The variables the SDK reads to sign, address, check and retry a client's requests. */
-const CLIENT_ENV = [
-  'AWS_ACCESS_KEY_ID',
-  'AWS_SECRET_ACCESS_KEY',
-  'AWS_SESSION_TOKEN',
-  'AWS_CREDENTIAL_EXPIRATION',
-  'AWS_CREDENTIAL_SCOPE',
-  'AWS_ACCOUNT_ID',
-  'AWS_PROFILE',
-  'AWS_SHARED_CREDENTIALS_FILE',
-  'AWS_CONFIG_FILE',
-  'AWS_LOGIN_CACHE_DIRECTORY',
-  'AWS_ROLE_ARN',
-  'AWS_ROLE_SESSION_NAME',
-  'AWS_WEB_IDENTITY_TOKEN_FILE',
-  'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
-  'AWS_CONTAINER_CREDENTIALS_FULL_URI',
-  'AWS_CONTAINER_AUTHORIZATION_TOKEN',
-  'AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE',
-  'AWS_EC2_METADATA_DISABLED',
-  'AWS_EC2_METADATA_V1_DISABLED',
-  'AWS_EC2_METADATA_SERVICE_ENDPOINT',
-  'AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE',
-  'AWS_REGION',
-  'AWS_ENDPOINT_URL',
-  'AWS_ENDPOINT_URL_S3',
-  'AWS_IGNORE_CONFIGURED_ENDPOINT_URLS',
-  'AWS_ACCOUNT_ID_ENDPOINT_MODE',
-  'AWS_USE_FIPS_ENDPOINT',
-  'AWS_USE_DUALSTACK_ENDPOINT',
-  'AWS_S3_USE_ARN_REGION',
-  'AWS_S3_DISABLE_EXPRESS_SESSION_AUTH',
-  'AWS_S3_DISABLE_MULTIREGION_ACCESS_POINTS',
-  'AWS_AUTH_SCHEME_PREFERENCE',
-  'AWS_SIGV4A_SIGNING_REGION_SET',
-  'AWS_DISABLE_CLOCK_SKEW_CORRECTION',
-  'AWS_REQUEST_CHECKSUM_CALCULATION',
-  'AWS_RESPONSE_CHECKSUM_VALIDATION',
-  'AWS_DEFAULTS_MODE',
-  'AWS_RETRY_MODE',
-  'AWS_MAX_ATTEMPTS',
-] as const
+/** What an SDK client sends its requests over. */
+export type S3Connections = S3Client['config']['requestHandler'] & { destroy(): void }
 
-function clientEnv(): (string | undefined)[] {
-  const env =
-    (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
-  return CLIENT_ENV.map((name) => env[name])
-}
-
-/** One client, destroyed once it is let go and its last borrower is done. */
-class SharedClient {
-  private readonly env = clientEnv()
-  private readonly opening: Promise<S3Client>
-  private opened: Partial<S3Client> | null = null
-  private borrowers = 0
-  private kept = true
-
-  constructor(open: () => Promise<S3Client>) {
-    this.opening = open()
-  }
-
-  /** Whether a client opened now would sign and send as this one does. */
-  isCurrent(): boolean {
-    return clientEnv().every((value, i) => value === this.env[i])
-  }
-
-  /** Counted before the client opens, so letting go meanwhile strands none. */
-  async borrow(): Promise<BorrowedClient> {
-    this.borrowers += 1
-    const client = await this.opening
-    this.opened = client
-    let held = true
-    return {
-      client,
-      release: () => {
-        if (!held) return
-        held = false
-        this.borrowers -= 1
-        this.destroyUnused()
-      },
-    }
-  }
-
-  letGo(): void {
-    this.kept = false
-    this.destroyUnused()
-  }
-
-  private destroyUnused(): void {
-    if (!this.kept && this.borrowers === 0) this.opened?.destroy?.()
-  }
-}
-
-export interface BorrowedClient {
-  readonly client: S3Client
+export interface BorrowedConnections {
+  readonly connections: S3Connections
   readonly release: () => void
 }
 
 export class S3Accessor extends Accessor {
   readonly config: S3Config
-  private shared: SharedClient | null = null
+  private connections: Promise<S3Connections> | null = null
+  private borrowers = 0
   private closed = false
 
   constructor(config: S3Config) {
@@ -126,39 +37,42 @@ export class S3Accessor extends Accessor {
   }
 
   /**
-   * The mount's client, so operations reuse its connections; release it when
-   * done. `open` runs only when there is none to share. An operation gets a
-   * client of its own once the accessor is closed, and inside an incoming
-   * request, whose sockets an edge runtime does not carry to the next one.
-   *
-   * The driver passes `open`, as building a client is a layer above this one.
+   * The connections this mount's reads share, to release when done; `open`
+   * makes them for the first. Null once the accessor is closed, and inside an
+   * incoming request, whose sockets an edge runtime does not carry to the next.
    */
-  async borrow(open: () => Promise<S3Client>): Promise<BorrowedClient> {
-    if (this.closed || currentRequest() !== null) {
-      const own = new SharedClient(open)
-      const borrowed = own.borrow()
-      own.letGo()
-      return borrowed
+  async borrowConnections(open: () => Promise<S3Connections>): Promise<BorrowedConnections | null> {
+    if (this.closed || currentRequest() !== null) return null
+    const opening = (this.connections ??= open())
+    this.borrowers += 1
+    let held = true
+    const release = (): void => {
+      if (!held) return
+      held = false
+      this.borrowers -= 1
+      this.destroyUnused()
     }
-    if (this.shared?.isCurrent() === false) this.letGo()
-    const shared = (this.shared ??= new SharedClient(open))
     try {
-      return await shared.borrow()
+      return { connections: await opening, release }
     } catch (err) {
-      if (this.shared === shared) this.shared = null
+      if (this.connections === opening) this.connections = null
+      release()
       throw err
     }
   }
 
-  /** Let the client go; the last operation under way destroys it. */
+  /** Close the connections, once the last read under way is done with them. */
   override close(): Promise<void> {
     this.closed = true
-    this.letGo()
+    this.destroyUnused()
     return Promise.resolve()
   }
 
-  private letGo(): void {
-    this.shared?.letGo()
-    this.shared = null
+  private destroyUnused(): void {
+    if (!this.closed || this.borrowers > 0) return
+    void this.connections?.then((connections) => {
+      connections.destroy()
+    })
+    this.connections = null
   }
 }
