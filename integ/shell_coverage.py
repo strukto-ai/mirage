@@ -1,6 +1,7 @@
 """Measure shell coverage using only the shared RAM integration battery.
 
-Run after building core/node: python integ/shell_coverage.py [--measure].
+Run after building core/node with MIRAGE_UNBUNDLED_NODE=1:
+python integ/shell_coverage.py [--measure].
 Unit-test data is never loaded. Both hosts must finish the strict battery before
 fresh statement and branch reports are compared with shell_coverage.json.
 The two hosts' batteries run at once, each into its own log, printed whole
