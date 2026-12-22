@@ -1,0 +1,581 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { execFileSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import * as esbuild from 'esbuild'
+import ts from 'typescript'
+import { describe, expect, it } from 'vitest'
+
+const NODE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const TS_ROOT = resolve(NODE_ROOT, '..', '..')
+const CORE_ROOT = resolve(NODE_ROOT, '..', 'core')
+const CLI_ROOT = resolve(NODE_ROOT, '..', 'cli')
+const SERVER_ROOT = resolve(NODE_ROOT, '..', 'server')
+const CORE_NODE = join(CORE_ROOT, 'dist-node')
+const CORE_DIST = join(CORE_ROOT, 'dist')
+const NODE_DIST = join(NODE_ROOT, 'dist')
+const HAS_BUILT_DIST =
+  existsSync(join(NODE_DIST, 'index.js')) &&
+  existsSync(join(CORE_NODE, 'index.js')) &&
+  existsSync(join(CORE_DIST, 'index.js'))
+
+// Matches both formatted (`from '...'`) and minified (`from"..."`, `import"..."`, `import("...")`) relative specs.
+const REL_IMPORT_RE = /(?:from\s*|import\s*\(\s*|import\s+)['"](\.[^'"]+)['"]/g
+const STATIC_IMPORT_RE = /(?:from|import)\s*['"]([^'"]+)['"]/g
+const REQUIRE_PACKAGED_DIST = process.env.MIRAGE_REQUIRE_PACKAGED_DIST === '1'
+
+function runNodeJson(script: string, cwd = NODE_ROOT): unknown {
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  })
+  return JSON.parse(out) as unknown
+}
+
+function listFiles(dir: string, skipDir?: string, suffix = '.js'): string[] {
+  const out: string[] = []
+  function walk(cur: string): void {
+    for (const entry of readdirSync(cur, { withFileTypes: true })) {
+      const full = join(cur, entry.name)
+      if (entry.isDirectory()) {
+        if (skipDir !== undefined && full === skipDir) continue
+        walk(full)
+      } else if (entry.name.endsWith(suffix)) {
+        out.push(full)
+      }
+    }
+  }
+  walk(dir)
+  return out.sort()
+}
+
+function measureClosure(
+  specs: string[],
+  rootMarker: string,
+): {
+  files: number
+  bytes: number
+  urls: string[]
+} {
+  return runNodeJson(`
+    import { registerHooks } from 'node:module'
+    import { statSync } from 'node:fs'
+    import { fileURLToPath } from 'node:url'
+    const seen = new Set()
+    registerHooks({
+      load(url, ctx, nextLoad) {
+        seen.add(url)
+        return nextLoad(url, ctx)
+      },
+    })
+    for (const s of ${JSON.stringify(specs)}) {
+      await import(s)
+    }
+    const matched = [...seen].filter((u) => u.startsWith('file://') && u.includes(${JSON.stringify(rootMarker)}))
+    let bytes = 0
+    for (const u of matched) bytes += statSync(fileURLToPath(u)).size
+    console.log(JSON.stringify({ files: matched.length, bytes, urls: [...seen] }))
+  `) as { files: number; bytes: number; urls: string[] }
+}
+
+function assertPureAscii(filePath: string): void {
+  const buf = readFileSync(filePath)
+  for (let i = 0; i < buf.length; i += 1) {
+    const byte = buf[i] ?? 0
+    if (byte > 0x7f) {
+      throw new Error(
+        `${filePath} has non-ASCII byte 0x${byte.toString(16)} at offset ${String(i)}`,
+      )
+    }
+  }
+}
+
+describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM packaging', () => {
+  it('preserves canonical class identity across root, node, core, and server subpaths', () => {
+    const result = runNodeJson(`
+      import { readFileSync } from 'node:fs'
+      const pkg = JSON.parse(readFileSync(${JSON.stringify(join(NODE_ROOT, 'package.json'))}, 'utf8'))
+      const root = await import('@struktoai/mirage-node')
+      const wsSub = await import('@struktoai/mirage-node/workspace')
+      const s3Sub = await import('@struktoai/mirage-node/vfs/s3/s3')
+      const diskSub = await import('@struktoai/mirage-node/vfs/disk/disk')
+      const coreRoot = await import('@struktoai/mirage-core')
+      const coreRam = await import('@struktoai/mirage-core/vfs/ram/ram')
+      const coreBase = await import('@struktoai/mirage-core/vfs/base')
+      const coreParse = await import('@struktoai/mirage-core/shell/parse')
+      const coreTypes = await import('@struktoai/mirage-core/types')
+      const corePolicyErrors = await import('@struktoai/mirage-core/policy/errors')
+      const nodeVersion = await import('@struktoai/mirage-node/version')
+      const redisExec = await import('@struktoai/mirage-node/execution/redis')
+      const redisNs = await import('@struktoai/mirage-node/workspace/mount/namespace/redis')
+      const serverErrors = await import('@struktoai/mirage-server/errors')
+
+      const ram = new root.RAMVFS()
+      const ws = new root.Workspace({ '/work': [ram, root.MountMode.EXEC] })
+      await ws.vfs.write('/work/a', 'hello')
+      const echoed = await ws.shell('echo ok')
+      await ws.vfs.write('/work/b', 'world')
+      const diffed = await ws.shell('diff -u /work/a /work/b')
+      await ws.close()
+
+      console.log(JSON.stringify({
+        identical: {
+          Workspace: root.Workspace === wsSub.Workspace,
+          S3VFS: root.S3VFS === s3Sub.S3VFS,
+          DiskVFS: root.DiskVFS === diskSub.DiskVFS,
+          RAMVFS_core: root.RAMVFS === coreRoot.RAMVFS,
+          RAMVFS_sub: root.RAMVFS === coreRam.RAMVFS,
+          BaseVFS_core: root.BaseVFS === coreRoot.BaseVFS,
+          BaseVFS_sub: root.BaseVFS === coreBase.BaseVFS,
+          PathSpec: root.PathSpec === coreRoot.PathSpec && root.PathSpec === coreTypes.PathSpec,
+          MountMode: root.MountMode === coreTypes.MountMode,
+          PolicyDenied: root.PolicyDenied === corePolicyErrors.PolicyDenied,
+          ServerInstanceOfPolicyDenied:
+            serverErrors.fsError(new root.PolicyDenied('denied', '/work/a')).code === 'policy_refused',
+        },
+        versionMatch: nodeVersion.VERSION === pkg.version,
+        echoStdout: echoed.stdoutText,
+        echoExit: echoed.exitCode,
+        diffExit: diffed.exitCode,
+        parsedType: typeof coreParse.parse('echo ok'),
+        luaNonEmpty:
+          redisExec.LEASE_SCRIPT.length > 0 &&
+          redisExec.PID_SCRIPT.length > 0 &&
+          redisExec.HISTORY_SCRIPT.length > 0 &&
+          redisNs.CAS_SCRIPT.length > 0,
+        instanceOfBase: ram instanceof coreBase.BaseVFS,
+        instanceOfRam: ram instanceof coreRam.RAMVFS,
+      }))
+    `) as {
+      identical: Record<string, boolean>
+      versionMatch: boolean
+      echoStdout: string
+      echoExit: number
+      diffExit: number
+      parsedType: string
+      luaNonEmpty: boolean
+      instanceOfBase: boolean
+      instanceOfRam: boolean
+    }
+
+    for (const [key, val] of Object.entries(result.identical)) {
+      expect(val, `identity check failed for ${key}`).toBe(true)
+    }
+    expect(result.versionMatch).toBe(true)
+    expect(result.echoExit).toBe(0)
+    expect(result.echoStdout).toBe('ok\n')
+    expect(result.diffExit).toBe(1)
+    expect(result.parsedType).toBe('object')
+    expect(result.luaNonEmpty).toBe(true)
+    expect(result.instanceOfBase).toBe(true)
+    expect(result.instanceOfRam).toBe(true)
+  }, 60_000)
+
+  it('orders package exports conditions cleanly (types -> workerd -> browser -> node -> import)', () => {
+    const corePkg = JSON.parse(readFileSync(join(CORE_ROOT, 'package.json'), 'utf8')) as {
+      exports: Record<string, string | Record<string, unknown>>
+    }
+    const expectedOrder = ['types', 'workerd', 'browser', 'node', 'import']
+    for (const [subpath, target] of Object.entries(corePkg.exports)) {
+      if (typeof target === 'string') continue
+      expect(Object.keys(target), `bad condition order for ${subpath}`).toEqual(expectedOrder)
+      expect(target.node, `node condition should be import-only for ${subpath}`).toEqual({
+        import: expect.stringMatching(/^\.\/dist(-node|\/generated)\/.*\.js$/) as unknown,
+      })
+    }
+  })
+
+  it('matches tsc exports and .name across core/dist and core/dist-node with zero TDZ', () => {
+    const workerOnly = new Set(['runtime/python/pyodide/worker.js', 'runtime/wasm/worker.js'])
+    const rels = listFiles(CORE_NODE, join(CORE_NODE, '_chunks'))
+      .map((f) => f.slice(CORE_NODE.length + 1))
+      .filter((rel) => existsSync(join(CORE_DIST, rel)) && !workerOnly.has(rel))
+
+    expect(rels.length).toBeGreaterThan(2000)
+
+    const report = runNodeJson(`
+      import { pathToFileURL } from 'node:url'
+      const coreDist = ${JSON.stringify(CORE_DIST)}
+      const coreNode = ${JSON.stringify(CORE_NODE)}
+      const rels = ${JSON.stringify(rels)}
+      const exportMismatches = []
+      const nameMismatches = []
+      const tdzErrors = []
+
+      // Import both trees in one process so module exports and .name can be compared directly.
+      for (const rel of rels) {
+        try {
+          const [a, b] = await Promise.all([
+            import(pathToFileURL(coreDist + '/' + rel).href),
+            import(pathToFileURL(coreNode + '/' + rel).href),
+          ])
+          const ka = Object.keys(a).sort()
+          const kb = Object.keys(b).sort()
+          if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i])) {
+            exportMismatches.push(rel + ': tsc=' + ka.join(',') + ' node=' + kb.join(','))
+            continue
+          }
+          for (const k of ka) {
+            if (typeof a[k] === 'function' && typeof b[k] === 'function' && a[k].name !== b[k].name) {
+              nameMismatches.push(rel + '#' + k + ': tsc=' + JSON.stringify(a[k].name) + ' node=' + JSON.stringify(b[k].name))
+            }
+          }
+        } catch (err) {
+          tdzErrors.push(rel + ': ' + (err instanceof Error ? err.message : String(err)))
+        }
+      }
+      console.log(JSON.stringify({ exportMismatches, nameMismatches, tdzErrors, checked: rels.length }))
+    `) as {
+      exportMismatches: string[]
+      nameMismatches: string[]
+      tdzErrors: string[]
+      checked: number
+    }
+
+    expect(report.tdzErrors).toEqual([])
+    expect(report.exportMismatches).toEqual([])
+    expect(report.nameMismatches).toEqual([])
+    expect(report.checked).toBe(rels.length)
+  }, 120_000)
+
+  it('keeps lazy Wasm loaders and node secrets unloaded on root import', () => {
+    const urls = runNodeJson(`
+      import { registerHooks } from 'node:module'
+      const seen = []
+      registerHooks({
+        load(url, ctx, nextLoad) {
+          seen.push(url)
+          return nextLoad(url, ctx)
+        },
+      })
+      await import('@struktoai/mirage-node')
+      console.log(JSON.stringify(seen))
+    `) as string[]
+
+    const forbidden = [
+      '/generated/mirage_ast_grep.node.js',
+      '/generated/mirage_gh.node.js',
+      '/generated/mirage_pdf.node.js',
+      '/generated/mirage_office_catalog.node.js',
+      '/secrets/aws.js',
+      '/secrets/dotenv.js',
+      '/secrets/env.js',
+      '/secrets/onepassword.js',
+    ]
+    for (const frag of forbidden) {
+      expect(
+        urls.some((u) => u.includes(frag)),
+        `unexpected eager load: ${frag}`,
+      ).toBe(false)
+    }
+    expect(urls.some((u) => u.includes('/packages/core/dist-node/_chunks/eager.js'))).toBe(true)
+    expect(urls.some((u) => u.includes('/packages/node/dist/_chunks/eager.js'))).toBe(true)
+  }, 60_000)
+
+  it('keeps curated narrow subpaths isolated from eager chunks and optional deps', () => {
+    const cases: { spec: string; rootMarker: string; maxBytes: number; forbid: string[] }[] = [
+      {
+        spec: '@struktoai/mirage-core/shell/parse',
+        rootMarker: '/packages/core/dist-node/',
+        maxBytes: 300 * 1024,
+        forbid: ['/_chunks/', '/node_modules/zod/', '/generated/mirage_rs.'],
+      },
+      {
+        spec: '@struktoai/mirage-core/utils/yaml',
+        rootMarker: '/packages/core/dist-node/',
+        maxBytes: 16 * 1024,
+        forbid: ['/_chunks/', '/node_modules/zod/', '/generated/mirage_'],
+      },
+      {
+        spec: '@struktoai/mirage-node/version',
+        rootMarker: '/packages/node/dist/',
+        maxBytes: 4 * 1024,
+        forbid: ['/_chunks/', '/node_modules/zod/', '/generated/mirage_'],
+      },
+    ]
+    for (const { spec, rootMarker, maxBytes, forbid } of cases) {
+      const res = measureClosure([spec], rootMarker)
+      expect(res.files, `${spec} measured zero files`).toBeGreaterThan(0)
+      expect(res.bytes, `${spec} exceeded ${String(maxBytes)} bytes`).toBeLessThan(maxBytes)
+      for (const frag of forbid) {
+        expect(
+          res.urls.filter((u) => u.includes(frag)),
+          `${spec} unexpectedly loaded ${frag}`,
+        ).toEqual([])
+      }
+    }
+  }, 60_000)
+
+  it('keeps CLI static and lazy core closures lean without pulling zod, Wasm, or eager chunks', () => {
+    const hasCli =
+      existsSync(join(CLI_ROOT, 'dist/bin/mirage.js')) &&
+      existsSync(join(CLI_ROOT, 'dist/bin/mirage-bash.js'))
+    if (!hasCli) {
+      if (REQUIRE_PACKAGED_DIST) {
+        throw new Error('packages/cli/dist is required when MIRAGE_REQUIRE_PACKAGED_DIST=1')
+      }
+      return
+    }
+
+    const serverPkg = JSON.parse(readFileSync(join(SERVER_ROOT, 'package.json'), 'utf8')) as {
+      exports: Record<string, string | { import: string }>
+    }
+
+    function walkCoreSpecifiers(entries: string[]): string[] {
+      const seenFiles = new Set<string>()
+      const coreSpecs = new Set<string>()
+      const queue = [...entries]
+
+      while (queue.length > 0) {
+        const cur = queue.pop() ?? ''
+        if (cur === '' || seenFiles.has(cur) || !existsSync(cur)) continue
+        seenFiles.add(cur)
+        const text = readFileSync(cur, 'utf8')
+        for (const match of text.matchAll(STATIC_IMPORT_RE)) {
+          const spec = match[1] ?? ''
+          if (spec.startsWith('@struktoai/mirage-core/')) {
+            coreSpecs.add(spec)
+          } else if (spec.startsWith('@struktoai/mirage-server/')) {
+            const key = '.' + spec.slice('@struktoai/mirage-server'.length)
+            const target = serverPkg.exports[key]
+            const rel = typeof target === 'string' ? target : target?.import
+            if (rel !== undefined) queue.push(resolve(SERVER_ROOT, rel))
+          } else if (spec.startsWith('.')) {
+            queue.push(resolve(dirname(cur), spec))
+          }
+        }
+      }
+      return [...coreSpecs].sort()
+    }
+
+    const checkNoBad = (urls: string[], label: string): void => {
+      const bad = urls.filter(
+        (u) =>
+          u.includes('/node_modules/zod/') ||
+          u.includes('/generated/mirage_') ||
+          u.includes('/_chunks/'),
+      )
+      expect(bad, `${label} pulled forbidden modules`).toEqual([])
+    }
+
+    const staticSpecs = walkCoreSpecifiers([
+      join(CLI_ROOT, 'dist/bin/mirage.js'),
+      join(CLI_ROOT, 'dist/bin/mirage-bash.js'),
+    ])
+    expect(staticSpecs.length).toBeGreaterThan(0)
+
+    const staticRes = measureClosure(staticSpecs, '/packages/core/dist-node/')
+    expect(staticRes.files).toBeGreaterThan(0)
+    checkNoBad(staticRes.urls, 'CLI static closure')
+    expect(staticRes.bytes).toBeLessThan(80 * 1024)
+
+    const cliDistEntries = readdirSync(join(CLI_ROOT, 'dist'))
+    const streamChunk = cliDistEntries.find((n) => /^stream-.*\.js$/.test(n)) ?? 'stream.js'
+    const sshHttpChunk = cliDistEntries.find((n) => /^ssh_http-.*\.js$/.test(n)) ?? 'ssh_http.js'
+    expect(existsSync(join(CLI_ROOT, 'dist', streamChunk))).toBe(true)
+    expect(existsSync(join(CLI_ROOT, 'dist', sshHttpChunk))).toBe(true)
+    const streamSpecs = walkCoreSpecifiers([join(CLI_ROOT, 'dist', streamChunk)])
+    const sshHttpSpecs = walkCoreSpecifiers([join(CLI_ROOT, 'dist', sshHttpChunk)])
+    const yamlRes = measureClosure(
+      ['@struktoai/mirage-core/utils/yaml'],
+      '/packages/core/dist-node/',
+    )
+    expect(yamlRes.files).toBeGreaterThan(0)
+    checkNoBad(yamlRes.urls, 'core utils/yaml')
+    const nodeYamlRes = measureClosure(
+      ['@struktoai/mirage-node/utils/yaml'],
+      '/packages/node/dist/',
+    )
+    expect(nodeYamlRes.files).toBeGreaterThan(0)
+    checkNoBad(nodeYamlRes.urls, 'node utils/yaml')
+
+    const lazyRes = measureClosure(
+      [...new Set([...staticSpecs, ...streamSpecs, ...sshHttpSpecs])],
+      '/packages/core/dist-node/',
+    )
+    expect(lazyRes.files).toBeGreaterThan(0)
+    checkNoBad(lazyRes.urls, 'CLI lazy closure')
+    expect(lazyRes.bytes).toBeLessThan(180 * 1024)
+  }, 60_000)
+
+  it('isolates dynamic subtrees from the eager chunk and unrelated modules', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'mirage-eager-cut-'))
+    try {
+      const src = join(tmp, 'src')
+      const dist = join(tmp, 'dist')
+      const out = join(tmp, 'dist-node')
+      writeFileSync(join(tmp, 'package.json'), JSON.stringify({ type: 'module' }))
+      mkdirSync(src, { recursive: true })
+      mkdirSync(dist, { recursive: true })
+      const files: Record<string, string> = {
+        'leaf.ts': 'export const LEAF = 1\n',
+        'shared.ts': "import { LEAF } from './leaf.ts'\nexport const SHARED = LEAF\n",
+        'index.ts':
+          "import { SHARED } from './shared.ts'\nexport function run() { return SHARED }\nexport async function lazy() { return (await import('./lazy_entry.ts')).go() }\n",
+        'lazy_entry.ts':
+          "import { SECRET } from './lazy_priv.ts'\nexport function go() { return SECRET }\n",
+        'lazy_priv.ts': "import { SHARED } from './shared.ts'\nexport const SECRET = SHARED + 41\n",
+      }
+      for (const [rel, code] of Object.entries(files)) {
+        writeFileSync(join(src, rel), code)
+        const emitted = ts.transpileModule(code, {
+          compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+        }).outputText
+        writeFileSync(join(dist, rel.replace(/\.ts$/, '.js')), emitted.replaceAll('.ts', '.js'))
+      }
+
+      const mod = (await import(
+        pathToFileURL(join(CORE_ROOT, 'scripts/bundle-eager.mjs')).href
+      )) as {
+        bundleEager: (opts: Record<string, unknown>) => Promise<Record<string, unknown>>
+      }
+      await mod.bundleEager({
+        esbuild,
+        ts,
+        pkgRoot: tmp,
+        outDir: out,
+        eagerEntries: ['index.ts'],
+        narrowEntries: ['leaf.ts'],
+        label: 'synthetic',
+      })
+
+      const eagerText = readFileSync(join(out, '_chunks/eager.js'), 'utf8')
+      expect(eagerText).not.toContain('SECRET')
+      expect(readFileSync(join(out, 'leaf.js'), 'utf8')).not.toContain('_chunks/eager.js')
+
+      const loaded = runNodeJson(
+        `
+        import { pathToFileURL } from 'node:url'
+        const idx = await import(pathToFileURL(${JSON.stringify(join(out, 'index.js'))}).href)
+        console.log(JSON.stringify({ run: idx.run(), lazy: await idx.lazy() }))
+      `,
+        tmp,
+      ) as { run: number; lazy: number }
+      expect(loaded).toEqual({ run: 1, lazy: 42 })
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps worker and rs closures isolated from eager chunks and within byte budgets', () => {
+    const cases: {
+      entry: string
+      maxBytes: number
+      maxFiles: number
+      followDynamic?: boolean
+    }[] = [
+      {
+        entry: 'concurrency/worker_entry.js',
+        maxBytes: 100 * 1024,
+        maxFiles: 15,
+        followDynamic: true,
+      },
+      {
+        entry: 'concurrency/worker_entry.js',
+        maxBytes: 60 * 1024,
+        maxFiles: 1,
+        followDynamic: false,
+      },
+      { entry: 'rs/diff_worker.js', maxBytes: 80 * 1024, maxFiles: 20 },
+      { entry: 'rs/stream.js', maxBytes: 80 * 1024, maxFiles: 20 },
+      { entry: 'rs/shell.js', maxBytes: 100 * 1024, maxFiles: 12 },
+      { entry: 'runtime/wasm/worker.js', maxBytes: 150 * 1024, maxFiles: 1 },
+      { entry: 'runtime/python/pyodide/worker.js', maxBytes: 600 * 1024, maxFiles: 2 },
+    ]
+    const staticRelRe = /(?:from\s*|import\s+)['"](\.[^'"]+)['"]/g
+    for (const { entry, maxBytes, maxFiles, followDynamic = true } of cases) {
+      const entryPath = join(CORE_NODE, entry)
+      expect(existsSync(entryPath), `missing worker entry: ${entry}`).toBe(true)
+      const seen = new Set<string>()
+      let bytes = 0
+      const stack = [entryPath]
+      const re = followDynamic ? REL_IMPORT_RE : staticRelRe
+      while (stack.length > 0) {
+        const cur = resolve(stack.pop() ?? '')
+        if (seen.has(cur)) continue
+        expect(existsSync(cur), `${entry} references missing file ${cur}`).toBe(true)
+        seen.add(cur)
+        const text = readFileSync(cur, 'utf8')
+        bytes += Buffer.byteLength(text, 'utf8')
+        for (const match of text.matchAll(re)) {
+          const next = resolve(dirname(cur), match[1] ?? '')
+          if (next.endsWith('.js') || next.endsWith('.mjs')) stack.push(next)
+        }
+      }
+      const chunks = [...seen].filter((f) => f.includes('/_chunks/'))
+      expect(chunks, `${entry} unexpectedly pulled eager chunk(s)`).toEqual([])
+      expect(seen.size, `${entry} exceeded file budget`).toBeLessThanOrEqual(maxFiles)
+      expect(bytes, `${entry} closure exceeded byte budget (${String(bytes)})`).toBeLessThan(
+        maxBytes,
+      )
+    }
+  })
+
+  it('emits ASCII bundles and relative source maps with zero local build path leaks', () => {
+    const existsCache = new Map<string, boolean>()
+    const cachedExists = (p: string): boolean => {
+      const hit = existsCache.get(p)
+      if (hit !== undefined) return hit
+      const ok = existsSync(p)
+      existsCache.set(p, ok)
+      return ok
+    }
+    for (const outDir of [CORE_NODE, NODE_DIST]) {
+      const jsFiles = listFiles(outDir)
+      expect(jsFiles.length).toBeGreaterThan(0)
+      for (const file of jsFiles) {
+        const text = readFileSync(file, 'utf8')
+        expect(text, `${file} leaked mirage-entry:`).not.toContain('mirage-entry:')
+        expect(text, `${file} leaked TS_ROOT`).not.toContain(TS_ROOT)
+        expect(text, `${file} leaked POSIX TS_ROOT`).not.toContain(TS_ROOT.replaceAll('\\', '/'))
+      }
+      const mapFiles = listFiles(outDir, undefined, '.js.map')
+      expect(mapFiles.length).toBeGreaterThan(0)
+      for (const mapFile of mapFiles) {
+        const parsed = JSON.parse(readFileSync(mapFile, 'utf8')) as { sources: string[] }
+        expect(parsed.sources.length, `${mapFile} has empty sources`).toBeGreaterThan(0)
+        for (const s of parsed.sources) {
+          expect(s.length, `${mapFile} has empty source entry`).toBeGreaterThan(0)
+          expect(s.startsWith('mirage-entry:')).toBe(false)
+          expect(isAbsolute(s), `${mapFile} leaked absolute source ${s}`).toBe(false)
+          expect(cachedExists(resolve(dirname(mapFile), s)), `${mapFile} missing source ${s}`).toBe(
+            true,
+          )
+        }
+      }
+    }
+    for (const file of [
+      join(CORE_NODE, '_chunks/eager.js'),
+      join(CORE_NODE, 'concurrency/worker_entry.js'),
+      join(CORE_NODE, 'runtime/wasm/worker.js'),
+      join(CORE_NODE, 'runtime/python/pyodide/worker.js'),
+      join(NODE_DIST, '_chunks/eager.js'),
+    ]) {
+      assertPureAscii(file)
+    }
+  }, 60_000)
+})

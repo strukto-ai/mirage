@@ -68,6 +68,18 @@ pnpm build
 
 The examples in `examples/typescript/` link to the workspace packages via pnpm's workspace protocol, so changes in `packages/core` or `packages/node` are picked up on the next `pnpm build`.
 
+## Narrow Subpath Imports
+
+The root `@struktoai/mirage-node` entry loads the full batteries-included workspace, CLI, and VFS surface. When you only need a small utility, import a narrow subpath directly:
+
+| Subpath | Purpose | Isolated from |
+| --- | --- | --- |
+| `@struktoai/mirage-core/shell/parse` | Synchronous shell parser (`parse`, `parseProgram`) | Eager bundle, `zod`, `mirage_rs.wasm` |
+| `@struktoai/mirage-core/utils/yaml` | YAML helpers | Eager bundle, `zod`, Wasm |
+| `@struktoai/mirage-node/version` | Package version string (`VERSION`) | Eager bundle, `zod`, Wasm |
+
+All subpaths share canonical class identity (`===`) with the root imports. Note that `@struktoai/mirage-node/workspace` currently imports the default CLI and VFS catalogs, so it is not yet a narrow entry.
+
 ## Next steps
 
 <CardGroup cols={2}>

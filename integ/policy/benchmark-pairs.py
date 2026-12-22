@@ -72,6 +72,7 @@ def metadata(root: Path) -> dict:
         root / "typescript/packages/core/dist/generated/mirage_rs.wasm",
         root / "typescript/packages/core/dist/generated/mirage_shell.wasm",
         *root.glob("typescript/packages/core/dist/policy/**/*.js"),
+        *root.glob("typescript/packages/core/dist-node/**/*.js"),
         *root.glob("typescript/packages/core/dist/rs/*.js"),
     ]
     manifest = dirty_manifest(root)

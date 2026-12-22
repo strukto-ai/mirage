@@ -115,6 +115,7 @@ export default tseslint.config(
   {
     ignores: [
       '**/dist/**',
+      '**/dist-node/**',
       '**/node_modules/**',
       '**/*.d.ts',
       // Narrowed from '**/scripts/**': `packages/*/scripts/*.mjs` are

@@ -80,6 +80,17 @@ def main() -> int:
             raise ValueError(f"coverage exclusion needs a reason: {case}")
         print(f"Coverage-only exclusion: {case}: {reason}", flush=True)
         battery.extend(["--exclude-case", case])
+    ts_core_node = ROOT / "typescript/packages/core/dist-node"
+    ts_node_dist = ROOT / "typescript/packages/node/dist"
+    for label, built_dir in (
+        ("core/dist-node", ts_core_node),
+        ("node/dist", ts_node_dist),
+    ):
+        if (built_dir / "_chunks").exists():
+            raise RuntimeError(
+                f"integ/shell_coverage.py requires unbundled Node output in "
+                f"{label}; rebuild with MIRAGE_UNBUNDLED_NODE=1 first"
+            )
     py = REPORTS / "python"
     ts = REPORTS / "typescript"
     py.mkdir(parents=True, exist_ok=True)
@@ -130,7 +141,7 @@ def main() -> int:
                     "--allowExternal",
                     "--clean",
                     "--src",
-                    "../typescript/packages/core/dist",
+                    "../typescript/packages/core/dist-node",
                     "--src",
                     "../typescript/packages/node/dist",
                     *include,

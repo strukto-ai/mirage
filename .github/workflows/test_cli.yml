@@ -166,6 +166,7 @@ jobs:
           name: cli-typescript-dist
           path: |
             typescript/packages/*/dist
+            typescript/packages/*/dist-node
             typescript/packages/core/src/generated
           if-no-files-found: error
           retention-days: 1

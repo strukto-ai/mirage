@@ -295,6 +295,15 @@ jobs:
         working-directory: typescript
         run: pnpm -r build
 
+      # The rest-* legs build only core, so packaging.test.ts skips there; this
+      # flag makes missing dist or cli/dist fail loudly in the cli leg.
+      - name: Run Node packaging tests
+        if: matrix.typecheck
+        working-directory: typescript
+        env:
+          MIRAGE_REQUIRE_PACKAGED_DIST: "1"
+        run: pnpm --filter @struktoai/mirage-node exec vitest run tests/packaging.test.ts
+
       # --no-bail: this is now the only place integ's own
       # `tsc -p tsconfig.check.json` runs, and a bailing recursive run
       # aborts in packages/core before ever reaching ../integ.

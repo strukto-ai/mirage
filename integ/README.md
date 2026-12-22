@@ -1021,8 +1021,9 @@ shutdown.
 
 ## Integration-only shell coverage
 
-After building core/node, run `python integ/shell_coverage.py` with the Python
-project environment. It runs the shared RAM battery separately under coverage.py
+After building core/node with `MIRAGE_UNBUNDLED_NODE=1` (so `core/dist-node`
+and `node/dist` contain plain `tsc` output rather than `_chunks/`), run
+`python integ/shell_coverage.py` with the Python project environment. It runs the shared RAM battery separately under coverage.py
 and c8, never imports unit-test coverage, counts unexecuted source files, and
 fails on a failed battery, an empty report, or either missed floor.
 `integ/shell_coverage.json` defines the common shell/executor source scope and

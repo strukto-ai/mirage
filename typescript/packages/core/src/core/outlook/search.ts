@@ -58,7 +58,7 @@ export async function filesContaining(
   text: string,
   under: readonly PathSpec[],
 ): Promise<PathSpec[] | null> {
-  if (/[\u0080-￿]/.test(text) || under.length === 0) return null
+  if (/[\u0080-\uffff]/.test(text) || under.length === 0) return null
   const needle = text.toLowerCase()
   const found: PathSpec[] = []
   try {
