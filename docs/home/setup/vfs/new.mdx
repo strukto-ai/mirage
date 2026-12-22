@@ -216,7 +216,9 @@ doesn't need access to the video editor.
 
 Put SQL in your VFS methods so builtins like `find` and `rg` can work
 [across mounts](#custom-commands-and-nested-mounts). Start with `stat`,
-`read` and `readdir`. Add batch reads or search as needed.
+`read` and `readdir`. Remove any old command overrides so the builtins run.
+If callers need custom flags, switch them to a
+[separate command](#when-to-register-a-custom-command).
 
 | Try it | How the SQLite example handles it |
 | --- | --- |

@@ -411,17 +411,37 @@ mounts:
 
 ### `search_limit`
 
-To block directory walks, set `walk_limit = 0` and give `search_limit` a finite
-value (`walkLimit`, `searchLimit`). Named files stay readable. If a search still
-needs to list folders, it can hit the walk limit after printing matches. Only declare `search_covers_tree` (`searchCoversTree`) if your
-index meets the [coverage requirements](#search_files).
+Try the [SQLite example](/home/setup/vfs/new#connect-a-database) with
+`walk_limit = 0` and `search_limit = 500` (`walkLimit` and `searchLimit`
+in TypeScript).
 
-Indexed searches inherit `walk_limit` by default. An explicit, finite
-`search_limit` caps indexed candidates even when the command or `@all`
-allows a larger or unlimited walk. A smaller explicit command limit still
-applies. For example, with `search_limit = 5`, a command limit of 1000
-allows five indexed files and a command limit of 2 allows two.
-On overflow, `grep` and `rg` report the limit, keep earlier output and exit 2.
+```bash
+cat /db/team/a.txt
+# Prints "invoice A". You gave cat the exact file path.
+
+rg invoice /db/team/a.txt
+# Searches just that file and prints "invoice A".
+
+find /db -maxdepth 1
+# Prints /db, then stops at the walk limit (exit 1).
+
+rg invoice /db
+# Prints both matches, then hits the walk limit (exit 2).
+# This mount still needs folder listings to finish the search.
+```
+
+Now set `walk_limit = 1000` and `search_limit = 1`.
+
+```bash
+rg invoice /db
+# Prints the first match, then reports the search limit (exit 2).
+```
+
+The search limit counts files the command checks. The database may scan
+more rows. On overflow, `grep` and `rg` keep earlier output and exit 2.
+
+By default, indexed searches inherit `walk_limit`. If you set a finite
+`search_limit`, a command or `@all` can lower it but cannot raise it.
 
 ### `before_full_walk`
 
