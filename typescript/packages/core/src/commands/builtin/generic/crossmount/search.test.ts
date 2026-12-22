@@ -30,12 +30,23 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { Mount } from '../../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
-import { RgResult } from '../rg.ts'
 import { runSearch } from './search.ts'
 import type { RunSingle } from './types.ts'
 
 const file: DispatchFn = (_op, path) =>
   Promise.resolve([new FileStat({ name: path.virtual, type: FileType.FILE }), new IOResult()])
+
+/** A RAM mount whose index covers its tree and names no file. */
+class CoveringRAM extends RAMVFS {
+  override readonly searchCoversTree = true
+  asked = 0
+
+  override async *searchFiles(): AsyncGenerator<never> {
+    this.asked += 1
+    await Promise.resolve()
+    yield* []
+  }
+}
 
 function deferred<T>() {
   let resolve: (value: T) => void = () => undefined
@@ -1388,41 +1399,46 @@ describe('rg split over a nested mount', () => {
     }
   })
 
-  // /db/a gives a final answer and then gains a file; /db/b's run leaves its own
-  // open, as an index that named no file does.
+  // /db/a gives a final answer and then gains a file; /db/b's index names none,
+  // so only its own run can say whether it had one.
   it.each([
-    ['nothing there', false, 2],
-    ['a file there', true, 1],
-  ])('asks an index that named nothing about its own mount: %s', async (_, held, code) => {
-    const mounts = { '/db': new RAMVFS(), '/db/a': new RAMVFS(), '/db/b': new RAMVFS() }
-    if (held) mounts['/db/b'].store.files.set('/w.txt', encodeText('other\n'))
-    const ws = new Workspace(mounts, { mode: MountMode.WRITE })
-    const builtin = generic('rg')
-    const thenGrows: typeof builtin.fn = async (accessor, paths, texts, ctx) => {
-      const result = await builtin.fn(accessor, paths, texts, ctx)
-      if (result === null) return null
-      const data = await materialize(result[0])
-      mounts['/db/a'].store.files.set('/new.txt', encodeText('other\n'))
-      return [data, result[1]]
-    }
-    const unlisted: typeof builtin.fn = () => {
-      const io = new RgResult({ exitCode: 1 })
-      io.searchedFiles = null
-      return Promise.resolve([new Uint8Array(), io])
-    }
-    try {
-      for (const [root, fn] of [
-        ['/db/a', thenGrows],
-        ['/db/b', unlisted],
-      ] as const)
-        ws.mount(root).registerCommands(
-          registerCommand({ name: 'rg', spec: builtin.spec, vfs: null, fn }),
+    ['no file', '', false, false, 2],
+    ['a file', '', true, false, 1],
+    ['ignored file', 'b/w.txt\n', true, false, 2],
+    ['ignored file its rg admits', 'b/w.txt\n', true, true, 1],
+  ])(
+    'lets a run whose index named nothing answer for itself: %s',
+    async (_, rule, held, ownFlag, code) => {
+      const index = new CoveringRAM()
+      const mounts = { '/db': new RAMVFS(), '/db/a': new RAMVFS(), '/db/b': index }
+      mounts['/db'].store.files.set('/.ignore', encodeText(rule))
+      if (held) index.store.files.set('/w.txt', encodeText('other\n'))
+      const ws = new Workspace(mounts, { mode: MountMode.WRITE })
+      const builtin = generic('rg')
+      const thenGrows: typeof builtin.fn = async (accessor, paths, texts, ctx) => {
+        const result = await builtin.fn(accessor, paths, texts, ctx)
+        if (result === null) return null
+        const data = await materialize(result[0])
+        mounts['/db/a'].store.files.set('/new.txt', encodeText('other\n'))
+        return [data, result[1]]
+      }
+      const unfiltered: typeof builtin.fn = (accessor, paths, texts, ctx) =>
+        builtin.fn(accessor, paths, texts, { ...ctx, flags: { ...ctx.flags, no_ignore: true } })
+      try {
+        ws.mount('/db/a').registerCommands(
+          registerCommand({ name: 'rg', spec: builtin.spec, vfs: null, fn: thenGrows }),
         )
-      const result = await ws.shell('cd /db && rg nothere')
-      expect(result.exitCode).toBe(code)
-      expect(result.stderrText !== '').toBe(code === 2)
-    } finally {
-      await ws.close()
-    }
-  })
+        if (ownFlag)
+          ws.mount('/db/b').registerCommands(
+            registerCommand({ name: 'rg', spec: builtin.spec, vfs: null, fn: unfiltered }),
+          )
+        const result = await ws.shell('cd /db && rg nothere')
+        expect(index.asked).toBe(1)
+        expect(result.exitCode).toBe(code)
+        expect(result.stderrText !== '').toBe(code === 2)
+      } finally {
+        await ws.close()
+      }
+    },
+  )
 })

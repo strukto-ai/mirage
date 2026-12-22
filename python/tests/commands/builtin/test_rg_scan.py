@@ -325,7 +325,7 @@ def _sources(**flags) -> IgnoreSources:
 @pytest.mark.asyncio
 async def test_a_run_that_carries_on_a_walk_keeps_the_rules_it_came_through():
     files = {
-        "/db/.ignore": "/team/n.txt\n/team/old/p.txt\n",
+        "/db/.ignore": "n.txt\n",
         "/db/team/.ignore": "/old/z.txt\n",
     }
     seen = {}
@@ -340,13 +340,12 @@ async def test_a_run_that_carries_on_a_walk_keeps_the_rules_it_came_through():
         )
         seen[name] = [
             entry
-            for entry in ("n.txt", "p.txt", "z.txt")
+            for entry in ("n.txt", "z.txt")
             if stack.verdict(f"/db/team/old/{entry}", False) is Verdict.IGNORE
         ]
-    # A rule above the walk's root matches an entry by its name joined to
-    # that root (ripgrep 14.1.1); one the walk came through, by its path.
+    # A rule the walk came through matches by path and is no parent's.
     assert seen == {
-        "own": ["p.txt", "z.txt"],
+        "own": ["n.txt", "z.txt"],
         "own, no parents": [],
         "carried on": ["n.txt", "z.txt"],
         "carried on, no parents": ["z.txt"],

@@ -16,6 +16,7 @@ import { GzipDataError, decodeStream } from '../../../utils/compress.ts'
 import { mountParentReaddir, mountParentStat, toPathspec } from '../utils/wrap.ts'
 import { PipeClosed } from '../../../io/errors.ts'
 import { IOResult, materialize, UnreadableInput, type ByteSource } from '../../../io/types.ts'
+import { currentCaller, withCaller } from '../../../context/session_context.ts'
 import type { MountView } from '../../../view/types.ts'
 import {
   FileStat,
@@ -444,11 +445,21 @@ export async function ignoreRules(
  * file to search. Settled, as the status is, once the output drains.
  */
 export class RgResult extends IOResult {
+  /** Whether the run searched a file. */
+  searchedFiles = true
   /**
-   * Whether the run had a file to search, null where an index named none and
-   * nothing was listed.
+   * Asks the run's own walk for a file, where an index named none and nothing
+   * was listed.
    */
-  searchedFiles: boolean | null = true
+  holdsFiles: (() => Promise<boolean>) | undefined
+
+  /**
+   * Whether the run had a file to search, listing for one only where an index
+   * answered in the listing's place.
+   */
+  async hadFiles(): Promise<boolean> {
+    return this.searchedFiles || ((await this.holdsFiles?.()) ?? false)
+  }
 }
 
 class DispatchReader implements IgnoreReader {
@@ -728,16 +739,21 @@ export async function rgGeneric(
             : { width: (path: PathSpec) => concurrentReads(path.virtual) }),
         },
       )
+    const caller = currentCaller()
     // Whether the walk has a file to search, asked where an index answer that
-    // named none stood in for the listing.
+    // named none stood in for the listing. A search made of several runs asks
+    // once they are all done.
     const holdsFiles = async ([listAll, statAll]: NonNullable<
       SearchInputs['unpruned']
     >): Promise<boolean> => {
-      const every = filesFound(
-        (path) => listAll(toPathspec(path)),
-        mountParentStat((path: string) => statAll(toPathspec(path)), mounts),
-        [],
-        [],
+      const every = withCaller(
+        filesFound(
+          (path) => listAll(toPathspec(path)),
+          mountParentStat((path: string) => statAll(toPathspec(path)), mounts),
+          [],
+          [],
+        ),
+        caller,
       )
       try {
         return (await every.next()).done !== true
@@ -1490,7 +1506,10 @@ async function* searchAll(
       if (!f.noMessages) shown.push(NOTHING_SEARCHED)
       code = 2
     }
-    if (searched === 0) io.searchedFiles = holdsFiles === undefined ? false : null
+    if (searched === 0) {
+      io.searchedFiles = false
+      io.holdsFiles = holdsFiles
+    }
     io.exitCode = code
     if (shown.length > 0) io.stderr = concat([await materialize(io.stderr), formatRecords(shown)])
   }

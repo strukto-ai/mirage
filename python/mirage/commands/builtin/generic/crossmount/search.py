@@ -137,6 +137,18 @@ class SearchContext:
 _RECORD_SWITCHES = frozenset({"ignore_case", "line_number"})
 
 
+async def _any_had_files(runs: Sequence[RgResult]) -> bool:
+    """Whether any of these runs had a file to search after all.
+
+    Args:
+        runs (Sequence[RgResult]): the runs that searched none.
+    """
+    for run in runs:
+        if await run.had_files():
+            return True
+    return False
+
+
 def _separates_grep_records(request: SearchRequest, view: FlagView) -> bool:
     """Whether the runs of this grep print plain records that a run's
     missing final newline must not join to the next run's first record.
@@ -420,62 +432,6 @@ async def run_search(
         for message in warnings:
             yield OwnedScope(roots[0], diagnostic=message + "\n")
 
-    def walk_operand(
-        operand: PathSpec,
-        budget: WalkBudget | None = None,
-        warnings: list[str] | None = None,
-        bad_lines: list[str] | None = None,
-        whole: Callable[[str], bool] | None = None,
-        walk_root: str | None = None,
-    ) -> AsyncIterator[Haystack]:
-        """rg's walk of one directory, through the dispatcher.
-
-        Args:
-            operand (PathSpec): the directory.
-            budget (WalkBudget | None): what the walk may still enter,
-                None to enter everything.
-            warnings (list[str] | None): collects what could not be read.
-            bad_lines (list[str] | None): collects ignore-file lines that
-                do not compile.
-            whole (Callable | None): whether a directory is one entry.
-            walk_root (str | None): the operand a walk began at, for a
-                directory below it.
-        """
-        assert rg is not None and walk is not None
-        reader = ignore_reader(vfs, walk_root)
-        return walk_haystacks(
-            readdir,
-            stat,
-            operand.virtual,
-            operand.raw_path,
-            cwd,
-            walk,
-            False,
-            warnings,
-            parallel=runs_parallel(rg),
-            ignore=None if reader is None else (rg.ignore_sources, reader),
-            notes=bad_lines,
-            visit=None if budget is None else partial(enters, budget),
-            whole=whole,
-        )
-
-    async def holds_a_file(unseen: Sequence[OwnedScope]) -> bool:
-        """Whether any run whose index named no file had one to search.
-
-        Args:
-            unseen (Sequence[OwnedScope]): what those runs searched.
-        """
-        for scope in unseen:
-            if scope.stat is None or scope.stat.type != FileType.DIRECTORY:
-                return True
-            found = walk_operand(scope.path, walk_root=scope.walk_root)
-            try:
-                if await anext(found, None) is not None:
-                    return True
-            finally:
-                await close_quietly(found)
-        return False
-
     async def split_scopes(
         budget: WalkBudget | None, operand: PathSpec
     ) -> AsyncGenerator[OwnedScope, None]:
@@ -488,8 +444,10 @@ async def run_search(
             operand (PathSpec): a directory with a mount below it or with
                 files their own handlers search.
         """
+        assert rg is not None and walk is not None
         warnings: list[str] = []
         requires_files = context.requires_file_scopes
+        reader = ignore_reader(vfs)
 
         def one_run(directory: str) -> bool:
             return not crosses_owners(directory, vfs, False) and not (
@@ -504,7 +462,21 @@ async def run_search(
             warnings.clear()
             return said
 
-        found = walk_operand(operand, budget, warnings, notes, one_run)
+        found = walk_haystacks(
+            readdir,
+            stat,
+            operand.virtual,
+            operand.raw_path,
+            cwd,
+            walk,
+            False,
+            warnings,
+            parallel=runs_parallel(rg),
+            ignore=None if reader is None else (rg.ignore_sources, reader),
+            notes=notes,
+            visit=None if budget is None else partial(enters, budget),
+            whole=one_run,
+        )
         try:
             async for h in found:
                 for scope in diagnostics():
@@ -649,7 +621,7 @@ async def run_search(
         printed = False
         open_record = False
         searched = False
-        unseen: list[OwnedScope] = []
+        without_files: list[RgResult] = []
         refused = False
         silent = bool(grep and grep.no_messages or rg and rg.no_messages)
         discovered = scopes()
@@ -759,14 +731,10 @@ async def run_search(
                         and run.stderr is not None
                         and not unmatched
                     )
-                    had_files = (
-                        run.searched_files
-                        if isinstance(run, RgResult)
-                        else True
-                    )
-                    searched = searched or had_files is True
-                    if had_files is None:
-                        unseen.append(scope)
+                    if isinstance(run, RgResult) and not run.searched_files:
+                        without_files.append(run)
+                    else:
+                        searched = True
                     if run.stderr is not None:
                         err = await materialize(run.stderr)
                         said.append(err.removeprefix(noted) if noted else err)
@@ -784,7 +752,7 @@ async def run_search(
                     footers = rg.stats or json_summary(rg)
                 if any(
                     is_implicit_cwd(path) for path in paths
-                ) and not await holds_a_file(unseen):
+                ) and not await _any_had_files(without_files):
                     codes.append(2)
                     if not rg.no_messages:
                         said.append(format_records([NOTHING_SEARCHED]))

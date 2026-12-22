@@ -29,7 +29,6 @@ from mirage.commands.builtin.generic.crossmount.search import (
     SearchRequest,
     run_search,
 )
-from mirage.commands.builtin.generic.rg import RgResult
 from mirage.commands.builtin.generic_bind import generic
 from mirage.commands.config import Command
 from mirage.commands.spec.types import Argument, CommandSpec
@@ -1555,20 +1554,42 @@ async def test_a_file_that_appears_after_an_empty_run_changes_nothing():
         await ws.close()
 
 
+class CoveringRAM(RAMVFS):
+    """A RAM mount whose index covers its tree and names no file."""
+
+    search_covers_tree = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked = 0
+
+    async def search_files(self, scope, query, *, controls):
+        self.asked += 1
+        for entry in ():
+            yield entry
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("files", "code"),
-    [({}, 2), ({"/b/w.txt": b"other\n"}, 1)],
-    ids=["nothing there", "a file there"],
+    ("rule", "held", "own_flag", "code"),
+    [
+        ("", False, False, 2),
+        ("", True, False, 1),
+        ("b/w.txt\n", True, False, 2),
+        ("b/w.txt\n", True, True, 1),
+    ],
+    ids=["no file", "a file", "ignored file", "ignored file its rg admits"],
 )
-async def test_an_index_that_named_nothing_is_asked_about_its_own_mount(
-    files, code
+async def test_a_run_whose_index_named_nothing_answers_for_itself(
+    rule, held, own_flag, code
 ):
-    # /db/a gives a final answer and then gains a file; /db/b's run leaves
-    # its own open, as an index that named no file does.
-    mounts = {"/db": RAMVFS(), "/db/a": RAMVFS(), "/db/b": RAMVFS()}
-    for path, body in files.items():
-        mounts["/db/b"]._store.files[path[2:]] = body
+    # /db/a gives a final answer and then gains a file; /db/b's index names
+    # none, so only its own run can say whether it had one.
+    index = CoveringRAM()
+    mounts = {"/db": RAMVFS(), "/db/a": RAMVFS(), "/db/b": index}
+    mounts["/db"]._store.files["/.ignore"] = rule.encode()
+    if held:
+        index._store.files["/w.txt"] = b"other\n"
     ws = Workspace(mounts, mode=MountMode.WRITE)
     builtin = generic("rg")
 
@@ -1578,19 +1599,25 @@ async def test_an_index_that_named_nothing_is_asked_about_its_own_mount(
         mounts["/db/a"]._store.files["/new.txt"] = b"other\n"
         return data, io
 
-    async def unlisted(accessor, paths, texts, ctx):
-        io = RgResult(exit_code=1)
-        io.searched_files = None
-        return b"", io
+    async def unfiltered(accessor, paths, texts, ctx):
+        flags = copy(ctx.flags)
+        flags["no_ignore"] = True
+        return await builtin.fn(
+            accessor, paths, texts, replace(ctx, flags=flags)
+        )
 
     try:
-        for root, fn in (("/db/a", then_grows), ("/db/b", unlisted)):
+        wrappers = [("/db/a", then_grows)]
+        if own_flag:
+            wrappers.append(("/db/b", unfiltered))
+        for root, fn in wrappers:
             ws.mount(root).register(
                 Command(
                     "rg", spec=builtin.spec, vfs=None, filetype=None, fn=fn
                 )
             )
         result = await ws.shell("cd /db && rg nothere")
+        assert index.asked == 1
         assert result.exit_code == code
         assert bool(await result.stderr_str()) == (code == 2)
     finally:

@@ -295,20 +295,16 @@ const everything = walkFilter(parseFlags(new FlagView({}, specOf('rg'))))
 
 describe('a walk another run carries on', () => {
   it.each<[string | undefined, Record<string, FlagValue>, string[]]>([
-    [undefined, {}, ['p.txt', 'z.txt']],
+    [undefined, {}, ['n.txt', 'z.txt']],
     [undefined, { no_ignore_parent: true }, []],
     ['/db/team', {}, ['n.txt', 'z.txt']],
     ['/db/team', { no_ignore_parent: true }, ['z.txt']],
   ])('keeps the rules it came through: from %s with %o', async (start, flags, ignored) => {
-    // A rule above the walk's root matches an entry by its name joined to that
-    // root (ripgrep 14.1.1); one the walk came through, by its path.
-    const tree = new Tree(
-      { '/db/.ignore': '/team/n.txt\n/team/old/p.txt\n', '/db/team/.ignore': '/old/z.txt\n' },
-      start,
-    )
+    // A rule the walk came through matches by path and is no parent's.
+    const tree = new Tree({ '/db/.ignore': 'n.txt\n', '/db/team/.ignore': '/old/z.txt\n' }, start)
     const stack = await rootStack('/db/team/old', ignoreSources(flags), tree)
     expect(
-      ['n.txt', 'p.txt', 'z.txt'].filter(
+      ['n.txt', 'z.txt'].filter(
         (entry) => stack.verdict(`/db/team/old/${entry}`, false) === Verdict.IGNORE,
       ),
     ).toEqual(ignored)

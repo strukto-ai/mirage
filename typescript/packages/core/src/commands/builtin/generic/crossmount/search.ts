@@ -312,21 +312,24 @@ export async function runSearch(
     for (const message of warnings) yield { path: root, walked: false, diagnostic: message + '\n' }
   }
 
-  // rg's walk of one directory, through the dispatcher. `budget` is what
-  // it may still enter (absent to enter everything), `badLines` collects the
-  // ignore-file lines that do not compile, `whole` is whether a directory is one
-  // entry, and `walkRoot` the operand a walk began at, for a directory below it.
-  const walkOperand = (
+  // An rg operand no single run can search, a directory with a mount below it
+  // or with files their own handlers search, as the files and the largest whole
+  // directories rg's walk of it keeps. `budget` is absent where the line reads
+  // no file.
+  async function* splitScopes(
     operand: PathSpec,
-    budget?: WalkBudget,
-    warnings: string[] | null = null,
-    badLines: string[] | null = null,
-    whole?: (directory: string) => boolean,
-    walkRoot?: string,
-  ): AsyncGenerator<Haystack> => {
+    budget: WalkBudget | undefined,
+  ): AsyncIterable<OwnedScope> {
     if (rg === null || walk === null) throw new Error('Missing rg walk filters')
-    const reader = ignoreReader(files, walkRoot)
-    return walkHaystacks(
+    const warnings: string[] = []
+    const reader = ignoreReader(files)
+    const oneRun = (directory: string): boolean =>
+      !crossesOwners(directory, files, false) && context.requiresFileScopes?.(directory) !== true
+    const diagnostics = (): OwnedScope[] =>
+      warnings
+        .splice(0)
+        .map((message) => ({ path: operand, walked: false, diagnostic: message + '\n' }))
+    const found = walkHaystacks(
       readdir,
       stat,
       operand.virtual,
@@ -340,41 +343,14 @@ export async function runSearch(
       false,
       runsParallel(rg),
       reader === null ? null : { sources: rg.ignoreSources, reader },
-      badLines,
+      notes,
       undefined,
       budget === undefined ? undefined : (virtual) => enters(budget, virtual),
       undefined,
       null,
-      whole,
+      oneRun,
     )
-  }
-
-  // Whether any run whose index named no file had one to search.
-  const holdsAFile = async (unseen: readonly OwnedScope[]): Promise<boolean> => {
-    for (const { path, stat, walkRoot } of unseen) {
-      if (stat?.type !== FileType.DIRECTORY) return true
-      const found = walkOperand(path, undefined, null, null, undefined, walkRoot)
-      for await (const _ of found) return true
-    }
-    return false
-  }
-
-  // An rg operand no single run can search, a directory with a mount below it
-  // or with files their own handlers search, as the files and the largest whole
-  // directories rg's walk of it keeps. `budget` is absent where the line reads
-  // no file.
-  async function* splitScopes(
-    operand: PathSpec,
-    budget: WalkBudget | undefined,
-  ): AsyncIterable<OwnedScope> {
-    const warnings: string[] = []
-    const oneRun = (directory: string): boolean =>
-      !crossesOwners(directory, files, false) && context.requiresFileScopes?.(directory) !== true
-    const diagnostics = (): OwnedScope[] =>
-      warnings
-        .splice(0)
-        .map((message) => ({ path: operand, walked: false, diagnostic: message + '\n' }))
-    for await (const h of walkOperand(operand, budget, warnings, notes, oneRun)) {
+    for await (const h of found) {
       yield* diagnostics()
       yield {
         path: new PathSpec({
@@ -493,7 +469,7 @@ export async function runSearch(
     let printed = false
     let openRecord = false
     let searched = false
-    const unseen: OwnedScope[] = []
+    const withoutFiles: RgResult[] = []
     let refusal = false
     try {
       for await (const scope of scopes()) {
@@ -569,9 +545,8 @@ export async function runSearch(
           // searched.
           const unmatched = run instanceof RgResult && run.exitCode === 1
           errored.push(run.exitCode !== 0 && run.stderr !== null && !unmatched)
-          const hadFiles = run instanceof RgResult ? run.searchedFiles : true
-          searched ||= hadFiles === true
-          if (hadFiles === null) unseen.push(scope)
+          if (run instanceof RgResult && !run.searchedFiles) withoutFiles.push(run)
+          else searched = true
           if (run.stderr !== null) {
             const err = await materialize(run.stderr)
             said.push(
@@ -588,7 +563,7 @@ export async function runSearch(
       }
       if (rg !== null && !rg.listFiles && !searched && !codes.some((code) => code !== 1)) {
         if (codes.length === 0) footers = rg.stats === true || jsonSummary(rg)
-        if (paths.some(isImplicitCwd) && !(await holdsAFile(unseen))) {
+        if (paths.some(isImplicitCwd) && !(await anyHadFiles(withoutFiles))) {
           codes.push(2)
           if (!rg.noMessages) said.push(formatRecords([NOTHING_SEARCHED]))
         }
@@ -626,6 +601,12 @@ function cutFooter(
   totals.merge(part)
   const blank = !summary && headed(f) && runsParallel(f)
   return [blank && head.length > 0 && walked ? head.subarray(0, -1) : head, true]
+}
+
+/** Whether any of these runs, which searched no file, had one after all. */
+async function anyHadFiles(runs: readonly RgResult[]): Promise<boolean> {
+  for (const run of runs) if (await run.hadFiles()) return true
+  return false
 }
 
 /**
