@@ -15,12 +15,11 @@
 import type { JsonValue } from '../../engine/types.ts'
 import { isObject } from '../../engine/json.ts'
 
-// The live sim put every variable straight into a Python expression and never
-// checked its type, so Python's own rules ARE the sim's contract for anything
-// the client does not send. A raising expression answered 500 and a coercing
-// one answered 200 with a coerced value, and both are observable. These are
-// the six expressions the old file used, spelled once here rather than guessed
-// at by each call site.
+// A variable's type is not checked before an operation uses it, and Python's
+// own rules ARE the sim's contract for anything the client does not send: an
+// expression that raises answers 500 and one that coerces answers 200 with the
+// coerced value, and both are observable. The expressions are spelled once
+// here rather than guessed at by each call site.
 export class PyError extends Error {}
 
 export function pyTruthy(value: JsonValue | undefined): boolean {

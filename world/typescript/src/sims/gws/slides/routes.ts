@@ -29,7 +29,7 @@ import {
 import { slidesBatchUpdate } from './batch.ts'
 import { fmtPage, fmtPresentation } from './page.ts'
 
-// The old sim spelled a presentation id and a page id `[^/:]+`.
+// A presentation id and a page id hold no colon.
 const ID: RouteOpts = { classes: { id: 'id' } }
 const PAGE: RouteOpts = { classes: { id: 'id', pageId: 'id' } }
 

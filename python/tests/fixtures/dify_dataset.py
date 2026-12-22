@@ -125,6 +125,7 @@ class DifyDataset:
                 "documents": [
                     {
                         **dict(zip(COLUMNS, row, strict=True)),
+                        "datasetId": DATASET,
                         "createdAt": 1716282000,
                         "enabled": True,
                         "archived": False,

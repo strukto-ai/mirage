@@ -1,5 +1,5 @@
-{"id":"doc-quickstart","name":"Quickstart","size":180,"createdAt":1716282000,"slug":"guides/quickstart"}
-{"id":"doc-auth","name":"Authentication","size":190,"createdAt":1716282000,"slug":"guides/auth"}
-{"id":"doc-refunds","name":"Refund policy","size":150,"createdAt":1716282000,"slug":"policies/refunds"}
-{"id":"doc-privacy","name":"Privacy policy","size":120,"createdAt":1716282000,"slug":"policies/privacy"}
-{"id":"doc-changelog","name":"CHANGELOG.md","size":90,"createdAt":1716282000}
+{"id":"doc-quickstart","datasetId":"kb-7f3a","name":"Quickstart","size":180,"createdAt":1716282000,"slug":"guides/quickstart"}
+{"id":"doc-auth","datasetId":"kb-7f3a","name":"Authentication","size":190,"createdAt":1716282000,"slug":"guides/auth"}
+{"id":"doc-refunds","datasetId":"kb-7f3a","name":"Refund policy","size":150,"createdAt":1716282000,"slug":"policies/refunds"}
+{"id":"doc-privacy","datasetId":"kb-7f3a","name":"Privacy policy","size":120,"createdAt":1716282000,"slug":"policies/privacy"}
+{"id":"doc-changelog","datasetId":"kb-7f3a","name":"CHANGELOG.md","size":90,"createdAt":1716282000}

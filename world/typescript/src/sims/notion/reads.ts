@@ -37,9 +37,9 @@ import type { NotionBlock, NotionDatabase, NotionPage, NotionUser } from './rows
 
 // The engine resolves a tenant from the bearer with a FALLBACK to the default
 // one, because an unreadable vendor token has asked for nothing. Notion asks
-// for something: a call with no token at all is a 401 in its own words, and
-// the sim this replaces answered that. So presence is checked here rather
-// than in the engine, where a fallback is the right answer for every other sim.
+// for something: a call with no token at all is a 401 in its own words. So
+// presence is checked here rather than in the engine, where a fallback is the
+// right answer for every other sim.
 export function unauthorized(ctx: Ctx): Reply | null {
   if (hasBearer(ctx.headers)) return null
   return apiError(401, 'unauthorized', 'API token is invalid.')

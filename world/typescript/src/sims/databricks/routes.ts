@@ -129,9 +129,8 @@ async function readFile(ctx: Ctx): Promise<Reply> {
 }
 
 // HEAD is registered rather than left to the router's GET fallback, because a
-// GET is the one that honours Range: the python sim answered a HEAD 200 with
-// the whole length whatever the caller asked for, and falling through would
-// have answered 206 instead. The engine suppresses the body and keeps the length.
+// GET honours Range: a HEAD answers 200 with the whole length whatever range the
+// caller asks for. The engine suppresses the body and keeps the length.
 async function headFile(ctx: Ctx): Promise<Reply> {
   const remote = remoteOf(ctx)
   const row = await fileAt(ctx.sql, ctx.tenant, norm(remote))

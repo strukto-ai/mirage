@@ -38,14 +38,13 @@ export const GWS_DEFAULT_PORT = 19999
 // server stop deleting each other's world, and a fresh run served by COPYING an
 // already-seeded template rather than reseeding from scratch.
 //
-// Legacy Google credentials select the default tenant. The engine's opt-in
+// A plain credential selects the default tenant. The engine's opt-in
 // runTokenPattern can carry a separate run and tenant in the refresh token;
 // /token preserves that credential for the subsequent bearer requests.
 //
-// `mintSharing` is inert now and kept off the config for that reason: gws mints
-// through its own persisted Counter rows, because the engine's Minter lives in
-// memory and would restart at zero inside a template copy whose rows already
-// used the ids.
+// The config sets no `mintSharing`: gws mints through its own persisted Counter
+// rows, because the engine's Minter lives in memory and would restart at zero
+// inside a template copy whose rows already used the ids.
 export const gwsConfig: SimConfig = parseConfig({
   service: 'gws',
   schema: schemaBeside(import.meta.url),
@@ -164,9 +163,8 @@ function tokenRoutes(issued: Set<string>, runTokenPattern: string): Route[] {
 // replaceAllText is case-INSENSITIVE unless matchCase is set, in both Docs and
 // Slides.
 //
-// One list, in the order the old single route() function tried its patterns:
-// the API-prefixed surfaces first, then Drive, then the editors. Order only
-// matters inside a surface, and each module states its own.
+// One list: the API-prefixed surfaces first, then Drive, then the editors.
+// Order only matters inside a surface, and each module states its own.
 export function gwsRoutes(runTokenPattern = gwsConfig.runTokenPattern): Route[] {
   // The fixed fixture token and tokens exchanged on this server are the sim's
   // credentials. Tenant selectors choose data; they never authorize a request.

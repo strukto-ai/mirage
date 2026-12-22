@@ -70,10 +70,8 @@ function compilePath(path: string): { pattern: RegExp; params: string[] } {
       return '([^/]+)'
     })
   // No `/?` here. A vendor API answers the path it documents, not that path
-  // with a trailing slash, and the sims this engine replaces 404'd on one. The
-  // permissive spelling made every route match both, which is a divergence on
-  // every service at once (discord's /users/@me/guilds/ was 200 here and 404
-  // on the python sim). A sim that genuinely wants both declares both.
+  // with a trailing slash, so matching both would be wrong on every service at
+  // once. A sim that genuinely wants both declares both.
   return { pattern: new RegExp(`^${body}$`), params }
 }
 

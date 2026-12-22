@@ -558,21 +558,17 @@ export function repoRoutes(): Route[] {
     ),
     // The API root, so a client probing it gets "this is a GitHub API" rather
     // than a 404, which reads as the host not being there at all.
-    // The python sim registers the root as "/" bare and as "/api/v3/" with a
-    // trailing slash, and the engine router matches a path exactly, so the two
-    // spellings are not interchangeable.
-    // The URL map is built from the bare origin at BOTH spellings: the python
-    // sim answers its own base URL, which never carried the Enterprise prefix,
-    // and a template that suddenly gained one would send a client somewhere it
-    // was not sent before.
+    // The root is "/" bare and "/api/v3/" with a trailing slash. The engine
+    // router matches a path exactly, so the two spellings are not
+    // interchangeable. The URL map is built from the bare origin at BOTH: it
+    // never carries the Enterprise prefix.
     route('GET', p === '' ? '/' : `${p}/`, (ctx) => {
       const host = ctx.headers.host ?? '127.0.0.1'
       // Every url in this map is one the client is expected to follow, so the
       // run rides them too. This is the API root: a scoped client that starts
       // here and follows current_user_repositories_url would otherwise walk
       // straight into the default run and read another world's repositories.
-      // runPrefix is '' for an unscoped request, so the map is unchanged for
-      // one, which is what the Enterprise-prefix note below is about.
+      // runPrefix is '' for an unscoped request, so the map is unchanged for one.
       const base = `http://${String(host)}${ctx.runPrefix}`
       return {
         status: 200,

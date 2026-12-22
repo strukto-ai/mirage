@@ -24,11 +24,8 @@ export const config = parseConfig({
   // therefore its own tenant, which is what lets one server answer both hosts.
   tenantKind: 'pk-column',
   tenantFromBearer: true,
-  // The engine defaults to 64 MiB; the python sim this replaces set aiohttp's
-  // client_max_size to 1 GiB, and a volume is the one backend here a case could
-  // plausibly write a large file to. Inheriting the default would have turned
-  // an upload the old sim accepted into a 413, with nothing in the battery
-  // large enough to notice.
+  // Not the engine's 64 MiB: a volume is the one backend here a case could
+  // plausibly write a large file to, and the default would answer it a 413.
   maxBodyBytes: 1024 ** 3,
 })
 

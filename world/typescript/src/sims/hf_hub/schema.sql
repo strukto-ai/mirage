@@ -1,7 +1,7 @@
 -- Schema for the Hugging Face Hub sim (world/typescript/src/sims/hf_hub/). This is the
--- git-repository Hub (models, datasets, spaces), NOT the Buckets object store
--- that integ/server/hf_server.py already sims; the two share a vendor and
--- nothing else, so they do not share a table.
+-- git-repository Hub (models, datasets, spaces), NOT the Buckets object store,
+-- which is the hf sim; the two share a vendor and nothing else, so they do not
+-- share a table.
 --
 -- The Hub is git, and the tests exercise revisions: `--revision` pins a branch
 -- or a tag, `repo tag create` makes one, and a commit has to move `main`

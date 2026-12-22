@@ -101,10 +101,9 @@ export function requireBody(body: Buffer): void {
   if (body.length === 0) throw new BodyError('request body is empty')
 }
 
-// The fixture authors attachment urls as `{base}/attachments/...` and the
-// python sim substituted the live origin on the way out. The port is read off
-// the request rather than captured at listen time, so an in-process host and a
-// spawned one produce the same string.
+// The live origin that replaces `{base}` in the fixture's attachment urls. The
+// port is read off the request rather than captured at listen time, so an
+// in-process host and a spawned one produce the same string.
 export function baseOf(url: URL): string {
   const port = url.port === '' ? '' : `:${url.port}`
   return `http://${authorityHost(advertiseHost())}${port}`
@@ -112,9 +111,8 @@ export function baseOf(url: URL): string {
 
 // The CDN route carries no Authorization header and therefore no other way to
 // say which world the blob belongs to, so the run and the tenant ride in the
-// url the client is told to fetch. Both are omitted at their defaults, which
-// keeps the bytes byte-identical to the python sim for every caller that never
-// names one.
+// url the client is told to fetch. Both are omitted at their defaults, so a
+// caller that never names one gets the plain url.
 export function cdnQuery(run: string, tenant: string): string {
   const parts: string[] = []
   if (run !== DEFAULT_RUN) parts.push(`${RUN_QUERY}=${encodeURIComponent(run)}`)

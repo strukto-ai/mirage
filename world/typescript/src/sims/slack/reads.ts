@@ -527,10 +527,7 @@ export function emojiList(): Reply {
   return { status: 200, body: { ok: true, emoji: CUSTOM_EMOJI } }
 }
 
-// Slack serves files from a CDN that honours Range. The sim this replaces
-// hand-rolled the parse and read `bytes=-5` as the FIRST six bytes rather than
-// the last five, which is the same defect the dropbox and box sims each had
-// independently; rangeReply is the engine's, so there is one implementation now.
+// Slack serves files from a CDN that honours Range.
 // A file shared only in conversations the caller does not see is not found. One
 // whose conversations are all gone has none to hide it.
 export async function download(ctx: Ctx): Promise<Reply> {

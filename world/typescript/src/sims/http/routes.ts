@@ -46,7 +46,7 @@ async function fixed(ctx: Ctx): Promise<Reply> {
   }
 }
 
-// aiohttp's HTTPFound, which carries a body as well as the Location header.
+// A 302 that carries a body as well as the Location header.
 function redirect(): Reply {
   return text(302, '302: Found', { Location: '/hello' })
 }

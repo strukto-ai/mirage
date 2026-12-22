@@ -73,10 +73,9 @@ export function media(content: Buffer, range: string): Reply {
   return rangeReply(range === '' ? {} : { range }, content)
 }
 
-// The 404 the old single-function router ended with, kept verbatim so a
-// backend that reads the message still reads the same words. The engine's own
-// `unrouted` covers a path no route matched at all; this one covers a path
-// that matched a route whose in-segment verb suffix is not one gws serves.
+// The engine's own `unrouted` covers a path no route matched at all; this 404
+// covers a path that matched a route whose in-segment verb suffix is not one
+// gws serves.
 export function unknownRoute(method: string, path: string): Reply {
   return googleError(404, `Unknown route: ${method} ${path}`, 'NOT_FOUND')
 }
@@ -97,10 +96,8 @@ export function verbOf(target: string, verb: string): string | null {
 }
 
 // The id half of an in-segment verb, refusing a head that itself holds a
-// colon. The old sim spelled these `([^/:]+):batchUpdate`, so
-// `/v1/documents/a:b:batchUpdate` matched no route at all instead of reading
-// `a:b` as a document id. Ranges are the exception and keep plain `verbOf`,
-// since `Sheet1!A1:C1:append` is a real line.
+// colon: `/v1/documents/a:b:batchUpdate` names no document `a:b`. Ranges are the
+// exception and keep plain `verbOf`, since `Sheet1!A1:C1:append` is a real line.
 export function idVerbOf(target: string, verb: string): string | null {
   const head = verbOf(target, verb)
   return head === null || head.includes(':') ? null : head

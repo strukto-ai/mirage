@@ -82,10 +82,9 @@ export function dataReply(payload: Record<string, JsonValue>): Reply {
   return { status: 200, body: { data: payload } }
 }
 
-// GraphQL reports a failure in band, but the old sim also answered 400 on
-// one, and the client reads both: a 200 carrying `errors` and a 400 carrying
-// `errors` raise the same LinearAPIError. The status is kept because the
-// goldens were cut against it.
+// GraphQL reports a failure in band, and this sim also answers 400 on one.
+// The client reads both: a 200 carrying `errors` and a 400 carrying `errors`
+// raise the same LinearAPIError. The goldens are cut against the 400.
 export function errorsReply(message: string, userPresentableMessage?: string): Reply {
   const extensions =
     userPresentableMessage === undefined ? {} : { extensions: { userPresentableMessage } }
@@ -96,16 +95,16 @@ function asString(value: JsonValue | undefined): string | null {
   return typeof value === 'string' ? value : null
 }
 
-// An id read off the line. The old sim hashed it into a dict, so a list or a
-// dict raises and everything else that is not a string simply misses.
+// An id read off the line. A list or an object raises (pyKey), and anything
+// else that is not a string simply misses.
 function idOf(value: JsonValue | undefined): string | null {
   return asString(pyKey(value))
 }
 
 // A label list the link table can hold is a list of strings and nothing else.
-// The old sim stored whatever it was handed and hashed each element only when
-// it rendered, so a list holding a number renders short and one holding a list
-// raises; both are the overlay's job, not the link table's.
+// A list holding anything else is stored as handed over and examined only when
+// it renders: one holding a number renders short and one holding a list raises.
+// Both are the overlay's job, not the link table's.
 function plainLabels(labelIds: JsonValue[]): string[] | null {
   return labelIds.every((v) => typeof v === 'string') ? (labelIds as string[]) : null
 }
@@ -138,9 +137,8 @@ function relationsWhere(ctx: Ctx, where: string, ...params: SQLInputValue[]): Is
   )
 }
 
-// A missing teamId is not an error in this sim: the old one indexed a dict
-// with None and got the empty list, so the connection comes back empty and
-// the wrapper object is still there.
+// A missing teamId is not an error in this sim: the connection comes back
+// empty and the wrapper object is still there.
 function teamIdOf(vars: JsonValue | undefined): string {
   return idOf(pyDictOr(vars).teamId) ?? ''
 }
@@ -609,16 +607,15 @@ function searchFinds(text: string, term: string): boolean {
   )
 }
 
-// `first` is read the way the old sim read it, with `or`, so a first of 0
-// means 50 rather than an empty page, and a value that is not a number reaches
-// the length comparison exactly as it did there. The scan stops as soon as the
-// page is full, which for a match over every issue is the same set
-// as filtering and slicing.
+// A falsy `first` means the default, so a first of 0 is 50 rather than an
+// empty page, and a value that is not a number raises in the length comparison
+// (pyGe). The scan stops as soon as the page is full, which for a match over
+// every issue is the same set as filtering and slicing.
 //
 // The row order is the GLOBAL insertion order (Issue.seq, renumbered across
-// teams by afterRows), not the per-team one: the old sim paged out of one
-// insertion-ordered dict, so a newly created issue is last overall and `first`
-// therefore selects a different SET of rows than a team-major order would.
+// teams by afterRows), not the per-team one: a newly created issue is last
+// overall, and `first` therefore selects a different SET of rows than a
+// team-major order would.
 export const issueSearch: Op = async (ctx, vars) => {
   const v = pyDictOr(vars)
   const term = pyStrOr(v.term).trim().toLowerCase()
@@ -728,11 +725,11 @@ export const issueCreate: Op = async (ctx, vars) => {
   if (isDuplicateState(ctx, input.stateId)) {
     return errorsReply('invalid state', 'Cannot create an issue in a duplicate state.')
   }
-  // Every field is read before the first write, because a value the old sim
-  // could not use raised before it appended anything. teamId is the ONLY one
-  // it hashed here; the five reference ids were stored unexamined and only
-  // hashed when a later read rendered them, so a list in one of those slots
-  // creates the issue and then breaks every read of it.
+  // Every field is read before the first write, so a value that raises leaves
+  // nothing behind. teamId is the ONLY id examined here; the five reference
+  // ids are stored as handed over and examined when a later read renders them,
+  // so a list in one of those slots creates the issue and then breaks every
+  // read of it.
   const raw: RawMap = {}
   const title = stage(raw, 'title', 'title' in input ? input.title : '', isNaturalString)
   const description = stage(
@@ -845,9 +842,8 @@ export const issueUpdate: Op = async (ctx, vars) => {
     sets.push(`${key} = ?`)
     values.push(stage(raw, key, input[key] ?? null, natural) as string | number | null)
   }
-  // The old sim assigned labelIds verbatim rather than list()-ing it, so an
-  // update may leave a value that is not a list at all behind for the render
-  // to iterate and raise on.
+  // labelIds is stored verbatim, so an update may leave a value that is not a
+  // list at all behind for the render to iterate and raise on.
   if ('labelIds' in input) {
     const supplied = input.labelIds ?? null
     if (Array.isArray(supplied)) await applyLabels(ctx, raw, row.id, supplied)

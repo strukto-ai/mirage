@@ -47,8 +47,8 @@ import {
 } from './values.ts'
 import type { GwsCtx } from '../wire/route.ts'
 
-// The old sim spelled a spreadsheet id `[^/:]+` and the values range `(.+)`:
-// the range is the rest of the path, and it holds colons of its own.
+// A spreadsheet id holds no colon. A values range is the rest of the path, and
+// it holds colons of its own.
 const ID: RouteOpts = { classes: { id: 'id' } }
 const ID_WRITE: RouteOpts = { classes: { id: 'id' }, write: true }
 const RANGE: RouteOpts = { classes: { range: 'rest' } }

@@ -162,9 +162,8 @@ function seedForms(st: GwsState, entries: JsonObj[]): void {
   }
 }
 
-// Present but not a list is refused rather than skipped. The sim this replaces
-// threw a TypeError on `{"calendars": null}` and answered 500; seeding nothing
-// and answering `{"ok":true}` would turn that loud failure into a silent one,
+// Present but not a list is refused rather than skipped. Seeding nothing for
+// `{"calendars": null}` and answering `{"ok":true}` would be a silent failure,
 // and a harness whose seed quietly did nothing is the worst way to find out.
 // A ResetBodyError is what the engine's own reset path answers 400 for, so the
 // caller is told which field it got wrong rather than that the sim crashed.

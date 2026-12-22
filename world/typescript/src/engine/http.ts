@@ -544,9 +544,8 @@ function serializeReply(reply: Reply, head: boolean): SerializedReply {
     payload = Buffer.from(JSON.stringify(reply.body), 'utf8')
     if (!typed) headers['Content-Type'] = 'application/json'
   }
-  // RFC 7230 forbids Content-Length on a 204 or a 304, and every aiohttp sim
-  // this engine replaces omitted it there, so a caller diffing the two sees the
-  // same headers. A HEAD still carries the length its GET would have.
+  // A 204 and a 304 carry no Content-Length. A HEAD still carries the length
+  // its GET would have.
   const bodylessStatus = reply.status === 204 || reply.status === 304
   if (!bodylessStatus) {
     headers['Content-Length'] = String(payload.length)

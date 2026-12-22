@@ -11,17 +11,16 @@
 -- the fixture fixes survives without a table whose seq would have to restate
 -- it. Both endpoints answer with exactly that list.
 --
--- A column the old hand-written seeder defaulted to '' when the fixture
--- omitted it carries DEFAULT '' here, so a sparse fixture renders the empty
--- string instead of failing the whole reset. The set is exactly the old
--- seeder's: workspace displayName and name, board name, list name, card name,
--- comment text. Label name and board-member username/fullName are NOT in it:
--- a fixture has to state them.
+-- A column a sparse fixture may omit carries DEFAULT '', so it renders the
+-- empty string instead of failing the whole reset: workspace displayName and
+-- name, board name, list name, card name, comment text. Label name and
+-- board-member username/fullName are NOT among them: a fixture has to state
+-- them.
 
 -- TrelloMember is the one table no fixture key names. Board membership is
 -- stated per board (and the same person appears on two of them), so the
 -- global member table an id lookup reads is derived from those rows in
--- afterSeed rather than restated a third time.
+-- afterRows rather than restated a third time.
 
 CREATE TABLE "TrelloWorkspace" (
   "tenant" TEXT NOT NULL,

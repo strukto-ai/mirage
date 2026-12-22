@@ -29,10 +29,9 @@ import type {
 } from './rows.ts'
 import { isObject, obj } from '../../engine/json.ts'
 
-// The reference maps. Every one of these entities lived in a single by-id
-// dictionary in the old sim, shared by both teams, so a lookup here is
-// global on purpose: an issue on WEB pointing at a PLAT state renders that
-// state, and a reference to nothing renders null rather than failing.
+// The reference maps. A lookup here is global on purpose, not per team: an
+// issue on WEB pointing at a PLAT state renders that state, and a reference
+// to nothing renders null rather than failing.
 export interface Refs {
   teams: Map<string, Team>
   states: Map<string, WorkflowState>
@@ -99,8 +98,8 @@ function userRef(refs: Refs, userId: string | null): JsonValue {
 
 // An unknown label id is skipped, not rendered as null, and the list keeps
 // duplicates: it is the stored order of the issue's label list, whatever is
-// in it. An id that is not a string misses rather than matching, and one that
-// cannot be hashed raises, because the old sim looked each one up in a dict.
+// in it. An id that is not a string misses rather than matching, and a list
+// or an object raises (pyKey).
 function labelRefs(refs: Refs, labelIds: JsonValue[]): JsonValue[] {
   const out: JsonValue[] = []
   for (const labelId of labelIds) {
@@ -178,9 +177,9 @@ export function issueNode(
   }
 }
 
-// The haystack IssueSearch matches on, built the way the old sim built it:
-// three fields joined with a space, each one falling back to "" when it is
-// falsy and raising when it is truthy and not a string.
+// The haystack IssueSearch matches on is three fields joined with a space,
+// each one falling back to "" when it is falsy and raising when it is truthy
+// and not a string (pyJoinPart).
 export function issueTitle(issue: Issue): JsonValue {
   return verbatim(readRaw(issue.raw), 'title', issue.title)
 }

@@ -82,6 +82,7 @@ export class DifyDataset {
     await this.run.replaceRows({
       documents: rows.map((row) => ({
         id: row.id,
+        datasetId: DATASET,
         name: row.name,
         slug: row.slug ?? null,
         metadataName: row.metadataName ?? 'slug',

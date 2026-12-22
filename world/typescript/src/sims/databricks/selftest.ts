@@ -133,13 +133,13 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       )
     })
 
-    // Unrecognized legacy token (e.g. injected "next" from unit tests) serves page 1.
-    const legacyRes = await listDir(base, ROOT, 'page_size=2&page_token=next')
-    const legacyBody = (await legacyRes.json()) as DirListing
+    // An unrecognized token (e.g. the "next" client unit tests inject) serves page 1.
+    const unknownRes = await listDir(base, ROOT, 'page_size=2&page_token=next')
+    const unknownBody = (await unknownRes.json()) as DirListing
     asserts('unrecognized page_token falls back to page 1', () => {
-      assert.equal(legacyRes.status, 200)
+      assert.equal(unknownRes.status, 200)
       assert.deepEqual(
-        legacyBody.contents.map((e) => e.name),
+        unknownBody.contents.map((e) => e.name),
         ['b.txt', 'c.txt'],
       )
     })

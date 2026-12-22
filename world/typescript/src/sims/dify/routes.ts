@@ -14,7 +14,6 @@
 
 import { all, isObject, one, route } from '../../engine/index.ts'
 import type { Ctx, JsonValue, Route, Reply } from '../../engine/index.ts'
-import { LEGACY_DATASET_IDS } from './config.ts'
 import { documentDetail, documentSummary, recordJson } from './views.ts'
 import type { DocumentRow, HitRow } from './views.ts'
 
@@ -76,12 +75,6 @@ function datasetIdOf(ctx: Ctx): string {
   return ctx.params.datasetId ?? ''
 }
 
-function datasetScopeClause(datasetId: string): string {
-  return LEGACY_DATASET_IDS.has(datasetId)
-    ? '(datasetId = ? OR datasetId IS NULL)'
-    : 'datasetId = ?'
-}
-
 // One page of a list as Dify answers it: `page` from 1 and `limit` rows, 20
 // unless asked, at most 100.
 function paged<T extends JsonValue>(ctx: Ctx, rows: T[]): Reply {
@@ -107,7 +100,7 @@ function paged<T extends JsonValue>(ctx: Ctx, rows: T[]): Reply {
 async function docsOf(ctx: Ctx, datasetId: string): Promise<DocumentRow[]> {
   return all<DocumentRow>(
     ctx.sql,
-    `${DOCUMENT} WHERE tenant = ? AND ${datasetScopeClause(datasetId)} ORDER BY seq`,
+    `${DOCUMENT} WHERE tenant = ? AND datasetId = ? ORDER BY seq`,
     ctx.tenant,
     datasetId,
   )
@@ -116,7 +109,7 @@ async function docsOf(ctx: Ctx, datasetId: string): Promise<DocumentRow[]> {
 async function docById(ctx: Ctx, datasetId: string, id: string): Promise<DocumentRow | null> {
   return one<DocumentRow>(
     ctx.sql,
-    `${DOCUMENT} WHERE tenant = ? AND id = ? AND ${datasetScopeClause(datasetId)}`,
+    `${DOCUMENT} WHERE tenant = ? AND id = ? AND datasetId = ?`,
     ctx.tenant,
     id,
     datasetId,
@@ -271,9 +264,8 @@ async function listSegments(ctx: Ctx): Promise<Reply> {
   )
 }
 
-// The lowest-seq rule in this dataset whose keywords the query contains (and
-// whose optional searchMethod pin matches), which is what an ordered if/elif
-// chain over substrings decided before these became rows. A query matching
+// Answers with the lowest-seq rule in this dataset whose keywords the query
+// contains (and whose optional searchMethod pin matches). A query matching
 // nothing answers an empty record list, not a 404.
 async function retrieve(ctx: Ctx): Promise<Reply> {
   const datasetId = datasetIdOf(ctx)
@@ -284,7 +276,8 @@ async function retrieve(ctx: Ctx): Promise<Reply> {
   const query = (typeof body.query === 'string' ? body.query : '').toLowerCase()
   const rules = all<RetrievalRuleRow>(
     ctx.sql,
-    `SELECT id, keywords, searchMethod FROM DifyRetrievalRule WHERE tenant = ? AND ${datasetScopeClause(datasetId)} ORDER BY seq`,
+    'SELECT id, keywords, searchMethod FROM DifyRetrievalRule ' +
+      'WHERE tenant = ? AND datasetId = ? ORDER BY seq',
     ctx.tenant,
     datasetId,
   )

@@ -15,9 +15,8 @@
 import { parseConfig } from '../../engine/config.ts'
 import { schemaBeside } from '../../engine/fixture.ts'
 
-// linear_server.py line 38. Every issue and comment a mutation writes renders
-// this exact string as createdAt and updatedAt, and it never advances: the
-// old sim had no clock at all, only this literal, and the goldens are cut
+// Every issue and comment a mutation writes renders this exact string as
+// createdAt and updatedAt, and it never advances: the goldens are cut
 // against it. It is deliberately NOT ctx.clock, whose whole point is to move
 // one second per touch; a sim that ticked here would renumber a timestamp
 // that several recorded outputs spell out.

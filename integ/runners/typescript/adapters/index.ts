@@ -1225,9 +1225,7 @@ async function openBox(target: Target, options?: OpenOptions): Promise<Open> {
   if (endpoint === '') throw new Error('box target requires BOX_URL')
   // Each run takes its own ACCOUNT on the shared fake. The vendor's
   // developer-token flow sends a pre-fetched access token verbatim, so the
-  // token IS the account and no mirage-only header is involved. This replaces
-  // naming the mount folder `integ-<runid>-<mount>` inside one shared account,
-  // which isolated runs only as far as a name collision.
+  // token IS the account and no mirage-only header is involved.
   const token = `integ-box-${runId()}`
   const root = integRoot()
   const folders: Record<string, string> = {}

@@ -44,15 +44,15 @@ export async function selftest(fixtureRoot: string): Promise<void> {
   try {
     const base = started.endpoint
 
-    // 1. Legacy v1 fixture compatibility and bogus dataset isolation.
+    // 1. The v1 fixture's dataset and bogus dataset isolation.
     const v1Docs = await getJson(`${base}/datasets/kb-7f3a/documents`)
-    asserts('legacy v1 fixture serves 5 documents on kb-7f3a', () => {
+    asserts('v1 fixture serves 5 documents on kb-7f3a', () => {
       assert.equal(v1Docs.status, 200)
       assert.equal((v1Docs.body.data as JsonValue[]).length, 5)
     })
 
     const bogusDocs = await getJson(`${base}/datasets/nonexistent-dataset-xyz/documents`)
-    asserts('unknown datasetId returns 0 documents instead of leaking legacy rows', () => {
+    asserts('unknown datasetId returns 0 documents', () => {
       assert.equal(bogusDocs.status, 200)
       assert.deepEqual(bogusDocs.body.data, [])
       assert.equal(bogusDocs.body.total, 0)
@@ -90,12 +90,12 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       )
     })
 
-    // 2. Legacy unit fixture compatibility in a separate run.
+    // 2. The unit fixture's dataset in a separate run.
     const unitRun = `${base}/_run/unitcheck`
     const resetUnit = await postJson(`${unitRun}/reset`, { fixture: 'unit' })
     assert.equal(resetUnit.status, 200)
     const unitDocs = await getJson(`${unitRun}/datasets/dataset-1/documents`)
-    asserts('legacy unit fixture serves 7 documents on dataset-1', () => {
+    asserts('unit fixture serves 7 documents on dataset-1', () => {
       assert.equal(unitDocs.status, 200)
       assert.equal((unitDocs.body.data as JsonValue[]).length, 7)
     })
@@ -153,7 +153,6 @@ export async function selftest(fixtureRoot: string): Promise<void> {
     const dsBDocs = await getJson(`${run}/datasets/ds-b/documents`)
     const crossDoc = await getJson(`${run}/datasets/ds-a/documents/db-1`)
     const crossSeg = await getJson(`${run}/datasets/ds-a/documents/db-1/segments`)
-    const legacyOnScoped = await getJson(`${run}/datasets/kb-7f3a/documents`)
     asserts('multi-dataset documents and segments are strictly isolated', () => {
       assert.deepEqual(
         (dsADocs.body.data as Array<{ id: string }>).map((d) => d.id),
@@ -165,7 +164,6 @@ export async function selftest(fixtureRoot: string): Promise<void> {
       )
       assert.equal(crossDoc.status, 404)
       assert.equal(crossSeg.status, 404)
-      assert.deepEqual(legacyOnScoped.body.data, [])
     })
 
     // Segment filtering & pagination.

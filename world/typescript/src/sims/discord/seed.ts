@@ -22,12 +22,11 @@ function asBigInt(text: string): bigint {
   return /^[+-]?\d+$/.test(text.trim()) ? BigInt(text.trim()) : 0n
 }
 
-// The one lookup the python sim did by scanning: a message's author id is
-// resolved against every member seeded SO FAR, in guild order then member
-// order, and falls back to a synthetic user when nothing matches. The pk order
-// is insertion order, so the first row by pk reproduces the scan exactly,
-// including the case where a later guild's member cannot answer an earlier
-// guild's message.
+// A message's author id is resolved against every member seeded SO FAR, in
+// guild order then member order, and falls back to a synthetic user when
+// nothing matches. The pk order is insertion order, so the first row by pk is
+// that member, and a later guild's member cannot answer an earlier guild's
+// message.
 function userFor(db: DatabaseSync, tenant: string, userId: string): JsonValue {
   const hit = one<{ payloadJson: string }>(
     db,

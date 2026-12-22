@@ -169,11 +169,8 @@ async function getMemory(ctx: Ctx): Promise<Reply> {
 }
 
 // The mem0 client sends a TRAILING SLASH on every collection URL (`/v1/ping/`,
-// `/v3/memories/`), which the aiohttp sim this replaces absorbed with one
-// `request.path.rstrip("/")`. The engine router matches a route exactly, on
-// purpose -- a vendor answers the path it documents and the permissive
-// spelling made every route match both on every service at once -- so a sim
-// that genuinely wants both declares both, which is what this does.
+// `/v3/memories/`). The engine router matches a route exactly, so a sim that
+// wants both spellings declares both, which is what this does.
 function both(method: string, path: string, handler: Handler): Route[] {
   return [route(method, path, handler), route(method, `${path}/`, handler)]
 }

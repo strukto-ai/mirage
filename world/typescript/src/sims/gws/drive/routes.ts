@@ -77,8 +77,8 @@ import {
 } from './schema.ts'
 import type { GwsCtx } from '../wire/route.ts'
 
-// The old sim spelled a resource id `[^/:]+`, so a path whose id half holds
-// an in-segment verb matched no route rather than being read as an id.
+// A resource id holds no colon, so a path whose id half holds an in-segment
+// verb matches no route rather than being read as an id.
 const ID: RouteOpts = { classes: { id: 'id' } }
 const ID_WRITE: RouteOpts = { classes: { id: 'id' }, write: true }
 const FILE_WRITE: RouteOpts = { write: true, driveFilesOnly: true }

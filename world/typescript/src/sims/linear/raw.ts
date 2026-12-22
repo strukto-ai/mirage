@@ -59,9 +59,9 @@ export function verbatim(map: RawMap, key: string, stored: JsonValue): JsonValue
   return key in map ? (map[key] ?? null) : stored
 }
 
-// A reference id read back through the overlay. The old sim looked one up by
-// hashing it, so an overlaid list or dict raises here rather than rendering
-// null the way an overlaid number does.
+// A reference id read back through the overlay. An overlaid list or object
+// raises here (pyKey) rather than rendering null the way an overlaid number
+// does.
 export function refValue(map: RawMap, key: string, stored: string | null): string | null {
   if (!(key in map)) return stored
   const value = pyKey(map[key])

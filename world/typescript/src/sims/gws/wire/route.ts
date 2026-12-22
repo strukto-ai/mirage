@@ -29,19 +29,11 @@ export interface GwsCtx extends Ctx {
 
 export type GwsHandler = (ctx: GwsCtx) => Promise<Reply> | Reply
 
-// gws's own path compiler, because the engine's differs from the regexes this
-// sim is a port of in two ways that are both observable.
-//
-// 1. The engine compiles `^...\/?$`, so every route also answers with a trailing
-//    slash: `GET /drive/v3/files/` returned the whole file list where the old
-//    regex (a bare `$`) answered `Unknown route`. A sim that answers a URL
-//    the real API does not is a sim that hides a client bug.
-// 2. Every engine parameter is `([^/]+)`, where the old sim used two classes on
-//    purpose. A resource id was `[^/:]+` so that a path holding an in-segment
-//    verb could never be read as an id, and only the segments that really can
-//    hold a colon (an A1 range, a `<id>:batchUpdate` target) were wider. A
-//    Sheets range was wider still, `(.+)`, because the range is the rest of
-//    the path.
+// gws's own path compiler, because every engine parameter is `([^/]+)` and gws
+// needs two more classes. A resource id is `[^/:]+`, so a path holding an
+// in-segment verb is never read as an id, and only the segments that really can
+// hold a colon (an A1 range, a `<id>:batchUpdate` target) are wider. A Sheets
+// range is wider still, `(.+)`, because the range is the rest of the path.
 //
 // So a route names the class per parameter and the default is the engine's.
 type ParamClass = 'id' | 'seg' | 'rest'

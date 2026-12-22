@@ -229,11 +229,9 @@ async function siteDrives(ctx: Ctx): Promise<Reply> {
 
 // The provisioning channel, and the only route here that is not a vendor one.
 // Which drives a SharePoint site has is deployment state: real Graph has no
-// endpoint that creates one, and the sim this replaces was configured through
-// an in-process `add_drive` the adapter called directly. That call has to
-// cross a socket now that the server is shared, so it is a route. It stays a
-// declaration rather than becoming implicit-on-touch, because an unknown drive
-// answering 404 is the behavior the client is written against.
+// endpoint that creates one, so a run declares its own here. It is a
+// declaration rather than implicit-on-touch, because an unknown drive answering
+// 404 is the behavior the client is written against.
 async function declareDrive(ctx: Ctx): Promise<Reply> {
   const key = ctx.params.drive ?? ''
   if (key === '') return notFound()
@@ -420,7 +418,7 @@ async function copyItem(ctx: Ctx, drive: string, item: string): Promise<Reply> {
   const ref = obj(body.parentReference)
   const named = strOf(ref.driveId) || (refDrive(strOf(ref.path)) ?? '')
   // A destination drive the account does not have falls back to the source
-  // drive, which is what the sim this replaces did: `drives.get(key, g)`.
+  // drive.
   const destDrive = named === '' || !(await hasDrive(ctx.sql, ctx.tenant, named)) ? drive : named
   const dest = joinPath(refParent(strOf(ref.path)), name)
   if (!isFile && destDrive === drive && dest.startsWith(`${p}/`)) {

@@ -147,10 +147,9 @@ function resolveTenant(
   // header or the query parameter has asked for a tenant and gets told when the
   // name is illegal; a vendor auth header that happens to be a Bearer has asked
   // for nothing, so a token that is not a legal name selects the default rather
-  // than failing the request. Throwing here reached the 500 envelope from
-  // OUTSIDE the reset try/catch, so `Authorization: Bearer a/b` answered 500 on
-  // every route of every pk-column sim, where the sims it replaces answered
-  // their own 401.
+  // than failing the request. Throwing here would reach the 500 envelope from
+  // OUTSIDE the reset try/catch, so `Authorization: Bearer a/b` would answer
+  // 500 on every route of every pk-column sim.
   const raw = bearer(headers) ?? requestToken
   if (raw === undefined) return DEFAULT_TENANT
   const token = tenantFromToken(raw, tokenPattern)

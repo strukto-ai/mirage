@@ -658,8 +658,8 @@ async function attachment(ctx: Ctx): Promise<Reply> {
     ctx.tenant,
     ctx.params.attachment_id ?? '',
   )
-  // An empty Buffer would set Content-Type: application/octet-stream, and
-  // aiohttp's bare `web.Response(status=404)` sends no Content-Type at all.
+  // No body rather than an empty Buffer, which would set Content-Type:
+  // application/octet-stream.
   if (row === null) return { status: 404 }
   const reply = rangeReply(ctx.headers, row.body)
   // Guard against engine/range.ts returning 206 bytes 0--1/0 for suffix

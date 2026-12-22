@@ -22,7 +22,7 @@ import { FORM_MIME } from '../wire/mime.ts'
 import { NOT_FOUND, idVerbOf, ok, unknownRoute } from '../wire/reply.ts'
 import { applyFormRequest, fmtForm } from './form.ts'
 
-// The old sim spelled a form id and a response id `[^/:]+`.
+// A form id and a response id hold no colon.
 const ID: RouteOpts = { classes: { id: 'id' } }
 const RESPONSE: RouteOpts = { classes: { id: 'id', responseId: 'id' } }
 

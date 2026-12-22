@@ -237,10 +237,8 @@ export async function branchNames(db: Db, tenant: string, repo: RepoRow): Promis
     repo.fullName,
   )
   const seen = new Set(rows.map((r) => r.name))
-  // The default branch is prepended whether or not a row exists for it, which
-  // is what the sim this replaces did: renaming a repository's default branch
-  // set the name without creating the branch, and the listing still led with
-  // it.
+  // The default branch leads whether or not a row exists for it: setting a
+  // repository's default branch does not create the branch.
   seen.add(repo.defaultBranch)
   const rest = [...seen].filter((b) => b !== repo.defaultBranch).sort()
   return [repo.defaultBranch, ...rest]
@@ -1409,11 +1407,10 @@ export function treeItems(tree: Snapshot, at = ''): TreeItem[] {
   return items
 }
 
-// The python sim kept a term -> paths index and rebuilt it on every write.
-// Scanning the default branch per query answers the same thing for a
-// fixture-sized repository without a second structure that a write can forget
-// to update. The size limit is kept because it is observable: a file at or
-// over it is not searchable.
+// Code search scans the default branch per query. A repository here is
+// fixture-sized, and an index would be a second structure that a write can
+// forget to update. The size limit is observable: a file at or over it is not
+// searchable.
 const TOKEN_RE = /[A-Za-z0-9_]+/g
 
 export function searchTree(files: Tree, terms: string[], pathFilter: string | null): string[] {
