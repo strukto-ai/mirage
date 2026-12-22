@@ -2443,8 +2443,11 @@ class Cli:
             stderr=asyncio.subprocess.PIPE,
         )
         assert process.stdin is not None
-        process.stdin.write(first.encode())
-        await process.stdin.drain()
+        # A line that reads nothing may have ended by now, and draining its
+        # closed stdin raises.
+        if first:
+            process.stdin.write(first.encode())
+            await process.stdin.drain()
         seen = await self.server.begun(wid, STREAM_WAIT)
         process.stdin.write("".join(rest).encode())
         process.stdin.close()
@@ -3154,8 +3157,11 @@ class Ssh:
             env=self.env(),
         )
         assert process.stdin is not None
-        process.stdin.write(first.encode())
-        await process.stdin.drain()
+        # A line that reads nothing may have ended by now, and draining its
+        # closed stdin raises.
+        if first:
+            process.stdin.write(first.encode())
+            await process.stdin.drain()
         try:
             await asyncio.wait_for(process.wait(), STREAM_WAIT)
             waited = False

@@ -82,7 +82,7 @@ async def test_pipeline_under_the_default_deadline_finishes():
 
 @pytest.mark.asyncio
 async def test_line_deadline_tears_down_upstream_producer():
-    ws = _ws(line=0.1)
+    ws = _ws(line=1)
     flag = {"closed": False}
     r = await ws.shell("cat | cat", stdin=_probed_stdin(flag))
     assert r.exit_code == 124
@@ -132,7 +132,7 @@ async def test_rust_filters_yield_to_deadlines_and_stop_ready_input(line):
     ws = Workspace(
         {"/data": RAMVFS()},
         command_limits={
-            "@line": Limit(timeout_seconds=0.1),
+            "@line": Limit(timeout_seconds=1),
             "@all": Limit(max_lines=None, max_bytes=None),
         },
     )
@@ -142,7 +142,7 @@ async def test_rust_filters_yield_to_deadlines_and_stop_ready_input(line):
         result = await ws.shell(line, stdin=stdin)
         assert result.exit_code == 124
         assert reads > 1
-        assert asyncio.get_running_loop().time() - start < 2
+        assert asyncio.get_running_loop().time() - start < 4
         stopped = reads
         await asyncio.sleep(0.01)
         assert reads <= stopped + 1

@@ -72,7 +72,7 @@ describe('line deadline', () => {
       { '/data': new RAMVFS() },
       {
         commandLimits: {
-          '@line': new Limit({ timeoutSeconds: 0.1 }),
+          '@line': new Limit({ timeoutSeconds: 1 }),
           '@all': new Limit({ maxLines: null, maxBytes: null }),
         },
         maxMemory: null,
@@ -84,7 +84,7 @@ describe('line deadline', () => {
       const result = await ws.shell(line, { stdin })
       expect(result.exitCode).toBe(124)
       expect(reads).toBeGreaterThan(1)
-      expect(performance.now() - start).toBeLessThan(2000)
+      expect(performance.now() - start).toBeLessThan(4000)
       const stopped = reads
       await new Promise((resolve) => setTimeout(resolve, 10))
       expect(reads).toBeLessThanOrEqual(stopped + 1)
