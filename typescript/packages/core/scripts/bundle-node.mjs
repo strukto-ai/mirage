@@ -26,7 +26,7 @@ const nodeSrcDir = resolve(pkgRoot, '..', 'node', 'src')
 // Narrow leaf entries and shared main/worker RS modules stay as plain tsc files
 // so CLI spawns, `shell/parse`, `rs/diff_worker`, and lazy `worker_entry`
 // imports never pull the eager core chunk.
-const NARROW_ENTRIES = [
+export const CORE_NARROW_ENTRIES = [
   'concurrency/computations.ts',
   'concurrency/limiter.ts',
   'resources/constants.ts',
@@ -47,6 +47,24 @@ const NARROW_ENTRIES = [
   'workspace/agent/io_text.ts',
   'workspace/record/types.ts',
   'zod.ts',
+]
+
+// Explicit core deferred entries (shared with node/scripts/bundle.mjs).
+export const CORE_DEFERRED_ENTRIES = ['workspace/mount/backends.ts']
+
+// Effect strata keep pure utilities, zod-only schemas, RS-Wasm modules,
+// Shell-Wasm modules, and session_context (`useVoice`) in separate acyclic chunks.
+export const CORE_STRATA = [
+  { tag: 'v', match: (_f, _specs, rel) => rel === 'context/session_context.ts' },
+  {
+    tag: 'r',
+    match: (_f, specs, rel) => rel === 'rs/module.ts' || specs.includes('#mirage-rs-wasm'),
+  },
+  {
+    tag: 's',
+    match: (_f, specs, rel) => rel === 'rs/shell.ts' || specs.includes('#mirage-shell-wasm'),
+  },
+  { tag: 'z', match: (_f, specs, rel) => rel === 'zod.ts' || specs.includes('zod') },
 ]
 
 // Pure worker-thread entry files (no main-thread importer) built standalone.
@@ -94,18 +112,21 @@ function nodeCoreEntries() {
   return [...out].sort()
 }
 
-await bundleEager({
-  esbuild,
-  ts,
-  pkgRoot,
-  outDir: resolve(pkgRoot, 'dist-node'),
-  eagerEntries: ['index.ts'],
-  extraEagerEntries: nodeCoreEntries(),
-  // Keep DevVFS backend command registration at the workspace/entry points that
-  // previously loaded it so direct vfs/dev/dev imports do not mutate DevVFS.
-  deferredEntries: ['workspace/mount/backends.ts'],
-  narrowEntries: NARROW_ENTRIES,
-  workerEntries: WORKER_ENTRIES,
-  excludeDirs: ['generated'],
-  label: '@struktoai/mirage-core (node)',
-})
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await bundleEager({
+    esbuild,
+    ts,
+    pkgRoot,
+    outDir: resolve(pkgRoot, 'dist-node'),
+    eagerEntries: ['index.ts'],
+    extraEagerEntries: nodeCoreEntries(),
+    // Keep DevVFS backend command registration at the workspace/entry points that
+    // previously loaded it so direct vfs/dev/dev imports do not mutate DevVFS.
+    deferredEntries: CORE_DEFERRED_ENTRIES,
+    narrowEntries: CORE_NARROW_ENTRIES,
+    workerEntries: WORKER_ENTRIES,
+    strata: CORE_STRATA,
+    excludeDirs: ['generated'],
+    label: '@struktoai/mirage-core (node)',
+  })
+}

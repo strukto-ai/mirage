@@ -14,7 +14,7 @@
 
 import * as esbuild from 'esbuild'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import {
@@ -22,9 +22,15 @@ import {
   hasTopLevelSideEffect,
   readRuntimeImports,
 } from '../../core/scripts/bundle-eager.mjs'
+import {
+  CORE_DEFERRED_ENTRIES,
+  CORE_NARROW_ENTRIES,
+  CORE_STRATA,
+} from '../../core/scripts/bundle-node.mjs'
 
 const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const coreSrcDir = resolve(pkgRoot, '..', 'core', 'src')
+const toPosix = (p) => p.replaceAll('\\', '/')
 
 // Node modules with top-level FS reads (.lua assets) or OS-state capture
 // (process.getuid/getgid) stay outside the shared eager chunk so unrelated
@@ -36,9 +42,6 @@ const DEFERRED_ENTRIES = [
   'shell/console/redis/constants.ts',
   'workspace/mount/namespace/redis.ts',
 ]
-
-// Explicit core deferred entries (must match core/scripts/bundle-node.mjs).
-const CORE_EXPLICIT_DEFERRED = ['workspace/mount/backends.ts']
 
 function walkCoreTs(dir, out = []) {
   for (const name of readdirSync(dir)) {
@@ -60,61 +63,7 @@ function resolveCoreLocal(fromFile, spec) {
   )
 }
 
-// Cycle-safe fixpoint over core/src mirroring core/scripts/bundle-node.mjs:
-// modules outside core/src/index.ts with top-level side effects plus explicit
-// core deferred entries (and all transitive importers) are deferred externals.
-function buildCoreDeferredSet() {
-  const files = walkCoreTs(coreSrcDir)
-  const edges = new Map()
-  const sideEffects = new Set()
-  for (const f of files) {
-    const text = readFileSync(f, 'utf8')
-    if (hasTopLevelSideEffect(ts, f, text)) sideEffects.add(f)
-    edges.set(
-      f,
-      new Set(
-        readRuntimeImports(ts, f, text)
-          .filter((s) => s.startsWith('.'))
-          .map((s) => resolveCoreLocal(f, s))
-          .filter(Boolean),
-      ),
-    )
-  }
-  const coreBaseSet = new Set()
-  const stack = [join(coreSrcDir, 'index.ts')]
-  while (stack.length > 0) {
-    const f = stack.pop()
-    if (coreBaseSet.has(f)) continue
-    coreBaseSet.add(f)
-    for (const dep of edges.get(f) ?? []) stack.push(dep)
-  }
-  const deferred = new Set([
-    ...[...sideEffects].filter((f) => !coreBaseSet.has(f)),
-    ...CORE_EXPLICIT_DEFERRED.map((r) => resolve(coreSrcDir, r)),
-  ])
-  let changed = true
-  while (changed) {
-    changed = false
-    for (const f of files) {
-      if (deferred.has(f)) continue
-      for (const dep of edges.get(f) ?? []) {
-        if (deferred.has(dep)) {
-          deferred.add(f)
-          changed = true
-          break
-        }
-      }
-    }
-  }
-  return deferred
-}
-
-const coreDeferredSet = buildCoreDeferredSet()
-
-function isExternalSideEffect(spec) {
-  // Importing undici initializes a process-wide global dispatcher.
-  if (spec === 'undici') return true
-  if (!spec.startsWith('@struktoai/mirage-core/')) return false
+function resolveCoreExport(spec) {
   const sub = spec.slice('@struktoai/mirage-core/'.length)
   const target = [`${sub}.ts`, `${sub}/index.ts`]
     .map((rel) => join(coreSrcDir, rel))
@@ -122,8 +71,99 @@ function isExternalSideEffect(spec) {
   if (target === undefined) {
     throw new Error(`@struktoai/mirage-node: unresolved core import ${spec}`)
   }
-  return coreDeferredSet.has(target)
+  return target
 }
+
+// Cycle-safe fixpoint over core/src mirroring core/scripts/bundle-node.mjs:
+// computes both core's deferred side-effect set and each core file's effect stratum mask.
+function analyzeCoreGraph() {
+  const files = walkCoreTs(coreSrcDir)
+  const edges = new Map()
+  const sideEffects = new Set()
+  const stratumMask = new Map()
+  for (const f of files) {
+    const text = readFileSync(f, 'utf8')
+    const rel = toPosix(relative(coreSrcDir, f))
+    const specs = readRuntimeImports(ts, f, text)
+    if (hasTopLevelSideEffect(ts, f, text)) sideEffects.add(f)
+    edges.set(
+      f,
+      new Set(
+        specs
+          .filter((s) => s.startsWith('.'))
+          .map((s) => resolveCoreLocal(f, s))
+          .filter(Boolean),
+      ),
+    )
+    let mask = 0
+    for (let i = 0; i < CORE_STRATA.length; i += 1) {
+      if (CORE_STRATA[i].match(f, specs, rel)) mask |= 1 << i
+    }
+    stratumMask.set(f, mask)
+  }
+  const coreNarrowSet = new Set()
+  const narrowStack = CORE_NARROW_ENTRIES.map((r) => resolve(coreSrcDir, r))
+  while (narrowStack.length > 0) {
+    const f = narrowStack.pop()
+    if (coreNarrowSet.has(f)) continue
+    coreNarrowSet.add(f)
+    for (const dep of edges.get(f) ?? []) narrowStack.push(dep)
+  }
+  const coreBaseSet = new Set()
+  const stack = [join(coreSrcDir, 'index.ts')]
+  while (stack.length > 0) {
+    const f = stack.pop()
+    if (coreBaseSet.has(f) || coreNarrowSet.has(f)) continue
+    coreBaseSet.add(f)
+    for (const dep of edges.get(f) ?? []) stack.push(dep)
+  }
+  const deferred = new Set([
+    ...[...sideEffects].filter((f) => !coreBaseSet.has(f) && !coreNarrowSet.has(f)),
+    ...CORE_DEFERRED_ENTRIES.map((r) => resolve(coreSrcDir, r)),
+  ])
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const f of files) {
+      let mask = stratumMask.get(f)
+      for (const dep of edges.get(f) ?? []) {
+        mask |= stratumMask.get(dep)
+        if (!deferred.has(f) && deferred.has(dep)) {
+          deferred.add(f)
+          changed = true
+        }
+      }
+      if (mask !== stratumMask.get(f)) {
+        stratumMask.set(f, mask)
+        changed = true
+      }
+    }
+  }
+  return { deferred, stratumMask }
+}
+
+const { deferred: coreDeferredSet, stratumMask: coreStratumMask } = analyzeCoreGraph()
+
+function isExternalSideEffect(spec) {
+  // Importing undici initializes a process-wide global dispatcher.
+  if (spec === 'undici') return true
+  if (!spec.startsWith('@struktoai/mirage-core/')) return false
+  return coreDeferredSet.has(resolveCoreExport(spec))
+}
+
+const NODE_STRATA = CORE_STRATA.map((s, idx) => ({
+  tag: s.tag,
+  match: (_f, specs) => {
+    if (s.tag === 'z' && specs.includes('zod')) return true
+    for (const spec of specs) {
+      if (spec === '@struktoai/mirage-core') return true
+      if (spec.startsWith('@struktoai/mirage-core/')) {
+        if ((coreStratumMask.get(resolveCoreExport(spec)) & (1 << idx)) !== 0) return true
+      }
+    }
+    return false
+  },
+}))
 
 await bundleEager({
   esbuild,
@@ -134,6 +174,7 @@ await bundleEager({
   extraEagerEntries: ['index.ts'],
   deferredEntries: DEFERRED_ENTRIES,
   narrowEntries: ['utils/yaml.ts', 'version.ts', 'workspace/record/disk.ts'],
+  strata: NODE_STRATA,
   isExternalSideEffect,
   label: '@struktoai/mirage-node',
 })

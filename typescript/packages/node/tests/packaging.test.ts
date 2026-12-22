@@ -394,6 +394,32 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
     expect(voiceIsolation.defaultVoice).toBe('bash: ')
     expect(voiceIsolation.badUrls).toEqual([])
 
+    // Verify pure core utilities (like utils/normalize and utils/base64) land in
+    // the pure stratum chunk: never overwrite a configured voice, never load Wasm or zod.
+    const pureUtilIsolation = runNodeJson(`
+      import { registerHooks } from 'node:module'
+      const urls = []
+      registerHooks({ load(u, c, next) { urls.push(u); return next(u, c) } })
+      const voiceMod = await import('@struktoai/mirage-core/shell/voice')
+      voiceMod.useVoice(() => 'custom: ')
+      await import('@struktoai/mirage-core/utils/normalize')
+      await import('@struktoai/mirage-core/utils/base64')
+      console.log(JSON.stringify({
+        voiceAfter: voiceMod.shellVoice(),
+        loadedPureChunk: urls.some((u) => u.endsWith('/_chunks/eager-pure.js')),
+        badUrls: urls.filter(
+          (u) =>
+            u.includes('/generated/mirage_') ||
+            u.includes('/node_modules/zod/') ||
+            (u.includes('/_chunks/') && !u.endsWith('/_chunks/eager-pure.js')),
+        ),
+      }))
+    `) as { voiceAfter: string; loadedPureChunk: boolean; badUrls: string[] }
+
+    expect(pureUtilIsolation.voiceAfter).toBe('custom: ')
+    expect(pureUtilIsolation.loadedPureChunk).toBe(true)
+    expect(pureUtilIsolation.badUrls).toEqual([])
+
     const singleCli = runNodeJson(`
       const specs = await import('@struktoai/mirage-core/commands/cli/specs')
       const gitEntry = await import('@struktoai/mirage-core/clis/git')
@@ -515,8 +541,8 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         `unexpected eager load: ${frag}`,
       ).toBe(false)
     }
-    expect(urls.some((u) => u.includes('/packages/core/dist-node/_chunks/eager.js'))).toBe(true)
-    expect(urls.some((u) => u.includes('/packages/node/dist/_chunks/eager.js'))).toBe(true)
+    expect(urls.some((u) => u.includes('/packages/core/dist-node/_chunks/eager'))).toBe(true)
+    expect(urls.some((u) => u.includes('/packages/node/dist/_chunks/eager'))).toBe(true)
   }, 60_000)
 
   it('keeps curated narrow subpaths isolated from eager chunks and optional deps', () => {
@@ -846,13 +872,15 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         }
       }
     }
-    for (const file of [
-      join(CORE_NODE, '_chunks/eager.js'),
+    const asciiFiles = [
+      ...listFiles(join(CORE_NODE, '_chunks')),
+      ...listFiles(join(NODE_DIST, '_chunks')),
       join(CORE_NODE, 'concurrency/worker_entry.js'),
       join(CORE_NODE, 'runtime/wasm/worker.js'),
       join(CORE_NODE, 'runtime/python/pyodide/worker.js'),
-      join(NODE_DIST, '_chunks/eager.js'),
-    ]) {
+    ]
+    expect(asciiFiles.length).toBeGreaterThanOrEqual(5)
+    for (const file of asciiFiles) {
       assertPureAscii(file)
     }
 

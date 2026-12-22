@@ -25,7 +25,6 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
-const CHUNK_REL = '_chunks/eager.js'
 const toPosix = (p) => p.replaceAll('\\', '/')
 const relImport = (from, to) => {
   const rel = toPosix(relative(dirname(from), to))
@@ -286,6 +285,7 @@ export async function bundleEager({
   narrowEntries = [],
   workerEntries = [],
   excludeDirs = [],
+  strata = [],
   isExternalSideEffect = () => false,
   target = 'node22.20',
   label = rawPkgRoot,
@@ -362,12 +362,14 @@ export async function bundleEager({
   }
 
   const statEdges = new Map()
+  const runtimeSpecsByFile = new Map()
   const exportInfo = new Map()
   const sideEffects = new Set()
   for (const f of files) {
     const text = readFileSync(f, 'utf8')
     assertNoRelativeTemplateImport(ts, text, f, label)
     const runtimeSpecs = readRuntimeImports(ts, f, text)
+    runtimeSpecsByFile.set(f, runtimeSpecs)
     if (
       hasTopLevelSideEffect(ts, f, text) ||
       runtimeSpecs.some((s) => !s.startsWith('.') && isExternalSideEffect(s))
@@ -454,8 +456,50 @@ export async function bundleEager({
       throw new Error(`${label}: worker entry ${relOf(w)} is inside eager/narrow closure`)
   }
   const lazySet = new Set(
-    files.filter((f) => !narrowSet.has(f) && !eagerSet.has(f) && !workerSet.has(f)),
+    files.filter(
+      (f) => !narrowSet.has(f) && !eagerSet.has(f) && !deferredSet.has(f) && !workerSet.has(f),
+    ),
   )
+
+  // Partition eagerSet by monotone effect strata (e.g. voice, rs-wasm, shell-wasm, zod)
+  // so pure/lower-effect subpaths never execute higher-effect initializers or load Wasm.
+  // Because taint is monotone along static edges, cross-stratum imports form a strict DAG.
+  const stratumMask = new Map()
+  for (const f of files) {
+    let mask = 0
+    const specs = runtimeSpecsByFile.get(f) ?? []
+    for (let i = 0; i < strata.length; i += 1) {
+      if (strata[i].match(f, specs, relOf(f))) mask |= 1 << i
+    }
+    stratumMask.set(f, mask)
+  }
+  if (strata.length > 0) {
+    let maskChanged = true
+    while (maskChanged) {
+      maskChanged = false
+      for (const f of files) {
+        let mask = stratumMask.get(f)
+        for (const dep of statEdges.get(f)) mask |= stratumMask.get(dep)
+        if (mask !== stratumMask.get(f)) {
+          stratumMask.set(f, mask)
+          maskChanged = true
+        }
+      }
+    }
+  }
+  const bucketNameOfMask = (mask) => {
+    if (strata.length === 0) return ''
+    if (mask === 0) return 'pure'
+    let name = ''
+    for (let i = 0; i < strata.length; i += 1) {
+      if ((mask & (1 << i)) !== 0) name += strata[i].tag
+    }
+    return name
+  }
+  const chunkFileForMask = (mask) => {
+    const name = bucketNameOfMask(mask)
+    return join(outDir, name ? `_chunks/eager-${name}.js` : '_chunks/eager.js')
+  }
 
   const commonEsbuild = {
     absWorkingDir: pkgRoot,
@@ -491,7 +535,7 @@ export async function bundleEager({
         const map = JSON.parse(file.text)
         const mapDir = dirname(file.path)
         map.sources = map.sources
-          .map((s) => s.replace(/^mirage-entry:.*$/, ''))
+          .map((s) => s.replace(/^mirage-(?:entry|chunk-ref):.*$/, ''))
           .filter((s) => s.length > 0)
           .map((s) => (isAbsolute(s) ? toPosix(relative(mapDir, s)) : s))
         emittedMaps.set(file.path, JSON.stringify(map))
@@ -502,10 +546,26 @@ export async function bundleEager({
       }
     }
   }
-  const makePlugin = (name, outfile, mode, entryContents) => ({
+  const entryFirst = new Set(eagerEntryFiles)
+  const eagerList = [...eagerEntryFiles, ...[...eagerSet].filter((f) => !entryFirst.has(f)).sort()]
+  const modId = new Map(eagerList.map((f, i) => [f, i]))
+  const aliasOf = (f, n) => `__m${modId.get(f)}_${n}`
+  const makeStubText = (f, targetSpec) => {
+    const { names, extStars } = exportInfo.get(f)
+    const lines = extStars.map((s) => `export * from ${JSON.stringify(s)}`)
+    if (names.length > 0)
+      lines.push(
+        `export { ${names.map((n) => `${aliasOf(f, n)} as ${n}`).join(', ')} } from ${JSON.stringify(targetSpec)}`,
+      )
+    else lines.push(`import ${JSON.stringify(targetSpec)}`)
+    return lines.join('\n') + '\n'
+  }
+
+  const makePlugin = (name, outfile, mode, entryContents, bucketMask = 0) => ({
     name,
     setup(build) {
       build.onResolve({ filter: /.*/ }, (args) => {
+        if (args.namespace === 'mirage-chunk-ref') return { path: args.path, external: true }
         if (args.kind === 'entry-point')
           return mode === 'eager'
             ? { path: 'entry:eager', namespace: 'mirage-entry' }
@@ -522,8 +582,16 @@ export async function bundleEager({
             external: true,
           }
         }
-        if (local && (mode === 'worker' || eagerSet.has(local)))
-          return { path: local, namespace: 'file' }
+        if (local && mode === 'worker') return { path: local, namespace: 'file' }
+        if (local && eagerSet.has(local)) {
+          const depMask = stratumMask.get(local)
+          if (depMask === bucketMask) return { path: local, namespace: 'file' }
+          if ((depMask & ~bucketMask) !== 0)
+            throw new Error(
+              `${label}: stratum inversion ${relOf(args.importer)} (${bucketNameOfMask(bucketMask)}) -> ${relOf(local)} (${bucketNameOfMask(depMask)})`,
+            )
+          return { path: local, namespace: 'mirage-chunk-ref' }
+        }
         // Type-only re-exports still hit onResolve before esbuild elides them; runtime leaks fail metafile/emitted checks.
         return {
           path: relImport(
@@ -538,6 +606,14 @@ export async function bundleEager({
           contents: entryContents,
           loader: 'ts',
           resolveDir: pkgRoot,
+        }))
+        build.onLoad({ filter: /.*/, namespace: 'mirage-chunk-ref' }, (args) => ({
+          contents: makeStubText(
+            args.path,
+            relImport(outfile, chunkFileForMask(stratumMask.get(args.path))),
+          ),
+          loader: 'js',
+          resolveDir: dirname(outfile),
         }))
       }
       build.onLoad({ filter: /.*/, namespace: 'file' }, (args) => {
@@ -560,51 +636,67 @@ export async function bundleEager({
     },
   })
 
-  const chunkFile = join(outDir, CHUNK_REL)
-  const entryFirst = new Set(eagerEntryFiles)
-  const eagerList = [...eagerEntryFiles, ...[...eagerSet].filter((f) => !entryFirst.has(f)).sort()]
-  const modId = new Map(eagerList.map((f, i) => [f, i]))
-  const aliasOf = (f, n) => `__m${modId.get(f)}_${n}`
-  const entryLines = eagerList.map((f) => {
-    const { names } = exportInfo.get(f)
-    return names.length > 0
-      ? `export { ${names.map((n) => `${n} as ${aliasOf(f, n)}`).join(', ')} } from ${JSON.stringify(f)}`
-      : `import ${JSON.stringify(f)}`
-  })
-  const eagerRes = await esbuild.build({
-    ...commonEsbuild,
-    entryPoints: ['entry:eager'],
-    outfile: chunkFile,
-    plugins: [makePlugin('mirage-eager', chunkFile, 'eager', `${entryLines.join('\n')}\n`)],
-  })
-  normalizeOutputs(eagerRes)
-  for (const input of Object.keys(eagerRes.metafile.inputs)) {
-    const abs = resolve(pkgRoot, input)
-    if (fileSet.has(abs) && !eagerSet.has(abs))
-      throw new Error(`${label}: non-eager leaked into eager chunk: ${relOf(abs)}`)
-  }
-  const deferredOutFiles = new Set([...deferredSet].map((f) => finalOf(f)))
-  for (const spec of readRuntimeImports(ts, chunkFile, emittedJs.get(chunkFile))) {
-    if (!spec.startsWith('.')) {
-      if (isExternalSideEffect(spec))
-        throw new Error(`${label}: eager chunk statically imports side-effect external ${spec}`)
-      continue
-    }
-    const target = resolve(dirname(chunkFile), spec)
-    if (deferredOutFiles.has(target))
-      throw new Error(`${label}: eager chunk statically imports deferred module ${spec}`)
-  }
+  const buckets = new Map()
   for (const f of eagerList) {
-    const { names, extStars } = exportInfo.get(f)
-    const stub = finalOf(f)
-    const spec = JSON.stringify(relImport(stub, chunkFile))
-    const lines = extStars.map((s) => `export * from ${JSON.stringify(s)}`)
-    if (names.length > 0)
-      lines.push(
-        `export { ${names.map((n) => `${aliasOf(f, n)} as ${n}`).join(', ')} } from ${spec}`,
-      )
-    else lines.push(`import ${spec}`)
-    emittedJs.set(stub, lines.join('\n') + '\n')
+    const mask = stratumMask.get(f)
+    if (!buckets.has(mask)) buckets.set(mask, [])
+    buckets.get(mask).push(f)
+  }
+  const chunkMaskByFile = new Map()
+  const deferredOutFiles = new Set([...deferredSet].map((f) => finalOf(f)))
+  let totalChunkBytes = 0
+  for (const [mask, bucketFiles] of [...buckets.entries()].sort((a, b) => a[0] - b[0])) {
+    const chunkFile = chunkFileForMask(mask)
+    chunkMaskByFile.set(chunkFile, mask)
+    const entryLines = bucketFiles.map((f) => {
+      const { names } = exportInfo.get(f)
+      return names.length > 0
+        ? `export { ${names.map((n) => `${n} as ${aliasOf(f, n)}`).join(', ')} } from ${JSON.stringify(f)}`
+        : `import ${JSON.stringify(f)}`
+    })
+    const chunkRes = await esbuild.build({
+      ...commonEsbuild,
+      entryPoints: ['entry:eager'],
+      outfile: chunkFile,
+      plugins: [
+        makePlugin(
+          `mirage-eager-${bucketNameOfMask(mask) || 'all'}`,
+          chunkFile,
+          'eager',
+          `${entryLines.join('\n')}\n`,
+          mask,
+        ),
+      ],
+    })
+    normalizeOutputs(chunkRes)
+    totalChunkBytes += Buffer.byteLength(emittedJs.get(chunkFile))
+    for (const input of Object.keys(chunkRes.metafile.inputs)) {
+      if (input.startsWith('mirage-')) continue
+      const abs = resolve(pkgRoot, input)
+      if (fileSet.has(abs) && (!eagerSet.has(abs) || stratumMask.get(abs) !== mask))
+        throw new Error(
+          `${label}: wrong-stratum or non-eager file leaked into ${bucketNameOfMask(mask) || 'eager'} chunk: ${relOf(abs)}`,
+        )
+    }
+    for (const spec of readRuntimeImports(ts, chunkFile, emittedJs.get(chunkFile))) {
+      if (!spec.startsWith('.')) {
+        if (isExternalSideEffect(spec))
+          throw new Error(`${label}: eager chunk statically imports side-effect external ${spec}`)
+        continue
+      }
+      const target = resolve(dirname(chunkFile), spec)
+      if (deferredOutFiles.has(target))
+        throw new Error(`${label}: eager chunk statically imports deferred module ${spec}`)
+      if (chunkMaskByFile.has(target)) {
+        const depMask = chunkMaskByFile.get(target)
+        if (depMask === mask || (depMask & ~mask) !== 0)
+          throw new Error(`${label}: invalid inter-chunk edge ${chunkFile} -> ${spec}`)
+      }
+    }
+    for (const f of bucketFiles) {
+      const stub = finalOf(f)
+      emittedJs.set(stub, makeStubText(f, relImport(stub, chunkFile)))
+    }
   }
   for (const f of [...workerSet].sort()) {
     const outFile = finalOf(f)
@@ -619,7 +711,8 @@ export async function bundleEager({
   }
 
   const plainMaps = new Map()
-  for (const f of [...narrowSet, ...lazySet].sort()) {
+  const plainFiles = [...narrowSet, ...deferredSet, ...lazySet].sort()
+  for (const f of plainFiles) {
     const dst = finalOf(f)
     const raw = readFileSync(tscOf(f), 'utf8')
     const code = sameDir ? raw : rebaseGeneratedRefs(ts, raw, tscOf(f), f, dst, srcDir, tscDistDir)
@@ -630,11 +723,16 @@ export async function bundleEager({
   const pkgRootPosix = toPosix(pkgRoot)
   const checkFiles = new Map(emittedJs)
   if (sameDir) {
-    for (const f of [...narrowSet, ...lazySet])
+    for (const f of plainFiles)
       if (!checkFiles.has(finalOf(f))) checkFiles.set(finalOf(f), readFileSync(finalOf(f), 'utf8'))
   }
   for (const [fp, code] of checkFiles) {
-    if (code.includes('mirage-entry:') || code.includes(pkgRoot) || code.includes(pkgRootPosix))
+    if (
+      code.includes('mirage-entry:') ||
+      code.includes('mirage-chunk-ref:') ||
+      code.includes(pkgRoot) ||
+      code.includes(pkgRootPosix)
+    )
       throw new Error(`${label}: leaked local build path in ${fp}`)
     const sf = ts.createSourceFile(fp, code, ts.ScriptTarget.ES2022, true)
     const verify = (spec, attr) => {
@@ -683,11 +781,12 @@ export async function bundleEager({
     cpSync(src, dst)
   }
   console.log(
-    `bundle-eager (${label}): eager=${eagerList.length} (1 chunk, ${Math.round(Buffer.byteLength(emittedJs.get(chunkFile)) / 1024)} KB), deferred=${deferredSet.size}, narrow=${narrowSet.size}, lazy=${lazySet.size}, workers=${workerSet.size}, ascii=${asciiTargets.length}`,
+    `bundle-eager (${label}): eager=${eagerList.length} (${buckets.size} chunks, ${Math.round(totalChunkBytes / 1024)} KB), deferred=${deferredSet.size}, narrow=${narrowSet.size}, lazy=${lazySet.size}, workers=${workerSet.size}, ascii=${asciiTargets.length}`,
   )
   return {
     mode: 'eager',
     eager: eagerList.length,
+    chunks: buckets.size,
     deferred: deferredSet.size,
     narrow: narrowSet.size,
     lazy: lazySet.size,
