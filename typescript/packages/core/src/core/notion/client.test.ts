@@ -73,6 +73,48 @@ describe('MCPNotionTransport', () => {
     expect(result).toEqual({ a: 1 })
   })
 
+  it('deduplicates concurrent connect calls and retries after a connect failure', async () => {
+    const transport = new TestTransport({ authProvider: fakeAuthProvider })
+    let closed = 0
+    const failing = {
+      connectCalls: 0,
+      connect(): Promise<void> {
+        this.connectCalls++
+        return Promise.reject(new Error('transient connect failure'))
+      },
+      close(): Promise<void> {
+        closed++
+        return Promise.resolve()
+      },
+      callTool(): Promise<unknown> {
+        return Promise.reject(new Error('should not call'))
+      },
+    }
+    transport.inject(failing)
+    const [a, b] = await Promise.allSettled([
+      transport.callTool('API-post-search', {}),
+      transport.callTool('API-get-self', {}),
+    ])
+    expect(a.status).toBe('rejected')
+    expect(b.status).toBe('rejected')
+    expect(failing.connectCalls).toBe(1)
+    expect(closed).toBe(1)
+
+    const recovering = new FakeClient()
+    recovering.responses.push(
+      { content: [{ type: 'text', text: '{"ok":1}' }] },
+      { content: [{ type: 'text', text: '{"ok":2}' }] },
+    )
+    transport.inject(recovering)
+    const [r1, r2] = await Promise.all([
+      transport.callTool('API-post-search', {}),
+      transport.callTool('API-get-self', {}),
+    ])
+    expect(recovering.connectCalls).toBe(1)
+    expect(r1).toEqual({ ok: 1 })
+    expect(r2).toEqual({ ok: 2 })
+  })
+
   it('prefers structuredContent when both structuredContent and content are present', async () => {
     const { transport, fake } = makeTransport()
     fake.responses.push({

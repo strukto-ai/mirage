@@ -13,13 +13,17 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { S3VFS } from '@struktoai/mirage-core/vfs/direct/s3'
-import { HttpProxyAgent } from 'http-proxy-agent'
-import { HttpsProxyAgent } from 'https-proxy-agent'
 
 // Node has sockets of its own, so an S3-family mount's `proxy` works here.
-S3VFS.proxyAgents = (proxy) => ({
-  httpAgent: new HttpProxyAgent(proxy),
-  httpsAgent: new HttpsProxyAgent(proxy),
-})
+S3VFS.proxyAgents = async (proxy) => {
+  const [{ HttpProxyAgent }, { HttpsProxyAgent }] = await Promise.all([
+    import('http-proxy-agent'),
+    import('https-proxy-agent'),
+  ])
+  return {
+    httpAgent: new HttpProxyAgent(proxy),
+    httpsAgent: new HttpsProxyAgent(proxy),
+  }
+}
 
 export { S3VFS }

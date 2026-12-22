@@ -18,7 +18,7 @@ import type { PathSpec } from '@struktoai/mirage-core/types'
 import type { NextcloudAccessor } from '../../../accessor/nextcloud.ts'
 import { CHECKSUM_PROPFIND, CHECKSUM_TYPES } from '../constants.ts'
 import { davRequest, davUrl } from '../dav.ts'
-import { parser, records, successfulStatus } from '../search/response.ts'
+import { parseXml, records, successfulStatus } from '../search/response.ts'
 import type { XmlElement } from '../search/types.ts'
 import { getLogger } from '@struktoai/mirage-core/utils/log'
 
@@ -58,7 +58,7 @@ export async function checksum(
     )
     return null
   }
-  const tree = parser.parse(await response.text()) as XmlElement
+  const tree = (await parseXml(await response.text())) as XmlElement
   const listed: string[] = []
   const groups = records(tree.multistatus)
     .flatMap((multistatus) => records(multistatus.response))

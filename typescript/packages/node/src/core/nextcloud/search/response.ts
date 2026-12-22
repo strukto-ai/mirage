@@ -1,16 +1,17 @@
-import { XMLParser } from 'fast-xml-parser'
-import { SyntaxValidator } from 'fast-xml-validator'
 import { isRecord } from '@struktoai/mirage-core/utils/records'
 import { CONTENT_LENGTH, LAST_MODIFIED, RESOURCE_TYPE } from './constants.ts'
 import { relativePath } from './target.ts'
 import type { Property, SearchEntry, SearchTarget, XmlElement } from './types.ts'
 
-export const parser = new XMLParser({
-  ignoreAttributes: false,
-  removeNSPrefix: true,
-  parseTagValue: false,
-  trimValues: false,
-})
+export async function parseXml(content: string): Promise<unknown> {
+  const { XMLParser } = await import('fast-xml-parser')
+  return new XMLParser({
+    ignoreAttributes: false,
+    removeNSPrefix: true,
+    parseTagValue: false,
+    trimValues: false,
+  }).parse(content)
+}
 
 export function records(value: unknown): XmlElement[] {
   if (Array.isArray(value)) return value.filter(isRecord)
@@ -85,7 +86,8 @@ function parseResponse(response: XmlElement, target: SearchTarget): SearchEntry 
   }
 }
 
-export function parsePage(content: string, target: SearchTarget): SearchEntry[] {
+export async function parsePage(content: string, target: SearchTarget): Promise<SearchEntry[]> {
+  const { SyntaxValidator } = await import('fast-xml-validator')
   try {
     const validation = SyntaxValidator.validate(content)
     if (validation !== true) throw new Error(validation.err.msg)
@@ -93,7 +95,7 @@ export function parsePage(content: string, target: SearchTarget): SearchEntry[] 
     const message = error instanceof Error ? error.message : String(error)
     throw new Error(`invalid Nextcloud Files Search XML: ${message}`, { cause: error })
   }
-  const parsed = parser.parse(content) as unknown
+  const parsed = await parseXml(content)
   if (!isRecord(parsed) || !('multistatus' in parsed)) {
     throw new Error('invalid Nextcloud Files Search response')
   }

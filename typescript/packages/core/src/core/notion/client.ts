@@ -12,11 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import {
-  Client,
-  type OAuthClientProvider,
-  StreamableHTTPClientTransport,
-} from '@modelcontextprotocol/client'
+import type { Client, OAuthClientProvider } from '@modelcontextprotocol/client'
 import type { JsonObject } from '../../types.ts'
 import { asObject, isRecord } from '../../utils/records.ts'
 import { apiRequest, type RetryPolicy } from '../api/client.ts'
@@ -74,15 +70,32 @@ export class MCPNotionTransport implements NotionTransport {
   }
 
   private async connect(): Promise<void> {
-    this.client ??= new Client({ name: 'mirage-notion', version: '0.0.0' })
+    const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
+    const client = this.client ?? new Client({ name: 'mirage-notion', version: '0.0.0' })
+    this.client = client
     const transport = new StreamableHTTPClientTransport(new URL(this.serverUrl), {
       authProvider: this.authProvider,
     })
-    await this.client.connect(transport)
+    try {
+      await client.connect(transport)
+    } catch (error) {
+      try {
+        await (client as unknown as { close?: () => Promise<void> }).close?.()
+      } catch {
+        // Preserve the original connection failure.
+      } finally {
+        this.client = null
+      }
+      throw error
+    }
   }
 
   async callTool(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-    await (this.connectPromise ??= this.connect())
+    this.connectPromise ??= this.connect().catch((error: unknown) => {
+      this.connectPromise = null
+      throw error
+    })
+    await this.connectPromise
     if (this.client === null) {
       throw new NotionMCPError('client was not initialized')
     }

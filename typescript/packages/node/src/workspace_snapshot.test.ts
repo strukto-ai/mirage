@@ -275,7 +275,7 @@ describe('snapshot rebuild through the registry', () => {
     const state = await toStateDict(ws)
     await ws.close()
     expect(state.mounts[0]?.vfs_state).toEqual({ type: 'bare-test', needs_override: true })
-    expect(() => buildMountArgs(state)).toThrow(/mounts= must include overrides for: \/b\//)
+    await expect(buildMountArgs(state)).rejects.toThrow(/mounts= must include overrides for: \/b\//)
     await expect(Workspace.fromState(state)).rejects.toThrow(/mounts= must include/)
   })
 
@@ -674,7 +674,7 @@ describe('the scratch root and overrides through a copy or a load', () => {
     } finally {
       await ws.close()
     }
-    const args = buildMountArgs(state, { '/a/': new Mount(new RAMVFS(), { index }) })
+    const args = await buildMountArgs(state, { '/a/': new Mount(new RAMVFS(), { index }) })
     expect(args.mountArgs['/']).toBeDefined()
     expect(args.anchored).toBe(true)
   })
@@ -707,7 +707,7 @@ describe('the scratch root and overrides through a copy or a load', () => {
       if (row.prefix === '/data/') row.anchor = true
       if (row.prefix === '/') delete row.anchor
     }
-    expect(buildMountArgs(state).anchored).toBeUndefined()
+    expect((await buildMountArgs(state)).anchored).toBeUndefined()
   })
 
   it("keeps a scratch root's own index equal to the workspace's through a copy", async () => {

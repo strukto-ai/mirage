@@ -22,12 +22,6 @@ from dataclasses import dataclass, fields, replace
 from typing import Literal, TypeGuard
 from weakref import WeakKeyDictionary
 
-import jsonschema
-from referencing import Registry
-from referencing.exceptions import Unresolvable
-
-from mirage.accessor.graphql import GraphQLAccessor
-from mirage.accessor.openapi import OpenAPIAccessor
 from mirage.commands.builtin.utils.limit import guard_output, run_with_timeout
 from mirage.commands.cli import mcp
 from mirage.commands.cli.mcp.annotations import tool_read_only
@@ -287,6 +281,14 @@ class ToolFunction:
         }
         if failed:
             return result
+
+        def _invalid(error: Exception) -> dict[str, JsonValue]:
+            logger.debug("invalid tool result: %s", type(error).__name__)
+            return _failure(
+                "The command completed, but its output could not be validated. "
+                "Check the outcome before retrying.\n" + text
+            )
+
         schema = self.output_schema
         try:
             value = (
@@ -294,20 +296,25 @@ class ToolFunction:
                 if isinstance(output, str)
                 else output
             )
-            if schema is not None:
-                jsonschema.validate(value, dict(schema), registry=Registry())
-        except (
-            ValueError,
-            RecursionError,
-            jsonschema.SchemaError,
-            jsonschema.ValidationError,
-            Unresolvable,
-        ) as error:
-            logger.debug("invalid tool result: %s", type(error).__name__)
-            return _failure(
-                "The command completed, but its output could not be validated. "
-                "Check the outcome before retrying.\n" + text
+        except (ValueError, RecursionError) as error:
+            return _invalid(error)
+        if schema is not None:
+            import jsonschema  # noqa: PLC0415 - cold start
+            from referencing import Registry  # noqa: PLC0415 - cold start
+            from referencing.exceptions import (  # noqa: PLC0415 - cold start
+                Unresolvable,
             )
+
+            try:
+                jsonschema.validate(value, dict(schema), registry=Registry())
+            except (
+                ValueError,
+                RecursionError,
+                jsonschema.SchemaError,
+                jsonschema.ValidationError,
+                Unresolvable,
+            ) as error:
+                return _invalid(error)
         if schema is not None and schema.get("type") != "object":
             result["structuredContent"] = {"result": value}
         elif isinstance(value, dict):
@@ -1289,6 +1296,12 @@ def _validate_arguments(
         unknown = [key for key in arguments if key not in properties]
         if unknown:
             raise ValueError(f"unknown argument: {', '.join(unknown)}")
+    import jsonschema  # noqa: PLC0415 - cold start
+    from referencing import Registry  # noqa: PLC0415 - cold start
+    from referencing.exceptions import (  # noqa: PLC0415 - cold start
+        Unresolvable,
+    )
+
     try:
         schema = _optional_defaults(
             function.input_schema
@@ -1413,25 +1426,33 @@ async def _invoke_structured(
             return answer.model_dump(
                 mode="json", by_alias=True, exclude_unset=True
             )
-        if (
-            isinstance(source, GraphQLSource)
-            and isinstance(accessor, GraphQLAccessor)
-            and isinstance(op, GraphQLOperation)
-            and any(item is op for item in source.operations)
-        ):
-            data = await accessor.execute(
-                source.document, op.operation_id, payload
+        if isinstance(source, GraphQLSource):
+            from mirage.accessor.graphql import (  # noqa: PLC0415 - cold start
+                GraphQLAccessor,
             )
-            return function.mcp_result(data, False)
-        if (
-            isinstance(source, OpenAPISource)
-            and isinstance(accessor, OpenAPIAccessor)
-            and isinstance(op, OpenAPIOperation)
-            and any(item is op for item in source.operations)
-        ):
-            return function.mcp_result(
-                await accessor.execute(op, payload), False
+
+            if (
+                isinstance(accessor, GraphQLAccessor)
+                and isinstance(op, GraphQLOperation)
+                and any(item is op for item in source.operations)
+            ):
+                data = await accessor.execute(
+                    source.document, op.operation_id, payload
+                )
+                return function.mcp_result(data, False)
+        if isinstance(source, OpenAPISource):
+            from mirage.accessor.openapi import (  # noqa: PLC0415 - cold start
+                OpenAPIAccessor,
             )
+
+            if (
+                isinstance(accessor, OpenAPIAccessor)
+                and isinstance(op, OpenAPIOperation)
+                and any(item is op for item in source.operations)
+            ):
+                return function.mcp_result(
+                    await accessor.execute(op, payload), False
+                )
     except (GraphQLRequestError, OpenAPIRequestError) as error:
         return _failure(f"{function.words[-1]}: {error}")
     return _failure(f"{function.name}: tool unavailable")

@@ -12,17 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from __future__ import annotations
+
 import asyncio
 import math
 from collections.abc import Hashable
 from types import TracebackType
-from typing import Self
+from typing import TYPE_CHECKING, Self
 
-import aiohttp
-
-from mirage.core.api.client import SessionPool
 from mirage.core.api.constants import DEFAULT_TIMEOUT
 from mirage.utils.clock import Clock, SystemClock, is_system_clock
+
+if TYPE_CHECKING:
+    import aiohttp
 
 
 class TokenManager:
@@ -72,6 +74,10 @@ class TokenManager:
         self._access_token: str | None = None
         self._expires_at: float = 0
         self._lock = asyncio.Lock()
+        from mirage.core.api.client import (  # noqa: PLC0415 - cold start
+            SessionPool,
+        )
+
         self.pool = SessionPool(timeout)
         self.clock: Clock = clock if clock is not None else SystemClock()
         self._holders: set[Hashable] = set()

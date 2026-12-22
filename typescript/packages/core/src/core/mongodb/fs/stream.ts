@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { stripSlash } from '../../../utils/slash.ts'
-import { type DBRef, EJSON, type Long } from 'bson'
+import type { DBRef, EJSON as EjsonNamespace, Long } from 'bson'
 import type { MongoDBAccessor } from '../../../accessor/mongodb.ts'
 import { PathSpec } from '../../../types.ts'
 import type { MongoIterOptions } from '../_driver.ts'
@@ -89,30 +89,33 @@ function isLong(value: unknown): value is Long {
 // 9999 only; bson's own bound runs five hours into year 10000.
 const ISO_DATE_END = 253402300800000
 
-function relaxedEjson(value: unknown): unknown {
+function relaxedEjson(value: unknown, ejson: typeof EjsonNamespace): unknown {
   if (value instanceof Date) {
     const ms = value.getTime()
-    if (ms >= 0 && ms < ISO_DATE_END) return EJSON.serialize(value, { relaxed: true })
+    if (ms >= 0 && ms < ISO_DATE_END) return ejson.serialize(value, { relaxed: true })
     return { $date: { $numberLong: String(ms) } }
   }
   if (isLong(value)) return value
-  if (Array.isArray(value)) return value.map(relaxedEjson)
-  if (typeof value !== 'object' || value === null) return EJSON.serialize(value, { relaxed: true })
+  if (Array.isArray(value)) return value.map((item) => relaxedEjson(item, ejson))
+  if (typeof value !== 'object' || value === null) return ejson.serialize(value, { relaxed: true })
   if (Object.getPrototypeOf(value) === Object.prototype) {
     const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value)) out[k] = relaxedEjson(v)
+    for (const [k, v] of Object.entries(value)) out[k] = relaxedEjson(v, ejson)
     return out
   }
   if ((value as { _bsontype?: string })._bsontype === 'DBRef') {
     const ref = value as DBRef
-    return relaxedEjson({
-      $ref: ref.collection,
-      $id: ref.oid,
-      ...(ref.db ? { $db: ref.db } : {}),
-      ...ref.fields,
-    })
+    return relaxedEjson(
+      {
+        $ref: ref.collection,
+        $id: ref.oid,
+        ...(ref.db ? { $db: ref.db } : {}),
+        ...ref.fields,
+      },
+      ejson,
+    )
   }
-  return EJSON.serialize(value, { relaxed: true })
+  return ejson.serialize(value, { relaxed: true })
 }
 
 function pyJsonDumps(value: unknown): string {
@@ -132,8 +135,8 @@ function pyJsonDumps(value: unknown): string {
   return 'null'
 }
 
-export function renderDoc(doc: Record<string, unknown>): string {
-  return pyJsonDumps(relaxedEjson(doc))
+export function renderDoc(doc: Record<string, unknown>, ejson: typeof EjsonNamespace): string {
+  return pyJsonDumps(relaxedEjson(doc, ejson))
 }
 
 export async function* readStream(
@@ -165,6 +168,7 @@ export async function* documentLines(
 ): AsyncIterableIterator<Uint8Array> {
   const database = scope.slots.database ?? ''
   const name = scope.slots.name ?? ''
+  const { EJSON } = await import('bson')
   const elide = elisionPaths(accessor, database, name)
   const encoder = new TextEncoder()
   for await (const doc of iterDocuments(accessor, database, name, {
@@ -173,7 +177,7 @@ export async function* documentLines(
     batchSize,
   })) {
     const final = elide.size > 0 ? applyElision(doc, elide) : doc
-    yield encoder.encode(`${renderDoc(final)}\n`)
+    yield encoder.encode(`${renderDoc(final, EJSON)}\n`)
   }
 }
 
@@ -199,7 +203,8 @@ async function lastDocuments(
     {},
     { limit: await docLimit(accessor, path, database, name, n), sort: { [PRIMARY_KEY]: -1 } },
   )
-  return renderLines(accessor, database, name, docs.reverse())
+  const { EJSON } = await import('bson')
+  return renderLines(accessor, database, name, docs.reverse(), EJSON)
 }
 
 // How many of the last `n` documents one read returns: `n` up to
@@ -224,9 +229,12 @@ function renderLines(
   database: string,
   name: string,
   docs: Record<string, unknown>[],
+  ejson: typeof EjsonNamespace,
 ): Uint8Array {
   const elide = elisionPaths(accessor, database, name)
-  const lines = docs.map((doc) => `${renderDoc(elide.size > 0 ? applyElision(doc, elide) : doc)}\n`)
+  const lines = docs.map(
+    (doc) => `${renderDoc(elide.size > 0 ? applyElision(doc, elide) : doc, ejson)}\n`,
+  )
   return new TextEncoder().encode(lines.join(''))
 }
 
@@ -267,8 +275,9 @@ async function followDocuments(
     sort: { [PRIMARY_KEY]: -1 },
   })
   if (snapshot === null) return null
+  const { EJSON } = await import('bson')
   const [docs, after] = snapshot
-  return followed(accessor, database, name, after, docs.slice(0, n).reverse())
+  return followed(accessor, database, name, after, docs.slice(0, n).reverse(), EJSON)
 }
 
 // `docs`, then each document inserted after `after`, rendered as lines. An
@@ -281,8 +290,9 @@ function followed(
   name: string,
   after: unknown,
   docs: Record<string, unknown>[],
+  ejson: typeof EjsonNamespace,
 ): AsyncIterableIterator<Uint8Array> {
-  const first = renderLines(accessor, database, name, docs)
+  const first = renderLines(accessor, database, name, docs, ejson)
   let pending: Uint8Array | null = first.byteLength > 0 ? first : null
   let inserts: AsyncIterableIterator<Record<string, unknown>> | null = null
   let closed = false
@@ -298,7 +308,7 @@ function followed(
       inserts ??= iterInserts(accessor, database, name, after)
       const step = await inserts.next()
       if (step.done === true) return done
-      return { value: renderLines(accessor, database, name, [step.value]), done: false }
+      return { value: renderLines(accessor, database, name, [step.value], ejson), done: false }
     },
     async return(): Promise<IteratorResult<Uint8Array>> {
       closed = true

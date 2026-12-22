@@ -18,7 +18,7 @@ import { PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { MongoDBConfig } from '../../../vfs/mongodb/config.ts'
 import { arrayIter, stubMongoDriver } from '../../../../tests/core/mongodb/_test_util.ts'
-import { DBRef, Long } from 'bson'
+import { DBRef, EJSON, Long } from 'bson'
 import { applyElision, follow, lastLines, lineCount, readStream, renderDoc } from './stream.ts'
 
 function docs(database: string, kind = 'collections', name = 'users'): PathSpec {
@@ -260,7 +260,7 @@ describe('mongodb read stand-ins', () => {
 
 describe('mongodb document rendering', () => {
   it('writes an Int64 past 2^53 with its exact digits', () => {
-    expect(renderDoc({ a: Long.fromString('9007199254740993'), b: Long.MIN_VALUE })).toBe(
+    expect(renderDoc({ a: Long.fromString('9007199254740993'), b: Long.MIN_VALUE }, EJSON)).toBe(
       '{"a": 9007199254740993, "b": -9223372036854775808}',
     )
   })
@@ -268,10 +268,13 @@ describe('mongodb document rendering', () => {
   it('writes the exact digits inside a DBRef and a document with a constructor field', () => {
     const id = Long.fromString('9007199254740993')
     expect(
-      renderDoc({
-        ref: new DBRef('authors', id as never, 'db', { note: id }),
-        doc: { constructor: 'part', n: id },
-      }),
+      renderDoc(
+        {
+          ref: new DBRef('authors', id as never, 'db', { note: id }),
+          doc: { constructor: 'part', n: id },
+        },
+        EJSON,
+      ),
     ).toBe(
       '{"ref": {"$ref": "authors", "$id": 9007199254740993, "$db": "db", "note": 9007199254740993}, ' +
         '"doc": {"constructor": "part", "n": 9007199254740993}}',
@@ -280,18 +283,21 @@ describe('mongodb document rendering', () => {
 
   it('keeps a stored _bsontype field as an ordinary field', () => {
     expect(
-      renderDoc({ a: { _bsontype: 'DBRef', note: 'keep' }, b: { _bsontype: 'Long', n: 1 } }),
+      renderDoc({ a: { _bsontype: 'DBRef', note: 'keep' }, b: { _bsontype: 'Long', n: 1 } }, EJSON),
     ).toBe('{"a": {"_bsontype": "DBRef", "note": "keep"}, "b": {"_bsontype": "Long", "n": 1}}')
   })
 
   it('writes a $date as ISO-8601 for years 1970 through 9999 only', () => {
     expect(
-      renderDoc({
-        a: new Date(0),
-        b: new Date(253402300799999),
-        c: new Date(253402300800000),
-        d: new Date(-1),
-      }),
+      renderDoc(
+        {
+          a: new Date(0),
+          b: new Date(253402300799999),
+          c: new Date(253402300800000),
+          d: new Date(-1),
+        },
+        EJSON,
+      ),
     ).toBe(
       '{"a": {"$date": "1970-01-01T00:00:00Z"}, "b": {"$date": "9999-12-31T23:59:59.999Z"}, ' +
         '"c": {"$date": {"$numberLong": "253402300800000"}}, "d": {"$date": {"$numberLong": "-1"}}}',
