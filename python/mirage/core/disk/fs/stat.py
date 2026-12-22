@@ -16,6 +16,7 @@ import asyncio
 import logging
 import os
 import sys
+from collections.abc import Callable
 from stat import S_ISDIR, S_ISLNK
 
 from mirage.accessor.disk import DiskAccessor
@@ -61,6 +62,7 @@ def stat_of(
     now_ns: int,
     versioned: bool,
     path: str,
+    iso: Callable[[int], str] = ns_to_iso,
 ) -> FileStat:
     """What ``stat`` answers for a host entry, from its host stat.
 
@@ -71,13 +73,14 @@ def stat_of(
         versioned (bool): whether the mount stores folder versions.
         path (str): where the entry is on the host, whose subfolders
             give a folder its link count off Linux.
+        iso (Callable[[int], str]): the timestamp formatter.
     """
-    modified = ns_to_iso(st.st_mtime_ns)
+    modified = iso(st.st_mtime_ns)
     # Only BSD and macOS report a birth time, and only as float seconds.
     born = getattr(st, "st_birthtime", None)
     birthtime = None
     if born is not None:
-        birthtime = ns_to_iso(round(born * 1_000_000_000))
+        birthtime = iso(round(born * 1_000_000_000))
     # Fields setattr applies natively (mode, times) read from the real
     # inode, so external chmod/utime stays visible. Ownership can never
     # be applied natively (chown needs privileges), so it lives wholly
@@ -93,8 +96,8 @@ def stat_of(
             fingerprint=token_of(st, now_ns) if versioned else None,
             type=FileType.DIRECTORY,
             mode=st.st_mode & 0o7777,
-            atime=ns_to_iso(st.st_atime_ns),
-            ctime=ns_to_iso(st.st_ctime_ns),
+            atime=iso(st.st_atime_ns),
+            ctime=iso(st.st_ctime_ns),
             birthtime=birthtime,
             nlink=st.st_nlink if LINUX else _folder_links(path),
             blocks=st.st_blocks if LINUX else None,
@@ -107,15 +110,20 @@ def stat_of(
         type=FileType.FILE,
         content=content_type_for_path(name),
         mode=st.st_mode & 0o7777,
-        atime=ns_to_iso(st.st_atime_ns),
-        ctime=ns_to_iso(st.st_ctime_ns),
+        atime=iso(st.st_atime_ns),
+        ctime=iso(st.st_ctime_ns),
         birthtime=birthtime,
         nlink=st.st_nlink,
         blocks=getattr(st, "st_blocks", None),
     )
 
 
-def link_of(name: str, st: os.stat_result, target: str) -> FileStat:
+def link_of(
+    name: str,
+    st: os.stat_result,
+    target: str,
+    iso: Callable[[int], str] = ns_to_iso,
+) -> FileStat:
     """What ``stat`` answers for a host link the mount shows, as the
     namespace answers for its own: the target travels in ``extra``, the
     size is its byte length and the mode is left to the formatter.
@@ -124,14 +132,15 @@ def link_of(name: str, st: os.stat_result, target: str) -> FileStat:
         name (str): the link's name.
         st (os.stat_result): its host lstat.
         target (str): its target, as ``shown_target`` passed it.
+        iso (Callable[[int], str]): the timestamp formatter.
     """
     return FileStat(
         name=name,
         size=len(encode_text(target)),
-        modified=ns_to_iso(st.st_mtime_ns),
+        modified=iso(st.st_mtime_ns),
         type=FileType.SYMLINK,
-        atime=ns_to_iso(st.st_atime_ns),
-        ctime=ns_to_iso(st.st_ctime_ns),
+        atime=iso(st.st_atime_ns),
+        ctime=iso(st.st_ctime_ns),
         extra={LINK_TARGET_KEY: target},
     )
 

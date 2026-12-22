@@ -62,9 +62,9 @@ export async function statOf(
   versioned: boolean,
   full: string,
 ): Promise<FileStat> {
-  const modified = st.mtime.toISOString()
+  const modified = new Date(Number(st.mtimeMs)).toISOString()
   const mode = Number(st.mode & 0o7777n)
-  const birthtime = st.birthtimeMs > 0n ? st.birthtime.toISOString() : null
+  const birthtime = st.birthtimeMs > 0n ? new Date(Number(st.birthtimeMs)).toISOString() : null
   // Fields setattr applies natively (mode, times) read from the real
   // inode, so external chmod/utime stays visible. Ownership can never be
   // applied natively (chown needs privileges), so it lives wholly in the
@@ -80,8 +80,8 @@ export async function statOf(
       fingerprint: versioned ? tokenOf(st, nowNs) : null,
       type: FileType.DIRECTORY,
       mode,
-      atime: st.atime.toISOString(),
-      ctime: st.ctime.toISOString(),
+      atime: new Date(Number(st.atimeMs)).toISOString(),
+      ctime: new Date(Number(st.ctimeMs)).toISOString(),
       birthtime,
       nlink: LINUX ? Number(st.nlink) : await folderLinks(full),
       blocks: LINUX ? Number(st.blocks) : null,
@@ -95,8 +95,8 @@ export async function statOf(
     type: FileType.FILE,
     content: contentTypeForPath(name),
     mode,
-    atime: st.atime.toISOString(),
-    ctime: st.ctime.toISOString(),
+    atime: new Date(Number(st.atimeMs)).toISOString(),
+    ctime: new Date(Number(st.ctimeMs)).toISOString(),
     birthtime,
     nlink: Number(st.nlink),
     blocks: Number.isFinite(Number(st.blocks)) ? Number(st.blocks) : null,
@@ -112,10 +112,10 @@ export function linkOf(name: string, st: BigIntStats, target: string): FileStat 
   return new FileStat({
     name,
     size: encodeText(target).length,
-    modified: st.mtime.toISOString(),
+    modified: new Date(Number(st.mtimeMs)).toISOString(),
     type: FileType.SYMLINK,
-    atime: st.atime.toISOString(),
-    ctime: st.ctime.toISOString(),
+    atime: new Date(Number(st.atimeMs)).toISOString(),
+    ctime: new Date(Number(st.ctimeMs)).toISOString(),
     extra: { [LINK_TARGET_KEY]: target },
   })
 }

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { statSync } from 'node:fs'
+import { lstatSync, statSync } from 'node:fs'
 import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,7 +29,7 @@ import { Reconciler } from '@struktoai/mirage-core/workspace/reconcile'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { DiskVFS } from '../../../vfs/disk/disk.ts'
 import { Workspace } from '../../../workspace.ts'
-import { stat } from './stat.ts'
+import { linkOf, stat, statOf } from './stat.ts'
 
 let root: string
 let accessor: DiskAccessor
@@ -73,6 +73,48 @@ describe('core/disk/fs/stat', () => {
     const s = await stat(accessor, spec('/d'))
     expect(s.type).toBe(FileType.DIRECTORY)
     expect(s.size).toBeNull()
+  })
+
+  it('renders captured dates the same as native bigint stat getters', async () => {
+    const name = join(root, 'file')
+    await writeFile(name, '')
+    await symlink('file', join(root, 'link'))
+    const times = [
+      -8_640_000_000_000_000_000_000n,
+      -1_000_001n,
+      -1_000_000n,
+      -999_999n,
+      -1n,
+      0n,
+      1n,
+      1_000_000n,
+      8_640_000_000_000_000_000_000n,
+    ]
+    for (const ns of times) {
+      const ms = ns / 1_000_000n
+      const st = lstatSync(name, { bigint: true })
+      const link = lstatSync(join(root, 'link'), { bigint: true })
+      for (const captured of [st, link]) {
+        captured.atimeNs = captured.mtimeNs = captured.ctimeNs = captured.birthtimeNs = ns
+        captured.atimeMs = captured.mtimeMs = captured.ctimeMs = captured.birthtimeMs = ms
+      }
+      expect(await statOf('file', st, 0n, false, name)).toMatchObject({
+        modified: st.mtime.toISOString(),
+        atime: st.atime.toISOString(),
+        ctime: st.ctime.toISOString(),
+        birthtime: ms > 0n ? st.birthtime.toISOString() : null,
+      })
+      expect(linkOf('link', link, 'file')).toMatchObject({
+        modified: link.mtime.toISOString(),
+        atime: link.atime.toISOString(),
+        ctime: link.ctime.toISOString(),
+      })
+    }
+
+    const invalid = lstatSync(name, { bigint: true })
+    invalid.mtimeMs = 8_640_000_000_000_001n
+    expect(() => invalid.mtime.toISOString()).toThrow(RangeError)
+    await expect(statOf('file', invalid, 0n, false, name)).rejects.toThrow(RangeError)
   })
 
   it('throws "file not found" on missing', async () => {
