@@ -411,9 +411,11 @@ mounts:
 
 ### `search_limit`
 
-Set `walk_limit = 0` and `search_limit = 500` (`walkLimit`, `searchLimit`)
-to allow 500 indexed candidates while blocking scans like `grep -rv` and
-`find`. Named files stay readable.
+To block blind walks, set `walk_limit = 0` and give `search_limit` a finite
+value (`walkLimit`, `searchLimit`). Named files stay readable. A search that
+needs to walk the tree can still hit the zero limit, even after returning
+matches. Only declare `search_covers_tree` (`searchCoversTree`) if your
+index meets the [coverage requirements](#search_files).
 
 Indexed searches inherit `walk_limit` by default. An explicit, finite
 `search_limit` caps indexed candidates even when the command or `@all`

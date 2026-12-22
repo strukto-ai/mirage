@@ -120,8 +120,8 @@ Mount the notes and search for `mirage`.
     `path.vfs_path` (`vfsPath`) is `hello.txt`.
   - `readdir` returns a `FileStat` per child. Set `name` to the base name.
     Mirage can reuse that metadata for `stat` and `ls -l`.
-    If your backend can list multiple directories in one request, use
-    [`DirListing.seeds`](/home/integration/walks#batch-directory-listings) to avoid extra I/O.
+    If the same query lists a descendant folder in full, return its listing
+    in [`DirListing.seeds`](/home/integration/walks#batch-directory-listings) to avoid extra I/O.
   - Use the byte length of `read` for `FileStat.size`. Leave it unset when unknown.
   - To describe the mount to agents, pass `vfs_md` (`vfsMd`) to the base
     constructor. See [VFS.md](/home/setup/vfs-md).
@@ -211,6 +211,71 @@ working in that directory.
 Your service defines the options and writes the output files. You can grant
 permission to run each command separately, so an agent that renders previews
 doesn't need access to the video editor.
+
+## Move database queries out of custom commands
+
+If your mount overrides `find`, `cat` or `rg` to run SQL, move the queries
+into VFS methods and remove the overrides. Keep `stat`, `read` and `readdir`
+as the fallback. The builtins can then handle operands on different mounts
+and [descend into nested mounts](#custom-commands-and-nested-mounts).
+Keep private flags under a [separate command](#when-to-register-a-custom-command).
+The shell cannot combine incompatible grammars across mounts.
+
+| Instead of overriding | Try this builtin | What the database mount does |
+| --- | --- | --- |
+| `find` | `find /db -maxdepth 3 -type f` | [`readdir`](/home/integration/walks#batch-directory-listings) lists the root and seeds `team`. The walk still asks for `team/old`. |
+| `cat` | `cat /db/team/a.txt /db/team/b.txt` | [`readMany` / `read_many`](/home/integration/lines#read_many) fetches both files with one SQL query. |
+| `rg` | `rg invoice /db` | [`searchFiles` / `search_files`](/home/integration/search#search_files) returns possible matches. The builtin checks each one. |
+| `rg -i` | `rg -i RECEIPT /db` | The case-sensitive search declines with `null` or `None`. The builtin scans the files. |
+
+<Accordion title="Run the SQLite example">
+  From a checkout with the host built, run either
+  [TypeScript](https://github.com/strukto-ai/mirage/blob/main/examples/typescript/vfs/new/database_vfs.ts)
+  with Node 24 or
+  [Python](https://github.com/strukto-ai/mirage/blob/main/examples/python/vfs/new/database_vfs.py)
+  with the project environment.
+
+  ```bash
+  node examples/typescript/vfs/new/database_vfs.ts
+  ./python/.venv/bin/python examples/python/vfs/new/database_vfs.py
+  ```
+
+  ```text Output
+  $ find /db -maxdepth 3 -type f
+  /db/team/a.txt
+  /db/team/b.txt
+  /db/team/old/c.txt
+  $ cat /db/team/a.txt /db/team/b.txt
+  invoice A
+  invoice B
+  $ rg invoice /db
+  /db/team/a.txt:invoice A
+  /db/team/b.txt:invoice B
+  $ rg -i RECEIPT /db
+  /db/team/old/c.txt:receipt C
+  ```
+
+  The example uses synchronous SQLite and tiny UTF-8 files. Its `instr`
+  query scans text. For an index, see the [SQLite FTS5 example](/home/integration/search).
+</Accordion>
+
+- Every directory in the example has a row. If your database infers folders
+  from prefixes, check for descendants before returning
+  [`MissingPathError`](/home/integration/lines#confirm-a-missing-path).
+  Omit uncertain paths from the batch so the builtin can check them.
+- Decline searches your index cannot narrow safely. For example, a short
+  literal or a regex may give you no required text. Return `None` or
+  `null` before streaming instead of guessing which files match.
+  Keep parent ignore checks enabled. A rule in `/db/.ignore`
+  can exclude files from `rg invoice /db/team`.
+- Set a [search limit](/home/integration/search#search_limit) of 1 and
+  `rg invoice /db` prints one match, reports the limit and exits 2.
+  With a zero walk limit, even a search that returns candidates can fail
+  if it still needs a directory walk.
+- The example never changes. If another writer updates your database,
+  [notify the workspace](/home/notifications) about the affected paths.
+  Bounded reads can reuse stale listings until expiry. Fresh reads can
+  recheck the backend on each command.
 
 ## Optional methods
 
