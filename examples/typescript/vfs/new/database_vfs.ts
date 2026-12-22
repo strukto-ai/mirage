@@ -154,19 +154,70 @@ class Catalog extends BaseVFS {
   }
 }
 
-const ws = new Workspace({ "/db": new Catalog() });
-try {
-  for (const command of [
-    "find /db -maxdepth 3 -type f",
-    "cat /db/team/a.txt /db/team/b.txt",
-    "rg invoice /db",
-    "rg -i RECEIPT /db",
-  ]) {
-    const result = await ws.shell(command);
-    if (result.exitCode || result.stderrText) throw new Error(result.stderrText || command);
-    console.log(`$ ${command}\n${result.stdoutText.trimEnd()}`);
+async function showLimits(
+  walk: number,
+  search: number,
+  cases: [command: string, status: number, output: string, limit?: string][],
+) {
+  console.log(`walk_limit=${walk} search_limit=${search}`);
+  for (const [command, status, output, limit] of cases) {
+    // Start cold so one command cannot warm the next one's listings.
+    const catalog = new Catalog();
+    catalog.walkLimit = walk;
+    catalog.searchLimit = search;
+    const ws = new Workspace({ "/db": catalog });
+    try {
+      const { exitCode, stdoutText, stderrText } = await ws.shell(command);
+      console.log(`$ ${command}\n${stdoutText}${stderrText}exit ${exitCode}`);
+      if (
+        exitCode !== status ||
+        stdoutText !== output ||
+        (limit ? !stderrText.includes(limit) : stderrText !== "")
+      ) {
+        throw new Error(`Unexpected result for ${command}`);
+      }
+    } finally {
+      await ws.close();
+    }
   }
+}
+
+async function main() {
+  if (process.argv.includes("--limits")) {
+    const first = "/db/team/a.txt:invoice A\n";
+    const both = first + "/db/team/b.txt:invoice B\n";
+    await showLimits(0, 500, [
+      ["cat /db/team/a.txt", 0, "invoice A\n"],
+      ["rg invoice /db/team/a.txt", 0, "invoice A\n"],
+      ["find /db -maxdepth 1", 1, "/db\n", "walk_limit"],
+      ["rg invoice /db", 2, both, "walk_limit"],
+    ]);
+    await showLimits(1000, 1, [
+      ["rg invoice /db", 2, first, "search_limit"],
+      ["rg -i invoice /db", 0, both],
+    ]);
+    return;
+  }
+
+  const ws = new Workspace({ "/db": new Catalog() });
+  try {
+    for (const command of [
+      "find /db -maxdepth 3 -type f",
+      "cat /db/team/a.txt /db/team/b.txt",
+      "rg invoice /db",
+      "rg -i RECEIPT /db",
+    ]) {
+      const result = await ws.shell(command);
+      if (result.exitCode || result.stderrText) throw new Error(result.stderrText || command);
+      console.log(`$ ${command}\n${result.stdoutText.trimEnd()}`);
+    }
+  } finally {
+    await ws.close();
+  }
+}
+
+try {
+  await main();
 } finally {
-  await ws.close();
   db.close();
 }

@@ -413,9 +413,16 @@ mounts:
 
 ### `search_limit`
 
-Try the [SQLite example](/home/setup/vfs/new#connect-a-database) with
-`walk_limit = 0` and `search_limit = 500` (`walkLimit` and `searchLimit`
-in TypeScript).
+Run either [SQLite example](/home/setup/vfs/new#run-the-example) from
+the repository root. Pass `--limits` to try both settings.
+
+```bash
+node examples/typescript/vfs/new/database_vfs.ts --limits
+./python/.venv/bin/python examples/python/vfs/new/database_vfs.py --limits
+```
+
+The first four commands use `walk_limit = 0` and `search_limit = 500`
+(`walkLimit` and `searchLimit` in TypeScript).
 
 ```bash
 cat /db/team/a.txt
@@ -432,7 +439,7 @@ rg invoice /db
 # This mount still needs folder listings to finish the search.
 ```
 
-Now set `walk_limit = 1000` and `search_limit = 1`.
+The script then sets `walk_limit = 1000` and `search_limit = 1`.
 
 ```bash
 rg invoice /db

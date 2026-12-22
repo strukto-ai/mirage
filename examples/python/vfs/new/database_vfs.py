@@ -14,6 +14,7 @@
 
 import asyncio
 import sqlite3
+import sys
 from contextlib import closing
 
 from mirage import (
@@ -159,10 +160,58 @@ class Catalog(BaseVFS):
             yield FileEntry(PathSpec.from_str_path(scope.child(key), key))
 
 
+async def show_limits(db, walk, search, cases):
+    print(f"walk_limit={walk} search_limit={search}")
+    for command, status, output, limit in cases:
+        # Start cold so one command cannot warm the next one's listings.
+        catalog = Catalog(db)
+        catalog.walk_limit = walk
+        catalog.search_limit = search
+        ws = Workspace({"/db": catalog})
+        try:
+            result = await ws.shell(command)
+            out = await result.stdout_str()
+            err = await result.stderr_str()
+            print(f"$ {command}\n{out}{err}exit {result.exit_code}")
+            if (
+                result.exit_code != status
+                or out != output
+                or (limit not in err if limit else bool(err))
+            ):
+                raise RuntimeError(f"Unexpected result for {command}")
+        finally:
+            await ws.close()
+
+
 async def main():
     with closing(sqlite3.connect(":memory:")) as db:
         db.row_factory = sqlite3.Row
         db.executescript(CATALOG)
+        if "--limits" in sys.argv[1:]:
+            first = "/db/team/a.txt:invoice A\n"
+            both = first + "/db/team/b.txt:invoice B\n"
+            await show_limits(
+                db,
+                0,
+                500,
+                [
+                    ("cat /db/team/a.txt", 0, "invoice A\n", None),
+                    ("rg invoice /db/team/a.txt", 0, "invoice A\n", None),
+                    ("find /db -maxdepth 1", 1, "/db\n", "walk_limit"),
+                    ("rg invoice /db", 2, both, "walk_limit"),
+                ],
+            )
+            await show_limits(
+                db,
+                1000,
+                1,
+                [
+                    ("rg invoice /db", 2, first, "search_limit"),
+                    ("rg -i invoice /db", 0, both, None),
+                ],
+            )
+            return
+
         ws = Workspace({"/db": Catalog(db)})
         try:
             for command in (
