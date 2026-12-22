@@ -1095,7 +1095,7 @@
       "command": "cat /issues/teams/PLAT__Platform__team_plat/issues/PLAT-1__iss_plat_1/issue.json | jq -r .state_name",
       "expect": {
         "exit": 0,
-        "stdout": "Done\n",
+        "stdout": "Todo\n",
         "stderr": ""
       }
     },
@@ -1108,7 +1108,7 @@
       "command": "linear issue get PLAT-1 | jq -r .state_name",
       "expect": {
         "exit": 0,
-        "stdout": "Done\n",
+        "stdout": "Todo\n",
         "stderr": ""
       }
     },

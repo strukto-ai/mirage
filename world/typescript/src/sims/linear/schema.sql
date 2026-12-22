@@ -252,7 +252,6 @@ CREATE TABLE "IssueRelation" (
   "issueId" TEXT NOT NULL,
   "relatedIssueId" TEXT NOT NULL,
   "type" TEXT NOT NULL,
-  "previousStateId" TEXT,
   "seq" INTEGER NOT NULL,
   PRIMARY KEY ("tenant", "id")
 );

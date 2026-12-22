@@ -39,7 +39,8 @@ export const DOCUMENT =
   'seq FROM Document'
 export const ISSUE =
   'SELECT tenant, id, teamId, identifier, number, title, description, priority, estimate, url, ' +
-  'createdAt, updatedAt, startedAt, completedAt, canceledAt, stateId, projectId, cycleId, assigneeId, creatorId, dueDate, parentId, labelIds, ' +
+  'createdAt, updatedAt, startedAt, completedAt, canceledAt, stateId, projectId, cycleId, ' +
+  'assigneeId, creatorId, dueDate, parentId, labelIds, ' +
   'raw, seq, (SELECT p.identifier FROM Issue p WHERE p.tenant = Issue.tenant AND ' +
   'p.id = Issue.parentId) AS parentKey FROM Issue'
 export const COMMENT =
@@ -47,8 +48,7 @@ export const COMMENT =
   'FROM Comment'
 export const HISTORY =
   'SELECT tenant, id, issueId, fromStateId, toStateId, actorId, createdAt, seq FROM IssueHistory'
-export const RELATION =
-  'SELECT tenant, id, issueId, relatedIssueId, type, previousStateId, seq FROM IssueRelation'
+export const RELATION = 'SELECT tenant, id, issueId, relatedIssueId, type, seq FROM IssueRelation'
 
 type UserRecord = Omit<User, 'active' | 'admin'> & { active: number | null; admin: number | null }
 

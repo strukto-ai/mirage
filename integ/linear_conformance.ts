@@ -238,11 +238,12 @@ async function main(): Promise<void> {
           assert(calls.every((call) => !call.query.includes('mutation ')))
           await success(['delete', 'PLAT-1', kind, 'PLAT-2', '--yes'])
           assert.equal(calls.filter((call) => call.query.includes('issueRelationDelete')).length, 1)
-          assert.equal(await issueState('iss_plat_1'), 'In Progress')
+          const left = kind === 'duplicate' ? 'Todo' : 'In Progress'
+          assert.equal(await issueState('iss_plat_1'), left)
           if (host === 'mirage' && kind === 'duplicate') {
             const restored = await ws.shell(`cat ${cachedPath}`)
             assert.equal(restored.exitCode, 0, DEC.decode(restored.stderr))
-            assert.equal(JSON.parse(DEC.decode(restored.stdout)).state_name, 'In Progress')
+            assert.equal(JSON.parse(DEC.decode(restored.stdout)).state_name, left)
           }
         }
         for (const args of [

@@ -504,9 +504,10 @@ function stateOf(issue: Issue): string | null {
 
 type Times = Pick<Issue, 'startedAt' | 'completedAt' | 'canceledAt'>
 
-// When an issue in this state began, ended and was canceled, as Linear's
-// schema words it: going back before the start clears startedAt, and leaving
-// a completed or a canceled state clears that state's time.
+// When an issue in this state began, ended and was canceled, as live Linear
+// answered on 2026-12-22: going back before the start clears startedAt, leaving
+// a completed or a canceled state clears that state's time, and an issue that
+// goes straight to a completed state has no startedAt.
 function timesIn(ctx: Parameters<Op>[0], stateId: string | null, at: string, held?: Times): Times {
   const type =
     one<{ type: string | null }>(
@@ -687,15 +688,22 @@ function defaultStateOf(ctx: Ctx, teamId: string): string | null {
   return null
 }
 
+// Linear's refusals of an estimate. It takes 0 only on a team set to allow it,
+// which a world does not state.
 function estimateRefusal(input: Record<string, JsonValue>): Reply | null {
   const { estimate } = input
   if (estimate === undefined || estimate === null) return null
   if (typeof estimate !== 'number' || !Number.isInteger(estimate)) {
+    const value = JSON.stringify(estimate)
     return errorsReply(
-      'Variable "$input.estimate" got invalid value; Int cannot represent non-integer value.',
+      `Variable "$input" got invalid value ${value} at "input.estimate"; ` +
+        `Int cannot represent non-integer value: ${value}`,
     )
   }
-  if (estimate >= 0 && estimate <= 64) return null
+  if (estimate === 0) {
+    return errorsReply('invalid issue estimate', "Team doesn't allow estimates to be 0.")
+  }
+  if (estimate > 0 && estimate <= 64) return null
   const bound = estimate < 0 ? 'less than 0' : 'greater than 64'
   return errorsReply('Argument Validation Error', `estimate must not be ${bound}.`)
 }
@@ -823,7 +831,10 @@ export const issueUpdate: Op = async (ctx, vars) => {
       'duplicate',
     )?.n ?? 0) === 0
   )
-    return errorsReply('missing duplicate relation')
+    return errorsReply(
+      'missing duplicate relation',
+      'Issues can only be moved to a duplicate state when a duplicate issue relation exists.',
+    )
   const raw = readRaw(row.raw)
   const stamp = stampAfterMoves(ctx, row.id)
   const sets = ['updatedAt = ?']
@@ -1090,15 +1101,14 @@ export const createRelation: Op = async (ctx, vars) => {
   const id = ctx.minter.mint('rel')
   exec(
     ctx.sql,
-    'INSERT INTO IssueRelation (tenant, id, issueId, relatedIssueId, type, seq, previousStateId) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO IssueRelation (tenant, id, issueId, relatedIssueId, type, seq) ' +
+      'VALUES (?, ?, ?, ?, ?, ?)',
     ctx.tenant,
     id,
     source.id,
     target.id,
     type,
     seq,
-    type === 'duplicate' ? source.stateId : null,
   )
   const row = relationsWhere(ctx, 'id = ?', id)[0]
   if (row === undefined) throw new Error(`linear sim: relation ${id} vanished as it was made`)
@@ -1142,6 +1152,8 @@ export const createRelation: Op = async (ctx, vars) => {
   })
 }
 
+// Deletes a relation. An issue that was a duplicate goes to its team's default
+// state, as live Linear moved one on 2026-12-22, and not back to where it was.
 export const deleteRelation: Op = async (ctx, vars) => {
   const id = idOf(pyDictOr(vars).id)
   const row = id === null ? null : (relationsWhere(ctx, 'id = ? LIMIT 1', id)[0] ?? null)
@@ -1151,17 +1163,18 @@ export const deleteRelation: Op = async (ctx, vars) => {
     if (source !== null) {
       const raw = readRaw(source.raw)
       delete raw.stateId
+      const stateId = defaultStateOf(ctx, source.teamId)
       const stamp = stampAfterMoves(ctx, source.id)
       changeOne(
         ctx.sql,
         'UPDATE Issue SET stateId = ?, raw = ?, updatedAt = ? WHERE tenant = ? AND id = ?',
-        row.previousStateId,
+        stateId,
         writeRaw(raw),
         stamp,
         ctx.tenant,
         row.issueId,
       )
-      await recordMove(ctx, source, row.previousStateId, stamp)
+      await recordMove(ctx, source, stateId, stamp)
     }
   }
   changeOne(ctx.sql, 'DELETE FROM IssueRelation WHERE tenant = ? AND id = ?', ctx.tenant, row.id)

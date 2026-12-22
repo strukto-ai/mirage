@@ -414,14 +414,15 @@ async function lifecycle(at: string): Promise<void> {
   const marked = await read('iss_life')
   await ask(at, 'DeleteIssueRelation', { id: field(obj(made.issueRelation), 'id') })
   eq(
-    'a duplicate is canceled, and undoing that ends it again',
-    [marked, await read('iss_life')],
+    'a duplicate is canceled, and undoing that puts it in the default state',
+    [marked, await read('iss_life'), (await moves(at, 'iss_life')).at(-1) ?? null],
     [
       [null, null, null, now],
-      [null, null, now, null],
+      [null, null, null, null],
+      ['Duplicate', 'Backlog'],
     ],
   )
-  for (const estimate of [0, 64]) {
+  for (const estimate of [1, 64]) {
     eq(
       `${String(estimate)} is an estimate`,
       (await put('iss_life', { estimate }))[0] ?? null,
@@ -429,7 +430,12 @@ async function lifecycle(at: string): Promise<void> {
     )
   }
   const refusals: JsonValue[] = []
-  for (const input of [{ estimate: 65 }, { estimate: -1 }, { stateId: 'duplicate_team_web' }]) {
+  for (const input of [
+    { estimate: 65 },
+    { estimate: -1 },
+    { estimate: 0 },
+    { stateId: 'duplicate_team_web' },
+  ]) {
     for (const [name, variables] of [
       ['issueCreate', { input: { teamId: 'team_web', title: 'Refused', ...input } }],
       ['issueUpdate', { id: 'iss_life', input }],
@@ -446,23 +452,31 @@ async function lifecycle(at: string): Promise<void> {
   }
   const high = ['Argument Validation Error', 'estimate must not be greater than 64.']
   const low = ['Argument Validation Error', 'estimate must not be less than 0.']
-  eq('an estimate is 0 to 64, and no issue is made a duplicate', refusals, [
+  const zero = ['invalid issue estimate', "Team doesn't allow estimates to be 0."]
+  eq('an estimate is 1 to 64, and no issue is made a duplicate', refusals, [
     high,
     high,
     low,
     low,
+    zero,
+    zero,
     ['invalid state', 'Cannot create an issue in a duplicate state.'],
-    ['missing duplicate relation', null],
+    [
+      'missing duplicate relation',
+      'Issues can only be moved to a duplicate state when a duplicate issue relation exists.',
+    ],
   ])
-  const whole =
-    'Variable "$input.estimate" got invalid value; Int cannot represent non-integer value.'
   for (const estimate of ['100', 2.5, true]) {
+    const value = JSON.stringify(estimate)
+    const whole =
+      `Variable "$input" got invalid value ${value} at "input.estimate"; ` +
+      `Int cannot represent non-integer value: ${value}`
     const input = { teamId: 'team_web', title: 'Refused', estimate }
     const mutation =
       'mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success } }'
     const made = await rawGraphql(at, { query: mutation, variables: { input } })
     eq(
-      `${JSON.stringify(estimate)} is no estimate`,
+      `${value} is no estimate`,
       [errorOf(made.body), ...(await put('iss_life', { estimate }))],
       [whole, whole],
     )
@@ -607,10 +621,13 @@ async function lifecycle(at: string): Promise<void> {
   await ask(at, 'DeleteIssueRelation', { id: field(obj(linked.issueRelation), 'id') })
   eq(
     'nor is one a duplicate relation makes or undoes',
-    [doubled, await read('iss_ahead')],
+    [doubled, (await moves(at, 'iss_ahead')).slice(-2)],
     [
       [null, ahead, null, ahead],
-      [null, ahead, ahead, null],
+      [
+        ['Done', 'Duplicate'],
+        ['Duplicate', 'Backlog'],
+      ],
     ],
   )
 }

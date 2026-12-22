@@ -128,7 +128,6 @@ export interface IssueRelation {
   issueId: string
   relatedIssueId: string
   type: string
-  previousStateId: string | null
   seq: number
 }
 
