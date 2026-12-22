@@ -24,10 +24,36 @@ from mirage.core.render.json import compact_json_bytes
 from mirage.io.errors import MemoryExhausted
 from mirage.types import JsonValue
 
+# Pydantic, which writes the server's answers, stops at 255 levels, a few of
+# them the answer's own.
+MAX_DEPTH = 200
 
-def _no_constant(name: str) -> JsonValue:
-    # NaN and Infinity are Python's words, not JSON's.
-    raise ValueError(f"{name} is not JSON")
+
+def _parsed(body: bytes) -> JsonValue:
+    """The JSON value a reply holds, refusing one that could not be written
+    back out: a number past a double, a lone surrogate, or more than
+    ``MAX_DEPTH`` levels.
+
+    Args:
+        body (bytes): the reply.
+
+    Raises:
+        ValueError: the reply is not JSON, or is refused.
+        RecursionError: it nests past what the parser can follow.
+    """
+    value: JsonValue = json.loads(body.decode("utf-8-sig"))
+    json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
+    level: list[JsonValue] = [value]
+    for _ in range(MAX_DEPTH):
+        level = [
+            item
+            for held in level
+            if isinstance(held, (dict, list))
+            for item in (held.values() if isinstance(held, dict) else held)
+        ]
+        if not level:
+            return value
+    raise ValueError("the reply nests too deep")
 
 
 class GraphQLAccessor(HTTPAccessor[GraphQLConfig]):
@@ -79,9 +105,7 @@ class GraphQLAccessor(HTTPAccessor[GraphQLConfig]):
             raise GraphQLRequestError("GraphQL request failed") from None
 
         try:
-            reply = json.loads(
-                answer.data.decode("utf-8-sig"), parse_constant=_no_constant
-            )
+            reply = _parsed(answer.data)
         except (ValueError, RecursionError):
             raise GraphQLRequestError("invalid GraphQL response") from None
         if not isinstance(reply, dict):

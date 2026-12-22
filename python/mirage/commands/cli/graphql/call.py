@@ -19,7 +19,7 @@ from mirage.commands.config import Context
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.graphql.types import GraphQLOperation
-from mirage.core.render.json import stringify
+from mirage.core.render.json import compact_json_text
 from mirage.io.types import IOResult
 from mirage.types import PathSpec
 
@@ -54,15 +54,8 @@ async def call_operation(
         data = await accessor.execute(
             document, operation.operation_id, variables
         )
-        text = stringify(data)
-    except RecursionError:
-        # A reply can parse at a depth the writer cannot walk.
-        return None, IOResult(
-            exit_code=1,
-            stderr=f"{operation.name}: invalid GraphQL response\n".encode(),
-        )
     except GraphQLRequestError as error:
         return None, IOResult(
             exit_code=1, stderr=f"{operation.name}: {error}\n".encode()
         )
-    return (text + "\n").encode(), IOResult()
+    return (compact_json_text(data) + "\n").encode(), IOResult()

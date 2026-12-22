@@ -26,7 +26,6 @@ from mirage.core.graphql.errors import GraphQLRequestError
 from mirage.core.graphql.spec import build_source
 from mirage.policy.base import Policy
 from mirage.policy.types import CommandContext, Deny, FlagFact
-from mirage.types import JsonValue
 
 DOCUMENT = """
 query Viewer { viewer { id } }
@@ -102,29 +101,6 @@ async def test_id_inputs_accept_strings_and_integers_and_keep_shell_text(
         for invalid in (1.5, True, None):
             assert (await ws.tools.call(name, {"id": invalid})).is_error
         assert execute.await_count == 3
-
-
-@pytest.mark.asyncio
-async def test_a_reply_prints_as_json_stringify_writes_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    deep: list[JsonValue] = []
-    for _ in range(5000):
-        deep = [deep]
-    execute = AsyncMock(
-        side_effect=[{"cut": "a\ud83d", "n": [1e-7, 2.0]}, {"deep": deep}]
-    )
-    monkeypatch.setattr(GraphQLAccessor, "execute", execute)
-    with Workspace({}) as ws:
-        await ws.add_tools(TOOLS)
-        result = await ws.shell("work viewer")
-        assert await result.stdout_str() == '{"cut":"a\\ud83d","n":[1e-7,2]}\n'
-        result = await ws.shell("work viewer")
-        assert result.exit_code == 1
-        assert await result.stdout_str() == ""
-        assert await result.stderr_str() == (
-            "viewer: invalid GraphQL response\n"
-        )
 
 
 class ActivePolicy(Policy):

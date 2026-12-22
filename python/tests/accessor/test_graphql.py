@@ -29,6 +29,10 @@ DOCUMENT = "query Find($id: ID!) { user(id: $id) { name } }"
 RESULT = '{"data":{"user":{"name":"Ada"}},"extensions":{"cost":1}}'
 
 
+def nested(levels: int) -> str:
+    return '{"data":{"n":' + "[" * levels + "]" * levels + "}}"
+
+
 @asynccontextmanager
 async def served(*responses):
     seen = []
@@ -124,6 +128,9 @@ async def test_operation_name_selects_the_second_query_in_the_document():
         (200, b'{"data":{"n":"\xff"}}', "invalid GraphQL response"),
         (200, RESULT.encode("utf-16"), "invalid GraphQL response"),
         (200, "[" * 200_000, "invalid GraphQL response"),
+        (200, '{"data":{"n":1e999}}', "invalid GraphQL response"),
+        (200, '{"data":{"n":"cut \\ud83d"}}', "invalid GraphQL response"),
+        (200, nested(199), "invalid GraphQL response"),
     ],
 )
 async def test_never_follows_redirects_or_returns_partial_or_remote_errors(
@@ -143,11 +150,13 @@ async def test_never_follows_redirects_or_returns_partial_or_remote_errors(
 
 @pytest.mark.asyncio
 async def test_reads_a_reply_as_json_parse_does():
-    body = b'\xef\xbb\xbf{"data":{"cut":"a\\ud83d","n":1,"n":2}}'
-    async with served((200, body)) as (endpoint, _):
+    body = b'\xef\xbb\xbf{"data":{"face":"\\ud83d\\ude00","n":1,"n":2}}'
+    async with served((200, body), (200, nested(198))) as (endpoint, _):
         async with GraphQLAccessor(GraphQLConfig(base_url=endpoint)) as client:
             result = await client.execute(DOCUMENT, "Find", {"id": "u1"})
-    assert result == {"cut": "a\ud83d", "n": 2}
+            deep = await client.execute(DOCUMENT, "Find", {"id": "u1"})
+    assert result == {"face": "\U0001f600", "n": 2}
+    assert list(deep) == ["n"]
 
 
 @pytest.mark.asyncio

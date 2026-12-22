@@ -1,5 +1,5 @@
 {
- "baseline": 694,
+ "baseline": 693,
  "modules": {
   "commands/cli/builtin/ast_grep/engine": {
    "typescript_only": {
@@ -236,6 +236,12 @@
   "core/api/replace": {
    "python_only": {
     "_undisturbed": "Runs an undo to its end before a task's cancellation reaches the caller; an asyncio task can be cancelled between two awaited steps, while a JavaScript promise runs on, so landThenRetire has nothing to hold back."
+   }
+  },
+  "accessor/graphql": {
+   "python_only": {
+    "MAX_DEPTH": "How deep a reply may nest: Pydantic writes the Python server's answers and stops at 255 levels, where TypeScript's JSON.stringify has no such limit.",
+    "_parsed": "Python's json.loads takes numbers, surrogates and nesting its own writers then fail on; TypeScript's JSON.parse and JSON.stringify agree."
    }
   },
   "core/render/json": {

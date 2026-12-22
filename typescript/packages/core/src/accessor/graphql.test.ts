@@ -154,10 +154,10 @@ describe('GraphQLAccessor', () => {
   )
 
   it('reads a reply as JSON.parse does', async () => {
-    const { endpoint } = await served([200, '\ufeff{"data":{"cut":"a\\ud83d","n":1,"n":2}}'])
+    const { endpoint } = await served([200, '\ufeff{"data":{"face":"\\ud83d\\ude00","n":1,"n":2}}'])
     const client = new GraphQLAccessor(parseConfigWithSchema(GraphQLConfig, { base_url: endpoint }))
     const result = await client.execute(DOCUMENT, 'Find', { id: 'u1' })
-    expect(result).toEqual({ cut: 'a\ud83d', n: 2 })
+    expect(result).toEqual({ face: '\u{1f600}', n: 2 })
   })
 
   it('renews OAuth once on 401 and replays the same query', async () => {

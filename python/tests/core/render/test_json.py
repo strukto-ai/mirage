@@ -81,6 +81,15 @@ def test_jsonl_bytes_terminates_every_row():
     assert jsonl_bytes([{"a": 1}, {"b": 2}]) == b'{"a":1}\n{"b":2}\n'
 
 
+# A service cuts a message between the halves of an emoji; the rest of the
+# file still reads.
+def test_jsonl_bytes_escapes_a_lone_surrogate():
+    assert jsonl_bytes([{"text": "cut \ud83d"}, {"text": "é"}]) == (
+        '{"text":"cut \\ud83d"}\n{"text":"é"}\n'.encode()
+    )
+    assert value_text({"text": "cut \ud83d"}) == '{"text":"cut \\ud83d"}'
+
+
 def test_jsonl_bytes_renders_no_rows_as_empty():
     assert jsonl_bytes([]) == b""
 

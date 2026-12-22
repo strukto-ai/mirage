@@ -230,7 +230,7 @@ def value_text(value: Any) -> str:
     """
     if isinstance(value, str):
         return value
-    return _stringify(value)
+    return stringify(value)
 
 
 def jsonl_bytes(rows: Sequence[Mapping[str, Any]]) -> bytes:
@@ -245,7 +245,7 @@ def jsonl_bytes(rows: Sequence[Mapping[str, Any]]) -> bytes:
     """
     if not rows:
         return b""
-    lines = [_stringify(row) for row in rows]
+    lines = [stringify(row) for row in rows]
     return ("\n".join(lines) + "\n").encode()
 
 
