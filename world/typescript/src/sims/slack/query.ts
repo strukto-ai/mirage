@@ -98,10 +98,10 @@ export function parseQuery(query: string): ParsedQuery {
     const not = quoted ? null : /^-(?:(in|from):)?([^\s-].*)$/.exec(value)
     if (not !== null) {
       const list = not[1] === 'in' ? out.notIn : not[1] === 'from' ? out.notFrom : out.unwanted
-      list.push(not[1] === undefined ? not[2]! : not[2]!.replace(/^[<#@]+|>$/g, ''))
+      list.push(not[1] === undefined ? not[2]! : not[2]!.replace(/^[<#@]+|(?:\|[^>]*)?>$/g, ''))
       continue
     }
-    const mention = quoted ? null : /^from:<@([A-Z0-9_]+)>$/.exec(value)
+    const mention = quoted ? null : /^from:<@([A-Z0-9_]+)(?:\|[^>]*)?>$/.exec(value)
     if (mention !== null) {
       delete out.fromName
       out.fromId = mention[1]!

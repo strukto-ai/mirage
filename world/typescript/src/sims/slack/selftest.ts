@@ -1135,10 +1135,13 @@ async function main(): Promise<void> {
         await found(ana, 'hi in:@U3'),
         await found(ana, 'hi -in:@U2'),
         await found(ana, 'hi -in:<@U2>'),
+        await found(ana, 'hi -in:<@U2|ben>'),
         await found(ana, 'hi from:@U2'),
         await found(ana, 'hi from:U2'),
+        await found(ana, 'hi from:<@U2|ben>'),
+        await found(ana, 'hi -from:<@U2|ben>'),
       ],
-      [2, 2, 2, 0, 0, 0, 1, 1],
+      [2, 2, 2, 0, 0, 0, 0, 1, 1, 1, 1],
     )
     eq(
       'a search hit names a DM by its other side',
@@ -1388,6 +1391,24 @@ async function main(): Promise<void> {
     )
     const join = async (token: string, channel: JsonValue): Promise<Json> =>
       await send(token, 'conversations.join', { channel })
+    const quietAt = String(quiet.ts).split('.')
+    const takenTs = `${quietAt[0]!}.${String(Number(quietAt[1]) + 1).padStart(6, '0')}`
+    peopleDb
+      .prepare(
+        "INSERT INTO Message (tenant, channelId, ts, userId, text, seq) VALUES (?, 'C3', ?, 'U3', 'x', 0)",
+      )
+      .run(PEOPLE, takenTs)
+    const broken = await join(ana, 'C3')
+    peopleDb.prepare("DELETE FROM Message WHERE channelId = 'C3' AND ts = ?").run(takenTs)
+    eq(
+      'a join its history cannot say leaves the person out of the channel',
+      [
+        broken.ok === true,
+        (await ask(ana, 'conversations.members', { channel: 'C3' })).members!,
+        (await speak(ana, 'C3', 'x')).error!,
+      ],
+      [false, ['U3'], 'not_in_channel'],
+    )
     const joined = await join(ana, 'C3')
     eq(
       'a person joins a public channel, posts there, and its history says they joined',

@@ -125,8 +125,9 @@ export async function conversationsJoin(ctx: Ctx): Promise<Reply> {
     return { status: 200, body: { ok: true, channel: channelJson(row, person), ...again } }
   }
   const user = person ?? BOT_USER_ID
-  await joinChannel(ctx.sql, ctx.tenant, row, person)
+  // The message first, so that one it cannot write leaves them out.
   await post(ctx, user, channel, `<@${user}> has joined the channel`, null, 'channel_join')
+  await joinChannel(ctx.sql, ctx.tenant, row, person)
   const joined = (await channelById(ctx.sql, ctx.tenant, channel)) ?? row
   return { status: 200, body: { ok: true, channel: channelJson(joined, person) } }
 }
