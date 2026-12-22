@@ -180,6 +180,7 @@ describe('pagedSubtrees', () => {
       ['.ignore'],
       10,
     ],
+    ['not at WALK_ROWS', [['.ignore', ignore], ...filled('a', 4096)], ['.ignore'], null],
     ['not for many small folders', [['.ignore', ignore], ...emptyFolders(9000)], ['.ignore'], null],
   ])('gives up in folders the walk passes over: %s', async (_name, entries, rules, pages) => {
     const mount = new Pages(new Map(entries))

@@ -1072,6 +1072,7 @@ def paged_subtrees(
                     top = rel[len(scope) :].partition("/")[0]
                     if top != child:
                         child, unsure = top, 0
+                        continue
                     unsure += 1
                     if unsure > WALK_ROWS:
                         return None

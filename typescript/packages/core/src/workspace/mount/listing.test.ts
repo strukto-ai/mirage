@@ -1030,13 +1030,16 @@ describe('a streamed subtree read', () => {
     }
     let rows = 0
     const ends = []
+    let last: string[] = []
     for await (const batch of storedWalk(tree)) {
       expect(batch.length).toBeLessThanOrEqual(4096)
       rows += batch.length
       ends.push(rows)
+      last = batch.map(([rel]) => rel)
     }
-    expect(rows).toBe(4201)
+    expect(rows).toBe(4202)
     expect(ends).toContain(4097)
+    expect(last).toEqual([''])
   })
 
   it('is kept once its backend vouched for it and answers the next', async () => {
@@ -1059,7 +1062,10 @@ describe('a streamed subtree read', () => {
     for await (const batch of storedWalk(kept ?? new Map())) {
       again.push(...batch.map(([rel]) => rel))
     }
-    expect(again).toEqual(['d', 'd/a.txt', 'e.txt'])
+    expect(again).toEqual(['d', 'd/a.txt', 'e.txt', ''])
+    const empty = []
+    for await (const batch of storedWalk(new Map())) empty.push(batch.map(([rel]) => rel))
+    expect(empty).toEqual([['']])
   })
 
   it('only commits complete sibling lists across streamed batches', async () => {
@@ -1132,7 +1138,7 @@ describe('a streamed subtree read through a mount', () => {
         FileStat
       >
       expect([...level.keys()]).toEqual(['f.txt'])
-      expect(await rels(await ws.dispatch('walk_tree', '/f/d'))).toEqual(rows.slice(0, -1))
+      expect(await rels(await ws.dispatch('walk_tree', '/f/d'))).toEqual(rows)
       expect(store.calls).toEqual([])
     } finally {
       await ws.close()

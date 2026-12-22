@@ -223,6 +223,8 @@ def _skips_cache(folder: str) -> bool:
             frozenset({".ignore"}),
             10,
         ),
+        # WALK_ROWS itself is not past it, nor is the folder's own entry.
+        (_IGNORE | _files("a", 4096), frozenset({".ignore"}), None),
         # Many small folders are not one large one.
         (_IGNORE | _empty_folders(9000), frozenset({".ignore"}), None),
     ],

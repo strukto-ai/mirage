@@ -925,6 +925,7 @@ export function pagedSubtrees(
           if (top !== child) {
             child = top
             unsure = 0
+            continue
           }
           if (++unsure > WALK_ROWS) return null
         }

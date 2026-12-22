@@ -239,7 +239,7 @@ export async function* storedPrefix(
 
 /**
  * A subtree read the index keeps, handed on as `walkTree` hands on a listing:
- * in a walk's order, the directory's own row left out. Mirrors Python's
+ * in a walk's order, the directory's own row last. Mirrors Python's
  * `stored_walk`.
  */
 export function storedWalk(
@@ -254,8 +254,12 @@ export function storedWalk(
       const boundary = names.length > WALK_ROWS ? walkBoundary(WALK_ROWS) : undefined
       return {
         next: () => {
-          if (at >= names.length) return Promise.resolve({ done: true, value: undefined })
+          if (at > names.length) return Promise.resolve({ done: true, value: undefined })
           const value: [string, FileStat][] = []
+          if (at === names.length) {
+            at++
+            value.push(['', new FileStat({ name: '', type: FileType.DIRECTORY })])
+          }
           while (at < names.length) {
             const rel = names[at++]
             if (rel === undefined) break
