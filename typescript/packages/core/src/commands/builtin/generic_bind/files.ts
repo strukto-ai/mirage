@@ -397,6 +397,7 @@ export class ReadAhead {
    *   that lists none.
    * @param consumeAll request EOF, subject to the copy reader still draining.
    * @param copyPipe the pipe receiving a direct copy.
+   * @param outputPipe the command's own stdout pipe.
    */
   constructor(
     private readonly inner: DispatchFn,
@@ -406,6 +407,7 @@ export class ReadAhead {
     private readonly concurrentReads: ((path: string) => number) | null = null,
     private readonly consumeAll = false,
     private readonly copyPipe: BytePipe | null = null,
+    private readonly outputPipe: BytePipe | null = null,
   ) {
     this.operands.sent = 1
     this.operands.order = new Map()
@@ -603,7 +605,15 @@ export class ReadAhead {
     // its read; a read with options of its own reads it anyway.
     const start = Math.max(run.sent, held && pending === undefined && served ? at : at + 1)
     const ahead = this.holding ? Math.min(width, run.latest || width) : width
-    if (this.kept && width > 0 && start - at <= Math.max(1, ahead >> 1) && start < this.end(run)) {
+    // A search can still encounter errors before its next refused write.
+    // Keep pending reads, but don't speculate past a closed reader.
+    if (
+      this.kept &&
+      !this.outputPipe?.closedReader &&
+      width > 0 &&
+      start - at <= Math.max(1, ahead >> 1) &&
+      start < this.end(run)
+    ) {
       const found = new Map<string, FileStat>()
       let names: string[] = []
       // An operand is read in the operands' run, so a walk never fetches one
@@ -1214,15 +1224,15 @@ export function commandFiles(
   const waits = session?.jobWaits
   const pipe = waits?.output.target.pipeFor(Channel.STDOUT) ?? null
   // Redirects and background jobs inherit the stage's waits but replace its output.
-  const copyPipe =
-    pipeCopy !== null &&
+  const outputPipe =
     session?.jobOutput === waits?.output &&
     session?.execStdout === null &&
-    session.execStderr === null &&
-    paths.length === 1 &&
-    paths[0]?.pattern === null &&
-    !crossing
+    session.execStderr === null
       ? pipe
+      : null
+  const copyPipe =
+    pipeCopy !== null && paths.length === 1 && paths[0]?.pattern === null && !crossing
+      ? outputPipe
       : null
   const ahead = new ReadAhead(
     vfs.dispatch,
@@ -1232,6 +1242,7 @@ export function commandFiles(
     mounts?.concurrentReads ?? null,
     pipe === null ? consumeAll : copyPipe !== null && pipeCopy === 'followReader',
     copyPipe,
+    outputPipe,
   )
   const dispatch = ahead.dispatch
   const reading = crossing ? undefined : READINGS.get(ctx)
