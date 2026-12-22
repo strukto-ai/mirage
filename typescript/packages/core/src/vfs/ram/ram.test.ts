@@ -115,6 +115,25 @@ describe('RAMVFS readdir', () => {
     })
   })
 
+  it('lists the parent of a restored orphan but cannot stat it', async () => {
+    const { ram, ws } = setup()
+    try {
+      ram.loadState({
+        type: 'ram',
+        files: { '/missing/note': new Uint8Array([1]) },
+        dirs: ['/real'],
+      })
+      const rows = await ram.readdir(PathSpec.fromStrPath('/'))
+      expect(rows.map((row) => row.name)).toEqual(['missing', 'real'])
+      expect(rows.map((row) => ram.listedStat(row))).toEqual([null, rows[1]])
+      const result = await ws.shell('find /ram -maxdepth 1 -type d')
+      expect(new TextDecoder().decode(result.stdout)).toBe('/ram\n/ram/real\n')
+      expect(result.exitCode).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('throws ENOENT for an orphan whose parent directory is missing', async () => {
     // The store can hold a file under a key whose ancestors are not in the
     // dir set: a restored snapshot or another client writing to the same

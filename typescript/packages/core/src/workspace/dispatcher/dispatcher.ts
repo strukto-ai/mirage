@@ -48,6 +48,7 @@ import {
   getCurrentSession,
   hiddenRefusal,
   liveCallers,
+  liveSessions,
   bindCaller,
   sessionAccess,
   sessionVisibility,
@@ -171,7 +172,7 @@ import { WRITE_EFFECTS } from '../../vfs/constants.ts'
 import { Effect, Target, type VfsCall } from '../../vfs/types.ts'
 import { mergeReaddir, namespaceListing } from '../../view/namespace_view.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
-import type { OpKwargs, SessionAccess } from '../../view/types.ts'
+import { type OpKwargs, type SessionAccess, WalkRows } from '../../view/types.ts'
 import type { MountEntry } from '../mount/mount.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
 import { keepsVersions } from '../mount/write_policy.ts'
@@ -1538,6 +1539,12 @@ export class Dispatcher {
       (METADATA_OPS.has(name) && !admitOnly) || name === 'before_full_walk' || isWarm
         ? null
         : (this.caller?.ruleGate ?? null)
+    // An unbound browser call merges overlapping sessions into a fresh
+    // visibility object. Track its contributors before the path walk awaits.
+    const levelSessions =
+      name === 'read_tree' && kwargs?.level === true && this.access === undefined
+        ? liveSessions().map((session) => [session, session.visibility] as const)
+        : null
     const call = await this.walk(
       name,
       path,
@@ -1682,6 +1689,16 @@ export class Dispatcher {
           owner.vfs.callMachine() ?? undefined,
         )
       : this.boundary(owner)
+    const levelState =
+      name === 'read_tree' && kwargs?.level === true && owner !== null && owner.index.ttl <= 0
+        ? {
+            policies: this.policies.generation,
+            mounts: this.namespace.registry.version,
+            count: this.namespace.registry.changes.count,
+            links: this.namespace.symlinkTargets(),
+            version: owner.vfs.listingStatVersion(),
+          }
+        : undefined
     if (owner !== null) {
       const across = this.copyTarget(call, owner)
       if (across === null) await this.refuseCrossMount(call, owner)
@@ -1766,7 +1783,44 @@ export class Dispatcher {
         ),
         new IOResult(),
       ]
-    const result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
+    let result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
+    if (levelState !== undefined && result != null) {
+      // Recheck the listed directory before each use. A link above
+      // it can redirect the walk without touching the old target.
+      const listed = [call.path.virtual]
+      const vis = call.vis
+      const session = this.sessionId()
+      const codedOnly = call.ruleGate !== null
+      const allowsReuse = async () =>
+        !(await this.policies.wantsFor('preVfs', session, codedOnly)) &&
+        !(await this.policies.wantsFor('postVfs', session))
+      // Check identities synchronously on the caller's final turn. A session
+      // or policy can change after the async check resolves.
+      const current = () => {
+        if (
+          this.policies.generation !== levelState.policies ||
+          this.namespace.registry.version !== levelState.mounts ||
+          this.namespace.symlinkTargets() !== levelState.links ||
+          levelState.version === null ||
+          vfs.listingStatVersion() !== levelState.version ||
+          this.namespace.registry.changes.reachedSince(levelState.count, listed)
+        )
+          return false
+        if (levelSessions === null) return this.access?.visibility === vis
+        const live = liveSessions()
+        return (
+          live.length === levelSessions.length &&
+          levelSessions.every(([owner, view], i) => live[i] === owner && owner.visibility === view)
+        )
+      }
+      if (!(await allowsReuse()) || !current()) return [null, new IOResult()]
+      if (Array.isArray(result)) {
+        const names = result.map((entry: string) => entry.slice(entry.lastIndexOf('/') + 1))
+        result = new WalkRows(new Map(), allowsReuse, current, names)
+      } else if (result instanceof Map) {
+        result = new WalkRows(result as Map<string, FileStat>, allowsReuse, current)
+      }
+    }
     if (prune && result === null) throw walkDeclined(vfs.name, name, call.path)
     return [seenHeld(stage, call, unfollowed(call, result)), new IOResult()]
   }
@@ -4184,6 +4238,16 @@ export class Dispatcher {
           await this.evictFailedWrite(name, p, dst, others, lostPaths(line))
           throw err
         }
+      } else if (
+        name === 'read_tree' &&
+        fullKwargs.level === true &&
+        mount.index.ttl <= 0 &&
+        (this.namespace.registry.descendantMounts(call.path.virtual).length > 0 ||
+          (await this.policies.wantsFor('postVfs', this.sessionId())))
+      ) {
+        // A single backend cannot see nested mounts or judge
+        // each child's stat through the session's policies.
+        result = null
       } else if (name === 'before_full_walk' && !(await isDirectory(mount, p))) {
         result = null
       } else if (name === 'before_full_walk' && !vfs.supports(name)) {
@@ -4326,7 +4390,10 @@ export class Dispatcher {
    * overlay recorded at its path. Mirrors Python's Dispatcher._filter.
    */
   private filter(call: Call, result: unknown): unknown {
-    if (call.name === 'readdir' && Array.isArray(result)) {
+    if (
+      (call.name === 'readdir' || (call.name === 'read_tree' && call.kwargs?.level === true)) &&
+      Array.isArray(result)
+    ) {
       return spelledUnder(
         call,
         visibleEntries(

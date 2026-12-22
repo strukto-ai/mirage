@@ -15,10 +15,13 @@
 import asyncio
 import functools
 import os
+from unittest.mock import AsyncMock
 
 import pytest
 
 from mirage import MountMode, Workspace
+from mirage.cache.index import IndexConfig
+from mirage.commands.builtin.utils.links import mount_view
 from mirage.errors.types import QuotaExceededError
 from mirage.types import FileSearchQuery, PathSpec
 from mirage.vfs.base import BaseVFS
@@ -26,6 +29,7 @@ from mirage.vfs.disk import DiskVFS
 from mirage.vfs.disk import disk as disk_module
 from mirage.vfs.errors import VFSConfigError
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.planner.walk import dispatched_read_tree, tree_walk
 
 
 @pytest.mark.parametrize("value", ["no", 1, None])
@@ -465,6 +469,36 @@ async def test_a_search_reads_only_the_files_the_disk_scan_names(
         assert ran.exit_code == 0, ran.stderr
         assert b"a.txt" in ran.stdout
         assert "/w/docs/b.txt" not in opened
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sole_writer", [False, True])
+async def test_zero_ttl_disk_walk_reuses_rows_only_for_a_sole_writer(
+    tmp_path, sole_writer
+):
+    class UnsharedDisk(DiskVFS):
+        sole_writer = True
+
+    host_file = tmp_path / "a"
+    host_file.write_bytes(b"old")
+    disk = UnsharedDisk if sole_writer else DiskVFS
+    ws = Workspace({"/d": disk(str(tmp_path))}, index=IndexConfig(ttl=0))
+    try:
+        files = ws.vfs
+        read_tree = dispatched_read_tree(
+            files.dispatch, mount_view(files), None, False
+        )
+        lookup = AsyncMock(wraps=files.stat)
+        readdir, stat = tree_walk(read_tree, files.readdir, lookup, False)
+        assert await readdir(PathSpec.from_str_path("/d")) == ["/d/a"]
+
+        if not sole_writer:
+            host_file.write_bytes(b"longer")
+        row = await stat(PathSpec.from_str_path("/d/a"))
+        assert row.size == (3 if sole_writer else 6)
+        assert lookup.await_count == (0 if sole_writer else 1)
     finally:
         await ws.close()
 

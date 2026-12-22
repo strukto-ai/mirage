@@ -140,6 +140,7 @@ from mirage.shell.constants import NOT_FOUND_STATUS
 from mirage.shell.voice import shell_voice
 from mirage.types import (
     DEFAULT_READ_SPEC,
+    DirListing,
     FileChangeKind,
     FileEntry,
     FileRead,
@@ -206,6 +207,7 @@ from mirage.workspace.mount.listing import (
     keep_listing,
     keep_tree,
     kept_walk,
+    publish_listing,
     stored_prefix,
     stored_walk,
     unproven_miss,
@@ -2402,11 +2404,10 @@ class MountEntry:
             index (IndexCacheStore): the mount's index.
             key (str): the path's key, below the mount root.
         """
-        return self._whole(
-            await index.stored_stat(
-                key, functools.partial(self._proves, index)
-            )
+        row = await index.stored_stat(
+            key, functools.partial(self._proves, index)
         )
+        return None if row is None else self.vfs.listed_stat(row)
 
     def _proves(self, index: IndexCacheStore, folder: str) -> bool:
         """Whether a complete listing of ``folder`` proves a name it
@@ -2666,21 +2667,70 @@ class MountEntry:
             ),
         )
 
+    async def _listed_level(
+        self,
+        scope: PathSpec,
+        index: IndexCacheStore,
+        listed: list[FileStat] | DirListing,
+        refill: str | None,
+        generation: int | None,
+    ) -> dict[str, FileStat] | list[str] | None:
+        """Answer one zero-TTL walk from the rows its own readdir returned.
+
+        Publish through the usual invalidation fence. The index expires
+        these rows immediately, so only this walk can use them.
+
+        Args:
+            scope (PathSpec): directory keyed below the mount.
+            index (IndexCacheStore): the mount's index.
+            listed (list[FileStat] | DirListing): the backend's answer.
+            refill (str | None): token taken before fetching the listing.
+            generation (int | None): the mount generation before fetching.
+        """
+        listing = (
+            listed if isinstance(listed, DirListing) else DirListing(listed)
+        )
+        found: dict[str, FileStat] = {}
+        for row in listing.entries:
+            if (
+                row.name in ("", ".", "..")
+                or "/" in row.name
+                or row.name in found
+            ):
+                return None
+            found[row.name] = row
+        reusable = (
+            not listing.partial
+            and not listing.window
+            and all(
+                self.vfs.listed_stat(row) is not None for row in found.values()
+            )
+        )
+        manager = self.cache_manager
+        accepted = await publish_listing(
+            index,
+            index_key(self.prefix, scope),
+            listing,
+            refill,
+            seeds_current=lambda: (
+                manager is None or manager.generation == generation
+            ),
+        )
+        if not accepted:
+            return None
+        if not reusable:
+            # Keep the single listing, but let the dispatcher stat each child.
+            base = scope.virtual.rstrip("/")
+            return [f"{base}/{name}" for name in found]
+        return found
+
     async def _level(
         self,
         virtual: str,
         limit: int | None,
         read_depth: Callable[[], int] | None,
     ) -> dict[str, FileStat] | None:
-        """One level of a subtree read: the directory's listing, as
-        ``readdir`` answers it, each child keyed by its name with the row
-        its ``stat`` answers from that listing. None where a stat does
-        not come from the listing: a mount that keeps none, or whose
-        index keeps no listing live (a zero ttl), one under ``read:
-        fresh``, whose stats check the backend, a listing the index does
-        not hold live once listed, and a child whose row a stat would
-        finish (``_whole``). A listing cut at the walk's limit answers
-        for the children it names, as their stats do.
+        """Answer a walk from a live listing and its complete child stats.
 
         Args:
             virtual (str): the directory.
@@ -2688,12 +2738,6 @@ class MountEntry:
             read_depth (Callable | None): depth advice to admit on a miss.
         """
         index = self.index
-        if (
-            not self._lists
-            or self.read.policy is ReadPolicy.FRESH
-            or index.ttl <= 0
-        ):
-            return None
         if limit is not None and not self._names_only:
             async with self.use():
                 scope = self._scope(virtual)
@@ -2703,7 +2747,8 @@ class MountEntry:
                     )
             if cached is not None:
                 if all(
-                    self._whole(row) is not None for row in cached.values()
+                    self.vfs.listed_stat(row) is not None
+                    for row in cached.values()
                 ):
                     return cached
                 return None
@@ -2724,10 +2769,10 @@ class MountEntry:
         rows = await index.get_many(names)
         found: dict[str, FileStat] = {}
         for child in names:
-            row = self._whole(rows.get(child)) if child in live else None
-            if row is None:
+            row = rows.get(child) if child in live else None
+            if row is None or (stat := self.vfs.listed_stat(row)) is None:
                 return None
-            found[child.rsplit("/", 1)[-1]] = row
+            found[child.rsplit("/", 1)[-1]] = stat
         return found
 
     async def _stat(self, index: IndexCacheStore, path: PathSpec) -> FileStat:
@@ -2821,23 +2866,6 @@ class MountEntry:
             folder_of(key)
         )
         return row if trusted else None
-
-    def _whole(self, row: FileStat | None) -> FileStat | None:
-        """A stored row that answers a stat whole, None for one the
-        backend must finish: a file with no size, on a VFS whose stat
-        sizes every file (chroma sizes a folder's pages on its first stat).
-
-        Args:
-            row (FileStat | None): the row the stored listings hold.
-        """
-        if (
-            row is not None
-            and row.size is None
-            and row.type is FileType.FILE
-            and self.vfs.sizes_always_known
-        ):
-            return None
-        return row
 
     def _note_live(
         self,
@@ -3115,10 +3143,26 @@ class MountEntry:
                 lists its directory for the pattern.
         """
         virtual = path if isinstance(path, str) else path.virtual
-        if name == "read_tree" and kwargs.pop("level", False):
-            return await self._level(
-                virtual, kwargs.get("limit"), kwargs.get("_read_depth")
-            )
+        level = name == "read_tree" and kwargs.pop("level", False)
+        if level:
+            if not self._lists or self.read.policy is ReadPolicy.FRESH:
+                return None
+            limit = kwargs.get("limit")
+            read_depth = kwargs.get("_read_depth")
+            if self.index.ttl > 0:
+                return await self._level(virtual, limit, read_depth)
+            # Only a sole writer can invalidate held rows for every change.
+            # A separate writer can replace a child after readdir returns.
+            if (
+                self.revisions
+                or not self.vfs.sole_writer
+                or self.vfs.listing_stat_version is None
+            ):
+                return None
+            # Use the normal listing path, including its lock and read
+            # limits, but return the rows before the index expires them.
+            name, path, args = "readdir", virtual, ()
+            kwargs = {"limit": limit, "_read_depth": read_depth}
         async with self.use():
             filetype = (
                 kwargs.pop("filetype")
@@ -3199,7 +3243,7 @@ class MountEntry:
                                 )
                                 stored = await self._stored(name, scope, index)
                             if stored is not None:
-                                return stored
+                                return None if level else stored
                         for fn in levels:
                             refill = (
                                 await index.refill_token()
@@ -3237,6 +3281,10 @@ class MountEntry:
                                 memory = search_budget or BatchCollector()
                                 return await memory.candidates(
                                     result, kwargs["inline_bytes"]
+                                )
+                            if level:
+                                return await self._listed_level(
+                                    scope, index, result, refill, generation
                                 )
                             if self._lists:
                                 result = await self._kept(

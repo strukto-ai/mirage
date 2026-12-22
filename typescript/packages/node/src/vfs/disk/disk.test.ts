@@ -16,7 +16,10 @@ import { chmodSync, existsSync, realpathSync, statSync, symlinkSync } from 'node
 import { chmod, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { IndexType } from '@struktoai/mirage-core/cache/index/config'
+import { mountView } from '@struktoai/mirage-core/commands/builtin/utils/links'
 import { backendCommands } from '@struktoai/mirage-core/workspace/mount/backends'
+import { dispatchedReadTree, treeWalk } from '@struktoai/mirage-core/workspace/planner/walk'
 import {
   CapacityState,
   FileType,
@@ -244,6 +247,31 @@ class CountedDisk extends DiskVFS {
 }
 
 describe('DiskVFS walked a directory at a time', () => {
+  it.each([false, true])('reuses zero-TTL rows only for a sole writer (%s)', async (soleWriter) => {
+    class UnsharedDisk extends DiskVFS {
+      override readonly soleWriter = true
+    }
+
+    const hostFile = join(root, 'a')
+    await writeFile(hostFile, 'old')
+    const disk = soleWriter ? new UnsharedDisk({ root }) : res
+    const ws = new Workspace({ '/d': disk }, { index: { type: IndexType.RAM, ttl: 0 } })
+    try {
+      const files = ws.vfs
+      const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+      const lookup = vi.fn((path: PathSpec) => files.stat(path))
+      const [readdir, stat] = treeWalk(readTree, (path) => files.readdir(path), lookup, false)
+      expect(await readdir(PathSpec.fromStrPath('/d'))).toEqual(['/d/a'])
+
+      if (!soleWriter) await writeFile(hostFile, 'longer')
+      const row = await stat(PathSpec.fromStrPath('/d/a'))
+      expect(row.size).toBe(soleWriter ? 3 : 6)
+      expect(lookup).toHaveBeenCalledTimes(soleWriter ? 0 : 1)
+    } finally {
+      await ws.close()
+    }
+  })
+
   // Twin of test_a_walk_listed_a_directory_at_a_time_reads_each_file_once:
   // disk answers no subtree read, so the walk lists each directory on its
   // own, one level at a time. d/'s files a0..a5 and c0..c2 are one run, so the

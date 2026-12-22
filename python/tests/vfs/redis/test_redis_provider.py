@@ -13,13 +13,16 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import os
+from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
 
-from mirage.types import MountMode
+from mirage.commands.builtin.utils.links import mount_view
+from mirage.types import MountMode, PathSpec
 from mirage.vfs.redis import RedisVFS
 from mirage.workspace import Workspace
+from mirage.workspace.planner.walk import dispatched_read_tree, tree_walk
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
 pytestmark = pytest.mark.skipif(not REDIS_URL, reason="REDIS_URL not set")
@@ -55,6 +58,90 @@ async def test_echo_and_cat(ws):
     await _run(ws, "echo hello > /data/hello.txt")
     result = await _run(ws, "cat /data/hello.txt")
     assert result == "hello\n"
+
+
+@pytest.mark.asyncio
+async def test_walk_checks_inferred_redis_directories(ws):
+    vfs = ws.mount("/data").vfs
+    store = vfs.accessor.store
+    await store.set_file("/missing/note", b"x")
+    await store.add_dir("/real")
+    await store.set_file("/real/note", b"x")
+    rows = await vfs.readdir(PathSpec.from_str_path("/"))
+    assert [row.name for row in rows] == ["missing", "real"]
+    with pytest.raises(FileNotFoundError):
+        await vfs.stat(PathSpec.from_str_path("/missing"))
+
+    with patch.object(store, "scan_paths", wraps=store.scan_paths) as scans:
+        result = await ws.shell("find /data -maxdepth 1 -type d")
+        scans.assert_called_once_with("/")
+    assert result.exit_code == 0
+    assert result.stdout == b"/data\n/data/real\n"
+
+
+@pytest.mark.asyncio
+async def test_walk_prefers_a_stored_directory_to_a_file_at_the_same_path(ws):
+    vfs = ws.mount("/data").vfs
+    store = vfs.accessor.store
+    await store.set_file("/both", b"x")
+    await store.add_dir("/both")
+    root = PathSpec.from_str_path("/")
+    directory = await vfs.stat(PathSpec.from_str_path("/both"))
+
+    scan_paths = store.scan_paths
+
+    async def directory_first(prefix):
+        entries = [entry async for entry in scan_paths(prefix)]
+        for entry in reversed(entries):
+            yield entry
+
+    with patch.object(store, "scan_paths", directory_first):
+        assert await vfs.readdir(root) == [directory]
+        assert await vfs.read_tree(root, limit=1) == {"both": directory}
+
+    # A descendant implies a folder but cannot override a stored file.
+    await store.set_file("/leaf", b"x")
+    await store.set_file("/leaf/note", b"x")
+    leaf = await vfs.stat(PathSpec.from_str_path("/leaf"))
+    assert await vfs.readdir(root) == [directory, leaf]
+    result = await ws.shell("find /data -maxdepth 1 -type d")
+    assert result.exit_code == 0
+    assert result.stdout == b"/data\n/data/both\n"
+
+
+@pytest.mark.asyncio
+async def test_walk_distinguishes_empty_files_from_keys_deleted_after_scan(ws):
+    store = ws.mount("/data").vfs.accessor.store
+    await store.set_file("/empty", b"")
+    await store.set_file("/gone", b"x")
+    stat_many = store.stat_many
+
+    async def delete_after_scan(paths):
+        await store.del_file("/gone")
+        return await stat_many(paths)
+
+    with patch.object(store, "stat_many", delete_after_scan):
+        result = await ws.shell("rg --max-depth 1 --files /data")
+    assert result.stdout == b"/data/empty\n"
+    assert result.exit_code == 2
+    assert b"/data/gone: No such file or directory" in result.stderr
+
+
+@pytest.mark.asyncio
+async def test_walk_observes_external_redis_writes_after_listing(ws):
+    store = ws.mount("/data").vfs.accessor.store
+    await store.set_file("/a", b"old")
+    files = ws.vfs
+    read_tree = dispatched_read_tree(
+        files.dispatch, mount_view(files), None, False
+    )
+    readdir, stat = tree_walk(read_tree, files.readdir, files.stat, False)
+    directory = PathSpec.from_str_path("/data")
+    assert await readdir(directory) == ["/data/a"]
+
+    # A writer outside this workspace does not update its change counter.
+    await store.set_file("/a", b"newer")
+    assert (await stat(PathSpec.from_str_path("/data/a"))).size == 5
 
 
 @pytest.mark.asyncio

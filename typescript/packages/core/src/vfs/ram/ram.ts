@@ -14,7 +14,7 @@
 
 import { RAMAccessor } from '../../accessor/ram.ts'
 import type { ByteSource } from '../../io/types.ts'
-import { VFSName } from '../../types.ts'
+import { FileType, VFSName } from '../../types.ts'
 import { BaseVFS } from '../base.ts'
 import { type StorageUsage, storageUsage } from '../capacity.ts'
 import { LOCAL_WALK_LIMIT } from '../constants.ts'
@@ -94,8 +94,19 @@ export class RAMVFS extends BaseVFS {
     return ramReadTree(this.accessor, path, handed?.limit)
   }
 
+  override listingStatVersion(): number | null {
+    return this.stat === RAMVFS.prototype.stat ? 0 : null
+  }
+
   override readdir(path: PathSpec): Promise<FileStat[]> {
     return ramReaddir(this.accessor, path)
+  }
+
+  override listedStat(row: FileStat): FileStat | null {
+    // A restored file can imply a missing parent in readdir. Only a
+    // directory present in the store has a link count from keyStat.
+    if (row.type === FileType.DIRECTORY && row.nlink === null) return null
+    return super.listedStat(row)
   }
 
   override read(

@@ -18,6 +18,7 @@ import { bindCaller, type CallerDispatchFn, currentCaller } from '../../context/
 import type { Stage } from '../../cache/staged/stage.ts'
 import type { EntryGate } from '../../policy/types.ts'
 import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
+import { mountView } from '../../commands/builtin/utils/links.ts'
 import { Command } from '../../commands/config.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
@@ -34,6 +35,7 @@ import {
 } from '../../observe/context.ts'
 import { MountEntry } from '../mount/mount.ts'
 import { Mount } from '../mount/spec.ts'
+import { dispatchedReadTree, treeWalk } from '../planner/walk.ts'
 import { Unshared } from '../../cache/errors.ts'
 import { answered, Dispatcher } from './dispatcher.ts'
 import { WalkEvent } from '../../rs/namespace.ts'
@@ -58,6 +60,7 @@ import { BaseVFS } from '../../vfs/base.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { eacces, enoent, erofs, exdev } from '../../errors/fs.ts'
 import type { Policy } from '../../policy/base.ts'
+import { SESSION_SCOPED, type SessionScopedMixin } from '../../policy/mixin.ts'
 import { type AskHandler, Outcome, Scope } from '../../policy/index.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import type { Action, VfsContext, VfsResultContext } from '../../policy/types.ts'
@@ -4354,6 +4357,210 @@ describe('hides answer before any policy', () => {
     }
   })
 })
+
+it('keeps each postVfs decision on a zero-TTL walk', async () => {
+  const seen: [string, string][] = []
+  const policy: Policy = {
+    postVfs(ctx) {
+      seen.push([ctx.call.name, ctx.path.virtual])
+      return ctx.call.name === 'stat' && ctx.path.virtual === '/r/a'
+        ? { kind: 'deny', reason: 'blocked' }
+        : null
+    },
+  }
+  const ram = new RAMVFS()
+  ram.store.files.set('/a', ENC.encode('hello'))
+  const ws = new Workspace({ '/r/': ram }, { policies: [policy] })
+  try {
+    const result = await ws.shell('rg --max-depth 1 --files /r')
+    expect(seen).toEqual([
+      ['stat', '/r'],
+      ['read_tree', '/r'],
+      ['readdir', '/r'],
+      ['stat', '/r/a'],
+    ])
+    expect(result.stdoutText).toBe('')
+    expect(result.exitCode).toBe(2)
+    expect(DEC.decode(result.stderr)).toContain('Permission denied')
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each([
+  { when: 'during', registered: false, hook: 'postVfs' },
+  { when: 'after', registered: false, hook: 'postVfs' },
+  { when: 'during', registered: true, hook: 'postVfs' },
+  { when: 'after', registered: true, hook: 'postVfs' },
+  { when: 'during', registered: true, hook: 'preVfs' },
+  { when: 'after', registered: true, hook: 'preVfs' },
+])(
+  'rechecks $hook activated $when a zero-TTL listing (registered $registered)',
+  async ({ when, registered, hook }) => {
+    const seen: [string, string][] = []
+    let active = false
+    const judge = (ctx: VfsContext): Action | null => {
+      if (ctx.call.name === 'readdir' || ctx.call.name === 'stat')
+        seen.push([ctx.call.name, ctx.path.virtual])
+      return ctx.call.name === 'stat' ? { kind: 'deny', reason: 'blocked' } : null
+    }
+    const policy: Policy & SessionScopedMixin = {
+      [SESSION_SCOPED]: true,
+      wantsFor(method, sessionId) {
+        return Promise.resolve(active && method === hook && sessionId === ws.defaultSessionId)
+      },
+      preVfs: judge,
+      postVfs: judge,
+    }
+    const ram = new RAMVFS()
+    ram.store.files.set('/a', ENC.encode('hello'))
+    const ws = new Workspace({ '/r': ram })
+    try {
+      if (registered) ws.policies.add(policy)
+      const activate = () => {
+        active = true
+        if (!registered) ws.policies.add(policy)
+      }
+      if (when === 'during') {
+        const original = ram.readdir.bind(ram)
+        ram.readdir = async (path) => {
+          const rows = await original(path)
+          ram.readdir = original
+          activate()
+          return rows
+        }
+      }
+      const files = ws.vfs
+      const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+      const [readdir, stat] = treeWalk(
+        readTree,
+        (path) => files.readdir(path),
+        (path) => files.stat(path),
+        false,
+      )
+      expect(await readdir(PathSpec.fromStrPath('/r'))).toEqual(['/r/a'])
+      if (when === 'after') activate()
+      await expect(stat(PathSpec.fromStrPath('/r/a'))).rejects.toMatchObject({ code: 'EACCES' })
+      const expected = when === 'during' ? [['readdir', '/r']] : []
+      expect(seen).toEqual([...expected, ['stat', '/r/a']])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
+it('rejects a level invalidated between the policy check and child lookup', async () => {
+  const ram = new RAMVFS()
+  ram.store.files.set('/a', ENC.encode('hello'))
+  const ws = new Workspace({ '/r': ram })
+  const files = ws.vfs
+  const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+  const [readdir, stat] = treeWalk(
+    readTree,
+    (path) => files.readdir(path),
+    (path) => files.stat(path),
+    false,
+  )
+  const ask = ws.policies.wantsFor.bind(ws.policies)
+  const check = vi.spyOn(ws.policies, 'wantsFor')
+  try {
+    expect(await readdir(PathSpec.fromStrPath('/r'))).toEqual(['/r/a'])
+    check.mockImplementation((method, ...args) => {
+      if (method !== 'postVfs') return ask(method, ...args)
+      check.mockRestore()
+      // The policy check resolves, then an update runs before the walker resumes.
+      queueMicrotask(() => {
+        queueMicrotask(() => {
+          ws.policies.add({
+            postVfs(ctx) {
+              return ctx.call.name === 'stat' ? { kind: 'deny', reason: 'blocked' } : null
+            },
+          })
+        })
+      })
+      return Promise.resolve(false)
+    })
+    await expect(stat(PathSpec.fromStrPath('/r/a'))).rejects.toMatchObject({ code: 'EACCES' })
+  } finally {
+    check.mockRestore()
+    await ws.close()
+  }
+})
+
+it('rechecks a zero-TTL sibling only after a write below the listed directory', async () => {
+  const ram = new RAMVFS()
+  ram.store.dirs.add('/d')
+  ram.store.files.set('/d/a', ENC.encode('a'))
+  ram.store.files.set('/d/b', ENC.encode('b'))
+  const ws = new Workspace({ '/r': ram }, { mode: MountMode.WRITE })
+  try {
+    const files = ws.vfs
+    const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+    const lookup = vi.fn((path: PathSpec) => files.stat(path))
+    const [readdir, stat] = treeWalk(readTree, (path) => files.readdir(path), lookup, false)
+    expect(await readdir(PathSpec.fromStrPath('/r/d'))).toEqual(['/r/d/a', '/r/d/b'])
+    await files.write('/r/different', 'outside')
+    expect((await stat(PathSpec.fromStrPath('/r/d/a'))).size).toBe(1)
+    expect(lookup).not.toHaveBeenCalled()
+    await files.write('/r/d/b', 'longer')
+    expect((await stat(PathSpec.fromStrPath('/r/d/b'))).size).toBe(6)
+    expect(lookup).toHaveBeenCalledTimes(1)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('rechecks a zero-TTL level after a link is redirected', async () => {
+  const ram = new RAMVFS()
+  for (const folder of ['/left', '/left/d', '/right', '/right/d']) ram.store.dirs.add(folder)
+  ram.store.files.set('/left/d/a', ENC.encode('a'))
+  ram.store.files.set('/right/d/a', ENC.encode('longer'))
+  const ws = new Workspace({ '/r': ram }, { mode: MountMode.WRITE })
+  try {
+    const files = ws.vfs
+    await ws.dispatch('symlink', '/r/link', [], { target: '/r/left' })
+    const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+    const [readdir, stat] = treeWalk(
+      readTree,
+      (path) => files.readdir(path),
+      (path) => files.stat(path),
+      false,
+    )
+    expect(await readdir(PathSpec.fromStrPath('/r/link/d'))).toEqual(['/r/link/d/a'])
+    await ws.dispatch('unlink', '/r/link')
+    await ws.dispatch('symlink', '/r/link', [], { target: '/r/right' })
+    expect((await stat(PathSpec.fromStrPath('/r/link/d/a'))).size).toBe(6)
+  } finally {
+    await ws.close()
+  }
+})
+
+it.each([false, true])(
+  'drops a zero-TTL level when its session hides a child (bound %s)',
+  async (bound) => {
+    const ram = new RAMVFS()
+    ram.store.files.set('/a', ENC.encode('hello'))
+    const ws = new Workspace({ '/r': ram })
+    try {
+      const files = bound ? (await ws.session('reader')).vfs : ws.vfs
+      const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+      const [readdir, stat] = treeWalk(
+        readTree,
+        (path) => files.readdir(path),
+        (path) => files.stat(path),
+        false,
+      )
+      expect(await readdir(PathSpec.fromStrPath('/r'))).toEqual(['/r/a'])
+      await ws.setSessionProfile(bound ? 'reader' : ws.defaultSessionId, {
+        paths: { hide: ['/r/a'] },
+      })
+      await expect(stat(PathSpec.fromStrPath('/r/a'))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readdir(PathSpec.fromStrPath('/r'))).toEqual([])
+    } finally {
+      await ws.close()
+    }
+  },
+)
 
 describe('retained reads use the shared policy boundary', () => {
   it.each(['/data/file', '/unmounted'])(

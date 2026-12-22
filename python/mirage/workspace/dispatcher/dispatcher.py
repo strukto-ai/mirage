@@ -197,7 +197,7 @@ from mirage.vfs.constants import WRITE_EFFECTS
 from mirage.vfs.types import Effect, Target, VfsCall
 from mirage.view.constants import WALK_REMAINING_DEPTH
 from mirage.view.namespace_view import merge_readdir, namespace_listing
-from mirage.view.types import _DirectoryReadDepth
+from mirage.view.types import WalkRows, _DirectoryReadDepth
 from mirage.workspace.dispatcher.constants import (
     CALLS,
     COPY_OPS,
@@ -2184,6 +2184,22 @@ class Dispatcher:
                 ),
                 IOResult(),
             )
+        namespace = self._namespace
+        registry = namespace.registry
+        policies = registry.policies
+        level_state = (
+            (
+                policies.generation,
+                registry.version,
+                registry.changes.count,
+                namespace.symlink_targets(),
+                mount.vfs.listing_stat_version,
+            )
+            if name == "read_tree"
+            and kwargs.get("level")
+            and mount.index.ttl <= 0
+            else None
+        )
         across = self._copy_target(call, mount)
         if across is None:
             await self._refuse_cross_mount(call, mount)
@@ -2271,6 +2287,39 @@ class Dispatcher:
         result = await self._perform(
             name, kwargs, caller, call, mount, boundary, mark
         )
+        if level_state is not None and result is not None:
+            # Recheck the listed directory before each use. A link above
+            # it can redirect the walk without touching the old target.
+            policy_generation, mount_version, count, links, version = (
+                level_state
+            )
+            listed = (call.path.virtual,)
+            vis = call.vis
+            session_id = _session_id(caller)
+            coded_only = call.rule_gate is not None
+
+            async def current() -> bool:
+                return (
+                    not await policies.wants_for(
+                        "pre_vfs", session_id, coded_only=coded_only
+                    )
+                    and not await policies.wants_for("post_vfs", session_id)
+                    and policies.generation == policy_generation
+                    and registry.version == mount_version
+                    and namespace.symlink_targets() is links
+                    and version is not None
+                    and mount.vfs.listing_stat_version == version
+                    and not registry.changes.reached_since(count, listed)
+                    and caller.visibility is vis
+                )
+
+            if not await current():
+                return None, IOResult()
+            if isinstance(result, list):
+                names = [entry.rsplit("/", 1)[-1] for entry in result]
+                result = WalkRows({}, current, names)
+            elif isinstance(result, dict):
+                result = WalkRows(result, current)
         if prune and result is None:
             raise walk_declined(str(mount.vfs.name), name, call.path)
         return _seen_held(stage, call, _unfollowed(call, result)), IOResult()
@@ -4369,6 +4418,22 @@ class Dispatcher:
                 )
             elif call.name in SERIAL_WRITE_OPS:
                 result = await self._serial_write(call, mount)
+            elif (
+                call.name == "read_tree"
+                and kwargs.get("level")
+                and mount.index.ttl <= 0
+                and (
+                    self._namespace.registry.descendant_mounts(
+                        call.path.virtual
+                    )
+                    or await self._namespace.registry.policies.wants_for(
+                        "post_vfs", _session_id(call.caller)
+                    )
+                )
+            ):
+                # A single backend cannot see nested mounts or judge
+                # each child's stat through the session's policies.
+                result = None
             elif call.name == "before_full_walk" and not await _is_directory(
                 mount, call.path
             ):
@@ -5806,7 +5871,11 @@ class Dispatcher:
             call (_Call): the op that ran.
             result (Any): the backend's answer.
         """
-        if call.name == "readdir":
+        if call.name == "readdir" or (
+            call.name == "read_tree"
+            and call.kwargs.get("level")
+            and isinstance(result, list)
+        ):
             return _spelled_under(
                 call,
                 _visible_entries(

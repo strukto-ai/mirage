@@ -23,6 +23,26 @@ from mirage.types import FileStat, Limit, MountMode, PathSpec, Visibility
 T = TypeVar("T")
 
 
+class WalkRows(dict[str, FileStat]):
+    """A walk's filtered rows, or just names when each stat needs dispatch.
+
+    Args:
+        rows (dict[str, FileStat]): complete child stats keyed by name.
+        current (Callable): whether the original policies still apply.
+        names (list[str] | None): names from a listing without usable stats.
+    """
+
+    def __init__(
+        self,
+        rows: dict[str, FileStat],
+        current: Callable[[], Awaitable[bool]],
+        names: list[str] | None = None,
+    ) -> None:
+        super().__init__(rows)
+        self.current = current
+        self.names = names
+
+
 @dataclass(frozen=True, slots=True)
 class _DirectoryReadDepth:
     """A built-in walk's advice, bound to its dispatch path."""

@@ -192,6 +192,18 @@ class SqlVFS(BaseVFS):
         folder = "" if root == "/" else root
         return f"{self.name}:{self.accessor.driver.location}{folder}"
 
+    @property
+    def listing_stat_version(self) -> int | None:
+        # Another workspace can borrow even an owned in-memory driver.
+        # Its writes advance the driver counter outside our change log.
+        if (
+            self._owns_driver
+            and self.accessor.driver.exclusive
+            and getattr(self.stat, "__func__", None) is SqlVFS.stat
+        ):
+            return self.accessor.read_version()
+        return None
+
     @overload
     async def readdir(self, path: PathSpec) -> list[FileStat]: ...
 

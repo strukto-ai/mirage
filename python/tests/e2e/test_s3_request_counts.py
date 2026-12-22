@@ -16,7 +16,11 @@ from mirage.utils.clock import ManualClock
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.workspace import Workspace
 from mirage.workspace.mount import Mount
-from tests.e2e.s3_mock import MultiBucketSession, patch_s3_session
+from tests.e2e.s3_mock import (
+    MultiBucketSession,
+    _mock_s3_error,
+    patch_s3_session,
+)
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -143,6 +147,42 @@ async def test_recursive_walks_share_complete_index(counted_s3):
     found_text = await found.stdout_str()
     assert "a.txt" in found_text and "b.txt" in found_text
     assert counts == {}
+
+
+@pytest.mark.asyncio
+async def test_zero_ttl_walk_reports_a_denied_head_for_a_listed_file():
+    session = MultiBucketSession({"bucket": {"c.txt": b"v1"}})
+
+    def deny():
+        raise _mock_s3_error("AccessDenied", 403)
+
+    session._client.before("head_object", deny)
+    with patch_s3_session(session):
+        ws = Workspace({"/s3": _s3_vfs()}, index=IndexConfig(ttl=0))
+        try:
+            result = await ws.shell("find /s3 -maxdepth 1 -type f -size 2c")
+            assert result.exit_code == 1
+            assert result.stdout == b""
+            assert result.stderr == b"find: '/s3/c.txt': Permission denied\n"
+            assert session._client.calls["head_object"] == 1
+        finally:
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_zero_ttl_walk_checks_head_when_an_object_shares_a_prefix():
+    session = MultiBucketSession(
+        {"bucket": {"c.txt": b"file", "c.txt/child": b"nested"}}
+    )
+    with patch_s3_session(session):
+        ws = Workspace({"/s3": _s3_vfs()}, index=IndexConfig(ttl=0))
+        try:
+            result = await ws.shell("find /s3 -maxdepth 1 -type f -size 4c")
+            assert (result.exit_code, result.stdout) == (0, b"/s3/c.txt\n")
+            assert not result.stderr
+            assert session._client.calls["head_object"] == 1
+        finally:
+            await ws.close()
 
 
 @pytest.mark.asyncio

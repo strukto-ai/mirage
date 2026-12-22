@@ -43,17 +43,21 @@ export async function readdir(accessor: RedisAccessor, path: PathSpec): Promise<
     )
   }
   const dirPrefix = p === '/' ? '/' : `${p}/`
-  const seen = new Map<string, boolean>()
+  // Null means only a descendant named this child. A direct file beats
+  // that hint, and a stored directory beats both, as in stat.
+  const seen = new Map<string, boolean | null>()
   for await (const [key, isDir] of walkPaths(accessor, dirPrefix)) {
     const slash = key.indexOf('/', dirPrefix.length)
     const child = slash === -1 ? key : key.slice(0, slash)
     if (child.length > dirPrefix.length) {
-      seen.set(child, (seen.get(child) ?? true) && (slash !== -1 || isDir))
+      if (slash === -1) seen.set(child, isDir || seen.get(child) === true)
+      else if (!seen.has(child)) seen.set(child, null)
     }
   }
+  const keys = Array.from(seen, ([name, kind]): [string, boolean] => [name, kind !== false])
   return keyStats(
     store,
-    [...seen].sort(([a], [b]) => compareCodePoints(a, b)),
+    keys.sort(([a], [b]) => compareCodePoints(a, b)),
   )
 }
 
@@ -140,7 +144,7 @@ export async function readTree(
         }
         return null
       }
-      found.set(key, isDir)
+      found.set(key, isDir || found.get(key) === true)
     }
     keys = [...found].sort(([a], [b]) => compareCodePoints(a, b))
     known = new Set([p, ...keys.filter(([, isDir]) => isDir).map(([key]) => key)])
