@@ -39,8 +39,6 @@ class CountingS3 {
   readonly open = new Set<Socket>()
   readonly signers: string[] = []
   readonly methods: string[] = []
-  /** The furthest byte a read has asked to start from. */
-  furthest = 0
   /** Holds every object response until it settles. */
   hold: Promise<void> | null = null
   reads = 0
@@ -95,7 +93,6 @@ class CountingS3 {
     const whole = this.stored.get(key) ?? Buffer.from(this.body)
     const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '')
     const from = Number(range?.[1] ?? 0)
-    this.furthest = Math.max(this.furthest, from)
     const data = whole.subarray(from, range?.[2] ? Number(range[2]) + 1 : undefined)
     res.writeHead(range === null ? 200 : 206, {
       etag: '"e"',
@@ -188,14 +185,25 @@ describe('S3 connections', () => {
   })
 
   it('leaves none open after a reader stops with a window asked ahead', async () => {
-    s3.body = 'x'.repeat(16 * 1024 * 1024)
+    s3.body = 'x'.repeat(8 * 1024 * 1024)
     const accessor = new S3Accessor(config)
-    let received = 0
-    for await (const chunk of readStream(accessor, file(0))) {
-      received += chunk.byteLength
-      if (s3.furthest > received) break
+    let held = 0
+    s3.intercept = (req) => {
+      if (req.headers.range !== 'bytes=1441792-5636095') return false
+      held += 1
+      return true
     }
-    expect(s3.furthest).toBeGreaterThan(received)
+    const source = readStream(accessor, file(0))[Symbol.asyncIterator]()
+    let received = 0
+    while (received < 1_000_000) {
+      const next = await source.next()
+      if (next.done === true) break
+      received += next.value.byteLength
+    }
+    await vi.waitFor(() => {
+      expect(held).toBe(1)
+    })
+    await source.return?.(undefined)
     await accessor.close()
     await allClosed()
   })
