@@ -4,7 +4,7 @@
   "workspaces": {
     ".": {
       "entry": [],
-      "ignoreDependencies": ["@struktoai/simworld"]
+      "ignoreDependencies": ["@arethetypeswrong/cli", "@struktoai/simworld", "publint"]
     },
     "scripts": {
       "entry": ["*.ts"]

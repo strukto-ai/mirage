@@ -20,6 +20,6 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
-for (const dir of ['dist', 'src/generated']) {
+for (const dir of ['dist', 'dist-node', 'src/generated']) {
   rmSync(resolve(here, '..', dir), { recursive: true, force: true })
 }

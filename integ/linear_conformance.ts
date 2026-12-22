@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { Workspace } from '@struktoai/mirage-core'
 import { LINEAR } from '@struktoai/mirage-core/clis/linear'
-import { LinearVFS } from '../typescript/packages/core/dist/vfs/linear/linear.js'
+import { LinearVFS } from '@struktoai/mirage-core/vfs/linear/linear'
 import { start } from '../world/typescript/src/engine/index.ts'
 import type { JsonValue } from '../world/typescript/src/engine/types.ts'
 import { linearSim } from '../world/typescript/src/sims/linear/sim.ts'
