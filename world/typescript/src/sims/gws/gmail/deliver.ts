@@ -34,7 +34,7 @@ interface Recipient {
 
 // A header's value without its quoted names and comments, which nest.
 function unquoted(value: string): string {
-  let bare = value.replace(/"(?:\\.|[^"\\])*"/g, '')
+  let bare = value.replace(/\\./g, '').replace(/"[^"]*"/g, '')
   while (/\([^()]*\)/.test(bare)) bare = bare.replace(/\([^()]*\)/g, '')
   return bare
 }
@@ -83,8 +83,9 @@ function namedIn(mail: ParsedMessage): Set<string> {
 function threadIn(box: Mailbox, mail: ParsedMessage): string | undefined {
   const named = namedIn(mail)
   const subject = subjectOf(mail)
+  const drafts = new Set([...box.drafts.values()].map((draft) => draft.messageId))
   return [...box.messages.values()]
-    .filter((msg) => !msg.labelIds.includes('DRAFT') && subjectOf(msg) === subject)
+    .filter((msg) => !drafts.has(msg.id) && subjectOf(msg) === subject)
     .filter((msg) => [...namedIn(msg)].some((id) => named.has(id)))
     .sort(newestFirst)[0]?.threadId
 }

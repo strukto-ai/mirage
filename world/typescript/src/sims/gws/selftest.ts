@@ -3630,7 +3630,7 @@ async function testMailboxes(): Promise<void> {
       await send(carlos, { To: nobody, Subject: 'Typo' })
       assert.equal(head(await newest(carlos), 'x-failed-recipients'), nobody)
     }
-    const forms = `Eve (${dan}) <${eve}>; team: ${teresa} (${dan} (T (W))), ${dan} <${brook}>;`
+    const forms = `Eve (${dan}) <${eve}>; team: ${teresa} (\\) ${dan} (T (W))), ${dan} <${brook}>;`
     const formed = await send(carlos, { To: forms, Subject: 'Forms' })
     for (const who of [eve, teresa, brook]) {
       assert.equal(head(await newest(who), 'subject'), 'Forms', who)
@@ -3759,10 +3759,22 @@ async function testMailboxes(): Promise<void> {
     const placed = labels(await newest(nameless, 'in:inbox'))
     assert.deepEqual(placed, ARRIVED, 'in a world that states no system label')
     const topic = { Subject: 'Topic', References: '<topic@acme.test>' }
-    await as(nameless, 'POST', `${box}/drafts`, { message: { raw: raw(topic) } })
+    const stale = { id: 'old', threadId: 'old', internalDate: time, bodyText: 'rent' }
+    const drafted = await add({
+      labels: [{ id: 'label-old', name: 'DRAFT', type: 'user' }],
+      messages: [stale],
+      messageHeaders: Object.entries(topic).map(([name, value]) => ({
+        messageId: 'old',
+        name,
+        value,
+      })),
+      messageLabels: [{ messageId: 'old', labelId: 'label-old' }],
+      drafts: [{ id: 'draft-old', messageId: 'old' }],
+    })
+    assert.equal(drafted.status, 200, await drafted.text())
     await send(teresa, { To: integ, ...topic })
     const arrived = await newest(nameless, 'in:inbox')
-    assert.equal(arrived.threadId, arrived.id, 'a draft gives no thread there either')
+    assert.equal(arrived.threadId, arrived.id, 'a draft gives no thread, whatever its label id')
 
     const alias = 'Teresa+x@acme.test'
     assert.equal((await add({ gmailUsers: [{ email: alias }] })).status, 200)
