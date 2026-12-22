@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { workerWasm } from '#worker-wasm'
 import { noWorker, PyodideMemoryError, PyodideUnavailableError } from './errors.ts'
 import { watchMemory } from './watchdog.ts'
 import { memoryLimit } from '../../config.ts'
@@ -59,6 +60,7 @@ async function createPort(): Promise<WorkerPort | null> {
       import.meta.url,
     )
     const worker = new Worker(url, {
+      workerData: workerWasm('pyodide'),
       execArgv: url.pathname.endsWith('.ts')
         ? ['--experimental-transform-types', '--disable-warning=ExperimentalWarning']
         : [],

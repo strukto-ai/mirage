@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { workerWasm } from '#worker-wasm'
 import { AsyncLineIterator } from '../../io/async_line_iterator.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { abortable, makeAbortError, sleep } from '../../utils/abort.ts'
@@ -131,6 +132,7 @@ async function startWorker(): Promise<Port | null> {
       import.meta.url,
     )
     const worker = new Worker(url, {
+      workerData: workerWasm('wasi'),
       execArgv: url.pathname.endsWith('.ts')
         ? ['--experimental-transform-types', '--disable-warning=ExperimentalWarning']
         : [],

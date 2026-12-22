@@ -103,6 +103,14 @@
       "node": "./dist/generated/mirage_office_catalog.node.js",
       "default": "./dist/generated/mirage_office_catalog.js"
     },
+    "#worker-wasm": {
+      "types": "./dist/generated/worker_wasm.d.ts",
+      "workerd": "./dist/generated/no_worker_wasm.js",
+      "browser": "./dist/generated/no_worker_wasm.js",
+      "bun": "./dist/generated/no_worker_wasm.js",
+      "node": "./dist/generated/worker_wasm.js",
+      "default": "./dist/generated/no_worker_wasm.js"
+    },
     "#computation-worker": {
       "types": "./src/generated/computation_worker.d.ts",
       "workerd": "./dist/generated/no_worker.js",
