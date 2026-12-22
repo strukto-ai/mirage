@@ -41,8 +41,8 @@ export const config = parseConfig({
 // postSeq did.
 export const POST_TS_BASE = 1775000000
 export const BOT_USER_ID = 'UBOT'
-// Who auth.test says holds a token that names no user of the workspace, whose
-// writes are made as BOT_USER_ID (personOf).
+// Who auth.test says holds a token that names no user, whose writes are made as
+// BOT_USER_ID (personOf).
 export const BOT_ID = 'BBOT'
 export const BOT_USER_NAME = 'mirage-integ'
 export const TEAM_ID = 'T1'

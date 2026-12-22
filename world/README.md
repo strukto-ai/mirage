@@ -233,9 +233,8 @@ the same URL. The agent sends its usual Slack authorization header with a
 synthetic token. For example, `Bearer xoxb-TENG` selects the engineering
 workspace as its bot. `Bearer xoxp-TENG.U2` selects user `U2` in that same
 workspace: what it posts, edits and uploads is that user's, and it sees only
-the private channels and DMs they are in. If the workspace has no `U2`, it
-acts as the bot, which likewise sees only the private channels and DMs it is
-in. A user posts only in a channel whose `membersJson` lists them, and
+the private channels and DMs they are in, as the bot sees only its own. A user
+posts only in a channel whose `membersJson` lists them, and
 `conversations.join` adds them to a public one. A DM between two people lists
 both there, names one as `dmUserId` and sets `isMember`, which is the bot's own
 membership, to false. Seed users of a single workspace in its `users` table.
@@ -248,7 +247,8 @@ starting data, use `World(slack=Slack("incident/eng"), accounts={"slack": ["TENG
 Choose one way to specify the accounts of each service. Account keys must
 work with the service's credentials.
 Slack reserves a dot to separate a workspace name from a user ID.
-A token naming an unseeded workspace returns `invalid_auth`.
+A token naming an unseeded workspace, or a user the workspace does not have,
+returns `invalid_auth`. A deactivated user's (`deleted`) returns `token_revoked`.
 
 ### Data and datasets
 

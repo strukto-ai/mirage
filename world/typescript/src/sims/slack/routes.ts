@@ -33,10 +33,12 @@ import {
   filesList,
   pinsList,
   reactionsGet,
+  tokenError,
   usersInfo,
   usersList,
 } from './reads.ts'
 import { searchAll, searchFiles, searchMessages } from './search.ts'
+import { fail } from './wire.ts'
 import {
   chatDelete,
   chatUpdate,
@@ -48,6 +50,19 @@ import {
   reactionsAdd,
   receiveUpload,
 } from './writes.ts'
+
+// A method refuses a bad token before it does anything else, as on Slack.
+function method(entry: Route): Route {
+  if (!entry.path.startsWith('/api/')) return entry
+  const answer = entry.handler
+  return {
+    ...entry,
+    handler: async (ctx) => {
+      const refusal = await tokenError(ctx)
+      return refusal === null ? await answer(ctx) : fail(refusal)
+    },
+  }
+}
 
 // Slack's Web API is method-per-path under /api, so the routes are a flat
 // table rather than a tree. GET and POST are both accepted on the read
@@ -102,5 +117,5 @@ export function slackRoutes(): Route[] {
     route('POST', '/upload/:id', receiveUpload, { write: true }),
     route('GET', '/api/files.completeUploadExternal', completeUpload, { write: true }),
     route('POST', '/api/files.completeUploadExternal', completeUpload, { write: true }),
-  ]
+  ].map(method)
 }

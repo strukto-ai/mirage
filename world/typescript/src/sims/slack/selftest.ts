@@ -867,11 +867,12 @@ async function main(): Promise<void> {
         tenants: [PEOPLE],
         world: {
           tables: {
-            users: ['ana', 'ben', 'cam'].map((name, n) => ({
+            users: ['ana', 'ben', 'cam', 'dan'].map((name, n) => ({
               id: `U${String(n + 1)}`,
               name,
               realName: name,
               email: '',
+              deleted: name === 'dan',
             })),
             channels: [
               { id: 'C1', name: 'general', membersJson: ['U1', 'U2', 'U3'] },
@@ -905,7 +906,7 @@ async function main(): Promise<void> {
     const ana = `xoxp-${PEOPLE}.U1`
     const ben = `xoxp-${PEOPLE}.U2`
     const cam = `xoxp-${PEOPLE}.U3`
-    const nobody = `xoxp-${PEOPLE}.U404`
+    const unnamed = `xoxp-${PEOPLE}`
     const bot = `xoxb-${PEOPLE}`
     const send = async (token: string, method: string, body: Json): Promise<Json> => {
       const response = await fetch(`${sim.endpoint}/_run/${PEOPLE}/api/${method}`, {
@@ -935,15 +936,13 @@ async function main(): Promise<void> {
     const hello = await speak(ana, 'C1', 'hello')
     const beep = await speak(bot, 'C1', 'beep')
     const web = await speak(`xoxc-${PEOPLE}.U2`, 'C1', 'web')
-    const stray = await speak(`xoxp-${PEOPLE}`, 'C1', 'stray')
-    const ghost = await speak(nobody, 'C1', 'ghost')
+    const stray = await speak(unnamed, 'C1', 'stray')
     eq(
       'a post is by the person its token names, and by the bot when it names no one',
-      [hello, beep, web, stray, ghost].map((reply) => (reply.message as Json).user!),
-      ['U1', 'UBOT', 'U2', 'UBOT', 'UBOT'],
+      [hello, beep, web, stray].map((reply) => (reply.message as Json).user!),
+      ['U1', 'UBOT', 'U2', 'UBOT'],
     )
     eq('a post is stored under its author', await read(ben, 'C1'), [
-      'UBOT: ghost',
       'UBOT: stray',
       'U2: web',
       'UBOT: beep',
@@ -978,7 +977,7 @@ async function main(): Promise<void> {
         await channelsOf(cam),
         await channelsOf(ana),
         await channelsOf(bot),
-        await channelsOf(nobody),
+        await channelsOf(unnamed),
       ],
       [
         ['C1', 'C3', 'C4'],
@@ -987,12 +986,12 @@ async function main(): Promise<void> {
         ['C1', 'C2', 'C3'],
       ],
     )
-    const lost = await speak(nobody, 'C2', 'lost')
+    const lost = await speak(unnamed, 'C2', 'lost')
     const lostAt = { channel: 'C2', ts: String(lost.ts), timestamp: String(lost.ts) }
     eq(
-      'a token naming no one of the workspace reads as the bot what it wrote as the bot',
+      'a token naming no one reads as the bot what it wrote as the bot',
       await results(
-        [nobody, bot].flatMap((token) => [
+        [unnamed, bot].flatMap((token) => [
           ask(token, 'conversations.replies', lostAt),
           ask(token, 'reactions.get', lostAt),
           ask(token, 'pins.list', lostAt),
@@ -1004,11 +1003,35 @@ async function main(): Promise<void> {
           ask(token, 'conversations.replies', { channel: 'C3', ts: '1.000000' }),
         ]),
       ),
-      [nobody, bot].flatMap(() => [
+      [unnamed, bot].flatMap(() => [
         ...Array<boolean>(7).fill(true),
         'not_in_channel',
         'not_in_channel',
       ]),
+    )
+    const turnedAway = async (user: string): Promise<JsonValue> => {
+      const token = `xoxp-${PEOPLE}.${user}`
+      const file = await fetch(`${sim.endpoint}/_run/${PEOPLE}/files/download/F2`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const answers = await results([
+        ask(token, 'auth.test'),
+        ask(token, 'conversations.list'),
+        ask(token, 'conversations.history', { channel: 'C1' }),
+        ask(token, 'search.messages', { query: 'hello' }),
+        ask(token, 'files.getUploadURLExternal', { filename: 'a.txt', length: '2' }),
+        speak(token, 'C1', 'x'),
+        send(token, 'conversations.join', { channel: 'C1' }),
+      ])
+      return [...new Set(answers as string[]), file.status]
+    }
+    eq(
+      'a token of someone not in the workspace, or deactivated, is refused by every method',
+      [await turnedAway('U404'), await turnedAway('U4')],
+      [
+        ['invalid_auth', 404],
+        ['token_revoked', 404],
+      ],
     )
     const nowhere = { channel: 'C404', ts: '1.000000', timestamp: '1.000000', name: 'eyes' }
     eq(
@@ -1083,7 +1106,7 @@ async function main(): Promise<void> {
     }
     eq(
       'client.userBoot is of the token holder',
-      [await booted(ben), await booted(cam), await booted(bot), await booted(nobody)],
+      [await booted(ben), await booted(cam), await booted(bot), await booted(unnamed)],
       [
         ['U2', 'ben', 'U1', 'UBOT'],
         ['U3', 'cam'],
@@ -1342,14 +1365,12 @@ async function main(): Promise<void> {
       ],
       [own, [], await ims(bot)],
     )
-    eq('a token naming no one of the workspace lists the DMs of the bot', await ims(nobody), [
-      ...(await ims(bot)),
-    ])
+    eq('a token naming no one lists the DMs of the bot', await ims(unnamed), [...(await ims(bot))])
     eq(
       'a DM whose person has no user row is searched by their id',
       await (async () => {
         await speak(bot, 'D9', 'lonely')
-        return await found(nobody, 'lonely in:@U404')
+        return await found(unnamed, 'lonely in:@U404')
       })(),
       1,
     )
