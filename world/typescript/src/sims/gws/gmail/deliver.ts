@@ -106,8 +106,8 @@ function idsIn(mail: ParsedMessage, fields: string[]): string[] {
     .flatMap((value) => value.match(/<[^<>\s]+>/g) ?? [])
 }
 
-function shares<T>(a: T[], b: T[]): boolean {
-  return a.some((one) => b.includes(one))
+function shares(a: string[], b: Set<string>): boolean {
+  return a.some((one) => b.has(one))
 }
 
 // Whether a mail that names none it answers still continues an earlier one of its subject: an
@@ -120,13 +120,13 @@ function continues(owner: string, mail: GmailMessage, earlier: GmailMessage): bo
     [...sendersOf(one), ...(answers ? [...namedBy(one, 'To'), ...namedBy(one, 'Cc')] : [])]
       .map(addressKey)
       .filter((address) => mailboxKey(address) !== mailboxKey(owner))
-  return shares(others(mail), others(earlier))
+  return shares(others(mail), new Set(others(earlier)))
 }
 
 // The newest mail an arriving one follows gives the thread. The two have one subject, and either
 // name a common mail or, where the arriving one answers none by id, `continues` holds.
 function threadIn(st: GwsState, box: Mailbox, mail: GmailMessage): string | undefined {
-  const named = idsIn(mail, ['Message-ID', ...ANSWERING])
+  const named = new Set(idsIn(mail, ['Message-ID', ...ANSWERING]))
   const byId = idsIn(mail, ANSWERING).length > 0
   const subject = subjectOf(mail)
   const owner = box.address ?? st.defaultAccount().emailAddress

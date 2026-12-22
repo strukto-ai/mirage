@@ -3717,8 +3717,10 @@ async function testMailboxes(): Promise<void> {
     const lines = { raw: raw({ To: eve, Subject: 'Two lines' }, `To: ${brook}\r\n`) }
     assert.equal((await as(carlos, 'POST', `${box}/messages/send`, lines)).status, 200)
     for (const who of [eve, brook]) {
-      const subject = (await newest(who, 'subject:"two lines"')).snippet
-      assert.equal(subject, 'hello', `${who} is on a To line of its own`)
+      for (const words of ['to:me', who]) {
+        const found = (await newest(who, `subject:"two lines" ${words}`)).snippet
+        assert.equal(found, 'hello', `${who} is on a To line of its own, found by ${words}`)
+      }
     }
 
     const total = (await find(carlos)).length

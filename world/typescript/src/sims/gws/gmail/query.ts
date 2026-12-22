@@ -15,7 +15,7 @@
 import type { GwsState } from '../store/state.ts'
 import type { GmailMessage } from '../store/types.ts'
 import { holdsPhrase } from '../wire/words.ts'
-import { gmailHeader, labelByName } from './message.ts'
+import { gmailHeaders, labelByName } from './message.ts'
 
 type Test = (msg: GmailMessage) => boolean
 
@@ -59,9 +59,10 @@ function holds(text: string, value: string): boolean {
 
 function anyText(value: string): Test {
   return (msg) =>
-    [...['From', 'To', 'Cc', 'Subject'].map((name) => gmailHeader(msg, name)), msg.bodyText].some(
-      (text) => holds(text, value),
-    )
+    [
+      ...['From', 'To', 'Cc', 'Subject'].flatMap((name) => gmailHeaders(msg, name)),
+      msg.bodyText,
+    ].some((text) => holds(text, value))
 }
 
 function operator(st: GwsState, name: string, value: string): Test {
@@ -70,7 +71,7 @@ function operator(st: GwsState, name: string, value: string): Test {
   if (header !== undefined) {
     const asker = value.toLowerCase() === 'me' && !['subject', 'deliveredto'].includes(name)
     const wanted = asker ? st.account().emailAddress : value
-    return (msg) => holds(gmailHeader(msg, header), wanted)
+    return (msg) => gmailHeaders(msg, header).some((text) => holds(text, wanted))
   }
   const lower = value.toLowerCase()
   const at = gmailDateMs(value)

@@ -52,5 +52,8 @@ export function addressKey(address: string): string {
 
 /** The key mail is delivered by: the address without its `+tag`. */
 export function mailboxKey(address: string): string {
-  return addressKey(address.replace(/\+[^@]*(?=@[^@]*$)/, ''))
+  const at = address.lastIndexOf('@')
+  const local = address.slice(0, at)
+  const tag = local.indexOf('+', local.lastIndexOf('@') + 1)
+  return addressKey(tag === -1 ? address : local.slice(0, tag) + address.slice(at))
 }
