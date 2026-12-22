@@ -34,6 +34,7 @@ from mirage.commands.builtin.generic.cp import (
     target_dir_error,
     transfer_file,
     update_mode,
+    walk,
 )
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
@@ -1585,3 +1586,42 @@ async def test_cp_sees_the_stdin_names_as_linux_links(
     # with none open.
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     await _check_copy_case(ws, line, stdout, stderr, status)
+
+
+@pytest.mark.asyncio
+async def test_a_walk_lists_no_more_together_than_each_folders_mount_reads():
+    # /t/n is a mount below /t whose store reads one folder at a time.
+    folders = {
+        "/t": ["/t/a/", "/t/b/", "/t/c/", "/t/n/"],
+        "/t/n": ["/t/n/x/", "/t/n/y/", "/t/n/z/"],
+    }
+    rounds: list[list[str]] = [[]]
+
+    async def readdir(path: PathSpec) -> list[str]:
+        rounds[-1].append(path.virtual)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        if rounds[-1]:
+            rounds.append([])
+        return folders.get(path.virtual, [])
+
+    async def stat(path: PathSpec) -> FileStat:
+        return FileStat(
+            name=path.virtual.rpartition("/")[2], type=FileType.DIRECTORY
+        )
+
+    entries = await walk(
+        readdir,
+        stat,
+        PathSpec.from_str_path("/t"),
+        concurrent_reads=lambda path: 1 if path.startswith("/t/n") else 8,
+    )
+    assert len(entries) == 8
+    assert rounds[:-1] == [
+        ["/t"],
+        ["/t/a", "/t/b", "/t/c"],
+        ["/t/n"],
+        ["/t/n/x"],
+        ["/t/n/y"],
+        ["/t/n/z"],
+    ]

@@ -1039,7 +1039,7 @@ class SearchWalk {
       maxDepth,
       enters: hidden
         ? null
-        : (_, virtual) => !virtual.slice(virtual.lastIndexOf('/') + 1).startsWith('.'),
+        : (virtual) => !virtual.slice(virtual.lastIndexOf('/') + 1).startsWith('.'),
       signal,
     })
     return this.reads

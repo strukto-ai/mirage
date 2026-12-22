@@ -1621,7 +1621,7 @@ def listing_reads(
     return SiblingReads(
         mounts.concurrent_reads,
         maxdepth=flags.max_depth,
-        enters=lambda _, virtual, row: opens_name(
+        enters=lambda virtual, row: opens_name(
             flags, virtual.rpartition("/")[2]
         ),
     )

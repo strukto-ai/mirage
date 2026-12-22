@@ -1454,7 +1454,7 @@ export function listingReads(
   }
   return new SiblingReads(mounts.concurrentReads, {
     maxDepth: flags.maxDepth,
-    enters: (_, virtual) => opensName(flags, virtual.slice(virtual.lastIndexOf('/') + 1)),
+    enters: (virtual) => opensName(flags, virtual.slice(virtual.lastIndexOf('/') + 1)),
     signal,
   })
 }

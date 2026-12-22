@@ -418,14 +418,7 @@ async def find_generic(
     # ``-depth`` prunes nothing).
     prunes = find_eval.tree_has_prune(expression) and not args.depth_first
     subtrees = whole and args.maxdepth is None and not prunes
-    tests = (
-        {
-            search.virtual.rstrip("/"): folder_test(search, args)
-            for search in searches
-        }
-        if prunes
-        else {}
-    )
+    opens = folder_test(searches, args) if prunes else None
     # A walk that knows which folders it opens as it lists them can list
     # several at once. Every action waits for the walk to end but -quit,
     # which ends it.
@@ -434,7 +427,7 @@ async def find_generic(
         or not (
             bounded
             or parsed.follow
-            or None in tests.values()
+            or (prunes and opens is None)
             or (
                 args.maxdepth is not None
                 and find_eval.tree_has_empty(expression)
@@ -448,10 +441,7 @@ async def find_generic(
         if mounts and lists_ahead and (batch or not local)
         else None,
         maxdepth=args.maxdepth,
-        enters=lambda search, virtual, row: (
-            (opens := tests.get(search.virtual.rstrip("/"))) is None
-            or opens(virtual, row)
-        ),
+        enters=opens,
         whole=subtrees,
     )
     if stat_path is not None:
@@ -463,6 +453,7 @@ async def find_generic(
                 if search.walk_error is None
                 and (links is None or links.stat_at(search.virtual) is None)
             ],
+            opens,
         )
     shared = tree_walk(read_tree, readdir, stat, subtrees, reads=reads)
     streams = (
@@ -674,7 +665,7 @@ async def find_generic(
                 try:
                     if (
                         read_tree is None
-                        or await reads.ahead(read_tree, search) is None
+                        or await reads.ahead(read_tree, search, bound) is None
                     ):
                         batches = await walk_tree(search, bound)
                 except (

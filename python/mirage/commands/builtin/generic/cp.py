@@ -19,7 +19,6 @@ from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
-from itertools import islice
 from typing import Any, Callable, overload
 
 from mirage.commands.builtin.utils.backup import backup_control, backup_target
@@ -3200,17 +3199,19 @@ async def walk(
         return [(root, info.type)]
     entries = [(root, FileType.DIRECTORY)]
     queue = deque([root])
-    width = 1 if concurrent_reads is None else concurrent_reads(root.virtual)
+    width = concurrent_reads or (lambda _: 1)
     listed: deque[list[str] | BaseException] = deque()
     while queue:
         if not listed:
+            batch: list[PathSpec] = []
+            for directory in queue:
+                # Each folder's own mount says how many it may go out with.
+                if len(batch) >= width(directory.virtual):
+                    break
+                batch.append(directory)
             listed.extend(
                 await asyncio.gather(
-                    *(
-                        readdir(directory)
-                        for directory in islice(queue, width)
-                    ),
-                    return_exceptions=True,
+                    *map(readdir, batch), return_exceptions=True
                 )
             )
         directory = queue.popleft()
@@ -3655,8 +3656,6 @@ async def cp_generic(
         or flags.reflink == "always"
     ):
         reads = None
-    if reads is not None and not flags.recursive:
-        reads(sources)
     kept = flags.preserve & {"mode", "ownership", "timestamps", "xattr"}
     keeper = (
         Keeper(
@@ -3785,6 +3784,8 @@ async def cp_generic(
         return None, IOResult(
             stderr=stderr_of([*flags.warnings, said]), exit_code=1
         )
+    if reads is not None and not flags.recursive:
+        reads(src for src, target in pairs if key_of(src) != key_of(target))
     for src, target in pairs:
         # /dev/stdin is Linux's link to the descriptor, which no store
         # holds, so the policy copies it as it does a namespace link.

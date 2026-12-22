@@ -23,7 +23,9 @@ import {
 } from '../../generic/ls.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
+import { isFsError } from '../../../../errors/fs.ts'
 import { OutputStream } from '../../../../io/stream.ts'
+import { getLogger } from '../../../../utils/log.ts'
 import {
   listsLocally,
   pagedSubtrees,
@@ -35,6 +37,8 @@ import type { CommandFn, CommandFnResult } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 import { linksOf, mountsOf } from '../../utils/links.ts'
+
+const logger = getLogger('mirage.commands.builtin.generic_bind.builders.ls')
 
 const listing =
   (program: string): CommandFn =>
@@ -55,10 +59,16 @@ const listing =
     const local = resolved.some((path) => listsLocally(mounts, path))
     let reads: SiblingReads | null = null
     if (whole && mounts !== undefined && !local) {
-      // An operand the batch above answered is no directory to list.
+      // An operand the batch above answered is no directory to list, and one
+      // it failed is the listing's to report.
       const operands: PathSpec[] = []
       for (const path of resolved) {
-        if ((await files.batchStat(path)) === null) operands.push(path)
+        try {
+          if ((await files.batchStat(path)) === null) operands.push(path)
+        } catch (err) {
+          if (!isFsError(err)) throw err
+          logger.debug?.(`${path.virtual} is not listed: ${String(err)}`)
+        }
       }
       reads = new SiblingReads(mounts.concurrentReads, {
         operands,

@@ -41,6 +41,7 @@ import {
   targetDirError,
   transferFile,
   updateMode,
+  walk,
   type CpFlags,
   type TransferLinks,
 } from './cp.ts'
@@ -1503,4 +1504,42 @@ it.each(copyCases.cross_mount_refusals)(
 it.each(copyCases.stdin_links)('cp sees the stdin names in %s as Linux links', async (...row) => {
   const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
   await checkCopyCase(ws, row)
+})
+
+it('lists no more folders together than the mount of each reads', async () => {
+  // /t/n is a mount below /t whose store reads one folder at a time.
+  const folders: Record<string, string[]> = {
+    '/t': ['/t/a/', '/t/b/', '/t/c/', '/t/n/'],
+    '/t/n': ['/t/n/x/', '/t/n/y/', '/t/n/z/'],
+  }
+  const rounds: string[][] = [[]]
+  const entries = await walk(
+    async (path) => {
+      rounds.at(-1)?.push(path.virtual)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      if (rounds.at(-1)?.length !== 0) rounds.push([])
+      return folders[path.virtual] ?? []
+    },
+    (path) =>
+      Promise.resolve(
+        new FileStat({
+          name: path.virtual.slice(path.virtual.lastIndexOf('/') + 1),
+          type: FileType.DIRECTORY,
+        }),
+      ),
+    PathSpec.fromStrPath('/t'),
+    'cp',
+    undefined,
+    undefined,
+    (path) => (path.startsWith('/t/n') ? 1 : 8),
+  )
+  expect(entries).toHaveLength(8)
+  expect(rounds.slice(0, -1)).toEqual([
+    ['/t'],
+    ['/t/a', '/t/b', '/t/c'],
+    ['/t/n'],
+    ['/t/n/x'],
+    ['/t/n/y'],
+    ['/t/n/z'],
+  ])
 })

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+import logging
 from functools import partial
 
 from mirage.accessor.base import Accessor
@@ -29,6 +30,7 @@ from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import links_of, mounts_of
 from mirage.commands.config import CommandFn, Context
+from mirage.errors.constants import FS_ERRORS
 from mirage.io.stream import OutputStream
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
@@ -38,6 +40,8 @@ from mirage.workspace.planner.walk import (
     paged_subtrees,
     tree_walk,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _listing(program: str) -> CommandFn:
@@ -75,12 +79,16 @@ def _listing(program: str) -> CommandFn:
         local = any(lists_locally(mounts, path) for path in resolved)
         reads = None
         if whole and mounts is not None and not local:
-            # An operand the batch above answered is no directory to list.
-            reads = SiblingReads(
-                mounts.concurrent_reads,
-                [p for p in resolved if await files.batch_stat(p) is None],
-                whole=True,
-            )
+            # An operand the batch above answered is no directory to list,
+            # and one it failed is the listing's to report.
+            operands: list[PathSpec] = []
+            for path in resolved:
+                try:
+                    if await files.batch_stat(path) is None:
+                        operands.append(path)
+                except FS_ERRORS as exc:
+                    logger.debug("%s is not listed: %s", path.virtual, exc)
+            reads = SiblingReads(mounts.concurrent_reads, operands, whole=True)
         elif not local:
             reads = listing_reads(flags, mounts)
         read_tree = files.read_tree if metadata else None

@@ -423,16 +423,6 @@ export async function mvGeneric(
   if (versionReaddir === undefined && isPrimitiveMove(strategy)) {
     versionReaddir = strategy.readdir
   }
-  if (
-    !(
-      flags.noClobber ||
-      flags.interactive ||
-      updateGates(flags.update) ||
-      flags.exchange ||
-      flags.noCopy
-    )
-  )
-    reads?.(sources)
   const errors: string[] = []
   const accepted: string[] = []
   const policy: TransferPolicy = {
@@ -445,7 +435,22 @@ export async function mvGeneric(
   }
   const lines: string[] = []
   const created = new Set<string>()
-  for (const [src, target] of copyTargets(sources, dst, dstIsDir, dstExists, dstErr)) {
+  const pairs = copyTargets(sources, dst, dstIsDir, dstExists, dstErr)
+  if (
+    !(
+      flags.noClobber ||
+      flags.interactive ||
+      updateGates(flags.update) ||
+      flags.exchange ||
+      flags.noCopy
+    )
+  )
+    reads?.(
+      pairs
+        .filter(([src, target]) => keyOf(src) !== keyOf(target) && renames?.(src, target) !== true)
+        .map(([src]) => src),
+    )
+  for (const [src, target] of pairs) {
     const { kind: srcKind, condition: srcErr } = await sourceKind(stat, src)
     const srcIsDir = srcKind === FileType.DIRECTORY
     if (srcErr !== null) {

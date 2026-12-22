@@ -30,6 +30,7 @@ import { eacces, isEnoent } from '../../errors/fs.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { parseFindExpression } from '../../rs/find.ts'
 import { collected } from '../../test-utils.ts'
+import { stripSlash } from '../../utils/slash.ts'
 
 const walk = async (...args: Parameters<typeof walkFind>): Promise<string[]> =>
   (await collected(walkFind(...args))).flat()
@@ -729,7 +730,7 @@ it.each<[string, string[] | null]>([
   ['-regex .*/a -prune -o -print', null],
 ])('opens the folders no prune of %s holds for', (expression, opened) => {
   const { tree } = parseFindExpression(expression.split(' '))
-  const opens = folderTest(PathSpec.fromStrPath('/m'), { tree })
+  const opens = folderTest([PathSpec.fromStrPath('/m')], { tree })
   const found =
     opens === null
       ? null
@@ -742,5 +743,36 @@ it.each<[string, string[] | null]>([
             }),
           ),
         )
+  expect(found).toEqual(opened)
+})
+
+it.each<[string[], string, string[]]>([
+  // Each start point prints a folder under the name it was typed with.
+  [['/m/d', './d'], '-path /m/d/b -prune', ['/m/d', '/m/d/a']],
+  [['./d', '/m/d'], '-path /m/d/b -prune', ['/m/d', '/m/d/a']],
+  [['/m', './d'], '-path ./d/b -prune', ['/m/d', '/m/d/a']],
+  // A start point is judged at depth 0, like any folder below it.
+  [['/m/d', '/m/d/b/'], '-name b -prune', ['/m/d', '/m/d/a']],
+  [['/m/d'], '-mindepth 1 -name d -prune', ['/m/d', '/m/d/a', '/m/d/b']],
+  [['/m/d'], '-mindepth 2 -name b -prune', ['/m/d', '/m/d/a', '/m/d/b']],
+  [['/'], '-path /m/d -prune', ['/m/d/a', '/m/d/b']],
+])('opens a folder of %j under %s only where every walk does', (typed, expression, opened) => {
+  const { tree, minDepth } = parseFindExpression(expression.split(' '))
+  const searches = typed.map((name) => {
+    const virtual = name.replace('./', '/m/')
+    return new PathSpec({
+      virtual,
+      directory: virtual,
+      vfsPath: stripSlash(virtual),
+      rawPath: name,
+    })
+  })
+  const opens = folderTest(searches, { tree, minDepth })
+  const found = ['/m/d', '/m/d/a', '/m/d/b'].filter((folder) =>
+    opens?.(
+      folder,
+      new FileStat({ name: folder.slice(folder.lastIndexOf('/') + 1), type: FileType.DIRECTORY }),
+    ),
+  )
   expect(found).toEqual(opened)
 })

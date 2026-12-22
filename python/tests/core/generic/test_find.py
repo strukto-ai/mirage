@@ -497,7 +497,7 @@ async def test_a_streamed_walk_lets_other_work_in_while_it_passes_rows_over():
 )
 def test_folder_test_opens_what_no_prune_holds_for(expression, opened):
     opens = folder_test(
-        PathSpec.from_str_path("/m"), parse_find_args(expression.split())
+        [PathSpec.from_str_path("/m")], parse_find_args(expression.split())
     )
     folders = ["/m/a", "/m/a/b", "/m/node_modules"]
     found = opens and [
@@ -509,3 +509,48 @@ def test_folder_test_opens_what_no_prune_holds_for(expression, opened):
         )
     ]
     assert found == opened
+
+
+@pytest.mark.parametrize(
+    ("typed", "expression", "opened"),
+    [
+        # Each start point prints a folder under the name it was typed with.
+        (("/m/d", "./d"), "-path /m/d/b -prune", ["/m/d", "/m/d/a"]),
+        (("./d", "/m/d"), "-path /m/d/b -prune", ["/m/d", "/m/d/a"]),
+        (("/m", "./d"), "-path ./d/b -prune", ["/m/d", "/m/d/a"]),
+        # A start point is judged at depth 0, like any folder below it.
+        (("/m/d", "/m/d/b/"), "-name b -prune", ["/m/d", "/m/d/a"]),
+        (
+            ("/m/d",),
+            "-mindepth 1 -name d -prune",
+            ["/m/d", "/m/d/a", "/m/d/b"],
+        ),
+        (
+            ("/m/d",),
+            "-mindepth 2 -name b -prune",
+            ["/m/d", "/m/d/a", "/m/d/b"],
+        ),
+        (("/",), "-path /m/d -prune", ["/m/d/a", "/m/d/b"]),
+    ],
+)
+def test_a_folder_opens_only_where_every_walk_opens_it(
+    typed, expression, opened
+):
+    searches = [
+        PathSpec(
+            virtual=name.replace("./", "/m/"),
+            directory=name.replace("./", "/m/"),
+            vfs_path=name.strip("./"),
+            raw_path=name,
+        )
+        for name in typed
+    ]
+    opens = folder_test(searches, parse_find_args(expression.split()))
+    assert opened == [
+        folder
+        for folder in ("/m/d", "/m/d/a", "/m/d/b")
+        if opens(
+            folder,
+            FileStat(name=folder.rpartition("/")[2], type=FileType.DIRECTORY),
+        )
+    ]

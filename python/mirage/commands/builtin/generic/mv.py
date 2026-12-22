@@ -518,14 +518,6 @@ async def mv_generic(
         dst_exists, dst_is_dir, dst_err = await dest_kind(stat, dst)
     if readdir is None and isinstance(strategy, PrimitiveMove):
         readdir = strategy.readdir
-    if reads is not None and not (
-        flags.no_clobber
-        or flags.interactive
-        or update_gates(flags.update)
-        or flags.exchange
-        or flags.no_copy
-    ):
-        reads(sources)
     errors: list[str] = []
     accepted: list[str] = []
     policy = TransferPolicy(
@@ -542,9 +534,21 @@ async def mv_generic(
     )
     lines: list[str] = []
     created: set[str] = set()
-    for src, target in copy_targets(
-        sources, dst, dst_is_dir, dst_exists, dst_err
+    pairs = copy_targets(sources, dst, dst_is_dir, dst_exists, dst_err)
+    if reads is not None and not (
+        flags.no_clobber
+        or flags.interactive
+        or update_gates(flags.update)
+        or flags.exchange
+        or flags.no_copy
     ):
+        reads(
+            src
+            for src, target in pairs
+            if key_of(src) != key_of(target)
+            and not (renames is not None and renames(src, target))
+        )
+    for src, target in pairs:
         src_kind, src_err = await source_kind(stat, src)
         if src_err is not None:
             errors.append(

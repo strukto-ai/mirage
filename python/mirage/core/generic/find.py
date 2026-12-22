@@ -703,46 +703,55 @@ async def walk_find(
 
 
 def folder_test(
-    search_path: PathSpec, args: find_types.FindArgs
+    searches: list[PathSpec], args: find_types.FindArgs
 ) -> Callable[[str, FileStat], bool] | None:
-    """Whether a walk of ``search_path`` opens a directory it meets, which
-    a ``-prune`` decides, by the directory's virtual path and its row as
-    its parent lists it; None where a test before the ``-prune`` may read
-    more than those (``-empty``, ``-regex``, what a link leads to).
+    """Whether a directory is opened by every walk that meets it, which a
+    ``-prune`` decides, by the directory's virtual path and its row as its
+    parent lists it; None where a test before the ``-prune`` may read more
+    than those (``-empty``, ``-regex``, what a link leads to). Start points
+    that overlap each judge a directory by the name they print it under.
 
     Args:
-        search_path (PathSpec): the start point.
+        searches (list[PathSpec]): the start points.
         args (find_types.FindArgs): parsed find expression.
     """
-    tree = find_eval.bind_tree(
-        find_eval.args_to_tree(args),
-        "",
-        search_path.virtual,
-        search_path.raw_path,
-    )
+    expression = find_eval.args_to_tree(args)
     if find_eval.tree_has(
-        tree, (find_types.Empty, find_types.Regex)
-    ) or find_eval.tree_reads_link(tree):
+        expression, (find_types.Empty, find_types.Regex)
+    ) or find_eval.tree_reads_link(expression):
         return None
-    timed = find_eval.tree_has_time(tree)
-    failing = find_eval.time_tests_failing(tree)
-    base = search_path.virtual.rstrip("/")
+    timed = find_eval.tree_has_time(expression)
+    trees: dict[str, list[tuple[find_types.PredNode, ...]]] = {}
+    for search in searches:
+        tree = find_eval.bind_tree(
+            expression, "", search.virtual, search.raw_path
+        )
+        trees.setdefault(search.virtual.rstrip("/"), []).append(
+            (tree, find_eval.time_tests_failing(tree))
+        )
 
     def opens(virtual: str, row: FileStat) -> bool:
+        base = virtual.rstrip("/")
+        key, name = base or "/", base.rpartition("/")[2]
         mtime = modified_ts(row.modified)
-        _, pruned = find_eval.verdict(
-            find_types.FindEntry(
-                key=virtual,
-                name=virtual.rpartition("/")[2],
-                kind="d",
-                depth=virtual.count("/", len(base)),
-                mtime=mtime,
-                stat=row,
-            ),
-            failing if timed and mtime is None else tree,
-            args.mindepth,
-        )
-        return not pruned
+        depth = 0
+        while True:
+            for tree, failing in trees.get(base, ()):
+                entry = find_types.FindEntry(
+                    key=key,
+                    name=name,
+                    kind="d",
+                    depth=depth,
+                    mtime=mtime,
+                    stat=row,
+                )
+                judged = failing if timed and mtime is None else tree
+                if find_eval.verdict(entry, judged, args.mindepth)[1]:
+                    return False
+            if not base:
+                return True
+            base = base.rpartition("/")[0]
+            depth += 1
 
     return opens
 

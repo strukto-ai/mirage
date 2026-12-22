@@ -32,7 +32,6 @@ import { type CommandFiles, commandFiles, resolveOrEmpty } from '../files.ts'
 import { isEacces, isEnoent, isEnotdir } from '../../../../errors/fs.ts'
 import { getLogger } from '../../../../utils/log.ts'
 import { norm, resolvePath } from '../../../../utils/path.ts'
-import { rstripSlash } from '../../../../utils/slash.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.builders.find')
 
@@ -112,7 +111,7 @@ export function findWalk(
         (bound === null || (bound > WALK_ROWS + 1 && !treeHas(expression, ['quit'])))
       ) {
         try {
-          if (((await reads?.ahead(files.readTree, root)) ?? null) === null)
+          if (((await reads?.ahead(files.readTree, root, bound ?? undefined)) ?? null) === null)
             batches = await files.walkTree(root, bound ?? undefined)
         } catch (err) {
           if (!isEnoent(err) && !isEnotdir(err) && !isEacces(err)) throw err
@@ -182,9 +181,7 @@ export function findWalk(
       const expression = argsToTree(options)
       const prunes = treeHas(expression, ['prune']) && options.depthFirst !== true
       const subtrees = files.answers('read_tree') && options.maxDepth == null && !prunes
-      const tests = new Map(
-        prunes ? targets.map((root) => [rstripSlash(root.virtual), folderTest(root, options)]) : [],
-      )
+      const opens = prunes ? folderTest(targets, options) : null
       // A walk that knows which folders it opens as it lists them can list
       // several at once. Every action waits for the walk to end but -quit,
       // which ends it.
@@ -194,7 +191,7 @@ export function findWalk(
           !(
             bounded ||
             follow ||
-            [...tests.values()].includes(null) ||
+            (prunes && opens === null) ||
             (options.maxDepth != null && treeHas(expression, ['empty']))
           ))
       const local = targets.some((root) => listsLocally(mounts, root))
@@ -202,8 +199,7 @@ export function findWalk(
         listsAhead && (options.maxDepth != null || !local) ? mounts?.concurrentReads : undefined,
         {
           maxDepth: options.maxDepth ?? null,
-          enters: (root, virtual, row) =>
-            tests.get(rstripSlash(root.virtual))?.(virtual, row) ?? true,
+          enters: opens,
           whole: subtrees,
           signal: files.signal,
         },

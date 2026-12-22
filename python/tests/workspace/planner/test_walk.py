@@ -1423,10 +1423,7 @@ class _Levels:
                 if (
                     row.type is DIR
                     and name not in skips
-                    and (
-                        reads.enters is None
-                        or reads.enters(reads.operands[0], child, row)
-                    )
+                    and (reads.enters is None or reads.enters(child, row))
                     and (reads.maxdepth is None or depth < reads.maxdepth)
                 ):
                     below.append((child, depth + 1))
@@ -1465,7 +1462,7 @@ async def test_a_walk_reads_ahead_only_the_folders_it_opens():
     reads = SiblingReads(
         lambda _: 8,
         maxdepth=2,
-        enters=lambda _, virtual, row: virtual not in ("/m/.git", "/m/b"),
+        enters=lambda virtual, row: virtual not in ("/m/.git", "/m/b"),
     )
     async with aclosing(reads):
         opened = await levels.walked(reads, "/m")
@@ -1649,6 +1646,19 @@ async def test_operand_stats_go_out_a_window_at_a_time():
     assert [spec.virtual for spec in reads.operands] == ["/m/a", "/m/e"]
 
 
+@pytest.mark.asyncio
+async def test_an_operand_the_walk_leaves_closed_is_not_read_ahead():
+    async def stat(path: PathSpec) -> FileStat:
+        return FileStat(name=path.virtual[-1], type=DIR)
+
+    paths = _specs(*(f"/m/{name}" for name in "abc"))
+    reads = SiblingReads(lambda _: 3)
+    stated = reads.stats(stat, paths, lambda virtual, row: row.name != "b")
+    for path in paths:
+        assert (await stated(path)).type is DIR
+    assert [spec.virtual for spec in reads.operands] == ["/m/a", "/m/c"]
+
+
 class _Subtrees:
     """Operands read whole, each answering ``rows`` entries."""
 
@@ -1664,7 +1674,7 @@ class _Subtrees:
         if self._landing is None:
             self.rounds += 1
             self._landing = asyncio.get_running_loop().create_future()
-            asyncio.get_running_loop().call_later(0.002, self._land)
+            self._lands = asyncio.create_task(self._land())
         await self._landing
         size = self.rows[path.virtual]
         if limit is not None and size > limit:
@@ -1674,7 +1684,10 @@ class _Subtrees:
             for at in range(size)
         }
 
-    def _land(self) -> None:
+    async def _land(self) -> None:
+        # A round takes every read asked for before the loop has no more.
+        for _ in range(50):
+            await asyncio.sleep(0)
         assert self._landing is not None
         self._landing.set_result(None)
         self._landing = None
@@ -1716,6 +1729,33 @@ async def test_a_large_operand_ends_the_reading_ahead():
         ("/m/a", None),
         ("/m/b", WALK_ROWS),
         *((name, None) for name in names[1:]),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("limit", "asked"),
+    [(5, 5), (WALK_ROWS + 9, WALK_ROWS), (None, WALK_ROWS)],
+)
+async def test_an_operand_is_read_ahead_no_further_than_the_walk_reads(
+    limit, asked
+):
+    names = [f"/m/{name}" for name in "abc"]
+    mount = _Mount()
+    subtrees = _Subtrees(dict.fromkeys(names, 3))
+    async with aclosing(
+        SiblingReads(lambda _: 8, _specs(*names), whole=True)
+    ) as reads:
+        listing, _ = tree_walk(
+            subtrees.read_tree, mount.readdir, mount.stat, reads=reads
+        )
+        for name in names:
+            found = await listing(PathSpec.from_str_path(name), limit=limit)
+            assert len(found) == 3
+    assert subtrees.asked == [
+        ("/m/a", limit),
+        ("/m/b", asked),
+        ("/m/c", asked),
     ]
 
 

@@ -19,7 +19,7 @@ from collections.abc import AsyncIterator, Sequence
 
 import pytest
 
-from mirage import MountMode, Workspace
+from mirage import MissingPathError, MountMode, Workspace
 from mirage.types import (
     FileEntry,
     FileRead,
@@ -317,6 +317,80 @@ async def test_a_copy_reads_its_files_together(line, listed, trees):
     assert waited == [listed, trees]
 
 
+# A source that is the destination itself, or one its own mount renames, is
+# not among the files the line copies.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "exit_code"),
+    [
+        ("cp /a/a01/automations/x0/prompt.md /b/a00/AGENT.md /b/a00", 1),
+        ("mv /a/a01/automations/x0/prompt.md /b/a01/AGENT.md /b/a00", 0),
+    ],
+)
+async def test_a_file_that_stays_on_its_mount_is_not_read(line, exit_code):
+    if line.startswith("mv"):
+        line = f"rm /b/a00/AGENT.md && {line}"
+    source, target = Rounds(), Rounds()
+    with Workspace(
+        {"/a": (source, MountMode.WRITE), "/b": (target, MountMode.WRITE)}
+    ) as ws:
+        out = await ws.shell(line)
+        assert out.exit_code == exit_code, await out.stderr_str()
+    assert "read /a/a01/automations/x0/prompt.md" in source.calls
+    assert not [call for call in target.calls if call.startswith("read ")]
+
+
+@pytest.mark.asyncio
+async def test_an_excluded_operand_is_not_read():
+    kept = [f"{agent}/automations/x0/config.json" for agent in AGENTS[:3]]
+    line = (
+        f"tar -cf - --exclude=AGENT.md {kept[0]} a00/AGENT.md"
+        f" {kept[1]} {kept[2]} | tar -t"
+    )
+    vfs = Rounds()
+    assert await ran(vfs, line, "/m") == await plain(line, "/m")
+    assert [c for c in vfs.calls if c.startswith("read ")] == [
+        f"read /m/{name}" for name in kept
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", [Listed, Trees])
+async def test_a_pruned_start_point_is_not_listed(kind):
+    line = "find /m/a00 /m/a01 /m/a02 -name a01 -prune -o -print"
+    vfs = kind()
+    assert await ran(vfs, line) == await plain(line)
+    assert any(call.endswith(" /m/a02") for call in vfs.calls)
+    assert [c for c in vfs.calls if "/m/a01" in c] == ["stat /m/a01"]
+
+
+class Limited(Rounds):
+    """The same mount, whose walks stop after five entries."""
+
+    walk_limit = 5
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.limits: list[int | None] = []
+
+    async def read_tree(
+        self, path: PathSpec, limit: int | None = None
+    ) -> dict[str, FileStat] | None:
+        self.limits.append(limit)
+        await self._trip("read_tree", path)
+        return await super().read_tree(path, limit)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["du -s", "ls -R", "tree", "find"])
+async def test_a_limited_walk_asks_for_no_more_ahead_of_itself(command):
+    vfs = Limited()
+    _, _, stderr = await ran(vfs, f"{command} /m/a00 /m/a01 /m/a02")
+    assert "stopped after 5 files" in stderr
+    assert vfs.limits
+    assert max(limit or 1_000_000 for limit in vfs.limits) <= 6
+
+
 @pytest.mark.asyncio
 async def test_a_walk_asks_for_each_folder_once():
     for line in ("find /m", "tree /m", "du -s /m", "ls -R /m", "rg x /m"):
@@ -397,6 +471,34 @@ class Batched(Rounds):
                 size=len(data),
             )
             yield FileRead(path, data, row)
+
+
+class Reported(Trees):
+    """The same mount, whose batch says which operands are not there."""
+
+    async def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> AsyncIterator[FileRead | MissingPathError]:
+        await self._trip("read_many", *paths)
+        for path in paths:
+            if path.virtual == "/m/gone":
+                yield MissingPathError(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line", ["ls -R /m/a00 /m/gone /m/a01", "ls -R /m/gone /m/a00"]
+)
+async def test_a_missing_operand_leaves_the_others_listed(line):
+    vfs = Reported()
+    expected = await plain(line)
+    assert expected[0] == 2 and "/m/a00/automations/x1:" in expected[1]
+    assert await ran(vfs, line) == expected
+    assert vfs.calls[0].startswith("read_many ")
 
 
 # How many batches and single reads each line makes: none before its options

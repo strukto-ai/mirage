@@ -495,7 +495,8 @@ class ReadAhead:
     def reads_files(self, files: Iterable[PathSpec]) -> None:
         """Say the command reads each of these files whole, in this order,
         now that its walk has named them, so they are read ahead from the
-        first, past the end of each folder.
+        first, past the end of each folder. They follow every operand it
+        does not name, which it may never read.
 
         Args:
             files (Iterable[PathSpec]): the files.
@@ -506,6 +507,7 @@ class ReadAhead:
             row = self._listed(path.virtual)
             if row is not None:
                 self.stats.setdefault(path.virtual, row)
+        self.answered(path.virtual for path in found)
         self.noted(found)
 
     def _listed(self, virtual: str) -> FileStat | None:
@@ -526,8 +528,8 @@ class ReadAhead:
         return None
 
     def answered(self, names: Iterable[str]) -> None:
-        """Drop files the batch already answered, so read-ahead skips
-        them.
+        """Drop operands from their run (the batch already answered them),
+        so read-ahead skips them.
 
         Args:
             names (Iterable[str]): the files' virtual paths.
@@ -535,6 +537,9 @@ class ReadAhead:
         run = self.operands
         gone = {name for name in names if self.specs.pop(name, None)}
         if gone:
+            # The first is read on its own, beside the batch after it.
+            before = sum(name in gone for name in run.names[: run.sent])
+            run.sent = max(1, run.sent - before)
             run.names = [name for name in run.names if name not in gone]
             run.order = {name: i for i, name in enumerate(run.names)}
 

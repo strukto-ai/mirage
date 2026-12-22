@@ -459,7 +459,8 @@ export class ReadAhead {
   /**
    * Say the command reads each of these files whole, in this order, now that
    * its walk has named them, so they are read ahead from the first, past the
-   * end of each folder.
+   * end of each folder. They follow every operand it does not name, which it
+   * may never read.
    */
   readsFiles(files: readonly PathSpec[]): void {
     this.everyOperand = true
@@ -469,6 +470,7 @@ export class ReadAhead {
       const row = this.listedRow(path.virtual)
       if (row !== undefined) this.stats.set(path.virtual, row)
     }
+    this.answered(found.map((path) => path.virtual))
     this.noted(found)
   }
 
@@ -486,7 +488,8 @@ export class ReadAhead {
   }
 
   /**
-   * Drop files the batch already answered, so read-ahead skips them.
+   * Drop operands from their run (the batch already answered them), so
+   * read-ahead skips them.
    *
    * @param names the files' virtual paths.
    */
@@ -494,6 +497,9 @@ export class ReadAhead {
     const run = this.operands
     const gone = new Set([...names].filter((name) => this.specs.delete(name)))
     if (gone.size === 0) return
+    // The first is read on its own, beside the batch after it.
+    const before = run.names.slice(0, run.sent).filter((name) => gone.has(name)).length
+    run.sent = Math.max(1, run.sent - before)
     const kept = run.names.filter((name) => !gone.has(name))
     run.names.length = 0
     for (const name of kept) run.names.push(name)

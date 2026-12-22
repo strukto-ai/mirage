@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
+import { MissingPathError } from '../errors/fs.ts'
 import type { ByteSource } from '../io/types.ts'
 import {
   type FileEntry,
@@ -286,6 +287,65 @@ it.each<[line: string, listed: Waited, trees: Waited]>([
   expect(waited).toEqual([listed, trees])
 })
 
+// A source that is the destination itself, or one its own mount renames, is not
+// among the files the line copies.
+it.each([
+  ['cp /a/a01/automations/x0/prompt.md /b/a00/AGENT.md /b/a00', 1],
+  ['rm /b/a00/AGENT.md && mv /a/a01/automations/x0/prompt.md /b/a01/AGENT.md /b/a00', 0],
+])('%s reads no file that stays on its mount', async (line, exitCode) => {
+  const [source, target] = [new Rounds(), new Rounds()]
+  const ws = new Workspace({ '/a': [source, MountMode.WRITE], '/b': [target, MountMode.WRITE] })
+  try {
+    const out = await ws.shell(line)
+    expect(out.exitCode, DEC.decode(out.stderr)).toBe(exitCode)
+  } finally {
+    await ws.close()
+  }
+  expect(source.calls).toContain('read /a/a01/automations/x0/prompt.md')
+  expect(target.calls.filter((call) => call.startsWith('read '))).toEqual([])
+})
+
+it('reads no operand an archive excludes', async () => {
+  const kept = AGENTS.slice(0, 3).map((agent) => `${agent}/automations/x0/config.json`)
+  const [first = '', ...rest] = kept
+  const line = `tar -cf - --exclude=AGENT.md ${first} a00/AGENT.md ${rest.join(' ')} | tar -t`
+  const vfs = new Rounds()
+  expect(await ran(vfs, line, '/m')).toEqual(await plain(line, '/m'))
+  expect(vfs.calls.filter((call) => call.startsWith('read '))).toEqual(
+    kept.map((name) => `read /m/${name}`),
+  )
+})
+
+it.each([Listed, Trees])('lists no start point find prunes (%o)', async (Kind) => {
+  const line = 'find /m/a00 /m/a01 /m/a02 -name a01 -prune -o -print'
+  const vfs = new Kind()
+  expect(await ran(vfs, line)).toEqual(await plain(line, '/'))
+  expect(vfs.calls.some((call) => call.endsWith(' /m/a02'))).toBe(true)
+  expect(vfs.calls.filter((call) => call.includes('/m/a01'))).toEqual(['stat /m/a01'])
+})
+
+/** The same mount, whose walks stop after five entries. */
+class Limited extends Rounds {
+  override readonly walkLimit = 5
+  readonly limits: (number | undefined)[] = []
+  override async readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
+    this.limits.push(handed?.limit)
+    await this.trip('readTree', path)
+    return super.readTree(path, handed)
+  }
+}
+
+it.each(['du -s', 'ls -R', 'tree', 'find'])(
+  '%s asks for no more ahead of itself than a limited walk reads',
+  async (command) => {
+    const vfs = new Limited()
+    const [, , stderr] = await ran(vfs, `${command} /m/a00 /m/a01 /m/a02`)
+    expect(stderr).toContain('stopped after 5 files')
+    expect(vfs.limits.length).toBeGreaterThan(0)
+    expect(Math.max(...vfs.limits.map((limit) => limit ?? Infinity))).toBeLessThanOrEqual(6)
+  },
+)
+
 it.each(['find /m', 'tree /m', 'du -s /m', 'ls -R /m', 'rg x /m'])(
   '%s asks for each folder once',
   async (line) => {
@@ -367,6 +427,29 @@ class Batched extends Rounds {
     }
   }
 }
+
+/** The same mount, whose batch says which operands are not there. */
+class Reported extends Trees {
+  override async *readMany(
+    paths: readonly PathSpec[],
+  ): AsyncGenerator<FileRead | MissingPathError> {
+    const [first] = paths
+    if (first !== undefined) await this.trip('readMany', first)
+    for (const path of paths) if (path.virtual === '/m/gone') yield new MissingPathError(path)
+  }
+}
+
+it.each(['ls -R /m/a00 /m/gone /m/a01', 'ls -R /m/gone /m/a00'])(
+  '%s lists the operands beside a missing one',
+  async (line) => {
+    const vfs = new Reported()
+    const expected = await plain(line, '/')
+    expect(expected[0]).toBe(2)
+    expect(expected[1]).toContain('/m/a00/automations/x1:')
+    expect(await ran(vfs, line)).toEqual(expected)
+    expect(vfs.calls[0]).toMatch(/^readMany /)
+  },
+)
 
 // How many batches and single reads each line makes: none before its options
 // hold, nor of a file it may leave alone. Into a pipe its reader may close, the

@@ -2135,11 +2135,19 @@ export async function walk(
   ]
   // An array iterator reaches what is pushed while it runs: the walk's queue.
   const queue: PathSpec[] = [root]
-  const width = concurrentReads?.(root.virtual) ?? 1
+  const width = concurrentReads ?? (() => 1)
   let answers: PromiseSettledResult<string[]>[] = []
   for (const [at, directory] of queue.entries()) {
-    if (answers.length === 0)
-      answers = await Promise.allSettled(queue.slice(at, at + width).map((each) => readdir(each)))
+    if (answers.length === 0) {
+      const batch: PathSpec[] = []
+      let next: PathSpec | undefined = directory
+      // Each folder's own mount says how many it may go out with.
+      while (next !== undefined && batch.length < Math.floor(width(next.virtual))) {
+        batch.push(next)
+        next = queue[at + batch.length]
+      }
+      answers = await Promise.allSettled(batch.map((each) => readdir(each)))
+    }
     const answer = answers.shift()
     if (answer === undefined) break
     if (answer.status === 'rejected') {
@@ -2791,7 +2799,6 @@ export async function cpGeneric(
     flags.reflink === 'always'
   )
     reads = undefined
-  if (!flags.recursive) reads?.(sources)
   const kept = new Set(
     [...flags.preserve].filter((word) =>
       ['mode', 'ownership', 'timestamps', 'xattr'].includes(word),
@@ -2901,6 +2908,8 @@ export async function cpGeneric(
     const said = `cp: ${errorVirtualPath(err)}: ${String(fsStrerror(err))}`
     return [null, new IOResult({ stderr: stderrOf([...flags.warnings, said]), exitCode: 1 })]
   }
+  if (!flags.recursive)
+    reads?.(pairs.filter(([src, target]) => keyOf(src) !== keyOf(target)).map(([src]) => src))
   for (const [src, dest] of pairs) {
     let target = dest
     // /dev/stdin is Linux's link to the descriptor, which no store holds, so

@@ -381,6 +381,7 @@ export function findGeneric(
         targets.filter(
           (root) => root.walkError === null && (links?.statAt(root.virtual) ?? null) === null,
         ),
+        reads.enters,
       ) ?? asked
   }
   async function* stream(): AsyncGenerator<Uint8Array> {

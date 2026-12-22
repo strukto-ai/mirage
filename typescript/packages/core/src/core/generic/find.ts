@@ -39,7 +39,7 @@ import {
   treeReadsStat,
   timeTestsFailing,
 } from './find_eval.ts'
-import { type FindArgs, type FindEntry, type PrintfKind } from './types.ts'
+import { type FindArgs, type FindEntry, type PredNode, type PrintfKind } from './types.ts'
 import { getLogger } from '../../utils/log.ts'
 import { walkKey } from '../object_store/fs/readdir.ts'
 
@@ -636,34 +636,52 @@ export async function* walkFind(
 }
 
 /**
- * Whether a walk of `path` opens a directory it meets, which a `-prune`
+ * Whether a directory is opened by every walk that meets it, which a `-prune`
  * decides, by the directory's virtual path and its row as its parent lists it;
  * null where a test before the `-prune` may read more than those (`-empty`,
- * `-regex`, what a link leads to). Mirrors Python's `folder_test`.
+ * `-regex`, what a link leads to). Start points that overlap each judge a
+ * directory by the name they print it under. Mirrors Python's `folder_test`.
  */
 export function folderTest(
-  path: PathSpec,
+  searches: readonly PathSpec[],
   options: FindArgs,
 ): ((virtual: string, row: FileStat) => boolean) | null {
-  const tree = bindTree(argsToTree(options), '', path.virtual, path.rawPath)
-  if (treeHas(tree, ['empty', 'regex']) || treeReadsLink(tree)) return null
-  const timed = treeHasTime(tree)
-  const failing = timeTestsFailing(tree)
-  const base = rstripSlash(path.virtual)
+  const expression = argsToTree(options)
+  if (treeHas(expression, ['empty', 'regex']) || treeReadsLink(expression)) return null
+  const timed = treeHasTime(expression)
+  const trees = new Map<string, { tree: PredNode; failing: PredNode }[]>()
+  for (const search of searches) {
+    const tree = bindTree(expression, '', search.virtual, search.rawPath)
+    const bound = { tree, failing: timeTestsFailing(tree) }
+    const root = rstripSlash(search.virtual)
+    const held = trees.get(root)
+    if (held === undefined) trees.set(root, [bound])
+    else held.push(bound)
+  }
   return (virtual, row) => {
+    let base = rstripSlash(virtual)
+    const key = base || '/'
+    const name = base.slice(base.lastIndexOf('/') + 1)
     const mtime = modifiedTs(row.modified)
-    const entry: FindEntry = {
-      key: virtual,
-      name: virtual.slice(virtual.lastIndexOf('/') + 1),
-      kind: 'd',
-      depth: virtual.slice(base.length).split('/').length - 1,
-      isEmpty: null,
-      mtime,
-      stat: row,
-      xkind: null,
-      target: null,
+    for (let depth = 0; ; depth++) {
+      for (const { tree, failing } of trees.get(base) ?? []) {
+        const entry: FindEntry = {
+          key,
+          name,
+          kind: 'd',
+          depth,
+          isEmpty: null,
+          mtime,
+          stat: row,
+          xkind: null,
+          target: null,
+        }
+        if (verdict(entry, timed && mtime === null ? failing : tree, options.minDepth)[1])
+          return false
+      }
+      if (base === '') return true
+      base = base.slice(0, base.lastIndexOf('/'))
     }
-    return !verdict(entry, timed && mtime === null ? failing : tree, options.minDepth)[1]
   }
 }
 

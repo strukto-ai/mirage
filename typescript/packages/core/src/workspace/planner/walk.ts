@@ -455,10 +455,10 @@ interface Place {
  * the order the walk takes them (one inside an earlier one is left to the
  * walk, and one missing here is added as it is opened); `maxDepth` the last
  * level the walk shows, whose directories it does not open; `enters` whether
- * the walk of an operand opens a directory it meets, by the directory's
- * virtual path and its row; `whole` that the walk reads each operand as one
- * subtree (`subtree`), so it is those that are read ahead; `signal` the line's
- * abort. Mirrors Python's `SiblingReads`.
+ * the walk opens a directory it meets, by the directory's virtual path and its
+ * row; `whole` that the walk reads each operand as one subtree (`subtree`), so
+ * it is those that are read ahead; `signal` the line's abort. Mirrors Python's
+ * `SiblingReads`.
  */
 export class SiblingReads {
   readonly operands: PathSpec[] = []
@@ -476,7 +476,7 @@ export class SiblingReads {
   private room = 1
   private readonly running = new Set<Promise<LevelOutcome>>()
   private readonly maxDepth: number | null
-  private readonly enters: ((operand: PathSpec, virtual: string, row: FileStat) => boolean) | null
+  readonly enters: ((virtual: string, row: FileStat) => boolean) | null
   private readonly signal: AbortSignal | undefined
   private stop = new AbortController()
   private stopped: AbortSignal | undefined
@@ -489,7 +489,7 @@ export class SiblingReads {
     options: {
       operands?: readonly PathSpec[]
       maxDepth?: number | null
-      enters?: ((operand: PathSpec, virtual: string, row: FileStat) => boolean) | null
+      enters?: ((virtual: string, row: FileStat) => boolean) | null
       whole?: boolean
       signal?: AbortSignal | undefined
     } = {},
@@ -505,11 +505,13 @@ export class SiblingReads {
   /**
    * `stat` for a line's operands, asked a window at a time: each is answered,
    * or its failure raised, when the command comes to it. The directories among
-   * them are the operands read ahead.
+   * them are the operands read ahead, less those `opens` says the walk leaves
+   * closed, by virtual path and row.
    */
   stats<S extends FileStat | null>(
     stat: (path: PathSpec) => Promise<S>,
     paths: readonly PathSpec[],
+    opens: ((virtual: string, row: FileStat) => boolean) | null = null,
   ): (path: PathSpec) => Promise<S> {
     const width = this.width
     if (width === undefined || paths.length < 2) return stat
@@ -530,7 +532,8 @@ export class SiblingReads {
           if (
             row.status === 'fulfilled' &&
             row.value?.type === FileType.DIRECTORY &&
-            answerable(each)
+            answerable(each) &&
+            (opens === null || opens(each.virtual, row.value))
           )
             this.add(each)
         })
@@ -568,7 +571,7 @@ export class SiblingReads {
     path: PathSpec,
     limit: number | undefined,
   ): Promise<Map<string, FileStat> | null> {
-    const ahead = await this.ahead(readTree, path)
+    const ahead = await this.ahead(readTree, path, limit)
     if (ahead === null) return readTree(path, limit)
     this.pending.delete(keyOf(this.enter(path)))
     this.fill(readTree)
@@ -579,9 +582,14 @@ export class SiblingReads {
    * What was read ahead below `path`, kept for `subtree`, with the operands
    * after it asked for; null where nothing was, or the read declined.
    */
-  async ahead(readTree: ReadTree, path: PathSpec): Promise<Map<string, FileStat> | null> {
+  async ahead(
+    readTree: ReadTree,
+    path: PathSpec,
+    limit: number | undefined,
+  ): Promise<Map<string, FileStat> | null> {
     if (this.width === undefined || !this.whole) return null
     const key = keyOf(this.enter(path))
+    this.limit = limit
     this.fill(readTree)
     const ready = this.pending.get(key)
     if (ready === undefined) return null
@@ -650,9 +658,9 @@ export class SiblingReads {
     const caller = ahead ? this.caller : null
     const read = async (): Promise<DirectoryLevel> => {
       if (!this.whole) return level(readTree, path, limit, remainingDepth)
-      const found = await bounded(readTree, path)
-      // One of more than WALK_ROWS entries has to be read again, so none is
-      // read ahead after it.
+      const found = await bounded(readTree, path, limit)
+      // One of more entries than that has to be read again, so none is read
+      // ahead after it.
       this.room = found === null ? 0 : 2 * this.room
       return found === null ? null : [found, undefined, undefined]
     }
@@ -690,7 +698,7 @@ export class SiblingReads {
       .filter(
         ([name, row]) =>
           row.type === FileType.DIRECTORY &&
-          (this.enters === null || this.enters(operand, base + name, row)),
+          (this.enters === null || this.enters(base + name, row)),
       )
       .map(([name]) => name)
       .sort(compareCodePoints)
@@ -798,10 +806,18 @@ function within(virtual: string, root: string): boolean {
   return virtual === (base || '/') || virtual.startsWith(base + '/')
 }
 
-/** A subtree read ahead of the walk, null past WALK_ROWS entries. Mirrors Python's `_bounded`. */
-async function bounded(readTree: ReadTree, path: PathSpec): Promise<Map<string, FileStat> | null> {
+/**
+ * A subtree read ahead of the walk, null past WALK_ROWS entries, or the fewer
+ * the walk would read whole. Mirrors Python's `_bounded`.
+ */
+async function bounded(
+  readTree: ReadTree,
+  path: PathSpec,
+  limit: number | undefined,
+): Promise<Map<string, FileStat> | null> {
+  const most = limit === undefined || limit < 0 ? WALK_ROWS : Math.min(limit, WALK_ROWS)
   try {
-    return await readTree(path, WALK_ROWS)
+    return await readTree(path, most)
   } catch (err) {
     if ((err as Partial<WalkDeclinedError>).declined === true || isEnotdir(err)) return null
     throw err

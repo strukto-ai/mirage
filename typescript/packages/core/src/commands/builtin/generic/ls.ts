@@ -371,7 +371,7 @@ export function listingReads(
     return null
   }
   return new SiblingReads(mounts.concurrentReads, {
-    enters: (_, virtual) => listsName(flags, virtual.slice(virtual.lastIndexOf('/') + 1)),
+    enters: (virtual) => listsName(flags, virtual.slice(virtual.lastIndexOf('/') + 1)),
     signal,
   })
 }

@@ -1359,7 +1359,7 @@ class SearchWalk:
             maxdepth=maxdepth,
             enters=None
             if hidden
-            else lambda _, virtual, row: (
+            else lambda virtual, row: (
                 not virtual.rpartition("/")[2].startswith(".")
             ),
         )
