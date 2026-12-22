@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol, TypeVar
 
 from mirage.types import Effect as Effect
-from mirage.types import FileStat, PathSpec, SearchQuery
+from mirage.types import FileStat, MetadataFields, PathSpec, SearchQuery
 from mirage.types import Target as Target
 from mirage.types import VfsCall as VfsCall
 
@@ -25,6 +25,7 @@ class ReadDirOptions:
     behavior and be safe for providers to ignore.
 
     Args:
+        metadata_fields (MetadataFields): fields used by this listing.
         limit (int | None): entries the caller can use from this directory,
             including any overflow sentinel. None means no cap was supplied.
         remaining_depth (int): positive bound on useful levels below this
@@ -35,6 +36,7 @@ class ReadDirOptions:
 
     limit: int | None = None
     remaining_depth: int = 1
+    metadata_fields: MetadataFields = MetadataFields.ALL
 
 
 @dataclass(frozen=True, slots=True)

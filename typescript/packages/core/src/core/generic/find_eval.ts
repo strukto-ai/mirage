@@ -14,7 +14,7 @@
 
 import { posixRegex } from '../../rs/regex.ts'
 import { byteView } from '../../shell/bytes.ts'
-import { FileType, LINK_TARGET_KEY, type FileStat } from '../../types.ts'
+import { FileType, LINK_TARGET_KEY, MetadataFields, type FileStat } from '../../types.ts'
 import { inMtimeWindow, isoTimestamp } from '../../utils/dates.ts'
 import { fnmatch } from '../../utils/fnmatch.ts'
 import { CycleError, respellOne } from '../../utils/path.ts'
@@ -347,6 +347,57 @@ function nodes(node: PredNode): PredNode[] {
   if (node.op === 'not') return [node, ...nodes(node.kid)]
   if (node.op === 'and' || node.op === 'or') return [node, ...node.kids.flatMap(nodes)]
   return [node]
+}
+
+/** Combine the fields every branch can read, including negated tests. */
+export function treeMetadataFields(node: PredNode): MetadataFields {
+  let fields: MetadataFields = MetadataFields.BASIC
+  for (const test of nodes(node)) {
+    switch (test.op) {
+      case 'and':
+      case 'or':
+      case 'not':
+      case 'true':
+      case 'name':
+      case 'path':
+      case 'regex':
+      case 'type':
+        break
+      case 'size':
+      case 'empty':
+        fields |= MetadataFields.SIZE
+        break
+      case 'mtime':
+        // Access and change times fall back to the modification time.
+        fields |= MetadataFields.MODIFIED
+        if (test.field === 'a') fields |= MetadataFields.ATIME
+        if (test.field === 'c') fields |= MetadataFields.CTIME
+        break
+      case 'used':
+        fields |= MetadataFields.MODIFIED | MetadataFields.ATIME | MetadataFields.CTIME
+        break
+      case 'perm':
+        fields |= MetadataFields.MODE
+        break
+      case 'owner':
+      case 'nouser':
+        fields |= test.group ? MetadataFields.GID : MetadataFields.UID
+        break
+      case 'count':
+        if (test.field === 'links') fields |= MetadataFields.NLINK
+        else if (test.field === 'uid') fields |= MetadataFields.UID
+        else if (test.field === 'gid') fields |= MetadataFields.GID
+        else return MetadataFields.ALL
+        break
+      case 'lname':
+        fields |= MetadataFields.EXTRA
+        break
+      default:
+        // Actions, link traversal and unknown tests keep the full stat.
+        return MetadataFields.ALL
+    }
+  }
+  return fields
 }
 
 /** Whether the tree holds a node of one of `ops`. */

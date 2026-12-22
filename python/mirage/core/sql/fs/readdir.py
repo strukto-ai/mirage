@@ -37,7 +37,7 @@ from mirage.core.sql.inode import (
 )
 from mirage.core.sql.path import not_listable, target, walk
 from mirage.io.memory import memory_room
-from mirage.types import DirListing, FileStat, PathSpec
+from mirage.types import DirListing, FileStat, MetadataFields, PathSpec
 from mirage.utils.abort import MirageAbortError
 from mirage.vfs.types import ReadDirOptions
 
@@ -64,6 +64,9 @@ async def readdir(
         if child is not None:
             entries.append((str(row["name"]), child))
     prefix = _under(w.p)
+    links = options is None or bool(
+        options.metadata_fields & MetadataFields.NLINK
+    )
     if (
         options is not None
         and options.remaining_depth > 1
@@ -72,7 +75,9 @@ async def readdir(
         seeds = await _seed_listings(accessor, entries, options)
         if seeds:
             try:
-                return await _listing_stats(accessor, prefix, entries, seeds)
+                return await _listing_stats(
+                    accessor, prefix, entries, seeds, links
+                )
             except MirageAbortError:
                 raise
             except Exception as exc:
@@ -80,7 +85,7 @@ async def readdir(
                     "SQL seeded metadata left to separate listings: %s",
                     type(exc).__name__,
                 )
-    return await _listing_stats(accessor, prefix, entries, {})
+    return await _listing_stats(accessor, prefix, entries, {}, links)
 
 
 async def _listing_stats(
@@ -88,10 +93,11 @@ async def _listing_stats(
     prefix: str,
     entries: list[tuple[str, Inode]],
     seeds: dict[str, list[tuple[str, Inode]]],
+    links: bool,
 ) -> list[FileStat] | DirListing:
     nodes = [child for _, child in entries]
     nodes.extend(child for children in seeds.values() for _, child in children)
-    counts = await subdir_counts(accessor, nodes)
+    counts = await subdir_counts(accessor, nodes) if links else None
     attrs = await sync_attrs(accessor, nodes)
 
     def stats(folder: str, listing: list[tuple[str, Inode]]) -> list[FileStat]:
@@ -99,7 +105,7 @@ async def _listing_stats(
             inode_stat(
                 folder + name,
                 child,
-                counts.get(child.ino, 0),
+                None if counts is None else counts.get(child.ino, 0),
                 attrs.get(child.ino),
             )
             for name, child in sorted(listing, key=lambda row: row[0])

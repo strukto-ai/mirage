@@ -149,6 +149,7 @@ from mirage.types import (
     FileType,
     Limit,
     ListingVersion,
+    MetadataFields,
     MountMode,
     PathSpec,
     Producer,
@@ -183,6 +184,7 @@ from mirage.vfs.types import (
     ReadDirOptions,
     WriteResult,
 )
+from mirage.view.constants import WALK_METADATA_FIELDS
 from mirage.view.types import SessionAccess, StatPath
 from mirage.workspace.dispatcher.constants import CALLS
 from mirage.workspace.dispatcher.search_batch import BatchCollector
@@ -842,6 +844,8 @@ class MountEntry:
                 calls.add("read_versioned_range")
         if vfs.search_covers_tree and vfs.search_in_walk_order:
             calls.add("search_in_walk_order")
+        if vfs.supports_metadata_projection:
+            calls.add("metadata_projection")
         if vfs.individual_stat_requests:
             calls.add("individual_stat_requests")
         whole = "read_many" in calls and not vfs._windowed_batches_only
@@ -3044,6 +3048,10 @@ class MountEntry:
             )
             args = (query,)
             kwargs["controls"] = FileSearchControls(kwargs.pop("inline_bytes"))
+        fields = MetadataFields.ALL
+        if WALK_METADATA_FIELDS in kwargs:
+            kwargs = kwargs.copy()
+            fields = kwargs.pop(WALK_METADATA_FIELDS)
         read_depth = None
         if name == "readdir":
             kwargs = kwargs.copy()
@@ -3051,12 +3059,17 @@ class MountEntry:
             limit = kwargs.pop("limit", None)
             kwargs["options"] = None
         passed = _taken(name, fn, kwargs)
+        if name == "stat" and fields != MetadataFields.ALL:
+            target = fn.func if isinstance(fn, functools.partial) else fn
+            names, _ = _parameters(getattr(target, "__func__", target))
+            if "metadata_fields" in names:
+                passed["metadata_fields"] = fields
         if name == "readdir" and "options" in passed:
             depth = 1
             if read_depth is not None and kwargs["index"] is self.index:
                 depth = read_depth()
             passed["options"] = ReadDirOptions(
-                limit=limit, remaining_depth=depth
+                limit=limit, remaining_depth=depth, metadata_fields=fields
             )
         result = fn(scope, *args, **passed)
         if inspect.isawaitable(result):
@@ -3163,7 +3176,12 @@ class MountEntry:
             # Use the normal listing path, including its lock and read
             # limits, but return the rows before the index expires them.
             name, path, args = "readdir", virtual, ()
+            metadata = kwargs.get(WALK_METADATA_FIELDS)
+            index = kwargs.get("index")
             kwargs = {"limit": limit, "_read_depth": read_depth}
+            if metadata is not None and isinstance(index, ListingCheckStore):
+                kwargs["index"] = index
+                kwargs[WALK_METADATA_FIELDS] = metadata
         async with self.use():
             filetype = (
                 kwargs.pop("filetype")
@@ -3447,6 +3465,7 @@ class MountEntry:
         first_lines: int | None,
         last_lines: int | None,
         explicit: bool = False,
+        metadata_fields: MetadataFields = MetadataFields.ALL,
     ) -> list[FileEntry | MissingPathError] | None:
         """Collect only requested answers while the mount is held.
 
@@ -3467,6 +3486,7 @@ class MountEntry:
             first_lines (int | None): requested prefix.
             last_lines (int | None): requested suffix.
             explicit (bool): whether the paths are a command's operands.
+            metadata_fields (MetadataFields): fields for metadata-only reads.
         """
         scopes = {path: self._scope(path) for path in paths}
         whole = first_lines is None and last_lines is None
@@ -3482,6 +3502,7 @@ class MountEntry:
                 last_lines,
                 inline_bytes,
                 explicit=explicit and not rows_only,
+                metadata_fields=metadata_fields,
             )
 
         async with self.use():
@@ -3513,6 +3534,7 @@ class MountEntry:
         inline_bytes: int,
         each: int | None = None,
         explicit: bool = False,
+        metadata_fields: MetadataFields = MetadataFields.ALL,
     ) -> list[FileEntry | MissingPathError] | None:
         """The VFS's ``read_many`` answer for ``scopes``, only its
         unambiguous rows, or None when it declines.
@@ -3528,20 +3550,25 @@ class MountEntry:
             each (int | None): the most bytes one file may answer with,
                 None for no bound; a longer one is left out before it
                 counts toward ``limit``.
+            metadata_fields (MetadataFields): fields for metadata-only reads.
             explicit (bool): whether to add a row for each of ``scopes``
                 the VFS left out and a stat finds missing.
         """
         hook = self.vfs.read_many
         names, variadic = _parameters(getattr(hook, "__func__", hook))
+        hints: dict[str, Any] = {}
+        if variadic or "inline_bytes" in names:
+            hints["inline_bytes"] = inline_bytes
+        if (
+            metadata_fields != MetadataFields.ALL
+            and "metadata_fields" in names
+        ):
+            hints["metadata_fields"] = metadata_fields
         answer = hook(
             list(scopes.values()),
             first_lines=first_lines,
             last_lines=last_lines,
-            **(
-                {"inline_bytes": inline_bytes}
-                if variadic or "inline_bytes" in names
-                else {}
-            ),
+            **hints,
         )
         stream = await answer if inspect.isawaitable(answer) else answer
         if stream is None:

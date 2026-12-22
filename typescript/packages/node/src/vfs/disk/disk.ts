@@ -31,7 +31,7 @@ import {
 } from '@struktoai/mirage-core/vfs/capacity'
 import { LOCAL_WALK_LIMIT } from '@struktoai/mirage-core/vfs/constants'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
-import type { FileSearchControls, Handed } from '@struktoai/mirage-core/vfs/types'
+import type { FileSearchControls, Handed, ReadDirOptions } from '@struktoai/mirage-core/vfs/types'
 import { type VFSStateBase } from '@struktoai/mirage-core/vfs/types'
 import { createWriteStream, mkdirSync, realpathSync } from 'node:fs'
 import { chmod, stat as fsStat, statfs as fsStatfs, mkdir, writeFile } from 'node:fs/promises'
@@ -176,12 +176,16 @@ export class DiskVFS extends BaseVFS {
 
   override readonly local: boolean = true
 
+  override supportsMetadataProjection(): boolean {
+    return this.stat === DiskVFS.prototype.stat && this.readdir === DiskVFS.prototype.readdir
+  }
+
   override listingStatVersion(): number | null {
     return this.stat === DiskVFS.prototype.stat ? 0 : null
   }
 
-  override readdir(path: PathSpec): Promise<DirListing> {
-    return diskReaddir(this.accessor, path)
+  override readdir(path: PathSpec, options?: ReadDirOptions): Promise<DirListing> {
+    return diskReaddir(this.accessor, path, options?.metadataFields)
   }
 
   override read(
@@ -203,8 +207,8 @@ export class DiskVFS extends BaseVFS {
     return diskBatchRead(this.accessor, paths, limit, room, this.concurrentReads)
   }
 
-  override stat(path: PathSpec): Promise<FileStat> {
-    return diskStat(this.accessor, path)
+  override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
+    return diskStat(this.accessor, path, handed?.metadataFields)
   }
 
   override exists(path: PathSpec): Promise<boolean> {

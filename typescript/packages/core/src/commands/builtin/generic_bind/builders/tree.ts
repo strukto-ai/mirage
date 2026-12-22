@@ -19,19 +19,34 @@ import {
   parseFlags,
   readsTypesOnly,
   treeGeneric,
+  type TreeFlags,
 } from '../../generic/tree.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { listsLocally, pagedSubtrees, treeWalk } from '../../../../workspace/planner/walk.ts'
-import type { FileStat, PathSpec } from '../../../../types.ts'
+import { MetadataFields, type FileStat, type PathSpec } from '../../../../types.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
 import { linksOf, mountsOf } from '../../utils/links.ts'
 
+function metadataFields(flags: TreeFlags): MetadataFields {
+  // Even a plain tree prints symlink targets from the entry's extra data.
+  let fields = MetadataFields.BASIC | MetadataFields.EXTRA
+  if (flags.perms || flags.classify) fields |= MetadataFields.MODE
+  if (flags.owner) fields |= MetadataFields.UID
+  if (flags.group) fields |= MetadataFields.GID
+  if (flags.sizes || flags.du || flags.si || flags.human || flags.sort === 'size')
+    fields |= MetadataFields.SIZE
+  if (flags.dates || flags.sort === 'mtime' || flags.sort === 'ctime')
+    fields |= MetadataFields.MODIFIED
+  if ((flags.dates && flags.changeTime) || flags.sort === 'ctime') fields |= MetadataFields.CTIME
+  return fields
+}
+
 const tree: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const parsed = parseFlags(ctx.flags)
   if (parsed instanceof IOResult) return [parsed.stdout, parsed]
-  const files = commandFiles(ctx, paths)
+  const files = commandFiles(ctx, paths, { metadataFields: metadataFields(parsed) })
   const resolved = await resolveOrEmpty(files, paths)
   const mounts = mountsOf(ctx)
   const whole = files.answers('read_tree') && parsed.maxDepth === null && !parsed.follow
@@ -57,7 +72,7 @@ const tree: CommandFn = async (_accessor, paths, _texts, ctx) => {
     undefined,
     reads ?? undefined,
   )
-  return treeGeneric(parsed, resolved, ctx, readdir, stat, files.read, reads)
+  return treeGeneric(parsed, resolved, ctx, readdir, stat, files.read, reads, files.statPath)
 }
 
 export const BUILDER: GenericCommand = {

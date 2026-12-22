@@ -26,6 +26,7 @@ import type {
   FileSearchQuery,
   FileRead,
   FileStat,
+  MetadataFields,
   PathSpec,
   SearchQuery,
   SetAttrFields,
@@ -113,7 +114,7 @@ export interface VFSOptions<A extends Accessor = Accessor> {
  *
  * - `readTree` lists every entry and its metadata below a directory.
  * - `searchFiles` finds possible content matches below a directory.
- * - `readMany` fetches bytes for paths the command already knows.
+ * - `readMany` batches metadata or bytes for known paths.
  * - `walkTree` streams `readTree`'s rows in a walk's order.
  *
  * A method marked `@vfsCall` is also reachable by name through the
@@ -426,6 +427,13 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return Promise.reject(enotsup(this.name, 'readdir', path))
   }
 
+  /** Opt in to metadataFields on stat and readdir for uncached walks.
+   * Always supply name and type. Preserve symlinks, errors and requested
+   * values (including unknowns). Return ordinary rows by default. */
+  supportsMetadataProjection(): boolean {
+    return false
+  }
+
   /**
    * Return null to require stat, or a version for a zero-TTL walk.
    * A sole writer can reuse rows that preserve stat metadata and errors
@@ -654,7 +662,8 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * implicit directory.
    * firstLines or lastLines requests just that many lines, preserving
    * line endings and counting a final unterminated line. `firstLines: 0`
-   * asks for each file's stat alone: a row without a stat answers nothing.
+   * asks for each file's stat alone. An opted-in provider can inspect
+   * metadataFields for this case. A row without a stat answers nothing.
    * `inlineBytes` is the batch's byte budget; rows past it are dropped and
    * read again. Set `boundedReadAhead` only if the hook can enforce that
    * limit before fetching bytes. A bounded hook can answer a whole file
@@ -664,7 +673,12 @@ export class BaseVFS<A extends Accessor = Accessor> {
    */
   readMany(
     _paths: readonly PathSpec[],
-    _options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
+    _options: {
+      firstLines?: number
+      lastLines?: number
+      inlineBytes?: number
+      metadataFields?: MetadataFields
+    },
   ): BatchStream<FileRead | MissingPathError> {
     return null
   }

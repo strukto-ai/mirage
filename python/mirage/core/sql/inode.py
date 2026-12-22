@@ -152,7 +152,7 @@ def iso_of(seconds: int, nanoseconds: int) -> str:
 
 
 def inode_stat(
-    p: str, node: Inode, subdirs: int = 0, attr: SyncAttr | None = None
+    p: str, node: Inode, subdirs: int | None = 0, attr: SyncAttr | None = None
 ) -> FileStat:
     """What ``stat`` answers for the inode at mount path ``p``: its type,
     size, mtime and link count, a folder's being 2 and one per folder
@@ -167,7 +167,7 @@ def inode_stat(
             modified=modified,
             mode=mode,
             type=FileType.DIRECTORY,
-            nlink=2 + subdirs,
+            nlink=None if subdirs is None else 2 + subdirs,
         )
     if is_link(node):
         return FileStat(

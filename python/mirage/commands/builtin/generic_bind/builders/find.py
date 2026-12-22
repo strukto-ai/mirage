@@ -21,8 +21,30 @@ from mirage.commands.builtin.generic_bind.files import (
     resolve_or_empty,
 )
 from mirage.commands.config import Context
+from mirage.core.generic.find_eval import tree_metadata_fields
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import PathSpec
+from mirage.types import MetadataFields, PathSpec
+
+
+def _metadata_fields(ctx: Context, texts: list[str]) -> MetadataFields:
+    expr = ctx.find
+    if expr is None:
+        return (
+            MetadataFields.ALL if texts or ctx.flags else MetadataFields.BASIC
+        )
+    if expr.actions:
+        return MetadataFields.ALL
+    fields = tree_metadata_fields(expr.tree)
+    # Flat bounds can be applied outside the predicate tree.
+    if (
+        expr.uses_empty
+        or expr.min_size is not None
+        or expr.max_size is not None
+    ):
+        fields |= MetadataFields.SIZE
+    if expr.mtime_min is not None or expr.mtime_max is not None or expr.newer:
+        fields |= MetadataFields.MODIFIED
+    return fields
 
 
 async def find(
@@ -31,7 +53,9 @@ async def find(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    files = command_files(ctx, paths)
+    files = command_files(
+        ctx, paths, metadata_fields=_metadata_fields(ctx, texts)
+    )
     return await find_walk(
         files, await resolve_or_empty(files, paths), texts, ctx
     )
@@ -64,6 +88,7 @@ async def find_walk(
         whole=files.answers("read_tree"),
         walk_tree=files.walk_tree if files.answers("walk_tree") else None,
         hint_depth=True,
+        stat_path=files.stat_path,
     )
 
 

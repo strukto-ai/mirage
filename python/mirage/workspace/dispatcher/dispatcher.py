@@ -165,6 +165,7 @@ from mirage.types import (
     FileEntry,
     FileStat,
     FileType,
+    MetadataFields,
     MountMode,
     PathSpec,
     ReadPolicy,
@@ -196,9 +197,12 @@ from mirage.vfs.base import BaseVFS
 from mirage.vfs.call import declared
 from mirage.vfs.constants import WRITE_EFFECTS
 from mirage.vfs.types import Effect, Target, VfsCall
-from mirage.view.constants import WALK_REMAINING_DEPTH
+from mirage.view.constants import (
+    WALK_METADATA_FIELDS,
+    WALK_REMAINING_DEPTH,
+)
 from mirage.view.namespace_view import merge_readdir, namespace_listing
-from mirage.view.types import WalkRows, _DirectoryReadDepth
+from mirage.view.types import WalkRows, _DirectoryReadDepth, _WalkMetadata
 from mirage.workspace.dispatcher.constants import (
     CALLS,
     COPY_OPS,
@@ -248,6 +252,18 @@ from mirage.workspace.reconcile import Reconciler
 from mirage.workspace.snapshot.drift import DriftQueue
 
 logger = logging.getLogger(__name__)
+
+
+def _requested_metadata(advice: Any, path: PathSpec) -> MetadataFields:
+    """Only accept a built-in command's hint for its original operand."""
+    if (
+        isinstance(advice, _WalkMetadata)
+        and advice.path is path
+        and isinstance(advice.fields, MetadataFields)
+        and 0 < advice.fields < MetadataFields.ALL
+    ):
+        return advice.fields | MetadataFields.BASIC
+    return MetadataFields.ALL
 
 
 async def _sized(mount: MountEntry, path: PathSpec, row: Any) -> Any:
@@ -1217,6 +1233,8 @@ class _Call:
             final name and the other arguments' walks found, to apply once
             the op gets there; None to ask again.
         remaining_depth (int): depth advice carried by this directory read.
+        metadata_fields (MetadataFields): fields observed by a built-in walk.
+        projected (bool): the provider was allowed to return partial metadata.
     """
 
     name: str
@@ -1254,6 +1272,8 @@ class _Call:
     vis_config: bytes | None = None
     follow_events: list[WalkEventRow] | None = None
     remaining_depth: int = 1
+    metadata_fields: MetadataFields = MetadataFields.ALL
+    projected: bool = False
 
     @property
     def window(self) -> tuple[int, int | None]:
@@ -1988,6 +2008,7 @@ class Dispatcher:
         reuse_probe = (
             name == "stat" and kwargs.pop("reuse_probe", False) is True
         )
+        metadata = kwargs.pop(WALK_METADATA_FIELDS, None)
         depth = kwargs.pop(WALK_REMAINING_DEPTH, None)
         if name == "readdir" and "options" in kwargs:
             raise TypeError(
@@ -2017,6 +2038,7 @@ class Dispatcher:
                 caller,
                 kwargs.get("first_lines"),
                 kwargs.get("last_lines"),
+                _requested_metadata(metadata, path),
             )
             return offered, IOResult()
         if name == "batch_read":
@@ -2059,6 +2081,8 @@ class Dispatcher:
             and depth.depth > 1
         ):
             call.remaining_depth = depth.depth
+        if (name == "stat" or listing) and metadata is not None:
+            call.metadata_fields = _requested_metadata(metadata, path)
         await self._refuse_rename(call)
         if report is not None:
             report.path = call.path.virtual
@@ -2331,6 +2355,7 @@ class Dispatcher:
         caller: Caller,
         first_lines: int | None,
         last_lines: int | None,
+        metadata_fields: MetadataFields,
     ) -> FileBatch | None:
         """Admit explicit reads before any grouped request to the mount."""
         policies = self._namespace.registry.policies
@@ -2353,13 +2378,27 @@ class Dispatcher:
                 and last_lines is None
                 and mount.vfs._windowed_batches_only
             )
-            or not mount.vfs.supports("read")
+            or not (
+                mount.vfs.supports("read")
+                or (
+                    first_lines == 0
+                    and mount.vfs.supports_metadata_projection
+                    and mount.vfs.supports("stat")
+                )
+            )
             or mount.caches_reads
             or keeps_versions(mount.write)
             or mount.read.policy is ReadPolicy.FRESH
         ):
             return None
         await mount.ensure_ready()
+        if (
+            first_lines != 0
+            or mount.index.ttl != 0
+            or mount.revisions
+            or not mount.vfs.supports_metadata_projection
+        ):
+            metadata_fields = MetadataFields.ALL
         mark = declared(type(mount.vfs), "read") or CALLS["read"]
         admitted: dict[str, _Call] = {}
         for path in paths:
@@ -2391,6 +2430,7 @@ class Dispatcher:
                     first_lines,
                     last_lines,
                     explicit=True,
+                    metadata_fields=metadata_fields,
                 ),
                 explicit=True,
             )
@@ -2502,6 +2542,8 @@ class Dispatcher:
         """Capture freshness before running a grouped search or read."""
         prefix = mount.prefix.rstrip("/")
         scope = (prefix or "/") if explicit else call.path.virtual
+        # A versioned driver may be changed outside workspace operations.
+        version = mount.vfs.listing_stat_version if explicit else None
         changes = self._namespace.registry.changes
         count = changes.count
         links = self._namespace.symlink_targets()
@@ -2604,6 +2646,11 @@ class Dispatcher:
             )
 
         def candidates_current(path: PathSpec | None = None) -> bool:
+            if (
+                version is not None
+                and mount.vfs.listing_stat_version != version
+            ):
+                return False
             virtual = scope if path is None else path.virtual
             # Hits go through live admission. Omissions skip it, so their
             # original permission to skip a read must still hold.
@@ -3094,6 +3141,23 @@ class Dispatcher:
         await self._date_made(caller, mount, made, failed=False)
         if name not in CALLS:
             result = self._custom_answer(call, mount, result)
+        # A policy may start observing this session during the lookup,
+        # cache sizing or namespace overlay. Recheck at the policy boundary.
+        if (
+            call.projected
+            and name in ("stat", "read_tree")
+            and result is not None
+            and await registry.policies.wants_for(
+                "post_vfs", _session_id(caller)
+            )
+        ):
+            call.metadata_fields = MetadataFields.ALL
+            # Decline a held level so every child is admitted again.
+            result = (
+                self._filter(call, await self._call(call, mount, None))
+                if name == "stat"
+                else None
+            )
         result = await boundary.complete(mark, call.path, call.write, result)
         if name in DISPATCH_READ_OPS or name in READ_SHORTCUT_OPS:
             if (
@@ -4295,6 +4359,28 @@ class Dispatcher:
             return mount.cache_manager
         return None
 
+    async def _can_project_metadata(
+        self, call: _Call, mount: MountEntry
+    ) -> bool:
+        """Limit reduced metadata to unobserved walks without a reusable index."""
+        if (
+            mount.index.ttl != 0
+            or not mount.vfs.supports_metadata_projection
+            or mount.revisions
+            or mount.read.policy is ReadPolicy.FRESH
+            or call.fresh
+            or "index" in call.kwargs
+            or call.path.pattern is not None
+            or call.caller.explaining is not None
+            or call.path.virtual != call.typed.virtual
+        ):
+            return False
+        policies = self._namespace.registry.policies
+        session_id = _session_id(call.caller)
+        return not await policies.wants_for(
+            "pre_vfs", session_id, coded_only=call.rule_gate is not None
+        ) and not await policies.wants_for("post_vfs", session_id)
+
     async def _admit_directory_depth(
         self, call: _Call, mount: MountEntry
     ) -> Callable[[], int] | None:
@@ -4466,6 +4552,27 @@ class Dispatcher:
                     advice = await self._admit_directory_depth(call, mount)
                     if advice is not None:
                         kwargs = {**kwargs, "_read_depth": advice}
+                if (
+                    "metadata_fields" in kwargs
+                    and call.name in ("stat", "readdir")
+                    and mount.vfs.supports_metadata_projection
+                ):
+                    raise TypeError(
+                        f"{call.name}() got an unexpected keyword argument "
+                        "'metadata_fields'"
+                    )
+                project = (
+                    call.metadata_fields != MetadataFields.ALL
+                    and await self._can_project_metadata(call, mount)
+                )
+                if project:
+                    call.projected = True
+                    # A partial row must never seed a full-stat probe or index.
+                    kwargs = {
+                        **kwargs,
+                        "index": ListingCheckStore(),
+                        WALK_METADATA_FIELDS: call.metadata_fields,
+                    }
                 probed = _probed(call, mount)
                 result = (
                     probed

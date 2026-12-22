@@ -32,7 +32,7 @@ import {
   SiblingReads,
   treeWalk,
 } from '../../../../workspace/planner/walk.ts'
-import type { FileStat, PathSpec } from '../../../../types.ts'
+import { MetadataFields, type FileStat, type PathSpec } from '../../../../types.ts'
 import type { CommandFn, CommandFnResult } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
@@ -45,7 +45,10 @@ const listing =
   async (_accessor, paths, _texts, ctx) => {
     const fl = new FlagView(ctx.flags, specOf('ls'))
     const flags = parseProgramFlags(fl, ctx.env ?? {}, program)
-    const files = commandFiles(ctx, paths)
+    const typesOnly = readsTypesOnly(flags)
+    const files = commandFiles(ctx, paths, {
+      metadataFields: typesOnly ? MetadataFields.BASIC : MetadataFields.ALL,
+    })
     const resolved = await resolveOrEmpty(files, paths)
     const metadata = statNeeded(flags)
     // -d already stats each operand. Directory filters favor listing first.
@@ -85,7 +88,7 @@ const listing =
       !local &&
       files.answers('walk_tree') &&
       !(flags.all && flags.ignore.length === 0) &&
-      readsTypesOnly(flags)
+      typesOnly
     ) {
       readTree = pagedSubtrees(
         readTree,

@@ -143,7 +143,7 @@ export function isoOf(seconds: number, nanoseconds: number): string {
 export function inodeStat(
   p: string,
   node: Inode,
-  subdirs = 0,
+  subdirs: number | null = 0,
   attr: SyncAttr | null = null,
 ): FileStat {
   const common = {
@@ -152,7 +152,11 @@ export function inodeStat(
     mode: attr?.perm ?? null,
   }
   if (isDir(node)) {
-    return new FileStat({ ...common, type: FileType.DIRECTORY, nlink: 2 + subdirs })
+    return new FileStat({
+      ...common,
+      type: FileType.DIRECTORY,
+      nlink: subdirs === null ? null : 2 + subdirs,
+    })
   }
   if (isLink(node)) {
     const target = attr?.target ?? null

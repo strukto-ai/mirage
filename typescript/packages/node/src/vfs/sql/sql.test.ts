@@ -34,6 +34,7 @@ import {
   DirListing,
   FileType,
   Limit,
+  MetadataFields,
   MountMode,
   PathSpec,
 } from '@struktoai/mirage-core/types'
@@ -317,6 +318,21 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     } finally {
       await ws.close()
     }
+  })
+
+  it('skips directory counts for projected SQL listings', async () => {
+    await vfs.mkdir(at('/d/sub'), true)
+    const metadataFields = MetadataFields.BASIC
+    const query = vi.spyOn(vfs.accessor, 'query')
+    const directory = await vfs.stat(at('/d'), { metadataFields })
+    const listing = await vfs.readdir(at('/'), { remainingDepth: 2, metadataFields })
+    expect(directory.nlink).toBeNull()
+    if (!(listing instanceof DirListing)) throw new Error('missing seeded listing')
+    expect(listing.entries[0]?.nlink).toBeNull()
+    expect(listing.seeds.get('d')?.[0]?.nlink).toBeNull()
+    expect(query.mock.calls.some(([sql]) => sql.includes('AS subdirs'))).toBe(false)
+    expect((await vfs.stat(at('/d'))).nlink).toBe(3)
+    expect((await vfs.readdir(at('/')))[0]?.nlink).toBe(3)
   })
 
   it('keeps sparse line windows and declines when the byte allowance cannot cover a line', async () => {
@@ -2065,6 +2081,83 @@ describe('SqlVFS', () => {
   })
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('groups sibling stats without fetching file data', async () => {
+    const vfs = new SqlVFS()
+    const ws = new Workspace({ '/work': vfs })
+    try {
+      for (const name of ['a', 'bb', 'ccc']) await vfs.write(at('/' + name), enc.encode(name))
+      const query = vi.spyOn(vfs.accessor, 'query')
+      const result = await ws.shell('stat -c %s /work/ccc /work/a /work/bb /work/a')
+      expect([result.exitCode, result.stdoutText]).toEqual([0, '3\n1\n2\n1\n'])
+      expect(query).toHaveBeenCalledTimes(1)
+      const [sql, params] = query.mock.calls[0] ?? []
+      expect(sql).toContain('d.name IN')
+      expect(sql).not.toContain('fs_data')
+      expect(new Set(params?.slice(1))).toEqual(new Set(['a', 'bb', 'ccc']))
+
+      const stat = vi.spyOn(vfs, 'stat')
+      expect(vfs.readMany([at('/a'), at('/bb')], { firstLines: 0 })).toBeNull()
+      const ordinary = await ws.shell('stat -c %s /work/a /work/bb')
+      expect([ordinary.exitCode, ordinary.stdoutText]).toEqual([0, '1\n2\n'])
+      expect(stat).toHaveBeenCalledTimes(2)
+      stat.mockRestore()
+      vi.spyOn(vfs, 'read')
+      expect(vfs.readMany([at('/a'), at('/bb')], { firstLines: 0 })).toBeNull()
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('skips unobserved directory counts on walks', async () => {
+    const vfs = new SqlVFS()
+    const ws = new Workspace({ '/work': vfs })
+    try {
+      await vfs.mkdir(at('/d/sub'), true)
+      const query = vi.spyOn(vfs.accessor, 'query')
+      const short = await ws.shell('ls /work')
+      expect([short.exitCode, short.stdoutText]).toEqual([0, 'd\n'])
+      const found = await ws.shell('find /work -maxdepth 1 -type d')
+      expect([found.exitCode, found.stdoutText]).toEqual([0, '/work\n/work/d\n'])
+      const tree = await ws.shell('tree -L 1 /work')
+      expect(tree.exitCode).toBe(0)
+      expect(tree.stdoutText).toContain('d')
+      expect(query.mock.calls.some(([sql]) => sql.includes('AS subdirs'))).toBe(false)
+      const long = await ws.shell('ls -l /work')
+      expect(long.exitCode).toBe(0)
+      expect(long.stdoutText).toContain(' 3 root ')
+      expect(query.mock.calls.some(([sql]) => sql.includes('AS subdirs'))).toBe(true)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('drops a stat batch when a borrower writes', async () => {
+    const vfs = new SqlVFS()
+    const ws = new Workspace({ '/work': vfs })
+    const borrower = new SqlVFS({ driver: vfs.accessor.driver })
+    try {
+      await vfs.write(at('/a'), enc.encode('x'))
+      await vfs.write(at('/b'), enc.encode('xx'))
+      expect(borrower.readMany([at('/a'), at('/b')], { firstLines: 0 })).toBeNull()
+      const query = vfs.accessor.query.bind(vfs.accessor)
+      let changed = false
+      vi.spyOn(vfs.accessor, 'query').mockImplementation(async (sql, params) => {
+        const rows = await query(sql, params)
+        if (sql.includes('d.name IN') && !changed) {
+          changed = true
+          await borrower.write(at('/a'), enc.encode('longer'))
+        }
+        return rows
+      })
+      const result = await ws.shell('stat -c %s /work/a /work/b')
+      expect(changed).toBe(true)
+      expect([result.exitCode, result.stdoutText]).toEqual([0, '6\n2\n'])
+    } finally {
+      await borrower.close()
+      await ws.close()
+    }
   })
 
   it('checks the path again on a database with other writers', async () => {

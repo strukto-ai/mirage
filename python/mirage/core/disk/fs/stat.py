@@ -25,7 +25,13 @@ from mirage.core.disk.fingerprint import token_of
 from mirage.core.disk.utils import resolve_inside_sync, shown_target
 from mirage.errors.fs import enoent
 from mirage.shell.bytes import encode_text
-from mirage.types import LINK_TARGET_KEY, FileStat, FileType, PathSpec
+from mirage.types import (
+    LINK_TARGET_KEY,
+    FileStat,
+    FileType,
+    MetadataFields,
+    PathSpec,
+)
 from mirage.utils.dates import ns_to_iso, wall_ns
 from mirage.utils.filetype import content_type_for_path
 
@@ -63,6 +69,8 @@ def stat_of(
     versioned: bool,
     path: str,
     iso: Callable[[int], str] = ns_to_iso,
+    *,
+    metadata_fields: MetadataFields = MetadataFields.ALL,
 ) -> FileStat:
     """What ``stat`` answers for a host entry, from its host stat.
 
@@ -74,47 +82,62 @@ def stat_of(
         path (str): where the entry is on the host, whose subfolders
             give a folder its link count off Linux.
         iso (Callable[[int], str]): the timestamp formatter.
+        metadata_fields (MetadataFields): requested fields for this entry.
     """
-    modified = iso(st.st_mtime_ns)
-    # Only BSD and macOS report a birth time, and only as float seconds.
-    born = getattr(st, "st_birthtime", None)
+    directory = S_ISDIR(st.st_mode)
+    kind = FileType.DIRECTORY if directory else FileType.FILE
+    # The host already returned the file size. Always keep it, even for
+    # a names-only walk, as DiskVFS declares sizes_always_known.
+    size = None if directory else st.st_size
+    if metadata_fields == MetadataFields.BASIC:
+        return FileStat(name=name, type=kind, size=size)
+
+    full = metadata_fields == MetadataFields.ALL
+    links = None
+    if full or metadata_fields & MetadataFields.NLINK:
+        links = _folder_links(path) if directory and not LINUX else st.st_nlink
+    blocks = None
+    if (full or metadata_fields & MetadataFields.BLOCKS) and (
+        not directory or LINUX
+    ):
+        blocks = getattr(st, "st_blocks", None)
     birthtime = None
-    if born is not None:
-        birthtime = iso(round(born * 1_000_000_000))
-    # Fields setattr applies natively (mode, times) read from the real
-    # inode, so external chmod/utime stays visible. Ownership can never
-    # be applied natively (chown needs privileges), so it lives wholly
-    # in the namespace overlay, merged at the stat-merge layer; host
-    # uid/gid numbers would also be machine-dependent noise.
-    if S_ISDIR(st.st_mode):
-        # A folder's fingerprint is the version its listing is stored at,
-        # so the listing gate's check and the readdir fill agree.
-        return FileStat(
-            name=name,
-            size=None,
-            modified=modified,
-            fingerprint=token_of(st, now_ns) if versioned else None,
-            type=FileType.DIRECTORY,
-            mode=st.st_mode & 0o7777,
-            atime=iso(st.st_atime_ns),
-            ctime=iso(st.st_ctime_ns),
-            birthtime=birthtime,
-            nlink=st.st_nlink if LINUX else _folder_links(path),
-            blocks=st.st_blocks if LINUX else None,
-        )
+    if full or metadata_fields & MetadataFields.BIRTHTIME:
+        born = getattr(st, "st_birthtime", None)
+        if born is not None:
+            birthtime = iso(round(born * 1_000_000_000))
+
+    # The folder fingerprint is its listing version. Host uid/gid stay
+    # out of the row because ownership lives in the namespace overlay.
+    fingerprint = None
+    if (full or metadata_fields & MetadataFields.FINGERPRINT) and (
+        not directory or versioned
+    ):
+        fingerprint = token_of(st, now_ns)
+    content = None
+    if not directory and (full or metadata_fields & MetadataFields.CONTENT):
+        content = content_type_for_path(name)
     return FileStat(
         name=name,
-        size=st.st_size,
-        modified=modified,
-        fingerprint=token_of(st, now_ns),
-        type=FileType.FILE,
-        content=content_type_for_path(name),
-        mode=st.st_mode & 0o7777,
-        atime=iso(st.st_atime_ns),
-        ctime=iso(st.st_ctime_ns),
+        size=size,
+        type=kind,
+        modified=iso(st.st_mtime_ns)
+        if full or metadata_fields & MetadataFields.MODIFIED
+        else None,
+        fingerprint=fingerprint,
+        content=content,
+        mode=st.st_mode & 0o7777
+        if full or metadata_fields & MetadataFields.MODE
+        else None,
+        atime=iso(st.st_atime_ns)
+        if full or metadata_fields & MetadataFields.ATIME
+        else None,
+        ctime=iso(st.st_ctime_ns)
+        if full or metadata_fields & MetadataFields.CTIME
+        else None,
         birthtime=birthtime,
-        nlink=st.st_nlink,
-        blocks=getattr(st, "st_blocks", None),
+        nlink=links,
+        blocks=blocks,
     )
 
 
@@ -145,7 +168,12 @@ def link_of(
     )
 
 
-async def stat(accessor: DiskAccessor, path_spec: PathSpec) -> FileStat:
+async def stat(
+    accessor: DiskAccessor,
+    path_spec: PathSpec,
+    *,
+    metadata_fields: MetadataFields = MetadataFields.ALL,
+) -> FileStat:
     def row() -> FileStat:
         p = resolve_inside_sync(accessor.root, path_spec, link=True)
         now_ns = wall_ns()
@@ -157,7 +185,12 @@ async def stat(accessor: DiskAccessor, path_spec: PathSpec) -> FileStat:
             st = os.stat(p, follow_symlinks=root)
         if not S_ISLNK(st.st_mode):
             return stat_of(
-                p.name, st, now_ns, accessor.folder_versions, str(p)
+                p.name,
+                st,
+                now_ns,
+                accessor.folder_versions,
+                str(p),
+                metadata_fields=metadata_fields,
             )
         target = shown_target(accessor.root, p)
         if target is None:

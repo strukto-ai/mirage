@@ -56,6 +56,7 @@ from mirage.types import (
     FileRead,
     FileSearchQuery,
     FileStat,
+    MetadataFields,
     PathSpec,
     VFSName,
 )
@@ -193,6 +194,13 @@ class SqlVFS(BaseVFS):
         return f"{self.name}:{self.accessor.driver.location}{folder}"
 
     @property
+    def supports_metadata_projection(self) -> bool:
+        return (
+            getattr(self.stat, "__func__", None) is SqlVFS.stat
+            and getattr(self.readdir, "__func__", None) is SqlVFS.readdir
+        )
+
+    @property
     def listing_stat_version(self) -> int | None:
         # Another workspace can borrow even an owned in-memory driver.
         # Its writes advance the driver counter outside our change log.
@@ -238,7 +246,14 @@ class SqlVFS(BaseVFS):
 
     @property
     def _batches_stats(self) -> bool:
-        return not self._windowed_batches_only
+        return not self._windowed_batches_only or self._can_batch_stats
+
+    @property
+    def _can_batch_stats(self) -> bool:
+        return (
+            self.listing_stat_version is not None
+            and getattr(self.read, "__func__", None) is SqlVFS.read
+        )
 
     def read_many(
         self,
@@ -248,16 +263,21 @@ class SqlVFS(BaseVFS):
         last_lines: int | None = None,
         inline_bytes: int | None = None,
     ) -> BatchStream[FileRead]:
-        if first_lines == 0 or (
-            first_lines is None and (not last_lines or len(paths) < 2)
-        ):
+        if first_lines == 0 and (len(paths) < 2 or not self._can_batch_stats):
+            return None
+        if first_lines is None and (not last_lines or len(paths) < 2):
             return None
         return _read_many(
             self.accessor, paths, first_lines, last_lines, inline_bytes
         )
 
-    async def stat(self, path: PathSpec) -> FileStat:
-        return await _stat(self.accessor, path)
+    async def stat(
+        self,
+        path: PathSpec,
+        *,
+        metadata_fields: MetadataFields = MetadataFields.ALL,
+    ) -> FileStat:
+        return await _stat(self.accessor, path, metadata_fields)
 
     async def exists(self, path: PathSpec) -> bool:
         return await _exists(self.accessor, path)

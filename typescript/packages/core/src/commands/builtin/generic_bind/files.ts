@@ -32,6 +32,7 @@ import { Channel } from '../../../shell/console/types.ts'
 import {
   FileStat,
   FileType,
+  MetadataFields,
   PathSpec,
   type FileSearchQuery,
   type SetAttrFields,
@@ -41,7 +42,9 @@ import { makeResolveGlob, type ResolveGlobFn } from '../../../utils/glob_walk.ts
 import { moveReveals } from '../../../utils/hidden.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
-import type { SessionAccess } from '../../../view/types.ts'
+import { WALK_METADATA_FIELDS } from '../../../view/constants.ts'
+import type { SessionAccess, StatPath } from '../../../view/types.ts'
+import { resolvePathStat } from '../utils/paths.ts'
 import {
   READ_AHEAD_BYTES,
   READ_AHEAD_HELD,
@@ -103,6 +106,7 @@ export interface CommandFiles {
   readonly signal?: AbortSignal
   /** The entry at `path` itself, as lstat answers. */
   readonly stat: (path: PathSpec) => Promise<FileStat>
+  readonly statPath: StatPath
   readonly exists: (path: PathSpec) => Promise<boolean>
   readonly readdir: WalkCall<string[]>
   /**
@@ -403,6 +407,7 @@ export class ReadAhead {
    * @param consumeAll request EOF, subject to the copy reader still draining.
    * @param copyPipe the pipe receiving a direct copy.
    * @param outputPipe the command's own stdout pipe.
+   * @param metadataFields fields observed by this command.
    */
   constructor(
     private readonly inner: DispatchFn,
@@ -413,6 +418,7 @@ export class ReadAhead {
     private readonly consumeAll = false,
     private readonly copyPipe: BytePipe | null = null,
     private readonly outputPipe: BytePipe | null = null,
+    private readonly metadataFields: MetadataFields = MetadataFields.ALL,
   ) {
     this.operands.sent = 1
     this.operands.order = new Map()
@@ -518,6 +524,7 @@ export class ReadAhead {
       stream?: boolean
       warm?: boolean
       filetype?: string | null
+      first_lines?: number
       level?: boolean
       limit?: number
     }
@@ -549,6 +556,16 @@ export class ReadAhead {
         if (this.consumeAll && (pipe === null || (pipe.drainsToEof && !pipe.closedReader)))
           kwargs = { ...kwargs, consume_all: true }
       }
+    }
+    if (
+      this.metadataFields !== MetadataFields.ALL &&
+      (name === 'stat' ||
+        name === 'readdir' ||
+        (name === 'read_tree' && asked.level === true) ||
+        (name === 'read_many' && asked.first_lines === 0))
+    ) {
+      const advice = { [WALK_METADATA_FIELDS]: { path, fields: this.metadataFields } }
+      kwargs = { ...kwargs, ...advice }
     }
     const answer = await this.inner(name, path, args, kwargs, report)
     if (!this.kept) return answer
@@ -1255,7 +1272,12 @@ export function commandFiles(
   {
     consumeAll = false,
     pipeCopy = null,
-  }: { consumeAll?: boolean; pipeCopy?: 'earlyStop' | 'followReader' | null } = {},
+    metadataFields = MetadataFields.ALL,
+  }: {
+    consumeAll?: boolean
+    pipeCopy?: 'earlyStop' | 'followReader' | null
+    metadataFields?: MetadataFields
+  } = {},
 ): CommandFiles {
   const vfs = ctx.vfs
   if (vfs === undefined) throw new TypeError(`${ctx.spec?.name ?? ''}: no workspace files`)
@@ -1275,6 +1297,11 @@ export function commandFiles(
     pipeCopy !== null && paths.length === 1 && paths[0]?.pattern === null && !crossing
       ? outputPipe
       : null
+  // What the mount can do is the serving mount's to say: an option can route
+  // the command to it with no operand there (`shuf -i 1-1 -o /ram/out` typed
+  // on another mount).
+  const home = mountRoot(ctx)
+  const anchor = `${home}/`
   const ahead = new ReadAhead(
     vfs.dispatch,
     paths,
@@ -1284,6 +1311,7 @@ export function commandFiles(
     pipe === null ? consumeAll : copyPipe !== null && pipeCopy === 'followReader',
     copyPipe,
     outputPipe,
+    mounts?.answers(anchor, 'metadata_projection') ? metadataFields : MetadataFields.ALL,
   )
   const dispatch = ahead.dispatch
   const reading = crossing ? undefined : READINGS.get(ctx)
@@ -1316,11 +1344,6 @@ export function commandFiles(
   let suffix: number | undefined
   let searchBudget: BatchCollector | undefined
   const signal = reading === undefined ? undefined : ctx.signal
-  // What the mount can do is the serving mount's to say: an option can route
-  // the command to it with no operand there (`shuf -i 1-1 -o /ram/out` typed
-  // on another mount).
-  const home = mountRoot(ctx)
-  const anchor = `${home}/`
   let declined: { path: string; text: string; wholeWord: boolean; ignoreCase: boolean } | null =
     null
   const call = (
@@ -1495,6 +1518,7 @@ export function commandFiles(
   return {
     ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     stat,
+    statPath: (path) => resolvePathStat(dispatch, PathSpec.fromStrPath(path, undefined, '/')),
     exists: guard((path: PathSpec) => dispatchedExists(dispatch, path)),
     readdir,
     read,

@@ -25,6 +25,7 @@ import {
   lineRowsOf,
   MAX_PARAMS,
   READ_RUN_BYTES,
+  ROOT_INO,
   rowsOf,
 } from '../constants.ts'
 import { fillBytes, readHeld } from '../data.ts'
@@ -122,9 +123,18 @@ export async function batchRead(
 async function* namedFiles(
   accessor: SqlAccessor,
   paths: readonly PathSpec[],
+  statsOnly = false,
 ): AsyncIterable<[PathSpec, Inode]> {
   const folders = new Map<string, [PathSpec, string][]>()
   for (const spec of new Map(paths.map((p) => [p.virtual, p])).values()) {
+    if (
+      statsOnly &&
+      (spec.rawPath.endsWith('/') ||
+        spec.walkError !== null ||
+        spec.dotted !== null ||
+        !spec.resolved)
+    )
+      continue
     const names = namesOf(norm(spec.mountPath))
     const name = names.pop()
     if (name === undefined) continue
@@ -134,11 +144,16 @@ async function* namedFiles(
     folders.set(folder, files)
   }
   for (const [folder, files] of folders) {
-    const node = target(await walk(accessor, folder))
-    if (node === null || !isDir(node)) continue
+    let parent = ROOT_INO
+    if (!statsOnly || folder !== '/' || accessor.root !== '/') {
+      if (statsOnly && files.length === 1) continue
+      const node = target(await walk(accessor, folder))
+      if (node === null || !isDir(node)) continue
+      parent = node.ino
+    }
     const entries = await inodesNamed(
       accessor,
-      node.ino,
+      parent,
       files.map(([, name]) => name),
     )
     for (const [spec, name] of files) {
@@ -166,7 +181,7 @@ async function* lineFiles(
 
 type LineWindow = [PathSpec, Inode, number, number]
 
-/** Offer exact line windows without requiring the speculative queries. */
+/** Offer stats or exact line windows, leaving misses to ordinary calls. */
 export async function* readMany(
   accessor: SqlAccessor,
   paths: readonly PathSpec[],
@@ -174,12 +189,39 @@ export async function* readMany(
 ): AsyncIterable<FileRead> {
   const { firstLines, lastLines, inlineBytes } = options
   try {
-    yield* readLineWindows(accessor, paths, firstLines, lastLines, inlineBytes)
+    if (firstLines === 0) yield* statRows(accessor, paths)
+    else yield* readLineWindows(accessor, paths, firstLines, lastLines, inlineBytes)
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') throw err
     logger.debug?.(
-      `SQL line windows left to ordinary reads: ${err instanceof Error ? err.name : typeof err}`,
+      `SQL batch left to ordinary calls: ${err instanceof Error ? err.name : typeof err}`,
     )
+  }
+}
+
+async function* statRows(
+  accessor: SqlAccessor,
+  paths: readonly PathSpec[],
+): AsyncIterable<FileRead> {
+  // A borrower can write through the same driver during either lookup.
+  const { readVersion } = accessor.driver
+  const step = MAX_PARAMS - 1
+  for (let at = 0; at < paths.length; at += step) {
+    const files: [PathSpec, Inode][] = []
+    for await (const pair of namedFiles(accessor, paths.slice(at, at + step), true))
+      files.push(pair)
+    const attrs = await syncAttrs(
+      accessor,
+      files.map(([, entry]) => entry),
+    )
+    for (const [path, entry] of files) {
+      if (accessor.driver.readVersion !== readVersion) return
+      yield {
+        path,
+        data: new Uint8Array(),
+        stat: inodeStat(path.mountPath, entry, 0, attrs.get(entry.ino) ?? null),
+      }
+    }
   }
 }
 

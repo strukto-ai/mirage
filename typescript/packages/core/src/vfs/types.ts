@@ -2,7 +2,7 @@ import type { Accessor } from '../accessor/base.ts'
 import type { IndexCacheStore } from '../cache/index/store.ts'
 import type { CLI } from '../commands/cli/types.ts'
 import type { Command } from '../commands/config.ts'
-import type { FileStat, PathSpec, SearchQuery } from '../types.ts'
+import type { FileStat, MetadataFields, PathSpec, SearchQuery } from '../types.ts'
 
 export { Effect, Target, type VfsCall } from '../types.ts'
 
@@ -48,6 +48,8 @@ export interface Handed {
   /** Check a verified remaining byte count before fetching more of a direct copy.
    * May throw to stop the transfer. Mirrors Python's check_remaining. */
   readonly checkRemaining?: (remaining: number) => void
+  /** Requested stat or listing fields. Omission requests ordinary full metadata. */
+  readonly metadataFields?: MetadataFields
 }
 
 /**

@@ -18,7 +18,14 @@ from typing import Any, Literal, Protocol, TypeVar, overload, runtime_checkable
 
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.variable import ShellValue, VarAttr
-from mirage.types import FileStat, Limit, MountMode, PathSpec, Visibility
+from mirage.types import (
+    FileStat,
+    Limit,
+    MetadataFields,
+    MountMode,
+    PathSpec,
+    Visibility,
+)
 
 T = TypeVar("T")
 
@@ -41,6 +48,14 @@ class WalkRows(dict[str, FileStat]):
         super().__init__(rows)
         self.current = current
         self.names = names
+
+
+@dataclass(frozen=True, slots=True)
+class _WalkMetadata:
+    """The fields a built-in walk can observe at this path."""
+
+    path: PathSpec
+    fields: MetadataFields
 
 
 @dataclass(frozen=True, slots=True)

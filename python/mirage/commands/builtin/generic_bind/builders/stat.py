@@ -18,8 +18,31 @@ from mirage.commands.builtin.generic.stat import facts, stat_generic
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.config import Context
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import PathSpec
+from mirage.types import MetadataFields, PathSpec
+
+
+def _metadata_fields(flags: FlagView) -> MetadataFields:
+    # Only bare, space-separated -c conversions. Leave formatting and
+    # option precedence to stat itself for every other invocation.
+    fmt = flags.as_str("format")
+    if not fmt or flags.typed_order(
+        "file_system", "dereference", "printf", "terse", "cached"
+    ):
+        return MetadataFields.ALL
+    fields = MetadataFields.BASIC
+    for word in fmt.split(" "):
+        if word == "%s":
+            fields |= MetadataFields.SIZE
+        elif word == "%h":
+            fields |= MetadataFields.NLINK
+        elif word == "%Y":
+            fields |= MetadataFields.MODIFIED
+        elif word != "%n":
+            return MetadataFields.ALL
+    return fields
 
 
 async def stat(
@@ -28,7 +51,8 @@ async def stat(
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    files = command_files(ctx, paths)
+    flags = FlagView(ctx.flags, spec=SPECS["stat"])
+    files = command_files(ctx, paths, metadata_fields=_metadata_fields(flags))
     resolved = await files.resolve_glob(paths)
     return await stat_generic(
         resolved, list(texts), ctx, files.stat, files.read_many

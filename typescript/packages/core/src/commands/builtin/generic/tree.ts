@@ -1349,6 +1349,7 @@ export async function treeGeneric(
   stat: (p: PathSpec) => Promise<FileStat>,
   read: ReadStreamFn | null = null,
   reads: SiblingReads | null = null,
+  statPath: ReturnType<typeof vfsStatPath> = vfsStatPath(ctx.vfs),
 ): Promise<CommandFnResult> {
   const utf8 = utf8Locale(ctx.env)
   const flags: TreeFlags = {
@@ -1386,7 +1387,6 @@ export async function treeGeneric(
           }),
         ]
   const readdirPath = vfsReaddirPath(ctx.vfs)
-  const statPath = vfsStatPath(ctx.vfs)
   const links = linksOf(ctx)
   const treeOpts: TreeOpts = {
     flags,

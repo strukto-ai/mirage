@@ -44,7 +44,14 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import FileStat, FileType, LsTimeKind, PathSpec, ReaddirFn
+from mirage.types import (
+    FileStat,
+    FileType,
+    LsTimeKind,
+    MetadataFields,
+    PathSpec,
+    ReaddirFn,
+)
 from mirage.utils.key_prefix import under_path
 from mirage.utils.path import CycleError, respell_one
 from mirage.utils.stat_view import BLOCK_UNIT, block_count
@@ -448,17 +455,32 @@ async def walk_entries(
     return entries, total
 
 
+def _metadata_fields(flags: FlagView) -> MetadataFields:
+    # Block counts fall back to size on stores without allocation data.
+    fields = MetadataFields.BASIC | MetadataFields.SIZE
+    if not (flags.as_bool("bytes") or flags.as_bool("apparent_size")):
+        fields |= MetadataFields.BLOCKS
+    # read_flags needs this binding to read -X files before it resolves
+    # --time aliases. Include both clocks time_of can consult for a word.
+    when = flags.raw("time")
+    if when is not None and when is not False:
+        fields |= MetadataFields.MODIFIED
+        if when is not True:
+            fields |= MetadataFields.ATIME
+    return fields
+
+
 async def du(
     accessor: Accessor,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
-    files = command_files(ctx, paths)
+    fl = FlagView(ctx.flags, spec=SPECS["du"])
+    files = command_files(ctx, paths, metadata_fields=_metadata_fields(fl))
     flags = await read_flags(ctx, stdin_stream(files.read, ctx.stdin))
     if isinstance(flags, IOResult):
         return b"", flags
-    fl = FlagView(ctx.flags, spec=SPECS["du"])
     mounts = mounts_of(ctx)
     tally = DuTally(
         mounts=mounts,
