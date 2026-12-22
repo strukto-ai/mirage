@@ -52,6 +52,7 @@ from mirage.types import (
     PathSpec,
     VFSName,
 )
+from mirage.utils.path import norm
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.capacity import Charge, charge, charge_batch, storage_usage
 from mirage.vfs.redis.constants import SCAN_COUNT
@@ -114,9 +115,24 @@ class RedisVFS(BaseVFS):
     async def readdir(self, path: PathSpec) -> list[FileStat]:
         return await _readdir(self.accessor, path)
 
+    async def confirm_listing_stats(
+        self, path: PathSpec, rows: Sequence[FileStat]
+    ) -> bool:
+        if not await super().confirm_listing_stats(path, rows):
+            return False
+        # STRLEN cannot tell an empty file from a key lost after SCAN.
+        # Check the same membership and existence grants as stat_at.
+        base = norm(path.mount_path).rstrip("/")
+        try:
+            return await self._store.confirm_files(
+                [f"{base}/{row.name}" for row in rows]
+            )
+        except (sync_redis.exceptions.RedisError, PermissionError):
+            # Point stats report errors against the affected child.
+            return False
+
     def listed_stat(self, row: FileStat) -> FileStat | None:
         # A descendant key alone can imply a directory in readdir.
-        # Only stat verifies membership in the directory set.
         if row.type is FileType.DIRECTORY:
             return None
         return super().listed_stat(row)

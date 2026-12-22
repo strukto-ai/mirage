@@ -22,7 +22,7 @@ import {
   STAGE_TTL,
   TRUNCATE_SCRIPT,
 } from '@struktoai/mirage-core/vfs/redis/constants'
-import { escapeGlob } from '@struktoai/mirage-core/vfs/redis/store'
+import { confirmedFiles, escapeGlob } from '@struktoai/mirage-core/vfs/redis/store'
 import type { RedisRestore, RedisStoreLike } from '@struktoai/mirage-core/vfs/redis/store'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import type { RedisClientType } from 'redis'
@@ -391,6 +391,14 @@ export class RedisStore implements RedisStoreLike {
         },
       ),
     )
+  }
+
+  async confirmFiles(paths: readonly string[]): Promise<boolean> {
+    if (paths.length === 0) return true
+    const client = await this.client()
+    const pipe = client.multi()
+    for (const path of paths) pipe.sIsMember(this.dk(), path).exists(this.fk(path))
+    return confirmedFiles(paths, await pipe.execAsPipeline())
   }
 
   async statAt(

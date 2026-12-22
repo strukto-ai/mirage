@@ -4415,6 +4415,44 @@ it.each([
   },
 )
 
+it('rejects a level invalidated between the policy check and child lookup', async () => {
+  const ram = new RAMVFS()
+  ram.store.files.set('/a', ENC.encode('hello'))
+  const ws = new Workspace({ '/r': ram })
+  const files = ws.vfs
+  const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+  const [readdir, stat] = treeWalk(
+    readTree,
+    (path) => files.readdir(path),
+    (path) => files.stat(path),
+    false,
+  )
+  const ask = ws.policies.wantsFor.bind(ws.policies)
+  const check = vi.spyOn(ws.policies, 'wantsFor')
+  try {
+    expect(await readdir(PathSpec.fromStrPath('/r'))).toEqual(['/r/a'])
+    check.mockImplementation((method, ...args) => {
+      if (method !== 'postVfs') return ask(method, ...args)
+      check.mockRestore()
+      // The policy check resolves, then an update runs before the walker resumes.
+      queueMicrotask(() => {
+        queueMicrotask(() => {
+          ws.policies.add({
+            postVfs(ctx) {
+              return ctx.call.name === 'stat' ? { kind: 'deny', reason: 'blocked' } : null
+            },
+          })
+        })
+      })
+      return Promise.resolve(false)
+    })
+    await expect(stat(PathSpec.fromStrPath('/r/a'))).rejects.toMatchObject({ code: 'EACCES' })
+  } finally {
+    check.mockRestore()
+    await ws.close()
+  }
+})
+
 it.each([false, true])(
   'drops a zero-TTL level when its session hides a child (bound %s)',
   async (bound) => {

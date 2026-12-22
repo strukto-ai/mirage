@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import errno
 import os
 from unittest.mock import patch
 
@@ -110,6 +111,48 @@ async def test_walk_prefers_a_stored_directory_to_a_file_at_the_same_path(ws):
     result = await ws.shell("find /data -maxdepth 1 -type d")
     assert result.exit_code == 0
     assert result.stdout == b"/data\n/data/both\n"
+
+
+@pytest.mark.asyncio
+async def test_walk_distinguishes_empty_files_from_keys_deleted_after_scan(ws):
+    store = ws.mount("/data").vfs.accessor.store
+    await store.set_file("/empty", b"")
+    await store.set_file("/gone", b"x")
+    stat_many = store.stat_many
+
+    async def delete_after_scan(paths):
+        await store.del_file("/gone")
+        return await stat_many(paths)
+
+    with patch.object(store, "stat_many", delete_after_scan):
+        result = await ws.shell("rg --max-depth 1 --files /data")
+    assert result.stdout == b"/data/empty\n"
+    assert result.exit_code == 2
+    assert b"/data/gone: No such file or directory" in result.stderr
+
+
+@pytest.mark.asyncio
+async def test_walk_retries_denied_file_checks_as_child_stats(ws):
+    store = ws.mount("/data").vfs.accessor.store
+    await store.set_file("/a", b"x")
+    stat_at = store.stat_at
+
+    async def checked(path):
+        if path == "/a":
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return await stat_at(path)
+
+    with (
+        patch.object(store, "stat_at", checked),
+        patch.object(
+            store, "confirm_files", side_effect=PermissionError
+        ) as checked_files,
+    ):
+        result = await ws.shell("rg --max-depth 1 --files /data")
+        checked_files.assert_awaited_once_with(["/a"])
+    assert result.exit_code == 2
+    assert result.stdout == b""
+    assert b"/data/a: Permission denied" in result.stderr
 
 
 @pytest.mark.asyncio

@@ -24,7 +24,7 @@ import {
 import type { RedisRestore, RedisStoreLike } from '@struktoai/mirage-core/vfs/redis/store'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { decodeBase64 } from '@struktoai/mirage-core/utils/base64'
-import { escapeGlob } from '@struktoai/mirage-core/vfs/redis/store'
+import { confirmedFiles, escapeGlob } from '@struktoai/mirage-core/vfs/redis/store'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 
@@ -684,6 +684,15 @@ export class UpstashRedisStore implements RedisStoreLike {
       const modified = replies[at++] ?? null
       return [raw, size, modified === null ? null : expectString(modified, 'GET')]
     })
+  }
+
+  async confirmFiles(paths: readonly string[]): Promise<boolean> {
+    if (paths.length === 0) return true
+    const commands: CommandArg[][] = []
+    for (const path of paths) {
+      commands.push(['SISMEMBER', this.dk(), path], ['EXISTS', this.fk(path)])
+    }
+    return confirmedFiles(paths, await this.pipeline(commands))
   }
 
   /** Whether a directory and a file are at `path`, and its fields, in one pipeline. */

@@ -87,6 +87,25 @@ describe('UpstashRedisStore', () => {
     expect(await store.hasDir('/')).toBe(true)
   })
 
+  it('confirms file existence and directory membership in one pipeline', async () => {
+    const { fake, store } = make()
+    await store.setFile('/a', new Uint8Array([1]))
+    await store.setFile('/empty', new Uint8Array())
+    const sizes: number[] = []
+    const counted = new UpstashRedisStore({
+      url: fake.url,
+      token: fake.token,
+      keyPrefix: store.keyPrefix,
+      fetchImpl: countingFetch(fake, sizes),
+    })
+    expect(await counted.confirmFiles([])).toBe(true)
+    expect(await counted.confirmFiles(['/a', '/empty'])).toBe(true)
+    expect(sizes).toEqual([4])
+    expect(await counted.confirmFiles(['/a', '/gone'])).toBe(false)
+    await store.addDir('/a')
+    expect(await counted.confirmFiles(['/a', '/empty'])).toBe(false)
+  })
+
   it('statMany answers what the single getters do, in one pipeline', async () => {
     const { fake, store } = make()
     await store.setFile('/a.txt', ENC.encode('hello'))

@@ -214,6 +214,16 @@ describe.skipIf(skip)('RedisStore', () => {
     expect([...(await store.listDirs())]).toEqual(['/'])
   })
 
+  it('confirms only present files without directory keys', async () => {
+    expect(await store.confirmFiles([])).toBe(true)
+    await store.setFile('/a', new Uint8Array([1]))
+    await store.setFile('/empty', new Uint8Array())
+    expect(await store.confirmFiles(['/a', '/empty'])).toBe(true)
+    expect(await store.confirmFiles(['/a', '/gone'])).toBe(false)
+    await store.addDir('/a')
+    expect(await store.confirmFiles(['/a', '/empty'])).toBe(false)
+  })
+
   it('statMany answers what the single getters do', async () => {
     await store.setFile('/a.txt', new TextEncoder().encode('hello'))
     await store.setModified('/a.txt', '2026-01-01T00:00:00+00:00')

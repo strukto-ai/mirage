@@ -1705,15 +1705,6 @@ export class MountEntry {
     generation?: number,
   ): Promise<Map<string, FileStat> | string[] | null> {
     const listing = listed instanceof DirListing ? listed : new DirListing({ entries: listed })
-    const accepted = await publishListing(
-      index,
-      indexKey(this.prefix, scope),
-      listing,
-      refill,
-      () => this.cacheManager?.generation === generation,
-    )
-    if (!accepted) return null
-    let reusable = !listing.partial && !listing.window
     const found = new Map<string, FileStat>()
     for (const row of listing.entries) {
       if (
@@ -1724,9 +1715,20 @@ export class MountEntry {
         found.has(row.name)
       )
         return null
-      if (reusable && this.vfs.listedStat(row) === null) reusable = false
       found.set(row.name, row)
     }
+    const reusable =
+      !listing.partial &&
+      !listing.window &&
+      (await this.vfs.confirmListingStats(scope, listing.entries))
+    const accepted = await publishListing(
+      index,
+      indexKey(this.prefix, scope),
+      listing,
+      refill,
+      () => this.cacheManager?.generation === generation,
+    )
+    if (!accepted) return null
     if (!reusable) {
       // Keep the single listing, but let the dispatcher stat each child.
       const base = rstripSlash(scope.virtual)

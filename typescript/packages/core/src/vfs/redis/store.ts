@@ -17,6 +17,14 @@ export function escapeGlob(literal: string): string {
   return literal.replace(/[\\*?[\]]/g, '\\$&')
 }
 
+/** Each listed file must answer SISMEMBER 0 and EXISTS 1, in that order. */
+export function confirmedFiles(paths: readonly string[], replies: readonly unknown[]): boolean {
+  return (
+    replies.length === 2 * paths.length &&
+    paths.every((path, i) => path !== '/' && replies[2 * i] === 0 && replies[2 * i + 1] === 1)
+  )
+}
+
 /**
  * The keyspace a redis mount is built on, as the ops see it.
  *
@@ -125,6 +133,8 @@ export interface RedisStoreLike {
   statMany(
     paths: readonly (readonly [string, boolean])[],
   ): Promise<[Record<string, string>, number | null, string | null][]>
+  /** Check presence and type for normalized files as statAt does, in a batch. */
+  confirmFiles?(paths: readonly string[]): Promise<boolean>
   /**
    * Whether a directory and a file are at `path`, and the attributes, length
    * and modified time kept under its name, what `hasDir`, `hasFile` and

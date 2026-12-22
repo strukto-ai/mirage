@@ -1689,9 +1689,9 @@ export class Dispatcher {
           owner.vfs.callMachine() ?? undefined,
         )
       : this.boundary(owner)
-    const levelGeneration =
+    const levelState =
       name === 'read_tree' && kwargs?.level === true && owner !== null && owner.index.ttl <= 0
-        ? this.policies.generation
+        ? { policies: this.policies.generation, mounts: this.namespace.registry.version }
         : undefined
     if (owner !== null) {
       const across = this.copyTarget(call, owner)
@@ -1778,17 +1778,21 @@ export class Dispatcher {
         new IOResult(),
       ]
     let result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
-    if (levelGeneration !== undefined && result != null) {
-      // A registered policy can start judging this session without a
-      // registry change. Check on return and before reusing a child.
+    if (levelState !== undefined && result != null) {
+      // A new mount can shadow a child during the fetch or before
+      // its stat. A policy can also start judging this session.
       const vis = call.vis
       const session = this.sessionId()
       const codedOnly = call.ruleGate !== null
-      const current = async () => {
+      const allowsReuse = async () =>
+        !(await this.policies.wantsFor('preVfs', session, codedOnly)) &&
+        !(await this.policies.wantsFor('postVfs', session))
+      // Check identities synchronously on the caller's final turn. A session
+      // or policy can change after the async check resolves.
+      const current = () => {
         if (
-          (await this.policies.wantsFor('preVfs', session, codedOnly)) ||
-          (await this.policies.wantsFor('postVfs', session)) ||
-          this.policies.generation !== levelGeneration
+          this.policies.generation !== levelState.policies ||
+          this.namespace.registry.version !== levelState.mounts
         )
           return false
         if (levelSessions === null) return this.access?.visibility === vis
@@ -1798,12 +1802,12 @@ export class Dispatcher {
           levelSessions.every(([owner, view], i) => live[i] === owner && owner.visibility === view)
         )
       }
-      if (!(await current())) return [null, new IOResult()]
+      if (!(await allowsReuse()) || !current()) return [null, new IOResult()]
       if (Array.isArray(result)) {
         const names = result.map((entry: string) => entry.slice(entry.lastIndexOf('/') + 1))
-        result = new WalkRows(new Map(), current, names)
+        result = new WalkRows(new Map(), allowsReuse, current, names)
       } else if (result instanceof Map) {
-        result = new WalkRows(result as Map<string, FileStat>, current)
+        result = new WalkRows(result as Map<string, FileStat>, allowsReuse, current)
       }
     }
     if (prune && result === null) throw walkDeclined(vfs.name, name, call.path)
@@ -4226,9 +4230,11 @@ export class Dispatcher {
         name === 'read_tree' &&
         fullKwargs.level === true &&
         mount.index.ttl <= 0 &&
-        (await this.policies.wantsFor('postVfs', this.sessionId()))
+        (this.namespace.registry.descendantMounts(call.path.virtual).length > 0 ||
+          (await this.policies.wantsFor('postVfs', this.sessionId())))
       ) {
-        // Keep the per-entry decisions a zero-TTL walk would see.
+        // A single backend cannot see nested mounts or judge
+        // each child's stat through the session's policies.
         result = null
       } else if (name === 'before_full_walk' && !(await isDirectory(mount, p))) {
         result = null

@@ -716,6 +716,31 @@ async def test_zero_ttl_requires_distinct_direct_children(name):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("during", [False, True])
+async def test_zero_ttl_declines_a_level_shadowed_by_a_nested_mount(during):
+    keys = Keys({"f": b"aa"})
+    ws = Workspace({"/k": keys}, index=IndexConfig(ttl=0))
+    try:
+        if during:
+            original = keys.readdir
+
+            async def listed(path: PathSpec) -> list[FileStat] | DirListing:
+                rows = await original(path)
+                ws.add_mount("/k/f", RAMVFS())
+                return rows
+
+            keys.readdir = listed
+        else:
+            ws.add_mount("/k/f", RAMVFS())
+
+        level, _ = await ws.dispatch("read_tree", _at("/k"), level=True)
+        assert level is None
+        assert keys.calls == ([("list", "")] if during else [])
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_zero_ttl_declines_the_level_before_listing_a_pinned_revision():
     keys = Keys({"f": b"aa"})
     ws = Workspace({"/k": keys}, index=IndexConfig(ttl=0))

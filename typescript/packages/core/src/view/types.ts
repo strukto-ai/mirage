@@ -20,11 +20,18 @@ import type { WALK_REMAINING_DEPTH } from './constants.ts'
 
 /** A walk's filtered rows, or just names when each stat needs dispatch. */
 export class WalkRows extends Map<string, FileStat> {
-  readonly current: () => Promise<boolean>
+  readonly allowsReuse: () => Promise<boolean>
+  readonly current: () => boolean
   readonly names: string[] | undefined
 
-  constructor(rows: Map<string, FileStat>, current: () => Promise<boolean>, names?: string[]) {
+  constructor(
+    rows: Map<string, FileStat>,
+    allowsReuse: () => Promise<boolean>,
+    current: () => boolean,
+    names?: string[],
+  ) {
     super(rows)
+    this.allowsReuse = allowsReuse
     this.current = current
     this.names = names
   }

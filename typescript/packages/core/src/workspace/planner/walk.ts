@@ -656,7 +656,9 @@ async function level(
   if (found instanceof WalkRows && found.names !== undefined)
     return [found, found.names, cutoff(found, limit)]
   const rows =
-    found instanceof WalkRows ? new WalkRows(new Map(), found.current) : new Map<string, FileStat>()
+    found instanceof WalkRows
+      ? new WalkRows(new Map(), found.allowsReuse, found.current)
+      : new Map<string, FileStat>()
   let names: Set<string> | undefined
   for (const [key, row] of found) {
     const slash = key.indexOf('/')
@@ -820,7 +822,11 @@ export function treeWalk<D, S>(
         answer = await level(readTree, path, limit, remainingDepth)
         levels.set(virtual, answer)
       }
-      if (answer != null && (!(answer[0] instanceof WalkRows) || (await answer[0].current()))) {
+      if (
+        answer != null &&
+        (!(answer[0] instanceof WalkRows) ||
+          ((await answer[0].allowsReuse()) && answer[0].current()))
+      ) {
         const [rows, names] = answer
         const base = rstripSlash(virtual) + '/'
         return Array.from(names ?? rows.keys(), (name) => base + name) as D
@@ -840,7 +846,10 @@ export function treeWalk<D, S>(
       const cut = virtual.lastIndexOf('/')
       const rows = levels.get(virtual.slice(0, cut) || '/')?.[0]
       const row = rows?.get(virtual.slice(cut + 1))
-      if (row !== undefined && (!(rows instanceof WalkRows) || (await rows.current())))
+      if (
+        row !== undefined &&
+        (!(rows instanceof WalkRows) || ((await rows.allowsReuse()) && rows.current()))
+      )
         return row as S
     }
     return stat(path, nofollow)

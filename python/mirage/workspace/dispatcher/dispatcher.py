@@ -2184,9 +2184,10 @@ class Dispatcher:
                 ),
                 IOResult(),
             )
-        policies = self._namespace.registry.policies
-        level_generation = (
-            policies.generation
+        registry = self._namespace.registry
+        policies = registry.policies
+        level_state = (
+            (policies.generation, registry.version)
             if name == "read_tree"
             and kwargs.get("level")
             and mount.index.ttl <= 0
@@ -2279,9 +2280,10 @@ class Dispatcher:
         result = await self._perform(
             name, kwargs, caller, call, mount, boundary, mark
         )
-        if level_generation is not None and result is not None:
-            # A registered policy can start judging this session without
-            # a registry change. Check on return and before reusing a child.
+        if level_state is not None and result is not None:
+            # A new mount can shadow a child during the fetch or before
+            # its stat. A policy can also start judging this session.
+            policy_generation, mount_version = level_state
             vis = call.vis
             session_id = _session_id(caller)
             coded_only = call.rule_gate is not None
@@ -2292,7 +2294,8 @@ class Dispatcher:
                         "pre_vfs", session_id, coded_only=coded_only
                     )
                     and not await policies.wants_for("post_vfs", session_id)
-                    and policies.generation == level_generation
+                    and policies.generation == policy_generation
+                    and registry.version == mount_version
                     and caller.visibility is vis
                 )
 
@@ -4405,11 +4408,17 @@ class Dispatcher:
                 call.name == "read_tree"
                 and kwargs.get("level")
                 and mount.index.ttl <= 0
-                and await self._namespace.registry.policies.wants_for(
-                    "post_vfs", _session_id(call.caller)
+                and (
+                    self._namespace.registry.descendant_mounts(
+                        call.path.virtual
+                    )
+                    or await self._namespace.registry.policies.wants_for(
+                        "post_vfs", _session_id(call.caller)
+                    )
                 )
             ):
-                # Keep the per-entry decisions a zero-TTL walk would see.
+                # A single backend cannot see nested mounts or judge
+                # each child's stat through the session's policies.
                 result = None
             elif call.name == "before_full_walk" and not await _is_directory(
                 mount, call.path

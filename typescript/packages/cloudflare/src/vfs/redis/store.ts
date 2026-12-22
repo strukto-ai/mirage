@@ -24,7 +24,7 @@ import {
   STAGE_TTL,
   TRUNCATE_SCRIPT,
 } from '@struktoai/mirage-core/vfs/redis/constants'
-import { escapeGlob } from '@struktoai/mirage-core/vfs/redis/store'
+import { confirmedFiles, escapeGlob } from '@struktoai/mirage-core/vfs/redis/store'
 import { RespClient, RespError, type Connect, type RespArg, type RespReply } from './resp.ts'
 
 export interface RedisStoreOptions {
@@ -360,6 +360,15 @@ export class RedisStore implements RedisStoreLike {
       const size = isDir ? null : Number(replies[at++])
       return [attrs, size, text(replies[at++] ?? null)]
     })
+  }
+
+  async confirmFiles(paths: readonly string[]): Promise<boolean> {
+    if (paths.length === 0) return true
+    const commands: RespArg[][] = []
+    for (const path of paths) {
+      commands.push(['SISMEMBER', this.dk(), path], ['EXISTS', this.fk(path)])
+    }
+    return confirmedFiles(paths, await this.pipeline(commands))
   }
 
   /** Whether a directory and a file are at `path`, and its fields, in one round trip. */

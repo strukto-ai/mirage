@@ -2690,6 +2690,20 @@ class MountEntry:
         listing = (
             listed if isinstance(listed, DirListing) else DirListing(listed)
         )
+        found: dict[str, FileStat] = {}
+        for row in listing.entries:
+            if (
+                row.name in ("", ".", "..")
+                or "/" in row.name
+                or row.name in found
+            ):
+                return None
+            found[row.name] = row
+        reusable = (
+            not listing.partial
+            and not listing.window
+            and await self.vfs.confirm_listing_stats(scope, listing.entries)
+        )
         manager = self.cache_manager
         accepted = await publish_listing(
             index,
@@ -2702,18 +2716,6 @@ class MountEntry:
         )
         if not accepted:
             return None
-        reusable = not listing.partial and not listing.window
-        found: dict[str, FileStat] = {}
-        for row in listing.entries:
-            if (
-                row.name in ("", ".", "..")
-                or "/" in row.name
-                or row.name in found
-            ):
-                return None
-            if reusable and self.vfs.listed_stat(row) is None:
-                reusable = False
-            found[row.name] = row
         if not reusable:
             # Keep the single listing, but let the dispatcher stat each child.
             base = scope.virtual.rstrip("/")

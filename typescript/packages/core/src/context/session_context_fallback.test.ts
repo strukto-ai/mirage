@@ -213,14 +213,15 @@ describe('session predicates on the fallback storage', () => {
           expect(result).toBeInstanceOf(WalkRows)
           if (!(result instanceof WalkRows)) throw new Error('expected a listing')
           expect(result.has('a')).toBe(true)
-          expect(await result.current()).toBe(true)
+          expect(result.current()).toBe(true)
           return result
         })
-        expect(await rows.current()).toBe(false)
+        expect(rows.current()).toBe(false)
         await setCurrentSession(right, async () => {
-          expect(await rows.current()).toBe(true)
+          expect(await rows.allowsReuse()).toBe(true)
+          expect(rows.current()).toBe(true)
           left.visibility = { ...left.visibility, paths: { paths: ['/data/a'] } }
-          expect(await rows.current()).toBe(false)
+          expect(rows.current()).toBe(false)
         })
       })
     } finally {

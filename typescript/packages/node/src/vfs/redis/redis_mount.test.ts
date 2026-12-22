@@ -15,6 +15,7 @@
 import { commandScope } from '@struktoai/mirage-core/cache/index/scope'
 import { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
 import { sizeOf } from '@struktoai/mirage-core/core/redis/fs/capacity'
+import { eacces } from '@struktoai/mirage-core/errors/fs'
 import { MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -113,6 +114,35 @@ describe.skipIf(skip)('RedisVFS as mount', () => {
     const dirs = await ws.shell('find /data -maxdepth 1 -type d')
     expect(dirs.exitCode).toBe(0)
     expect(DEC.decode(dirs.stdout)).toBe('/data\n/data/both\n')
+  })
+
+  it('distinguishes an empty file from a key deleted after scanning', async () => {
+    await vfs.store.setFile('/empty', new Uint8Array())
+    await vfs.store.setFile('/gone', new Uint8Array([1]))
+    const statMany = vfs.store.statMany.bind(vfs.store)
+    vi.spyOn(vfs.store, 'statMany').mockImplementationOnce(async (paths) => {
+      await vfs.store.delFile('/gone')
+      return statMany(paths)
+    })
+
+    const result = await ws.shell('rg --max-depth 1 --files /data')
+    expect(DEC.decode(result.stdout)).toBe('/data/empty\n')
+    expect(result.exitCode).toBe(2)
+    expect(DEC.decode(result.stderr)).toContain('/data/gone: No such file or directory')
+  })
+
+  it('retries denied file checks as child stats', async () => {
+    await vfs.store.setFile('/a', new Uint8Array([1]))
+    const statAt = vfs.store.statAt.bind(vfs.store)
+    vi.spyOn(vfs.store, 'statAt').mockImplementation((path) =>
+      path === '/a' ? Promise.reject(eacces('/data/a')) : statAt(path),
+    )
+    const check = vi.spyOn(vfs.store, 'confirmFiles').mockRejectedValue(new Error('NOPERM'))
+    const result = await ws.shell('rg --max-depth 1 --files /data')
+    expect(check.mock.calls).toEqual([[['/a']]])
+    expect(result.exitCode).toBe(2)
+    expect(DEC.decode(result.stdout)).toBe('')
+    expect(DEC.decode(result.stderr)).toContain('/data/a: Permission denied')
   })
 
   it('tee writes to Redis then cat reads it back', async () => {

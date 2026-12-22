@@ -167,6 +167,17 @@ async def test_prefix_with_glob_metacharacters_matches_literally(redis_prefix):
 
 
 @pytest.mark.asyncio
+async def test_confirm_files_requires_files_without_directory_keys(store):
+    assert await store.confirm_files([])
+    await store.set_file("/a", b"x")
+    await store.set_file("/empty", b"")
+    assert await store.confirm_files(["/a", "/empty"])
+    assert not await store.confirm_files(["/a", "/gone"])
+    await store.add_dir("/a")
+    assert not await store.confirm_files(["/a", "/empty"])
+
+
+@pytest.mark.asyncio
 async def test_stat_many_answers_what_the_single_getters_do(store):
     await store.set_file("/a.txt", b"hello")
     await store.set_modified("/a.txt", "2026-01-01T00:00:00+00:00")

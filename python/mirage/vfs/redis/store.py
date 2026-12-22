@@ -52,6 +52,14 @@ def escape_glob(literal: str) -> str:
     return "".join(f"\\{ch}" if ch in "*?[]\\" else ch for ch in literal)
 
 
+def confirmed_files(paths: list[str], replies: list[object]) -> bool:
+    """Each listed file must answer SISMEMBER 0 and EXISTS 1, in that order."""
+    return len(replies) == 2 * len(paths) and all(
+        path != "/" and replies[2 * i] == 0 and replies[2 * i + 1] == 1
+        for i, path in enumerate(paths)
+    )
+
+
 class RedisStore:
     def __init__(
         self,
@@ -462,6 +470,21 @@ class RedisStore:
                 )
             )
         return out
+
+    async def confirm_files(self, paths: list[str]) -> bool:
+        """Check the presence and type of listed files as stat_at does.
+
+        Args:
+            paths (list[str]): normalized paths relative to this mount.
+        """
+        if not paths:
+            return True
+        async with self._client.pipeline(transaction=False) as pipe:
+            for path in paths:
+                pipe.sismember(self._dk(), path)
+                pipe.exists(self._fk(path))
+            replies = await pipe.execute()
+        return confirmed_files(paths, replies)
 
     async def stat_at(
         self, path: str

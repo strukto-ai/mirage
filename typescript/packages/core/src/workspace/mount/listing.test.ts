@@ -772,6 +772,31 @@ it.each(['', '.', '..', 'd/f', 'f'])(
   },
 )
 
+it.each(['before', 'during'])(
+  'zero TTL declines a level shadowed by a mount added %s the listing',
+  async (when) => {
+    const keys = new Keys(new Map([['f', ENC.encode('aa')]]))
+    const ws = new Workspace({ '/k': keys }, { index: { ttl: 0 } })
+    try {
+      if (when === 'during') {
+        const original = keys.readdir.bind(keys)
+        keys.readdir = async (path) => {
+          const rows = await original(path)
+          ws.addMount('/k/f', new RAMVFS())
+          return rows
+        }
+      } else {
+        ws.addMount('/k/f', new RAMVFS())
+      }
+
+      expect(await ws.dispatch('read_tree', '/k', [], { level: true })).toBeNull()
+      expect(keys.calls).toEqual(when === 'during' ? [['list', '']] : [])
+    } finally {
+      await ws.close()
+    }
+  },
+)
+
 it('zero TTL declines the level before listing a pinned revision', async () => {
   const keys = new Keys(new Map([['f', ENC.encode('aa')]]))
   const ws = new Workspace({ '/k': keys }, { index: { ttl: 0 } })
