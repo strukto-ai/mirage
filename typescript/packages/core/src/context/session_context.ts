@@ -109,6 +109,13 @@ export interface PinnedHead {
   spent: boolean
 }
 
+/** Whether this read may use a listing and whether it did. */
+export interface ListingRead {
+  readonly direct: boolean
+  readonly path?: string
+  reused: boolean
+}
+
 /**
  * Who makes a call, and what every check on it needs to know: the
  * session, and the line, job, command and file call it runs in.
@@ -160,6 +167,7 @@ export interface Caller {
   readonly stop: AbortController | null
   readonly writeHeld: boolean
   readonly versionReads: boolean
+  readonly listingRead: ListingRead | null
   // The running command's own records, and those of the command it runs in.
   readonly commandSink: readonly [OpRecord[] | null, OpRecord[]] | null
   // When the running command started.
@@ -247,6 +255,7 @@ const UNBOUND: Caller = {
   stop: null,
   writeHeld: false,
   versionReads: true,
+  listingRead: null,
   lineAbort: null,
   fileSignal: null,
   readSignal: null,

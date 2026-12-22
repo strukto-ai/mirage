@@ -39,7 +39,14 @@ from mirage.cache.index.store import IndexCacheStore
 from mirage.cache.index.view import IndexView
 from mirage.cache.types import Measured, OwnRead
 from mirage.cache.versions import VersionScope
-from mirage.context.session_context import Caller, current_caller
+from mirage.context.session_context import (
+    Caller,
+    ListingRead,
+    bind_caller,
+    current_caller,
+    reset_caller,
+    with_caller,
+)
 from mirage.errors.fs import is_aborting
 from mirage.observe.context import line_version
 from mirage.observe.record import OpRecord
@@ -49,6 +56,25 @@ from mirage.utils.key_prefix import mount_key
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+
+class _ReadOrder:
+    """Overlapping fills of one file, ordered by when they started."""
+
+    def __init__(self) -> None:
+        self.active: set[int] = set()
+        self.latest = 0
+
+    def admit(self, sent: int) -> bool:
+        """Reserve publication under the file cache's mutation lock.
+
+        Args:
+            sent (int): the fill's start tick.
+        """
+        if sent not in self.active or sent < self.latest:
+            return False
+        self.latest = sent
+        return True
 
 
 class CacheManager:
@@ -78,6 +104,7 @@ class CacheManager:
         excluded_prefixes: Callable[[], tuple[str, ...]] = tuple,
         conditional: bool = False,
         owns_by_prefix: bool = False,
+        listing_bodies: bool = False,
     ) -> None:
         """Args:
         file_cache (FileCacheMixin | None): Workspace file cache
@@ -108,10 +135,12 @@ class CacheManager:
         owns_by_prefix (bool): ``owns_path`` owns exactly the keys under
             the prefix and outside ``excluded_prefixes``, so a RAM store
             can check ownership itself.
+        listing_bodies (bool): a read may reuse command-local listing bytes.
         """
         self.version_scope = VersionScope()
         self._conditional = conditional
         self._owns_by_prefix = owns_by_prefix
+        self._listing_bodies = listing_bodies
         self._file_cache = file_cache
         self._index = index
         self._clock = index.clock
@@ -134,6 +163,7 @@ class CacheManager:
         self._view: IndexView | None = None
         self._fills: dict[str, Fill] = {}
         self._streams: dict[str, StreamFlight] = {}
+        self._orders: dict[str, _ReadOrder] = {}
 
     @asynccontextmanager
     async def mutation(self) -> AsyncIterator[None]:
@@ -749,7 +779,8 @@ class CacheManager:
         cancelled, when this reader fetches its own. A write that lands
         while the fetch runs retires the generation, so the bytes it read
         are not kept; an answer that is not bytes is returned and kept
-        nowhere.
+        nowhere. A listing body belongs to its command alone, so its
+        joiners also fetch their own bytes.
         ``keep``, when given, is asked after the fetch with the cache's
         mutation lock held and has the last say over whether the bytes
         are kept; the dispatcher passes "no renderer resolves for the
@@ -787,9 +818,13 @@ class CacheManager:
             generation, tick(), asyncio.get_running_loop().create_future()
         )
         self._fills[key] = flight
+        self._start_fill(key, flight.sent)
         try:
-            data, facts = await capture_read(key, fetch)
-            if not isinstance(data, bytes):
+            listing = ListingRead() if self._listing_bodies else None
+            data, facts = await capture_read(key, fetch, listing)
+            if not isinstance(data, bytes) or (
+                listing is not None and listing.reused
+            ):
                 flight.fail(Unshared())
                 return data
             if facts:
@@ -801,7 +836,10 @@ class CacheManager:
                 )
                 token = latest_fingerprint(records, key)
             await self._keep(
-                key, data, lambda: token, self._admits(generation, keep)
+                key,
+                data,
+                lambda: token,
+                self._admits(key, flight.sent, generation, keep),
             )
             flight.done(data, token)
             return data
@@ -812,6 +850,7 @@ class CacheManager:
             flight.fail(Unshared())
             raise
         finally:
+            self._end_fill(key, flight.sent)
             if self._fills.get(key) is flight:
                 del self._fills[key]
 
@@ -836,6 +875,9 @@ class CacheManager:
         A stream every reader closed early, or larger than the cache's
         drain budget, keeps nothing, so the cache never reads past what
         a reader pulled and never holds more than it could.
+
+        A command that can reuse a listing gets a private stream. Its
+        source may only choose the listing as the first chunk is pulled.
 
         Args:
             path (PathSpec): file being read.
@@ -862,17 +904,36 @@ class CacheManager:
         ):
             return held.reader(), held.records, True
         generation = self._read_generation
-        stream, records = opener()
+        listing = (
+            ListingRead()
+            if self._listing_bodies and command_started() is not None
+            else None
+        )
+        if listing is None:
+            stream, records = opener()
+        else:
+            caller = current_caller().changed({"listing_read": listing})
+            binding = bind_caller(caller)
+            try:
+                stream, records = opener()
+                stream = with_caller(stream, caller)
+            finally:
+                reset_caller(binding)
+
+        sent = tick()
 
         async def kept(data: bytes) -> None:
+            if listing is not None and listing.reused:
+                return
             await self._keep(
                 key,
                 data,
                 lambda: latest_fingerprint(records, key),
-                self._admits(generation, keep),
+                self._admits(key, sent, generation, keep),
             )
 
         def leave() -> None:
+            self._end_fill(key, sent)
             if self._streams.get(key) is flight:
                 del self._streams[key]
 
@@ -880,27 +941,55 @@ class CacheManager:
             stream,
             records,
             generation,
-            tick(),
+            sent,
             cache.drain_budget,
             kept,
             leave,
         )
-        self._streams[key] = flight
+        self._start_fill(key, sent)
+        if listing is None:
+            self._streams[key] = flight
         return flight.reader(), records, False
 
+    def _start_fill(self, key: str, sent: int) -> None:
+        if self._listing_bodies:
+            self._orders.setdefault(key, _ReadOrder()).active.add(sent)
+
+    def _end_fill(self, key: str, sent: int) -> None:
+        order = self._orders.get(key)
+        if order is not None:
+            order.active.discard(sent)
+            if not order.active:
+                del self._orders[key]
+
     def _admits(
-        self, generation: int, keep: Callable[[], bool] | None
+        self,
+        key: str,
+        sent: int,
+        generation: int,
+        keep: Callable[[], bool] | None,
     ) -> Callable[[], bool]:
-        """A cold read's last say: no write landed since it began, and
-        ``keep`` agrees.
+        """An independent stream must not overwrite a newer live fill.
+        Only fills eligible to publish advance the order.
 
         Args:
+            key (str): file cache key.
+            sent (int): the fill's start tick.
             generation (int): the read generation the read began in.
             keep (Callable[[], bool] | None): the caller's last say.
         """
-        return lambda: (
-            generation == self._read_generation and (keep is None or keep())
-        )
+
+        def admit() -> bool:
+            if generation != self._read_generation or (
+                keep is not None and not keep()
+            ):
+                return False
+            if not self._listing_bodies:
+                return True
+            order = self._orders.get(key)
+            return order is not None and order.admit(sent)
+
+        return admit
 
     async def keep_written(
         self, path: PathSpec, data: bytes, fingerprint: str | None

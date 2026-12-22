@@ -15,6 +15,7 @@
 import {
   bindCaller,
   type Caller,
+  type ListingRead,
   callerSignal,
   currentCaller,
   liveCallers,
@@ -50,6 +51,18 @@ interface Opening {
   readonly generation: number
   readonly sent: number
   readonly flight: Promise<StreamFlight>
+}
+
+/** Overlapping fills of one file, ordered by when they started. */
+class ReadOrder {
+  readonly active = new Set<number>()
+  private latest = 0
+
+  admit(sent: number): boolean {
+    if (!this.active.has(sent) || sent < this.latest) return false
+    this.latest = sent
+    return true
+  }
 }
 
 /**
@@ -94,6 +107,7 @@ export class CacheManager {
   // The cold reads in progress per cache key, which later readers share.
   private readonly fills = new Map<string, Fill>()
   private readonly streams = new Map<string, Opening>()
+  private readonly orders = new Map<string, ReadOrder>()
 
   constructor(
     fileCache: FileCacheMixin | null,
@@ -113,6 +127,7 @@ export class CacheManager {
     // `ownsPath` owns exactly the keys under the prefix and outside
     // `excludedPrefixes`, so a RAM store can check ownership itself.
     private readonly ownsByPrefix = false,
+    private readonly listingBodies = false,
   ) {
     this.fileCache = fileCache
     this.index = index
@@ -629,7 +644,8 @@ export class CacheManager {
    * no bytes or its reader was aborted, when this reader fetches its own. A
    * write that lands while the fetch runs retires the generation, so the
    * bytes it read are not kept; an answer that is not bytes is returned and
-   * kept nowhere. `keep`, when given, is asked after the fetch with the
+   * kept nowhere. Joiners also fetch their own bytes if the answer came
+   * from a command-local listing. `keep`, when given, is asked after the fetch with the
    * cache's mutation lock held and has the last say over whether the bytes
    * are kept; the dispatcher passes "no renderer resolves for the read". It
    * must be synchronous; omitted, the bytes are kept. Mirrors Python's
@@ -663,9 +679,13 @@ export class CacheManager {
     const start = records?.length ?? 0
     const flight = new Fill(generation, tick())
     this.fills.set(key, flight)
+    this.startFill(key, flight.sent)
     try {
-      const [data, facts] = await captureRead(key, fetch)
-      if (!(data instanceof Uint8Array)) {
+      const listing: ListingRead | null = this.listingBodies
+        ? { direct: false, path: path.virtual, reused: false }
+        : null
+      const [data, facts] = await captureRead(key, fetch, listing)
+      if (!(data instanceof Uint8Array) || listing?.reused === true) {
         flight.fail(new Unshared())
         return data
       }
@@ -675,13 +695,14 @@ export class CacheManager {
             ? (facts[0] ?? null)
             : null
           : latestFingerprint(records?.slice(start), key)
-      await this.keep(key, data, () => token, this.admits(generation, keep))
+      await this.keep(key, data, () => token, this.admits(key, flight.sent, generation, keep))
       flight.done(data, token)
       return data
     } catch (err) {
       flight.fail(isAborting(err) ? new Unshared() : err)
       throw err
     } finally {
+      this.endFill(key, flight.sent)
       if (this.fills.get(key) === flight) this.fills.delete(key)
     }
   }
@@ -701,7 +722,9 @@ export class CacheManager {
    * past what a reader pulled and never holds more than it could. A host
    * whose async context does not isolate tasks joins none: there a source
    * answers to every line of its shell, so one reader's kill would end the
-   * others'. Mirrors Python's `fill_stream`.
+   * others'. A command that can reuse a listing gets a private stream
+   * because the source can choose the listing on its first pull.
+   * Mirrors Python's `fill_stream`.
    *
    * @param open opens the cold stream, with the records its backend records
    *   into.
@@ -739,8 +762,19 @@ export class CacheManager {
     const generation = this.readGeneration
     const sent = tick()
     const stop = new AbortController()
-    const caller = { ...currentCaller(), readSignal: stop.signal, fileSignal: stop.signal }
+    const listing: ListingRead | null =
+      this.listingBodies && (!asyncContextIsolatesTasks || commandStarted() !== null)
+        ? { direct: false, path: path.virtual, reused: false }
+        : null
+    const current = currentCaller()
+    const caller = {
+      ...current,
+      readSignal: stop.signal,
+      fileSignal: stop.signal,
+      listingRead: listing ?? current.listingRead,
+    }
     const leave = (): void => {
+      this.endFill(key, sent)
       if (this.streams.get(key) === opening) this.streams.delete(key)
     }
     const opening: Opening = {
@@ -754,30 +788,57 @@ export class CacheManager {
             generation,
             sent,
             drainBudget(cache),
-            (data) =>
-              this.keep(
+            async (data) => {
+              if (listing?.reused === true) return
+              await this.keep(
                 key,
                 data,
                 () => latestFingerprint(records, key),
-                this.admits(generation, keep),
-              ),
+                this.admits(key, sent, generation, keep),
+              )
+            },
             leave,
             stop,
           ),
-        (err: unknown) => {
-          leave()
-          throw err
-        },
       ),
     }
-    this.streams.set(key, opening)
-    const flight = await opening.flight
-    return [flight.reader(options.signal), flight.records, false]
+    this.startFill(key, sent)
+    if (listing === null) this.streams.set(key, opening)
+    try {
+      const flight = await opening.flight
+      return [flight.reader(options.signal), flight.records, false]
+    } catch (err) {
+      leave()
+      throw err
+    }
   }
 
-  // A cold read's last say: no write landed since it began, and `keep` agrees.
-  private admits(generation: number, keep: (() => boolean) | undefined): () => boolean {
-    return () => generation === this.readGeneration && (keep === undefined || keep())
+  private startFill(key: string, sent: number): void {
+    if (!this.listingBodies) return
+    const order = this.orders.get(key) ?? new ReadOrder()
+    order.active.add(sent)
+    this.orders.set(key, order)
+  }
+
+  private endFill(key: string, sent: number): void {
+    const order = this.orders.get(key)
+    if (order === undefined) return
+    order.active.delete(sent)
+    if (order.active.size === 0) this.orders.delete(key)
+  }
+
+  /** An independent stream must not overwrite a newer live fill. Only
+   * fills eligible to publish advance the order under the mutation lock. */
+  private admits(
+    key: string,
+    sent: number,
+    generation: number,
+    keep: (() => boolean) | undefined,
+  ): () => boolean {
+    return () =>
+      generation === this.readGeneration &&
+      (keep === undefined || keep()) &&
+      (!this.listingBodies || this.orders.get(key)?.admit(sent) === true)
   }
 
   /**

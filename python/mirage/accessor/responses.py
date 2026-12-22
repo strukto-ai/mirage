@@ -18,6 +18,7 @@ from typing import Generic, TypeVar
 
 from mirage.cache.index.constants import LISTING_TRUST_WINDOW
 from mirage.cache.index.scope import sole_command_started
+from mirage.context.session_context import current_caller
 from mirage.types import ReadPolicy, ReadSpec
 
 K = TypeVar("K", bound=Hashable)
@@ -148,6 +149,19 @@ class ListingBodies(ResponseCache[str, bytes]):
 
         return keep
 
+    def has(self, key: str) -> bool:
+        """Check membership without attributing bytes to a read.
+
+        Args:
+            key (str): the file's identity within this mount.
+        """
+        started = sole_command_started()
+        return (
+            started is not None
+            and self._started == started
+            and self._kept(key) is not None
+        )
+
     def find(self, key: str) -> bytes | None:
         """Read a body from this command's listing, if still trusted.
 
@@ -155,7 +169,16 @@ class ListingBodies(ResponseCache[str, bytes]):
             key (str): The file's identity within this mount.
         """
         started = sole_command_started()
-        if started is None or self._started != started:
+        read = current_caller().listing_read
+        if (
+            started is None
+            or self._started != started
+            or (read is not None and read.direct)
+        ):
             return None
         kept = self._kept(key)
-        return kept[1] if kept is not None else None
+        if kept is None:
+            return None
+        if read is not None:
+            read.reused = True
+        return kept[1]

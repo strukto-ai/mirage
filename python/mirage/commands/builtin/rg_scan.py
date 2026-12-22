@@ -248,7 +248,7 @@ class WalkFilter:
 
 @dataclass(frozen=True, slots=True)
 class Haystack:
-    """One input rg searches.
+    """One input rg searches: a file, or a directory a walk hands over whole.
 
     Args:
         virtual (str): its virtual path, ``-`` for stdin.
@@ -302,6 +302,15 @@ class IgnoreReader(Protocol):
 
     def scope_root(self, path: str) -> str:
         """The highest directory to check for parent ignores.
+
+        Args:
+            path (str): the starting directory's virtual path.
+        """
+
+    def walk_root(self, path: str) -> str:
+        """The operand whose walk reached ``path``: the directory itself
+        for a walk that starts there, one above it for a run that carries
+        on another walk.
 
         Args:
             path (str): the starting directory's virtual path.
@@ -371,6 +380,23 @@ async def dir_rules(
     return DirRules(dir_, has_git, custom, dot, git, exclude)
 
 
+async def _listed_rules(
+    dir_: str, sources: IgnoreSources, reader: IgnoreReader
+) -> DirRules | None:
+    """The rules of one directory a walk came through before the run that
+    carries it on, None when it holds none or cannot be listed.
+
+    Args:
+        dir_ (str): the directory's virtual path.
+        sources (IgnoreSources): which files the walk reads.
+        reader (IgnoreReader): how they are read.
+    """
+    names = await reader.names(dir_)
+    if names is None:
+        return None
+    return await dir_rules(dir_, names, sources, reader)
+
+
 async def _parent_rules(
     dir_: str, sources: IgnoreSources, reader: IgnoreReader
 ) -> DirRules | None:
@@ -382,14 +408,27 @@ async def _parent_rules(
         sources (IgnoreSources): which files the walk reads.
         reader (IgnoreReader): how they are read.
     """
-    names = await reader.names(dir_)
-    if names is None:
-        return None
     if sources.parents:
-        return await dir_rules(dir_, names, sources, reader)
-    if _GIT_DIR in names:
+        return await _listed_rules(dir_, sources, reader)
+    names = await reader.names(dir_)
+    if names is not None and _GIT_DIR in names:
         return DirRules(dir_, True, None, None, None, None)
     return None
+
+
+def _dirs_above(dir_: str, top: str) -> list[str]:
+    """The directories above ``dir_``, from ``top`` down to its parent.
+
+    Args:
+        dir_ (str): a directory's virtual path.
+        top (str): the highest one to name.
+    """
+    above: list[str] = []
+    while dir_ not in ("/", top):
+        dir_ = posixpath.dirname(dir_) or "/"
+        above.append(dir_)
+    above.reverse()
+    return above
 
 
 async def root_stack(
@@ -398,11 +437,16 @@ async def root_stack(
     reader: IgnoreReader,
     held: dict[str, asyncio.Future[DirRules | None]] | None = None,
 ) -> IgnoreStack:
-    """The parent ignore stack for ``root``, up to its mount root. With
+    """The ignore stack above ``root``, up to its mount root. With
     parents off a repository above still counts, so a ``.gitignore`` below
     it applies, as the ignore crate keeps its parents' ``.git`` while it
     drops their rules. Each is listed once, all of them together, so a
     file no listing names costs no read.
+
+    Where ``root`` carries on a walk that began above it, the directories
+    that walk came through are not its parents: their rules count whatever
+    the parents' setting, and only those above the walk's own root match an
+    entry by its name.
 
     Args:
         root (str): the walk's root.
@@ -412,29 +456,36 @@ async def root_stack(
             directories read for the line's other operands, so one above
             several of them is read once.
     """
-    stack = IgnoreStack(sources)
+    start = reader.walk_root(root)
     repos = sources.vcs and sources.require_git
-    if root == "/" or not (sources.parents or repos):
-        return stack
-    above: list[str] = []
-    dir_ = root
-    boundary = reader.scope_root(root)
-    while dir_ not in ("/", boundary):
-        dir_ = posixpath.dirname(dir_) or "/"
-        above.append(dir_)
-    above.reverse()
+    above = (
+        _dirs_above(start, reader.scope_root(root))
+        if sources.parents or repos
+        else []
+    )
+    walked = _dirs_above(root, start) if sources.vcs or sources.dot else []
     held = {} if held is None else held
     for dir_ in above:
         if dir_ not in held:
             held[dir_] = asyncio.ensure_future(
                 _parent_rules(dir_, sources, reader)
             )
-    for rules in await asyncio.gather(*(held[dir_] for dir_ in above)):
+    parents, passed = await asyncio.gather(
+        asyncio.gather(*(held[dir_] for dir_ in above)),
+        asyncio.gather(
+            *(_listed_rules(dir_, sources, reader) for dir_ in walked)
+        ),
+    )
+    stack = IgnoreStack(sources)
+    for rules in parents:
         if rules is not None:
             stack = stack.within(rules)
-    if not sources.parents_by_name:
-        return stack
-    return IgnoreStack(sources, stack.layers, len(stack.layers), root)
+    if sources.parents_by_name:
+        stack = IgnoreStack(sources, stack.layers, len(stack.layers), start)
+    for rules in passed:
+        if rules is not None:
+            stack = stack.within(rules)
+    return stack
 
 
 def ignore_errors(rules: DirRules, shown: str, custom: str | None) -> str:
@@ -482,6 +533,7 @@ async def walk_haystacks(
     visit: Callable[[str], bool] | None = None,
     logical_root: str | None = None,
     stack: IgnoreStack | None = None,
+    whole: Callable[[str], bool] | None = None,
 ) -> AsyncIterator[Haystack]:
     """The files a walk of one directory operand searches, in walk order.
 
@@ -518,12 +570,15 @@ async def walk_haystacks(
         notes (list[str] | None): collects ripgrep's word on a walked
             directory's ignore-file line that does not compile, which
             leaves the exit status alone; None logs it. A directory above
-            the operand reports its own into ``warnings``, an error.
+            the operand reports its own into ``warnings``, an error, unless
+            the walk carries on one that has reported them.
         operand_index (int | None): index of this walk's operand.
         visit (Callable | None): whether to enter an effective path in this walk.
         logical_root (str | None): the root's spelling before link resolution.
         stack (IgnoreStack | None): the ignore files above the root, when
             they are read already.
+        whole (Callable | None): whether a directory the walk keeps is one
+            entry, handed over instead of entered; None enters every one.
     """
     if visit is not None and not visit(root):
         return
@@ -543,10 +598,12 @@ async def walk_haystacks(
         notes,
         operand_index,
         visit,
+        whole,
     )
     if stack is None and ignore is not None:
         stack = await root_stack(root, *ignore)
-    if stack is not None:
+    starts = ignore is None or ignore[1].walk_root(root) == root
+    if stack is not None and starts:
         for layer in reversed(stack.layers):
             said = ignore_errors(layer, layer.dir, stack.sources.custom)
             if said and (warnings is None or f"rg: {said}" not in warnings):
@@ -589,6 +646,7 @@ class _Walker:
             ignore-file lines that do not compile; None logs them.
         operand_index (int | None): index of this walk's operand.
         visit (Callable | None): whether to enter an effective path in this walk.
+        whole (Callable | None): whether a kept directory is one entry.
     """
 
     readdir_fn: AsyncReaddirFn
@@ -606,6 +664,7 @@ class _Walker:
     notes: list[str] | None = None
     operand_index: int | None = None
     visit: Callable[[str], bool] | None = None
+    whole: Callable[[str], bool] | None = None
 
     async def rules(
         self,
@@ -754,7 +813,9 @@ class _Walker:
             if is_dir:
                 if self.boundary is not None and self.boundary(child):
                     continue
-                if self.walk.admits(candidate, name, True, files):
+                if not self.walk.admits(candidate, name, True, files):
+                    continue
+                if self.whole is None or not self.whole(child):
                     yield self.below(
                         child,
                         base,
@@ -765,17 +826,19 @@ class _Walker:
                         rules,
                         logical,
                     )
-            elif s.type is FileType.FILE and self.walk.admits_file(
+                    continue
+            elif s.type is not FileType.FILE or not self.walk.admits_file(
                 candidate, name, s, files, child
             ):
-                yield Haystack(
-                    child,
-                    shown,
-                    s,
-                    resolver=resolver,
-                    operand_index=self.operand_index,
-                    logical=ruled if logical is not None else None,
-                )
+                continue
+            yield Haystack(
+                child,
+                shown,
+                s,
+                resolver=resolver,
+                operand_index=self.operand_index,
+                logical=ruled if logical is not None else None,
+            )
 
     async def through(
         self,

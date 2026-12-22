@@ -61,6 +61,7 @@ from mirage.commands.spec.constants import (
 from mirage.commands.spec.flag_view import FlagView, spread_operands
 from mirage.commands.spec.standard import standard_request
 from mirage.commands.spec.types import CommandSpec
+from mirage.commands.spec.usage import failure_exit_code
 from mirage.context import current_caller
 from mirage.context.session_context import (
     ENOENT_REASON,
@@ -1756,7 +1757,7 @@ async def handle_command(
             )
     except (MountCommandUnsupported, MountCommandAmbiguous) as exc:
         err = encode_text(f"{exc}\n")
-        return _failed(cmd_str, 1, err)
+        return _failed(cmd_str, failure_exit_code(cmd_name), err)
     if mount is None:
         return (
             None,

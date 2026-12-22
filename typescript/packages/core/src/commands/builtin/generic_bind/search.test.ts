@@ -1459,3 +1459,32 @@ it.each([
     await ws.close()
   }
 })
+
+it('rg asks the index for a subtree beside a nested mount', async () => {
+  const parent = new SearchRAM({ lines: null })
+  for (const dir of ['/other', '/skip', '/team']) parent.store.dirs.add(dir)
+  for (const [key, data] of Object.entries({
+    '/.ignore': 'other/gone.txt\nskip/\n',
+    '/other/gone.txt': 'needle\n',
+    '/other/kept.txt': 'needle\n',
+    '/other/plain.txt': 'nothing\n',
+    '/skip/s.txt': 'needle\n',
+  }))
+    parent.store.files.set(key, ENC.encode(data))
+  const child = new RAMVFS()
+  child.store.files.set('/z.txt', ENC.encode('needle\n'))
+  const ws = new Workspace({ '/db': parent, '/db/team/old': child })
+  try {
+    const result = await ws.shell('rg -l needle /db')
+    expect([DEC.decode(result.stdout), DEC.decode(result.stderr), result.exitCode]).toEqual([
+      '/db/other/kept.txt\n/db/team/old/z.txt\n',
+      '',
+      0,
+    ])
+    expect(parent.asked).toEqual([['needle', false]])
+    expect(parent.reads).not.toContain('other/plain.txt')
+    expect(parent.reads).not.toContain('skip/s.txt')
+  } finally {
+    await ws.close()
+  }
+})

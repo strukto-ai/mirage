@@ -16,7 +16,7 @@ import type { CommandFnResult } from '../../../commands/config.ts'
 import { currentCaller } from '../../../context/session_context.ts'
 import { UsageError } from '../../../commands/errors.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
-import { readFailExitCode } from '../../../commands/spec/usage.ts'
+import { failureExitCode, readFailExitCode } from '../../../commands/spec/usage.ts'
 import { errorVirtualPath, fsStrerror } from '../../../errors/fs.ts'
 import { closedStdinLine, formatFsError } from '../../../errors/render.ts'
 import { CommandTimeoutError, GlobLimitError } from '../../../errors/types.ts'
@@ -135,7 +135,10 @@ export function argumentListTooLong(command: string, reason: string): Uint8Array
 function mountFailure(name: string, paths: readonly PathSpec[], err: unknown): Failure {
   if (err instanceof GlobLimitError)
     return [null, argumentListTooLong(name, err.message), CANNOT_EXECUTE_STATUS]
-  if (err instanceof StreamRefusal) return [err.output, formatFsError(name, err, paths), err.status]
+  if (err instanceof StreamRefusal) {
+    const code = Math.max(err.status, failureExitCode(name))
+    return [err.output, formatFsError(name, err, paths), code]
+  }
   const code = err instanceof UsageError ? err.exitCode : readFailExitCode(name, err)
   return [null, formatFsError(name, err, paths), code]
 }

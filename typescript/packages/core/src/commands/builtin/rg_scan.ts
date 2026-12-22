@@ -113,12 +113,12 @@ export class WalkFilter {
 }
 
 /**
- * One input rg searches: its virtual path (`-` for stdin), the path rg
- * prints for it, its stat when the walk read one (the time sorts read it),
- * the operand itself when it was named on the line, which a stream read
- * takes, and the dispatcher a file the walk reached through a link is read
- * through, since the link may lead onto a mount the operand's backend
- * cannot read.
+ * One input rg searches, a file or a directory a walk hands over whole: its
+ * virtual path (`-` for stdin), the path rg prints for it, its stat when the
+ * walk read one (the time sorts read it), the operand itself when it was named
+ * on the line, which a stream read takes, and the dispatcher a file the walk
+ * reached through a link is read through, since the link may lead onto a mount
+ * the operand's backend cannot read.
  */
 export interface Haystack {
   operandIndex?: number | undefined
@@ -182,6 +182,11 @@ function byName(a: string, b: string): number {
 export interface IgnoreReader {
   /** The highest directory to check for parent ignores. */
   scopeRoot(path: string): string
+  /**
+   * The operand whose walk reached `path`: the directory itself for a walk that
+   * starts there, one above it for a run that carries on another walk.
+   */
+  walkRoot(path: string): string
   read(path: string): Promise<Uint8Array | null>
   names(dir: string): Promise<ReadonlySet<string> | null>
 }
@@ -222,6 +227,20 @@ export async function dirRules(
 }
 
 /**
+ * The rules of one directory a walk came through before the run that carries it
+ * on, null when it holds none or cannot be listed. Mirrors Python's
+ * _listed_rules.
+ */
+async function listedRules(
+  dir: string,
+  sources: IgnoreSources,
+  reader: IgnoreReader,
+): Promise<DirRules | null> {
+  const names = await reader.names(dir)
+  return names === null ? null : dirRules(dir, names, sources, reader)
+}
+
+/**
  * The rules of one directory above a walk's root, null when it holds none or
  * cannot be listed. With parents off only a repository counts. Mirrors
  * Python's _parent_rules.
@@ -231,22 +250,35 @@ async function parentRules(
   sources: IgnoreSources,
   reader: IgnoreReader,
 ): Promise<DirRules | null> {
+  if (sources.parents) return listedRules(dir, sources, reader)
   const names = await reader.names(dir)
-  if (names === null) return null
-  if (sources.parents) return dirRules(dir, names, sources, reader)
-  return names.has(GIT_DIR)
+  return names?.has(GIT_DIR) === true
     ? { dir, hasGit: true, custom: null, dot: null, git: null, exclude: null }
     : null
 }
 
+// The directories above `dir`, from `top` down to its parent.
+function dirsAbove(dir: string, top: string): string[] {
+  const above: string[] = []
+  while (dir !== '/' && dir !== top) {
+    dir = dir.slice(0, dir.lastIndexOf('/')) || '/'
+    above.push(dir)
+  }
+  return above.reverse()
+}
+
 /**
- * The parent ignore stack for `root`, up to its mount root. With
+ * The ignore stack above `root`, up to its mount root. With
  * parents off a repository above still counts, so a `.gitignore` below it
  * applies, as the ignore crate keeps its parents' `.git` while it drops
  * their rules. Each is listed once, all of them together, so a file no
  * listing names costs no read. `held` keeps the directories read for the
- * line's other operands, so one above several of them is read once. Mirrors
- * Python's root_stack.
+ * line's other operands, so one above several of them is read once.
+ *
+ * Where `root` carries on a walk that began above it, the directories that
+ * walk came through are not its parents: their rules count whatever the
+ * parents' setting, and only those above the walk's own root match an entry
+ * by its name. Mirrors Python's root_stack.
  */
 export async function rootStack(
   root: string,
@@ -254,26 +286,26 @@ export async function rootStack(
   reader: IgnoreReader,
   held = new Map<string, Promise<DirRules | null>>(),
 ): Promise<IgnoreStack> {
-  let stack = new IgnoreStack(sources)
+  const start = reader.walkRoot(root)
   const repos = sources.vcs && sources.requireGit
-  if (root === '/' || !(sources.parents || repos)) return stack
-  const above: string[] = []
-  const boundary = reader.scopeRoot(root)
-  for (let dir = root; dir !== '/' && dir !== boundary;) {
-    dir = dir.slice(0, dir.lastIndexOf('/')) || '/'
-    above.push(dir)
-  }
-  above.reverse()
-  const found = above.map((dir) => {
-    const rules = held.get(dir) ?? parentRules(dir, sources, reader)
-    held.set(dir, rules)
-    return rules
-  })
-  for (const rules of await Promise.all(found)) {
-    if (rules !== null) stack = stack.within(rules)
-  }
-  if (!sources.parentsByName) return stack
-  return new IgnoreStack(sources, stack.layers, stack.layers.length, root)
+  const above = sources.parents || repos ? dirsAbove(start, reader.scopeRoot(root)) : []
+  const walked = sources.vcs || sources.dot ? dirsAbove(root, start) : []
+  const [parents, passed] = await Promise.all([
+    Promise.all(
+      above.map((dir) => {
+        const rules = held.get(dir) ?? parentRules(dir, sources, reader)
+        held.set(dir, rules)
+        return rules
+      }),
+    ),
+    Promise.all(walked.map((dir) => listedRules(dir, sources, reader))),
+  ])
+  let stack = new IgnoreStack(sources)
+  for (const rules of parents) if (rules !== null) stack = stack.within(rules)
+  if (sources.parentsByName)
+    stack = new IgnoreStack(sources, stack.layers, stack.layers.length, start)
+  for (const rules of passed) if (rules !== null) stack = stack.within(rules)
+  return stack
 }
 
 /**
@@ -328,8 +360,10 @@ export function onOtherMount(rootOf: MountRoot, home: string, path: string): boo
  * in ripgrep's words and skipped. `notes` collects ripgrep's word on a
  * walked directory's ignore-file line that does not compile, which leaves the
  * exit status alone (null logs it); a directory above the operand reports its
- * own into `warnings`, an error. `stack` holds the ignore files above the root,
- * when they are read already. Mirrors Python's walk_haystacks.
+ * own into `warnings`, an error, unless the walk carries on one that has
+ * reported them. `stack` holds the ignore files above the root, when they are
+ * read already. `whole` is whether a directory the walk keeps is one entry,
+ * handed over instead of entered. Mirrors Python's walk_haystacks.
  */
 export async function* walkHaystacks(
   readdirFn: AsyncReaddirFn,
@@ -350,6 +384,7 @@ export async function* walkHaystacks(
   visit?: (path: string) => boolean,
   logicalRoot?: string,
   stack: IgnoreStack | null = null,
+  whole?: (path: string) => boolean,
 ): AsyncGenerator<Haystack> {
   if (visit?.(root) === false) return
   const walker = new Walker(
@@ -368,10 +403,12 @@ export async function* walkHaystacks(
     notes,
     operandIndex,
     visit,
+    whole,
   )
   if (stack === null && ignore !== null)
     stack = await rootStack(root, ignore.sources, ignore.reader)
-  if (stack !== null) {
+  const starts = ignore === null || ignore.reader.walkRoot(root) === root
+  if (stack !== null && starts) {
     for (const layer of [...stack.layers].reverse()) {
       const said = ignoreErrors(layer, layer.dir, stack.sources.custom)
       if (said !== '' && !(warnings ?? []).includes(`rg: ${said}`)) walker.warn(`rg: ${said}`)
@@ -411,6 +448,7 @@ class Walker {
     readonly notes: string[] | null = null,
     readonly operandIndex?: number,
     readonly visit?: (path: string) => boolean,
+    readonly whole?: (path: string) => boolean,
   ) {}
 
   // `stack` with `here`'s own ignore files on top, read when its listing
@@ -514,7 +552,8 @@ class Walker {
       const files = rules?.verdict(ruled, isDir) ?? Verdict.NONE
       if (isDir) {
         if (this.boundary?.(child) === true) continue
-        if (this.walk.admits(candidate, name, true, files)) {
+        if (!this.walk.admits(candidate, name, true, files)) continue
+        if (this.whole?.(child) !== true) {
           yield this.below(
             child,
             base,
@@ -525,20 +564,22 @@ class Walker {
             rules,
             logical,
           )
+          continue
         }
       } else if (
-        s.type === FileType.FILE &&
-        this.walk.admitsFile(candidate, name, s, files, child)
+        s.type !== FileType.FILE ||
+        !this.walk.admitsFile(candidate, name, s, files, child)
       ) {
-        yield {
-          virtual: child,
-          shown,
-          stat: s,
-          spec: null,
-          resolver,
-          operandIndex: this.operandIndex,
-          logical: logical === null ? undefined : ruled,
-        }
+        continue
+      }
+      yield {
+        virtual: child,
+        shown,
+        stat: s,
+        spec: null,
+        resolver,
+        operandIndex: this.operandIndex,
+        logical: logical === null ? undefined : ruled,
       }
     }
   }

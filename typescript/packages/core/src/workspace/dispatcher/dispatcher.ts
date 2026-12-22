@@ -2435,15 +2435,22 @@ export class Dispatcher {
         : null
     let ran: Awaited<ReturnType<typeof this.callBackend>>
     try {
-      const [answer, records] = await commandRecords(
-        async (mine) =>
-          [
-            await (call.fresh
-              ? this.freshCall(call, mount, vfs, scope, mode)
-              : this.callBackend(call, mount, vfs, scope, mode)),
-            mine,
-          ] as const,
-      )
+      const [answer, records] = await commandRecords(async (mine) => {
+        const run = () =>
+          call.fresh
+            ? this.freshCall(call, mount, vfs, scope, mode)
+            : this.callBackend(call, mount, vfs, scope, mode)
+        const result = call.direct
+          ? await bindCaller(
+              {
+                ...currentCaller(),
+                listingRead: { direct: true, path: call.path.virtual, reused: false },
+              },
+              run,
+            )
+          : await run()
+        return [result, mine] as const
+      })
       ran = answer
       if (call.readRecords.length === 0) call.readRecords = records
     } catch (err) {

@@ -20,6 +20,7 @@ from mirage.commands.spec.builtin_specs import SPECS
 from mirage.commands.spec.constants import (
     BZIP2_FAMILY,
     COMPARE_PROGRAMS,
+    FAILURE_EXIT,
     GZIP_WRAPPERS,
     IN_ORDER_OPERANDS,
     NOT_GETOPT_LONG,
@@ -63,6 +64,15 @@ def usage_exit_code(cmd_name: str, builtin: bool = True) -> int:
             like any other custom command.
     """
     return USAGE_EXIT.get(cmd_name, 1) if builtin else 1
+
+
+def failure_exit_code(cmd_name: str) -> int:
+    """Exit code of a failure that has no number of its own.
+
+    Args:
+        cmd_name (str): command name.
+    """
+    return FAILURE_EXIT.get(cmd_name, 1)
 
 
 def operand_exit_code(cmd_name: str) -> int:
@@ -121,7 +131,7 @@ def read_fail_exit_code(cmd_name: str, exc: BaseException) -> int:
         exc (BaseException): the error it hit.
     """
     if not isinstance(exc, _READ_FAIL_ERRORS):
-        return 1
+        return failure_exit_code(cmd_name)
     return _read_fail_code(cmd_name, isinstance(exc, IsADirectoryError))
 
 

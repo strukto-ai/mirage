@@ -23,7 +23,7 @@ from typing import Any
 from mirage.accessor.base import Accessor
 from mirage.commands.config import CommandFnResult, Context
 from mirage.commands.errors import UsageError
-from mirage.commands.spec.usage import read_fail_exit_code
+from mirage.commands.spec.usage import failure_exit_code, read_fail_exit_code
 from mirage.concurrency.limiter import run_blocking
 from mirage.errors.fs import error_virtual_path, fs_strerror
 from mirage.errors.render import closed_stdin_line, format_fs_error
@@ -124,7 +124,8 @@ def _mount_failure(
             CANNOT_EXECUTE_STATUS,
         )
     if isinstance(exc, StreamRefusal):
-        return exc.output, format_fs_error(name, exc, paths), exc.status
+        code = max(exc.status, failure_exit_code(name))
+        return exc.output, format_fs_error(name, exc, paths), code
     code = (
         exc.exit_code
         if isinstance(exc, UsageError)

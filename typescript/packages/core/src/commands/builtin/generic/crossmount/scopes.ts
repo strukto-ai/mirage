@@ -106,7 +106,9 @@ export function crossesOwners(
  * Expand directories that reach mount boundaries or need per-file routing.
  * Listings come through the dispatcher so shadowed entries stay hidden.
  * `known` is what a stat of `path` itself, not following a link, already
- * answered (the row, or the error it met), so it is not asked again. */
+ * answered (the row, or the error it met), so it is not asked again.
+ * `descend` is the command's own walk of an operand that has to be split, in
+ * place of listing it here. */
 export async function* ownedScopes(
   path: PathSpec,
   dispatch: DispatchFn,
@@ -120,6 +122,7 @@ export async function* ownedScopes(
   linkNames?: LinkNames,
   followedRoot?: string,
   known?: FileStat | Error,
+  descend?: (path: PathSpec) => AsyncIterable<OwnedScope>,
 ): AsyncIterable<OwnedScope> {
   if (path.walkError !== null || isStdin(path)) {
     yield { path, walked }
@@ -173,6 +176,10 @@ export async function* ownedScopes(
           ? { chargeWalkFile: budget.fileCharge(target) }
           : {}),
       }
+      return
+    }
+    if (descend !== undefined) {
+      yield* descend(path)
       return
     }
     entries = (await dispatch('readdir', path))[0] as string[]

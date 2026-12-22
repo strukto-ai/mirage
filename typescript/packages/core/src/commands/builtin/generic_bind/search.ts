@@ -1169,6 +1169,15 @@ export async function searchBinding(
   return result
 }
 
+/** Whether the walk a run over the mount at `root` belongs to began on that
+ * mount, so no mount above it holds ignore files for the run. Mirrors Python's
+ * `_walk_starts_on`. */
+function walkStartsOn(ctx: Context, root: string | undefined): boolean {
+  if (ctx.walkRoot === undefined || ctx.vfs === undefined) return true
+  const home = ctx.vfs.mountOf(ctx.walkRoot)
+  return home === null || home === root
+}
+
 /** The names of the files whose lines rg's walk leaves folders out by. Mirrors
  * Python's `_rule_files`. */
 function ruleFiles(f: GrepFlags | RgFlags): ReadonlySet<string> {
@@ -1485,7 +1494,7 @@ async function searchInputs(
     grep === null || (grepTree && !redirected) ? independentScopes(dirs, links) : new Set<string>()
   const excluded = excludedBy(mounts)
   // An ancestor mount can contribute ignore rules outside this cursor.
-  const localRules = grep !== null || ctx.scopeRoot === undefined || ctx.scopeRoot === root?.virtual
+  const localRules = grep !== null || walkStartsOn(ctx, root?.virtual)
   const batches = canGroup
     ? await searchBatches(
         files,

@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { SessionState } from '../workspace/session/session.ts'
+import { ListingBodies } from '../accessor/responses.ts'
 import { Dispatcher } from '../workspace/dispatcher/dispatcher.ts'
 import { Workspace } from '../workspace/workspace/workspace.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
@@ -152,6 +153,98 @@ it.each([false, true])(
     await Promise.all([a, b])
     expect(await caches[0].isFresh(path.virtual, 'first-token')).toBe(true)
     expect(await caches[1].isFresh(path.virtual, 'other-token')).toBe(true)
+  },
+)
+
+it.each(['eager', 'stream'])(
+  'a listing hit leaves an overlapping provider fill on another path cacheable (%s)',
+  async (kind) => {
+    const cache = new RAMFileCacheStore()
+    const manager = new CacheManager(
+      cache,
+      null,
+      '/data/',
+      true,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      false,
+      true,
+    )
+    const bodies = new ListingBodies()
+    const pathA = PathSpec.fromStrPath('/data/a', 'a')
+    const pathB = PathSpec.fromStrPath('/data/b', 'b')
+    const listed = new Uint8Array([1])
+    const live = new Uint8Array([2])
+    const read = async (path: PathSpec, fetch: () => Promise<Uint8Array>): Promise<Uint8Array> => {
+      if (kind === 'eager') return manager.fill(path, fetch)
+      async function* source(): AsyncGenerator<Uint8Array> {
+        yield await fetch()
+      }
+      const [stream] = await manager.fillStream(path, () =>
+        Promise.resolve([source(), []] as const),
+      )
+      return materialize(stream)
+    }
+    await commandScope(async () => {
+      bodies.collector()('a', listed)
+      const [started, markStarted] = gate()
+      const [held, release] = gate()
+      const other = read(pathB, async () => {
+        markStarted()
+        await held
+        return live
+      })
+      try {
+        await started
+        // A bounded read skips the shared fill and has no tracker of its own.
+        expect(bodies.find('a', pathA)).toEqual(listed)
+        const a = await read(pathA, () => Promise.resolve(bodies.find('a', pathA) ?? live))
+        expect(a).toEqual(listed)
+      } finally {
+        release()
+        expect(await other).toEqual(live)
+      }
+    })
+    expect(await cache.exists(pathA.virtual)).toBe(false)
+    expect(await cache.get(pathB.virtual)).toEqual(live)
+  },
+)
+
+it.each([
+  { other: { direct: true }, reuse: false },
+  { other: { direct: false, path: '/data/a' }, reuse: false },
+  { other: { direct: true, path: '/data/a' }, reuse: false },
+  { other: { direct: true, path: '/data/b' }, reuse: true },
+])(
+  'only reuses a listing with an unambiguous browser read ($other)',
+  async ({ other: competing, reuse }) => {
+    const bodies = new ListingBodies()
+    const path = PathSpec.fromStrPath('/data/a', 'a')
+    const listed = new Uint8Array([1])
+    await commandScope(async () => {
+      bodies.collector()('a', listed)
+      const caller = currentCaller()
+      const active = { direct: false, path: path.virtual, reused: false }
+      const other = { ...competing, reused: false }
+      const [held, release] = gate()
+      const pending = bindCaller({ ...caller, listingRead: other }, () => held)
+      try {
+        const found = await bindCaller({ ...caller, listingRead: active }, () =>
+          Promise.resolve(bodies.find('a', path)),
+        )
+        expect(found).toEqual(reuse ? listed : undefined)
+        expect(active.reused).toBe(reuse)
+        expect(other.reused).toBe(false)
+      } finally {
+        release()
+        await pending
+      }
+      expect(bodies.find('a', path)).toEqual(listed)
+    })
   },
 )
 

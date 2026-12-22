@@ -41,7 +41,7 @@ async function readChat(
   await guardDay(accessor, match, path.virtual)
   const channelId = dayChannelId(path, entry, parent)
   const day = match.slots.day ?? ''
-  const body = accessor.bodies.find(`${channelId}/${day}`)
+  const body = accessor.bodies.find(`${channelId}/${day}`, path)
   if (body !== undefined) return body
   return refusalsDenied(path, () => getHistoryJsonl(accessor, channelId, day))
 }

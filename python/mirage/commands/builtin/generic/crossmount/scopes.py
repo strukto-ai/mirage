@@ -152,6 +152,8 @@ async def owned_scopes(
     link_names: LinkNames | None = None,
     followed_root: str | None = None,
     stat: FileStat | OSError | None = None,
+    descend: Callable[[PathSpec], AsyncGenerator[OwnedScope, None]]
+    | None = None,
 ) -> AsyncGenerator[OwnedScope, None]:
     """Yield maximal scopes with one owner, without reading file contents.
 
@@ -175,6 +177,8 @@ async def owned_scopes(
         stat (FileStat | OSError | None): what a stat of ``path`` itself,
             not following a link, already answered, so it is not asked
             again; None to ask.
+        descend (Callable | None): the command's own walk of an operand
+            that has to be split, in place of listing it here.
     """
     if path.walk_error is not None or is_stdin(path):
         yield OwnedScope(path, walked)
@@ -242,6 +246,11 @@ async def owned_scopes(
                 resolve_hint=hint,
                 charge_walk_file=charge_file,
             )
+            return
+        if descend is not None:
+            async with aclosing(descend(path)) as below:
+                async for scope in below:
+                    yield scope
             return
         entries, _ = await dispatch("readdir", path)
     except FS_ERRORS as exc:

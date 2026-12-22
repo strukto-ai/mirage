@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fakeredis.aioredis import FakeRedis
 
+from mirage.accessor.responses import ListingBodies
 from mirage.cache.context import publish_read, read_versioned
 from mirage.cache.file.io import mutation_lock
 from mirage.cache.file.ram import RAMFileCacheStore
@@ -1270,6 +1271,41 @@ async def test_concurrent_cold_fills_of_one_file_share_one_fetch():
     assert await cache.get("/data/a") == b"payload"
 
 
+def _listing_manager() -> tuple[
+    CacheManager, RAMFileCacheStore, ListingBodies
+]:
+    cache, index = _stores()
+    manager = CacheManager(cache, index, "/data/", True, listing_bodies=True)
+    return manager, cache, ListingBodies()
+
+
+@pytest.mark.asyncio
+async def test_listing_fill_leaves_waiting_reader_to_fetch_and_cache_live_bytes():
+    manager, cache, bodies = _listing_manager()
+    path = _spec("/data/a")
+    ready, release = asyncio.Event(), asyncio.Event()
+
+    async def listed():
+        async with command_scope():
+            bodies.collector()("a", b"listed")
+            body = bodies.find("a")
+            ready.set()
+            await release.wait()
+            return body
+
+    async def live():
+        assert await cache.get(path.virtual) is None
+        return b"live"
+
+    owner = asyncio.create_task(manager.fill(path, listed))
+    await ready.wait()
+    waiter = asyncio.create_task(manager.fill(path, live))
+    release.set()
+    assert await owner == b"listed"
+    assert await waiter == b"live"
+    assert await cache.get(path.virtual) == b"live"
+
+
 @pytest.mark.asyncio
 async def test_a_joined_fill_carries_the_token_its_fetch_kept():
     manager = CacheManager(
@@ -1514,6 +1550,65 @@ def _stream_manager(budget: int | None = None) -> CacheManager:
         "/data/",
         True,
     )
+
+
+def test_failed_stream_setup_releases_fill_order():
+    manager, _, _ = _listing_manager()
+    with patch(
+        "mirage.cache.manager.StreamFlight",
+        side_effect=RuntimeError("setup failed"),
+    ):
+        with pytest.raises(RuntimeError, match="setup failed"):
+            manager.fill_stream(_spec("/data/a"), _Chunks(b"live").open)
+    assert not manager._orders
+    assert not manager._streams
+
+
+@pytest.mark.asyncio
+async def test_listing_stream_is_private_even_when_pulled_after_the_command():
+    manager, cache, bodies = _listing_manager()
+    path = _spec("/data/a")
+
+    async def listed() -> AsyncIterator[bytes]:
+        body = bodies.find("a")
+        assert body is not None
+        yield body
+
+    async with command_scope():
+        bodies.collector()("a", b"listed")
+        owner, _, _ = manager.fill_stream(path, lambda: (listed(), []))
+
+    reader, _, joined = manager.fill_stream(path, _Chunks(b"live").open)
+    assert not joined
+    assert await _drain(reader) == b"live"
+    assert await _drain(owner) == b"listed"
+    assert await cache.get(path.virtual) == b"live"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("from_listing", [False, True], ids=["live", "listed"])
+async def test_private_streams_keep_the_newest_live_read(from_listing):
+    manager, cache, bodies = _listing_manager()
+    path = _spec("/data/a")
+
+    async def newer() -> AsyncIterator[bytes]:
+        body = bodies.find("a")
+        yield body if body is not None else b"new"
+
+    async with command_scope():
+        first, _, _ = manager.fill_stream(path, _Chunks(b"old").open)
+        if from_listing:
+            bodies.collector()("a", b"listed")
+        second, _, joined = manager.fill_stream(path, lambda: (newer(), []))
+        assert not joined
+        assert await _drain(second) == (b"listed" if from_listing else b"new")
+        assert await cache.get(path.virtual) == (
+            None if from_listing else b"new"
+        )
+        assert await _drain(first) == b"old"
+        assert await cache.get(path.virtual) == (
+            b"old" if from_listing else b"new"
+        )
 
 
 @pytest.mark.asyncio

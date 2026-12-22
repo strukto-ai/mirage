@@ -82,11 +82,13 @@ class Context:
             runs its code, and what policy lets that code start and load.
         find (FindExpr | None): find's expression, read once by mirage-rs
             for the whole line; ``find`` reads it in place of its words.
-        scope_root (str | None): The root of the mount a cross-mount
-            search's operand is on, for a run over one of the mounts
-            nested in it: that run looks for parent ignore files up to
-            here, not up to its own mount's root. None for a run that
-            starts its own walk.
+        walk_root (str | None): The operand of a cross-mount search
+            whose walk this run carries on over one part of its tree: the
+            directories from here down to the run's own operand are
+            ones that walk came through, so their ignore files govern the
+            run, and it looks for parent ignore files up to the root of
+            the mount this operand is on. None for a run that starts its
+            own walk.
         charge_walk_read (WalkCharge | None): Accounts for a delegated
             directory read, with its scope, local limit and reads so far.
     """
@@ -106,7 +108,7 @@ class Context:
     ids: IdSource = field(default_factory=SystemIdSource)
     find: FindExpr | None = None
     cli_name: str | None = None
-    scope_root: str | None = None
+    walk_root: str | None = None
     charge_walk_read: WalkCharge | None = None
 
 

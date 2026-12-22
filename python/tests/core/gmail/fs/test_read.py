@@ -18,6 +18,8 @@ import pytest
 import pytest_asyncio
 
 from mirage.accessor.gmail import GmailAccessor
+from mirage.cache.file.config import CacheConfig
+from mirage.cache.index.scope import command_scope
 from mirage.core.gmail.fs.read import read
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -99,17 +101,64 @@ async def test_a_cold_read_lists_its_way_to_the_message(mailbox, accessor):
 
 
 @pytest.mark.asyncio
-async def test_a_cold_cat_fetches_the_listed_message_once(mailbox):
+@pytest.mark.parametrize("cached", [False, True])
+async def test_a_cold_cat_reuses_the_listing_without_filling_the_file_cache(
+    mailbox,
+    cached,
+):
     msg = await mailbox.message(
         "Hello", "content", date="Mon, 27 Apr 2026 00:00:00 +0000"
     )
     await mailbox.run.record_requests()
-    with Workspace({"/gmail": GmailVFS(mailbox.config(GmailConfig))}) as ws:
-        result = await ws.shell(
-            f"cat /gmail/INBOX/2026-04-27/Hello__{msg}.gmail.json"
-        )
+    path = f"/gmail/INBOX/2026-04-27/Hello__{msg}.gmail.json"
+    with Workspace(
+        {"/gmail": GmailVFS(mailbox.config(GmailConfig))},
+        cache=CacheConfig() if cached else None,
+    ) as ws:
+        result = await ws.shell(f"cat {path}")
         assert json.loads(await result.stdout_str())["body_text"] == "content"
         assert len(await mailbox.asked("GET", MESSAGE)) == 1
+        assert not await ws.cache.exists(path)
+
+        await mailbox.modify(msg, add=("STARRED",))
+        later = await ws.shell(f"cat {path}")
+        assert "STARRED" in json.loads(await later.stdout_str())["labels"]
+        assert len(await mailbox.asked("GET", MESSAGE)) == 2
+        assert await ws.cache.exists(path) is cached
+
+
+@pytest.mark.asyncio
+async def test_direct_reads_bypass_bodies_listed_in_the_same_command(mailbox):
+    msg = await mailbox.message(
+        "Hello", "content", date="Mon, 27 Apr 2026 00:00:00 +0000"
+    )
+    await mailbox.run.record_requests()
+    path = PathSpec.from_str_path(
+        f"/gmail/INBOX/2026-04-27/Hello__{msg}.gmail.json"
+    )
+    with Workspace(
+        {"/gmail": GmailVFS(mailbox.config(GmailConfig))}, cache=CacheConfig()
+    ) as ws:
+        async with command_scope():
+            await ws.dispatch(
+                "readdir", PathSpec.from_str_path("/gmail/INBOX")
+            )
+            listed, _ = await ws.dispatch("read", path)
+            assert "STARRED" not in json.loads(listed)["labels"]
+            assert len(await mailbox.asked("GET", MESSAGE)) == 1
+            assert not await ws.cache.exists(path.virtual)
+
+            await mailbox.modify(msg, add=("STARRED",))
+            body, _ = await ws.dispatch("read", path, direct=True)
+            assert "STARRED" in json.loads(body)["labels"]
+            window, _ = await ws.dispatch("read", path, size=5, direct=True)
+            assert window == body[:5]
+            stream, _ = await ws.dispatch(
+                "read", path, stream=True, direct=True
+            )
+            assert b"".join([chunk async for chunk in stream]) == body
+            assert len(await mailbox.asked("GET", MESSAGE)) == 4
+            assert not await ws.cache.exists(path.virtual)
 
 
 @pytest.mark.asyncio

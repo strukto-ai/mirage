@@ -90,6 +90,7 @@ import { isStdin, stdinStream } from '../utils/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { globLevel } from '../../../utils/glob_walk.ts'
 import { gnuBasename } from '../../../utils/path.ts'
+import { underPath } from '../../../utils/key_prefix.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
@@ -435,17 +436,34 @@ export async function ignoreRules(
   return new IgnoreRules(lines)
 }
 
+/**
+ * What mirage's own rg answers with, so a search composed of several runs can
+ * tell when none had a file to search. Settled, as the status is, once the
+ * output drains.
+ */
+export class RgResult extends IOResult {
+  /**
+   * Whether the run searched a file. An index that named none and spared the
+   * listing counts as a search.
+   */
+  searchedFiles = true
+}
+
 // Read ignore files through the dispatcher and bound parent discovery.
 // Mirrors Python's _DispatchReader.
 class DispatchReader implements IgnoreReader {
   constructor(
     private readonly vfs: Files,
-    private readonly top: string | undefined,
+    private readonly start: string | undefined,
     private readonly retainedRead: SearchInputs['retainedRead'],
   ) {}
 
   scopeRoot(path: string): string {
-    return this.top ?? this.vfs.mountOf(path) ?? '/'
+    return this.vfs.mountOf(this.walkRoot(path)) ?? this.vfs.mountOf(path) ?? '/'
+  }
+
+  walkRoot(path: string): string {
+    return this.start !== undefined && underPath(path, this.start) ? this.start : path
   }
 
   async read(path: string): Promise<Uint8Array | null> {
@@ -478,14 +496,16 @@ class DispatchReader implements IgnoreReader {
 
 /**
  * How a walk reads the ignore files it meets, null without the session's files.
+ * `walkRoot` is the operand whose walk a run carries on, absent for a run that
+ * starts its own.
  * Mirrors Python's ignore_reader.
  */
 export function ignoreReader(
   vfs: Files | undefined,
-  top?: string,
+  walkRoot?: string,
   retainedRead?: SearchInputs['retainedRead'],
 ): IgnoreReader | null {
-  return vfs === undefined ? null : new DispatchReader(vfs, top, retainedRead)
+  return vfs === undefined ? null : new DispatchReader(vfs, walkRoot, retainedRead)
 }
 
 // Whether -g, --iglob, -t or -T filter the files a walk searches.
@@ -698,7 +718,7 @@ export async function rgGeneric(
         boundary,
         linkResolver(ctx),
         stopped,
-        ignoreReader(ctx.vfs, ctx.scopeRoot, retainedRead),
+        ignoreReader(ctx.vfs, ctx.walkRoot, retainedRead),
         notes,
         {
           operandReaddir: readdirFn,
@@ -711,9 +731,9 @@ export async function rgGeneric(
       )
     // Whether the walk has a file to search, asked where an index answer that
     // named none stood in for the listing.
-    const holdsFiles = async (): Promise<boolean> => {
-      if (unpruned === undefined) return false
-      const [listAll, statAll] = unpruned
+    const holdsFiles = async ([listAll, statAll]: NonNullable<
+      SearchInputs['unpruned']
+    >): Promise<boolean> => {
       const every = filesFound(
         (path) => listAll(toPathspec(path)),
         mountParentStat((path: string) => statAll(toPathspec(path)), mounts),
@@ -732,7 +752,7 @@ export async function rgGeneric(
       for await (const h of found) listed.push(h)
       found = replay(sortHaystacks(listed, f))
     }
-    const io = new IOResult({ closedStdout: { stderr: new Uint8Array(), exitCode: null } })
+    const io = new RgResult({ closedStdout: { stderr: new Uint8Array(), exitCode: null } })
     const out =
       pat === null
         ? listFiles(found, f, warnings, io, notes)
@@ -751,7 +771,7 @@ export async function rgGeneric(
               ctx.signal,
               ctx.shell,
               notes,
-              holdsFiles,
+              unpruned === undefined ? undefined : holdsFiles.bind(null, unpruned),
             ),
           )
     return owned(pat, [out, io])
@@ -860,7 +880,7 @@ async function searchSingle(
   }
   const name = printedPath(operandName(p), f)
   const label = (f.withFilename || f.vimgrep) && !f.noFilename ? name : null
-  const io = new IOResult({
+  const io = new RgResult({
     exitCode: 1,
     closedStdout: { stderr: new Uint8Array(), exitCode: null },
   })
@@ -1276,7 +1296,7 @@ async function* searchAll(
   // The session's working directory, which --pre-glob's globs are rooted at.
   cwd: string,
   // Receives the exit status and the warnings, however the output ends.
-  io: IOResult,
+  io: RgResult,
   // Collects each directory whose walk a read stopped at its mount's
   // `walkLimit`.
   stopped: Set<string>,
@@ -1471,6 +1491,7 @@ async function* searchAll(
       if (!f.noMessages) shown.push(NOTHING_SEARCHED)
       code = 2
     }
+    io.searchedFiles = searched > 0 || holdsFiles !== undefined
     io.exitCode = code
     if (shown.length > 0) io.stderr = concat([await materialize(io.stderr), formatRecords(shown)])
   }
