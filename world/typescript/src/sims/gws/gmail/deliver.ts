@@ -47,13 +47,21 @@ interface Recipient {
 
 // A header's value without its quoted names and comments, which nest.
 function unquoted(value: string): string {
-  let bare = value.replace(/\\./g, '').replace(/"[^"]*"/g, '')
-  while (/\([^()]*\)/.test(bare)) bare = bare.replace(/\([^()]*\)/g, '')
+  let bare = ''
+  let depth = 0
+  let quoted = false
+  for (const char of value.replace(/\\./g, '')) {
+    if (char === '"' && depth === 0) quoted = !quoted
+    else if (quoted) continue
+    else if (char === '(') depth += 1
+    else if (char === ')' && depth > 0) depth -= 1
+    else if (depth === 0) bare += char
+  }
   return bare
 }
 
 function addressesIn(value: string): string[] {
-  return value.match(/[^\s<>,;:()]+@[^\s<>,;:()]+/g) ?? []
+  return value.split(/[\s<>,;:()]+/).filter((word) => /.@./.test(word))
 }
 
 function sendersOf(mail: ParsedMessage): string[] {
@@ -63,7 +71,7 @@ function sendersOf(mail: ParsedMessage): string[] {
 // The addresses of a header, each repeat of it read, without the names beside them.
 function namedBy(mail: ParsedMessage, field: string): string[] {
   return gmailHeaders(mail, field).flatMap((value) =>
-    addressesIn(unquoted(value).replace(/[^<>,;:]*</g, '<')),
+    addressesIn(unquoted(value).replace(/(?<=^|[<>,;:])[^<>,;:]*</g, '<')),
   )
 }
 
@@ -124,7 +132,8 @@ function threadIn(st: GwsState, box: Mailbox, mail: GmailMessage): string | unde
   const owner = box.address ?? st.defaultAccount().emailAddress
   const drafts = new Set([...box.drafts.values()].map((draft) => draft.messageId))
   return [...box.messages.values()]
-    .filter((msg) => !drafts.has(msg.id) && subjectOf(msg) === subject)
+    .filter((msg) => !msg.labelIds.includes('DRAFT') && !drafts.has(msg.id))
+    .filter((msg) => subjectOf(msg) === subject)
     .filter(
       (msg) =>
         shares(idsIn(msg, ['Message-ID', ...ANSWERING]), named) ||

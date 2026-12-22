@@ -3658,6 +3658,7 @@ async function testMailboxes(): Promise<void> {
     const later = await send(teresa, { To: 'out@else.test', ...twice })
     const unsent = { message: { raw: raw({ To: carlos, ...twice }) } }
     await as(teresa, 'POST', `${box}/drafts`, unsent)
+    await as(teresa, 'POST', `${box}/messages`, { ...unsent.message, labelIds: ['DRAFT'] })
     await send(carlos, { To: teresa, ...twice })
     const joined = await newest(teresa)
     assert.equal(joined.threadId, later.threadId, 'the newest thread wins, never a draft')
@@ -3687,7 +3688,7 @@ async function testMailboxes(): Promise<void> {
       await send(carlos, { To: nobody, Subject: 'Typo' })
       assert.equal(head(await newest(carlos), 'x-failed-recipients'), nobody)
     }
-    const forms = `Eve (${dan}) <${eve}>; team: ${teresa} (\\) ${dan} (T (W))), ${dan} <${brook}>;`
+    const forms = `Eve (${dan}) <${eve}>; team: ${teresa} (6" \\) (T (W)) ${dan}), ${dan} <${brook}> (6");`
     const formed = await send(carlos, { To: forms, Subject: 'Forms' })
     for (const who of [eve, teresa, brook]) {
       assert.equal(head(await newest(who), 'subject'), 'Forms', who)
@@ -3822,6 +3823,10 @@ async function testMailboxes(): Promise<void> {
       method: 'DELETE',
     })
     assert.equal(system.status, 200, await system.text())
+    const renamed = { labels: [{ id: 'INBOX', mailbox: eve, name: 'Mine', type: 'user' }] }
+    assert.equal((await add(renamed)).status, 200)
+    const fixed = (await as(eve, 'GET', `${box}/labels/INBOX`)).body
+    assert.deepEqual([fixed.name, fixed.type], ['INBOX', 'system'], 'a row cannot rename it')
     assert.deepEqual(await insert(nameless, integ, ['INBOX']), ['INBOX'])
     await send(teresa, { To: integ, Subject: 'Unlabelled' })
     const placed = labels(await newest(nameless, 'in:inbox'))

@@ -17,6 +17,7 @@ import type { JsonValue } from '../../../engine/index.ts'
 import { isObj } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
 import type { Db } from './client.ts'
+import { SYSTEM_LABELS } from './constants.ts'
 import type * as Model from './rows.ts'
 import type { Mailbox } from './mailbox.ts'
 import { DEFAULT_CALENDAR_TZ, GwsState } from './state.ts'
@@ -346,7 +347,10 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
     })
   }
   for (const row of labels) {
-    ownerOf(st, row.mailbox).labels.set(row.id, { id: row.id, name: row.name, type: row.type })
+    const box = ownerOf(st, row.mailbox)
+    // A declared person's system labels are built in, whatever a row calls them.
+    if (box.address !== null && SYSTEM_LABELS.includes(row.id)) continue
+    box.labels.set(row.id, { id: row.id, name: row.name, type: row.type })
   }
 
   const headersOf = groupBy(headers, (r) => r.messageId)
