@@ -403,6 +403,8 @@ async function lifecycle(at: string): Promise<void> {
       [3, null, null, null],
     ],
   )
+  await move('st_web_prog')
+  eq('and none is left without a state', await move(null), [3, null, null, null])
   await move('st_web_done')
   await put('iss_life', { title: 'Renamed', estimate: 5 })
   eq('an update sets the estimate alone', await read('iss_life'), [5, null, now, null])

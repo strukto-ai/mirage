@@ -511,7 +511,8 @@ function timesIn(ctx: Parameters<Op>[0], stateId: string | null, at: string, hel
     )?.type ?? ''
   const startedAt = held?.startedAt ?? (type === 'started' ? at : null)
   return {
-    startedAt: ['triage', 'backlog', 'unstarted'].includes(type) ? null : startedAt,
+    startedAt:
+      stateId === null || ['triage', 'backlog', 'unstarted'].includes(type) ? null : startedAt,
     completedAt: type === 'completed' ? (held?.completedAt ?? at) : null,
     canceledAt: ['canceled', 'duplicate'].includes(type) ? (held?.canceledAt ?? at) : null,
   }
