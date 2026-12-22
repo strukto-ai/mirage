@@ -182,6 +182,12 @@ def _empty_folders(count: int) -> dict[str, FileStat]:
     }
 
 
+def _below(folder: str, rows: dict[str, FileStat]) -> dict[str, FileStat]:
+    return {folder: FileStat(name=folder.rpartition("/")[2], type=DIR)} | {
+        f"{folder}/{name}": row for name, row in rows.items()
+    }
+
+
 _IGNORE = {".ignore": FileStat(name=".ignore", type=FILE)}
 
 
@@ -202,13 +208,20 @@ def _skips_cache(folder: str) -> bool:
         # beside or below it is read no further than that either.
         (_IGNORE | _files("a", 9000), frozenset({".ignore"}), 5),
         (
+            # A folder's own file says nothing of the ones beside it,
             _files("a", 9000)
-            | {"b": FileStat(name="b", type=DIR)}
-            # Another folder's file says nothing of the ones beside it.
-            | {f"b/{name}": row for name, row in _IGNORE.items()}
-            | _files("c", 9000),
+            | _below("b", _IGNORE | _files("x", 5))
+            | _files("c", 9000)
+            | _below("d", _below("a", _IGNORE) | _files("b", 9000)),
             frozenset({".ignore"}),
             None,
+        ),
+        (
+            # and holds for each one below it, however deep.
+            _below("d", _files("a", 900) | _below("b", _IGNORE))
+            | _below("d/b", _files("x", 4000) | _files("y", 9000)),
+            frozenset({".ignore"}),
+            10,
         ),
         # Many small folders are not one large one.
         (_IGNORE | _empty_folders(9000), frozenset({".ignore"}), None),

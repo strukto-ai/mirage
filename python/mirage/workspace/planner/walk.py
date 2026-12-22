@@ -1043,7 +1043,8 @@ def paged_subtrees(
         rows: dict[str, FileStat] = {}
         passed = {"": False}
         over = files = unsure = 0
-        above = ruled = ruled_from(base[:-1])
+        # The outermost folder known to hold a rule file, while in it.
+        scope = "" if ruled_from(base[:-1]) else None
         whole = False
         child = None
         try:
@@ -1060,14 +1061,18 @@ def paged_subtrees(
                             folder.rpartition("/")[0], False
                         ) or skips(base + folder)
                     over += passed[folder]
-                    top = rel.partition("/")[0]
-                    if top != child:
-                        child, unsure, ruled = top, 0, above
+                    if scope is not None and not rel.startswith(scope):
+                        scope = None
                     if name in rules:
                         ruling.add((base + folder).rstrip("/"))
-                        ruled = True
-                        above = above or not folder
-                    unsure += ruled
+                        if scope is None:
+                            scope, child = folder and folder + "/", None
+                    if scope is None:
+                        continue
+                    top = rel[len(scope) :].partition("/")[0]
+                    if top != child:
+                        child, unsure = top, 0
+                    unsure += 1
                     if unsure > WALK_ROWS:
                         return None
                 if (

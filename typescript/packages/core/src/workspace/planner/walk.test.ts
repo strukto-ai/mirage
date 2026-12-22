@@ -131,6 +131,13 @@ function filled(folder: string, count: number): [string, FileStat][] {
   ]
 }
 
+function below(folder: string, rows: [string, FileStat][]): [string, FileStat][] {
+  return [
+    [folder, new FileStat({ name: folder.slice(folder.lastIndexOf('/') + 1), type: DIR })],
+    ...rows.map(([name, row]): [string, FileStat] => [`${folder}/${name}`, row]),
+  ]
+}
+
 function emptyFolders(count: number): [string, FileStat][] {
   return Array.from({ length: count }, (_, n) => {
     const name = `d${String(n).padStart(4, '0')}`
@@ -157,12 +164,21 @@ describe('pagedSubtrees', () => {
       "not for another folder's ignore file",
       [
         ...filled('a', 9000),
-        ['b', new FileStat({ name: 'b', type: DIR })],
-        ['b/.ignore', ignore],
+        ...below('b', [['.ignore', ignore], ...filled('x', 5)]),
         ...filled('c', 9000),
+        ...below('d', [...below('a', [['.ignore', ignore]]), ...filled('b', 9000)]),
       ],
       ['.ignore'],
       null,
+    ],
+    [
+      'past WALK_ROWS of a folder deep beside one',
+      [
+        ...below('d', [...filled('a', 900), ...below('b', [['.ignore', ignore]])]),
+        ...below('d/b', [...filled('x', 4000), ...filled('y', 9000)]).slice(1),
+      ],
+      ['.ignore'],
+      10,
     ],
     ['not for many small folders', [['.ignore', ignore], ...emptyFolders(9000)], ['.ignore'], null],
   ])('gives up in folders the walk passes over: %s', async (_name, entries, rules, pages) => {
@@ -245,6 +261,19 @@ describe('pagedSubtrees', () => {
       expect(await pagedSubtrees(mount.readTree, mount.walkTree, skipsCache)(at('/m'))).toBeNull()
       expect([mount.closed, mount.whole]).toEqual([1, []])
     }
+  })
+
+  it('gives up quietly when the stream fails to close', async () => {
+    const rows = filled('.cache', 9000)
+    const batches: AsyncIterable<[string, FileStat][]> = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.resolve({ done: false, value: rows }),
+        return: () => Promise.reject(new Error('close failed')),
+      }),
+    }
+    const mount = new Pages(new Map())
+    const read = pagedSubtrees(mount.readTree, () => Promise.resolve(batches), skipsCache)
+    expect(await read(at('/m'))).toBeNull()
   })
 
   it('reads a subtree with no pages, with links or bounded whole', async () => {

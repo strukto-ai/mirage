@@ -887,13 +887,16 @@ export function pagedSubtrees(
     let over = 0
     let files = 0
     let unsure = 0
-    let above = ruledFrom(base.slice(0, -1))
-    let ruled = above
+    // The outermost folder known to hold a rule file, while in it.
+    let scope = ruledFrom(base.slice(0, -1)) ? '' : null
     let whole = false
     let child: string | undefined
+    const iterator = batches[Symbol.asyncIterator]()
     try {
-      for await (const batch of batches) {
-        for (const [rel, row] of batch) {
+      for (;;) {
+        const step = await iterator.next()
+        if (step.done === true) break
+        for (const [rel, row] of step.value) {
           if (rel === '') {
             whole = true
             continue
@@ -909,18 +912,21 @@ export function pagedSubtrees(
             passed.set(folder, out)
           }
           if (out) over++
-          const top = rel.split('/', 1)[0]
+          if (scope !== null && !rel.startsWith(scope)) scope = null
+          if (rules.has(rel.slice(slash + 1))) {
+            ruling.add(rstripSlash(base + folder))
+            if (scope === null) {
+              scope = folder && folder + '/'
+              child = undefined
+            }
+          }
+          if (scope === null) continue
+          const top = rel.slice(scope.length).split('/', 1)[0]
           if (top !== child) {
             child = top
             unsure = 0
-            ruled = above
           }
-          if (rules.has(rel.slice(slash + 1))) {
-            ruling.add(rstripSlash(base + folder))
-            ruled = true
-            above ||= folder === ''
-          }
-          if (ruled && ++unsure > WALK_ROWS) return null
+          if (++unsure > WALK_ROWS) return null
         }
         if (over > WALK_ROWS || files > (limit ?? Infinity) || rows.size > held) return null
       }
@@ -935,6 +941,8 @@ export function pagedSubtrees(
         throw err
       logger.debug?.(`no paged read of ${path.virtual}`, err)
       return null
+    } finally {
+      await closeQuietly(iterator)
     }
     if (whole || rows.size === 0) return whole ? rows : null
     rows.clear()
