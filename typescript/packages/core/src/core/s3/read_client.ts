@@ -41,14 +41,15 @@ function sendShared(client: S3SendClient): S3SendClient['send'] {
 
 /**
  * Whether a mount's reads may share connections. Not where they go through
- * agents or URLs of the host's own, nor to a directory bucket, whose session
- * the SDK renews in the background, past the read and the mount's close.
+ * agents or URLs of the host's own, nor to a directory bucket or an access
+ * point of one, whose session the SDK renews in the background, past the read
+ * and the mount's close.
  */
 function sharesConnections(config: S3Config): boolean {
   return (
     config.presignedUrlProvider === undefined &&
     config.httpAgentProvider === undefined &&
-    !config.bucket.endsWith('--x-s3')
+    !/--xa?-s3$/.test(config.bucket)
   )
 }
 

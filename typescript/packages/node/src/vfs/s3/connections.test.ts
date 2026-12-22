@@ -323,9 +323,12 @@ describe('S3 connections', () => {
     await accessor.close()
   })
 
-  it('shares none to a directory bucket', async () => {
+  it.each([
+    ['a directory bucket', 'b--use1-az4--x-s3'],
+    ['an access point of one', 'ap--use1-az4--xa-s3'],
+  ])('shares none to %s', async (_, bucket) => {
     vi.stubEnv('AWS_S3_DISABLE_EXPRESS_SESSION_AUTH', 'true')
-    const accessor = new S3Accessor({ ...config, bucket: 'b--use1-az4--x-s3' })
+    const accessor = new S3Accessor({ ...config, bucket })
     expect(await text(accessor)).toBe(BODY)
     expect(await text(accessor)).toBe(BODY)
     expect(s3.opened).toBe(2)
