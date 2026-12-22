@@ -242,13 +242,19 @@ Mirage lists one folder at a time when it cannot tell which folder comes next,
 as in `ls -Rt` and `tree -r`, or when the command may skip some, as in
 `find -prune` and `du --exclude`.
 
-If your backend can fetch multiple directory listings in one request,
-return them together using `DirListing.seeds`. `find -maxdepth` hands
-`readdir` the levels below the folder it can still use, as
-`options.remaining_depth` (`options.remainingDepth`), 1 for the children
-alone. Seed each folder whose children fall within that depth, keyed by
-its path below the listed folder, and the walk lists none of them again:
-`find /notes -maxdepth 2 -type d` is then one `readdir`.
+`find -maxdepth` passes `options.remaining_depth` (`options.remainingDepth`)
+to `readdir`. A value of 1 means only immediate children are useful. At 2,
+a [database mount](/home/setup/vfs/new#connect-a-database)
+can fetch one extra level and return it in `DirListing.seeds`.
+
+For `/notes`, use the relative key `guides` for the complete listing of
+`/notes/guides`, including files even for `-type d`. Use an empty list only
+for a known empty folder. Omit partial pages and filtered results.
+`partial` applies only to the requested folder.
+
+Seeds save calls while the metadata index can reuse them. With zero index
+TTL, expect ordinary listings. A cached parent may skip `readdir` entirely,
+so always handle a request for a child on its own.
 
 <Accordion title="What if the directory is too large?">
   `limit` (`handed.limit`) is one past the remaining

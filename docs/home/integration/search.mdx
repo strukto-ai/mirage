@@ -349,7 +349,9 @@ may require a full read.
 
 Searches count files checked. Listings count directories too.
 The default is 1,000, or 5,000 on GitHub and 10,000 on disk, RAM, OPFS
-and SQL. Set `0` to block walks or `-1` for no limit.
+and SQL. Set `0` to stop at the first
+entry that counts toward the limit, or `-1` for no limit. A command may
+still list folders before it stops.
 
 This caps `grep` at 100 files per directory operand.
 
@@ -411,16 +413,49 @@ mounts:
 
 ### `search_limit`
 
-Set `walk_limit = 0` and `search_limit = 500` (`walkLimit`, `searchLimit`)
-to allow 500 indexed candidates while blocking scans like `grep -rv` and
-`find`. Named files stay readable.
+Run either [SQLite example](/home/setup/vfs/new#run-the-example) from
+the repository root. Pass `--limits` to try both settings.
 
-Indexed searches inherit `walk_limit` by default. An explicit, finite
-`search_limit` caps indexed candidates even when the command or `@all`
-allows a larger or unlimited walk. A smaller explicit command limit still
-applies. For example, with `search_limit = 5`, a command limit of 1000
-allows five indexed files and a command limit of 2 allows two.
-On overflow, `grep` and `rg` report the limit, keep earlier output and exit 2.
+```bash
+node examples/typescript/vfs/new/database_vfs.ts --limits
+./python/.venv/bin/python examples/python/vfs/new/database_vfs.py --limits
+```
+
+The first four commands use `walk_limit = 0` and `search_limit = 500`
+(`walkLimit` and `searchLimit` in TypeScript).
+
+```bash
+cat /db/team/a.txt
+# Prints "invoice A". You gave cat the exact file path.
+
+rg invoice /db/team/a.txt
+# Searches just that file and prints "invoice A".
+
+find /db -maxdepth 1
+# Prints /db, then stops at the walk limit (exit 1).
+
+rg invoice /db
+# Prints both matches, then hits the walk limit (exit 2).
+# This mount still needs folder listings to finish the search.
+```
+
+The script then sets `walk_limit = 1000` and `search_limit = 1`.
+
+```bash
+rg invoice /db
+# Prints the first match, then reports the search limit (exit 2).
+
+rg -i invoice /db
+# The SQL search declines. rg scans under walk_limit instead.
+# Prints both matches (exit 0).
+```
+
+`search_limit` caps the candidates checked from an index. It does not
+limit folder listings or rows scanned by the database. On overflow,
+`grep` and `rg` keep earlier output and exit 2.
+
+By default, indexed searches inherit `walk_limit`. If you set a finite
+`search_limit`, a command or `@all` can lower it but cannot raise it.
 
 ### `before_full_walk`
 

@@ -120,8 +120,8 @@ Mount the notes and search for `mirage`.
     `path.vfs_path` (`vfsPath`) is `hello.txt`.
   - `readdir` returns a `FileStat` per child. Set `name` to the base name.
     Mirage can reuse that metadata for `stat` and `ls -l`.
-    If your backend can list multiple directories in one request, use
-    [`DirListing.seeds`](/home/integration/walks#batch-directory-listings) to avoid extra I/O.
+    If the same query lists a descendant folder in full, return its listing
+    in [`DirListing.seeds`](/home/integration/walks#batch-directory-listings) to avoid extra I/O.
   - Use the byte length of `read` for `FileStat.size`. Leave it unset when unknown.
   - To describe the mount to agents, pass `vfs_md` (`vfsMd`) to the base
     constructor. See [VFS.md](/home/setup/vfs-md).
@@ -211,6 +211,40 @@ working in that directory.
 Your service defines the options and writes the output files. You can grant
 permission to run each command separately, so an agent that renders previews
 doesn't need access to the video editor.
+
+## Connect a database
+
+Put SQL in your VFS methods so builtins like `find` and `rg` can work
+[across mounts](#custom-commands-and-nested-mounts). Start with `stat`,
+`read` and `readdir`.
+
+If callers rely on custom flags, output or traversal, move them to a
+[separate command](#when-to-register-a-custom-command) first.
+Then remove the old override and test the builtin across mounts.
+
+| Try it | How the SQLite example handles it |
+| --- | --- |
+| `find /db -maxdepth 3 -type f` | [`readdir`](/home/integration/walks#batch-directory-listings) lists `/db` and `/db/team` in one query. |
+| `cat /db/team/a.txt /db/team/b.txt` | [`readMany` / `read_many`](/home/integration/lines#read_many) reads both files in one query. |
+| `rg invoice /db` | [`searchFiles` / `search_files`](/home/integration/search#search_files) finds possible matches. `rg` checks each file. |
+| `rg -i RECEIPT /db` | The SQL search is case-sensitive. It returns `null` or `None` so `rg` can find `receipt C` itself. |
+
+### Run the example
+
+Use a current source checkout and build your SDK first. Version 0.1.2
+lacks [`MissingPathError`](/home/integration/lines#confirm-a-missing-path).
+
+From the repository root, run either [TypeScript](https://github.com/strukto-ai/mirage/blob/main/examples/typescript/vfs/new/database_vfs.ts)
+with Node 24 or [Python](https://github.com/strukto-ai/mirage/blob/main/examples/python/vfs/new/database_vfs.py).
+Each script creates an in-memory database and runs all four commands.
+
+```bash
+node examples/typescript/vfs/new/database_vfs.ts
+./python/.venv/bin/python examples/python/vfs/new/database_vfs.py
+```
+
+If other apps change your data, [notify the workspace](/home/notifications)
+so it can drop stale listings.
 
 ## Optional methods
 
