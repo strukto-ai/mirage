@@ -48,6 +48,7 @@ import {
   getCurrentSession,
   hiddenRefusal,
   liveCallers,
+  liveSessions,
   bindCaller,
   sessionAccess,
   sessionVisibility,
@@ -1538,6 +1539,12 @@ export class Dispatcher {
       (METADATA_OPS.has(name) && !admitOnly) || name === 'before_full_walk' || isWarm
         ? null
         : (this.caller?.ruleGate ?? null)
+    // An unbound browser call merges overlapping sessions into a fresh
+    // visibility object. Track its contributors before the path walk awaits.
+    const levelSessions =
+      name === 'read_tree' && kwargs?.level === true && this.access === undefined
+        ? liveSessions().map((session) => [session, session.visibility] as const)
+        : null
     const call = await this.walk(
       name,
       path,
@@ -1772,12 +1779,26 @@ export class Dispatcher {
       ]
     let result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
     if (levelGeneration !== undefined && result != null) {
-      // Replacing a session profile swaps its visibility without changing
-      // the workspace policy generation. Check both on return and on reuse.
+      // A registered policy can start judging this session without a
+      // registry change. Check on return and before reusing a child.
       const vis = call.vis
-      const current = () =>
-        this.policies.generation === levelGeneration && sessionVisibility(this.access) === vis
-      if (!current()) return [null, new IOResult()]
+      const session = this.sessionId()
+      const codedOnly = call.ruleGate !== null
+      const current = async () => {
+        if (
+          (await this.policies.wantsFor('preVfs', session, codedOnly)) ||
+          (await this.policies.wantsFor('postVfs', session)) ||
+          this.policies.generation !== levelGeneration
+        )
+          return false
+        if (levelSessions === null) return this.access?.visibility === vis
+        const live = liveSessions()
+        return (
+          live.length === levelSessions.length &&
+          levelSessions.every(([owner, view], i) => live[i] === owner && owner.visibility === view)
+        )
+      }
+      if (!(await current())) return [null, new IOResult()]
       if (Array.isArray(result)) {
         const names = result.map((entry: string) => entry.slice(entry.lastIndexOf('/') + 1))
         result = new WalkRows(new Map(), current, names)

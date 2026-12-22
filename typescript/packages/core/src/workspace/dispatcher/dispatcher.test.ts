@@ -60,6 +60,7 @@ import { BaseVFS } from '../../vfs/base.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { eacces, enoent, erofs, exdev } from '../../errors/fs.ts'
 import type { Policy } from '../../policy/base.ts'
+import { SESSION_SCOPED, type SessionScopedMixin } from '../../policy/mixin.ts'
 import { type AskHandler, Outcome, Scope } from '../../policy/index.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import type { Action, VfsContext, VfsResultContext } from '../../policy/types.ts'
@@ -4352,45 +4353,67 @@ it('keeps each postVfs decision on a zero-TTL walk', async () => {
   }
 })
 
-it.each(['during', 'after'])('rechecks policy added %s a zero-TTL listing', async (when) => {
-  const seen: [string, string][] = []
-  const policy: Policy = {
-    postVfs(ctx) {
+it.each([
+  { when: 'during', registered: false, hook: 'postVfs' },
+  { when: 'after', registered: false, hook: 'postVfs' },
+  { when: 'during', registered: true, hook: 'postVfs' },
+  { when: 'after', registered: true, hook: 'postVfs' },
+  { when: 'during', registered: true, hook: 'preVfs' },
+  { when: 'after', registered: true, hook: 'preVfs' },
+])(
+  'rechecks $hook activated $when a zero-TTL listing (registered $registered)',
+  async ({ when, registered, hook }) => {
+    const seen: [string, string][] = []
+    let active = false
+    const judge = (ctx: VfsContext): Action | null => {
       if (ctx.call.name === 'readdir' || ctx.call.name === 'stat')
         seen.push([ctx.call.name, ctx.path.virtual])
       return ctx.call.name === 'stat' ? { kind: 'deny', reason: 'blocked' } : null
-    },
-  }
-  const ram = new RAMVFS()
-  ram.store.files.set('/a', ENC.encode('hello'))
-  const ws = new Workspace({ '/r': ram })
-  try {
-    if (when === 'during') {
-      const original = ram.readdir.bind(ram)
-      ram.readdir = async (path) => {
-        const rows = await original(path)
-        ram.readdir = original
-        ws.policies.add(policy)
-        return rows
-      }
     }
-    const files = ws.vfs
-    const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
-    const [readdir, stat] = treeWalk(
-      readTree,
-      (path) => files.readdir(path),
-      (path) => files.stat(path),
-      false,
-    )
-    expect(await readdir(PathSpec.fromStrPath('/r'))).toEqual(['/r/a'])
-    if (when === 'after') ws.policies.add(policy)
-    await expect(stat(PathSpec.fromStrPath('/r/a'))).rejects.toMatchObject({ code: 'EACCES' })
-    const expected = when === 'during' ? [['readdir', '/r']] : []
-    expect(seen).toEqual([...expected, ['stat', '/r/a']])
-  } finally {
-    await ws.close()
-  }
-})
+    const policy: Policy & SessionScopedMixin = {
+      [SESSION_SCOPED]: true,
+      wantsFor(method, sessionId) {
+        return Promise.resolve(active && method === hook && sessionId === ws.defaultSessionId)
+      },
+      preVfs: judge,
+      postVfs: judge,
+    }
+    const ram = new RAMVFS()
+    ram.store.files.set('/a', ENC.encode('hello'))
+    const ws = new Workspace({ '/r': ram })
+    try {
+      if (registered) ws.policies.add(policy)
+      const activate = () => {
+        active = true
+        if (!registered) ws.policies.add(policy)
+      }
+      if (when === 'during') {
+        const original = ram.readdir.bind(ram)
+        ram.readdir = async (path) => {
+          const rows = await original(path)
+          ram.readdir = original
+          activate()
+          return rows
+        }
+      }
+      const files = ws.vfs
+      const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+      const [readdir, stat] = treeWalk(
+        readTree,
+        (path) => files.readdir(path),
+        (path) => files.stat(path),
+        false,
+      )
+      expect(await readdir(PathSpec.fromStrPath('/r'))).toEqual(['/r/a'])
+      if (when === 'after') activate()
+      await expect(stat(PathSpec.fromStrPath('/r/a'))).rejects.toMatchObject({ code: 'EACCES' })
+      const expected = when === 'during' ? [['readdir', '/r']] : []
+      expect(seen).toEqual([...expected, ['stat', '/r/a']])
+    } finally {
+      await ws.close()
+    }
+  },
+)
 
 it.each([false, true])(
   'drops a zero-TTL level when its session hides a child (bound %s)',

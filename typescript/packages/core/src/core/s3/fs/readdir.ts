@@ -16,6 +16,5 @@ import { makeReaddir, makeReadTree, makeWalkTree } from '../../object_store/fs/r
 import { DRIVER } from '../driver.ts'
 
 export const readdir = makeReaddir(DRIVER)
-export const readdirForStat = makeReaddir(DRIVER, true)
 export const readTree = makeReadTree(DRIVER)
 export const walkTree = makeWalkTree(DRIVER)

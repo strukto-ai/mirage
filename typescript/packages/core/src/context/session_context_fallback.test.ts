@@ -38,6 +38,7 @@ import { expandPattern, resolveGlobWith } from '../utils/glob_walk.ts'
 import { pathVisible } from '../utils/hidden.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import type { Handed } from '../vfs/types.ts'
+import { WalkRows } from '../view/types.ts'
 import { runWithLineAbort } from '../workspace/abort.ts'
 import { EvaluationContext } from '../workspace/evaluation.ts'
 import { handleXargs as streamXargs } from '../workspace/executor/builtins/xargs/xargs.ts'
@@ -196,6 +197,37 @@ describe('a landing on the fallback storage', () => {
 })
 
 describe('session predicates on the fallback storage', () => {
+  it('reuses rows only while the visibility of overlapping sessions is unchanged', async () => {
+    const ram = new RAMVFS()
+    ram.store.files.set('/a', new TextEncoder().encode('hello'))
+    const ws = new Workspace({ '/data': ram })
+    const left = new SessionState({ sessionId: 'left' })
+    const right = new SessionState({ sessionId: 'right' })
+    try {
+      await setCurrentSession(left, async () => {
+        const rows = await setCurrentSession(right, async () => {
+          const result = await ws.dispatch('read_tree', '/data', [], {
+            level: true,
+            nofollow: true,
+          })
+          expect(result).toBeInstanceOf(WalkRows)
+          if (!(result instanceof WalkRows)) throw new Error('expected a listing')
+          expect(result.has('a')).toBe(true)
+          expect(await result.current()).toBe(true)
+          return result
+        })
+        expect(await rows.current()).toBe(false)
+        await setCurrentSession(right, async () => {
+          expect(await rows.current()).toBe(true)
+          left.visibility = { ...left.visibility, paths: { paths: ['/data/a'] } }
+          expect(await rows.current()).toBe(false)
+        })
+      })
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('a hide holds while a concurrent session shadows the newest frame', async () => {
     const hider = new SessionState({
       sessionId: 'hider',

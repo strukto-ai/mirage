@@ -973,7 +973,7 @@ def tree_walk(
                 level = await _level(read_tree, path, limit, remaining_depth)
                 levels[virtual] = level
             if level is not None and (
-                not isinstance(level[0], WalkRows) or level[0].current()
+                not isinstance(level[0], WalkRows) or await level[0].current()
             ):
                 rows, names, _ = level
                 base = virtual.rstrip("/") + "/"
@@ -997,7 +997,7 @@ def tree_walk(
         level = levels.get(folder or "/") if _answerable(path) else None
         if level is not None and name in level[0]:
             rows = level[0]
-            if not isinstance(rows, WalkRows) or rows.current():
+            if not isinstance(rows, WalkRows) or await rows.current():
                 return rows[name]
         return await stat(path, *args, **kwargs)
 

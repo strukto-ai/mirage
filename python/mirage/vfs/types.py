@@ -31,13 +31,10 @@ class ReadDirOptions:
             directory. Its immediate children are at one. At one, no
             additional descendant fetch is requested. A provider may return
             any subset of complete descendant listings as ``DirListing.seeds``.
-        stat_children (bool): the walk is requesting the metadata that
-            individual child stats would return.
     """
 
     limit: int | None = None
     remaining_depth: int = 1
-    stat_children: bool = False
 
 
 @dataclass(frozen=True, slots=True)

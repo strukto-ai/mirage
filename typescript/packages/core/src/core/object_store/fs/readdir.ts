@@ -70,10 +70,7 @@ async function probeDir<A extends Accessor, C>(
 }
 
 /** Build a prefix listing over one driver. Mirrors Python's `make_readdir`. */
-export function makeReaddir<A extends Accessor, C>(
-  driver: ObjectStoreDriver<A, C>,
-  preferObjects = false,
-): ReaddirFn<A> {
+export function makeReaddir<A extends Accessor, C>(driver: ObjectStoreDriver<A, C>): ReaddirFn<A> {
   return async function readdir(accessor, path, limit) {
     // When called from resolveGlob with a pattern (e.g. *.txt), use
     // path.directory for the listing. Direct callers (ls, ops) pass
@@ -173,10 +170,10 @@ export function makeReaddir<A extends Accessor, C>(
     }
     const rows = unique.map((key) => {
       const name = key.slice(key.lastIndexOf('/') + 1)
-      // Listings prefer prefixes. An unslashed stat prefers the
-      // exact object, whose presence the same listing proves.
-      if (dirKeys.has(key) && !(preferObjects && sizes.has(key)))
-        return new FileStat({ name, type: FileType.DIRECTORY })
+      // Store "folders" are synthetic prefixes with no object of their own,
+      // so there is no mtime or size to record. A name that is a key and a
+      // prefix both lists as the directory, as a walk enters it.
+      if (dirKeys.has(key)) return new FileStat({ name, type: FileType.DIRECTORY })
       return fileRow(name, sizes.get(key) ?? null, times.get(key), prints.get(key) ?? null)
     })
     return cut ? new DirListing({ entries: rows, partial: true }) : rows

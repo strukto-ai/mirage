@@ -61,8 +61,6 @@ export interface ReadDirOptions extends Handed {
    * descendant listings in `DirListing.seeds`.
    */
   readonly remainingDepth?: number
-  /** The walk requests the metadata individual child stats would return. */
-  readonly statChildren?: boolean
 }
 
 /**

@@ -2280,18 +2280,23 @@ class Dispatcher:
             name, kwargs, caller, call, mount, boundary, mark
         )
         if level_generation is not None and result is not None:
-            # Replacing a session profile swaps its visibility without
-            # changing the workspace policy generation. Check both on
-            # return and again before serving a child from this listing.
+            # A registered policy can start judging this session without
+            # a registry change. Check on return and before reusing a child.
             vis = call.vis
+            session_id = _session_id(caller)
+            coded_only = call.rule_gate is not None
 
-            def current() -> bool:
+            async def current() -> bool:
                 return (
-                    policies.generation == level_generation
+                    not await policies.wants_for(
+                        "pre_vfs", session_id, coded_only=coded_only
+                    )
+                    and not await policies.wants_for("post_vfs", session_id)
+                    and policies.generation == level_generation
                     and caller.visibility is vis
                 )
 
-            if not current():
+            if not await current():
                 return None, IOResult()
             if isinstance(result, list):
                 names = [entry.rsplit("/", 1)[-1] for entry in result]

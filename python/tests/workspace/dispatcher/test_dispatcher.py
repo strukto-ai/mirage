@@ -78,6 +78,7 @@ from mirage.policy import (
     VfsResultContext,
 )
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.policy.mixin import SessionScopedMixin
 from mirage.policy.types import EntryGate
 from mirage.rs.namespace import Namespace
 from mirage.types import (
@@ -3495,24 +3496,50 @@ async def test_zero_ttl_walk_keeps_each_post_vfs_decision():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("when", ["during", "after"])
-async def test_zero_ttl_walk_rechecks_policy_added_to_a_listing(when):
+@pytest.mark.parametrize(
+    "registered,hook",
+    [(False, "post_vfs"), (True, "post_vfs"), (True, "pre_vfs")],
+)
+async def test_zero_ttl_walk_rechecks_a_newly_active_policy(
+    when, registered, hook
+):
     seen = []
 
-    class JudgeStats(Policy):
-        async def post_vfs(self, ctx: VfsResultContext) -> Action | None:
+    class JudgeStats(Policy, SessionScopedMixin):
+        active = False
+
+        async def wants_for(self, method: str, session_id: str) -> bool:
+            return (
+                self.active
+                and method == hook
+                and session_id == ws.default_session_id
+            )
+
+        async def pre_vfs(self, ctx: VfsContext) -> Action | None:
             if ctx.call.name in {"readdir", "stat"}:
                 seen.append((ctx.call.name, ctx.path.virtual))
             return Deny("blocked") if ctx.call.name == "stat" else None
 
+        post_vfs = pre_vfs
+
+    policy = JudgeStats()
     ram = RAMVFS()
     ram._store.files["/a"] = b"hello"
     with Workspace({"/r": ram}) as ws:
+        if registered:
+            ws.policies.add(policy)
+
+        def activate():
+            policy.active = True
+            if not registered:
+                ws.policies.add(policy)
+
         original = ram.readdir
 
         async def listing(path: PathSpec) -> list[FileStat]:
             rows = await original(path)
             ram.readdir = original
-            ws.policies.add(JudgeStats())
+            activate()
             return rows
 
         if when == "during":
@@ -3524,7 +3551,7 @@ async def test_zero_ttl_walk_rechecks_policy_added_to_a_listing(when):
         readdir, stat = tree_walk(read_tree, files.readdir, files.stat, False)
         assert await readdir(_path("/r")) == ["/r/a"]
         if when == "after":
-            ws.policies.add(JudgeStats())
+            activate()
         with pytest.raises(PolicyDenied):
             await stat(_path("/r/a"))
     expected = [("readdir", "/r")] if when == "during" else []

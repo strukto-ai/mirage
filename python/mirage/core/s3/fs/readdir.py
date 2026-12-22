@@ -20,6 +20,5 @@ from mirage.core.object_store.fs.readdir import (
 from mirage.core.s3.driver import DRIVER
 
 readdir = make_readdir(DRIVER)
-readdir_for_stat = make_readdir(DRIVER, prefer_objects=True)
 read_tree = make_read_tree(DRIVER)
 walk_tree = make_walk_tree(DRIVER)

@@ -820,7 +820,7 @@ export function treeWalk<D, S>(
         answer = await level(readTree, path, limit, remainingDepth)
         levels.set(virtual, answer)
       }
-      if (answer != null && (!(answer[0] instanceof WalkRows) || answer[0].current())) {
+      if (answer != null && (!(answer[0] instanceof WalkRows) || (await answer[0].current()))) {
         const [rows, names] = answer
         const base = rstripSlash(virtual) + '/'
         return Array.from(names ?? rows.keys(), (name) => base + name) as D
@@ -839,10 +839,9 @@ export function treeWalk<D, S>(
     if (answerable(path)) {
       const cut = virtual.lastIndexOf('/')
       const rows = levels.get(virtual.slice(0, cut) || '/')?.[0]
-      if (rows !== undefined && (!(rows instanceof WalkRows) || rows.current())) {
-        const row = rows.get(virtual.slice(cut + 1))
-        if (row !== undefined) return row as S
-      }
+      const row = rows?.get(virtual.slice(cut + 1))
+      if (row !== undefined && (!(rows instanceof WalkRows) || (await rows.current())))
+        return row as S
     }
     return stat(path, nofollow)
   }

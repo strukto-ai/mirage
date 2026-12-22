@@ -35,7 +35,7 @@ class WalkRows(dict[str, FileStat]):
     def __init__(
         self,
         rows: dict[str, FileStat],
-        current: Callable[[], bool],
+        current: Callable[[], Awaitable[bool]],
         names: list[str] | None = None,
     ) -> None:
         super().__init__(rows)

@@ -84,15 +84,11 @@ def _late_dirs(last: str, reached: str) -> list[str]:
     return late
 
 
-def make_readdir(
-    driver: ObjectStoreDriver[A, C], *, prefer_objects: bool = False
-) -> ReaddirFn[A]:
+def make_readdir(driver: ObjectStoreDriver[A, C]) -> ReaddirFn[A]:
     """Build a prefix listing over one driver.
 
     Args:
         driver (ObjectStoreDriver): the store's native surface.
-        prefer_objects (bool): resolve a name that is both an object and
-            a prefix as an unslashed child stat would.
     """
 
     async def readdir(
@@ -198,9 +194,11 @@ def make_readdir(
         rows = []
         for key in listed:
             name = key.rsplit("/", 1)[-1]
-            # Listings prefer prefixes. An unslashed stat prefers the
-            # exact object, whose presence the same listing proves.
-            if key in dir_keys and not (prefer_objects and key in sizes):
+            if key in dir_keys:
+                # Store "folders" are synthetic prefixes with no object of
+                # their own, so there is no mtime or size to record. A
+                # name that is a key and a prefix both lists as the
+                # directory, as a walk enters it.
                 rows.append(FileStat(name=name, type=FileType.DIRECTORY))
             else:
                 rows.append(

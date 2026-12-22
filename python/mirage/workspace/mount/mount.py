@@ -2972,8 +2972,6 @@ class MountEntry:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         found: dict[str, FileStat | None] | None = None,
-        *,
-        stat_children: bool = False,
     ) -> Any:
         """Run one function with the stats it declares.
 
@@ -2991,7 +2989,6 @@ class MountEntry:
             kwargs (dict[str, Any]): its keywords, ``index`` among them.
             found (dict[str, FileStat | None] | None): the stats already
                 found for ``fn``, None to find them here.
-            stat_children (bool): list a walk's child stats.
         """
         index = kwargs["index"]
         handed = (
@@ -3001,12 +2998,7 @@ class MountEntry:
         )
         try:
             return await self._invoke(
-                name,
-                fn,
-                scope,
-                args,
-                {**kwargs, **handed},
-                stat_children=stat_children,
+                name, fn, scope, args, {**kwargs, **handed}
             )
         except FileNotFoundError as exc:
             if all(stat is None for stat in handed.values()) or (
@@ -3021,14 +3013,7 @@ class MountEntry:
             )
         await self._forget(scope, kwargs, index)
         handed = await self._handed(fn, scope, kwargs, index)
-        return await self._invoke(
-            name,
-            fn,
-            scope,
-            args,
-            {**kwargs, **handed},
-            stat_children=stat_children,
-        )
+        return await self._invoke(name, fn, scope, args, {**kwargs, **handed})
 
     async def _invoke(
         self,
@@ -3037,8 +3022,6 @@ class MountEntry:
         scope: PathSpec,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
-        *,
-        stat_children: bool = False,
     ) -> Any:
         """Call one function with the keywords it takes.
 
@@ -3048,7 +3031,6 @@ class MountEntry:
             scope (PathSpec): its path, keyed below the mount.
             args (tuple[Any, ...]): its positionals after the path.
             kwargs (dict[str, Any]): the keywords on offer.
-            stat_children (bool): list a walk's child stats.
         """
         if name == "search_files":
             kwargs = kwargs.copy()
@@ -3069,7 +3051,7 @@ class MountEntry:
             if read_depth is not None and kwargs["index"] is self.index:
                 depth = read_depth()
             passed["options"] = ReadDirOptions(
-                limit=limit, remaining_depth=depth, stat_children=stat_children
+                limit=limit, remaining_depth=depth
             )
         result = fn(scope, *args, **passed)
         if inspect.isawaitable(result):
@@ -3281,7 +3263,6 @@ class MountEntry:
                                 args,
                                 kwargs,
                                 handed,
-                                stat_children=level,
                             )
                             handed = None
                             if result is None:
