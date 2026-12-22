@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { workerWasm } from '@struktoai/mirage-core/generated/worker_wasm'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { request as httpRequest } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -129,7 +130,7 @@ export class ThreadWorker extends Worker {
     const thread = new Thread(this.options.entry, {
       env,
       ...(execArgv === undefined ? {} : { execArgv: [...execArgv] }),
-      workerData: { socket: this.socket },
+      workerData: { socket: this.socket, ...workerWasm('server') },
     })
     this.thread = thread
     thread.once('exit', (code) => {
