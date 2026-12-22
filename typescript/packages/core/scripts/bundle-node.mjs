@@ -119,11 +119,7 @@ function nodeCoreEntries() {
 
 function isMainModule(metaUrl, argv1) {
   if (!argv1) return false
-  try {
-    return realpathSync(resolve(argv1)) === realpathSync(fileURLToPath(metaUrl))
-  } catch {
-    return false
-  }
+  return realpathSync(resolve(argv1)) === realpathSync(fileURLToPath(metaUrl))
 }
 
 if (isMainModule(import.meta.url, process.argv[1])) {
