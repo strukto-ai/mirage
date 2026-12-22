@@ -12,25 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { CLI, CLIHandler, GroupedCommand, OptionalCommandRoot } from '../../types.ts'
+import { CLI, CLIHandler, GroupedCommand, OptionalCommandRoot, lazyVerb } from '../../types.ts'
 import { Argument } from '../../../spec/index.ts'
 import { argumentDest } from '../../../spec/compile.ts'
 import { CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { EmailAccessor } from '../../../../accessor/email.ts'
 import { EmailConfig } from '../../../../core/email/config.ts'
-import { attachmentDownload, attachmentList } from './attachment.ts'
-import { compose } from './compose.ts'
-import { messageDelete } from './delete.ts'
-import { flagAdd, flagRemove, flagSet } from './flag.ts'
-import { mailboxList } from './mailbox.ts'
-import { messageCopy, messageMove } from './transfer.ts'
-import { forward } from './forward.ts'
-import { listEnvelopes } from './list.ts'
-import { read } from './read.ts'
-import { reply } from './reply.ts'
-import { searchEnvelopes } from './search.ts'
-import { guarded } from './printer.ts'
-import { add, send } from './send.ts'
 
 // The himalaya program tree, tracking github.com/pimalaya/himalaya's own
 // grammar: `envelope list|search` to triage, `message read/compose/send/
@@ -385,23 +372,172 @@ export const HIMALAYA = new CLI({
     ],
   }),
   handlers: {
-    'mailbox list': new CLIHandler({ fn: guarded(mailboxList) }),
-    'flag add': new CLIHandler({ fn: guarded(flagAdd), write: true }),
-    'flag set': new CLIHandler({ fn: guarded(flagSet), write: true }),
-    'flag remove': new CLIHandler({ fn: guarded(flagRemove), write: true }),
-    'attachment list': new CLIHandler({ fn: guarded(attachmentList) }),
-    'attachment download': new CLIHandler({ fn: guarded(attachmentDownload), write: true }),
-    'message copy': new CLIHandler({ fn: guarded(messageCopy), write: true }),
-    'message move': new CLIHandler({ fn: guarded(messageMove), write: true }),
-    'message delete': new CLIHandler({ fn: guarded(messageDelete), write: true }),
-    'envelope list': new CLIHandler({ fn: guarded(listEnvelopes) }),
-    'envelope search': new CLIHandler({ fn: guarded(searchEnvelopes) }),
-    'message read': new CLIHandler({ fn: guarded(read), writeWhen: ['--seen'] }),
-    'message compose': new CLIHandler({ fn: guarded(compose), write: true }),
-    'message send': new CLIHandler({ fn: guarded(send), write: true }),
-    'message add': new CLIHandler({ fn: guarded(add), write: true }),
-    'message reply': new CLIHandler({ fn: guarded(reply), write: true }),
-    'message forward': new CLIHandler({ fn: guarded(forward), write: true }),
+    'mailbox list': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { mailboxList }] = await Promise.all([
+          import('./printer.ts'),
+          import('./mailbox.ts'),
+        ])
+        return guarded(mailboxList)
+      }),
+    }),
+    'flag add': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { flagAdd }] = await Promise.all([
+          import('./printer.ts'),
+          import('./flag.ts'),
+        ])
+        return guarded(flagAdd)
+      }),
+      write: true,
+    }),
+    'flag set': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { flagSet }] = await Promise.all([
+          import('./printer.ts'),
+          import('./flag.ts'),
+        ])
+        return guarded(flagSet)
+      }),
+      write: true,
+    }),
+    'flag remove': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { flagRemove }] = await Promise.all([
+          import('./printer.ts'),
+          import('./flag.ts'),
+        ])
+        return guarded(flagRemove)
+      }),
+      write: true,
+    }),
+    'attachment list': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { attachmentList }] = await Promise.all([
+          import('./printer.ts'),
+          import('./attachment.ts'),
+        ])
+        return guarded(attachmentList)
+      }),
+    }),
+    'attachment download': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { attachmentDownload }] = await Promise.all([
+          import('./printer.ts'),
+          import('./attachment.ts'),
+        ])
+        return guarded(attachmentDownload)
+      }),
+      write: true,
+    }),
+    'message copy': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { messageCopy }] = await Promise.all([
+          import('./printer.ts'),
+          import('./transfer.ts'),
+        ])
+        return guarded(messageCopy)
+      }),
+      write: true,
+    }),
+    'message move': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { messageMove }] = await Promise.all([
+          import('./printer.ts'),
+          import('./transfer.ts'),
+        ])
+        return guarded(messageMove)
+      }),
+      write: true,
+    }),
+    'message delete': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { messageDelete }] = await Promise.all([
+          import('./printer.ts'),
+          import('./delete.ts'),
+        ])
+        return guarded(messageDelete)
+      }),
+      write: true,
+    }),
+    'envelope list': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { listEnvelopes }] = await Promise.all([
+          import('./printer.ts'),
+          import('./list.ts'),
+        ])
+        return guarded(listEnvelopes)
+      }),
+    }),
+    'envelope search': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { searchEnvelopes }] = await Promise.all([
+          import('./printer.ts'),
+          import('./search.ts'),
+        ])
+        return guarded(searchEnvelopes)
+      }),
+    }),
+    'message read': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { read }] = await Promise.all([
+          import('./printer.ts'),
+          import('./read.ts'),
+        ])
+        return guarded(read)
+      }),
+      writeWhen: ['--seen'],
+    }),
+    'message compose': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { compose }] = await Promise.all([
+          import('./printer.ts'),
+          import('./compose.ts'),
+        ])
+        return guarded(compose)
+      }),
+      write: true,
+    }),
+    'message send': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { send }] = await Promise.all([
+          import('./printer.ts'),
+          import('./send.ts'),
+        ])
+        return guarded(send)
+      }),
+      write: true,
+    }),
+    'message add': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { add }] = await Promise.all([
+          import('./printer.ts'),
+          import('./send.ts'),
+        ])
+        return guarded(add)
+      }),
+      write: true,
+    }),
+    'message reply': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { reply }] = await Promise.all([
+          import('./printer.ts'),
+          import('./reply.ts'),
+        ])
+        return guarded(reply)
+      }),
+      write: true,
+    }),
+    'message forward': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ guarded }, { forward }] = await Promise.all([
+          import('./printer.ts'),
+          import('./forward.ts'),
+        ])
+        return guarded(forward)
+      }),
+      write: true,
+    }),
   },
   configModel: EmailConfig,
   accessor: (config) => new EmailAccessor(config as EmailConfig),

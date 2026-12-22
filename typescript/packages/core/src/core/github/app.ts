@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { createAppAuth } from '@octokit/auth-app'
+import type { createAppAuth } from '@octokit/auth-app'
 import type { Octokit } from '@octokit/core'
 import type { GitHubAppAuth } from './config.ts'
 
@@ -113,19 +113,28 @@ export function pkcs8Key(pem: string): string {
  *
  * Args:
  *   app (GitHubAppAuth): the App, its key and installation.
- *   request (Octokit['request']): an unauthenticated client on the API base.
+ *   request (() => Promise<Octokit['request']>): loads an unauthenticated
+ *     client request function on the API base on first mint.
  */
 export function appMinter(
   app: GitHubAppAuth,
-  request: Octokit['request'],
+  request: () => Promise<Octokit['request']>,
 ): () => Promise<MintedToken> {
-  const auth = createAppAuth({
-    appId: app.appId,
-    privateKey: pkcs8Key(app.privateKey),
-    installationId: app.installationId,
-    request,
-  })
+  const privateKey = pkcs8Key(app.privateKey)
+  let auth: ReturnType<typeof createAppAuth> | undefined
   return async () => {
+    if (auth === undefined) {
+      const [{ createAppAuth }, resolvedRequest] = await Promise.all([
+        import('@octokit/auth-app'),
+        request(),
+      ])
+      auth ??= createAppAuth({
+        appId: app.appId,
+        privateKey,
+        installationId: app.installationId,
+        request: resolvedRequest,
+      })
+    }
     // `refresh` skips octokit's own cache, which keeps a token 59 minutes:
     // AppTokens decides when a token is stale.
     const minted = await auth({

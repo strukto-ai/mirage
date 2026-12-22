@@ -13,13 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Argument, CommandSpec } from '../../../spec/types.ts'
-import { CLI, CLIHandler, HelpCommandRoot } from '../../types.ts'
+import { CLI, CLIHandler, HelpCommandRoot, lazyVerb } from '../../types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { findChild, nodeHelp } from '../../walk.ts'
-import { officeCatalog, officeStream, runCommand } from './run.ts'
 
 // Descriptions and argument help as OfficeCLI 1.0.161 (iOfficeAI,
 // Apache-2.0) prints them; mirage serves its .xlsx commands and reads
@@ -267,16 +266,37 @@ export const OFFICECLI = new CLI({
   }),
   handlers: {
     help: new CLIHandler({ fn: runHelp }),
-    create: new CLIHandler({ fn: runCommand, write: true }),
-    raw: new CLIHandler({ fn: runCommand }),
-    get: new CLIHandler({ fn: runCommand }),
-    query: new CLIHandler({ fn: runCommand }),
-    set: new CLIHandler({ fn: runCommand, write: true }),
-    add: new CLIHandler({ fn: runCommand, write: true }),
-    remove: new CLIHandler({ fn: runCommand, write: true }),
-    move: new CLIHandler({ fn: runCommand, write: true }),
-    swap: new CLIHandler({ fn: runCommand, write: true }),
-    batch: new CLIHandler({ fn: runCommand, write: true }),
+    create: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./run.ts')).runCommand),
+      write: true,
+    }),
+    raw: new CLIHandler({ fn: lazyVerb(async () => (await import('./run.ts')).runCommand) }),
+    get: new CLIHandler({ fn: lazyVerb(async () => (await import('./run.ts')).runCommand) }),
+    query: new CLIHandler({ fn: lazyVerb(async () => (await import('./run.ts')).runCommand) }),
+    set: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./run.ts')).runCommand),
+      write: true,
+    }),
+    add: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./run.ts')).runCommand),
+      write: true,
+    }),
+    remove: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./run.ts')).runCommand),
+      write: true,
+    }),
+    move: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./run.ts')).runCommand),
+      write: true,
+    }),
+    swap: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./run.ts')).runCommand),
+      write: true,
+    }),
+    batch: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./run.ts')).runCommand),
+      write: true,
+    }),
   },
 })
 
@@ -302,6 +322,7 @@ async function runHelp(
     if (child && child.name !== 'help')
       commands[child.name] = nodeHelp(`${name} ${child.name}`, child)
   }
+  const { officeCatalog, officeStream } = await import('./run.ts')
   const config = { name, topics: texts, json, jsonl, commands, catalog_input: true }
   return officeStream('office-help', config, [], {
     ...ctx,

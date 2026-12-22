@@ -7,8 +7,7 @@ import {
   SEARCH_SORTS,
   SEARCH_USAGE,
 } from './constants.ts'
-import { runLeaf } from './host.ts'
-import { CLIHandler } from '../../types.ts'
+import { CLIHandler, lazyVerb } from '../../types.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
 
 function usage(kind: string, name: string): readonly [string, string | null] {
@@ -83,7 +82,11 @@ export function searchHandlers(): Record<string, CLIHandler> {
     Object.keys(SEARCH_FLAGS).map((kind) => [
       `search ${kind}`,
       new CLIHandler({
-        fn: (accessor, paths, texts, ctx) => runLeaf(`search ${kind}`, accessor, paths, texts, ctx),
+        fn: lazyVerb(async () => {
+          const { runLeaf } = await import('./host.ts')
+          return (accessor, paths, texts, ctx) =>
+            runLeaf(`search ${kind}`, accessor, paths, texts, ctx)
+        }),
       }),
     ]),
   )

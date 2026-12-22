@@ -12,17 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { CLI, CLIHandler } from '../../types.ts'
+import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 import { Argument } from '../../../spec/index.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 import { HfAccountAccessor } from '../../../../accessor/hf_hub.ts'
 import { HfConfig } from '../../../../core/hf_hub/config.ts'
-import { listCmd, whoamiCmd } from './auth.ts'
-import { downloadCmd } from './download.ts'
-import { envCmd, versionCmd } from './env.ts'
-import { deleteCmd } from './files.ts'
-import { createCmd, tagCreateCmd, tagDeleteCmd, tagListCmd } from './repo.ts'
-import { uploadCmd } from './upload.ts'
 
 // Upstream `hf` is argparse, not clap, so the default UsageStyle already
 // words its refusals ("hf: error: argument ...: invalid choice: 'x'",
@@ -246,17 +240,45 @@ export const HF = new CLI({
     ],
   }),
   handlers: {
-    'auth whoami': new CLIHandler({ fn: whoamiCmd }),
-    'auth list': new CLIHandler({ fn: listCmd }),
-    'repo create': new CLIHandler({ fn: createCmd, write: true }),
-    'repo tag create': new CLIHandler({ fn: tagCreateCmd, write: true }),
-    'repo tag list': new CLIHandler({ fn: tagListCmd }),
-    'repo tag delete': new CLIHandler({ fn: tagDeleteCmd, write: true }),
-    'repo-files delete': new CLIHandler({ fn: deleteCmd, write: true }),
-    download: new CLIHandler({ fn: downloadCmd, write: true }),
-    upload: new CLIHandler({ fn: uploadCmd, write: true }),
-    env: new CLIHandler({ fn: envCmd }),
-    version: new CLIHandler({ fn: versionCmd }),
+    'auth whoami': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./auth.ts')).whoamiCmd),
+    }),
+    'auth list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./auth.ts')).listCmd),
+    }),
+    'repo create': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./repo.ts')).createCmd),
+      write: true,
+    }),
+    'repo tag create': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./repo.ts')).tagCreateCmd),
+      write: true,
+    }),
+    'repo tag list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./repo.ts')).tagListCmd),
+    }),
+    'repo tag delete': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./repo.ts')).tagDeleteCmd),
+      write: true,
+    }),
+    'repo-files delete': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./files.ts')).deleteCmd),
+      write: true,
+    }),
+    download: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./download.ts')).downloadCmd),
+      write: true,
+    }),
+    upload: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./upload.ts')).uploadCmd),
+      write: true,
+    }),
+    env: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./env.ts')).envCmd),
+    }),
+    version: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./env.ts')).versionCmd),
+    }),
   },
   configModel: HfConfig,
   accessor: (config) => new HfAccountAccessor(config as HfConfig),

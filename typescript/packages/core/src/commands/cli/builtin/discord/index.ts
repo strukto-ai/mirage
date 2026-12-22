@@ -15,21 +15,7 @@
 import { discordAccessor } from '../../../../accessor/discord.ts'
 import { DiscordConfig } from '../../../../core/discord/config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
-import { CLI, CLIHandler } from '../../types.ts'
-import { deleteVerb } from './delete.ts'
-import { edit } from './edit.ts'
-import { members } from './members.ts'
-import { poll } from './poll.ts'
-import { listPins } from './list_pins.ts'
-import { pinMessage } from './pin_message.ts'
-import { react } from './react.ts'
-import { reactions } from './reactions.ts'
-import { unpinMessage } from './unpin_message.ts'
-import { read } from './read.ts'
-import { search } from './search.ts'
-import { send } from './send.ts'
-import { serverInfo } from './server_info.ts'
-import { threadCreate } from './thread_create.ts'
+import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
 // The discord program, spelled with the OpenClaw Discord action
 // vocabulary (bare verbs: send, read, edit, delete, react, search,
@@ -166,20 +152,56 @@ export const DISCORD = new CLI({
     ],
   }),
   handlers: {
-    send: new CLIHandler({ fn: send, write: true }),
-    read: new CLIHandler({ fn: read }),
-    edit: new CLIHandler({ fn: edit, write: true }),
-    delete: new CLIHandler({ fn: deleteVerb, write: true }),
-    react: new CLIHandler({ fn: react, write: true }),
-    reactions: new CLIHandler({ fn: reactions }),
-    'pin-message': new CLIHandler({ fn: pinMessage, write: true }),
-    'unpin-message': new CLIHandler({ fn: unpinMessage, write: true }),
-    'list-pins': new CLIHandler({ fn: listPins }),
-    search: new CLIHandler({ fn: search }),
-    'thread-create': new CLIHandler({ fn: threadCreate, write: true }),
-    poll: new CLIHandler({ fn: poll, write: true }),
-    members: new CLIHandler({ fn: members }),
-    'server-info': new CLIHandler({ fn: serverInfo }),
+    send: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./send.ts')).send),
+      write: true,
+    }),
+    read: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./read.ts')).read),
+    }),
+    edit: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./edit.ts')).edit),
+      write: true,
+    }),
+    delete: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./delete.ts')).deleteVerb),
+      write: true,
+    }),
+    react: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./react.ts')).react),
+      write: true,
+    }),
+    reactions: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reactions.ts')).reactions),
+    }),
+    'pin-message': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./pin_message.ts')).pinMessage),
+      write: true,
+    }),
+    'unpin-message': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./unpin_message.ts')).unpinMessage),
+      write: true,
+    }),
+    'list-pins': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./list_pins.ts')).listPins),
+    }),
+    search: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./search.ts')).search),
+    }),
+    'thread-create': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./thread_create.ts')).threadCreate),
+      write: true,
+    }),
+    poll: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./poll.ts')).poll),
+      write: true,
+    }),
+    members: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./members.ts')).members),
+    }),
+    'server-info': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./server_info.ts')).serverInfo),
+    }),
   },
   configModel: DiscordConfig,
   accessor: discordAccessor,

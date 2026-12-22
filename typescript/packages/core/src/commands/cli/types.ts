@@ -18,6 +18,7 @@ import type { FlagFact } from '../../policy/types.ts'
 import { HOST, IN_PROCESS, SCRIPT_MACHINES } from '../../runtime/constants.ts'
 import { type ScriptSource } from '../../runtime/types.ts'
 import type { JsonValue, Limit, PathSpec } from '../../types.ts'
+import { abortable, hasAborted, makeAbortError } from '../../utils/abort.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { CommandFn } from '../config.ts'
 import { argumentDest, compileSpec } from '../spec/compile.ts'
@@ -30,6 +31,27 @@ import { CommandSpec, type CommandSpecInit, type FlagValue, type WordKind } from
 
 /** A CLI leaf takes the same arguments as a command, with the install's accessor. */
 export type CLIVerbFn<A extends Accessor = Accessor> = CommandFn<A>
+
+/**
+ * A verb whose implementation loads on its first run. Only the resolved
+ * function is cached, never an in-flight promise, so concurrent Workers
+ * requests never wait on another request's promise.
+ */
+export function lazyVerb<A extends Accessor = Accessor>(
+  load: () => Promise<CLIVerbFn<A>>,
+): CLIVerbFn<A> {
+  let verb: CLIVerbFn<A> | undefined
+  return (accessor, paths, texts, ctx) => {
+    if (verb !== undefined) return verb(accessor, paths, texts, ctx)
+    return (async () => {
+      if (hasAborted(ctx.signal)) throw makeAbortError(ctx.signal)
+      const resolved = await abortable(load(), ctx.signal)
+      verb ??= resolved
+      if (hasAborted(ctx.signal)) throw makeAbortError(ctx.signal)
+      return resolved(accessor, paths, texts, ctx)
+    })()
+  }
+}
 
 /** The accessor a CLI that reaches no service keeps, one `NOOPAccessor` per install. */
 export const noopAccessor = (config: unknown): Accessor => new NOOPAccessor(config)

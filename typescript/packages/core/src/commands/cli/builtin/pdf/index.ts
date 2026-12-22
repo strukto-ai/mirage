@@ -13,8 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
-import { CLI, CLIHandler } from '../../types.ts'
-import { runPdfinfo, runPdftotext } from './run.ts'
+import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
 export const FIRST = new Argument('-f', { metavar: 'int', help: 'First page to read (default: 1)' })
 export const LAST = new Argument('-l', {
@@ -78,7 +77,12 @@ export const PDFTOTEXT = new CLI({
       }),
     ],
   }),
-  handlers: { '': new CLIHandler({ fn: runPdftotext, write: true }) },
+  handlers: {
+    '': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./run.ts')).runPdftotext),
+      write: true,
+    }),
+  },
 })
 
 export const PDFINFO = new CLI({
@@ -103,5 +107,9 @@ export const PDFINFO = new CLI({
       }),
     ],
   }),
-  handlers: { '': new CLIHandler({ fn: runPdfinfo }) },
+  handlers: {
+    '': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./run.ts')).runPdfinfo),
+    }),
+  },
 })

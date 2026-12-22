@@ -12,10 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { Octokit } from '@octokit/core'
-import { retry } from '@octokit/plugin-retry'
-import { throttling } from '@octokit/plugin-throttling'
-import { RequestError } from '@octokit/request-error'
+import type { Octokit } from '@octokit/core'
+import type { RequestError } from '@octokit/request-error'
 import type { ApiResponse } from '../api/client.ts'
 import {
   apiRequest,
@@ -87,8 +85,6 @@ export interface GitHubTransport {
   token?(): Promise<string | null>
 }
 
-const Kit = Octokit.plugin(retry, throttling)
-
 /**
  * Octokit reads `{name}` in a url as a route-template placeholder, and a path's
  * `:name` as the legacy spelling of one, and drops either when nothing fills
@@ -134,7 +130,7 @@ export function graphqlUrl(baseUrl: string): string {
 
 export class HttpGitHubTransport implements GitHubTransport {
   readonly baseUrl: string
-  private readonly kit: InstanceType<typeof Kit>
+  private kit: Octokit | undefined
   private readonly fetcher: typeof fetch
   private readonly timeout: number | undefined
   private readonly fixedToken: string | undefined
@@ -155,10 +151,21 @@ export class HttpGitHubTransport implements GitHubTransport {
       this.appTokens = new AppTokens(opts.app)
       // Minting rides a client of its own: one through this kit would pass
       // the hook below, which asks for the token being minted.
-      const minter = new Octokit({ baseUrl: this.baseUrl, request: { fetch: this.fetcher } })
-      this.mint = appMinter(opts.app, minter.request)
+      this.mint = appMinter(opts.app, async () => {
+        const { Octokit } = await import('@octokit/core')
+        return new Octokit({ baseUrl: this.baseUrl, request: { fetch: this.fetcher } }).request
+      })
     }
-    this.kit = new Kit({
+  }
+
+  private async getKit(): Promise<Octokit> {
+    if (this.kit !== undefined) return this.kit
+    const [{ Octokit }, { retry }, { throttling }] = await Promise.all([
+      import('@octokit/core'),
+      import('@octokit/plugin-retry'),
+      import('@octokit/plugin-throttling'),
+    ])
+    const kit = new (Octokit.plugin(retry, throttling))({
       baseUrl: this.baseUrl,
       // The statuses plugin-retry leaves alone: its own list, plus 500.
       // Octokit reports a request that got no response at all as a 500, so
@@ -185,11 +192,12 @@ export class HttpGitHubTransport implements GitHubTransport {
     // 'Authorization: ...'` runs as the account the line chose; octokit's
     // own token hook overwrote it. An App's token is minted here, on the
     // first request that needs one. An anonymous transport sends none.
-    this.kit.hook.before('request', async (options) => {
+    kit.hook.before('request', async (options) => {
       if (options.headers.authorization !== undefined) return
       const token = await this.token()
       if (token !== null) options.headers.authorization = `token ${token}`
     })
+    return (this.kit ??= kit)
   }
 
   async token(): Promise<string | null> {
@@ -268,12 +276,13 @@ export class HttpGitHubTransport implements GitHubTransport {
         redirect: 'manual',
       })) as ApiResponse
     } catch (err) {
-      if (
-        err instanceof RequestError ||
-        err instanceof TypeError ||
-        (err instanceof Error && err.name === 'TimeoutError')
-      )
+      if (err instanceof TypeError || (err instanceof Error && err.name === 'TimeoutError'))
         throw new GitHubConnectionError('error connecting to uploads.github.com')
+      if (!(err instanceof GitHubApiError)) {
+        const { RequestError } = await import('@octokit/request-error')
+        if (err instanceof RequestError)
+          throw new GitHubConnectionError('error connecting to uploads.github.com')
+      }
       throw err
     }
   }
@@ -307,7 +316,7 @@ export class HttpGitHubTransport implements GitHubTransport {
     body: unknown,
     params: Record<string, string> | undefined,
     headers: Record<string, string> | undefined,
-  ): Promise<Awaited<ReturnType<InstanceType<typeof Kit>['request']>>> {
+  ): Promise<Awaited<ReturnType<Octokit['request']>>> {
     let failed: Response | undefined
     try {
       // Octokit reads loose parameters off the same object that carries
@@ -317,9 +326,10 @@ export class HttpGitHubTransport implements GitHubTransport {
       // travels as `data`, which octokit sends verbatim, so neither can
       // collide with a transport option. A call with neither sends no body
       // at all, which is what a bare DELETE has to look like on the wire.
+      const kit = await this.getKit()
       const query = new URLSearchParams(params ?? {}).toString()
       const target = path === GRAPHQL_PATH ? graphqlUrl(this.baseUrl) : path
-      return await this.kit.request({
+      return await kit.request({
         method: method.toUpperCase(),
         url:
           escapeRoute(target) + (query === '' ? '' : `${target.includes('?') ? '&' : '?'}${query}`),
@@ -336,6 +346,7 @@ export class HttpGitHubTransport implements GitHubTransport {
         ...(body === undefined ? {} : { data: body }),
       })
     } catch (err) {
+      const { RequestError } = await import('@octokit/request-error')
       if (err instanceof RequestError) {
         // Octokit composes its message as `<message> - <documentation_url>`.
         // The suffix is octokit's, not GitHub's: the service says only the

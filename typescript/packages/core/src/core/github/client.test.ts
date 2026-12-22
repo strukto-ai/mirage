@@ -147,6 +147,22 @@ describe('an anonymous transport', () => {
       'at most one of token or app; got both',
     )
   })
+
+  it('still rejects a malformed PKCS#1 private key synchronously on construction', () => {
+    const app = {
+      appId: 7,
+      privateKey:
+        '-----BEGIN RSA PRIVATE KEY-----\n!!!not-base64!!!\n-----END RSA PRIVATE KEY-----',
+      installationId: 42,
+    }
+    expect(() => new HttpGitHubTransport({ app })).toThrow()
+  })
+
+  it('initializes concurrent cold requests cleanly with a single authorization header', async () => {
+    const client = transport()
+    await Promise.all([client.get('/repos/o/r1'), client.get('/repos/o/r2')])
+    expect(SEEN.map((seen) => seen.authorization)).toEqual(['token t', 'token t'])
+  })
 })
 
 describe('raw downloads', () => {
