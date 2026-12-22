@@ -605,15 +605,7 @@ export class ReadAhead {
     // its read; a read with options of its own reads it anyway.
     const start = Math.max(run.sent, held && pending === undefined && served ? at : at + 1)
     const ahead = this.holding ? Math.min(width, run.latest || width) : width
-    // A search can still encounter errors before its next refused write.
-    // Keep pending reads, but don't speculate past a closed reader.
-    if (
-      this.kept &&
-      !this.outputPipe?.closedReader &&
-      width > 0 &&
-      start - at <= Math.max(1, ahead >> 1) &&
-      start < this.end(run)
-    ) {
+    if (this.kept && width > 0 && start - at <= Math.max(1, ahead >> 1) && start < this.end(run)) {
       const found = new Map<string, FileStat>()
       let names: string[] = []
       // An operand is read in the operands' run, so a walk never fetches one
@@ -711,6 +703,9 @@ export class ReadAhead {
     run.last = at
     const passed = [...run.warming.keys()].filter((n) => (run.at(n) ?? at) < at)
     for (const name of passed) run.warming.delete(name)
+    // A walk can still encounter errors before the next refused write.
+    // Keep pending reads, but leave further files to demand.
+    if (this.outputPipe?.closedReader) return 0
     if (hit) {
       this.width = Math.min(
         this.holding ? this.heldWidth : this.warmWidth,

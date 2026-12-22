@@ -646,13 +646,8 @@ class ReadAhead:
             run.sent, at if held and pending is None and served else at + 1
         )
         ahead = min(width, run.latest or width) if self.holding else width
-        # A search can still encounter errors before its next refused write.
-        # Keep pending reads, but don't speculate past a closed reader.
         if (
             self.kept
-            and (
-                self.output_pipe is None or not self.output_pipe.closed_reader
-            )
             and width
             and start - at <= max(1, ahead // 2)
             and start < self._end(run)
@@ -768,6 +763,10 @@ class ReadAhead:
         passed = [n for n in run.warming if cast(int, run.at(n)) < at]
         for name in passed:
             del run.warming[name]
+        # A walk can still encounter errors before the next refused write.
+        # Keep pending reads, but leave further files to demand.
+        if self.output_pipe is not None and self.output_pipe.closed_reader:
+            return 0
         if hit:
             self.width = min(
                 self.held_width if self.holding else self.warm_width,
