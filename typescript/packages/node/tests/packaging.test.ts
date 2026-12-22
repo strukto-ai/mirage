@@ -117,14 +117,12 @@ function assertValidSourceMap(mapFile: string, fileExists: (p: string) => boolea
       if (i < mappings.length && mappings[i] !== ';' && mappings[i] !== ',') {
         decodeVlq()
       }
-      expect(
-        srcIdx,
-        `${mapFile}: decoded source index ${String(srcIdx)} out of range (0..${String(parsed.sources.length - 1)})`,
-      ).toBeGreaterThanOrEqual(0)
-      expect(
-        srcIdx,
-        `${mapFile}: decoded source index ${String(srcIdx)} out of range (0..${String(parsed.sources.length - 1)})`,
-      ).toBeLessThan(parsed.sources.length)
+      // A plain check: the maps hold too many segments for an expect() each.
+      if (srcIdx < 0 || srcIdx >= parsed.sources.length) {
+        throw new Error(
+          `${mapFile}: decoded source index ${String(srcIdx)} out of range (0..${String(parsed.sources.length - 1)})`,
+        )
+      }
     }
   }
 }
