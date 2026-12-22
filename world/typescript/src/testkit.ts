@@ -68,11 +68,16 @@ export function serving(service: string, ...args: string[]): Server {
   })
 }
 
+// The seconds a server has to announce itself.
+const START_SECONDS = 20
+
 // The first `count` lines a server announces itself with. One that ends before
-// them fails with what it said on stderr.
+// them, or is not done in time and so is stopped, fails with what it said on
+// stderr.
 export async function announced(
   child: Server,
   count = 1,
+  seconds = START_SECONDS,
 ): Promise<{ lines: string[]; stderr: () => string }> {
   let err = ''
   child.stderr.setEncoding('utf8')
@@ -80,12 +85,17 @@ export async function announced(
     err += d
   })
   const closed = once(child, 'close')
+  const late = AbortSignal.timeout(seconds * 1000)
   const lines: string[] = []
-  for await (const line of createInterface({ input: child.stdout })) {
+  for await (const line of createInterface({ input: child.stdout, signal: late })) {
     lines.push(line)
     if (lines.length === count) break
   }
   if (lines.length < count) {
+    if (late.aborted) {
+      child.kill()
+      throw new Error(`server did not announce within ${String(seconds)} s\n${err}`)
+    }
     const [code] = (await closed) as [number | null]
     throw new Error(`server exited ${String(code)} before announcing\n${err}`)
   }

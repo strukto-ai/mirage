@@ -26,7 +26,10 @@ from mirage.core.linear.graphql import graphql_request
 # A faithful Linear never answers without a data object, so these hand the
 # client each malformed body directly.
 @pytest.mark.asyncio
-@pytest.mark.parametrize("body", [None, {}, {"data": []}, {"data": None}])
+@pytest.mark.parametrize(
+    "body",
+    [None, {}, {"data": []}, {"data": None}, {"data": None, "errors": None}],
+)
 async def test_invalid_graphql_response_is_a_service_error(body):
     async with LinearAccessor(LinearConfig(api_key="token")) as accessor:
         with patch(
@@ -42,6 +45,7 @@ async def test_invalid_graphql_response_is_a_service_error(body):
     ("body", "message"),
     [
         ('{"errors": [{"message": "Entity not found"}]}', "Entity not found"),
+        ('{"errors": null}', "Linear API error: HTTP 400"),
         ("<html>bad gateway</html>", "Linear API error: HTTP 400"),
     ],
 )

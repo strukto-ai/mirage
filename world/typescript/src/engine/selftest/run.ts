@@ -23,6 +23,7 @@ import { runSnapshotTests } from './snapshot.ts'
 import { runLifecycleTests } from './runs.ts'
 import { runWorldTests } from './worlds.ts'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createConnection } from 'node:net'
@@ -41,7 +42,7 @@ import * as core from '@struktoai/mirage-core/utils/slash'
 import type { JsonValue } from '../types.ts'
 import { PACKAGE, TSX } from '../../paths.ts'
 import { FIXTURES } from './sim.ts'
-import { check, eq, passed, type Sim, simOf } from '../../testkit.ts'
+import { announced, check, eq, passed, type Sim, simOf } from '../../testkit.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -633,6 +634,23 @@ async function main(): Promise<void> {
       refusedWord.includes('exited 1'),
       refusedWord === '' ? 'launched ANYWAY' : (refusedWord.split('\n')[0] ?? ''),
     )
+    const silent = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const ended = once(silent, 'close')
+    let late = ''
+    try {
+      await announced(silent, 1, 0.1)
+    } catch (err: unknown) {
+      late = (err as Error).message
+    }
+    check(
+      'a server that never announces fails the launch',
+      late.startsWith('server did not announce within 0.1 s'),
+      late,
+    )
+    await ended
+    check('and is stopped', silent.signalCode === 'SIGTERM', String(silent.signalCode))
 
     process.stdout.write('\n16. a tenant nobody seeded is refused, not crashed\n')
     // The failure this covers reached the caller as a 500 carrying whatever
