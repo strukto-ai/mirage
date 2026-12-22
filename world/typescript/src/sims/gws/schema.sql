@@ -119,6 +119,16 @@ CREATE TABLE "DriveChange" (
   PRIMARY KEY ("tenant", "seq")
 );
 
+-- Each person with a mailbox of their own, by address: mail sent to it lands
+-- there, and a key naming the person opens it. The world's own account (its
+-- primary calendar's) has one with no row. A person's mailbox has Gmail's
+-- system labels built in, so only its user labels are rows.
+CREATE TABLE "GmailUser" (
+  "tenant" TEXT NOT NULL,
+  "email" TEXT NOT NULL,
+  PRIMARY KEY ("tenant", "email")
+);
+
 -- The sim's own record of each change a request made to the mailbox, not a
 -- Gmail resource: Gmail keeps its change feed to itself and shows it only
 -- through users.history.list and the historyId it hands out. Kept in order,
@@ -134,6 +144,8 @@ CREATE TABLE "GmailChange" (
   "messageId" TEXT NOT NULL,
   "threadId" TEXT NOT NULL,
   "labelIds" TEXT NOT NULL DEFAULT '',
+  -- The GmailUser whose mailbox changed; null for the world's own account.
+  "mailbox" TEXT,
   PRIMARY KEY ("tenant", "seq")
 );
 
@@ -346,16 +358,22 @@ CREATE TABLE "Label" (
   "id" TEXT NOT NULL,
   "name" TEXT NOT NULL,
   "type" TEXT NOT NULL,
+  -- The GmailUser it is a label of; null for the world's own account.
+  "mailbox" TEXT,
   "seq" INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY ("tenant", "id")
 );
 
+-- One mailbox's copy of a mail: each recipient's is a row of its own, with
+-- its own id. A draft is in its message's mailbox.
 CREATE TABLE "Message" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,
   "threadId" TEXT NOT NULL,
   "internalDate" BIGINT NOT NULL,
   "bodyText" TEXT NOT NULL DEFAULT '',
+  -- The GmailUser whose mailbox holds it; null for the world's own account.
+  "mailbox" TEXT,
   "seq" INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY ("tenant", "id")
 );
@@ -402,7 +420,7 @@ CREATE TABLE "Attachment" (
 CREATE INDEX "Attachment_tenant_messageId_idx" ON "Attachment" ("tenant", "messageId");
 
 -- A draft holds one DRAFT-labelled message; drafts.update swaps in a new one,
--- as Gmail does, and drafts.send keeps the message and drops the draft.
+-- as Gmail does, and drafts.send drops the draft.
 CREATE TABLE "Draft" (
   "tenant" TEXT NOT NULL,
   "id" TEXT NOT NULL,

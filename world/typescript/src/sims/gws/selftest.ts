@@ -36,7 +36,8 @@ import { pdfOf, pdfText } from './drive/pdf.ts'
 import { matchesQ } from './calendar/event.ts'
 import { gmailQuery } from './gmail/query.ts'
 import type { CalendarEvent } from './store/types.ts'
-import { GwsState, SYSTEM_LABELS } from './store/state.ts'
+import { SYSTEM_LABELS } from './store/constants.ts'
+import { GwsState } from './store/state.ts'
 import { newTab, rangeValues, wholeTab, writeValues } from './sheets/grid.ts'
 import { gridData } from './sheets/spreadsheet.ts'
 import { sheetsBatchUpdate } from './sheets/batch.ts'
@@ -3025,9 +3026,13 @@ function perm(id: string): string {
   return `/drive/v3/files/doc/permissions/${id}`
 }
 
-// A key that ends in an address makes its request that person's: they see what
-// is theirs or shared with them, and change only what they may.
-async function testSharedWorld(): Promise<void> {
+type Answer = { status: number; body: Obj }
+
+// A sim whose keys name the person holding them; a `who` with no address is a key as it stands.
+async function keyedSim(): Promise<{
+  home: Awaited<ReturnType<typeof start>>
+  as: (who: string, method: string, path: string, body?: JsonValue) => Promise<Answer>
+}> {
   const pattern = '^(?<run>default):\\S+@\\S+$'
   const home = await start(
     {
@@ -3037,21 +3042,29 @@ async function testSharedWorld(): Promise<void> {
     },
     { fixtureRoot: FIXTURES },
   )
-  const [ana, ben, eve] = ['ana.ruiz@acme.test', 'ben.low@acme.test', 'eve@other.test']
   const as = async (
     who: string,
     method: string,
     path: string,
     body?: JsonValue,
-  ): Promise<{ status: number; body: Obj }> => {
+  ): Promise<Answer> => {
+    const key = who.includes('@') ? `default:${who}` : who
     const answer = await fetch(`${home.endpoint}${path}`, {
       method,
-      headers: { Authorization: `Bearer default:${who}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
     const text = await answer.text()
     return { status: answer.status, body: text === '' ? {} : (JSON.parse(text) as Obj) }
   }
+  return { home, as }
+}
+
+// A key that ends in an address makes its request that person's: they see what
+// is theirs or shared with them, and change only what they may.
+async function testSharedWorld(): Promise<void> {
+  const { home, as } = await keyedSim()
+  const [ana, ben, eve] = ['ana.ruiz@acme.test', 'ben.low@acme.test', 'eve@other.test']
   const names = async (who: string): Promise<string[]> =>
     field((await as(who, 'GET', '/drive/v3/files')).body.files, 'name').sort()
   try {
@@ -3424,8 +3437,441 @@ async function testAuthentication(): Promise<void> {
   }
 }
 
+function raw(headers: Record<string, string>, type = ''): string {
+  const lines = Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`)
+  return Buffer.from(`${lines.join('')}${type}\r\nhello\r\n`).toString('base64url')
+}
+
+function head(msg: Obj, name: string): string | undefined {
+  const all = arr(obj(msg.payload).headers).map(obj)
+  const values = all.filter((h) => String(h.name).toLowerCase() === name).map((h) => h.value)
+  assert.ok(values.length < 2, `${name} appears once`)
+  return values[0] === undefined ? undefined : String(values[0])
+}
+
+function labels(msg: Obj): string[] {
+  return arr(msg.labelIds).map(String).sort()
+}
+
+// Sending, delivery and threading are checked against what real Gmail did on 2026-12-21.
+async function testMailboxes(): Promise<void> {
+  const { home, as } = await keyedSim()
+  const [carlos, teresa, eve, dan] = ['carlos', 'teresa', 'eve', 'dan'].map(
+    (name) => `${name}@acme.test`,
+  ) as [string, string, string, string]
+  const [brook, stranger, integ] = ['b.rook@gmail.com', 'zoe@acme.test', 'integ@example.com']
+  const nameless = 'gws-integ-token'
+  const box = '/gmail/v1/users/me'
+  const add = (rows: JsonValue): Promise<Response> =>
+    fetch(`${home.endpoint}/_world/rows`, { method: 'POST', body: JSON.stringify(rows) })
+  const read = async (who: string, id: JsonValue | undefined): Promise<Obj> =>
+    (await as(who, 'GET', `${box}/messages/${String(id)}`)).body
+  const send = async (
+    who: string,
+    headers: Record<string, string>,
+    threadId?: JsonValue,
+  ): Promise<Obj> => {
+    const body = { raw: raw(headers), ...(threadId === undefined ? {} : { threadId }) }
+    const sent = await as(who, 'POST', `${box}/messages/send`, body)
+    assert.equal(sent.status, 200, JSON.stringify(sent.body))
+    return read(who, sent.body.id)
+  }
+  const find = async (who: string, q = 'in:anywhere'): Promise<Obj[]> => {
+    const listed = await as(who, 'GET', `${box}/messages?q=${encodeURIComponent(q)}`)
+    assert.equal(listed.status, 200)
+    return Promise.all(field(listed.body.messages, 'id').map((id) => read(who, id)))
+  }
+  const newest = async (who: string, q?: string): Promise<Obj> => (await find(who, q))[0] ?? {}
+  const historyId = async (who: string): Promise<JsonValue | undefined> =>
+    (await as(who, 'GET', `${box}/profile`)).body.historyId
+  const ARRIVED = ['CATEGORY_PERSONAL', 'INBOX', 'UNREAD']
+  try {
+    const time = 1_767_225_600_000
+    const loaded = await add({
+      gmailUsers: [carlos, teresa, eve, dan, brook].map((email) => ({ email })),
+      labels: [{ id: 'leases', mailbox: eve, name: 'Leases', type: 'user' }],
+      messages: [
+        { id: 'seeded', mailbox: eve, threadId: 'seeded', internalDate: time, bodyText: 'rent' },
+      ],
+      messageHeaders: [
+        { messageId: 'seeded', name: 'Subject', value: 'Rent' },
+        { messageId: 'seeded', name: 'Message-ID', value: '<seeded@acme.test>' },
+      ],
+      messageLabels: [{ messageId: 'seeded', labelId: 'leases' }],
+    })
+    assert.equal(loaded.status, 200, await loaded.text())
+    for (const who of [carlos, teresa, eve, dan, brook, stranger, integ]) {
+      const body = new URLSearchParams({ refresh_token: `default:${who}` })
+      assert.equal((await fetch(`${home.endpoint}/token`, { method: 'POST', body })).status, 200)
+    }
+
+    const refused = await as(stranger, 'GET', `${box}/profile`)
+    assert.deepEqual([refused.status, obj(refused.body.error).status], [401, 'UNAUTHENTICATED'])
+    assert.equal((await as(stranger, 'GET', '/drive/v3/files')).status, 200, 'Drive still answers')
+    const other = await as(carlos, 'GET', `/gmail/v1/users/${teresa}/messages`)
+    assert.equal(other.status, 403)
+    assert.equal(obj(other.body.error).message, `Delegation denied for ${carlos}`)
+    const own = await as(carlos, 'GET', `/gmail/v1/users/${carlos.toUpperCase()}/profile`)
+    assert.equal(own.body.emailAddress, carlos)
+    for (const [user, why] of [
+      ['carlos%2Bx@acme.test', `Delegation denied for ${carlos}`],
+      ['carlos', 'Invalid user id specified in request/Delegation denied'],
+    ] as const) {
+      const denied = await as(carlos, 'GET', `/gmail/v1/users/${user}/profile`)
+      assert.deepEqual([denied.status, obj(denied.body.error).message], [403, why])
+    }
+
+    const quiet = await historyId(dan)
+    const sent = await send(carlos, {
+      From: 'Someone Else <someone@example.org>',
+      To: `"${dan}, T" <${teresa.toUpperCase()}>, out@else.test`,
+      Cc: 'Teresa+rent@acme.test',
+      Bcc: `${eve}, hidden@else.test`,
+      Subject: 'Rent',
+      Date: 'Tue, 01 Dec 2020 09:00:00 +0000',
+      'Message-ID': '<mine@acme.test>',
+    })
+    assert.deepEqual(labels(sent), ['SENT'])
+    assert.deepEqual(await find(carlos, 'in:inbox'), [], 'a quoted name is no address')
+    assert.equal(head(sent, 'from'), `Carlos <${carlos}>`)
+    assert.equal(head(sent, 'bcc'), `${eve}, hidden@else.test`, 'the sender keeps the whole Bcc')
+    assert.notEqual(head(sent, 'message-id'), '<mine@acme.test>')
+    const at = Math.floor(Number(sent.internalDate) / 1000) * 1000
+    assert.equal(Date.parse(head(sent, 'date') ?? ''), at, 'its own Date is replaced')
+    const [got, ...more] = await find(teresa)
+    assert.ok(got !== undefined && more.length === 0, 'named twice, one copy')
+    assert.deepEqual(labels(got), ARRIVED)
+    assert.notEqual(got.id, sent.id)
+    assert.notEqual(got.threadId, sent.threadId)
+    assert.equal(head(got, 'bcc'), undefined, 'nobody else learns of a Bcc')
+    assert.equal(head(got, 'delivered-to'), 'teresa+rent@acme.test')
+    assert.equal(head(got, 'message-id'), head(sent, 'message-id'))
+    const hidden = await newest(eve, 'in:inbox')
+    assert.equal(head(hidden, 'bcc'), eve, "a Bcc'd person sees only themselves")
+    assert.deepEqual(labels(hidden), ARRIVED)
+    assert.notEqual(hidden.threadId, 'seeded', 'a subject alone joins no thread')
+    assert.equal((await find(teresa, 'deliveredto:teresa')).length, 1)
+    assert.deepEqual(await find(teresa, 'deliveredto:me'), [], 'Gmail takes no `me` here')
+    const mail = { raw: raw({ To: dan, Subject: 'Astray' }) }
+    for (const threadId of ['nowhere', String(got.threadId)]) {
+      for (const [path, body] of [
+        ['messages/send', { ...mail, threadId }],
+        ['messages', { ...mail, threadId }],
+        ['drafts', { message: { ...mail, threadId } }],
+      ] as const) {
+        const astray = await as(carlos, 'POST', `${box}/${path}`, body)
+        assert.equal(astray.status, 404, `${path} into a thread carlos does not have`)
+      }
+    }
+    assert.deepEqual(await find(carlos, 'subject:astray'), [], 'and nothing is kept')
+
+    assert.deepEqual(await find(dan), [])
+    assert.equal(await historyId(dan), quiet, "another's mail is no change to this mailbox")
+    for (const [method, path] of [
+      ['GET', 'messages'],
+      ['GET', 'threads'],
+      ['DELETE', 'messages'],
+    ] as const) {
+      const answer = await as(dan, method, `${box}/${path}/${String(got.id)}`)
+      assert.equal(answer.status, 404, `${method} ${path} of another's mail`)
+    }
+    await as(dan, 'POST', `${box}/messages/batchModify`, {
+      ids: [String(got.id)],
+      removeLabelIds: ['INBOX'],
+    })
+    assert.deepEqual(labels(await read(teresa, got.id)), ARRIVED)
+    const kinds = await as(dan, 'GET', `${box}/labels`)
+    assert.deepEqual(field(kinds.body.labels, 'id'), SYSTEM_LABELS, "not eve's Leases")
+
+    const about = (msg: Obj): Record<string, string> => ({
+      Subject: `Re: ${head(msg, 'subject') ?? ''}`,
+      References: head(msg, 'message-id') ?? '',
+    })
+    const reply = await send(teresa, { To: carlos, ...about(got) }, got.threadId)
+    assert.equal(reply.threadId, got.threadId)
+    const back = await newest(carlos)
+    assert.deepEqual([back.threadId, labels(back)], [sent.threadId, ARRIVED])
+    await send(carlos, { To: teresa, ...about(back) }, sent.threadId)
+    assert.equal((await newest(teresa)).threadId, got.threadId)
+    const thread = await as(teresa, 'GET', `${box}/threads/${String(got.threadId)}`)
+    assert.equal(arr(thread.body.messages).length, 3)
+    const old = {
+      To: eve,
+      Subject: 'Fwd: RE: Rent',
+      References: '<gone@x.test> <seeded@acme.test>',
+    }
+    await send(carlos, old)
+    assert.equal((await newest(eve)).threadId, 'seeded', 'a reply to an old mail joins it')
+    await send(carlos, { To: eve, Subject: 'Rent?', References: '<seeded@acme.test>' })
+    const alone = await newest(eve)
+    assert.equal(alone.threadId, alone.id, 'another subject starts a thread')
+
+    // What an arrival from teresa joins in dan's mailbox: the subject and headers of an earlier
+    // mail, how many hours ago it came, and what hers has.
+    const now = Number(alone.internalDate)
+    const early = (References = '<early@acme.test>'): Record<string, string> => ({ References })
+    const joining: [string, Record<string, string>, number, Record<string, string>, boolean][] = [
+      ['again', { From: teresa }, 5, { Subject: 'again' }, true],
+      ['later', { From: teresa }, 12, { Subject: 'later' }, false],
+      ['tag', { From: 'teresa+x@acme.test' }, 1, { Subject: 'tag' }, false],
+      ['answer', { From: teresa }, 167, { Subject: 'Re: answer' }, true],
+      ['late answer', { From: teresa }, 169, { Subject: 'Re: late answer' }, false],
+      ['stranger', { From: eve, To: dan }, 1, { Subject: 'Re: stranger' }, false],
+      ['copied', { From: eve, To: dan, Cc: teresa }, 1, { Subject: 'Re: copied' }, true],
+      ['copied plain', { From: eve, To: dan, Cc: teresa }, 1, { Subject: 'copied plain' }, false],
+      ['asked', { From: dan, To: teresa }, 1, { Subject: 'Fwd: asked' }, true],
+      ['asked plain', { From: dan, To: teresa }, 1, { Subject: 'asked plain' }, false],
+      ['astray', { From: teresa }, 1, { Subject: 'Re: astray', ...early('<x@acme.test>') }, false],
+      ['', { From: teresa }, 1, { Subject: '' }, false],
+      ['old', { From: eve }, 999, { Subject: 'old', ...early() }, true],
+      ['Aw', { From: eve }, 999, { Subject: 'Aw: Aw', ...early() }, true],
+      ['count', { From: eve }, 999, { Subject: 'RE[2]: count', ...early() }, true],
+      ['[a] list', { From: eve }, 999, { Subject: '回复: [b] list', ...early() }, true],
+      ['two  spaces', { From: eve }, 999, { Subject: 'Re: two spaces', ...early() }, true],
+      ['fyi', { From: eve }, 999, { Subject: 'FYI: fyi', ...early() }, false],
+      ['Case', { From: eve }, 999, { Subject: 'Re: case', ...early() }, false],
+    ]
+    for (const [subject, headers, hours, hers, joins] of joining) {
+      const id = `early-${subject}`
+      const all = { Subject: subject, 'Message-ID': '<early@acme.test>', ...headers }
+      const placed = await add({
+        messages: [{ id, mailbox: dan, threadId: id, internalDate: now - hours * 3_600_000 }],
+        messageHeaders: Object.entries(all).map(([name, value]) => ({
+          messageId: id,
+          name,
+          value,
+        })),
+      })
+      assert.equal(placed.status, 200, await placed.text())
+      await send(teresa, { To: dan, ...hers })
+      const came = await newest(dan)
+      assert.equal(came.threadId, joins ? id : came.id, `${subject}: ${JSON.stringify(hers)}`)
+    }
+    const lost = { To: dan, Subject: 'Lost', 'In-Reply-To': '<never@acme.test>' }
+    await send(carlos, lost)
+    const first = await newest(dan)
+    await send(teresa, lost)
+    assert.equal((await newest(dan)).threadId, first.threadId, 'both name one mail dan never had')
+
+    const twice = { Subject: 'Twice', References: '<twice@acme.test>' }
+    await send(teresa, { To: 'out@else.test', ...twice })
+    const later = await send(teresa, { To: 'out@else.test', ...twice })
+    const unsent = { message: { raw: raw({ To: carlos, ...twice }) } }
+    await as(teresa, 'POST', `${box}/drafts`, unsent)
+    await as(teresa, 'POST', `${box}/messages`, { ...unsent.message, labelIds: ['DRAFT'] })
+    await send(carlos, { To: teresa, ...twice })
+    const joined = await newest(teresa)
+    assert.equal(joined.threadId, later.threadId, 'the newest thread wins, never a draft')
+    const log = await as(teresa, 'GET', `${box}/history?startHistoryId=0`)
+    const added = arr(log.body.history).flatMap((h) => arr(obj(h).messagesAdded))
+    const ids = added.map((one) => String(obj(obj(one).message).id))
+    assert.equal(ids.at(-1), joined.id, 'an arrival is in its own mailbox history')
+
+    await as(teresa, 'POST', `${box}/messages/${String(got.id)}/trash`)
+    assert.equal((await as(carlos, 'DELETE', `${box}/messages/${String(sent.id)}`)).status, 204)
+    assert.deepEqual(labels(await read(teresa, got.id)), ['CATEGORY_PERSONAL', 'TRASH', 'UNREAD'])
+    assert.deepEqual(labels(await read(eve, hidden.id)), ARRIVED)
+
+    const before = (await find(carlos)).length
+    await send(carlos, { To: `out@else.test, no.one@gmail.com`, Subject: 'Outside' })
+    assert.equal((await find(carlos)).length, before + 1, 'an outside address is not judged')
+    const wrong = await send(carlos, { To: `${stranger}, ${eve}`, Subject: 'Typo' })
+    const bounce = await newest(carlos, 'in:inbox')
+    assert.equal(bounce.threadId, wrong.threadId)
+    assert.equal(head(bounce, 'x-failed-recipients'), stranger)
+    assert.equal(head(bounce, 'in-reply-to'), head(wrong, 'message-id'))
+    assert.equal(head(bounce, 'subject'), 'Delivery Status Notification (Failure)')
+    assert.deepEqual(labels(bounce), ['CATEGORY_UPDATES', 'INBOX', 'UNREAD'])
+    assert.equal(head(await newest(eve), 'subject'), 'Typo', 'the others still get theirs')
+
+    for (const nobody of ['ev.e@acme.test', 'no.one@example.com']) {
+      await send(carlos, { To: nobody, Subject: 'Typo' })
+      assert.equal(head(await newest(carlos), 'x-failed-recipients'), nobody)
+    }
+    const forms = `Eve (${dan}) <${eve}>; team: ${teresa} (6" \\) (T (W)) ${dan}), ${dan} <${brook}> (6");`
+    const formed = await send(carlos, { To: forms, Subject: 'Forms' })
+    for (const who of [eve, teresa, brook]) {
+      assert.equal(head(await newest(who), 'subject'), 'Forms', who)
+    }
+    assert.deepEqual(await find(dan, 'forms'), [], 'a comment or a name is no address')
+    assert.equal((await newest(carlos)).id, formed.id, 'and none of it bounces')
+    for (const From of [
+      `${carlos}, ${teresa}`,
+      `<${carlos}> <${teresa}>`,
+      `carlos+x ${teresa}`,
+      `${teresa}: ${carlos}`,
+      '',
+    ]) {
+      const posed = await send(carlos, { From, To: 'out@else.test' })
+      assert.equal(head(posed, 'from'), `Carlos <${carlos}>`, `not sent from ${From}`)
+    }
+    const mine = await send(carlos, { From: `C <${carlos}>`, To: dan, Subject: 'Mine' })
+    assert.equal(head(mine, 'from'), `C <${carlos}>`, 'their own From is kept as written')
+
+    const note = await send(carlos, { To: carlos, Cc: 'carlos+note@acme.test', Subject: 'Note' })
+    assert.deepEqual(labels(note), ['INBOX', 'SENT', 'UNREAD'], 'one message, both ways')
+    assert.equal((await find(carlos, 'subject:note')).length, 1)
+    await send(carlos, { To: 'Br.ook+x@gmail.com', Subject: 'Dots' })
+    assert.equal(head(await newest(brook), 'subject'), 'Dots', 'gmail.com ignores dots')
+
+    const lines = { raw: raw({ To: eve, Subject: 'Two lines' }, `To: ${brook}\r\n`) }
+    assert.equal((await as(carlos, 'POST', `${box}/messages/send`, lines)).status, 200)
+    for (const who of [eve, brook]) {
+      for (const words of ['to:me', who]) {
+        const found = (await newest(who, `subject:"two lines" ${words}`)).snippet
+        assert.equal(found, 'hello', `${who} is on a To line of its own, found by ${words}`)
+      }
+    }
+
+    const total = (await find(carlos)).length
+    const nobody = await as(carlos, 'POST', `${box}/messages/send`, { raw: raw({ Subject: 'x' }) })
+    assert.deepEqual(
+      [nobody.status, obj(nobody.body.error).message],
+      [400, 'Recipient address required'],
+    )
+    assert.equal((await find(carlos)).length, total, 'and nothing is kept')
+    const draft = { message: { raw: raw({ To: dan, Subject: 'Plan' }) } }
+    const made = (await as(carlos, 'POST', `${box}/drafts`, draft)).body
+    const kept = await read(carlos, obj(made.message).id)
+    assert.equal(head(kept, 'from'), `Carlos <${carlos}>`, 'a draft is from its writer already')
+    assert.ok(head(kept, 'date') !== undefined && head(kept, 'message-id') !== undefined)
+    const out = (await as(carlos, 'POST', `${box}/drafts/send`, { id: made.id ?? '' })).body
+    assert.notEqual(out.id, obj(made.message).id, 'a sent draft is a new message')
+    assert.equal(out.threadId, obj(made.message).threadId)
+    assert.deepEqual(out.labelIds, ['SENT'])
+    assert.equal((await as(carlos, 'GET', `${box}/drafts/${String(made.id)}`)).status, 404)
+    assert.equal((await read(carlos, obj(made.message).id)).id, undefined)
+    assert.equal(head(await newest(dan), 'subject'), 'Plan')
+    const bare = { message: { raw: raw({ Subject: 'Bare' }) } }
+    const held = (await as(carlos, 'POST', `${box}/drafts`, bare)).body
+    const sendDraft = (body: Obj): Promise<Answer> =>
+      as(carlos, 'POST', `${box}/drafts/send`, { id: held.id ?? '', ...body })
+    for (const [body, why] of [
+      [{}, 'Recipient address required'],
+      [{ message: {} }, "'raw' RFC822 payload is required"],
+    ] as const) {
+      assert.match(String(obj((await sendDraft(body)).body.error).message), new RegExp(why))
+      const still = await as(carlos, 'GET', `${box}/drafts/${String(held.id)}`)
+      assert.equal(still.status, 200, 'a draft that is not sent is kept')
+    }
+    const swap = { raw: raw({ To: dan, Subject: 'Swapped' }), threadId: out.threadId ?? '' }
+    assert.equal((await sendDraft({ message: swap })).body.threadId, out.threadId)
+    assert.equal(head(await newest(dan), 'subject'), 'Swapped')
+    const insert = async (
+      who: string,
+      From: string,
+      labelIds: string[] = [],
+    ): Promise<JsonValue> => {
+      const body = { raw: raw({ From, To: dan, Subject: 'Kept' }), labelIds }
+      return (await as(who, 'POST', `${box}/messages`, body)).body.labelIds ?? null
+    }
+    assert.deepEqual(await insert(carlos, carlos), ['SENT'])
+    assert.deepEqual(await insert(carlos, carlos, ['SENT']), ['SENT'])
+    assert.deepEqual(await insert(carlos, `${teresa}, ${carlos}`), ['SENT'])
+    assert.equal(await insert(carlos, teresa), null, 'a mail with no label states no labelIds')
+    assert.equal(head(await newest(dan), 'subject'), 'Swapped', 'an insert sends nothing')
+
+    const boundary = 'Content-Type: multipart/mixed; boundary="b"\r\n'
+    const file =
+      '--b\r\nContent-Type: text/csv\r\nContent-Disposition: attachment; filename="r.csv"\r\n' +
+      'Content-Transfer-Encoding: base64\r\n\r\nYSxi\r\n--b--\r\n'
+    const mixed = Buffer.from(`To: ${dan}\r\nSubject: File\r\n${boundary}\r\n${file}`)
+    await as(carlos, 'POST', `${box}/messages/send`, { raw: mixed.toString('base64url') })
+    const attached = await newest(dan, 'has:attachment')
+    const part = obj(arr(obj(attached.payload).parts)[1])
+    const path = `${box}/messages/${String(attached.id)}/attachments/`
+    const data = await as(dan, 'GET', `${path}${String(obj(part.body).attachmentId)}`)
+    assert.equal(data.body.data, 'YSxi')
+
+    for (const who of [carlos, teresa]) {
+      const label = await as(who, 'POST', `${box}/labels`, { name: 'Leases' })
+      assert.equal(label.status, 200, 'a label name is taken in one mailbox only')
+    }
+    const plain = await as(nameless, 'POST', `${box}/messages/send`, {
+      raw: raw({ To: dan, Subject: 'Nameless' }),
+    })
+    assert.equal(plain.status, 200)
+    assert.equal(head(await newest(dan), 'subject'), 'File', 'a key naming no one delivers nothing')
+    const everyone = [carlos, teresa, eve, dan, brook, nameless]
+    const world = async (): Promise<JsonValue> =>
+      Promise.all(
+        everyone.map(async (who) => [
+          await find(who),
+          (await as(who, 'GET', `${box}/labels`)).body,
+          (await as(who, 'GET', `${box}/drafts`)).body,
+          (await as(who, 'GET', `${box}/profile`)).body,
+          (await as(who, 'GET', `${box}/history?startHistoryId=0`)).body,
+        ]),
+      )
+    const stored = await world()
+    assert.equal((await add({ gmailUsers: [{ email: integ }] })).status, 200)
+    assert.deepEqual(await world(), stored, 'every mailbox reads back from its rows the same')
+    assert.deepEqual(
+      (await find(integ)).map((msg) => msg.id),
+      [plain.body.id],
+      "and acts on the world's own mailbox, which its account's key opens too",
+    )
+    await send(teresa, { To: integ, Subject: 'Hello' })
+    assert.equal(head(await newest(nameless), 'subject'), 'Hello')
+    assert.equal((await as(nameless, 'GET', `/gmail/v1/users/${integ}/profile`)).status, 404)
+    assert.deepEqual(await find(nameless, 'deliveredto:integ'), [], 'it searches as it always did')
+    assert.equal(await insert(nameless, integ), null)
+    const plan = { method: 'GET', route: `${box}/profile`, status: 503, times: 1 }
+    const faults = { method: 'POST', body: JSON.stringify({ plans: [plan] }) }
+    assert.equal((await fetch(`${home.endpoint}/_world/faults`, faults)).status, 200)
+    assert.equal((await as(nameless, 'GET', `${box}/profile`)).status, 503)
+
+    const system = await fetch(`${home.endpoint}/_world/rows/labels?type=system`, {
+      method: 'DELETE',
+    })
+    assert.equal(system.status, 200, await system.text())
+    const renamed = { labels: [{ id: 'INBOX', mailbox: eve, name: 'Mine', type: 'user' }] }
+    assert.equal((await add(renamed)).status, 200)
+    const fixed = (await as(eve, 'GET', `${box}/labels/INBOX`)).body
+    assert.deepEqual([fixed.name, fixed.type], ['INBOX', 'system'], 'a row cannot rename it')
+    assert.deepEqual(await insert(nameless, integ, ['INBOX']), ['INBOX'])
+    await send(teresa, { To: integ, Subject: 'Unlabelled' })
+    const placed = labels(await newest(nameless, 'in:inbox'))
+    assert.deepEqual(placed, ARRIVED, 'in a world that states no system label')
+    const topic = { Subject: 'Topic', References: '<topic@acme.test>' }
+    const stale = { id: 'old', threadId: 'old', internalDate: time, bodyText: 'rent' }
+    const drafted = await add({
+      labels: [{ id: 'label-old', name: 'DRAFT', type: 'user' }],
+      messages: [stale],
+      messageHeaders: Object.entries(topic).map(([name, value]) => ({
+        messageId: 'old',
+        name,
+        value,
+      })),
+      messageLabels: [{ messageId: 'old', labelId: 'label-old' }],
+      drafts: [{ id: 'draft-old', messageId: 'old' }],
+    })
+    assert.equal(drafted.status, 200, await drafted.text())
+    await send(teresa, { To: integ, ...topic })
+    const arrived = await newest(nameless, 'in:inbox')
+    assert.equal(arrived.threadId, arrived.id, 'a draft gives no thread, whatever its label id')
+
+    const alias = 'Teresa+x@acme.test'
+    assert.equal((await add({ gmailUsers: [{ email: alias }] })).status, 200)
+    const twins = await as(carlos, 'GET', `${box}/profile`)
+    assert.equal(twins.status, 500)
+    assert.match(JSON.stringify(twins.body), /Teresa\+x@acme\.test/)
+    const gone = `${home.endpoint}/_world/rows/gmailUsers?email=${encodeURIComponent(alias)}`
+    assert.equal((await fetch(gone, { method: 'DELETE' })).status, 200)
+    const rows = { labels: [{ id: 'x', mailbox: 'ghost@acme.test', name: 'X', type: 'user' }] }
+    assert.equal((await add(rows)).status, 200)
+    const lostOwner = await as(carlos, 'GET', `${box}/profile`)
+    assert.equal(lostOwner.status, 500)
+    assert.match(JSON.stringify(lostOwner.body), /ghost@acme\.test/)
+    process.stdout.write('gws mailbox regressions passed\n')
+  } finally {
+    await home.close()
+  }
+}
+
 await main()
 await testCredentialRuns()
 await testSharedWorld()
+await testMailboxes()
 await testAuthentication()
 await testDocsRevisions()

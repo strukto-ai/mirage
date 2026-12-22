@@ -21,7 +21,7 @@ import { googleError, isReply, noContent, ok } from '../wire/reply.ts'
 import { route } from '../wire/route.ts'
 import { historyId, relabel } from './history.ts'
 import { listPage, messagesFor, newestFirst } from './list.ts'
-import { fmtGmailMessage, gmailSnippet } from './message.ts'
+import { fmtGmailMessage, gmailSnippet, messageRef } from './message.ts'
 import type { GwsCtx } from '../wire/route.ts'
 
 const MAX_BATCH = 1000
@@ -33,6 +33,12 @@ interface LabelEdit {
 
 function notFound(): Reply {
   return googleError(404, 'Requested entity was not found.', 'NOT_FOUND')
+}
+
+/** The refusal of a mail put in a thread the mailbox does not hold, or null. */
+export function refuseThread(st: GwsState, threadId: string | undefined): Reply | null {
+  if (threadId === undefined || threadId === '') return null
+  return [...st.messages.values()].some((msg) => msg.threadId === threadId) ? null : notFound()
 }
 
 // The labels a modify call adds and removes, each one a label the mailbox has.
@@ -53,7 +59,7 @@ export function editLabels(st: GwsState, msg: GmailMessage, edit: LabelEdit): vo
 }
 
 export function trash(st: GwsState, msg: GmailMessage): void {
-  relabel(st, msg, [...msg.labelIds.filter((id) => id !== 'INBOX' && id !== 'UNREAD'), 'TRASH'])
+  relabel(st, msg, [...msg.labelIds.filter((id) => id !== 'INBOX'), 'TRASH'])
 }
 
 export function untrash(st: GwsState, msg: GmailMessage): void {
@@ -74,11 +80,7 @@ function threadMessages(st: GwsState, id: string): GmailMessage[] {
 function threadIds(id: string, messages: GmailMessage[]): JsonObj {
   return {
     id,
-    messages: messages.map((msg): JsonValue => ({
-      id: msg.id,
-      threadId: msg.threadId,
-      labelIds: [...msg.labelIds],
-    })),
+    messages: messages.map(messageRef),
   }
 }
 
@@ -140,8 +142,7 @@ function batchModify(ctx: GwsCtx): Reply {
   return noContent()
 }
 
-export function threadRoutes(): Route[] {
-  const base = '/gmail/v1/users/me'
+export function threadRoutes(base: string): Route[] {
   return [
     route('POST', `${base}/messages/batchModify`, batchModify, { write: true }),
     route('GET', `${base}/threads`, listThreads),

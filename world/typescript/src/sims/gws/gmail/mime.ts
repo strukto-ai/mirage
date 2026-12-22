@@ -24,6 +24,8 @@ export function b64urlDecode(data: string): Buffer {
 
 export interface MimePart {
   headers: Map<string, string>
+  /** Every header line, a repeated one's each, by lower-case name. */
+  lines: [string, string][]
   body: Buffer
 }
 
@@ -46,20 +48,23 @@ export function splitMime(raw: Buffer): MimePart {
     sep = raw.indexOf('\n\n')
     sepLen = 2
   }
-  const headers = new Map<string, string>()
+  const lines: [string, string][] = []
   const head = sep === -1 ? raw.toString('utf-8') : raw.subarray(0, sep).toString('utf-8')
-  let lastKey = ''
   for (const line of head.split(/\r?\n/)) {
-    if ((line.startsWith(' ') || line.startsWith('\t')) && lastKey !== '') {
-      headers.set(lastKey, `${headers.get(lastKey) ?? ''} ${line.trim()}`)
+    const last = lines.at(-1)
+    if ((line.startsWith(' ') || line.startsWith('\t')) && last !== undefined) {
+      last[1] = `${last[1]} ${line.trim()}`
       continue
     }
     const colon = line.indexOf(':')
     if (colon === -1) continue
-    lastKey = line.slice(0, colon).trim().toLowerCase()
-    headers.set(lastKey, line.slice(colon + 1).trim())
+    lines.push([line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim()])
   }
-  return { headers, body: sep === -1 ? Buffer.alloc(0) : raw.subarray(sep + sepLen) }
+  return {
+    headers: new Map(lines),
+    lines,
+    body: sep === -1 ? Buffer.alloc(0) : raw.subarray(sep + sepLen),
+  }
 }
 
 export function decodePartBody(part: MimePart): Buffer {
@@ -103,8 +108,9 @@ export function parseRfc822(raw: Buffer): ParsedMessage {
   const top = splitMime(raw)
   const headers: GmailHeader[] = []
   for (const name of WANTED_HEADERS) {
-    const value = top.headers.get(name.toLowerCase())
-    if (value !== undefined) headers.push({ name, value })
+    for (const [key, value] of top.lines) {
+      if (key === name.toLowerCase()) headers.push({ name, value })
+    }
   }
   const contentType = top.headers.get('content-type') ?? 'text/plain'
   if (!contentType.toLowerCase().startsWith('multipart/')) {

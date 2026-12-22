@@ -66,6 +66,12 @@ export interface GmailChange {
   messageId: string
   threadId: string
   labelIds: string
+  mailbox: string | null
+}
+
+export interface GmailUser {
+  tenant: string
+  email: string
 }
 
 export interface CalendarChange {
@@ -194,6 +200,7 @@ export interface Label {
   id: string
   name: string
   type: string
+  mailbox: string | null
   seq: number
 }
 
@@ -203,6 +210,7 @@ export interface Message {
   threadId: string
   internalDate: bigint
   bodyText: string
+  mailbox: string | null
   seq: number
 }
 

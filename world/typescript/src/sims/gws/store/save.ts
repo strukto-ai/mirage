@@ -16,6 +16,7 @@ import type { SQLInputValue } from 'node:sqlite'
 import { BYTES, bytes, counted, stmt, tablesOf, transaction } from '../../../engine/index.ts'
 import type { Table } from '../../../engine/index.ts'
 import type { Db } from './client.ts'
+import { SYSTEM_LABELS } from './constants.ts'
 import type { GwsState } from './state.ts'
 import type { DocTab, Revision } from './types.ts'
 
@@ -186,6 +187,7 @@ export const TABLES: readonly (readonly [keyof Rows, string])[] = [
   ['meta', 'Meta'],
   ['counters', 'Counter'],
   ['changes', 'DriveChange'],
+  ['gmailUsers', 'GmailUser'],
   ['gmailChanges', 'GmailChange'],
   ['calendarChanges', 'CalendarChange'],
   ['drives', 'Drive'],
@@ -375,6 +377,7 @@ export interface Rows {
   meta: { tenant: string; epochMs: bigint; ticks: number }[]
   counters: { tenant: string; kind: string; n: number }[]
   changes: { tenant: string; seq: number; fileId: string; time: string; audience: string }[]
+  gmailUsers: { tenant: string; email: string }[]
   gmailChanges: {
     tenant: string
     seq: number
@@ -382,6 +385,7 @@ export interface Rows {
     messageId: string
     threadId: string
     labelIds: string
+    mailbox: string | null
   }[]
   calendarChanges: { tenant: string; seq: number; calendarId: string; eventId: string }[]
   drives: { tenant: string; id: string; name: string; seq: number }[]
@@ -479,13 +483,21 @@ export interface Rows {
     text: string
     seq: number
   }[]
-  labels: { tenant: string; id: string; name: string; type: string; seq: number }[]
+  labels: {
+    tenant: string
+    id: string
+    name: string
+    type: string
+    mailbox: string | null
+    seq: number
+  }[]
   messages: {
     tenant: string
     id: string
     threadId: string
     internalDate: bigint
     bodyText: string
+    mailbox: string | null
     seq: number
   }[]
   headers: { tenant: string; messageId: string; name: string; value: string; seq: number }[]
@@ -603,6 +615,7 @@ export function buildRows(
     meta: [{ tenant, epochMs: BigInt(st.epochMs), ticks: st.ticks }],
     counters: [],
     changes: [],
+    gmailUsers: [],
     gmailChanges: [],
     calendarChanges: [],
     drives: [],
@@ -762,15 +775,21 @@ export function buildRows(
     }
   }
 
-  for (const c of st.gmailChanges) {
-    rows.gmailChanges.push({
-      tenant,
-      seq: c.seq,
-      kind: c.kind,
-      messageId: c.messageId,
-      threadId: c.threadId,
-      labelIds: c.labelIds.join(','),
-    })
+  // Every mailbox, never the asker's alone, the world's own first.
+  const boxes = st.allMailboxes()
+  for (const box of boxes) {
+    if (box.address !== null) rows.gmailUsers.push({ tenant, email: box.address })
+    for (const c of box.changes) {
+      rows.gmailChanges.push({
+        tenant,
+        seq: c.seq,
+        kind: c.kind,
+        messageId: c.messageId,
+        threadId: c.threadId,
+        labelIds: c.labelIds.join(','),
+        mailbox: box.address,
+      })
+    }
   }
   for (const [seq, calendarId, eventId] of st.calendarChanges) {
     rows.calendarChanges.push({ tenant, seq, calendarId, eventId })
@@ -860,58 +879,62 @@ export function buildRows(
     }
   }
 
-  seq = 0
-  for (const label of st.labels.values()) {
-    rows.labels.push({
-      tenant,
-      id: label.id,
-      name: label.name,
-      type: label.type,
-      seq: (seq += 1),
-    })
-  }
-
-  seq = 0
+  let userLabelSeq = 0
   let headerSeq = 0
   let labelSeq = 0
   let attachmentSeq = 0
-  for (const msg of st.messages.values()) {
-    rows.messages.push({
-      tenant,
-      id: msg.id,
-      threadId: msg.threadId,
-      internalDate: BigInt(msg.internalDate),
-      bodyText: msg.bodyText,
-      seq: (seq += 1),
-    })
-    for (const header of msg.headers) {
-      rows.headers.push({
-        tenant,
-        messageId: msg.id,
-        name: header.name,
-        value: header.value,
-        seq: (headerSeq += 1),
-      })
-    }
-    for (const labelId of msg.labelIds) {
-      rows.messageLabels.push({ tenant, messageId: msg.id, labelId, seq: (labelSeq += 1) })
-    }
-    for (const attachment of msg.attachments) {
-      rows.attachments.push({
-        tenant,
-        attachmentId: attachment.attachmentId,
-        messageId: msg.id,
-        filename: attachment.filename,
-        mimeType: attachment.mimeType,
-        data: blob(attachment.data),
-        seq: (attachmentSeq += 1),
-      })
-    }
-  }
-
+  let draftSeq = 0
   seq = 0
-  for (const draft of st.drafts.values()) {
-    rows.drafts.push({ tenant, id: draft.id, messageId: draft.messageId, seq: (seq += 1) })
+  for (const box of boxes) {
+    const mailbox = box.address
+    for (const label of box.labels.values()) {
+      if (mailbox !== null && SYSTEM_LABELS.includes(label.id)) continue
+      rows.labels.push({
+        tenant,
+        id: label.id,
+        name: label.name,
+        type: label.type,
+        mailbox,
+        seq: (userLabelSeq += 1),
+      })
+    }
+    for (const msg of box.messages.values()) {
+      rows.messages.push({
+        tenant,
+        id: msg.id,
+        threadId: msg.threadId,
+        internalDate: BigInt(msg.internalDate),
+        bodyText: msg.bodyText,
+        mailbox,
+        seq: (seq += 1),
+      })
+      for (const header of msg.headers) {
+        rows.headers.push({
+          tenant,
+          messageId: msg.id,
+          name: header.name,
+          value: header.value,
+          seq: (headerSeq += 1),
+        })
+      }
+      for (const labelId of msg.labelIds) {
+        rows.messageLabels.push({ tenant, messageId: msg.id, labelId, seq: (labelSeq += 1) })
+      }
+      for (const attachment of msg.attachments) {
+        rows.attachments.push({
+          tenant,
+          attachmentId: attachment.attachmentId,
+          messageId: msg.id,
+          filename: attachment.filename,
+          mimeType: attachment.mimeType,
+          data: blob(attachment.data),
+          seq: (attachmentSeq += 1),
+        })
+      }
+    }
+    for (const draft of box.drafts.values()) {
+      rows.drafts.push({ tenant, id: draft.id, messageId: draft.messageId, seq: (draftSeq += 1) })
+    }
   }
 
   seq = 0
