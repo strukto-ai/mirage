@@ -827,10 +827,16 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       expect(bad, `${label} pulled forbidden modules`).toEqual([])
     }
 
-    const staticSpecs = walkCoreSpecifiers([
-      join(CLI_ROOT, 'dist/bin/mirage.js'),
-      join(CLI_ROOT, 'dist/bin/mirage-bash.js'),
-    ])
+    // A bin turns the compile cache on and then imports its program, so the
+    // static graph starts at that import (check_cli_cold_start.py's bootstrap_target).
+    const programOf = (bin: string): string => {
+      const path = join(CLI_ROOT, 'dist/bin', bin)
+      const target = /\bimport\(\s*['"](\.[^'"]+)['"]\s*\)/.exec(readFileSync(path, 'utf8'))?.[1]
+      if (target === undefined) throw new Error(`${bin} imports no program`)
+      return resolve(dirname(path), target)
+    }
+
+    const staticSpecs = walkCoreSpecifiers([programOf('mirage.js'), programOf('mirage-bash.js')])
     expect(staticSpecs.length).toBeGreaterThan(0)
 
     const staticRes = measureClosure(staticSpecs, '/packages/core/dist-node/')
