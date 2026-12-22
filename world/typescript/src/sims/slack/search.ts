@@ -103,10 +103,12 @@ function searchPage(asked: Page, matches: JsonValue[]): JsonValue {
 }
 
 async function scopeOf(ctx: Ctx): Promise<Scope> {
-  const parsed = parseQuery(argsOf(ctx).get('query') ?? '', new Date(nowSeconds(ctx) * 1000))
   const person = await personOf(ctx)
   const chans: ChannelRow[] = await channels(ctx.sql, ctx.tenant)
   const people: UserRow[] = await users(ctx.sql, ctx.tenant)
+  const zone = people.find((u) => u.id === person)?.tz ?? null
+  const now = new Date(nowSeconds(ctx) * 1000)
+  const parsed = parseQuery(argsOf(ctx).get('query') ?? '', now, zone)
   const userName = new Map(people.map((u) => [u.id, u.name]))
   const byId = new Map(chans.map((c) => [c.id, c]))
   // The name of a DM's other side, null for any other conversation.

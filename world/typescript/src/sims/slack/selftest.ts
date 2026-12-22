@@ -233,8 +233,9 @@ function dated(query: string): boolean {
 }
 
 // Which of some moments a query's dates find.
-function edges(query: string, moments: string[]): boolean[] {
-  return moments.map((at) => withinDates(Date.parse(at) / 1000, parseQuery(query, TUESDAY)))
+function edges(query: string, moments: string[], zone: string | null = null): boolean[] {
+  const parsed = parseQuery(query, TUESDAY, zone)
+  return moments.map((at) => withinDates(Date.parse(at) / 1000, parsed))
 }
 
 async function main(): Promise<void> {
@@ -300,6 +301,24 @@ async function main(): Promise<void> {
     'a weekday still to come this week is the last one there was',
     edges('on:wednesday', ['2026-12-16', '2026-12-17', '2026-12-23']),
     [true, false, false],
+  )
+  // The first is as live Slack answered on 2026-12-22. On 2026-03-08 the clocks of
+  // Los Angeles went forward, so that day had 23 hours.
+  const la = 'America/Los_Angeles'
+  eq(
+    'a day is one of the zone of who searches',
+    [
+      edges('on:2026-12-21', ['2026-12-21T07:59:59Z', '2026-12-22T00:20:00Z'], la),
+      edges('on:2026-12-22', ['2026-12-22T00:20:00Z', '2026-12-23T07:59:59Z'], la),
+      edges('on:2026-03-08', ['2026-03-08T08:00:00Z', '2026-03-09T07:00:00Z'], la),
+      edges('on:today', ['2026-12-22T18:29:59Z', '2026-12-22T18:30:00Z'], 'Asia/Kolkata'),
+    ],
+    [
+      [false, true],
+      [false, true],
+      [true, false],
+      [false, true],
+    ],
   )
   const labelled = performance.now()
   parseQuery(`-from:${'|'.repeat(200_000)}`)
@@ -2158,9 +2177,9 @@ async function main(): Promise<void> {
       ((await clocked('api/conversations.history?channel=C1', {})).messages as Json[]).map(
         (m) => m.text!,
       )
-    const search12 = async (query: string): Promise<JsonValue[]> => {
+    const search12 = async (query: string, token?: string): Promise<JsonValue[]> => {
       const form = new URLSearchParams({ query }).toString()
-      const found = (await clocked(`api/search.messages?${form}`, {})).messages as Json
+      const found = (await clocked(`api/search.messages?${form}`, {}, token)).messages as Json
       return (found.matches as Json[]).map((m) => m.text!)
     }
     await restart()
@@ -2269,6 +2288,23 @@ async function main(): Promise<void> {
       'an upload, a new channel and its first message are stamped by the clock',
       late12.every((after) => after >= 0 && after < 60),
       late12.join(),
+    )
+    // Eight in the evening in London, where ana is, is past one in Kolkata, where ben is.
+    await restart(new Date((NOON + 8 * 3600) * 1000).toISOString())
+    await clocked('api/chat.postMessage', { channel: 'C1', text: 'late' })
+    const days = ['on:2024-02-10', 'on:2024-02-11', 'on:today', 'on:yesterday']
+    const seenOn = async (token: string): Promise<JsonValue[]> => {
+      const seen: JsonValue[] = []
+      for (const day of days) seen.push((await search12(`late ${day}`, token)).length)
+      return seen
+    }
+    eq(
+      'a message of one evening is of the next day to a person further east',
+      [await seenOn(`xoxp-${CLOCK}.U1`), await seenOn(`xoxp-${CLOCK}.U2`)],
+      [
+        [1, 0, 1, 0],
+        [0, 1, 1, 0],
+      ],
     )
     await restart(new Date(NOON * 1000).toISOString())
     const pinnedTs = [

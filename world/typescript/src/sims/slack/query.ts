@@ -25,13 +25,15 @@
 //   before:DATE   before its first second
 //   on:DATE       within it, as during:DATE is; several name any of theirs
 //                 DATE is a day, week, month or year, of the forms `spanOf`
-//                 reads. A leading `-` turns a term round. All days are UTC ones.
+//                 reads. A leading `-` turns a term round. Days are those of the
+//                 searcher's time zone, UTC for one who has none.
 //   has::name:    only messages carrying that reaction
 // Everything else is the literal, matched as an ASCII-case-insensitive
 // substring against the stored text/name/title/content -- data-driven, so the
 // same sim answers any query, not just the fixture's exact wording. Names
 // (#channel / @user) are resolved to ids server-side, like real Slack.
 import { holdsWords, stem } from '../../engine/index.ts'
+import { zoneOffset } from './wire.ts'
 
 const WORDS = /[\p{L}\p{N}]+/gu
 
@@ -93,7 +95,7 @@ function indexOfName(names: string[], word: string): number {
   return names.findIndex((name) => word === name || word === name.slice(0, 3))
 }
 
-// From one UTC day until another, whose month and day may run past their ends.
+// From one day until another, on a clock at UTC, whose month and day may run past their ends.
 function between(from: [number, number, number], to: [number, number, number]): Span {
   return { start: Date.UTC(...from) / 1000, end: Date.UTC(...to) / 1000 }
 }
@@ -139,6 +141,12 @@ function spanOf(value: string, now: Date): Span | null {
   return numberSpan(word, year)
 }
 
+// When the clocks of a zone read what a clock at UTC reads over a span.
+function inZone({ start, end }: Span, zone: string): Span {
+  const at = (read: number): number => read - zoneOffset(zone, read - zoneOffset(zone, read))
+  return { start: at(start), end: at(end) }
+}
+
 // The id a mention names, whatever its label: `<@U1>`, `<@U1|ana>`, `<#C1>`.
 const MENTION_RE = /^<([#@])([A-Z0-9_]+)(?:\|[^>]*)?>$/
 
@@ -150,7 +158,15 @@ function placeOf(term: string): Place {
   return { by: 'name', name: term }
 }
 
-export function parseQuery(query: string, now = new Date()): ParsedQuery {
+// Live Slack read a day in the searcher's zone on 2026-12-22: a message of 00:20
+// UTC was found on the day before by someone in Los Angeles.
+export function parseQuery(
+  query: string,
+  now = new Date(),
+  zone: string | null = null,
+): ParsedQuery {
+  const ahead = zone === null ? 0 : zoneOffset(zone, now.getTime() / 1000)
+  const clock = new Date(now.getTime() + ahead * 1000)
   const out: ParsedQuery = { wanted: [], unwanted: [], in: [], notIn: [], notFrom: [], dates: [] }
   for (const { value, quoted } of tokenize(query)) {
     const place = quoted ? null : /^(-?)in:(.*)$/i.exec(value)
@@ -161,10 +177,11 @@ export function parseQuery(query: string, now = new Date()): ParsedQuery {
     const date = quoted ? null : /^(-?)(after|before|on|during):(.*)$/i.exec(value)
     if (date !== null) {
       const by = date[2]!.toLowerCase()
+      const span = spanOf(date[3]!, clock)
       out.dates.push({
         by: by === 'after' || by === 'before' ? by : 'on',
         not: date[1] === '-',
-        span: spanOf(date[3]!, now),
+        span: span === null || zone === null ? span : inZone(span, zone),
       })
       continue
     }

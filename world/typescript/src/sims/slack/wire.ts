@@ -184,17 +184,18 @@ export function isZone(tz: string): boolean {
   }
 }
 
-// A user's zone as Slack spells it, whose label and offset move with daylight
-// saving; nothing for a user whose row states none.
+// How many seconds ahead of UTC a zone's clocks are at a moment, which moves with
+// daylight saving.
+export function zoneOffset(tz: string, at: number): number {
+  const [, sign, hours, minutes] = /([+-])(\d\d):(\d\d)/.exec(zoneName(tz, at, 'longOffset')) ?? []
+  const ahead = Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60
+  return sign === '-' ? -ahead : ahead
+}
+
+// A user's zone as Slack spells it; nothing for a user whose row states none.
 function zoneJson(tz: string | null, now: number): Record<string, JsonValue> {
   if (tz === null) return {}
-  const [, sign, hours, minutes] = /([+-])(\d\d):(\d\d)/.exec(zoneName(tz, now, 'longOffset')) ?? []
-  const ahead = Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60
-  return {
-    tz,
-    tz_label: zoneName(tz, now, 'long'),
-    tz_offset: sign === '-' ? -ahead : ahead,
-  }
+  return { tz, tz_label: zoneName(tz, now, 'long'), tz_offset: zoneOffset(tz, now) }
 }
 
 export function userJson(u: UserRow, now: number): JsonValue {
