@@ -32,7 +32,6 @@ import { objectStat } from '../../object_store/fs/stat.ts'
 import { BATCH_READS, ERROR_CODE } from '../constants.ts'
 import { DRIVER, metaOf, quoted } from '../driver.ts'
 import {
-  createS3Client,
   isConditionLost,
   isDenied,
   isNotFound,
@@ -41,6 +40,7 @@ import {
   discardBody,
   streamToBuffer,
 } from '../client.ts'
+import { openReadClient } from '../read_client.ts'
 
 const logger = getLogger('mirage.core.s3.fs.read')
 
@@ -87,7 +87,6 @@ export async function read(
   const { config } = accessor
   const key = s3Key(rawPath, config)
   const { GetObjectCommand } = await loadS3Module(config)
-  const client = await createS3Client(config)
   const input: Record<string, unknown> = { Bucket: config.bucket, Key: key }
   const pinnedRevision = revisionFor(virtual)
   if (pinnedRevision !== null) {
@@ -97,11 +96,10 @@ export async function read(
   }
   const range = rangeHeader(options.offset ?? 0, options.size ?? null)
   if (range !== null) input.Range = range
-  const timer = startOp()
+  const { send, release } = await openReadClient(accessor)
   try {
-    const resp = await (client as unknown as { send(cmd: unknown): Promise<GetResponse> }).send(
-      new GetObjectCommand(input),
-    )
+    const timer = startOp()
+    const resp = (await send(new GetObjectCommand(input))) as GetResponse
     // A gateway may ignore Range and return the entire object.
     let bytes: Uint8Array
     let received = 0
@@ -144,7 +142,7 @@ export async function read(
     if (isDenied(err)) throw eacces(path)
     throw err
   } finally {
-    ;(client as unknown as { destroy?: () => void }).destroy?.()
+    release()
   }
 }
 

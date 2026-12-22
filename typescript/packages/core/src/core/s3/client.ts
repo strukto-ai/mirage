@@ -17,6 +17,7 @@ import { DEFAULT_TIMEOUT } from '../api/constants.ts'
 import type { S3Client } from '@aws-sdk/client-s3'
 import { missingPeer } from '../../utils/optional_peer.ts'
 import * as kp from '../../utils/key_prefix.ts'
+import type { S3Connections } from '../../accessor/s3.ts'
 import type { S3Config } from '../../vfs/s3/config.ts'
 import type { S3Module } from './types.ts'
 import { CONDITION_LOST_CODES, DENIED_CODES } from './constants.ts'
@@ -51,7 +52,11 @@ export async function loadS3Module(config?: S3Config): Promise<S3Module> {
   return cachedModule
 }
 
-export async function createS3Client(config: S3Config): Promise<S3Client> {
+/** @param connections send over these rather than ones the client opens. */
+export async function createS3Client(
+  config: S3Config,
+  connections?: S3Connections,
+): Promise<S3Client> {
   if (config.presignedUrlProvider !== undefined) {
     const { createBrowserS3Client } = await import('./client_browser.ts')
     return createBrowserS3Client(config) as unknown as S3Client
@@ -73,12 +78,64 @@ export async function createS3Client(config: S3Config): Promise<S3Client> {
       ...(config.sessionToken !== undefined ? { sessionToken: config.sessionToken } : {}),
     }
   }
-  options.requestHandler = {
+  options.requestHandler = connections ?? {
     connectionTimeout: (config.timeout ?? DEFAULT_TIMEOUT) * 1000,
     requestTimeout: (config.timeout ?? DEFAULT_TIMEOUT) * 1000,
     ...(config.httpAgentProvider !== undefined ? await config.httpAgentProvider() : {}),
   }
   return new mod.S3Client(options)
+}
+
+/**
+ * The SDK's HTTP handler with `agent` settings of its own. It makes its plain
+ * HTTP agent on the first request, one for each that runs together, and closes
+ * only the last; a request already aborted has it made now and sends nothing.
+ */
+async function openHandler(config: S3Config, agent: object): Promise<S3Connections> {
+  const client = await createS3Client({
+    ...config,
+    httpAgentProvider: () => ({ httpAgent: agent, httpsAgent: agent }),
+  })
+  const handler = client.config.requestHandler as S3Connections
+  try {
+    await handler.handle({ protocol: 'http:' } as never, { abortSignal: AbortSignal.abort() })
+  } catch (err) {
+    if (!(err instanceof Error && err.name === 'AbortError')) throw err
+  }
+  return handler
+}
+
+/** Whether a connection ended before its request was answered. */
+function isConnectionReset(err: unknown): boolean {
+  const { code } = err as { code?: string }
+  return code === 'ECONNRESET' || code === 'EPIPE'
+}
+
+/**
+ * Connections that reads share. A server may close a kept one just as a read
+ * takes it, so a read that finds its connection reset goes out once more on a
+ * new one, which is not kept.
+ */
+export async function openReadConnections(config: S3Config): Promise<S3Connections> {
+  const [kept, fresh] = await Promise.all([
+    openHandler(config, { keepAlive: true, maxSockets: Infinity }),
+    openHandler(config, { keepAlive: false, maxSockets: Infinity }),
+  ])
+  return {
+    ...(kept.metadata === undefined ? {} : { metadata: kept.metadata }),
+    async handle(request: Parameters<S3Connections['handle']>[0], options) {
+      try {
+        return await kept.handle(request, options)
+      } catch (err) {
+        if (!isConnectionReset(err)) throw err
+        return fresh.handle(request, options)
+      }
+    },
+    destroy() {
+      kept.destroy()
+      fresh.destroy()
+    },
+  }
 }
 
 export function isNotFound(err: unknown): boolean {

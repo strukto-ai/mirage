@@ -21,6 +21,7 @@ import { PipeClosed } from '../../../io/errors.ts'
 import { materialize } from '../../../io/types.ts'
 import { PathSpec } from '../../../types.ts'
 import { FIRST_WINDOW } from '../../../utils/ranges.ts'
+import { read } from './read.ts'
 import { readRange, readStream } from './stream.ts'
 
 // The SDK client a test stands in, or null for the real one.
@@ -31,6 +32,7 @@ const fake = vi.hoisted(() => ({
         cmd: { input: Record<string, unknown> },
         options?: { abortSignal?: AbortSignal },
       ) => Promise<unknown>),
+  destroyed: 0,
 }))
 
 vi.mock('../client.ts', async (importOriginal) => {
@@ -45,9 +47,12 @@ vi.mock('../client.ts', async (importOriginal) => {
         ? actual.loadS3Module(config)
         : Promise.resolve({ GetObjectCommand: Command }),
     createS3Client: (config: S3Config) =>
-      fake.send === null
-        ? actual.createS3Client(config)
-        : Promise.resolve({ send: fake.send, destroy: () => undefined }),
+      fake.send === null ? actual.createS3Client(config) : Promise.resolve({ send: fake.send }),
+    openReadConnections: () =>
+      Promise.resolve({
+        handle: () => Promise.reject(new Error('no store')),
+        destroy: () => (fake.destroyed += 1),
+      }),
   }
 })
 
@@ -113,6 +118,7 @@ afterEach(() => {
   restore?.()
   restore = null
   fake.send = null
+  fake.destroyed = 0
   vi.restoreAllMocks()
 })
 
@@ -530,6 +536,38 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     }
     await source.return?.(undefined)
     expect(stalled?.aborted).toBe(true)
+  })
+
+  it("keeps the store's error when its read body refuses to be cancelled", async () => {
+    const body = new ReadableStream()
+    body.getReader()
+    fake.send = () =>
+      Promise.reject(Object.assign(new Error('gone'), { name: 'NoSuchKey', $response: { body } }))
+    const accessor = new S3Accessor({ bucket: 'b' })
+    await expect(read(accessor, SPEC)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readStream(accessor, SPEC)[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+  })
+
+  it('lets its connections go when a window asked ahead cannot be cancelled', async () => {
+    const store = new RangedStore(new Uint8Array(8 * MIB).fill(4))
+    const accessor = sdkAccessor(store)
+    fake.send = (cmd) =>
+      cmd.input.Range === 'bytes=1441792-5636095'
+        ? Promise.resolve({ Body: { cancel: () => Promise.reject(new Error('errored body')) } })
+        : store.send(cmd)
+    const source = readStream(accessor, SPEC)[Symbol.asyncIterator]()
+    let read = 0
+    while (read < 1_000_000) {
+      const next = await source.next()
+      if (next.done === true) break
+      read += next.value.byteLength
+    }
+    await expect(source.return?.(undefined)).rejects.toThrow('errored body')
+    expect(fake.destroyed).toBe(0)
+    await accessor.close()
+    expect(fake.destroyed).toBe(1)
   })
 })
 

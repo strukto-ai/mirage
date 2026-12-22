@@ -90,6 +90,7 @@
   },
   "core/s3": {
    "typescript_only": {
+    "read_client": "One read's SDK client over the HTTP connections its mount's reads share (openReadConnections in client.ts): the JavaScript SDK takes its HTTP handler apart from its client, so TypeScript shares only that and builds the client per read. aiobotocore ties connections to a client, so Python keeps a whole client per loop in `session`.",
     "client_browser": "The browser transport: S3 commands become fetches against the caller's presigned URLs (presignedUrlProvider, itself excused in parity_exceptions.json). Python has no browser runtime."
    }
   },

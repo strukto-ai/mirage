@@ -905,6 +905,12 @@
     "DaemonMcpServer": "A Python Session call runs on the workspace runner's loop, so the daemon serves MCP with a subclass whose hop does it, as DaemonRpcServer does for RPC; TypeScript has one loop and hands its tool table to createMirageMcpServer."
    }
   },
+  "accessor/s3": {
+   "typescript_only": {
+    "S3Connections": "The HTTP handler a mount's reads share, which the JavaScript SDK takes apart from its client; Python's session keeps a whole client, connections included.",
+    "BorrowedConnections": "A read's hold on the shared S3Connections and how it lets go; Python's reads enter the session's client as a context manager."
+   }
+  },
   "accessor/mcp": {
    "python_only": {
     "CappedStream": "An httpx2 response hook can replace response.stream only with an AsyncByteStream, so Python's reply cap is a class; TypeScript pipes the fetch body through a TransformStream built inline in replyCap.",
@@ -1094,7 +1100,10 @@
     "is_key_gone": "Python reads a conditioned request's 404 off the botocore response (status and code) beside is_not_found; TypeScript composes isNotFoundError with isMissingBucket inline in the driver's lostCondition."
    },
    "typescript_only": {
-    "discardBody": "Python stops an unread body with the closing_body context manager; TypeScript has no async with, so a reader that gives up on a body calls discardBody, which cancels whichever stream the transport gave."
+    "discardBody": "Python stops an unread body with the closing_body context manager; TypeScript has no async with, so a reader that gives up on a body calls discardBody, which cancels whichever stream the transport gave.",
+    "openHandler": "Makes one JavaScript SDK HTTP handler for openReadConnections; aiobotocore keeps its connector inside the client.",
+    "openReadConnections": "The HTTP handlers a mount's reads share, one that keeps connections and one that does not; Python's session keeps a whole client, whose retries take a new connection.",
+    "isConnectionReset": "Tells openReadConnections to send a read again on a new connection; botocore's retry handler decides that inside the client."
    }
   },
   "runtime/mixin": {
