@@ -1316,6 +1316,32 @@
         "stdout": "rc=1\nShipped to staging.\n",
         "stderr": "linear comment update: comment body is required\n"
       }
+    },
+    {
+      "id": "ln_relation_undone_goes_to_the_default_state",
+      "seq": 567984,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "k=$(linear issue create --team WEB --title 'reported twice' --state Done | jq -r .issue_key); linear issue relation add $k duplicate WEB-1 > /dev/null; linear issue get $k | jq -r .state_name; linear issue relation delete $k duplicate WEB-1 --yes > /dev/null; linear issue get $k | jq -r .state_name",
+      "expect": {
+        "exit": 0,
+        "stdout": "Duplicate\nBacklog\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ln_duplicate_state_needs_a_relation",
+      "seq": 567985,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear issue create --team WEB --title 'copy of nothing' --state Duplicate; echo rc=$?; linear issue transition WEB-1 --state-name Duplicate; echo rc=$?; linear issue get WEB-1 | jq -r .state_name",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nDone\n",
+        "stderr": "linear issue create: invalid state\nlinear issue transition: missing duplicate relation\n"
+      }
     }
   ]
 }
