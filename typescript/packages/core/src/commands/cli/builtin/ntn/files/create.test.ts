@@ -20,7 +20,9 @@ import { NotionWorkspace } from '../../../../../../tests/core/notion/workspace.t
 import { serve } from '../../../../../../tests/fixtures/simworld_server.ts'
 import { context } from '../../../../../../tests/workspace/fixtures/context.ts'
 import { NTN } from '../index.ts'
-import { filesCreate } from './create.ts'
+import { leafVerb } from '../../../../../../tests/fixtures/cli_leaf.ts'
+
+const filesCreate = leafVerb(NTN, 'files create')
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()

@@ -40,20 +40,24 @@ import {
 } from '../../../../../tests/core/notion/workspace.ts'
 import { serve } from '../../../../../tests/fixtures/simworld_server.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import { api } from './api.ts'
-import { token } from './auth/token.ts'
-import { query } from './datasources/query.ts'
-import { resolve } from './datasources/resolve.ts'
+import { query as unguardedQuery } from './datasources/query.ts'
 import { HintedAPIError } from './failure.ts'
-import { filesList } from './files/list.ts'
 import { NTN } from './index.ts'
 import '../../../../clis/ntn.ts'
-import { create } from './pages/create.ts'
-import { edit } from './pages/edit.ts'
-import { get } from './pages/get.ts'
-import { trash } from './pages/trash.ts'
 import { notionTransport, propertyCell } from './util.ts'
-import { whoami, whoamiRow } from './whoami.ts'
+import { whoamiRow } from './whoami.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+
+const api = leafVerb(NTN, 'api')
+const token = leafVerb(NTN, 'auth token')
+const query = leafVerb(NTN, 'datasources query')
+const resolve = leafVerb(NTN, 'datasources resolve')
+const filesList = leafVerb(NTN, 'files list')
+const create = leafVerb(NTN, 'pages create')
+const edit = leafVerb(NTN, 'pages edit')
+const get = leafVerb(NTN, 'pages get')
+const trash = leafVerb(NTN, 'pages trash')
+const whoami = leafVerb(NTN, 'whoami')
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
@@ -341,8 +345,8 @@ describe('ntn verbs', () => {
     expect((await notion.get('pages', TOP)).in_trash).toBe(true)
   })
 
-  it('auth token refuses and never prints the key', () => {
-    const [out, refused] = unwrap(token(ACCESSOR, [], [], context()))
+  it('auth token refuses and never prints the key', async () => {
+    const [out, refused] = unwrap(await token(ACCESSOR, [], [], context()))
     expect(out).toBeNull()
     expect(refused.exitCode).toBe(1)
     expect(DEC.decode(refused.stderr as Uint8Array)).toBe(
@@ -774,7 +778,7 @@ describe('ntn verbs', () => {
 
   it('datasources query hints at an id that is neither source nor database', async () => {
     await expect(
-      query(notion.accessor(), [], ['00000000-0000-4000-8000-000000000009'], context()),
+      unguardedQuery(notion.accessor(), [], ['00000000-0000-4000-8000-000000000009'], context()),
     ).rejects.toBeInstanceOf(HintedAPIError)
   })
 
@@ -784,7 +788,7 @@ describe('ntn verbs', () => {
       status: 403,
       code: 'restricted_resource',
     })
-    await expect(query(notion.accessor(), [], [SOURCE], context())).rejects.toMatchObject({
+    await expect(unguardedQuery(notion.accessor(), [], [SOURCE], context())).rejects.toMatchObject({
       status: 403,
     })
     expect(await notion.count(DATABASE)).toBe(0)
@@ -796,7 +800,7 @@ describe('ntn verbs', () => {
       status: 500,
       code: 'internal_server_error',
     })
-    const failure = query(
+    const failure = unguardedQuery(
       notion.accessor(),
       [],
       ['00000000-0000-4000-8000-000000000009'],
@@ -809,7 +813,7 @@ describe('ntn verbs', () => {
   it('datasources query refuses a database without data sources', async () => {
     await notion.run.answerNext('GET', DATABASE, 200, { object: 'database', data_sources: [] })
     const missing = '00000000-0000-4000-8000-000000000009'
-    await expect(query(notion.accessor(), [], [missing], context())).rejects.toThrow(
+    await expect(unguardedQuery(notion.accessor(), [], [missing], context())).rejects.toThrow(
       `database ${missing} has no data sources`,
     )
   })

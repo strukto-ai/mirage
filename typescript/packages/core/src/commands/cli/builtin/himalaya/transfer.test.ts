@@ -20,7 +20,10 @@ import { PathSpec } from '../../../../types.ts'
 import type { FlagValue } from '../../../spec/types.ts'
 import type { Context } from '../../../config.ts'
 import { HIMALAYA } from './index.ts'
-import { messageCopy, messageMove } from './transfer.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+
+const messageCopy = leafVerb(HIMALAYA, 'message copy')
+const messageMove = leafVerb(HIMALAYA, 'message move')
 
 const client = vi.hoisted(() => ({
   copyMessages: vi.fn(),

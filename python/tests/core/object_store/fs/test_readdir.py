@@ -14,6 +14,7 @@
 
 import asyncio
 import errno
+import logging
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -97,6 +98,27 @@ def test_readdir_root_of_an_empty_store_does_not_raise(accessor):
     assert asyncio.run(readdir(accessor, spec("/"))) == []
 
 
+def test_readdir_warns_past_the_listing_size_it_expects(accessor, caplog):
+    store = FakeStore({"dir/a": b"x", "dir/b": b"x", "dir/c": b"x"})
+    driver = replace(make_driver(store), scope_error=2)
+    with caplog.at_level(
+        logging.WARNING, logger="mirage.core.object_store.fs.readdir"
+    ):
+        rows = asyncio.run(make_readdir(driver)(accessor, spec("/dir")))
+        assert len(rows) == 3
+        assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
+            (
+                logging.WARNING,
+                f"{driver.vfs} readdir: /mnt/dir returned 3 entries (limit 2)",
+            )
+        ]
+        caplog.clear()
+        exact = replace(driver, scope_error=3)
+        rows = asyncio.run(make_readdir(exact)(accessor, spec("/dir")))
+        assert len(rows) == 3
+        assert caplog.records == []
+
+
 def test_tree_answers_each_entry_and_implied_directory(accessor):
     store = FakeStore({"a.txt": b"hi", "dir/sub/f.txt": b"x", "/": b""})
     found = asyncio.run(
@@ -107,6 +129,18 @@ def test_tree_answers_each_entry_and_implied_directory(accessor):
     assert found[""].type == FileType.DIRECTORY
     assert found["dir/sub/f.txt"].size == 1
     assert found["dir"].type == FileType.DIRECTORY
+
+
+def test_tree_answers_a_nested_marker_as_its_directory(accessor):
+    store = FakeStore({"dir/": b"", "dir/empty/": b""})
+    found = asyncio.run(
+        make_read_tree(make_driver(store))(accessor, spec("/dir"))
+    )
+    assert found is not None
+    assert {rel: row.type for rel, row in found.items()} == {
+        "": FileType.DIRECTORY,
+        "empty": FileType.DIRECTORY,
+    }
 
 
 @pytest.mark.parametrize(

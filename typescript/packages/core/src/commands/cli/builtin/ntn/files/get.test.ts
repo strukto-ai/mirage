@@ -23,7 +23,9 @@ import { NotionWorkspace } from '../../../../../../tests/core/notion/workspace.t
 import { serve } from '../../../../../../tests/fixtures/simworld_server.ts'
 import { context } from '../../../../../../tests/workspace/fixtures/context.ts'
 import { NTN } from '../index.ts'
-import { filesGet } from './get.ts'
+import { leafVerb } from '../../../../../../tests/fixtures/cli_leaf.ts'
+
+const filesGet = leafVerb(NTN, 'files get')
 
 const DEC = new TextDecoder()
 // The accessor of the lines refused before any call reaches Notion.

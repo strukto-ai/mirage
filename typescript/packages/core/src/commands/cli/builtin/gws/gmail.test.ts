@@ -18,13 +18,15 @@ import type { GoogleConfig } from '../../../../core/google/config.ts'
 import { materialize } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
-import { forward } from './gmail/forward.ts'
-import { read } from './gmail/read.ts'
-import { send } from './gmail/send.ts'
-import { reply } from './gmail/reply.ts'
-import { replyAll } from './gmail/reply_all.ts'
-import { triage } from './gmail/triage.ts'
-import { googleApiAccessor } from './index.ts'
+import { GWS, googleApiAccessor } from './index.ts'
+import { leafVerb } from '../../../../../tests/fixtures/cli_leaf.ts'
+
+const forward = leafVerb(GWS, 'gmail forward')
+const read = leafVerb(GWS, 'gmail read')
+const send = leafVerb(GWS, 'gmail send')
+const reply = leafVerb(GWS, 'gmail reply')
+const replyAll = leafVerb(GWS, 'gmail reply-all')
+const triage = leafVerb(GWS, 'gmail triage')
 
 const NO_EXTRAS = { to: '', cc: '', bcc: '', attachments: [] }
 

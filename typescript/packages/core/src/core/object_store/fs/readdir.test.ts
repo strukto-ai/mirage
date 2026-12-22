@@ -14,6 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { DirListing, type FileStat, FileType } from '../../../types.ts'
+import { onLog } from '../../../test-utils.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import {
   codeOf,
@@ -79,6 +80,29 @@ describe('object_store readdir', () => {
     const readdir = makeReaddir(makeDriver(new FakeStore()))
     await expect(readdir(accessor, spec('/'))).resolves.toEqual([])
   })
+
+  // Twin of test_readdir_warns_past_the_listing_size_it_expects.
+  it('warns past the listing size it expects', async () => {
+    const driver = {
+      ...makeDriver(new FakeStore({ 'dir/a': 'x', 'dir/b': 'x', 'dir/c': 'x' })),
+      scopeError: 2,
+    }
+    const warn = vi.fn()
+    const stopLog = onLog('mirage.core.object_store.fs.readdir', 'warn', warn)
+    try {
+      expect(await makeReaddir(driver)(accessor, spec('/dir'))).toHaveLength(3)
+      expect(warn.mock.calls).toEqual([
+        [`${driver.vfs} readdir: /mnt/dir returned 3 entries (limit 2)`],
+      ])
+      warn.mockClear()
+      expect(await makeReaddir({ ...driver, scopeError: 3 })(accessor, spec('/dir'))).toHaveLength(
+        3,
+      )
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      stopLog()
+    }
+  })
 })
 
 // Mirrors the make_read_tree tests in test_readdir.py.
@@ -96,6 +120,18 @@ describe('object_store makeReadTree', () => {
     expect(found?.get('dir/sub/f.txt')?.size).toBe(1)
     expect(found?.get('dir')?.type).toBe(FileType.DIRECTORY)
     expect(found?.get('')?.type).toBe(FileType.DIRECTORY)
+  })
+
+  // Twin of test_tree_answers_a_nested_marker_as_its_directory.
+  it('answers a nested marker as its directory', async () => {
+    const store = new FakeStore({ 'dir/': '', 'dir/empty/': '' })
+    const found = await makeReadTree(makeDriver(store))(accessor, spec('/dir'))
+    expect(
+      [...(found ?? new Map<string, FileStat>())].map(([rel, row]) => [rel, row.type]),
+    ).toEqual([
+      ['empty', FileType.DIRECTORY],
+      ['', FileType.DIRECTORY],
+    ])
   })
 
   it.each([
