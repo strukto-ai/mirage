@@ -829,6 +829,25 @@ it.each([
   expect(vfs.batches).toEqual(batches.map((b) => b.map((n) => `/r/d/f${n}`)))
 })
 
+it.each([false, true])(
+  'keeps pending reads but starts no new batch after pipe closure (cached %s)',
+  async (cached) => {
+    // The reader closes on f00. The next write is refused at f09.
+    const vfs = new BatchedRAM()
+    vfs.store.dirs.add('/d')
+    const names = Array.from({ length: 12 }, (_, i) => `/d/f${String(i).padStart(2, '0')}`)
+    for (const name of names) vfs.store.files.set(name, ENC.encode('zzz\n'))
+    for (const name of ['/d/f00', '/d/f09'])
+      vfs.store.files.set(name, ENC.encode('ada' + 'x'.repeat(65536) + '\n'))
+    const ws = new Workspace({ '/r': vfs }, cached ? { cache: {} } : {})
+    open.push(ws)
+    const out = await ws.shell('rg -j1 ada /r/d | head -c1; echo "${PIPESTATUS[*]}"')
+    expect([DEC.decode(out.stdout), DEC.decode(out.stderr)]).toEqual(['/0 0\n', ''])
+    expect(vfs.batches).toEqual([names.slice(0, 8).map((name) => `/r${name}`)])
+    expect(vfs.reads).toEqual(['/r/d/f08', '/r/d/f09'])
+  },
+)
+
 // Twin of test_a_walk_on_a_local_mount_holds_ahead_while_it_reads_what_it_lists:
 // the first batch, one file after two read in a row, only learns that the
 // mount holds its data; the read that lands on it reads ahead from itself, and

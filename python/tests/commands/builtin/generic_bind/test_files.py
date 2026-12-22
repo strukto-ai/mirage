@@ -714,6 +714,31 @@ async def test_a_walk_warms_ahead_only_while_it_reads_what_it_lists(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cached", [False, True])
+async def test_a_closed_pipe_keeps_pending_reads_but_starts_no_new_batch(
+    cached,
+):
+    # The first match closes the reader. The next write is refused at f09,
+    # after the search has consumed the rest of the first batch.
+    vfs = BatchedRAM()
+    vfs._store.dirs.add("/d")
+    names = [f"/d/f{i:02}" for i in range(12)]
+    vfs._store.files.update(dict.fromkeys(names, b"zzz\n"))
+    for i in (0, 9):
+        vfs._store.files[names[i]] = b"ada" + b"x" * 65536 + b"\n"
+    with Workspace(
+        {"/r/": vfs}, cache=CacheConfig() if cached else None
+    ) as ws:
+        out = await ws.shell(
+            'rg -j1 ada /r/d | head -c1; echo "${PIPESTATUS[*]}"'
+        )
+        assert await out.stdout_str() == "/0 0\n"
+        assert not await out.stderr_str()
+    assert vfs.batches == [[f"/r{name}" for name in names[:8]]]
+    assert vfs.reads == ["/r/d/f08", "/r/d/f09"]
+
+
+@pytest.mark.asyncio
 async def test_a_glob_read_on_a_local_mount_is_answered_from_held_batches():
     # The first batch only learns that the mount holds its data, so the
     # first operand is read on its own; the read after it reads ahead from

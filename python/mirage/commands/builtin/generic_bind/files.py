@@ -401,6 +401,7 @@ class ReadAhead:
             of its reads a walk lists; None for a walk that lists none.
         consume_all (bool): request EOF, subject to the copy reader still draining.
         copy_pipe (BytePipe | None): the pipe receiving a direct copy.
+        output_pipe (BytePipe | None): the command's own stdout pipe.
     """
 
     def __init__(
@@ -413,10 +414,12 @@ class ReadAhead:
         *,
         consume_all: bool = False,
         copy_pipe: BytePipe | None = None,
+        output_pipe: BytePipe | None = None,
     ):
         self.inner = dispatch
         self.consume_all = consume_all
         self.copy_pipe = copy_pipe
+        self.output_pipe = output_pipe
         self.walk_limit = walk_limit
         self.excluded = excluded
         self.concurrent_reads = concurrent_reads
@@ -760,6 +763,10 @@ class ReadAhead:
         passed = [n for n in run.warming if cast(int, run.at(n)) < at]
         for name in passed:
             del run.warming[name]
+        # A walk can still encounter errors before the next refused write.
+        # Keep pending reads, but leave further files to demand.
+        if self.output_pipe is not None and self.output_pipe.closed_reader:
+            return 0
         if hit:
             self.width = min(
                 self.held_width if self.holding else self.warm_width,
@@ -1396,14 +1403,18 @@ def command_files(
         else None
     )
     # Redirects and background jobs inherit the stage's waits but replace its output.
-    copy_pipe = (
+    output_pipe = (
         pipe
-        if pipe_copy is not None
-        and session is not None
+        if session is not None
         and waits is not None
         and session.job_output is waits.output
         and session.exec_stdout is None
         and session.exec_stderr is None
+        else None
+    )
+    copy_pipe = (
+        output_pipe
+        if pipe_copy is not None
         and len(paths) == 1
         and paths[0].pattern is None
         and not crossing
@@ -1419,6 +1430,7 @@ def command_files(
         if pipe is None
         else copy_pipe is not None and pipe_copy == "follow_reader",
         copy_pipe=copy_pipe,
+        output_pipe=output_pipe,
     )
     dispatch = ahead.dispatch
     reading = None if crossing else _READINGS.get()
