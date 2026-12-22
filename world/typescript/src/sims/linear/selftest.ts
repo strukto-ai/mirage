@@ -559,6 +559,21 @@ async function lifecycle(at: string): Promise<void> {
     ['st_web_prog', 'st_web_review'],
   ])
 
+  await load({
+    issues: [{ ...tie, id: 'iss_fine', identifier: 'WEB-94' }],
+    issueHistories: [
+      {
+        ...past('iss_fine', 'h_fine', '01', 'st_web_todo2', 'st_web_prog'),
+        createdAt: now.replace('Z', '9Z'),
+      },
+    ],
+  })
+  await put('iss_fine', { stateId: 'st_web_review' })
+  eq('nor is a move older by less than a millisecond', await moves(at, 'iss_fine'), [
+    ['st_web_todo2', 'st_web_prog'],
+    ['st_web_prog', 'st_web_review'],
+  ])
+
   const ahead = '2026-11-20T09:00:00.000Z'
   await load({
     issues: [{ ...tie, id: 'iss_ahead', identifier: 'WEB-93' }],

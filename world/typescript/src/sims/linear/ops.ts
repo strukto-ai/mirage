@@ -476,14 +476,15 @@ const stampOf = (ctx: Parameters<Op>[0]): string =>
 // clock set back may date one later than now, where Linear's time only runs on.
 function stampAfterMoves(ctx: Ctx, issueId: string): string {
   const stamp = stampOf(ctx)
-  const last = one<{ createdAt: string | null }>(
+  const later = one<{ createdAt: string }>(
     ctx.sql,
     'SELECT createdAt FROM IssueHistory WHERE tenant = ? AND issueId = ? ' +
-      'ORDER BY julianday(createdAt) DESC LIMIT 1',
+      'AND julianday(createdAt) > julianday(?) ORDER BY julianday(createdAt) DESC LIMIT 1',
     ctx.tenant,
     issueId,
-  )?.createdAt
-  return last && Date.parse(last) > Date.parse(stamp) ? last : stamp
+    stamp,
+  )
+  return later?.createdAt ?? stamp
 }
 
 // The state an issue is in, for its history: the id a read renders, and
