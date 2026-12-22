@@ -15,6 +15,7 @@
 import asyncio
 import weakref
 from collections.abc import AsyncIterator, Awaitable
+from itertools import batched
 from typing import cast
 from uuid import uuid4
 
@@ -52,12 +53,7 @@ def escape_glob(literal: str) -> str:
     return "".join(f"\\{ch}" if ch in "*?[]\\" else ch for ch in literal)
 
 
-def confirmed_files(paths: list[str], replies: list[object]) -> bool:
-    """Each listed file must answer SISMEMBER 0 and EXISTS 1, in that order."""
-    return len(replies) == 2 * len(paths) and all(
-        path != "/" and replies[2 * i] == 0 and replies[2 * i + 1] == 1
-        for i, path in enumerate(paths)
-    )
+RedisStat = tuple[bool, bool, dict[str, str], int, str | None]
 
 
 class RedisStore:
@@ -471,24 +467,44 @@ class RedisStore:
             )
         return out
 
-    async def confirm_files(self, paths: list[str]) -> bool:
-        """Check the presence and type of listed files as stat_at does.
+    async def stat_many_at(self, paths: list[str]) -> list[RedisStat]:
+        """Read each path's type, presence and stat fields in one pipeline.
 
         Args:
             paths (list[str]): normalized paths relative to this mount.
         """
         if not paths:
-            return True
+            return []
         async with self._client.pipeline(transaction=False) as pipe:
             for path in paths:
                 pipe.sismember(self._dk(), path)
                 pipe.exists(self._fk(path))
+                pipe.hgetall(self._ak(path))
+                pipe.strlen(self._fk(path))
+                pipe.get(self._mk(path))
             replies = await pipe.execute()
-        return confirmed_files(paths, replies)
+        out: list[RedisStat] = []
+        for path, fields in zip(paths, batched(replies, 5), strict=True):
+            is_dir, is_file, raw, size, modified = fields
+            out.append(
+                (
+                    path == "/" or bool(is_dir),
+                    bool(is_file),
+                    {
+                        (k.decode() if isinstance(k, bytes) else k): (
+                            v.decode() if isinstance(v, bytes) else v
+                        )
+                        for k, v in raw.items()
+                    },
+                    int(size),
+                    modified.decode()
+                    if isinstance(modified, bytes)
+                    else modified,
+                )
+            )
+        return out
 
-    async def stat_at(
-        self, path: str
-    ) -> tuple[bool, bool, dict[str, str], int, str | None]:
+    async def stat_at(self, path: str) -> RedisStat:
         """Whether a directory and a file are at ``path``, and the
         attributes, length and modified time kept under its name, what
         ``has_dir``, ``has_file`` and ``stat_many`` answer, in one
@@ -497,25 +513,7 @@ class RedisStore:
         Args:
             path (str): the normalized path.
         """
-        async with self._client.pipeline(transaction=False) as pipe:
-            pipe.sismember(self._dk(), path)
-            pipe.exists(self._fk(path))
-            pipe.hgetall(self._ak(path))
-            pipe.strlen(self._fk(path))
-            pipe.get(self._mk(path))
-            is_dir, is_file, raw, size, modified = await pipe.execute()
-        return (
-            path == "/" or bool(is_dir),
-            bool(is_file),
-            {
-                (k.decode() if isinstance(k, bytes) else k): (
-                    v.decode() if isinstance(v, bytes) else v
-                )
-                for k, v in raw.items()
-            },
-            int(size),
-            modified.decode() if isinstance(modified, bytes) else modified,
-        )
+        return (await self.stat_many_at([path]))[0]
 
     async def set_attrs(self, path: str, fields: dict[str, str]) -> None:
         await cast(

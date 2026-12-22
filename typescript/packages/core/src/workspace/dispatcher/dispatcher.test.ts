@@ -4453,6 +4453,54 @@ it('rejects a level invalidated between the policy check and child lookup', asyn
   }
 })
 
+it('rechecks a zero-TTL sibling only after a write below the listed directory', async () => {
+  const ram = new RAMVFS()
+  ram.store.dirs.add('/d')
+  ram.store.files.set('/d/a', ENC.encode('a'))
+  ram.store.files.set('/d/b', ENC.encode('b'))
+  const ws = new Workspace({ '/r': ram }, { mode: MountMode.WRITE })
+  try {
+    const files = ws.vfs
+    const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+    const lookup = vi.fn((path: PathSpec) => files.stat(path))
+    const [readdir, stat] = treeWalk(readTree, (path) => files.readdir(path), lookup, false)
+    expect(await readdir(PathSpec.fromStrPath('/r/d'))).toEqual(['/r/d/a', '/r/d/b'])
+    await files.write('/r/different', 'outside')
+    expect((await stat(PathSpec.fromStrPath('/r/d/a'))).size).toBe(1)
+    expect(lookup).not.toHaveBeenCalled()
+    await files.write('/r/d/b', 'longer')
+    expect((await stat(PathSpec.fromStrPath('/r/d/b'))).size).toBe(6)
+    expect(lookup).toHaveBeenCalledTimes(1)
+  } finally {
+    await ws.close()
+  }
+})
+
+it('rechecks a zero-TTL level after a link is redirected', async () => {
+  const ram = new RAMVFS()
+  for (const folder of ['/left', '/left/d', '/right', '/right/d']) ram.store.dirs.add(folder)
+  ram.store.files.set('/left/d/a', ENC.encode('a'))
+  ram.store.files.set('/right/d/a', ENC.encode('longer'))
+  const ws = new Workspace({ '/r': ram }, { mode: MountMode.WRITE })
+  try {
+    const files = ws.vfs
+    await ws.dispatch('symlink', '/r/link', [], { target: '/r/left' })
+    const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+    const [readdir, stat] = treeWalk(
+      readTree,
+      (path) => files.readdir(path),
+      (path) => files.stat(path),
+      false,
+    )
+    expect(await readdir(PathSpec.fromStrPath('/r/link/d'))).toEqual(['/r/link/d/a'])
+    await ws.dispatch('unlink', '/r/link')
+    await ws.dispatch('symlink', '/r/link', [], { target: '/r/right' })
+    expect((await stat(PathSpec.fromStrPath('/r/link/d/a'))).size).toBe(6)
+  } finally {
+    await ws.close()
+  }
+})
+
 it.each([false, true])(
   'drops a zero-TTL level when its session hides a child (bound %s)',
   async (bound) => {

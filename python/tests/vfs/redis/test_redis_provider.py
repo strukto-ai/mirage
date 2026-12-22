@@ -132,24 +132,39 @@ async def test_walk_distinguishes_empty_files_from_keys_deleted_after_scan(ws):
 
 
 @pytest.mark.asyncio
+async def test_walk_checks_the_size_of_a_file_replaced_after_listing(ws):
+    store = ws.mount("/data").vfs.accessor.store
+    await store.set_file("/a", b"old")
+    stat_many = store.stat_many
+
+    async def replace_after_listing(paths):
+        previous = await stat_many(paths)
+        await store.set_file("/a", b"newer")
+        return previous
+
+    with patch.object(store, "stat_many", replace_after_listing):
+        result = await ws.shell("find /data -maxdepth 1 -type f -size 5c")
+    assert result.exit_code == 0
+    assert result.stdout == b"/data/a\n"
+
+
+@pytest.mark.asyncio
 async def test_walk_retries_denied_file_checks_as_child_stats(ws):
     store = ws.mount("/data").vfs.accessor.store
     await store.set_file("/a", b"x")
-    stat_at = store.stat_at
+    stat_many_at = store.stat_many_at
 
-    async def checked(path):
-        if path == "/a":
+    async def checked(paths):
+        if "/a" in paths:
             raise PermissionError(errno.EACCES, "Permission denied")
-        return await stat_at(path)
+        return await stat_many_at(paths)
 
     with (
-        patch.object(store, "stat_at", checked),
-        patch.object(
-            store, "confirm_files", side_effect=PermissionError
-        ) as checked_files,
+        patch.object(store, "stat_many_at", checked),
+        patch.object(store, "stat_at", wraps=store.stat_at) as stat,
     ):
         result = await ws.shell("rg --max-depth 1 --files /data")
-        checked_files.assert_awaited_once_with(["/a"])
+        stat.assert_any_await("/a")
     assert result.exit_code == 2
     assert result.stdout == b""
     assert b"/data/a: Permission denied" in result.stderr

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Sequence
 from typing import Any
 
 from mirage.accessor.redis import RedisAccessor
@@ -93,6 +94,30 @@ async def key_stats(
         _from_fields(p, is_dir, *held)
         for (p, is_dir), held in zip(keys, fields, strict=True)
     ]
+
+
+async def confirm_listing_stats(
+    store: RedisStore, path: PathSpec, rows: Sequence[FileStat]
+) -> bool:
+    """Check each file against the same fields and permissions as stat.
+
+    Args:
+        store (RedisStore): the mount's store.
+        path (PathSpec): the listed directory.
+        rows (Sequence[FileStat]): the file rows offered to the walk.
+    """
+    base = norm(path.mount_path).rstrip("/")
+    paths = [f"{base}/{row.name}" for row in rows]
+    stats = await store.stat_many_at(paths)
+    if len(stats) != len(rows):
+        return False
+    for key, row, fields in zip(paths, rows, stats, strict=True):
+        is_dir, is_file, raw, size, modified = fields
+        if is_dir or not is_file:
+            return False
+        if row != _from_fields(key, False, raw, size, modified):
+            return False
+    return True
 
 
 async def stat(

@@ -214,14 +214,25 @@ describe.skipIf(skip)('RedisStore', () => {
     expect([...(await store.listDirs())]).toEqual(['/'])
   })
 
-  it('confirms only present files without directory keys', async () => {
-    expect(await store.confirmFiles([])).toBe(true)
-    await store.setFile('/a', new Uint8Array([1]))
+  it('statManyAt matches each point stat in order', async () => {
+    expect(await store.statManyAt([])).toEqual([])
+    await store.setFile('/a', new TextEncoder().encode('abc'))
+    await store.setAttrs('/a', { mode: '420' })
+    await store.setModified('/a', '2026-01-01T00:00:00+00:00')
     await store.setFile('/empty', new Uint8Array())
-    expect(await store.confirmFiles(['/a', '/empty'])).toBe(true)
-    expect(await store.confirmFiles(['/a', '/gone'])).toBe(false)
-    await store.addDir('/a')
-    expect(await store.confirmFiles(['/a', '/empty'])).toBe(false)
+    await store.addDir('/dir')
+    await store.setFile('/both', new Uint8Array([1]))
+    await store.addDir('/both')
+    const paths = ['/a', '/empty', '/gone', '/dir', '/both']
+    const rows = await store.statManyAt(paths)
+    expect(rows).toEqual(await Promise.all(paths.map((path) => store.statAt(path))))
+    expect(rows).toEqual([
+      [false, true, { mode: '420' }, 3, '2026-01-01T00:00:00+00:00'],
+      [false, true, {}, 0, null],
+      [false, false, {}, 0, null],
+      [true, false, {}, 0, null],
+      [true, true, {}, 1, null],
+    ])
   })
 
   it('statMany answers what the single getters do', async () => {

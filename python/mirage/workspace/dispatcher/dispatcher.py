@@ -2184,10 +2184,16 @@ class Dispatcher:
                 ),
                 IOResult(),
             )
-        registry = self._namespace.registry
+        namespace = self._namespace
+        registry = namespace.registry
         policies = registry.policies
         level_state = (
-            (policies.generation, registry.version)
+            (
+                policies.generation,
+                registry.version,
+                registry.changes.count,
+                namespace.symlink_targets(),
+            )
             if name == "read_tree"
             and kwargs.get("level")
             and mount.index.ttl <= 0
@@ -2281,9 +2287,10 @@ class Dispatcher:
             name, kwargs, caller, call, mount, boundary, mark
         )
         if level_state is not None and result is not None:
-            # A new mount can shadow a child during the fetch or before
-            # its stat. A policy can also start judging this session.
-            policy_generation, mount_version = level_state
+            # Recheck the listed directory before each use. A link above
+            # it can redirect the walk without touching the old target.
+            policy_generation, mount_version, count, links = level_state
+            listed = (call.path.virtual,)
             vis = call.vis
             session_id = _session_id(caller)
             coded_only = call.rule_gate is not None
@@ -2296,6 +2303,8 @@ class Dispatcher:
                     and not await policies.wants_for("post_vfs", session_id)
                     and policies.generation == policy_generation
                     and registry.version == mount_version
+                    and namespace.symlink_targets() is links
+                    and not registry.changes.reached_since(count, listed)
                     and caller.visibility is vis
                 )
 

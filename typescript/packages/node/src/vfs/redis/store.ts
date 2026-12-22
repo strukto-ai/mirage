@@ -22,8 +22,12 @@ import {
   STAGE_TTL,
   TRUNCATE_SCRIPT,
 } from '@struktoai/mirage-core/vfs/redis/constants'
-import { confirmedFiles, escapeGlob } from '@struktoai/mirage-core/vfs/redis/store'
-import type { RedisRestore, RedisStoreLike } from '@struktoai/mirage-core/vfs/redis/store'
+import { escapeGlob } from '@struktoai/mirage-core/vfs/redis/store'
+import type {
+  RedisRestore,
+  RedisStat,
+  RedisStoreLike,
+} from '@struktoai/mirage-core/vfs/redis/store'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import type { RedisClientType } from 'redis'
 import { connectRedis } from '../../optional_peer.ts'
@@ -393,33 +397,35 @@ export class RedisStore implements RedisStoreLike {
     )
   }
 
-  async confirmFiles(paths: readonly string[]): Promise<boolean> {
-    if (paths.length === 0) return true
+  async statManyAt(paths: readonly string[]): Promise<RedisStat[]> {
+    if (paths.length === 0) return []
     const client = await this.client()
     const pipe = client.multi()
-    for (const path of paths) pipe.sIsMember(this.dk(), path).exists(this.fk(path))
-    return confirmedFiles(paths, await pipe.execAsPipeline())
+    for (const path of paths) {
+      pipe
+        .sIsMember(this.dk(), path)
+        .exists(this.fk(path))
+        .hGetAll(this.ak(path))
+        .strLen(this.fk(path))
+        .get(this.mk(path))
+    }
+    const replies: readonly unknown[] = await pipe.execAsPipeline()
+    if (replies.length !== 5 * paths.length) throw new Error('redis: incomplete stat pipeline')
+    let at = 0
+    return paths.map((path) => {
+      const isDir = replies[at++]
+      const isFile = Number(replies[at++])
+      const raw = replies[at++] as Record<string, string>
+      const size = replies[at++] as number
+      const modified = replies[at++] as string | null
+      return [path === '/' || isDir === 1, isFile > 0, { ...raw }, size, modified]
+    })
   }
 
-  async statAt(
-    path: string,
-  ): Promise<[boolean, boolean, Record<string, string>, number, string | null]> {
-    const c = await this.client()
-    const [isDir, isFile, raw, size, modified] = (await c
-      .multi()
-      .sIsMember(this.dk(), path)
-      .exists(this.fk(path))
-      .hGetAll(this.ak(path))
-      .strLen(this.fk(path))
-      .get(this.mk(path))
-      .execAsPipeline()) as unknown as [
-      number,
-      number,
-      Record<string, string>,
-      number,
-      string | null,
-    ]
-    return [path === '/' || isDir === 1, isFile > 0, { ...raw }, size, modified]
+  async statAt(path: string): Promise<RedisStat> {
+    const [stat] = await this.statManyAt([path])
+    if (stat === undefined) throw new Error('redis: missing stat reply')
+    return stat
   }
 
   async setAttrs(path: string, fields: Record<string, string>): Promise<void> {

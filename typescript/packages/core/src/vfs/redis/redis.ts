@@ -33,7 +33,10 @@ import { rename as redisRename } from '../../core/redis/fs/rename.ts'
 import { rmR as redisRmR } from '../../core/redis/fs/rm.ts'
 import { rmdir as redisRmdir } from '../../core/redis/fs/rmdir.ts'
 import { setAttrs as redisSetAttrs } from '../../core/redis/fs/set_attrs.ts'
-import { stat as redisStat } from '../../core/redis/fs/stat.ts'
+import {
+  confirmListingStats as redisConfirmListingStats,
+  stat as redisStat,
+} from '../../core/redis/fs/stat.ts'
 import { readStream as redisStream } from '../../core/redis/fs/stream.ts'
 import { truncate as redisTruncate } from '../../core/redis/fs/truncate.ts'
 import { unlink as redisUnlink } from '../../core/redis/fs/unlink.ts'
@@ -41,8 +44,6 @@ import { batchWrite as redisBatchWrite, write as redisWrite } from '../../core/r
 import type { ByteSource } from '../../io/types.ts'
 import type { CapacityResult, FileRead, FileStat, PathSpec, SetAttrFields } from '../../types.ts'
 import { FileType, VFSName } from '../../types.ts'
-import { norm } from '../../utils/path.ts'
-import { rstripSlash } from '../../utils/slash.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { BaseVFS } from '../base.ts'
 import { charge, chargeBatch, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
@@ -142,12 +143,9 @@ export class RedisVFS extends BaseVFS {
   }
 
   override async confirmListingStats(path: PathSpec, rows: readonly FileStat[]): Promise<boolean> {
-    if (!this.store.confirmFiles || !(await super.confirmListingStats(path, rows))) return false
-    // STRLEN cannot tell an empty file from a key lost after SCAN.
-    // Check the same membership and existence grants as statAt.
-    const base = rstripSlash(norm(path.mountPath))
+    if (!(await super.confirmListingStats(path, rows))) return false
     try {
-      return await this.store.confirmFiles(rows.map((row) => `${base}/${row.name}`))
+      return await redisConfirmListingStats(this.store, path, rows)
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') throw error
       // Point stats report errors against the affected child.

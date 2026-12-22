@@ -167,14 +167,25 @@ async def test_prefix_with_glob_metacharacters_matches_literally(redis_prefix):
 
 
 @pytest.mark.asyncio
-async def test_confirm_files_requires_files_without_directory_keys(store):
-    assert await store.confirm_files([])
-    await store.set_file("/a", b"x")
+async def test_stat_many_at_matches_each_point_stat_in_order(store):
+    assert await store.stat_many_at([]) == []
+    await store.set_file("/a", b"abc")
+    await store.set_attrs("/a", {"mode": "420"})
+    await store.set_modified("/a", "2026-01-01T00:00:00+00:00")
     await store.set_file("/empty", b"")
-    assert await store.confirm_files(["/a", "/empty"])
-    assert not await store.confirm_files(["/a", "/gone"])
-    await store.add_dir("/a")
-    assert not await store.confirm_files(["/a", "/empty"])
+    await store.add_dir("/dir")
+    await store.set_file("/both", b"x")
+    await store.add_dir("/both")
+    paths = ["/a", "/empty", "/gone", "/dir", "/both"]
+    rows = await store.stat_many_at(paths)
+    assert rows == [await store.stat_at(path) for path in paths]
+    assert rows == [
+        (False, True, {"mode": "420"}, 3, "2026-01-01T00:00:00+00:00"),
+        (False, True, {}, 0, None),
+        (False, False, {}, 0, None),
+        (True, False, {}, 0, None),
+        (True, True, {}, 1, None),
+    ]
 
 
 @pytest.mark.asyncio

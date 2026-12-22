@@ -35,6 +35,9 @@ from mirage.core.redis.fs.rename import rename as _rename
 from mirage.core.redis.fs.rm import rm_r as _rm_r
 from mirage.core.redis.fs.rmdir import rmdir as _rmdir
 from mirage.core.redis.fs.set_attrs import set_attrs as _set_attrs
+from mirage.core.redis.fs.stat import (
+    confirm_listing_stats as _confirm_listing_stats,
+)
 from mirage.core.redis.fs.stat import stat as _stat
 from mirage.core.redis.fs.stream import read_stream as _read_stream
 from mirage.core.redis.fs.truncate import truncate as _truncate
@@ -52,7 +55,6 @@ from mirage.types import (
     PathSpec,
     VFSName,
 )
-from mirage.utils.path import norm
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.capacity import Charge, charge, charge_batch, storage_usage
 from mirage.vfs.redis.constants import SCAN_COUNT
@@ -120,13 +122,8 @@ class RedisVFS(BaseVFS):
     ) -> bool:
         if not await super().confirm_listing_stats(path, rows):
             return False
-        # STRLEN cannot tell an empty file from a key lost after SCAN.
-        # Check the same membership and existence grants as stat_at.
-        base = norm(path.mount_path).rstrip("/")
         try:
-            return await self._store.confirm_files(
-                [f"{base}/{row.name}" for row in rows]
-            )
+            return await _confirm_listing_stats(self._store, path, rows)
         except (sync_redis.exceptions.RedisError, PermissionError):
             # Point stats report errors against the affected child.
             return False

@@ -1691,7 +1691,12 @@ export class Dispatcher {
       : this.boundary(owner)
     const levelState =
       name === 'read_tree' && kwargs?.level === true && owner !== null && owner.index.ttl <= 0
-        ? { policies: this.policies.generation, mounts: this.namespace.registry.version }
+        ? {
+            policies: this.policies.generation,
+            mounts: this.namespace.registry.version,
+            count: this.namespace.registry.changes.count,
+            links: this.namespace.symlinkTargets(),
+          }
         : undefined
     if (owner !== null) {
       const across = this.copyTarget(call, owner)
@@ -1779,8 +1784,9 @@ export class Dispatcher {
       ]
     let result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
     if (levelState !== undefined && result != null) {
-      // A new mount can shadow a child during the fetch or before
-      // its stat. A policy can also start judging this session.
+      // Recheck the listed directory before each use. A link above
+      // it can redirect the walk without touching the old target.
+      const listed = [call.path.virtual]
       const vis = call.vis
       const session = this.sessionId()
       const codedOnly = call.ruleGate !== null
@@ -1792,7 +1798,9 @@ export class Dispatcher {
       const current = () => {
         if (
           this.policies.generation !== levelState.policies ||
-          this.namespace.registry.version !== levelState.mounts
+          this.namespace.registry.version !== levelState.mounts ||
+          this.namespace.symlinkTargets() !== levelState.links ||
+          this.namespace.registry.changes.reachedSince(levelState.count, listed)
         )
           return false
         if (levelSessions === null) return this.access?.visibility === vis

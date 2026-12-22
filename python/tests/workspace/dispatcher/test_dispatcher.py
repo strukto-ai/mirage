@@ -3559,6 +3559,47 @@ async def test_zero_ttl_walk_rechecks_a_newly_active_policy(
 
 
 @pytest.mark.asyncio
+async def test_zero_ttl_walk_rechecks_a_sibling_only_after_a_write_below():
+    ram = RAMVFS()
+    ram._store.dirs.add("/d")
+    ram._store.files["/d/a"] = b"a"
+    ram._store.files["/d/b"] = b"b"
+    with Workspace({"/r": ram}, mode=MountMode.WRITE) as ws:
+        files = ws.vfs
+        read_tree = dispatched_read_tree(
+            files.dispatch, mount_view(files), None, False
+        )
+        lookup = AsyncMock(wraps=files.stat)
+        readdir, stat = tree_walk(read_tree, files.readdir, lookup, False)
+        assert await readdir(_path("/r/d")) == ["/r/d/a", "/r/d/b"]
+        await files.write("/r/different", b"outside")
+        assert (await stat(_path("/r/d/a"))).size == 1
+        lookup.assert_not_awaited()
+        await files.write("/r/d/b", b"longer")
+        assert (await stat(_path("/r/d/b"))).size == 6
+        lookup.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_zero_ttl_walk_rechecks_a_level_after_a_link_is_redirected():
+    ram = RAMVFS()
+    ram._store.dirs.update({"/left", "/left/d", "/right", "/right/d"})
+    ram._store.files["/left/d/a"] = b"a"
+    ram._store.files["/right/d/a"] = b"longer"
+    with Workspace({"/r": ram}, mode=MountMode.WRITE) as ws:
+        files = ws.vfs
+        await ws.dispatch("symlink", _path("/r/link"), target="/r/left")
+        read_tree = dispatched_read_tree(
+            files.dispatch, mount_view(files), None, False
+        )
+        readdir, stat = tree_walk(read_tree, files.readdir, files.stat, False)
+        assert await readdir(_path("/r/link/d")) == ["/r/link/d/a"]
+        await ws.dispatch("unlink", _path("/r/link"))
+        await ws.dispatch("symlink", _path("/r/link"), target="/r/right")
+        assert (await stat(_path("/r/link/d/a"))).size == 6
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("bound", [False, True])
 async def test_zero_ttl_walk_drops_a_level_when_its_session_hides_a_child(
     bound,

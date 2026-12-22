@@ -87,10 +87,15 @@ describe('UpstashRedisStore', () => {
     expect(await store.hasDir('/')).toBe(true)
   })
 
-  it('confirms file existence and directory membership in one pipeline', async () => {
+  it('statManyAt returns each point stat in one pipeline', async () => {
     const { fake, store } = make()
-    await store.setFile('/a', new Uint8Array([1]))
+    await store.setFile('/a', ENC.encode('abc'))
+    await store.setAttrs('/a', { mode: '420' })
+    await store.setModified('/a', '2026-01-01T00:00:00+00:00')
     await store.setFile('/empty', new Uint8Array())
+    await store.addDir('/dir')
+    const paths = ['/a', '/empty', '/gone', '/dir']
+    const singles = await Promise.all(paths.map((path) => store.statAt(path)))
     const sizes: number[] = []
     const counted = new UpstashRedisStore({
       url: fake.url,
@@ -98,12 +103,9 @@ describe('UpstashRedisStore', () => {
       keyPrefix: store.keyPrefix,
       fetchImpl: countingFetch(fake, sizes),
     })
-    expect(await counted.confirmFiles([])).toBe(true)
-    expect(await counted.confirmFiles(['/a', '/empty'])).toBe(true)
-    expect(sizes).toEqual([4])
-    expect(await counted.confirmFiles(['/a', '/gone'])).toBe(false)
-    await store.addDir('/a')
-    expect(await counted.confirmFiles(['/a', '/empty'])).toBe(false)
+    expect(await counted.statManyAt([])).toEqual([])
+    expect(await counted.statManyAt(paths)).toEqual(singles)
+    expect(sizes).toEqual([5 * paths.length])
   })
 
   it('statMany answers what the single getters do, in one pipeline', async () => {

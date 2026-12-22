@@ -19,6 +19,7 @@ import { contentTypeForPath } from '../../../utils/filetype.ts'
 import type { RedisAccessor } from '../../../accessor/redis.ts'
 import type { RedisStoreLike } from '../../../vfs/redis/store.ts'
 import { gnuBasename, norm } from '../../../utils/path.ts'
+import { rstripSlash } from '../../../utils/slash.ts'
 
 function decodeAttrs(raw: Record<string, string>): {
   mode?: number
@@ -82,6 +83,32 @@ export async function keyStats(
   return keys.map(([p, isDir], i) => {
     const [raw, size, modified] = fields[i] ?? [{}, null, null]
     return fromFields(p, isDir, raw, size, modified)
+  })
+}
+
+// A key may have been replaced since the listing. Ask for all the fields
+// and permissions of stat together, including the existence of an empty file.
+export async function confirmListingStats(
+  store: RedisStoreLike,
+  path: PathSpec,
+  rows: readonly FileStat[],
+): Promise<boolean> {
+  if (!store.statManyAt) return false
+  const base = rstripSlash(norm(path.mountPath))
+  const stats = await store.statManyAt(rows.map((row) => `${base}/${row.name}`))
+  if (stats.length !== rows.length) return false
+  return rows.every((row, i) => {
+    const fields = stats[i]
+    if (fields === undefined) return false
+    const [isDir, isFile, raw, size, modified] = fields
+    if (isDir || !isFile || row.size !== size || row.modified !== modified) return false
+    const attrs = decodeAttrs(raw)
+    return (
+      row.mode === (attrs.mode ?? null) &&
+      row.uid === (attrs.uid ?? null) &&
+      row.gid === (attrs.gid ?? null) &&
+      row.atime === (attrs.atime ?? null)
+    )
   })
 }
 

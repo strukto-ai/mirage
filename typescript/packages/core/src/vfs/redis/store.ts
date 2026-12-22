@@ -17,13 +17,13 @@ export function escapeGlob(literal: string): string {
   return literal.replace(/[\\*?[\]]/g, '\\$&')
 }
 
-/** Each listed file must answer SISMEMBER 0 and EXISTS 1, in that order. */
-export function confirmedFiles(paths: readonly string[], replies: readonly unknown[]): boolean {
-  return (
-    replies.length === 2 * paths.length &&
-    paths.every((path, i) => path !== '/' && replies[2 * i] === 0 && replies[2 * i + 1] === 1)
-  )
-}
+export type RedisStat = [
+  isDir: boolean,
+  isFile: boolean,
+  raw: Record<string, string>,
+  size: number,
+  modified: string | null,
+]
 
 /**
  * The keyspace a redis mount is built on, as the ops see it.
@@ -133,14 +133,14 @@ export interface RedisStoreLike {
   statMany(
     paths: readonly (readonly [string, boolean])[],
   ): Promise<[Record<string, string>, number | null, string | null][]>
-  /** Check presence and type for normalized files as statAt does, in a batch. */
-  confirmFiles?(paths: readonly string[]): Promise<boolean>
+  /** Read the same fields as statAt for each normalized path, in order. */
+  statManyAt?(paths: readonly string[]): Promise<RedisStat[]>
   /**
    * Whether a directory and a file are at `path`, and the attributes, length
    * and modified time kept under its name, what `hasDir`, `hasFile` and
    * `statMany` answer, in one round trip on one connection.
    */
-  statAt(path: string): Promise<[boolean, boolean, Record<string, string>, number, string | null]>
+  statAt(path: string): Promise<RedisStat>
   /** The server's `INFO memory` section, as the server prints it. */
   infoMemory(): Promise<string>
   setAttrs(path: string, fields: Record<string, string>): Promise<void>

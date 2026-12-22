@@ -131,15 +131,28 @@ describe.skipIf(skip)('RedisVFS as mount', () => {
     expect(DEC.decode(result.stderr)).toContain('/data/gone: No such file or directory')
   })
 
+  it('checks the size of a file replaced after listing', async () => {
+    await vfs.store.setFile('/a', new Uint8Array(3))
+    const statMany = vfs.store.statMany.bind(vfs.store)
+    vi.spyOn(vfs.store, 'statMany').mockImplementationOnce(async (paths) => {
+      const previous = await statMany(paths)
+      await vfs.store.setFile('/a', new Uint8Array(5))
+      return previous
+    })
+    const result = await ws.shell('find /data -maxdepth 1 -type f -size 5c')
+    expect(result.exitCode).toBe(0)
+    expect(DEC.decode(result.stdout)).toBe('/data/a\n')
+  })
+
   it('retries denied file checks as child stats', async () => {
     await vfs.store.setFile('/a', new Uint8Array([1]))
-    const statAt = vfs.store.statAt.bind(vfs.store)
-    vi.spyOn(vfs.store, 'statAt').mockImplementation((path) =>
-      path === '/a' ? Promise.reject(eacces('/data/a')) : statAt(path),
+    const statManyAt = vfs.store.statManyAt.bind(vfs.store)
+    vi.spyOn(vfs.store, 'statManyAt').mockImplementation((paths) =>
+      paths.includes('/a') ? Promise.reject(eacces('/data/a')) : statManyAt(paths),
     )
-    const check = vi.spyOn(vfs.store, 'confirmFiles').mockRejectedValue(new Error('NOPERM'))
+    const stat = vi.spyOn(vfs.store, 'statAt')
     const result = await ws.shell('rg --max-depth 1 --files /data')
-    expect(check.mock.calls).toEqual([[['/a']]])
+    expect(stat).toHaveBeenCalledWith('/a')
     expect(result.exitCode).toBe(2)
     expect(DEC.decode(result.stdout)).toBe('')
     expect(DEC.decode(result.stderr)).toContain('/data/a: Permission denied')
