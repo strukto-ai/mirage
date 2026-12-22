@@ -111,7 +111,8 @@ export interface S3Config {
   /**
    * Runtime-supplied transport agents (Node proxy support). Called once per
    * client, which owns the agents and destroys them with itself, so each call
-   * returns a new pair.
+   * returns a new pair. A mount shares one client, so a `maxSockets` on them
+   * covers every operation and open stream of the mount.
    */
   httpAgentProvider?: () => S3HttpAgents | Promise<S3HttpAgents>
   defaultContentType?: string

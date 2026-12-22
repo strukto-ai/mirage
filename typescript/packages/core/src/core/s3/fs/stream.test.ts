@@ -31,6 +31,7 @@ const fake = vi.hoisted(() => ({
         cmd: { input: Record<string, unknown> },
         options?: { abortSignal?: AbortSignal },
       ) => Promise<unknown>),
+  destroyed: 0,
 }))
 
 vi.mock('../client.ts', async (importOriginal) => {
@@ -47,7 +48,7 @@ vi.mock('../client.ts', async (importOriginal) => {
     createS3Client: (config: S3Config) =>
       fake.send === null
         ? actual.createS3Client(config)
-        : Promise.resolve({ send: fake.send, destroy: () => undefined }),
+        : Promise.resolve({ send: fake.send, destroy: () => (fake.destroyed += 1) }),
   }
 })
 
@@ -113,6 +114,7 @@ afterEach(() => {
   restore?.()
   restore = null
   fake.send = null
+  fake.destroyed = 0
   vi.restoreAllMocks()
 })
 
@@ -530,6 +532,25 @@ describe('core/s3 readStream asks for an object a window at a time', () => {
     }
     await source.return?.(undefined)
     expect(stalled?.aborted).toBe(true)
+  })
+
+  it('lets its client go when a window asked ahead cannot be cancelled', async () => {
+    const store = new RangedStore(new Uint8Array(8 * MIB).fill(4))
+    const accessor = sdkAccessor(store)
+    fake.send = (cmd) =>
+      cmd.input.Range === 'bytes=1441792-5636095'
+        ? Promise.resolve({ Body: { cancel: () => Promise.reject(new Error('errored body')) } })
+        : store.send(cmd)
+    const source = readStream(accessor, SPEC)[Symbol.asyncIterator]()
+    let read = 0
+    while (read < 1_000_000) {
+      const next = await source.next()
+      if (next.done === true) break
+      read += next.value.byteLength
+    }
+    await expect(source.return?.(undefined)).rejects.toThrow('errored body')
+    await accessor.close()
+    expect(fake.destroyed).toBe(1)
   })
 })
 

@@ -312,8 +312,11 @@ export async function* readStream(
     }
     if (rec !== null) rec.complete = true
   } finally {
-    if (ahead !== null) await letGo(ahead, abortAhead)
-    release()
+    try {
+      if (ahead !== null) await letGo(ahead, abortAhead)
+    } finally {
+      release()
+    }
   }
 }
 

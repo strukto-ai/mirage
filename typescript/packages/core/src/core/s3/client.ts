@@ -27,22 +27,26 @@ export function s3Key(path: string, config: S3Config): string {
 
 let cachedModule: Promise<S3Module> | null = null
 
+function copyOf<T extends object>(value: T): T {
+  return Object.assign(Object.create(Object.getPrototypeOf(value) as object) as T, value)
+}
+
 /**
  * Give each request the retries a client of its own would have. The SDK draws
- * a client's retries from one allowance, which many throttled requests at once
- * would use up. Adaptive mode shares its rate limit on purpose and is left as
- * it is.
+ * a client's retries from one allowance, and in adaptive mode one rate, which
+ * many throttled requests at once would use up. The client's own strategy is
+ * only copied, so it stays as the SDK made it.
  */
 function retryRequestsApart(client: S3Client): void {
   const { config } = client
   const shared = config.retryStrategy
   config.retryStrategy = async () => {
-    const strategy = await shared()
-    if (!('mode' in strategy) || strategy.mode !== 'standard') return strategy
-    return Object.assign(
-      Object.create(Object.getPrototypeOf(strategy) as object) as typeof strategy,
-      strategy,
-    )
+    const strategy = copyOf(await shared())
+    for (const [name, part] of Object.entries(strategy)) {
+      if (typeof part === 'object' && part !== null)
+        Object.assign(strategy, { [name]: copyOf(part as object) })
+    }
+    return strategy
   }
 }
 

@@ -53,7 +53,6 @@ import {
 import type { CopyReceipt, S3Conn, S3SendClient } from './types.ts'
 import {
   CONDITION_LOST_CODES,
-  EXPECT_CONTINUE_SIZE,
   MAX_PARTS,
   PART_DOUBLING,
   PART_SIZE,
@@ -355,6 +354,26 @@ async function putIf(
   }
 }
 
+/**
+ * `putIf` on a client of its own. The SDK does not send a stream again, so a
+ * kept connection that turned out closed would fail the upload.
+ */
+async function putOnce(
+  conn: S3Conn,
+  key: string,
+  data: Blob | AsyncIterable<Uint8Array>,
+  cond: WriteCondition,
+  size: number,
+): Promise<ObjectMeta> {
+  const client = await createS3Client(conn.config)
+  const own = client as unknown as S3SendClient & { destroy?: () => void }
+  try {
+    return await putIf({ ...conn, send: own.send.bind(own) }, key, data, cond, size)
+  } finally {
+    own.destroy?.()
+  }
+}
+
 async function putStream(
   conn: S3Conn,
   key: string,
@@ -366,16 +385,16 @@ async function putStream(
     conn.config.presignedUrlProvider !== undefined ||
     (cond.kind !== 'any' && conn.config.endpoint !== undefined && conn.config.endpoint !== '')
   ) {
-    // The SDK cannot send a stream again when a kept connection turns out
-    // closed, so a body too short for its `Expect: 100-continue` goes as bytes.
-    const spool = new ByteSpool(EXPECT_CONTINUE_SIZE)
+    const spool = new ByteSpool()
     try {
       await spool.fill(data)
       if (spool.size > 5 * 1024 ** 3) throw new Error('s3: single PUT exceeds 5 GiB')
       const body = await spool.body(
         conn.config.presignedUrlProvider === undefined ? 'sdk' : 'fetch',
       )
-      return await putIf(conn, key, body, cond, spool.size)
+      return body instanceof Uint8Array
+        ? await putIf(conn, key, body, cond)
+        : await putOnce(conn, key, body, cond, spool.size)
     } finally {
       await spool.close()
     }

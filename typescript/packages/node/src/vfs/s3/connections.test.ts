@@ -12,7 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import {
+  Agent,
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http'
+import { Agent as HttpsAgent } from 'node:https'
 import type { AddressInfo, Socket } from 'node:net'
 import { S3Accessor } from '@struktoai/mirage-core/accessor/s3'
 import { CONCURRENT_READS } from '@struktoai/mirage-core/core/s3/constants'
@@ -22,7 +29,7 @@ import { read } from '@struktoai/mirage-core/core/s3/fs/read'
 import { readStream } from '@struktoai/mirage-core/core/s3/fs/stream'
 import { inRequest } from '@struktoai/mirage-core/io/web/request'
 import { PathSpec } from '@struktoai/mirage-core/types'
-import type { S3Config } from '@struktoai/mirage-core/vfs/s3/config'
+import type { S3Config, S3HttpAgents } from '@struktoai/mirage-core/vfs/s3/config'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Workspace } from '../../workspace.ts'
 import { S3VFS } from './s3.ts'
@@ -40,12 +47,19 @@ class CountingS3 {
   opened = 0
   readonly open = new Set<Socket>()
   readonly signers: string[] = []
+  readonly methods: string[] = []
+  /** The furthest byte a read has asked to start from. */
+  furthest = 0
   /** Holds every object response until it settles. */
   hold: Promise<void> | null = null
   reads = 0
   body = BODY
-  /** Runs before a request is answered; true says it answered it. */
-  intercept: ((req: IncomingMessage, res: ServerResponse) => boolean) | null = null
+  /**
+   * Runs before a request is answered; true says it answered it. `kept` says
+   * the request came on a connection that already served one.
+   */
+  intercept: ((req: IncomingMessage, res: ServerResponse, kept: boolean) => boolean) | null = null
+  private readonly served = new WeakSet<Socket>()
   readonly stored = new Map<string, Buffer>()
   private readonly server: Server
 
@@ -63,7 +77,10 @@ class CountingS3 {
     const url = new URL(req.url ?? '/', 'http://s3')
     const key = url.pathname.split('/').slice(2).join('/')
     this.signers.push(/Credential=([^/]+)/.exec(req.headers.authorization ?? '')?.[1] ?? '')
-    if (this.intercept?.(req, res) === true) return
+    this.methods.push(req.method ?? '')
+    const kept = this.served.has(req.socket)
+    this.served.add(req.socket)
+    if (this.intercept?.(req, res, kept) === true) return
     if (req.method === 'PUT') {
       const parts: Buffer[] = []
       for await (const part of req) parts.push(part as Buffer)
@@ -87,6 +104,7 @@ class CountingS3 {
     const whole = this.stored.get(key) ?? Buffer.from(this.body)
     const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '')
     const from = Number(range?.[1] ?? 0)
+    this.furthest = Math.max(this.furthest, from)
     const data = whole.subarray(from, range?.[2] ? Number(range[2]) + 1 : undefined)
     res.writeHead(range === null ? 200 : 206, {
       etag: '"e"',
@@ -178,6 +196,19 @@ describe('S3 connections', () => {
     await allClosed()
   })
 
+  it('leaves none open after a reader stops with a window asked ahead', async () => {
+    s3.body = 'x'.repeat(16 * 1024 * 1024)
+    const accessor = new S3Accessor(config)
+    let received = 0
+    for await (const chunk of readStream(accessor, file(0))) {
+      received += chunk.byteLength
+      if (s3.furthest > received) break
+    }
+    expect(s3.furthest).toBeGreaterThan(received)
+    await accessor.close()
+    await allClosed()
+  })
+
   it('serves more open streams than the SDK pools by default', async () => {
     const accessor = new S3Accessor(config)
     let release = (): void => undefined
@@ -215,13 +246,19 @@ describe('S3 connections', () => {
   })
 
   it.each([
-    ['checksum', (accessor: S3Accessor) => checksum(accessor, file(0), 'md5', true)],
-    ['copyFrom', (accessor: S3Accessor) => copyFrom(accessor, accessor, file(0), file(1))],
-    ['a refused range', (accessor: S3Accessor) => read(accessor, file(0), { size: 0 })],
-  ])('keeps no connection of %s past the close', async (_, run) => {
+    ['checksum', 'HEAD', (at: S3Accessor) => checksum(at, file(0), 'md5', true)],
+    ['copyFrom', 'PUT', (at: S3Accessor) => copyFrom(at, at, file(0), file(1))],
+    ['a refused read', 'GET', (at: S3Accessor) => read(at, file(0))],
+  ])('keeps no connection of %s past the close', async (_, method, run) => {
     const accessor = new S3Accessor(config)
     await text(accessor)
-    await run(accessor).catch(() => undefined)
+    s3.methods.length = 0
+    s3.intercept = (_req, res) => {
+      res.writeHead(403).end()
+      return true
+    }
+    await expect(run(accessor)).rejects.toThrow()
+    expect(s3.methods).toEqual([method])
     await accessor.close()
     await allClosed()
   })
@@ -245,6 +282,22 @@ describe('S3 connections', () => {
     vi.stubEnv('AWS_ACCESS_KEY_ID', 'NEW')
     await text(accessor)
     expect(s3.signers).toEqual(['OLD', 'OLD', 'NEW'])
+    await accessor.close()
+    await allClosed()
+  })
+
+  it('follows a client setting the environment changed', async () => {
+    const accessor = new S3Accessor(config)
+    s3.intercept = (_req, res) => {
+      res.writeHead(503).end()
+      return true
+    }
+    vi.stubEnv('AWS_MAX_ATTEMPTS', '2')
+    await expect(text(accessor)).rejects.toThrow()
+    expect(s3.methods).toHaveLength(2)
+    vi.stubEnv('AWS_MAX_ATTEMPTS', '1')
+    await expect(text(accessor)).rejects.toThrow()
+    expect(s3.methods).toHaveLength(3)
     await accessor.close()
     await allClosed()
   })
@@ -336,23 +389,35 @@ describe('S3 connections', () => {
     await allClosed()
   })
 
-  it('stores an upload past 1 MiB again when its kept connection was reset', async () => {
-    const vfs = new S3VFS(config)
+  const keepAlive = (): S3HttpAgents => ({
+    httpAgent: new Agent({ keepAlive: true }),
+    httpsAgent: new HttpsAgent({ keepAlive: true }),
+  })
+  it.each([
+    ['sends a small upload again', 8, undefined, 1],
+    ['sends an upload past 1 MiB on a connection of its own', 24, undefined, 0],
+    ['sends an upload past 2 MiB on a connection of its own', 48, keepAlive, 0],
+  ])('%s when the kept connection is reset', async (_, blocks, httpAgentProvider, resets) => {
+    const vfs = new S3VFS({
+      ...config,
+      ...(httpAgentProvider === undefined ? {} : { httpAgentProvider }),
+    })
     const at = PathSpec.fromStrPath('/big.bin')
     const upload = async function* (): AsyncIterable<Uint8Array> {
-      for (let i = 0; i < 24; i++) yield await Promise.resolve(new Uint8Array(65_536))
+      for (let i = 0; i < blocks; i++) yield await Promise.resolve(new Uint8Array(65_536))
     }
     await text(vfs.accessor)
-    let resets = 0
-    s3.intercept = (req) => {
-      if (req.method !== 'PUT' || resets > 0) return false
-      resets += 1
+    let reset = 0
+    s3.intercept = (req, _res, kept) => {
+      if (req.method !== 'PUT' || !kept) return false
+      reset += 1
       req.socket.resetAndDestroy()
       return true
     }
     await vfs._replace({ path: at, body: upload(), condition: { kind: 'absent' } })
-    expect(resets).toBe(1)
-    expect(s3.stored.get('big.bin')?.byteLength).toBe(24 * 65_536)
+    expect(reset).toBe(resets)
+    // The SDK frames a streamed body, so what arrives is a little longer.
+    expect(s3.stored.get('big.bin')?.byteLength).toBeGreaterThanOrEqual(blocks * 65_536)
     await vfs.close()
     await allClosed()
   })
