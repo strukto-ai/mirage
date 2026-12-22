@@ -262,6 +262,7 @@ export function findGeneric(
   reached?: (key: string) => readonly number[] | undefined,
   // What the walks of these start points read ahead of themselves.
   readsAhead?: (options: FindArgs, targets: readonly PathSpec[]) => SiblingReads,
+  statPath: ReturnType<typeof vfsStatPath> = vfsStatPath(ctx.vfs),
 ): Promise<CommandFnResult> {
   const parsed = parseFlags(ctx.flags)
   const followsOperands = startFollow(new FlagView(ctx.flags, specOf('find'))) !== Follow.NONE
@@ -371,7 +372,6 @@ export function findGeneric(
   }
   const links = linksOf(ctx) ?? null
   const reads = readsAhead?.(options, targets)
-  const statPath = vfsStatPath(ctx.vfs)
   let startStat: ((root: PathSpec) => Promise<FileStat | null>) | undefined
   if (statPath !== undefined) {
     const asked = (root: PathSpec): Promise<FileStat | null> => statPath(root.virtual)

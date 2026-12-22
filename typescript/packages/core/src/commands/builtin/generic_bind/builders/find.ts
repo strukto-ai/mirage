@@ -15,7 +15,7 @@
 import { FlagView } from '../../../spec/flag_view.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { folderTest, TreeCursor, walkFind } from '../../../../core/generic/find.ts'
-import { argsToTree, treeHas } from '../../../../core/generic/find_eval.ts'
+import { argsToTree, treeHas, treeMetadataFields } from '../../../../core/generic/find_eval.ts'
 import { facts, findGeneric, streams } from '../../generic/find.ts'
 import { landingRoot, linksOf, mountsOf } from '../../utils/links.ts'
 import {
@@ -25,7 +25,7 @@ import {
   WalkBudget,
 } from '../../../../workspace/planner/walk.ts'
 import { WALK_ROWS } from '../../../../workspace/planner/constants.ts'
-import { FileType, type FileStat, type PathSpec } from '../../../../types.ts'
+import { FileType, MetadataFields, type FileStat, type PathSpec } from '../../../../types.ts'
 import type { CommandFn, CommandFnResult, Context } from '../../../config.ts'
 import { type GenericCommand } from '../adapter.ts'
 import { type CommandFiles, commandFiles, resolveOrEmpty } from '../files.ts'
@@ -35,8 +35,23 @@ import { norm, resolvePath } from '../../../../utils/path.ts'
 
 const logger = getLogger('mirage.commands.builtin.generic_bind.builders.find')
 
+function metadataFields(ctx: Context, texts: string[]): MetadataFields {
+  const expr = ctx.find
+  if (expr === undefined) {
+    return texts.length || Object.keys(ctx.flags).length ? MetadataFields.ALL : MetadataFields.BASIC
+  }
+  if (expr.actions.length) return MetadataFields.ALL
+  let fields = treeMetadataFields(expr.tree)
+  // Flat bounds can be applied outside the predicate tree.
+  if (expr.usesEmpty || expr.minSize !== null || expr.maxSize !== null)
+    fields |= MetadataFields.SIZE
+  if (expr.mtimeMin !== null || expr.mtimeMax !== null || expr.newer.length)
+    fields |= MetadataFields.MODIFIED
+  return fields
+}
+
 const find: CommandFn = async (_accessor, paths, texts, ctx) => {
-  const files = commandFiles(ctx, paths)
+  const files = commandFiles(ctx, paths, { metadataFields: metadataFields(ctx, texts) })
   return findWalk(files, await resolveOrEmpty(files, paths), texts, ctx)
 }
 
@@ -205,5 +220,6 @@ export function findWalk(
         },
       )
     },
+    files.statPath,
   )
 }

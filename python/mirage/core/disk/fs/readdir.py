@@ -30,7 +30,7 @@ from mirage.core.disk.utils import (
     shown_target,
 )
 from mirage.errors.fs import enoent, enotdir
-from mirage.types import DirListing, FileStat, PathSpec
+from mirage.types import DirListing, FileStat, MetadataFields, PathSpec
 from mirage.utils.dates import ns_to_iso, wall_ns
 from mirage.utils.key_prefix import raw_path_of
 
@@ -43,6 +43,7 @@ def _row_of(
     now_ns: int,
     versioned: bool,
     iso: Callable[[int], str],
+    metadata_fields: MetadataFields,
 ) -> FileStat | None:
     """An entry as ``stat`` answers it, None for one removed during the
     scan or a link the mount hides.
@@ -53,6 +54,7 @@ def _row_of(
         now_ns (int): the wall clock, read before the scan.
         versioned (bool): whether the mount stores folder versions.
         iso (Callable[[int], str]): the scan's timestamp formatter.
+        metadata_fields (MetadataFields): requested fields for each entry.
     """
     try:
         st = entry.stat(follow_symlinks=False)
@@ -60,12 +62,25 @@ def _row_of(
         logger.debug("%s left during the scan: %s", entry.path, exc)
         return None
     if not S_ISLNK(st.st_mode):
-        return stat_of(entry.name, st, now_ns, versioned, entry.path, iso)
+        return stat_of(
+            entry.name,
+            st,
+            now_ns,
+            versioned,
+            entry.path,
+            iso,
+            metadata_fields=metadata_fields,
+        )
     target = shown_target(root, Path(entry.path))
     return None if target is None else link_of(entry.name, st, target, iso)
 
 
-def _scan(root: Path, p: Path, versioned: bool) -> DirListing:
+def _scan(
+    root: Path,
+    p: Path,
+    versioned: bool,
+    metadata_fields: MetadataFields = MetadataFields.ALL,
+) -> DirListing:
     """The folder's entries, each as ``stat`` answers it, at its version.
 
     The version is read first: a change landing during the scan then
@@ -79,20 +94,26 @@ def _scan(root: Path, p: Path, versioned: bool) -> DirListing:
         root (Path): mount root on the host.
         p (Path): the host directory.
         versioned (bool): whether the mount stores folder versions.
+        metadata_fields (MetadataFields): requested fields for each entry.
     """
     now_ns = wall_ns()
     version = folder_version(p, now_ns) if versioned else None
     iso = lru_cache(maxsize=1024)(ns_to_iso)
-    rows = [
-        row
-        for entry in read_entries(p, links=True)
-        if (row := _row_of(root, entry, now_ns, versioned, iso)) is not None
-    ]
+    rows = []
+    for entry in read_entries(p, links=True):
+        row = _row_of(root, entry, now_ns, versioned, iso, metadata_fields)
+        if row is not None:
+            rows.append(row)
     rows.sort(key=lambda row: row.name)
     return DirListing(rows, version=version)
 
 
-async def readdir(accessor: DiskAccessor, path_spec: PathSpec) -> DirListing:
+async def readdir(
+    accessor: DiskAccessor,
+    path_spec: PathSpec,
+    *,
+    metadata_fields: MetadataFields = MetadataFields.ALL,
+) -> DirListing:
     path = raw_path_of(path_spec.dir if path_spec.pattern else path_spec)
 
     def listed() -> DirListing:
@@ -103,7 +124,9 @@ async def readdir(accessor: DiskAccessor, path_spec: PathSpec) -> DirListing:
         # Restamped onto the PathSpec so the virtual path, never the real
         # fs path, is reported.
         try:
-            return _scan(accessor.root, p, accessor.folder_versions)
+            return _scan(
+                accessor.root, p, accessor.folder_versions, metadata_fields
+            )
         except FileNotFoundError as exc:
             raise enoent(path_spec) from exc
         except NotADirectoryError as exc:

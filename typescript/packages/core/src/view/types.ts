@@ -15,8 +15,16 @@
 import type { IndexCacheStore } from '../cache/index/store.ts'
 import type { ByteSource, IOResult, OpReport } from '../io/types.ts'
 import { type ShellValue, type VarAttr } from '../shell/variable.ts'
-import type { FileStat, Limit, MountMode, PathSpec, SetAttrFields, Visibility } from '../types.ts'
-import type { WALK_REMAINING_DEPTH } from './constants.ts'
+import type {
+  FileStat,
+  Limit,
+  MetadataFields,
+  MountMode,
+  PathSpec,
+  SetAttrFields,
+  Visibility,
+} from '../types.ts'
+import type { WALK_METADATA_FIELDS, WALK_REMAINING_DEPTH } from './constants.ts'
 
 /** A walk's filtered rows, or just names when each stat needs dispatch. */
 export class WalkRows extends Map<string, FileStat> {
@@ -37,6 +45,11 @@ export class WalkRows extends Map<string, FileStat> {
   }
 }
 
+interface WalkMetadata {
+  readonly path: PathSpec
+  readonly fields: MetadataFields
+}
+
 interface DirectoryReadDepth {
   readonly path: PathSpec
   readonly depth: number
@@ -51,6 +64,7 @@ export interface OpKwargs {
   index?: IndexCacheStore
   filetype?: string | null
   [WALK_REMAINING_DEPTH]?: DirectoryReadDepth | (() => number)
+  [WALK_METADATA_FIELDS]?: WalkMetadata
   [k: string]: unknown
 }
 

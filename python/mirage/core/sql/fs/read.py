@@ -22,6 +22,7 @@ from mirage.core.sql.constants import (
     LINE_WINDOW_BYTES,
     MAX_PARAMS,
     READ_RUN_BYTES,
+    ROOT_INO,
     entries_named,
     line_rows_of,
     rows_of,
@@ -135,20 +136,36 @@ async def batch_read(
 
 
 async def _named_files(
-    accessor: SqlAccessor, paths: Sequence[PathSpec]
+    accessor: SqlAccessor,
+    paths: Sequence[PathSpec],
+    *,
+    stats_only: bool = False,
 ) -> AsyncIterator[tuple[PathSpec, Inode]]:
     folders: dict[str, list[tuple[PathSpec, str]]] = {}
     for spec in {p.virtual: p for p in paths}.values():
+        if stats_only and (
+            spec.raw_path.endswith("/")
+            or spec.walk_error is not None
+            or spec.dotted is not None
+            or not spec.resolved
+        ):
+            continue
         names = names_of(norm(spec.mount_path))
         if names:
             folder = "/" + "/".join(names[:-1])
             folders.setdefault(folder, []).append((spec, names[-1]))
     for folder, files in folders.items():
-        node = target(await walk(accessor, folder))
-        if node is None or not is_dir(node):
-            continue
+        if stats_only and folder == "/" and accessor.root == "/":
+            parent = ROOT_INO
+        else:
+            if stats_only and len(files) == 1:
+                continue
+            node = target(await walk(accessor, folder))
+            if node is None or not is_dir(node):
+                continue
+            parent = node.ino
         entries = await _inodes_named(
-            accessor, node.ino, [name for _, name in files]
+            accessor, parent, [name for _, name in files]
         )
         for spec, name in files:
             entry = entries.get(name)
@@ -180,20 +197,48 @@ async def read_many(
     last_lines: int | None,
     inline_bytes: int | None,
 ) -> AsyncIterator[FileRead]:
-    """Offer exact line windows without requiring the speculative queries."""
-    windows = _read_line_windows(
-        accessor, paths, first_lines, last_lines, inline_bytes
+    """Offer stats or exact line windows, leaving misses to ordinary calls."""
+    rows = (
+        _stat_rows(accessor, paths)
+        if first_lines == 0
+        else _read_line_windows(
+            accessor, paths, first_lines, last_lines, inline_bytes
+        )
     )
-    async with aclosing(windows):
+    async with aclosing(rows):
         try:
-            async for row in windows:
+            async for row in rows:
                 yield row
         except MirageAbortError:
             raise
         except Exception as exc:
             logger.debug(
-                "SQL line windows left to ordinary reads: %s",
+                "SQL batch left to ordinary calls: %s",
                 type(exc).__name__,
+            )
+
+
+async def _stat_rows(
+    accessor: SqlAccessor, paths: Sequence[PathSpec]
+) -> AsyncGenerator[FileRead, None]:
+    # A borrower can write through the same driver during either lookup.
+    version = accessor.read_version()
+    step = MAX_PARAMS - 1
+    for at in range(0, len(paths), step):
+        files = [
+            pair
+            async for pair in _named_files(
+                accessor, paths[at : at + step], stats_only=True
+            )
+        ]
+        attrs = await sync_attrs(accessor, [entry for _, entry in files])
+        for spec, entry in files:
+            if accessor.read_version() != version:
+                return
+            yield FileRead(
+                spec,
+                b"",
+                inode_stat(spec.mount_path, entry, 0, attrs.get(entry.ino)),
             )
 
 

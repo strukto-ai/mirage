@@ -55,6 +55,7 @@ from mirage.types import (
 )
 from mirage.utils.path import resolve_path, respell_one, respell_raw
 from mirage.utils.quote import quote_arg
+from mirage.view.types import StatPath
 from mirage.workspace.planner.constants import WALK_ROWS
 from mirage.workspace.planner.walk import (
     ReadTree,
@@ -363,6 +364,7 @@ async def find_generic(
     whole: bool = False,
     walk_tree: WalkTree | None = None,
     hint_depth: bool = False,
+    stat_path: StatPath | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run find by walking readdir/stat; mirrors findGeneric.
 
@@ -387,12 +389,14 @@ async def find_generic(
             more than one subtree buffer can use the stream to build
             each folder's listing before charging the walk budget.
         hint_depth (bool): the bound listings accept traversal depth advice.
+        stat_path (StatPath | None): resolve a start point through the walk.
     """
     parsed = parse_flags(ctx.flags)
     flags = FlagView(ctx.flags, spec=SPECS["find"])
     bounded = flags.as_bool("xdev") or flags.as_bool("mount")
     mounts = mounts_of(ctx)
-    stat_path = vfs_stat_path(ctx.vfs)
+    if stat_path is None:
+        stat_path = vfs_stat_path(ctx.vfs)
     links = links_of(ctx)
     follows_operands = _start_follow(flags) is not Follow.NONE
     searches = (

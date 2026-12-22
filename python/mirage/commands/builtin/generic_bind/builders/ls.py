@@ -33,7 +33,7 @@ from mirage.commands.config import CommandFn, Context
 from mirage.errors.constants import FS_ERRORS
 from mirage.io.stream import OutputStream
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import PathSpec
+from mirage.types import MetadataFields, PathSpec
 from mirage.workspace.planner.walk import (
     SiblingReads,
     lists_locally,
@@ -52,7 +52,14 @@ def _listing(program: str) -> CommandFn:
         ctx: Context,
     ) -> tuple[ByteSource | None, IOResult]:
         flags = parse_program_flags(ctx.flags, ctx.env, program)
-        files = command_files(ctx, paths)
+        types_only = reads_types_only(flags)
+        files = command_files(
+            ctx,
+            paths,
+            metadata_fields=MetadataFields.BASIC
+            if types_only
+            else MetadataFields.ALL,
+        )
         if not paths:
             paths = [
                 PathSpec(
@@ -98,7 +105,7 @@ def _listing(program: str) -> CommandFn:
             and not local
             and files.answers("walk_tree")
             and not (flags.all_files and not flags.ignore)
-            and reads_types_only(flags)
+            and types_only
         ):
             read_tree = paged_subtrees(
                 read_tree,

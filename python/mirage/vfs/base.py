@@ -66,7 +66,7 @@ class BaseVFS:
 
     - ``read_tree`` lists every entry and its metadata below a directory.
     - ``search_files`` finds possible content matches below a directory.
-    - ``read_many`` fetches bytes for paths the command already knows.
+    - ``read_many`` batches metadata or bytes for known paths.
     - ``walk_tree`` streams ``read_tree``'s rows in a walk's order.
 
     A method marked ``@vfs_call`` is also reachable by name through the
@@ -403,6 +403,17 @@ class BaseVFS:
         raise enotsup(self.name, "readdir", path)
 
     @property
+    def supports_metadata_projection(self) -> bool:
+        """Opt in to field hints on stat and readdir for uncached walks.
+
+        Accept a keyword-only metadata_fields on stat or inspect
+        options.metadata_fields on readdir. Always supply name and type,
+        preserve symlinks, errors and requested values (including unknowns),
+        and return normal rows by default. Extra fields are fine.
+        """
+        return False
+
+    @property
     def listing_stat_version(self) -> int | None:
         """Return None to require stat, or a version for a zero-TTL walk.
 
@@ -690,7 +701,9 @@ class BaseVFS:
         a line window when requested.
         Preserve line endings and count a final unterminated line.
         ``first_lines=0`` asks for each file's stat alone: a row without
-        a stat answers nothing. An override that accepts
+        a stat answers nothing. An opted-in provider can declare a
+        keyword-only ``metadata_fields`` for this case. It defaults to
+        ``MetadataFields.ALL``, just as for stat. An override that accepts
         ``inline_bytes: int | None`` gets the batch's byte budget; rows
         past it are dropped and read again. Set ``bounded_read_ahead``
         only if the hook can enforce that limit before fetching bytes.

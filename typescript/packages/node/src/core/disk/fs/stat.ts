@@ -18,7 +18,7 @@ import { readdir as fsReaddir, lstat as fsLstat, stat as fsStat } from 'node:fs/
 import path from 'node:path'
 import { enoent } from '@struktoai/mirage-core/errors/fs'
 import { encodeText } from '@struktoai/mirage-core/shell/bytes'
-import { FileStat, FileType, LINK_TARGET_KEY } from '@struktoai/mirage-core/types'
+import { FileStat, FileType, LINK_TARGET_KEY, MetadataFields } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { contentTypeForPath } from '@struktoai/mirage-core/utils/filetype'
 import { diskError } from '../errors.ts'
@@ -52,8 +52,8 @@ async function folderLinks(full: string): Promise<number | null> {
  * What `stat` answers for a host entry, from its host stat. `nowNs` is the
  * wall clock read before the stat; `versioned` is whether the mount stores
  * folder versions; `full` is where the entry is on the host, whose
- * subfolders give a folder its link count off Linux. Mirrors Python's
- * `stat_of`.
+ * subfolders give a folder its link count off Linux if requested.
+ * Mirrors Python's `stat_of`.
  */
 export async function statOf(
   name: string,
@@ -61,45 +61,52 @@ export async function statOf(
   nowNs: bigint,
   versioned: boolean,
   full: string,
+  metadataFields: MetadataFields = MetadataFields.ALL,
 ): Promise<FileStat> {
-  const modified = new Date(Number(st.mtimeMs)).toISOString()
-  const mode = Number(st.mode & 0o7777n)
-  const birthtime = st.birthtimeMs > 0n ? new Date(Number(st.birthtimeMs)).toISOString() : null
-  // Fields setattr applies natively (mode, times) read from the real
-  // inode, so external chmod/utime stays visible. Ownership can never be
-  // applied natively (chown needs privileges), so it lives wholly in the
-  // namespace overlay, merged at the stat-merge layer; host uid/gid
-  // numbers would also be machine-dependent noise.
-  if (st.isDirectory()) {
-    // A folder's fingerprint is the version its listing is stored at, so the
-    // listing gate's check and the readdir fill agree.
-    return new FileStat({
-      name,
-      size: null,
-      modified,
-      fingerprint: versioned ? tokenOf(st, nowNs) : null,
-      type: FileType.DIRECTORY,
-      mode,
-      atime: new Date(Number(st.atimeMs)).toISOString(),
-      ctime: new Date(Number(st.ctimeMs)).toISOString(),
-      birthtime,
-      nlink: LINUX ? Number(st.nlink) : await folderLinks(full),
-      blocks: LINUX ? Number(st.blocks) : null,
-    })
+  const directory = st.isDirectory()
+  const type = directory ? FileType.DIRECTORY : FileType.FILE
+  // The host already returned the file size. Always keep it, even for
+  // a names-only walk, as DiskVFS declares sizesAlwaysKnown.
+  const size = directory ? null : Number(st.size)
+  if (metadataFields === MetadataFields.BASIC) return new FileStat({ name, type, size })
+
+  let nlink = null
+  if (metadataFields & MetadataFields.NLINK) {
+    nlink = directory && !LINUX ? await folderLinks(full) : Number(st.nlink)
   }
+  let blocks = null
+  if (metadataFields & MetadataFields.BLOCKS && (!directory || LINUX)) {
+    const count = Number(st.blocks)
+    if (Number.isFinite(count)) blocks = count
+  }
+  const birthtime =
+    metadataFields & MetadataFields.BIRTHTIME && st.birthtimeMs > 0n
+      ? new Date(Number(st.birthtimeMs)).toISOString()
+      : null
+  // The folder fingerprint is its listing version. Host uid/gid stay
+  // out of the row because ownership lives in the namespace overlay.
+  const fingerprint =
+    metadataFields & MetadataFields.FINGERPRINT && (!directory || versioned)
+      ? tokenOf(st, nowNs)
+      : null
+  const content =
+    !directory && metadataFields & MetadataFields.CONTENT ? contentTypeForPath(name) : null
   return new FileStat({
     name,
-    size: Number(st.size),
-    modified,
-    fingerprint: tokenOf(st, nowNs),
-    type: FileType.FILE,
-    content: contentTypeForPath(name),
-    mode,
-    atime: new Date(Number(st.atimeMs)).toISOString(),
-    ctime: new Date(Number(st.ctimeMs)).toISOString(),
+    size,
+    type,
+    modified:
+      metadataFields & MetadataFields.MODIFIED ? new Date(Number(st.mtimeMs)).toISOString() : null,
+    fingerprint,
+    content,
+    mode: metadataFields & MetadataFields.MODE ? Number(st.mode & 0o7777n) : null,
+    atime:
+      metadataFields & MetadataFields.ATIME ? new Date(Number(st.atimeMs)).toISOString() : null,
+    ctime:
+      metadataFields & MetadataFields.CTIME ? new Date(Number(st.ctimeMs)).toISOString() : null,
     birthtime,
-    nlink: Number(st.nlink),
-    blocks: Number.isFinite(Number(st.blocks)) ? Number(st.blocks) : null,
+    nlink,
+    blocks,
   })
 }
 
@@ -120,7 +127,11 @@ export function linkOf(name: string, st: BigIntStats, target: string): FileStat 
   })
 }
 
-export async function stat(accessor: DiskAccessor, p: PathSpec): Promise<FileStat> {
+export async function stat(
+  accessor: DiskAccessor,
+  p: PathSpec,
+  metadataFields: MetadataFields = MetadataFields.ALL,
+): Promise<FileStat> {
   const full = await resolveInside(accessor.root, p, p.mountPath, undefined, true)
   const nowNs = wallNs()
   let st
@@ -134,7 +145,7 @@ export async function stat(accessor: DiskAccessor, p: PathSpec): Promise<FileSta
     throw diskError(err, p)
   }
   if (!st.isSymbolicLink())
-    return statOf(path.basename(full), st, nowNs, accessor.folderVersions, full)
+    return statOf(path.basename(full), st, nowNs, accessor.folderVersions, full, metadataFields)
   const target = await shownTarget(accessor.root, full)
   if (target === null) throw enoent(p)
   return linkOf(path.basename(full), st, target)

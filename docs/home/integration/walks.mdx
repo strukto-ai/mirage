@@ -224,6 +224,54 @@ should keep the result like a `read_tree` answer.
 - `cp -r` can use the tree within one mount if the VFS implements `copy`.
   Cross-mount copies list each folder.
 
+## Request specific metadata fields
+
+A listing for `find /notes -type f` needs each entry's name and type.
+Adding `-size +1M` also requests size. A backend can skip expensive work
+such as counting subdirectories for a link count.
+
+Opt in with `supports_metadata_projection` in Python or
+`supportsMetadataProjection()` in TypeScript. A provider can implement any
+of these hints and return extra fields whenever they are cheap.
+
+| Operation | Python | TypeScript |
+| --- | --- | --- |
+| `stat` | Keyword-only `metadata_fields` | `handed?.metadataFields` |
+| `readdir` | `options.metadata_fields` | `options?.metadataFields` |
+| [Metadata-only batch](/home/integration/lines#read_many) | `read_many` with `first_lines=0` and keyword-only `metadata_fields` | `readMany` with `firstLines: 0` and `metadataFields` |
+
+Use `MetadataFields.ALL` when a hint is absent. For example, these helpers
+decide whether a directory needs a link count.
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    from mirage import MetadataFields
+
+    def needs_link_count(metadata_fields=MetadataFields.ALL):
+        return bool(metadata_fields & MetadataFields.NLINK)
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { MetadataFields } from '@struktoai/mirage-node'
+
+    function needsLinkCount(fields: MetadataFields = MetadataFields.ALL) {
+      return (fields & MetadataFields.NLINK) !== 0
+    }
+    ```
+  </Tab>
+</Tabs>
+
+- Always supply name and type (`MetadataFields.BASIC`). Preserve link targets, access errors and the ordinary values of every requested field.
+- If the backend has no size or timestamp, leave it unknown (`None` or `null`). Zero means a measured zero. `ALL` requests the metadata your backend ordinarily returns.
+- If a batch cannot answer a path as accurately as `stat`, omit that path. Mirage uses the ordinary lookup for it. A missing attribute alone does not mean the file is absent.
+- For a versioned listing, decline row reuse in `listed_stat` (`listedStat`) when the row cannot answer a point lookup. Keep the default version behavior if outside writers can change a row without notice.
+
+Mirage limits projection to eligible uncached calls with a zero index TTL.
+A reusable index, a fresh read or an observing VFS policy keeps ordinary
+metadata. The field selection applies to the current command only.
+
 ## Batch directory listings
 
 By default, Mirage follows the traditional Unix filesystem model. `find`

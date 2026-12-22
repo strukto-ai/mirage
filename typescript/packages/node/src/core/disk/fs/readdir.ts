@@ -15,7 +15,12 @@
 import { lstat, type BigIntStats, type Dirent } from 'node:fs'
 import nodePath from 'node:path'
 import type { DiskAccessor } from '../../../accessor/disk.ts'
-import { DirListing, type FileStat, type PathSpec } from '@struktoai/mirage-core/types'
+import {
+  DirListing,
+  type FileStat,
+  MetadataFields,
+  type PathSpec,
+} from '@struktoai/mirage-core/types'
 import { enoent, enotdir } from '@struktoai/mirage-core/errors/fs'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { diskError } from '../errors.ts'
@@ -36,8 +41,10 @@ async function rowOf(
   nowNs: bigint,
   name: string,
   st: BigIntStats,
+  metadataFields: MetadataFields,
 ): Promise<FileStat | null> {
-  if (!st.isSymbolicLink()) return statOf(name, st, nowNs, accessor.folderVersions, host)
+  if (!st.isSymbolicLink())
+    return statOf(name, st, nowNs, accessor.folderVersions, host, metadataFields)
   const target = await shownTarget(accessor.root, host)
   return target === null ? null : linkOf(name, st, target)
 }
@@ -48,6 +55,7 @@ async function scan(
   full: string,
   nowNs: bigint,
   entries: readonly Dirent[],
+  metadataFields: MetadataFields,
 ): Promise<(FileStat | null)[]> {
   const rows = new Array<FileStat | null>(entries.length)
   let failure: { reason: unknown } | undefined
@@ -84,7 +92,7 @@ async function scan(
             failed(err)
             return
           }
-          void rowOf(accessor, host, nowNs, entry.name, st).then(finish, failed)
+          void rowOf(accessor, host, nowNs, entry.name, st, metadataFields).then(finish, failed)
         })
       } catch (err) {
         failed(err)
@@ -112,7 +120,11 @@ async function scan(
   return rows
 }
 
-export async function readdir(accessor: DiskAccessor, path: PathSpec): Promise<DirListing> {
+export async function readdir(
+  accessor: DiskAccessor,
+  path: PathSpec,
+  metadataFields: MetadataFields = MetadataFields.ALL,
+): Promise<DirListing> {
   // A pattern spec addresses the directory whose entries the glob filters,
   // and the rest of this function works in mount-relative space, so the
   // directory has to be read off `dir` rather than off the virtual
@@ -129,7 +141,7 @@ export async function readdir(accessor: DiskAccessor, path: PathSpec): Promise<D
     // A host link is listed unfollowed, or not at all when its target leaves
     // the root (shownTarget).
     const entries = await readEntries(full, true)
-    const rows = await scan(accessor, full, nowNs, entries)
+    const rows = await scan(accessor, full, nowNs, entries, metadataFields)
     const listed = rows.filter((row): row is FileStat => row !== null)
     listed.sort((a, b) => compareCodePoints(a.name, b.name))
     return new DirListing({ entries: listed, version })

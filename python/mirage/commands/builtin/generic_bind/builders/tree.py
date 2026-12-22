@@ -15,6 +15,7 @@
 
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.tree import (
+    TreeFlags,
     facts,
     listing_reads,
     opens_name,
@@ -27,13 +28,37 @@ from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.builtin.utils.links import links_of, mounts_of
 from mirage.commands.config import Context
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import PathSpec
+from mirage.types import MetadataFields, PathSpec
 from mirage.workspace.planner.walk import (
     ReadTree,
     lists_locally,
     paged_subtrees,
     tree_walk,
 )
+
+
+def _metadata_fields(flags: TreeFlags) -> MetadataFields:
+    # Even a plain tree prints symlink targets from the entry's extra data.
+    fields = MetadataFields.BASIC | MetadataFields.EXTRA
+    if flags.perms or flags.classify:
+        fields |= MetadataFields.MODE
+    if flags.owner:
+        fields |= MetadataFields.UID
+    if flags.group:
+        fields |= MetadataFields.GID
+    if (
+        flags.sizes
+        or flags.du
+        or flags.si
+        or flags.human
+        or flags.sort == "size"
+    ):
+        fields |= MetadataFields.SIZE
+    if flags.dates or flags.sort in ("mtime", "ctime"):
+        fields |= MetadataFields.MODIFIED
+    if (flags.dates and flags.change_time) or flags.sort == "ctime":
+        fields |= MetadataFields.CTIME
+    return fields
 
 
 async def tree(
@@ -45,7 +70,7 @@ async def tree(
     parsed = parse_flags(ctx.flags)
     if isinstance(parsed, IOResult):
         return parsed.stdout, parsed
-    files = command_files(ctx, paths)
+    files = command_files(ctx, paths, metadata_fields=_metadata_fields(parsed))
     resolved = await files.resolve_glob(paths)
     mounts = mounts_of(ctx)
     whole = (
@@ -80,6 +105,7 @@ async def tree(
         readdir,
         stat,
         read=files.read,
+        stat_path=files.stat_path,
         reads=reads,
     )
 

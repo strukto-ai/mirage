@@ -22,8 +22,11 @@ import { backendCommands } from '@struktoai/mirage-core/workspace/mount/backends
 import { dispatchedReadTree, treeWalk } from '@struktoai/mirage-core/workspace/planner/walk'
 import {
   CapacityState,
+  ContentType,
+  FileStat,
   FileType,
   LINK_TARGET_KEY,
+  MetadataFields,
   MountMode,
   PathSpec,
   VFSName,
@@ -167,6 +170,51 @@ describe('DiskVFS — fs methods', () => {
     expect(d.type).toBe(FileType.DIRECTORY)
   })
 
+  it('projects only the requested stat metadata', async () => {
+    const host = join(root, 'item.txt')
+    await writeFile(host, 'data')
+    const path = spec('/item.txt')
+    const metadataFields = MetadataFields.BASIC | MetadataFields.MODIFIED | MetadataFields.MODE
+    const row = await res.stat(path, { metadataFields })
+    expect(row.modified).not.toBeNull()
+    expect(row).toEqual(
+      new FileStat({
+        name: 'item.txt',
+        type: FileType.FILE,
+        size: 4,
+        mode: statSync(host).mode & 0o7777,
+        modified: row.modified,
+      }),
+    )
+
+    const full = await res.stat(path)
+    expect(full.modified).toBe(row.modified)
+    expect(full.content).toBe(ContentType.TEXT)
+    expect(full.atime).not.toBeNull()
+    expect(full.ctime).not.toBeNull()
+    expect(full.nlink).toBe(statSync(host).nlink)
+    await writeFile(host, 'changed')
+    expect((await res.stat(path, { metadataFields })).size).toBe(7)
+  })
+
+  it('keeps sizes and safe links in a basic listing', async () => {
+    await writeFile(join(root, 'item.txt'), 'data')
+    await symlink('item.txt', join(root, 'link'))
+    await symlink('../outside', join(root, 'outside'))
+    const listing = await res.readdir(spec('/'), { metadataFields: MetadataFields.BASIC })
+    expect(listing.entries).toHaveLength(2)
+    expect(listing.entries[0]).toEqual(
+      new FileStat({ name: 'item.txt', type: FileType.FILE, size: 4 }),
+    )
+    expect(listing.entries[1]).toMatchObject({
+      name: 'link',
+      type: FileType.SYMLINK,
+      extra: { [LINK_TARGET_KEY]: 'item.txt' },
+      size: 'item.txt'.length,
+    })
+    expect(typeof listing.entries[1]?.modified).toBe('string')
+  })
+
   it('exists() is truthy for created files and falsy for missing', async () => {
     await ops(res).write(spec('/p.txt'), new Uint8Array())
     expect(await existsCore(res.accessor, spec('/p.txt'))).toBe(true)
@@ -247,6 +295,16 @@ class CountedDisk extends DiskVFS {
 }
 
 describe('DiskVFS walked a directory at a time', () => {
+  it('declines projection for custom stat or readdir implementations', () => {
+    expect(res.supportsMetadataProjection()).toBe(true)
+    const stat = vi.spyOn(res, 'stat')
+    expect(res.supportsMetadataProjection()).toBe(false)
+    stat.mockRestore()
+    const readdir = vi.spyOn(res, 'readdir')
+    expect(res.supportsMetadataProjection()).toBe(false)
+    readdir.mockRestore()
+  })
+
   it.each([false, true])('reuses zero-TTL rows only for a sole writer (%s)', async (soleWriter) => {
     class UnsharedDisk extends DiskVFS {
       override readonly soleWriter = true

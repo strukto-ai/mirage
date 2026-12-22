@@ -13,20 +13,29 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import * as fs from 'node:fs'
-import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir as fsReaddir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { IndexType } from '@struktoai/mirage-core/cache/index/config'
 import type { DiskAccessor } from '../../../accessor/disk.ts'
-import { type DirListing, FileType, LINK_TARGET_KEY, PathSpec } from '@struktoai/mirage-core/types'
+import {
+  type DirListing,
+  FileStat,
+  FileType,
+  LINK_TARGET_KEY,
+  MetadataFields,
+  PathSpec,
+} from '@struktoai/mirage-core/types'
 import { configureLogging } from '@struktoai/mirage-core/utils/log'
 import { mountKey } from '@struktoai/mirage-core/utils/key_prefix'
 import { spec, tmpRoot } from '../../../../tests/test-utils.ts'
 import { DiskVFS } from '../../../vfs/disk/disk.ts'
 import { Workspace } from '../../../workspace.ts'
 import { readdir } from './readdir.ts'
-import { stat } from './stat.ts'
+import * as diskStats from './stat.ts'
 
 vi.mock('node:fs', { spy: true })
+vi.mock('node:fs/promises', { spy: true })
 
 let root: string
 let accessor: DiskAccessor
@@ -37,6 +46,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.mocked(fs.lstat).mockReset()
+  vi.mocked(fsReaddir).mockClear()
   cleanup()
 })
 
@@ -203,12 +213,84 @@ describe('core/disk/fs/readdir', () => {
     }
   })
 
+  it.each([0, 60])('scans child folders for link counts only when needed (ttl %i)', async (ttl) => {
+    const child = join(root, 'child')
+    await mkdir(join(child, 'nested'), { recursive: true })
+    await writeFile(join(root, 'file'), '')
+    const disk = new DiskVFS({ root })
+    const ws = new Workspace({ '/work': disk }, { index: { type: IndexType.RAM, ttl } })
+    const links = process.platform === 'linux' ? fs.statSync(child).nlink : 3
+    const scanned = () => vi.mocked(fsReaddir).mock.calls.some(([path]) => path === child)
+    try {
+      for (const line of ['find /work -maxdepth 1 -type f', 'rg --files --max-depth 1 /work']) {
+        const result = await ws.shell(line)
+        expect([result.exitCode, result.stdoutText]).toEqual([0, '/work/file\n'])
+        expect(scanned()).toBe(ttl > 0 && process.platform !== 'linux')
+      }
+      if (ttl === 0) {
+        await writeFile(join(root, 'file'), 'changed')
+        const size = await ws.shell('stat -c %s /work/file')
+        expect([size.exitCode, size.stdoutText]).toEqual([0, '7\n'])
+      }
+      const found = await ws.shell(
+        `find /work -mindepth 1 -maxdepth 1 -links ${String(links)} -type d`,
+      )
+      expect([found.exitCode, found.stdoutText]).toEqual([0, '/work/child\n'])
+      expect(scanned()).toBe(process.platform !== 'linux')
+      const count = await ws.shell('stat -c %h /work/child')
+      expect([count.exitCode, count.stdoutText]).toEqual([0, `${String(links)}\n`])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('returns the full link count to a policy installed during stat', async () => {
+    const child = join(root, 'child')
+    await mkdir(join(child, 'nested'), { recursive: true })
+    const ws = new Workspace(
+      { '/work': new DiskVFS({ root }) },
+      { index: { type: IndexType.RAM, ttl: 0 } },
+    )
+    const seen: (number | null)[] = []
+    const original = diskStats.stat
+    const probe = vi.spyOn(diskStats, 'stat').mockImplementation(async (...args) => {
+      const row = await original(...args)
+      if (
+        args[1].virtual === '/work/child' &&
+        args[2] !== undefined &&
+        args[2] !== MetadataFields.ALL
+      ) {
+        probe.mockRestore()
+        ws.policies.add({
+          postVfs(ctx) {
+            if (
+              ctx.call.name === 'stat' &&
+              ctx.path.virtual === '/work/child' &&
+              ctx.result instanceof FileStat
+            )
+              seen.push(ctx.result.nlink)
+            return null
+          },
+        })
+      }
+      return row
+    })
+    try {
+      const result = await ws.shell('find /work -maxdepth 1 -type d')
+      expect(result.exitCode).toBe(0)
+      expect(seen).toEqual([process.platform === 'linux' ? fs.statSync(child).nlink : 3])
+    } finally {
+      probe.mockRestore()
+      await ws.close()
+    }
+  })
+
   it('answers each row as stat does', async () => {
     await mkdir(join(root, 'sub'))
     await writeFile(join(root, 'file.txt'), 'data')
     const listing = await readdir(accessor, spec('/'))
     for (const row of listing.entries) {
-      expect(row).toEqual(await stat(accessor, spec(`/${row.name}`)))
+      expect(row).toEqual(await diskStats.stat(accessor, spec(`/${row.name}`)))
     }
   })
 

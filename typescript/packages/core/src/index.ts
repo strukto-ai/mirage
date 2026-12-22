@@ -63,6 +63,7 @@ export {
   FileType,
   Limit,
   ListingVersion,
+  MetadataFields,
   MountBackend,
   MountMode,
   OnExceed,

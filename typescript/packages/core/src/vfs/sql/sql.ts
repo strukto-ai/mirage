@@ -170,6 +170,10 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     return sqlReadTree(this.accessor, path, handed?.limit)
   }
 
+  override supportsMetadataProjection(): boolean {
+    return this.stat === SqlVFS.prototype.stat && this.readdir === SqlVFS.prototype.readdir
+  }
+
   override listingStatVersion(): number | null {
     // Another workspace can borrow even an owned in-memory driver.
     // Its writes advance the driver counter outside our change log.
@@ -209,7 +213,11 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   }
 
   override batchesStats(): boolean {
-    return !this.windowedBatchesOnly()
+    return !this.windowedBatchesOnly() || this.canBatchStats()
+  }
+
+  private canBatchStats(): boolean {
+    return this.listingStatVersion() !== null && this.read === SqlVFS.prototype.read
   }
 
   override readMany(
@@ -217,15 +225,15 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
     options: { firstLines?: number; lastLines?: number; inlineBytes?: number },
   ): AsyncIterable<FileRead> | null {
     if (
-      options.firstLines === 0 ||
+      (options.firstLines === 0 && (paths.length < 2 || !this.canBatchStats())) ||
       (options.firstLines === undefined && (!options.lastLines || paths.length < 2))
     )
       return null
     return sqlReadMany(this.accessor, paths, options)
   }
 
-  override stat(path: PathSpec): Promise<FileStat> {
-    return sqlStat(this.accessor, path)
+  override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {
+    return sqlStat(this.accessor, path, handed?.metadataFields)
   }
 
   override exists(path: PathSpec): Promise<boolean> {

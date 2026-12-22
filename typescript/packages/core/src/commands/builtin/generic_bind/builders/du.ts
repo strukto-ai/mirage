@@ -14,7 +14,13 @@
 
 import { fsStrerror, isEacces, isEnotdir, isFsError, isMissingPath } from '../../../../errors/fs.ts'
 import { underPath } from '../../../../utils/key_prefix.ts'
-import { type FileStat, FileType, type LsTimeKind, PathSpec } from '../../../../types.ts'
+import {
+  type FileStat,
+  FileType,
+  type LsTimeKind,
+  MetadataFields,
+  PathSpec,
+} from '../../../../types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { respellOne } from '../../../../utils/path.ts'
 import { timeOf } from '../../utils/formatting.ts'
@@ -396,11 +402,25 @@ export async function walkEntries(
   return [entries, total]
 }
 
+function metadataFields(flags: FlagView): MetadataFields {
+  // Block counts fall back to size on stores without allocation data.
+  let fields = MetadataFields.BASIC | MetadataFields.SIZE
+  if (!(flags.asBool('bytes') || flags.asBool('apparent_size'))) fields |= MetadataFields.BLOCKS
+  // readFlags needs this binding to read -X files before it resolves
+  // --time aliases. Include both clocks timeOf can consult for a word.
+  const when = flags.raw('time')
+  if (when !== undefined && when !== false) {
+    fields |= MetadataFields.MODIFIED
+    if (when !== true) fields |= MetadataFields.ATIME
+  }
+  return fields
+}
+
 const du: CommandFn = async (_accessor, paths, _texts, ctx) => {
-  const files = commandFiles(ctx, paths)
+  const flags = new FlagView(ctx.flags, specOf('du'))
+  const files = commandFiles(ctx, paths, { metadataFields: metadataFields(flags) })
   const parsed = await readFlags(ctx, stdinStream(files.read, ctx.stdin))
   if (parsed instanceof IOResult) return [new Uint8Array(), parsed]
-  const flags = new FlagView(ctx.flags, specOf('du'))
   const tally = new DuTally(
     mountsOf(ctx) ?? null,
     parsed.excludes ?? [],

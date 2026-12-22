@@ -55,6 +55,7 @@ from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
     FileType,
+    MetadataFields,
     PathSpec,
 )
 from mirage.utils.dates import in_mtime_window, iso_timestamp
@@ -472,6 +473,51 @@ def tree_has_action(node: PredNode) -> bool:
 
 def tree_has_time(node: PredNode) -> bool:
     return tree_has(node, (Mtime,))
+
+
+def tree_metadata_fields(node: PredNode) -> MetadataFields:
+    """Combine the fields every branch can read, including negated tests.
+
+    Args:
+        node (PredNode): the parsed predicate tree.
+    """
+    fields = MetadataFields.BASIC
+    for test in _nodes(node):
+        if isinstance(test, (And, Or, Not, TrueNode, Name, Path, Regex, Type)):
+            continue
+        if isinstance(test, (Size, Empty)):
+            fields |= MetadataFields.SIZE
+        elif isinstance(test, Mtime):
+            # Access and change times fall back to the modification time.
+            fields |= MetadataFields.MODIFIED
+            if test.field == "a":
+                fields |= MetadataFields.ATIME
+            elif test.field == "c":
+                fields |= MetadataFields.CTIME
+        elif isinstance(test, Used):
+            fields |= (
+                MetadataFields.MODIFIED
+                | MetadataFields.ATIME
+                | MetadataFields.CTIME
+            )
+        elif isinstance(test, Perm):
+            fields |= MetadataFields.MODE
+        elif isinstance(test, (Owner, NoOwner)):
+            fields |= MetadataFields.GID if test.group else MetadataFields.UID
+        elif isinstance(test, Count) and test.field == "links":
+            fields |= MetadataFields.NLINK
+        elif isinstance(test, Count) and test.field in ("uid", "gid"):
+            fields |= (
+                MetadataFields.GID
+                if test.field == "gid"
+                else MetadataFields.UID
+            )
+        elif isinstance(test, Lname):
+            fields |= MetadataFields.EXTRA
+        else:
+            # Actions, link traversal and unknown tests keep the full stat.
+            return MetadataFields.ALL
+    return fields
 
 
 def tree_reads_stat(node: PredNode) -> bool:
