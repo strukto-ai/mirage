@@ -19,7 +19,14 @@ import type { JsonObj } from '../wire/json.ts'
 import { b64url, parseRfc822 } from './mime.ts'
 import type { ParsedMessage } from './mime.ts'
 
-const SNIPPET_LIMIT = 100
+const SNIPPET_LIMIT = 201
+const ENTITIES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}
 
 export function gmailHeader(msg: ParsedMessage, name: string): string {
   const found = msg.headers.find((h) => h.name.toLowerCase() === name.toLowerCase())
@@ -37,12 +44,26 @@ export function messageRef(msg: GmailMessage): JsonObj {
   return { id: msg.id, threadId: msg.threadId, ...labels }
 }
 
+const escaped = (text: string): string => text.replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c)
+
+// The start of a message as Gmail lists it: escaped for HTML, and cut at the
+// last word that leaves it within the limit once escaped, as measured on live
+// mail on 2026-12-22. A first word past the limit was not measured.
 export function gmailSnippet(text: string): string {
-  const flat = text
-    .split(/\s+/)
-    .filter((w) => w !== '')
-    .join(' ')
-  return flat.length > SNIPPET_LIMIT ? flat.slice(0, SNIPPET_LIMIT) : flat
+  let snippet = ''
+  for (const word of text.split(/\s+/).filter((w) => w !== '')) {
+    const next = snippet === '' ? escaped(word) : ` ${escaped(word)}`
+    if (snippet.length + next.length > SNIPPET_LIMIT) {
+      if (snippet !== '') return snippet
+      for (const c of word) {
+        if (snippet.length + escaped(c).length > SNIPPET_LIMIT) break
+        snippet += escaped(c)
+      }
+      return snippet
+    }
+    snippet += next
+  }
+  return snippet
 }
 
 export function gmailSizeEstimate(msg: GmailMessage): number {

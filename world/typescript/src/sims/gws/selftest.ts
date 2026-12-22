@@ -3723,6 +3723,22 @@ async function testMailboxes(): Promise<void> {
       }
     }
 
+    // A snippet is escaped, and ends at the last word that leaves it 201 long.
+    const twelve = Array<string>(20).fill("it's 9 chars").join(' ')
+    for (const [subject, text, want] of [
+      ['Escaped', 'a <b> & "c"\r\nd\'s', 'a &lt;b&gt; &amp; &quot;c&quot; d&#39;s'],
+      ['Long', `${'word '.repeat(39)}sixsix end`, `${'word '.repeat(39)}sixsix`],
+      ['Longer', `${'word '.repeat(39)}sevenn7 end`, 'word '.repeat(39).trim()],
+      ['Word', 'x'.repeat(300), 'x'.repeat(201)],
+      ['Marks', '&'.repeat(300), '&amp;'.repeat(40)],
+      ['Quoted', twelve, `${'it&#39;s 9 chars '.repeat(11)}it&#39;s 9`],
+    ] as const) {
+      await as(carlos, 'POST', `${box}/messages/send`, {
+        raw: Buffer.from(`To: ${eve}\r\nSubject: ${subject}\r\n\r\n${text}`).toString('base64url'),
+      })
+      assert.equal((await newest(eve, `subject:${subject}`)).snippet, want)
+    }
+
     const total = (await find(carlos)).length
     const nobody = await as(carlos, 'POST', `${box}/messages/send`, { raw: raw({ Subject: 'x' }) })
     assert.deepEqual(
@@ -3782,6 +3798,27 @@ async function testMailboxes(): Promise<void> {
     const path = `${box}/messages/${String(attached.id)}/attachments/`
     const data = await as(dan, 'GET', `${path}${String(obj(part.body).attachmentId)}`)
     assert.equal(data.body.data, 'YSxi')
+
+    const pair = ['one', 'two']
+    const b64 = (text: string): string => Buffer.from(text).toString('base64')
+    const repeated = await add({
+      messages: pair.map((id) => ({ id, mailbox: dan, threadId: id, internalDate: time })),
+      attachments: pair.map((id) => ({
+        messageId: id,
+        attachmentId: 'att-1',
+        filename: `${id}.txt`,
+        mimeType: 'text/plain',
+        data: b64(id),
+      })),
+    })
+    assert.equal(repeated.status, 200, await repeated.text())
+    const fileOf = async (id: string): Promise<JsonValue | undefined> =>
+      (await as(dan, 'GET', `${box}/messages/${id}/attachments/att-1`)).body.data
+    assert.deepEqual([await fileOf('one'), await fileOf('two')], pair.map(b64))
+    assert.equal((await as(dan, 'DELETE', `${box}/messages/one`)).status, 204)
+    assert.equal(await fileOf('one'), undefined)
+    assert.equal((await add({ gmailUsers: [{ email: 'new@acme.test' }] })).status, 200)
+    assert.equal(await fileOf('two'), b64('two'), 'an attachment id is named with its message')
 
     for (const who of [carlos, teresa]) {
       const label = await as(who, 'POST', `${box}/labels`, { name: 'Leases' })
