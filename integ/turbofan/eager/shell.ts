@@ -13,17 +13,28 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import assert from 'node:assert/strict'
-import { parse } from '@struktoai/mirage-core/shell/parse'
 import { RSS } from '../../runners/typescript/rss.ts'
 
-const id = 'turbofan_eager_shell'
-const line = 'echo hi | wc -l'
-const baseline = RSS.baseline(id)
-const root = parse(line)
-const growth = (RSS.peak(id) - baseline) / (1024 * 1024)
+/** Hold a module's import, which compiles it, and its first use to the RSS budget. */
+async function measure(id: string, use: () => Promise<void>): Promise<void> {
+  const baseline = RSS.baseline(id)
+  await use()
+  const growth = (RSS.peak(id) - baseline) / (1024 * 1024)
+  const result = `${id}: peak RSS grew ${growth.toFixed(1)} MiB`
+  assert.ok(growth >= 8 && growth <= 112, `${result}, expected [8, 112] MiB`)
+  process.stdout.write(`${result}\n`)
+}
 
-assert.equal(root.type, 'program')
-assert.equal(root.error, null)
-const result = `${id}: peak RSS grew ${growth.toFixed(1)} MiB`
-assert.ok(growth >= 8 && growth <= 112, `${result}, expected [8, 112] MiB`)
-process.stdout.write(`${result}\n`)
+await measure('turbofan_eager_shell', async () => {
+  const { parse } = await import('@struktoai/mirage-core/shell/parse')
+  const root = parse('echo hi | wc -l')
+  assert.equal(root.type, 'program')
+  assert.equal(root.error, null)
+})
+
+await measure('turbofan_eager_rs', async () => {
+  const { openStreamSync } = await import('@struktoai/mirage-core/rs/stream')
+  const stream = openStreamSync('digest', { algorithm: 'md5' })
+  assert.equal(new TextDecoder().decode(stream.finish()), 'd41d8cd98f00b204e9800998ecf8427e')
+  stream.close()
+})

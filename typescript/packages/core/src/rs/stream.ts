@@ -19,7 +19,11 @@ import type { util } from 'zod'
 import { YieldBudget } from '../io/yield_budget.ts'
 import { concat } from '../utils/bytes.ts'
 import { StreamRefusal } from './errors.ts'
+import { compileSync, type ModuleSource } from './module.ts'
+import { abortable, hasAborted, makeAbortError } from '../utils/abort.ts'
 import { getLogger } from '../utils/log.ts'
+
+export { compileSync } from './module.ts'
 
 interface Exports {
   readonly memory: WebAssembly.Memory
@@ -74,8 +78,6 @@ const EMPTY_REPLY = encoder.encode('{}')
 const movables = new WeakMap<Exports, Set<OpenStream>>()
 
 const logger = getLogger('mirage.rs.stream')
-
-type ModuleSource = WebAssembly.Module | (() => WebAssembly.Module)
 
 /**
  * A refusing stand-in for every function a module imports. The streams
@@ -219,17 +221,12 @@ if (AHEAD) await MAIN.ready()
 /**
  * The compiled module, for the page to hand the workers it starts without a
  * copy. `#mirage-rs-wasm` is the module itself where the host's bundler loads
- * `.wasm` files (the `workerd` condition: no code is compiled at run time) or
- * a browser fetched and compiled it as the page loaded, and a function that
- * reads it on first use under `node`.
+ * `.wasm` files (the `workerd` condition: no code is compiled at run time) and
+ * where a browser or Node compiled it as this module loaded, and a function
+ * that throws in a browser worker's bundle, which carries no bytes.
  */
 export function compiledModule(): WebAssembly.Module {
   return MAIN.compiledModule()
-}
-
-/** An embedded module (a `#mirage-*-wasm` import), compiled now where its loader waits for a first use. */
-export function compileSync(source: ModuleSource): WebAssembly.Module {
-  return source instanceof WebAssembly.Module ? source : source()
 }
 
 /**
@@ -577,6 +574,23 @@ export async function openStream(
   config: Readonly<Record<string, util.JSONType>>,
 ): Promise<OpenStream> {
   return MAIN.open(kind, config)
+}
+
+/**
+ * Open a stream on a module only some commands load. An abort ends only this
+ * wait. No handle exists until the synchronous open after the last check.
+ * @internal
+ */
+export async function openOnDemand(
+  module: StreamModule,
+  kind: string,
+  config: Readonly<Record<string, util.JSONType>>,
+  signal?: AbortSignal,
+): Promise<OpenStream> {
+  if (hasAborted(signal)) throw makeAbortError(signal)
+  await abortable(module.ready(), signal)
+  if (hasAborted(signal)) throw makeAbortError(signal)
+  return module.openSync(kind, config, false)
 }
 
 /**

@@ -35,8 +35,8 @@ vi.mock('./engine.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof Engine>()
   return {
     ...actual,
-    processor: (maxMemory: number) => {
-      const real = actual.processor(maxMemory)
+    processor: (maxMemory: number, signal?: AbortSignal) => {
+      const real = actual.processor(maxMemory, signal)
       return <V extends string>(options: Engine.Request<V>, data: Uint8Array, room: number) => {
         if (options.verb === 'outline') rooms.push(room)
         return real(options, data, room)

@@ -10,11 +10,7 @@
       "expect": {
         "exit": 0,
         "stdout": "1\n",
-        "stderr": "",
-        "rss": {
-          "min": 8,
-          "max": 112
-        }
+        "stderr": ""
       }
     },
     {

@@ -356,8 +356,7 @@
     "open": "Shares Wasm argument allocation between asynchronous and synchronous stream openers; Python constructs the native stream directly.",
     "openStreamSync": "Synchronous pure utilities lazily initialize embedded Wasm; Python native streams open synchronously.",
     "movables": "The matcher streams each instance holds, which close with it when it retires; the wasm instance loader; Python imports mirage-rs as a native PyO3 module, so it has no instance to compile, size or recycle.",
-    "ModuleSource": "What a `#mirage-*-wasm` import gives: the module its host compiled (a page as it loads, workerd's bundler) or Node's loader that compiles it on first use; Python loads its native extension.",
-    "compileSync": "Compiles a module synchronously, which the shell module's loader shares; the wasm instance loader; Python imports mirage-rs as a native PyO3 module, so it has nothing to compile.",
+    "openOnDemand": "Wait for a shared Wasm instance before opening a command stream. Python opens native streams synchronously.",
     "StreamModule": "A Wasm module the TypeScript host compiles and instantiates itself; Python's native module needs no loader.",
     "MAIN": "A Wasm module the TypeScript host compiles and instantiates itself; Python's native module needs no loader.",
     "unbound": "Stands in for the functions a Wasm module imports, so an instance can be made; Python's native module links nothing from its host."
@@ -1907,6 +1906,7 @@
   "commands/cli/builtin/office/run": {
    "typescript_only": {
     "catalog": "officecli's help catalog, which the TypeScript host loads from its own Wasm module on first use; Python's native module has it built in.",
+    "catalogBytes": "Read the embedded Office catalog from the Wasm instance. Python uses the native catalog.",
     "officeCatalog": "officecli's help catalog, which the TypeScript host loads from its own Wasm module on first use; Python's native module has it built in."
    }
   },

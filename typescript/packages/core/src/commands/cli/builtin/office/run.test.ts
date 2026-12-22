@@ -14,7 +14,7 @@
 
 import { readFileSync } from 'node:fs'
 import { crc32, deflateRawSync } from 'node:zlib'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
@@ -482,6 +482,75 @@ describe('office under max_memory', () => {
     expect(savedZip.readUInt32LE(central + 16)).toBe(crc32(junk))
   })
 })
+
+it('skips the catalog for an already aborted command', async () => {
+  await expect(officeCatalog(AbortSignal.abort('before'))).rejects.toMatchObject({
+    name: 'AbortError',
+    cause: 'before',
+  })
+})
+
+it('checks cancellation again between a successful load and catalog creation', async () => {
+  vi.resetModules()
+  const cold = await import('./run.ts')
+  const loader = await import('../../../../rs/module.ts')
+  const load = loader.loadModule
+  const controller = new AbortController()
+  const spy = vi.spyOn(loader, 'loadModule').mockImplementationOnce(async (source, signal) => {
+    const compiled = await load(source, signal)
+    controller.abort('loaded')
+    return compiled
+  })
+  try {
+    await expect(cold.officeCatalog(controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+      cause: 'loaded',
+    })
+    expect((await cold.officeCatalog()).byteLength).toBeGreaterThan(0)
+    expect(spy).toHaveBeenCalledTimes(2)
+  } finally {
+    spy.mockRestore()
+    vi.resetModules()
+  }
+})
+
+it('reads the catalog once for helps started together, one aborted, after a failed load', async () => {
+  const { default: source } = await import('#mirage-office-catalog-wasm')
+  const module = source instanceof WebAssembly.Module ? source : await source()
+  let arrive = (_module: WebAssembly.Module): void => undefined
+  const compiling = new Promise<WebAssembly.Module>((resolve) => {
+    arrive = resolve
+  })
+  let started = (): void => undefined
+  const loading = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const load = vi
+    .fn(() => {
+      started()
+      return compiling
+    })
+    .mockRejectedValueOnce(new Error('read refused'))
+  vi.doMock('#mirage-office-catalog-wasm', () => ({ default: load, AHEAD: false }))
+  vi.resetModules()
+  try {
+    const cold = await import('./run.ts')
+    await expect(cold.officeCatalog()).rejects.toThrow('read refused')
+    const controller = new AbortController()
+    const stopped = cold.officeCatalog(controller.signal)
+    const kept = Promise.all([cold.officeCatalog(), cold.officeCatalog()])
+    await loading
+    controller.abort('stop')
+    await expect(stopped).rejects.toMatchObject({ name: 'AbortError', cause: 'stop' })
+    arrive(module)
+    const [first, second] = await kept
+    expect(first.byteLength).toBeGreaterThan(0)
+    expect(second).toBe(first)
+  } finally {
+    vi.doUnmock('#mirage-office-catalog-wasm')
+    vi.resetModules()
+  }
+}, 30_000)
 
 it('hands help the catalog the build wrapped, byte for byte', async () => {
   const built = readFileSync(

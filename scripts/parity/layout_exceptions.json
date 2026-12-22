@@ -40,6 +40,11 @@
     "opfs": "The OPFS accessor, browser-only; see directories.typescript_only.vfs/opfs."
    }
   },
+  "rs": {
+   "typescript_only": {
+    "module": "How a `#mirage-*-wasm` import becomes a compiled module: at once for the two synchronous code runs on, awaited on first use for the rest. Python imports mirage-rs as a native PyO3 module, so it has nothing to compile."
+   }
+  },
   "runtime/js/quickjs": {
    "typescript_only": {
     "errors": "QuickJsUnavailableError, raised when no qjs-wasi.wasm is found or no worker can start, which the interpreter command answers 127 for. Python raises FileNotFoundError at construction, so it has no error module."
