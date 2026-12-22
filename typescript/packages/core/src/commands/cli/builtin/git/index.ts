@@ -12,56 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import type { NOOPAccessor } from '../../../../accessor/base.ts'
-import { CommandSpec } from '../../../spec/types.ts'
-import { CLI } from '../../types.ts'
-import { CLIHandler } from '../../types.ts'
-
-import { lsFiles, lsTree } from './ls_files.ts'
-import { forEachRef } from './for_each_ref.ts'
-import { reflog } from './reflog.ts'
-import { fetch, fetchReadOnly } from './fetch.ts'
-import { clone, cloneReadOnly } from './clone.ts'
-import { Argument, UsageStyle } from '../../../spec/types.ts'
-import { add } from './add.ts'
-import { init } from './init.ts'
-import { fsck } from './fsck.ts'
-import { grep } from './grep.ts'
-import { hashObject, hashObjectReadOnly } from './hash_object.ts'
-import { stashList, stashShow } from './stash.ts'
+import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
+import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 import { nodeHelp, findNode } from '../../walk.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
-import { branch, branchReadOnly } from './branch.ts'
-import { catFile } from './cat_file.ts'
-import { checkout, checkoutReadOnly } from './checkout.ts'
-import { commit } from './commit.ts'
-import { checkIgnore } from './check_ignore.ts'
-import { lsRemote } from './ls_remote.ts'
-import { describe } from './describe.ts'
-import { diff, diffFiles, diffIndex } from './diff.ts'
-import { log } from './log.ts'
-import { mv } from './mv.ts'
-import { reset } from './reset.ts'
-import { restore } from './restore.ts'
-import { rm } from './rm.ts'
-import { config } from './config.ts'
-import {
-  checkRefFormat,
-  revParse,
-  mergeBase,
-  remote,
-  revList,
-  version,
-  showRef,
-} from './inspect.ts'
-import { shortlog } from './shortlog.ts'
-import { symbolicRef, symbolicRefReadOnly } from './symbolic_ref.ts'
-import { indexLocked, verb } from './session.ts'
-import { show, diffTree } from './show.ts'
-import { status } from './status.ts'
-import { switchBranch, switchReadOnly } from './switch.ts'
-import { tag, tagReadOnly } from './tag.ts'
 import { checkSwitches } from './util.ts'
 
 // `-C` is git's own before-anything-else option, so it sits on the root and
@@ -1755,49 +1711,411 @@ export const GIT = new CLI({
     ],
   }),
   handlers: {
-    reflog: new CLIHandler({ fn: verb(reflog) }),
-    'for-each-ref': new CLIHandler({ fn: verb(forEachRef) }),
-    'cat-file': new CLIHandler({ fn: verb(catFile) }),
-    'hash-object': new CLIHandler({ fn: verb(hashObject, hashObjectReadOnly), write: true }),
-    grep: new CLIHandler({ fn: verb(grep) }),
-    'ls-tree': new CLIHandler({ fn: verb(lsTree) }),
-    'ls-files': new CLIHandler({ fn: verb(lsFiles) }),
-    fetch: new CLIHandler({ fn: verb(fetch, fetchReadOnly), write: true }),
-    clone: new CLIHandler({ fn: verb(clone, cloneReadOnly), write: true }),
-    help: new CLIHandler({ fn: verb(helpCmd) }),
-    init: new CLIHandler({ fn: verb(init), write: true }),
-    fsck: new CLIHandler({ fn: verb(fsck) }),
-    'stash list': new CLIHandler({ fn: verb(stashList) }),
-    'stash show': new CLIHandler({ fn: verb(stashShow) }),
-    version: new CLIHandler({ fn: verb(version) }),
-    remote: new CLIHandler({ fn: verb(remote) }),
-    config: new CLIHandler({ fn: verb(config), write: true }),
-    'merge-base': new CLIHandler({ fn: verb(mergeBase) }),
-    'show-ref': new CLIHandler({ fn: verb(showRef) }),
-    'symbolic-ref': new CLIHandler({ fn: verb(symbolicRef, symbolicRefReadOnly), write: true }),
-    shortlog: new CLIHandler({ fn: verb(shortlog) }),
-    'rev-parse': new CLIHandler({ fn: verb(revParse) }),
-    'rev-list': new CLIHandler({ fn: verb(revList) }),
-    'diff-tree': new CLIHandler({ fn: verb(diffTree) }),
-    'diff-files': new CLIHandler({ fn: verb(diffFiles) }),
-    'diff-index': new CLIHandler({ fn: verb(diffIndex) }),
-    'ls-remote': new CLIHandler({ fn: verb(lsRemote) }),
-    'check-ignore': new CLIHandler({ fn: verb(checkIgnore) }),
-    'check-ref-format': new CLIHandler({ fn: verb(checkRefFormat) }),
-    describe: new CLIHandler({ fn: verb(describe) }),
-    status: new CLIHandler({ fn: verb(status) }),
-    log: new CLIHandler({ fn: verb(log) }),
-    show: new CLIHandler({ fn: verb(show) }),
-    diff: new CLIHandler({ fn: verb(diff) }),
-    branch: new CLIHandler({ fn: verb(branch, branchReadOnly), write: true }),
-    add: new CLIHandler({ fn: verb(add, indexLocked), write: true }),
-    reset: new CLIHandler({ fn: verb(reset, indexLocked), write: true }),
-    commit: new CLIHandler({ fn: verb(commit, indexLocked), write: true }),
-    checkout: new CLIHandler({ fn: verb(checkout, checkoutReadOnly), write: true }),
-    switch: new CLIHandler({ fn: verb(switchBranch, switchReadOnly), write: true }),
-    restore: new CLIHandler({ fn: verb(restore, indexLocked), write: true }),
-    rm: new CLIHandler({ fn: verb(rm, indexLocked), write: true }),
-    mv: new CLIHandler({ fn: verb(mv, indexLocked), write: true }),
-    tag: new CLIHandler({ fn: verb(tag, tagReadOnly), write: true }),
+    reflog: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { reflog }] = await Promise.all([
+          import('./session.ts'),
+          import('./reflog.ts'),
+        ])
+        return verb(reflog)
+      }),
+    }),
+    'for-each-ref': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { forEachRef }] = await Promise.all([
+          import('./session.ts'),
+          import('./for_each_ref.ts'),
+        ])
+        return verb(forEachRef)
+      }),
+    }),
+    'cat-file': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { catFile }] = await Promise.all([
+          import('./session.ts'),
+          import('./cat_file.ts'),
+        ])
+        return verb(catFile)
+      }),
+    }),
+    'hash-object': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { hashObject, hashObjectReadOnly }] = await Promise.all([
+          import('./session.ts'),
+          import('./hash_object.ts'),
+        ])
+        return verb(hashObject, hashObjectReadOnly)
+      }),
+      write: true,
+    }),
+    grep: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { grep }] = await Promise.all([
+          import('./session.ts'),
+          import('./grep.ts'),
+        ])
+        return verb(grep)
+      }),
+    }),
+    'ls-tree': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { lsTree }] = await Promise.all([
+          import('./session.ts'),
+          import('./ls_files.ts'),
+        ])
+        return verb(lsTree)
+      }),
+    }),
+    'ls-files': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { lsFiles }] = await Promise.all([
+          import('./session.ts'),
+          import('./ls_files.ts'),
+        ])
+        return verb(lsFiles)
+      }),
+    }),
+    fetch: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { fetch, fetchReadOnly }] = await Promise.all([
+          import('./session.ts'),
+          import('./fetch.ts'),
+        ])
+        return verb(fetch, fetchReadOnly)
+      }),
+      write: true,
+    }),
+    clone: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { clone, cloneReadOnly }] = await Promise.all([
+          import('./session.ts'),
+          import('./clone.ts'),
+        ])
+        return verb(clone, cloneReadOnly)
+      }),
+      write: true,
+    }),
+    help: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const { verb } = await import('./session.ts')
+        return verb(helpCmd)
+      }),
+    }),
+    init: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { init }] = await Promise.all([
+          import('./session.ts'),
+          import('./init.ts'),
+        ])
+        return verb(init)
+      }),
+      write: true,
+    }),
+    fsck: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { fsck }] = await Promise.all([
+          import('./session.ts'),
+          import('./fsck.ts'),
+        ])
+        return verb(fsck)
+      }),
+    }),
+    'stash list': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { stashList }] = await Promise.all([
+          import('./session.ts'),
+          import('./stash.ts'),
+        ])
+        return verb(stashList)
+      }),
+    }),
+    'stash show': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { stashShow }] = await Promise.all([
+          import('./session.ts'),
+          import('./stash.ts'),
+        ])
+        return verb(stashShow)
+      }),
+    }),
+    version: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { version }] = await Promise.all([
+          import('./session.ts'),
+          import('./inspect.ts'),
+        ])
+        return verb(version)
+      }),
+    }),
+    remote: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { remote }] = await Promise.all([
+          import('./session.ts'),
+          import('./inspect.ts'),
+        ])
+        return verb(remote)
+      }),
+    }),
+    config: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { config }] = await Promise.all([
+          import('./session.ts'),
+          import('./config.ts'),
+        ])
+        return verb(config)
+      }),
+      write: true,
+    }),
+    'merge-base': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { mergeBase }] = await Promise.all([
+          import('./session.ts'),
+          import('./inspect.ts'),
+        ])
+        return verb(mergeBase)
+      }),
+    }),
+    'show-ref': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { showRef }] = await Promise.all([
+          import('./session.ts'),
+          import('./inspect.ts'),
+        ])
+        return verb(showRef)
+      }),
+    }),
+    'symbolic-ref': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { symbolicRef, symbolicRefReadOnly }] = await Promise.all([
+          import('./session.ts'),
+          import('./symbolic_ref.ts'),
+        ])
+        return verb(symbolicRef, symbolicRefReadOnly)
+      }),
+      write: true,
+    }),
+    shortlog: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { shortlog }] = await Promise.all([
+          import('./session.ts'),
+          import('./shortlog.ts'),
+        ])
+        return verb(shortlog)
+      }),
+    }),
+    'rev-parse': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { revParse }] = await Promise.all([
+          import('./session.ts'),
+          import('./inspect.ts'),
+        ])
+        return verb(revParse)
+      }),
+    }),
+    'rev-list': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { revList }] = await Promise.all([
+          import('./session.ts'),
+          import('./inspect.ts'),
+        ])
+        return verb(revList)
+      }),
+    }),
+    'diff-tree': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { diffTree }] = await Promise.all([
+          import('./session.ts'),
+          import('./show.ts'),
+        ])
+        return verb(diffTree)
+      }),
+    }),
+    'diff-files': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { diffFiles }] = await Promise.all([
+          import('./session.ts'),
+          import('./diff.ts'),
+        ])
+        return verb(diffFiles)
+      }),
+    }),
+    'diff-index': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { diffIndex }] = await Promise.all([
+          import('./session.ts'),
+          import('./diff.ts'),
+        ])
+        return verb(diffIndex)
+      }),
+    }),
+    'ls-remote': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { lsRemote }] = await Promise.all([
+          import('./session.ts'),
+          import('./ls_remote.ts'),
+        ])
+        return verb(lsRemote)
+      }),
+    }),
+    'check-ignore': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { checkIgnore }] = await Promise.all([
+          import('./session.ts'),
+          import('./check_ignore.ts'),
+        ])
+        return verb(checkIgnore)
+      }),
+    }),
+    'check-ref-format': new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { checkRefFormat }] = await Promise.all([
+          import('./session.ts'),
+          import('./inspect.ts'),
+        ])
+        return verb(checkRefFormat)
+      }),
+    }),
+    describe: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { describe }] = await Promise.all([
+          import('./session.ts'),
+          import('./describe.ts'),
+        ])
+        return verb(describe)
+      }),
+    }),
+    status: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { status }] = await Promise.all([
+          import('./session.ts'),
+          import('./status.ts'),
+        ])
+        return verb(status)
+      }),
+    }),
+    log: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { log }] = await Promise.all([import('./session.ts'), import('./log.ts')])
+        return verb(log)
+      }),
+    }),
+    show: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { show }] = await Promise.all([
+          import('./session.ts'),
+          import('./show.ts'),
+        ])
+        return verb(show)
+      }),
+    }),
+    diff: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { diff }] = await Promise.all([
+          import('./session.ts'),
+          import('./diff.ts'),
+        ])
+        return verb(diff)
+      }),
+    }),
+    branch: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { branch, branchReadOnly }] = await Promise.all([
+          import('./session.ts'),
+          import('./branch.ts'),
+        ])
+        return verb(branch, branchReadOnly)
+      }),
+      write: true,
+    }),
+    add: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb, indexLocked }, { add }] = await Promise.all([
+          import('./session.ts'),
+          import('./add.ts'),
+        ])
+        return verb(add, indexLocked)
+      }),
+      write: true,
+    }),
+    reset: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb, indexLocked }, { reset }] = await Promise.all([
+          import('./session.ts'),
+          import('./reset.ts'),
+        ])
+        return verb(reset, indexLocked)
+      }),
+      write: true,
+    }),
+    commit: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb, indexLocked }, { commit }] = await Promise.all([
+          import('./session.ts'),
+          import('./commit.ts'),
+        ])
+        return verb(commit, indexLocked)
+      }),
+      write: true,
+    }),
+    checkout: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { checkout, checkoutReadOnly }] = await Promise.all([
+          import('./session.ts'),
+          import('./checkout.ts'),
+        ])
+        return verb(checkout, checkoutReadOnly)
+      }),
+      write: true,
+    }),
+    switch: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { switchBranch, switchReadOnly }] = await Promise.all([
+          import('./session.ts'),
+          import('./switch.ts'),
+        ])
+        return verb(switchBranch, switchReadOnly)
+      }),
+      write: true,
+    }),
+    restore: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb, indexLocked }, { restore }] = await Promise.all([
+          import('./session.ts'),
+          import('./restore.ts'),
+        ])
+        return verb(restore, indexLocked)
+      }),
+      write: true,
+    }),
+    rm: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb, indexLocked }, { rm }] = await Promise.all([
+          import('./session.ts'),
+          import('./rm.ts'),
+        ])
+        return verb(rm, indexLocked)
+      }),
+      write: true,
+    }),
+    mv: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb, indexLocked }, { mv }] = await Promise.all([
+          import('./session.ts'),
+          import('./mv.ts'),
+        ])
+        return verb(mv, indexLocked)
+      }),
+      write: true,
+    }),
+    tag: new CLIHandler({
+      fn: lazyVerb(async () => {
+        const [{ verb }, { tag, tagReadOnly }] = await Promise.all([
+          import('./session.ts'),
+          import('./tag.ts'),
+        ])
+        return verb(tag, tagReadOnly)
+      }),
+      write: true,
+    }),
   },
 })

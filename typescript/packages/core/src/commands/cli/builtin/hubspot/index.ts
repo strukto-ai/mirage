@@ -16,24 +16,7 @@ import { HubSpotAccessor } from '../../../../accessor/hubspot.ts'
 import { HubSpotConfig } from '../../../../core/hubspot/config.ts'
 import { ACTIVITIES } from '../../../../core/hubspot/constants.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
-import { CLI, CLIHandler } from '../../types.ts'
-import {
-  activitiesList,
-  associationsList,
-  objectsCount,
-  objectsGet,
-  objectsList,
-  objectsSearch,
-  objectsTypes,
-  ownersList,
-  pipelinesGet,
-  pipelinesList,
-  pipelinesStages,
-  propertiesGet,
-  propertiesList,
-  propertiesOptions,
-} from './reads.ts'
-import { associationsCreate, objectsCreate, objectsUpdate } from './writes.ts'
+import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
 const FORMAT = new Argument('--format', {
   choices: ['jsonl', 'json', 'table'],
@@ -245,23 +228,60 @@ export const HUBSPOT = new CLI({
     ],
   }),
   handlers: {
-    'objects types': new CLIHandler({ fn: objectsTypes }),
-    'objects list': new CLIHandler({ fn: objectsList }),
-    'objects get': new CLIHandler({ fn: objectsGet }),
-    'objects search': new CLIHandler({ fn: objectsSearch }),
-    'objects count': new CLIHandler({ fn: objectsCount }),
-    'objects create': new CLIHandler({ fn: objectsCreate, write: true }),
-    'objects update': new CLIHandler({ fn: objectsUpdate, write: true }),
-    'properties list': new CLIHandler({ fn: propertiesList }),
-    'properties get': new CLIHandler({ fn: propertiesGet }),
-    'properties options-list': new CLIHandler({ fn: propertiesOptions }),
-    'pipelines list': new CLIHandler({ fn: pipelinesList }),
-    'pipelines get': new CLIHandler({ fn: pipelinesGet }),
-    'pipelines stages': new CLIHandler({ fn: pipelinesStages }),
-    'associations list': new CLIHandler({ fn: associationsList }),
-    'associations create': new CLIHandler({ fn: associationsCreate, write: true }),
-    'owners list': new CLIHandler({ fn: ownersList }),
-    'activities list': new CLIHandler({ fn: activitiesList }),
+    'objects types': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).objectsTypes),
+    }),
+    'objects list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).objectsList),
+    }),
+    'objects get': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).objectsGet),
+    }),
+    'objects search': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).objectsSearch),
+    }),
+    'objects count': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).objectsCount),
+    }),
+    'objects create': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./writes.ts')).objectsCreate),
+      write: true,
+    }),
+    'objects update': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./writes.ts')).objectsUpdate),
+      write: true,
+    }),
+    'properties list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).propertiesList),
+    }),
+    'properties get': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).propertiesGet),
+    }),
+    'properties options-list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).propertiesOptions),
+    }),
+    'pipelines list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).pipelinesList),
+    }),
+    'pipelines get': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).pipelinesGet),
+    }),
+    'pipelines stages': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).pipelinesStages),
+    }),
+    'associations list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).associationsList),
+    }),
+    'associations create': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./writes.ts')).associationsCreate),
+      write: true,
+    }),
+    'owners list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).ownersList),
+    }),
+    'activities list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).activitiesList),
+    }),
   },
   configModel: HubSpotConfig,
   accessor: (config) => new HubSpotAccessor(config as HubSpotConfig),

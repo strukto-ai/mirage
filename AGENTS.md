@@ -163,9 +163,11 @@ own module stays beside it.
   `__getattr__` over an `_EXPORTS` table, `TYPE_CHECKING` imports for the
   checker), so importing a leaf never loads its package. Imports stay at the
   top of the file except on cold-start boundaries: heavy CLI verbs (`mcp`,
-  `workspace create`) and optional dependency trees on the SDK cold path
+  `workspace create`), optional dependency trees on the SDK cold path
   (`# noqa: PLC0415 - cold start` in Python, dynamic `import(...)` in
-  TypeScript). `scripts/check_cli_cold_start.py` and
+  TypeScript), and most TypeScript built-in CLI verb handlers (`lazyVerb` in
+  `commands/cli/types.ts`, plus `office`'s catalog help) and Octokit in
+  `core/github/{app,client}.ts`. `scripts/check_cli_cold_start.py` and
   `scripts/check_sdk_cold_start.py` gate both hosts.
 - Never swallow an exception. Log it at debug (see Production) or let it
   propagate.

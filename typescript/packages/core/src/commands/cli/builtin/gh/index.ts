@@ -19,13 +19,11 @@ import type { PathSpec } from '../../../../types.ts'
 import { compareCodePoints } from '../../../../utils/sort.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
-import { CLI, CLIHandler } from '../../types.ts'
+import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 import { findChild, nodeHelp } from '../../walk.ts'
 import { BOOLEAN, HELP_TOPICS, REPO_EDIT_FIELDS } from './constants.ts'
-import { cloneCmd as repoClone, gistCloneCmd } from './repo.ts'
 import { adminSpecs, repoGroupSpecs } from './admin.ts'
 import { flag, JQ, JSON as JSON_FIELDS, REPO, TEMPLATE } from './args.ts'
-import { runLeaf } from './host.ts'
 import { searchHandlers, searchSpec } from './search.ts'
 import type { RepoEditField } from './types.ts'
 
@@ -1371,8 +1369,11 @@ const WRITES = [
 
 function leaf(name: string, write = false): CLIHandler {
   return new CLIHandler({
-    fn: (accessor, paths, texts, ctx) =>
-      runLeaf(name, accessor as GitHubAccount, paths, texts, ctx),
+    fn: lazyVerb(async () => {
+      const { runLeaf } = await import('./host.ts')
+      return (accessor, paths, texts, ctx) =>
+        runLeaf(name, accessor as GitHubAccount, paths, texts, ctx)
+    }),
     write,
   })
 }
@@ -1478,8 +1479,12 @@ export const GH = new CLI({
     ...Object.fromEntries(READS.map((name) => [name, leaf(name)])),
     ...Object.fromEntries(WRITES.map((name) => [name, leaf(name, true)])),
     help: new CLIHandler({ fn: helpCmd }),
-    'repo clone': new CLIHandler({ fn: repoClone }),
-    'gist clone': new CLIHandler({ fn: gistCloneCmd }),
+    'repo clone': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./repo.ts')).cloneCmd),
+    }),
+    'gist clone': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./repo.ts')).gistCloneCmd),
+    }),
   },
   configModel: GhConfig,
   accessor: (config) => new GitHubAccount(config as GhConfig),

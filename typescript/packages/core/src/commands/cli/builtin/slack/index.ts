@@ -15,27 +15,7 @@
 import { slackAccessor } from '../../../../accessor/slack.ts'
 import { SlackConfig } from '../../../../core/slack/config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
-import { CLI, CLIHandler } from '../../types.ts'
-import { emojiList } from './emoji_list.ts'
-import { openConversation } from './open_conversation.ts'
-import { listChannels } from './list_channels.ts'
-import { scheduleMessage } from './schedule_message.ts'
-import { listScheduledMessages } from './list_scheduled_messages.ts'
-import { deleteScheduledMessage } from './delete_scheduled_message.ts'
-import { listFiles } from './list_files.ts'
-import { listMembers } from './list_members.ts'
-import { listPins } from './list_pins.ts'
-import { memberInfo } from './member_info.ts'
-import { pinMessage } from './pin_message.ts'
-import { react } from './react.ts'
-import { reactions } from './reactions.ts'
-import { readMessages } from './read_messages.ts'
-import { search } from './search.ts'
-import { deleteMessage } from './delete_message.ts'
-import { editMessage } from './edit_message.ts'
-import { sendMessage } from './send_message.ts'
-import { unpinMessage } from './unpin_message.ts'
-import { uploadFile } from './upload_file.ts'
+import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
 // The slack program, spelled with the OpenClaw Slack action vocabulary
 // (kebab verbs: send-message, edit-message, delete-message, upload-file,
@@ -225,26 +205,80 @@ export const SLACK = new CLI({
     ],
   }),
   handlers: {
-    'send-message': new CLIHandler({ fn: sendMessage, write: true }),
-    'edit-message': new CLIHandler({ fn: editMessage, write: true }),
-    'delete-message': new CLIHandler({ fn: deleteMessage, write: true }),
-    'upload-file': new CLIHandler({ fn: uploadFile, write: true }),
-    'read-messages': new CLIHandler({ fn: readMessages }),
-    'open-conversation': new CLIHandler({ fn: openConversation, write: true }),
-    'list-channels': new CLIHandler({ fn: listChannels }),
-    'schedule-message': new CLIHandler({ fn: scheduleMessage, write: true }),
-    'list-scheduled-messages': new CLIHandler({ fn: listScheduledMessages }),
-    'delete-scheduled-message': new CLIHandler({ fn: deleteScheduledMessage, write: true }),
-    react: new CLIHandler({ fn: react, write: true }),
-    reactions: new CLIHandler({ fn: reactions }),
-    'pin-message': new CLIHandler({ fn: pinMessage, write: true }),
-    'unpin-message': new CLIHandler({ fn: unpinMessage, write: true }),
-    'list-pins': new CLIHandler({ fn: listPins }),
-    'member-info': new CLIHandler({ fn: memberInfo }),
-    'list-members': new CLIHandler({ fn: listMembers }),
-    'list-files': new CLIHandler({ fn: listFiles }),
-    'emoji-list': new CLIHandler({ fn: emojiList }),
-    search: new CLIHandler({ fn: search }),
+    'send-message': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./send_message.ts')).sendMessage),
+      write: true,
+    }),
+    'edit-message': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./edit_message.ts')).editMessage),
+      write: true,
+    }),
+    'delete-message': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./delete_message.ts')).deleteMessage),
+      write: true,
+    }),
+    'upload-file': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./upload_file.ts')).uploadFile),
+      write: true,
+    }),
+    'read-messages': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./read_messages.ts')).readMessages),
+    }),
+    'open-conversation': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./open_conversation.ts')).openConversation),
+      write: true,
+    }),
+    'list-channels': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./list_channels.ts')).listChannels),
+    }),
+    'schedule-message': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./schedule_message.ts')).scheduleMessage),
+      write: true,
+    }),
+    'list-scheduled-messages': new CLIHandler({
+      fn: lazyVerb(
+        async () => (await import('./list_scheduled_messages.ts')).listScheduledMessages,
+      ),
+    }),
+    'delete-scheduled-message': new CLIHandler({
+      fn: lazyVerb(
+        async () => (await import('./delete_scheduled_message.ts')).deleteScheduledMessage,
+      ),
+      write: true,
+    }),
+    react: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./react.ts')).react),
+      write: true,
+    }),
+    reactions: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reactions.ts')).reactions),
+    }),
+    'pin-message': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./pin_message.ts')).pinMessage),
+      write: true,
+    }),
+    'unpin-message': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./unpin_message.ts')).unpinMessage),
+      write: true,
+    }),
+    'list-pins': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./list_pins.ts')).listPins),
+    }),
+    'member-info': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./member_info.ts')).memberInfo),
+    }),
+    'list-members': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./list_members.ts')).listMembers),
+    }),
+    'list-files': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./list_files.ts')).listFiles),
+    }),
+    'emoji-list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./emoji_list.ts')).emojiList),
+    }),
+    search: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./search.ts')).search),
+    }),
   },
   configModel: SlackConfig,
   accessor: slackAccessor,

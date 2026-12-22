@@ -16,19 +16,7 @@ import { LinearAccessor } from '../../../../accessor/linear.ts'
 import { HttpLinearTransport } from '../../../../core/linear/graphql.ts'
 import { LinearConfig } from '../../../../core/linear/config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
-import { CLI, CLIHandler } from '../../types.ts'
-import { add as commentAdd } from './comment/add.ts'
-import { update as commentUpdate } from './comment/update.ts'
-import { addLabel } from './issue/add_label.ts'
-import { removeLabel } from './issue/remove_label.ts'
-import { assign } from './issue/assign.ts'
-import { create } from './issue/create.ts'
-import { setPriority } from './issue/set_priority.ts'
-import { setProject } from './issue/set_project.ts'
-import { transition } from './issue/transition.ts'
-import { update } from './issue/update.ts'
-import * as reads from './reads.ts'
-import * as relation from './issue/relation.ts'
+import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
 const TEAM_OPTION = new Argument('--team', { required: true, help: 'Team key, name, or ID' })
 
@@ -304,36 +292,108 @@ export const LINEAR = new CLI({
     ],
   }),
   handlers: {
-    'team list': new CLIHandler({ fn: reads.teamList }),
-    'team get': new CLIHandler({ fn: reads.teamGet }),
-    'team members': new CLIHandler({ fn: reads.teamMembers }),
-    'issue list': new CLIHandler({ fn: reads.issueList }),
-    'issue get': new CLIHandler({ fn: reads.issueGet }),
-    'issue create': new CLIHandler({ fn: create, write: true }),
-    'issue update': new CLIHandler({ fn: update, write: true }),
-    'issue assign': new CLIHandler({ fn: assign, write: true }),
-    'issue transition': new CLIHandler({ fn: transition, write: true }),
-    'issue set-priority': new CLIHandler({ fn: setPriority, write: true }),
-    'issue set-project': new CLIHandler({ fn: setProject, write: true }),
-    'issue relation add': new CLIHandler({ fn: relation.add, write: true }),
-    'issue relation list': new CLIHandler({ fn: relation.listRelations }),
-    'issue relation delete': new CLIHandler({ fn: relation.deleteRelation, write: true }),
-    'issue add-label': new CLIHandler({ fn: addLabel, write: true }),
-    'issue remove-label': new CLIHandler({ fn: removeLabel, write: true }),
-    'project list': new CLIHandler({ fn: reads.projectList }),
-    'project get': new CLIHandler({ fn: reads.projectGet }),
-    'cycle list': new CLIHandler({ fn: reads.cycleList }),
-    'cycle current': new CLIHandler({ fn: reads.cycleCurrent }),
-    'cycle get': new CLIHandler({ fn: reads.cycleGet }),
-    'label list': new CLIHandler({ fn: reads.labelList }),
-    'comment list': new CLIHandler({ fn: reads.commentList }),
-    'comment add': new CLIHandler({ fn: commentAdd, write: true }),
-    'comment update': new CLIHandler({ fn: commentUpdate, write: true }),
-    'user list': new CLIHandler({ fn: reads.userList }),
-    'user get': new CLIHandler({ fn: reads.userGet }),
-    'document list': new CLIHandler({ fn: reads.documentList }),
-    'document get': new CLIHandler({ fn: reads.documentGet }),
-    search: new CLIHandler({ fn: reads.search }),
+    'team list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).teamList),
+    }),
+    'team get': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).teamGet),
+    }),
+    'team members': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).teamMembers),
+    }),
+    'issue list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).issueList),
+    }),
+    'issue get': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).issueGet),
+    }),
+    'issue create': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./issue/create.ts')).create),
+      write: true,
+    }),
+    'issue update': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./issue/update.ts')).update),
+      write: true,
+    }),
+    'issue assign': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./issue/assign.ts')).assign),
+      write: true,
+    }),
+    'issue transition': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./issue/transition.ts')).transition),
+      write: true,
+    }),
+    'issue set-priority': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./issue/set_priority.ts')).setPriority),
+      write: true,
+    }),
+    'issue set-project': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./issue/set_project.ts')).setProject),
+      write: true,
+    }),
+    'issue relation add': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./issue/relation.ts')).add),
+      write: true,
+    }),
+    'issue relation list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./issue/relation.ts')).listRelations),
+    }),
+    'issue relation delete': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./issue/relation.ts')).deleteRelation),
+      write: true,
+    }),
+    'issue add-label': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./issue/add_label.ts')).addLabel),
+      write: true,
+    }),
+    'issue remove-label': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./issue/remove_label.ts')).removeLabel),
+      write: true,
+    }),
+    'project list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).projectList),
+    }),
+    'project get': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).projectGet),
+    }),
+    'cycle list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).cycleList),
+    }),
+    'cycle current': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).cycleCurrent),
+    }),
+    'cycle get': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).cycleGet),
+    }),
+    'label list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).labelList),
+    }),
+    'comment list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).commentList),
+    }),
+    'comment add': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./comment/add.ts')).add),
+      write: true,
+    }),
+    'comment update': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./comment/update.ts')).update),
+      write: true,
+    }),
+    'user list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).userList),
+    }),
+    'user get': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).userGet),
+    }),
+    'document list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).documentList),
+    }),
+    'document get': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).documentGet),
+    }),
+    search: new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).search),
+    }),
   },
   configModel: LinearConfig,
   // The install's accessor: one transport every leaf rides, and `team list`'s team filter.

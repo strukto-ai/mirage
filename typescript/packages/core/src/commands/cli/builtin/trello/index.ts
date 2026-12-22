@@ -16,16 +16,7 @@ import { TrelloAccessor } from '../../../../accessor/trello.ts'
 import { HttpTrelloTransport } from '../../../../core/trello/client.ts'
 import { TrelloConfig } from '../../../../core/trello/config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
-import { CLI, CLIHandler } from '../../types.ts'
-import { assign } from './card/assign.ts'
-import { comment } from './card/comment.ts'
-import { commentUpdate } from './card/comment_update.ts'
-import { create } from './card/create.ts'
-import { label } from './card/label.ts'
-import { move } from './card/move.ts'
-import { unlabel } from './card/unlabel.ts'
-import { update } from './card/update.ts'
-import * as reads from './reads.ts'
+import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
 const ARG = new Argument('texts', { metavar: '', nargs: '*' })
 
@@ -153,22 +144,62 @@ export const TRELLO = new CLI({
     ],
   }),
   handlers: {
-    'board list': new CLIHandler({ fn: reads.boardList }),
-    'board show': new CLIHandler({ fn: reads.boardShow }),
-    'board members': new CLIHandler({ fn: reads.boardMembers }),
-    'list list': new CLIHandler({ fn: reads.listList }),
-    'label list': new CLIHandler({ fn: reads.labelList }),
-    'card list': new CLIHandler({ fn: reads.cardList }),
-    'card show': new CLIHandler({ fn: reads.cardShow }),
-    'card comments': new CLIHandler({ fn: reads.cardComments }),
-    'card create': new CLIHandler({ fn: create, write: true }),
-    'card update': new CLIHandler({ fn: update, write: true }),
-    'card move': new CLIHandler({ fn: move, write: true }),
-    'card assign': new CLIHandler({ fn: assign, write: true }),
-    'card label': new CLIHandler({ fn: label, write: true }),
-    'card unlabel': new CLIHandler({ fn: unlabel, write: true }),
-    'card comment': new CLIHandler({ fn: comment, write: true }),
-    'card comment-update': new CLIHandler({ fn: commentUpdate, write: true }),
+    'board list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).boardList),
+    }),
+    'board show': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).boardShow),
+    }),
+    'board members': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).boardMembers),
+    }),
+    'list list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).listList),
+    }),
+    'label list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).labelList),
+    }),
+    'card list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).cardList),
+    }),
+    'card show': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).cardShow),
+    }),
+    'card comments': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).cardComments),
+    }),
+    'card create': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./card/create.ts')).create),
+      write: true,
+    }),
+    'card update': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./card/update.ts')).update),
+      write: true,
+    }),
+    'card move': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./card/move.ts')).move),
+      write: true,
+    }),
+    'card assign': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./card/assign.ts')).assign),
+      write: true,
+    }),
+    'card label': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./card/label.ts')).label),
+      write: true,
+    }),
+    'card unlabel': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./card/unlabel.ts')).unlabel),
+      write: true,
+    }),
+    'card comment': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./card/comment.ts')).comment),
+      write: true,
+    }),
+    'card comment-update': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./card/comment_update.ts')).commentUpdate),
+      write: true,
+    }),
   },
   configModel: TrelloConfig,
   // The install's accessor, built once from its validated config.

@@ -15,9 +15,7 @@
 import { AirtableAccessor } from '../../../../accessor/airtable.ts'
 import { AirtableConfig } from '../../../../core/airtable/config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
-import { CLI, CLIHandler } from '../../types.ts'
-import * as reads from './reads.ts'
-import * as writes from './writes.ts'
+import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 
 const BASE_OPTION = new Argument('--base', { required: true, help: 'Base ID (app...)' })
 
@@ -153,16 +151,40 @@ export const AIRTABLE = new CLI({
     ],
   }),
   handlers: {
-    'base list': new CLIHandler({ fn: reads.baseList }),
-    'base get': new CLIHandler({ fn: reads.baseGet }),
-    'table get': new CLIHandler({ fn: reads.tableGet }),
-    'record list': new CLIHandler({ fn: reads.recordList }),
-    'record get': new CLIHandler({ fn: reads.recordGet }),
-    'record create': new CLIHandler({ fn: writes.recordCreate, write: true }),
-    'record update': new CLIHandler({ fn: writes.recordUpdate, write: true }),
-    'record delete': new CLIHandler({ fn: writes.recordDelete, write: true }),
-    'comment list': new CLIHandler({ fn: reads.commentList }),
-    'comment add': new CLIHandler({ fn: writes.commentAdd, write: true }),
+    'base list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).baseList),
+    }),
+    'base get': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).baseGet),
+    }),
+    'table get': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).tableGet),
+    }),
+    'record list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).recordList),
+    }),
+    'record get': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).recordGet),
+    }),
+    'record create': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./writes.ts')).recordCreate),
+      write: true,
+    }),
+    'record update': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./writes.ts')).recordUpdate),
+      write: true,
+    }),
+    'record delete': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./writes.ts')).recordDelete),
+      write: true,
+    }),
+    'comment list': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./reads.ts')).commentList),
+    }),
+    'comment add': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./writes.ts')).commentAdd),
+      write: true,
+    }),
   },
   configModel: AirtableConfig,
   accessor: (config) => new AirtableAccessor(config as AirtableConfig),

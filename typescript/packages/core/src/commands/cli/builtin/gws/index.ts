@@ -16,18 +16,8 @@ import { GoogleApiAccessor } from '../../../../accessor/google_api.ts'
 import { TokenManager } from '../../../../core/google/client.ts'
 import { GoogleConfig } from '../../../../core/google/config.ts'
 import { Argument, CommandSpec } from '../../../spec/types.ts'
-import { CLI, CLIHandler } from '../../types.ts'
+import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 import { apiGroups, apiHandlers } from './api.ts'
-import { write as docsWrite } from './docs/write.ts'
-import { forward } from './gmail/forward.ts'
-import { read } from './gmail/read.ts'
-import { reply } from './gmail/reply.ts'
-import { replyAll } from './gmail/reply_all.ts'
-import { send } from './gmail/send.ts'
-import { triage } from './gmail/triage.ts'
-import { append as sheetsAppend } from './sheets/append.ts'
-import { read as sheetsRead } from './sheets/read.ts'
-import { write as sheetsWrite } from './sheets/write.ts'
 
 /** The install's accessor: one token manager per install, not a grant per line. */
 export function googleApiAccessor(config: unknown): GoogleApiAccessor {
@@ -210,16 +200,43 @@ export const GWS = new CLI({
   }),
   handlers: {
     ...apiHandlers(),
-    'sheets read': new CLIHandler({ fn: sheetsRead }),
-    'sheets write': new CLIHandler({ fn: sheetsWrite, write: true }),
-    'sheets append': new CLIHandler({ fn: sheetsAppend, write: true }),
-    'docs write': new CLIHandler({ fn: docsWrite, write: true }),
-    'gmail send': new CLIHandler({ fn: send, write: true }),
-    'gmail read': new CLIHandler({ fn: read }),
-    'gmail reply': new CLIHandler({ fn: reply, write: true }),
-    'gmail reply-all': new CLIHandler({ fn: replyAll, write: true }),
-    'gmail forward': new CLIHandler({ fn: forward, write: true }),
-    'gmail triage': new CLIHandler({ fn: triage }),
+    'sheets read': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./sheets/read.ts')).read),
+    }),
+    'sheets write': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./sheets/write.ts')).write),
+      write: true,
+    }),
+    'sheets append': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./sheets/append.ts')).append),
+      write: true,
+    }),
+    'docs write': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./docs/write.ts')).write),
+      write: true,
+    }),
+    'gmail send': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./gmail/send.ts')).send),
+      write: true,
+    }),
+    'gmail read': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./gmail/read.ts')).read),
+    }),
+    'gmail reply': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./gmail/reply.ts')).reply),
+      write: true,
+    }),
+    'gmail reply-all': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./gmail/reply_all.ts')).replyAll),
+      write: true,
+    }),
+    'gmail forward': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./gmail/forward.ts')).forward),
+      write: true,
+    }),
+    'gmail triage': new CLIHandler({
+      fn: lazyVerb(async () => (await import('./gmail/triage.ts')).triage),
+    }),
   },
   configModel: GoogleConfig,
   accessor: googleApiAccessor,

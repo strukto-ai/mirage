@@ -1,6 +1,11 @@
 {
- "baseline": 693,
+ "baseline": 692,
  "modules": {
+  "commands/cli/types": {
+   "typescript_only": {
+    "lazyVerb": "Python defers built-in CLIs through PEP 562 lazy package barrels; TypeScript wraps leaf handlers with lazyVerb so specs and wrappers stay eager."
+   }
+  },
   "commands/cli/builtin/ast_grep/engine": {
    "typescript_only": {
     "processor": "A per-command closure reuses the bounded WebAssembly instance. Wasmtime releases its per-file store deterministically.",

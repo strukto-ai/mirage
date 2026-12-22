@@ -22,13 +22,9 @@
 import { TavilyAccessor } from '../../../../accessor/tavily.ts'
 import { TavilyConfig } from '../../../../core/tavily/config.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
-import { CLI, CLIHandler } from '../../types.ts'
-import { auth } from './auth.ts'
-import { extract } from './extract.ts'
+import { CLI, CLIHandler, lazyVerb } from '../../types.ts'
 import { guarded } from './failure.ts'
-import { research } from './research.ts'
 import { SEARCH_FLAGS, type SearchFlag, search } from './search.ts'
-import { crawl, mapSite } from './site.ts'
 
 const JSON_FLAG = new Argument('--json', {
   action: 'store_true',
@@ -256,12 +252,26 @@ export const TVLY = new CLI({
     ],
   }),
   handlers: {
-    auth: new CLIHandler({ fn: guarded(auth) }),
+    auth: new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./auth.ts')).auth)),
+    }),
     search: new CLIHandler({ fn: guarded(search), writeWhen: ['--output'] }),
-    extract: new CLIHandler({ fn: guarded(extract), writeWhen: ['--output'] }),
-    crawl: new CLIHandler({ fn: guarded(crawl), writeWhen: ['--output', '--output-dir'] }),
-    map: new CLIHandler({ fn: guarded(mapSite), writeWhen: ['--output'] }),
-    research: new CLIHandler({ fn: guarded(research), writeWhen: ['--output'] }),
+    extract: new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./extract.ts')).extract)),
+      writeWhen: ['--output'],
+    }),
+    crawl: new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./site.ts')).crawl)),
+      writeWhen: ['--output', '--output-dir'],
+    }),
+    map: new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./site.ts')).mapSite)),
+      writeWhen: ['--output'],
+    }),
+    research: new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./research.ts')).research)),
+      writeWhen: ['--output'],
+    }),
   },
   configModel: TavilyConfig,
   accessor: (config) => new TavilyAccessor(config as TavilyConfig),

@@ -14,21 +14,9 @@
 
 import { NotionConfig } from '../../../../core/notion/config.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
-import { CLI, CLIHandler, GroupedCommand } from '../../types.ts'
-import { api } from './api.ts'
-import { token } from './auth/token.ts'
-import { query } from './datasources/query.ts'
-import { resolve } from './datasources/resolve.ts'
+import { CLI, CLIHandler, GroupedCommand, lazyVerb } from '../../types.ts'
 import { guarded } from './failure.ts'
-import { create } from './pages/create.ts'
-import { edit } from './pages/edit.ts'
-import { get } from './pages/get.ts'
-import { trash } from './pages/trash.ts'
 import { ntnAccessor } from './util.ts'
-import { filesCreate } from './files/create.ts'
-import { filesGet } from './files/get.ts'
-import { filesList } from './files/list.ts'
-import { whoami } from './whoami.ts'
 
 // Operand names are upstream's, verbatim: they are what the refusal for a
 // missing one prints, so they are part of the grammar rather than
@@ -292,18 +280,47 @@ export const NTN = new CLI({
     ],
   }),
   handlers: {
-    api: new CLIHandler({ fn: guarded(api), write: true }),
-    'auth token': new CLIHandler({ fn: guarded(token) }),
-    'datasources query': new CLIHandler({ fn: guarded(query) }),
-    'datasources resolve': new CLIHandler({ fn: guarded(resolve) }),
-    'pages get': new CLIHandler({ fn: guarded(get) }),
-    'pages create': new CLIHandler({ fn: guarded(create), write: true }),
-    'pages edit': new CLIHandler({ fn: guarded(edit), write: true }),
-    'pages trash': new CLIHandler({ fn: guarded(trash), write: true }),
-    'files create': new CLIHandler({ fn: guarded(filesCreate), write: true }),
-    'files get': new CLIHandler({ fn: guarded(filesGet) }),
-    'files list': new CLIHandler({ fn: guarded(filesList) }),
-    whoami: new CLIHandler({ fn: guarded(whoami) }),
+    api: new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./api.ts')).api)),
+      write: true,
+    }),
+    'auth token': new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./auth/token.ts')).token)),
+    }),
+    'datasources query': new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./datasources/query.ts')).query)),
+    }),
+    'datasources resolve': new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./datasources/resolve.ts')).resolve)),
+    }),
+    'pages get': new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./pages/get.ts')).get)),
+    }),
+    'pages create': new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./pages/create.ts')).create)),
+      write: true,
+    }),
+    'pages edit': new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./pages/edit.ts')).edit)),
+      write: true,
+    }),
+    'pages trash': new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./pages/trash.ts')).trash)),
+      write: true,
+    }),
+    'files create': new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./files/create.ts')).filesCreate)),
+      write: true,
+    }),
+    'files get': new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./files/get.ts')).filesGet)),
+    }),
+    'files list': new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./files/list.ts')).filesList)),
+    }),
+    whoami: new CLIHandler({
+      fn: guarded(lazyVerb(async () => (await import('./whoami.ts')).whoami)),
+    }),
   },
   configModel: NotionConfig,
   accessor: ntnAccessor,
