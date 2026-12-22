@@ -303,8 +303,10 @@ describe('lazyVerb', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
+    let loads = 0
     let runs = 0
     const fn = lazyVerb(async () => {
+      loads += 1
       await gate
       return () => {
         runs += 1
@@ -318,7 +320,7 @@ describe('lazyVerb', () => {
     await expect(first).rejects.toMatchObject({ name: 'AbortError' })
     release()
     await second
-    expect(runs).toBe(1)
+    expect([loads, runs]).toEqual([2, 1])
   })
 
   it('retries loading after a rejection', async () => {

@@ -277,10 +277,12 @@ jobs:
         working-directory: typescript
         run: pnpm install --frozen-lockfile
 
-      - name: Build TypeScript core for unit tests
+      - name: Build TypeScript packages for unit tests
         if: ${{ !matrix.typecheck && !matrix.examples }}
         working-directory: typescript
-        run: pnpm --filter @struktoai/mirage-core build
+        run: >-
+          pnpm -r --fail-if-no-match --filter @struktoai/mirage-core
+          ${{ startsWith(matrix.leg, 'rest-') && '--filter @struktoai/mirage-node' || '' }} build
 
       - name: Build packages for examples
         if: matrix.examples

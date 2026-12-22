@@ -158,7 +158,7 @@ describe('an anonymous transport', () => {
     expect(() => new HttpGitHubTransport({ app })).toThrow()
   })
 
-  it('initializes concurrent cold requests cleanly with a single authorization header', async () => {
+  it('authenticates concurrent cold requests', async () => {
     const client = transport()
     await Promise.all([client.get('/repos/o/r1'), client.get('/repos/o/r2')])
     expect(SEEN.map((seen) => seen.authorization)).toEqual(['token t', 'token t'])
