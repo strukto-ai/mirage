@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { SQLInputValue } from 'node:sqlite'
-import { all, exec, one } from '../../engine/sql.ts'
+import { all, exec, one, update } from '../../engine/sql.ts'
 import { stem } from '../../engine/words.ts'
 import type { Ctx } from '../../engine/route.ts'
 import type { JsonValue, Reply } from '../../engine/types.ts'
@@ -86,8 +86,10 @@ export function dataReply(payload: Record<string, JsonValue>): Reply {
 // one, and the client reads both: a 200 carrying `errors` and a 400 carrying
 // `errors` raise the same LinearAPIError. The status is kept because the
 // goldens were cut against it.
-export function errorsReply(message: string): Reply {
-  return { status: 400, body: { errors: [{ message }] } }
+export function errorsReply(message: string, userPresentableMessage?: string): Reply {
+  const extensions =
+    userPresentableMessage === undefined ? {} : { extensions: { userPresentableMessage } }
+  return { status: 400, body: { errors: [{ message, ...extensions }] } }
 }
 
 export function asString(value: JsonValue | undefined): string | null {
@@ -358,13 +360,14 @@ export const commentById: Op = async (ctx, vars) => {
   })
 }
 
-// An issue's moves from state to state, in the order they were made.
+// An issue's moves from state to state, the newest first, as Linear answers a
+// page asked for by `first`.
 export const issueHistory: Op = async (ctx, vars) => {
   const row = await issueById(ctx, idOf(pyDictOr(vars).issueId ?? pyDictOr(vars).id))
   if (row === null) return dataReply({ issue: null })
   const moves = all<IssueHistory>(
     ctx.sql,
-    `${HISTORY} WHERE tenant = ? AND issueId = ? ORDER BY seq ASC`,
+    `${HISTORY} WHERE tenant = ? AND issueId = ? ORDER BY julianday(createdAt) DESC, seq DESC`,
     ctx.tenant,
     row.id,
   )
@@ -464,9 +467,30 @@ async function holderOf(ctx: Parameters<Op>[0]): Promise<User | undefined> {
   return (await everyone(ctx)).find((user) => user.email !== null && user.email === key)
 }
 
-// A write's time: the one the goldens spell, or the clock's once it runs.
+// A write's time: the one the goldens spell, or the clock's once it runs or an
+// epoch started it.
 const stampOf = (ctx: Parameters<Op>[0]): string =>
-  ctx.clock.running ? ctx.clock.nowIso() : WRITE_STAMP
+  ctx.clock.running || ctx.clock.pinned ? ctx.clock.nowIso() : WRITE_STAMP
+
+// A write's time to an issue, never before a date the issue or its last move
+// has: a world's rows or a clock set back may give one later than now, where
+// Linear's time only runs on.
+function stampAfterMoves(ctx: Ctx, issueId: string): string {
+  const stamp = stampOf(ctx)
+  const dates = ['createdAt', 'startedAt', 'completedAt', 'canceledAt'].map(
+    (key) => `SELECT ${key} FROM Issue WHERE tenant = ?1 AND id = ?2`,
+  )
+  const later = one<{ at: string }>(
+    ctx.sql,
+    'SELECT at FROM (SELECT createdAt AS at FROM IssueHistory WHERE tenant = ?1 AND issueId = ?2 ' +
+      `UNION ALL ${dates.join(' UNION ALL ')}) ` +
+      'WHERE julianday(at) > julianday(?3) ORDER BY julianday(at) DESC LIMIT 1',
+    ctx.tenant,
+    issueId,
+    stamp,
+  )
+  return later?.at ?? stamp
+}
 
 // The state an issue is in, for its history: the id a read renders, and
 // none for a stored value that is no id. Unlike refValue it never raises on
@@ -478,33 +502,62 @@ function stateOf(issue: Issue): string | null {
   return typeof state === 'string' ? state : null
 }
 
-// Note a move of an issue's state in its history, unless it stays put.
+type Times = Pick<Issue, 'startedAt' | 'completedAt' | 'canceledAt'>
+
+// When an issue in this state began, ended and was canceled, as live Linear
+// answered on 2026-12-22: going back before the start clears startedAt, leaving
+// a completed or a canceled state clears that state's time, and an issue that
+// goes straight to a completed state has no startedAt.
+function timesIn(ctx: Parameters<Op>[0], stateId: string | null, at: string, held?: Times): Times {
+  const type =
+    one<{ type: string | null }>(
+      ctx.sql,
+      'SELECT type FROM WorkflowState WHERE tenant = ? AND id = ?',
+      ctx.tenant,
+      stateId,
+    )?.type ?? ''
+  const startedAt = held?.startedAt ?? (type === 'started' ? at : null)
+  return {
+    startedAt:
+      stateId === null || ['triage', 'backlog', 'unstarted'].includes(type) ? null : startedAt,
+    completedAt: type === 'completed' ? (held?.completedAt ?? at) : null,
+    canceledAt: ['canceled', 'duplicate'].includes(type) ? (held?.canceledAt ?? at) : null,
+  }
+}
+
+// Note a move of an issue's state in its history and its times, unless it
+// stays put. A world may state moves of its own, under any id and place.
 async function recordMove(
   ctx: Parameters<Op>[0],
-  issueId: string,
-  from: string | null,
+  issue: Issue,
   to: string | null,
+  at: string,
 ): Promise<void> {
+  const from = stateOf(issue)
   if (from === to) return
-  const seq =
-    one<{ n: number }>(
-      ctx.sql,
-      'SELECT COUNT(*) AS n FROM IssueHistory WHERE tenant = ? AND issueId = ?',
-      ctx.tenant,
-      issueId,
-    )?.n ?? 0
+  update(ctx.sql, 'Issue', { ...timesIn(ctx, to, at, issue) }, { tenant: ctx.tenant, id: issue.id })
+  const held = one<{ n: number; last: number | null }>(
+    ctx.sql,
+    'SELECT COUNT(*) AS n, MAX(seq) AS last FROM IssueHistory WHERE tenant = ? AND issueId = ?',
+    ctx.tenant,
+    issue.id,
+  )
+  const idAt = (place: number): string => `${issue.id}-move-${String(place)}`
+  const taken = 'SELECT 1 FROM IssueHistory WHERE tenant = ? AND id = ?'
+  let place = (held?.n ?? 0) + 1
+  while (one(ctx.sql, taken, ctx.tenant, idAt(place)) !== null) place += 1
   exec(
     ctx.sql,
     'INSERT INTO IssueHistory (tenant, id, issueId, fromStateId, toStateId, actorId, createdAt, seq) ' +
       'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     ctx.tenant,
-    `${issueId}-move-${String(seq + 1)}`,
-    issueId,
+    idAt(place),
+    issue.id,
     from,
     to,
     (await holderOf(ctx))?.id ?? null,
-    stampOf(ctx),
-    seq,
+    at,
+    (held?.last ?? -1) + 1,
   )
 }
 
@@ -635,7 +688,32 @@ function defaultStateOf(ctx: Ctx, teamId: string): string | null {
   return null
 }
 
-// A create checks the team and nothing else.
+// Linear's refusals of an estimate. It takes 0 only on a team set to allow it,
+// which a world does not state.
+function estimateRefusal(input: Record<string, JsonValue>): Reply | null {
+  const { estimate } = input
+  if (estimate === undefined || estimate === null) return null
+  if (typeof estimate !== 'number' || !Number.isInteger(estimate)) {
+    const value = JSON.stringify(estimate)
+    return errorsReply(
+      `Variable "$input" got invalid value ${value} at "input.estimate"; ` +
+        `Int cannot represent non-integer value: ${value}`,
+    )
+  }
+  if (estimate === 0) {
+    return errorsReply('invalid issue estimate', "Team doesn't allow estimates to be 0.")
+  }
+  if (estimate > 0 && estimate <= 64) return null
+  const bound = estimate < 0 ? 'less than 0' : 'greater than 64'
+  return errorsReply('Argument Validation Error', `estimate must not be ${bound}.`)
+}
+
+function isDuplicateState(ctx: Ctx, stateId: JsonValue | undefined): boolean {
+  if (typeof stateId !== 'string') return false
+  const where = `${STATE} WHERE tenant = ? AND id = ? AND type = ? LIMIT 1`
+  return one<WorkflowState>(ctx.sql, where, ctx.tenant, stateId, 'duplicate') !== null
+}
+
 export const issueCreate: Op = async (ctx, vars) => {
   const input = pyDictOr(pyDictOr(vars).input)
   const teamId = idOf(input.teamId)
@@ -645,6 +723,11 @@ export const issueCreate: Op = async (ctx, vars) => {
       : one<Team>(ctx.sql, `${TEAM} WHERE tenant = ? AND id = ?`, ctx.tenant, teamId)
   if (team === null) return errorsReply('team not found')
   if (await strangeAssignee(ctx, input)) return errorsReply('Entity not found: User')
+  const refused = estimateRefusal(input)
+  if (refused !== null) return refused
+  if (isDuplicateState(ctx, input.stateId)) {
+    return errorsReply('invalid state', 'Cannot create an issue in a duplicate state.')
+  }
   // Every field is read before the first write, because a value the old sim
   // could not use raised before it appended anything. teamId is the ONLY one
   // it hashed here; the five reference ids were stored unexamined and only
@@ -677,11 +760,15 @@ export const issueCreate: Op = async (ctx, vars) => {
   const number = (top?.n ?? 0) + 1
   const stamp = stampOf(ctx)
   const identifier = `${team.key}-${String(number)}`
+  const stateId =
+    (input.stateId ?? null) === null ? defaultStateOf(ctx, team.id) : (refIds.stateId ?? null)
+  const times = timesIn(ctx, stateId, stamp)
   exec(
     ctx.sql,
     'INSERT INTO Issue (tenant, id, teamId, identifier, number, title, description, priority, ' +
-      'raw, url, createdAt, updatedAt, stateId, projectId, cycleId, assigneeId, creatorId, ' +
-      'dueDate, parentId, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'estimate, raw, url, createdAt, updatedAt, startedAt, completedAt, canceledAt, stateId, ' +
+      'projectId, cycleId, assigneeId, creatorId, dueDate, parentId, seq) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ctx.tenant,
     id,
     team.id,
@@ -690,11 +777,15 @@ export const issueCreate: Op = async (ctx, vars) => {
     title as string | null,
     description as string | null,
     priority as number | null,
+    (input.estimate ?? null) as number | null,
     writeRaw(raw),
     issueUrl(ctx, identifier, typeof title === 'string' ? title : ''),
     stamp,
     stamp,
-    (input.stateId ?? null) === null ? defaultStateOf(ctx, team.id) : (refIds.stateId ?? null),
+    times.startedAt,
+    times.completedAt,
+    times.canceledAt,
+    stateId,
     refIds.projectId ?? null,
     refIds.cycleId ?? null,
     refIds.assigneeId ?? null,
@@ -707,7 +798,7 @@ export const issueCreate: Op = async (ctx, vars) => {
   return dataReply({ issueCreate: { success: true, issue: { id, identifier } } })
 }
 
-// Nine updatable fields, and the list is not the create's list: cycleId and
+// The updatable fields, and the list is not the create's list: cycleId and
 // creatorId are settable at create and not afterwards. A key that is absent
 // leaves the column alone; a key present with null clears it.
 const UPDATABLE = [
@@ -716,6 +807,7 @@ const UPDATABLE = [
   'stateId',
   'assigneeId',
   'priority',
+  'estimate',
   'projectId',
   'dueDate',
   'parentId',
@@ -727,18 +819,10 @@ export const issueUpdate: Op = async (ctx, vars) => {
   if (row === null) return errorsReply('issue not found')
   const input = pyDictOr(v.input)
   if (await strangeAssignee(ctx, input)) return errorsReply('Entity not found: User')
-  const requestedState =
-    typeof input.stateId === 'string'
-      ? one<WorkflowState>(
-          ctx.sql,
-          `${STATE} WHERE tenant = ? AND id = ? AND type = ? LIMIT 1`,
-          ctx.tenant,
-          input.stateId,
-          'duplicate',
-        )
-      : null
+  const refused = estimateRefusal(input)
+  if (refused !== null) return refused
   if (
-    requestedState !== null &&
+    isDuplicateState(ctx, input.stateId) &&
     (one<{ n: number }>(
       ctx.sql,
       'SELECT COUNT(*) AS n FROM IssueRelation WHERE tenant = ? AND issueId = ? AND type = ?',
@@ -747,17 +831,19 @@ export const issueUpdate: Op = async (ctx, vars) => {
       'duplicate',
     )?.n ?? 0) === 0
   )
-    return errorsReply('missing duplicate relation')
+    return errorsReply(
+      'missing duplicate relation',
+      'Issues can only be moved to a duplicate state when a duplicate issue relation exists.',
+    )
   const raw = readRaw(row.raw)
-  const before = stateOf(row)
+  const stamp = stampAfterMoves(ctx, row.id)
   const sets = ['updatedAt = ?']
-  const values: SQLInputValue[] = [stampOf(ctx)]
+  const values: SQLInputValue[] = [stamp]
   for (const key of UPDATABLE) {
     if (!(key in input)) continue
-    const natural = key === 'priority' ? isNaturalInt : isNaturalString
-    const staged = stage(raw, key, input[key] ?? null, natural)
+    const natural = key === 'priority' || key === 'estimate' ? isNaturalInt : isNaturalString
     sets.push(`${key} = ?`)
-    values.push(key === 'priority' ? (staged as number | null) : (staged as string | null))
+    values.push(stage(raw, key, input[key] ?? null, natural) as string | number | null)
   }
   // The old sim assigned labelIds verbatim rather than list()-ing it, so an
   // update may leave a value that is not a list at all behind for the render
@@ -781,7 +867,7 @@ export const issueUpdate: Op = async (ctx, vars) => {
   )
   if ('stateId' in input) {
     const after = await issueById(ctx, row.id)
-    await recordMove(ctx, row.id, before, after === null ? null : stateOf(after))
+    await recordMove(ctx, row, after === null ? null : stateOf(after), stamp)
   }
   return dataReply({
     issueUpdate: { success: true, issue: { id: row.id, identifier: row.identifier } },
@@ -1015,15 +1101,14 @@ export const createRelation: Op = async (ctx, vars) => {
   const id = ctx.minter.mint('rel')
   exec(
     ctx.sql,
-    'INSERT INTO IssueRelation (tenant, id, issueId, relatedIssueId, type, seq, previousStateId) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO IssueRelation (tenant, id, issueId, relatedIssueId, type, seq) ' +
+      'VALUES (?, ?, ?, ?, ?, ?)',
     ctx.tenant,
     id,
     source.id,
     target.id,
     type,
     seq,
-    type === 'duplicate' ? source.stateId : null,
   )
   const row = relationsWhere(ctx, 'id = ?', id)[0]
   if (row === undefined) throw new Error(`linear sim: relation ${id} vanished as it was made`)
@@ -1050,22 +1135,25 @@ export const createRelation: Op = async (ctx, vars) => {
     }
     const raw = readRaw(source.raw)
     delete raw.stateId
+    const stamp = stampAfterMoves(ctx, source.id)
     changeOne(
       ctx.sql,
       'UPDATE Issue SET stateId = ?, raw = ?, updatedAt = ? WHERE tenant = ? AND id = ?',
       stateId,
       writeRaw(raw),
-      stampOf(ctx),
+      stamp,
       ctx.tenant,
       source.id,
     )
-    await recordMove(ctx, source.id, stateOf(source), stateId)
+    await recordMove(ctx, source, stateId, stamp)
   }
   return dataReply({
     issueRelationCreate: { success: true, issueRelation: await relationNode(ctx, row) },
   })
 }
 
+// Deletes a relation. An issue that was a duplicate goes to its team's default
+// state, as live Linear moved one on 2026-12-22, and not back to where it was.
 export const deleteRelation: Op = async (ctx, vars) => {
   const id = idOf(pyDictOr(vars).id)
   const row = id === null ? null : (relationsWhere(ctx, 'id = ? LIMIT 1', id)[0] ?? null)
@@ -1075,16 +1163,18 @@ export const deleteRelation: Op = async (ctx, vars) => {
     if (source !== null) {
       const raw = readRaw(source.raw)
       delete raw.stateId
+      const stateId = defaultStateOf(ctx, source.teamId)
+      const stamp = stampAfterMoves(ctx, source.id)
       changeOne(
         ctx.sql,
         'UPDATE Issue SET stateId = ?, raw = ?, updatedAt = ? WHERE tenant = ? AND id = ?',
-        row.previousStateId,
+        stateId,
         writeRaw(raw),
-        stampOf(ctx),
+        stamp,
         ctx.tenant,
         row.issueId,
       )
-      await recordMove(ctx, row.issueId, stateOf(source), row.previousStateId)
+      await recordMove(ctx, source, stateId, stamp)
     }
   }
   changeOne(ctx.sql, 'DELETE FROM IssueRelation WHERE tenant = ? AND id = ?', ctx.tenant, row.id)

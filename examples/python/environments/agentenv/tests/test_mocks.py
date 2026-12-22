@@ -224,13 +224,22 @@ async def stub_row(
     return {"id": issue["id"], "description": ""}
 
 
+def listed(moves: list[dict]) -> dict:
+    """An issue's moves as Linear lists them, the newest first.
+
+    Args:
+        moves (list[dict]): the moves in the order they were made.
+    """
+    return {"issue": {"history": {"nodes": moves[::-1]}}}
+
+
 async def todo_to_done(operation: str, **variables: str | int) -> dict:
     await asyncio.sleep(0)
     moves = [
         move("todo", "prog", "2026-07-01T11:00:00Z"),
         move("prog", "done", "2026-07-01T12:00:00Z"),
     ]
-    return {"issue": {"history": {"nodes": moves}}}
+    return listed(moves)
 
 
 async def refusing_a_property(
@@ -456,7 +465,7 @@ async def test_a_linear_issue_moves_through_every_state_the_mock_recorded(
 
     async def ask(operation, **variables):
         asked.append((operation, variables["issueId"]))
-        return {"issue": {"history": {"nodes": list(recorded)}}}
+        return listed(recorded)
 
     monkeypatch.setattr(linear, "ask", ask)
     types = {"todo": "unstarted", "prog": "started", "done": "completed"}
@@ -1043,8 +1052,7 @@ async def test_a_linear_state_filter_reads_the_state_its_history_reached(
         return view
 
     async def ask(operation, **variables):
-        nodes = history[variables["issueId"]]
-        return {"issue": {"history": {"nodes": nodes}}}
+        return listed(history[variables["issueId"]])
 
     monkeypatch.setattr(linear, "under_teams", under_teams)
     monkeypatch.setattr(linear, "view", current_view)

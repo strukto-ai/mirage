@@ -14,7 +14,7 @@ A world is a folder of JSONL files, one file per table and one row per line:
 - A `binary` column takes base64 text.
 - A child row names its parent by the parent's key column, or sits in a list under its parent's row.
 
-Schema sha256: `24c298e7aec52917e276b40df6c1cad0528ae871844ddede21ee6171939bae9f`. A world that holds another digest in a
+Schema sha256: `92b4f12a0e90eaefee5b422014ce72c81bd4e15d948038d7fe3275ba4cd577a4`. A world that holds another digest in a
 `schema.sha256` file beside its tables is refused.
 
 | File | Table | Key |
@@ -161,9 +161,13 @@ Table `Issue`; key `id`.
 | `title` | string | no |  |  |
 | `description` | string | no | `""` |  |
 | `priority` | int64 | no |  |  |
+| `estimate` | float64 | no |  |  |
 | `url` | string | no |  |  |
 | `createdAt` | string | no |  |  |
 | `updatedAt` | string | no |  |  |
+| `startedAt` | string | no |  |  |
+| `completedAt` | string | no |  |  |
+| `canceledAt` | string | no |  |  |
 | `stateId` | string | no |  |  |
 | `projectId` | string | no |  |  |
 | `cycleId` | string | no |  |  |
@@ -229,7 +233,6 @@ Table `IssueRelation`; key `id`.
 | `issueId` | string | yes |  |  |
 | `relatedIssueId` | string | yes |  |  |
 | `type` | string | yes |  |  |
-| `previousStateId` | string | no |  |  |
 | `seq` | int64 | no |  | its line number unless stated |
 
 ## Dataset card
@@ -412,11 +415,19 @@ dataset_info:
         dtype: string
       - name: priority
         dtype: int64
+      - name: estimate
+        dtype: float64
       - name: url
         dtype: string
       - name: createdAt
         dtype: string
       - name: updatedAt
+        dtype: string
+      - name: startedAt
+        dtype: string
+      - name: completedAt
+        dtype: string
+      - name: canceledAt
         dtype: string
       - name: stateId
         dtype: string
@@ -495,8 +506,6 @@ dataset_info:
       - name: relatedIssueId
         dtype: string
       - name: type
-        dtype: string
-      - name: previousStateId
         dtype: string
       - name: seq
         dtype: int64

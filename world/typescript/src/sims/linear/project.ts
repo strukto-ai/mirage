@@ -215,10 +215,14 @@ const SCHEMA = buildSchema(`
     title: String
     description: String
     priority: Int
+    estimate: Float
     dueDate: String
     url: String
     createdAt: String
     updatedAt: String
+    startedAt: String
+    completedAt: String
+    canceledAt: String
     parent: Issue
     team: Team
     state: WorkflowState
@@ -361,6 +365,7 @@ const SCHEMA = buildSchema(`
     stateId: String
     assigneeId: String
     priority: Int
+    estimate: Int
     projectId: String
     cycleId: String
     creatorId: String
@@ -375,6 +380,7 @@ const SCHEMA = buildSchema(`
     stateId: String
     assigneeId: String
     priority: Int
+    estimate: Int
     projectId: String
     dueDate: String
     parentId: String
