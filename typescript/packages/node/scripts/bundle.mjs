@@ -30,6 +30,7 @@ import {
 
 const pkgRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const coreSrcDir = resolve(pkgRoot, '..', 'core', 'src')
+const coreDistDir = resolve(pkgRoot, '..', 'core', 'dist')
 const toPosix = (p) => p.replaceAll('\\', '/')
 
 // Node modules with top-level FS reads (.lua assets) or OS-state capture
@@ -79,6 +80,7 @@ function resolveCoreExport(spec) {
 function analyzeCoreGraph() {
   const files = walkCoreTs(coreSrcDir)
   const edges = new Map()
+  const tscEdges = new Map()
   const sideEffects = new Set()
   const stratumMask = new Map()
   for (const f of files) {
@@ -86,15 +88,23 @@ function analyzeCoreGraph() {
     const rel = toPosix(relative(coreSrcDir, f))
     const specs = readRuntimeImports(ts, f, text)
     if (hasTopLevelSideEffect(ts, f, text)) sideEffects.add(f)
-    edges.set(
-      f,
-      new Set(
-        specs
-          .filter((s) => s.startsWith('.'))
-          .map((s) => resolveCoreLocal(f, s))
-          .filter(Boolean),
-      ),
+    const tsTargets = new Set(
+      specs
+        .filter((s) => s.startsWith('.'))
+        .map((s) => resolveCoreLocal(f, s))
+        .filter(Boolean),
     )
+    edges.set(f, tsTargets)
+    const tscTargets = new Set(tsTargets)
+    const coreJs = join(coreDistDir, rel.replace(/\.ts$/, '.js'))
+    if (existsSync(coreJs)) {
+      for (const s of readRuntimeImports(ts, coreJs, readFileSync(coreJs, 'utf8'))) {
+        if (!s.startsWith('.')) continue
+        const t = resolveCoreLocal(f, s)
+        if (t) tscTargets.add(t)
+      }
+    }
+    tscEdges.set(f, tscTargets)
     let mask = 0
     for (let i = 0; i < CORE_STRATA.length; i += 1) {
       if (CORE_STRATA[i].match(f, specs, rel)) mask |= 1 << i
@@ -107,7 +117,7 @@ function analyzeCoreGraph() {
     const f = narrowStack.pop()
     if (coreNarrowSet.has(f)) continue
     coreNarrowSet.add(f)
-    for (const dep of edges.get(f) ?? []) narrowStack.push(dep)
+    for (const dep of tscEdges.get(f) ?? []) narrowStack.push(dep)
   }
   const coreBaseSet = new Set()
   const stack = [join(coreSrcDir, 'index.ts')]

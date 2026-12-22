@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import * as esbuild from 'esbuild'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -33,6 +33,8 @@ export const CORE_NARROW_ENTRIES = [
   'rs/diff_worker.ts',
   'rs/shell.ts',
   'rs/stream.ts',
+  'runtime/js/quickjs/runtime.ts',
+  'runtime/python/pyodide/runtime.ts',
   'shell/console/types.ts',
   'shell/constants.ts',
   'shell/parse/index.ts',
@@ -115,12 +117,24 @@ function nodeCoreEntries() {
   return [...out].sort()
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+function isMainModule(metaUrl, argv1) {
+  if (!argv1) return false
+  try {
+    return realpathSync(resolve(argv1)) === realpathSync(fileURLToPath(metaUrl))
+  } catch {
+    return false
+  }
+}
+
+if (isMainModule(import.meta.url, process.argv[1])) {
+  const outDir = process.env.MIRAGE_CORE_NODE_OUT_DIR
+    ? resolve(process.env.MIRAGE_CORE_NODE_OUT_DIR)
+    : resolve(pkgRoot, 'dist-node')
   await bundleEager({
     esbuild,
     ts,
     pkgRoot,
-    outDir: resolve(pkgRoot, 'dist-node'),
+    outDir,
     eagerEntries: ['index.ts'],
     extraEagerEntries: nodeCoreEntries(),
     // Keep DevVFS backend command registration at the workspace/entry points that

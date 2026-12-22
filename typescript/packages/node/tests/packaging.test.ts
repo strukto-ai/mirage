@@ -20,6 +20,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -202,6 +203,10 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
       const coreParse = await import('@struktoai/mirage-core/shell/parse')
       const coreTypes = await import('@struktoai/mirage-core/types')
       const corePolicyErrors = await import('@struktoai/mirage-core/policy/errors')
+      const coreQuickjs = await import('@struktoai/mirage-core/runtime/js/quickjs')
+      const coreQuickjsFile = await import('@struktoai/mirage-core/runtime/js/quickjs/runtime')
+      const corePyodide = await import('@struktoai/mirage-core/runtime/python/pyodide')
+      const corePyodideFile = await import('@struktoai/mirage-core/runtime/python/pyodide/runtime')
       const nodeVersion = await import('@struktoai/mirage-node/version')
       const redisExec = await import('@struktoai/mirage-node/execution/redis')
       const redisNs = await import('@struktoai/mirage-node/workspace/mount/namespace/redis')
@@ -227,6 +232,12 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
           PathSpec: root.PathSpec === coreRoot.PathSpec && root.PathSpec === coreTypes.PathSpec,
           MountMode: root.MountMode === coreTypes.MountMode,
           PolicyDenied: root.PolicyDenied === corePolicyErrors.PolicyDenied,
+          QuickJsRuntime_sub:
+            coreQuickjs.QuickJsRuntime === coreQuickjsFile.QuickJsRuntime &&
+            Object.getPrototypeOf(Object.getPrototypeOf(coreQuickjs.QuickJsRuntime.prototype)) !== null,
+          PyodideRuntime_sub:
+            corePyodide.PyodideRuntime === corePyodideFile.PyodideRuntime &&
+            Object.getPrototypeOf(Object.getPrototypeOf(corePyodide.PyodideRuntime.prototype)) !== null,
           ...(serverErrors === null
             ? {}
             : {
@@ -374,12 +385,13 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         pipeServerUrls: urls.filter((u) => u.endsWith('/mount/fsproto.js') || u.endsWith('/mount/sftp.js')),
         unexpectedNodeUrls: urls.filter(
           (u) =>
-            u.endsWith('/cache/file/redis.js') ||
-            u.endsWith('/execution/redis.js') ||
-            u.endsWith('/mount/constants.js') ||
-            u.endsWith('/shell/console/redis/constants.js') ||
-            u.endsWith('/workspace/mount/namespace/redis.js') ||
-            u.endsWith('/io/network.js') ||
+            (u.includes('/packages/node/dist/') &&
+              (u.endsWith('/cache/file/redis.js') ||
+                u.endsWith('/execution/redis.js') ||
+                u.endsWith('/mount/constants.js') ||
+                u.endsWith('/shell/console/redis/constants.js') ||
+                u.endsWith('/workspace/mount/namespace/redis.js') ||
+                u.endsWith('/io/network.js'))) ||
             u.includes('/node_modules/undici/'),
         ),
       }))
@@ -714,6 +726,18 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
         forbid: ['/_chunks/', '/node_modules/zod/', '/generated/mirage_rs.'],
       },
       {
+        spec: '@struktoai/mirage-core/runtime/js/quickjs',
+        rootMarker: '/packages/core/',
+        maxBytes: 1700 * 1024,
+        forbid: ['/_chunks/'],
+      },
+      {
+        spec: '@struktoai/mirage-core/runtime/python/pyodide',
+        rootMarker: '/packages/core/',
+        maxBytes: 1750 * 1024,
+        forbid: ['/_chunks/'],
+      },
+      {
         spec: '@struktoai/mirage-core/utils/yaml',
         rootMarker: '/packages/core/dist-node/',
         maxBytes: 16 * 1024,
@@ -1003,6 +1027,22 @@ describe.skipIf(!HAS_BUILT_DIST && !REQUIRE_PACKAGED_DIST)('eager-bundle ESM pac
           label: 'synthetic-star',
         }),
       ).rejects.toThrow(/unsupported relative export \*/)
+
+      // Verify core/scripts/bundle-node.mjs executes when invoked through a symlink.
+      const linkPath = join(tmp, 'bundle-node-link.mjs')
+      const symlinkOut = join(tmp, 'symlink-dist-node')
+      symlinkSync(join(CORE_ROOT, 'scripts/bundle-node.mjs'), linkPath)
+      const linkStdout = execFileSync(process.execPath, [linkPath], {
+        cwd: NODE_ROOT,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          MIRAGE_UNBUNDLED_NODE: '1',
+          MIRAGE_CORE_NODE_OUT_DIR: symlinkOut,
+        },
+      })
+      expect(linkStdout).toContain('bundle-eager (@struktoai/mirage-core (node))')
+      expect(existsSync(join(symlinkOut, 'index.js'))).toBe(true)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }

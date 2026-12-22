@@ -362,6 +362,7 @@ export async function bundleEager({
   }
 
   const statEdges = new Map()
+  const tscStatEdges = new Map()
   const runtimeSpecsByFile = new Map()
   const exportInfo = new Map()
   const sideEffects = new Set()
@@ -376,13 +377,21 @@ export async function bundleEager({
     ) {
       sideEffects.add(f)
     }
-    statEdges.set(f, new Set(runtimeSpecs.map((s) => resolveLocal(f, s)).filter(Boolean)))
+    const tsTargets = new Set(runtimeSpecs.map((s) => resolveLocal(f, s)).filter(Boolean))
+    statEdges.set(f, tsTargets)
     const tscFile = tscOf(f)
     if (!existsSync(tscFile)) throw new Error(`${label}: missing tsc output ${tscFile}`)
-    exportInfo.set(f, extractExports(ts, readFileSync(tscFile, 'utf8'), tscFile))
+    const tscText = readFileSync(tscFile, 'utf8')
+    const tscTargets = new Set(tsTargets)
+    for (const spec of readRuntimeImports(ts, tscFile, tscText)) {
+      const target = resolveLocal(f, spec)
+      if (target) tscTargets.add(target)
+    }
+    tscStatEdges.set(f, tscTargets)
+    exportInfo.set(f, extractExports(ts, tscText, tscFile))
   }
 
-  const closure = (entries, skip = new Set()) => {
+  const closure = (entries, skip = new Set(), edgeMap = statEdges) => {
     const out = new Set()
     const stack = entries
       .map((r) => {
@@ -395,7 +404,7 @@ export async function bundleEager({
       const u = stack.pop()
       if (out.has(u) || skip.has(u)) continue
       out.add(u)
-      for (const v of statEdges.get(u)) stack.push(v)
+      for (const v of edgeMap.get(u)) stack.push(v)
     }
     return out
   }
@@ -414,7 +423,9 @@ export async function bundleEager({
     }
   }
 
-  const narrowSet = closure(narrowEntries)
+  // Narrow entries stay as plain tsc JS files (verbatimModuleSyntax: true),
+  // so their closure must also follow bare imports emitted by tsc.
+  const narrowSet = closure(narrowEntries, new Set(), tscStatEdges)
   const baseSet = closure(eagerEntries, narrowSet)
   const extraSkip = new Set([...narrowSet, ...baseSet])
   const extraFull = closure(extraEagerEntries, extraSkip)
