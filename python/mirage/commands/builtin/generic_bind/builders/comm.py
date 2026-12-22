@@ -29,6 +29,7 @@ async def comm(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await files.resolve_glob(paths)
+    files.read_operands(resolved, stops=True)
     return await comm_generic(
         resolved,
         list(texts),

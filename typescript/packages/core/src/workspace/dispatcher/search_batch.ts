@@ -151,7 +151,7 @@ export class BatchCollector {
     const entries: (FileEntry | MissingPathError)[] = []
     const budget = new YieldBudget(callerSignal())
     const cursor = stream[Symbol.asyncIterator]()
-    const held = this.held
+    let kept = 0
     try {
       for (;;) {
         await budget.run()
@@ -163,7 +163,12 @@ export class BatchCollector {
           allowance -= entry.content.byteLength
           entry = { ...entry, content: new Uint8Array(entry.content) }
         }
-        entry = this.retain(entry)
+        const held = this.held
+        try {
+          entry = this.retain(entry)
+        } finally {
+          kept += this.held - held
+        }
         entries.push(entry)
         if (stop !== undefined && !(entry instanceof MissingPathError)) {
           const decision = stop(entry)
@@ -175,7 +180,8 @@ export class BatchCollector {
         }
       }
     } catch (error) {
-      this.held = held
+      // Another folder's answer can be coming in beside this one.
+      this.held -= kept
       throw error
     } finally {
       await closeQuietly(cursor)

@@ -1,5 +1,10 @@
 import re
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Mapping,
+    Sequence,
+)
 from contextlib import aclosing
 from functools import partial
 
@@ -28,6 +33,8 @@ from mirage.types import PathSpec, ReadStreamFn
 from mirage.workspace.files import Files
 
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# What a program that may leave an operand unread says.
+_LEAVES_UNREAD = re.compile("exit|BEGIN|ARG[CV]")
 
 
 def parse_flags(fl: FlagView) -> AwkFlags:
@@ -137,6 +144,7 @@ async def awk_generic(
     vfs: Files | None = None,
     mount_prefix: str = "",
     env: Mapping[str, str] | None = None,
+    read_operands: Callable[..., None] | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run an awk program over backend paths or stdin.
 
@@ -164,6 +172,10 @@ async def awk_generic(
         mount_prefix (str): The prefix of the mount awk runs on.
         env (Mapping[str, str] | None): The exported environment, which
             ENVIRON holds.
+        read_operands (Callable | None): fetches the data files together,
+            for a program that reads them all: one that never says
+            ``exit``, nor ``BEGIN``, which alone reads none, nor names
+            the operands it is still to read.
 
     Returns:
         tuple[ByteSource | None, IOResult]: Output stream and exit metadata.
@@ -208,6 +220,16 @@ async def awk_generic(
     )
     if not engine.busy():
         return None, IOResult(exit_code=2, stderr=engine.take_stderr())
+    local = partial(served_here, vfs, mount_prefix)
+    if (
+        read_operands is not None
+        and _LEAVES_UNREAD.search(source) is None
+        and not any(p.raw_path.startswith("ARGC=") for p in paths)
+    ):
+        read_operands(
+            [p for p in paths if not is_assignment(p.raw_path) and local(p)],
+            stops=True,
+        )
     host = StreamHost(
         paths,
         stream,
@@ -215,7 +237,7 @@ async def awk_generic(
         dispatch,
         cwd,
         shell,
-        local=partial(served_here, vfs, mount_prefix),
+        local=local,
         keeps_open=True,
     )
     io = IOResult()

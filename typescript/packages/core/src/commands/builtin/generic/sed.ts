@@ -203,13 +203,16 @@ function scriptWrites(
  * -e expressions and -f script files, compiled in option order, when any
  * were given, otherwise from the first positional operand. mirage-rs
  * compiles and runs it; every operand and every file the script names is a
- * request the host serves. Mirrors Python's sed_generic.
+ * request the host serves. `readOperands` fetches the operands together, for a
+ * script that reads them all: one with no `q` or `Q` in it. Mirrors Python's
+ * sed_generic.
  */
 export async function sedGeneric(
   paths: PathSpec[],
   texts: string[],
   ctx: Context,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
+  readOperands?: (paths: readonly PathSpec[], options: { stops: boolean }) => void,
 ): Promise<CommandFnResult> {
   const parsed = parseFlags(new FlagView(ctx.flags, specOf('sed')))
   const scriptStream = parsed.inPlace ? stream : stdinStream(stream, ctx.stdin)
@@ -235,6 +238,12 @@ export async function sedGeneric(
   }
   if (pieces.length === 0 && texts[0] !== undefined) pieces.push({ text: byteView(texts[0]) })
   if (pieces.length === 0) return failed(`${usageHint('sed')}\n`, 1)
+  if (
+    readOperands !== undefined &&
+    !parsed.inPlace &&
+    !JSON.stringify(pieces).toLowerCase().includes('q')
+  )
+    readOperands(paths, { stops: true })
   // -i edits `-` as a file; otherwise an operand naming stdin is `-` to F
   // and to sed's messages.
   const names = paths.map((p) => (!parsed.inPlace && isStdin(p) ? '-' : p.rawPath))

@@ -500,7 +500,8 @@ async def expand_pattern(
     never reaches the backend as a literal ``*`` path segment. An
     intermediate match that cannot be listed (a file, or a vanished
     entry) is skipped, matching bash's directories-only descent for
-    non-final components.
+    non-final components. Fixed names in a row are one path: a last one is
+    checked whole, and one a pattern follows is only listed.
 
     Args:
         readdir (Callable): readdir ``readdir(path)`` returning absolute
@@ -508,8 +509,9 @@ async def expand_pattern(
         path (PathSpec): unresolved spec whose ``vfs_path`` still
             contains the pattern.
         access (SessionAccess | None): the session's shell options.
-        stat (Callable | None): stat ``stat(path)``, which checks a fixed
-            name in one call instead of listing its folder.
+        stat (Callable | None): stat ``stat(path)``, which checks the
+            fixed names a pattern ends in with one call instead of listing
+            their folders.
         concurrent_reads (Callable | None): how many folders of a mount
             are listed at once.
         stat_many (Callable | None): the stats of several files asked
@@ -534,6 +536,7 @@ async def expand_pattern(
         (prefix + "/".join(segments[:first])).rstrip("/") or "/"
     )
     level = [base]
+    names: list[str] = []
     for depth, seg in enumerate(segments[first:], start=first):
         next_level: list[str] = []
         pattern = has_glob(seg, access)
@@ -541,13 +544,18 @@ async def expand_pattern(
         fixed = (
             stat is not None and not pattern and literal not in ("", ".", "..")
         )
+        if fixed:
+            names.append(literal)
+            if depth < len(segments) - 1:
+                continue
+            literal = "/".join(names)
+        elif names:
+            level = [
+                parent.rstrip("/") + "/" + "/".join(names) for parent in level
+            ]
+            names = []
         known: dict[str, FileStat] = {}
-        if (
-            fixed
-            and stat_many is not None
-            and depth == len(segments) - 1
-            and len(level) > 1
-        ):
+        if fixed and stat_many is not None and len(level) > 1:
             # A fixed last name names files: their stats are asked together.
             known = await _stats_together(
                 stat_many,
@@ -584,6 +592,7 @@ async def expand_pattern(
                         logger.debug(
                             "glob: stat denied for %s, listing parent", child
                         )
+                        parent = child.rpartition("/")[0] or "/"
                     else:
                         return [child] if isinstance(row, FileStat) else []
                 entries: list[str] = await readdir(

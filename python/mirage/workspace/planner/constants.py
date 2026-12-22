@@ -12,9 +12,14 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-# The most entries of a subtree one walk reads whole: a subtree read past it
-# is declined, the walk reads that folder a level at a time, and it lets go
-# of each subtree it has walked, so what a walk that reads as it goes holds
-# grows with the folders on its path, not with the tree. A folder's own
-# level is read whole, as its listing is one list.
+# The most entries of a subtree a walk reads whole from a mount that lists
+# from its own store: a subtree read past it is declined, the walk reads that
+# folder a level at a time, and it lets go of each subtree it has walked, so
+# what a walk that reads as it goes holds grows with the folders on its path,
+# not with the tree. A folder's own level is read whole, as its listing is
+# one list. It is also how many rows a streamed walk looks ahead.
 WALK_ROWS = 4096
+
+# How many times the listings a mount reads at once a walk may hold, those
+# still being read among them: the walk opens one as the next level's are read.
+LISTINGS_HELD = 4

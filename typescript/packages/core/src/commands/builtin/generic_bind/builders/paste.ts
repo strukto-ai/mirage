@@ -20,6 +20,7 @@ import { commandFiles, resolveOrEmpty } from '../files.ts'
 const paste: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
+  files.readOperands(resolved, { stops: true })
   return pasteGeneric(resolved, ctx, files.read)
 }
 

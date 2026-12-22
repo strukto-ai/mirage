@@ -448,6 +448,10 @@ class NamespaceReader:
             row = owner(virtual)
             return row.concurrent_reads if row is not None else 1
 
+        def local(virtual: str) -> bool:
+            row = owner(virtual)
+            return row is not None and row.local
+
         def keeps_listings(virtual: str) -> bool:
             row = owner(virtual)
             return row is not None and row.keeps_listings
@@ -476,6 +480,7 @@ class NamespaceReader:
             search_limit=search_limit,
             exclude=exclude,
             concurrent_reads=concurrent_reads,
+            local=local,
             keeps_listings=keeps_listings,
             keeps_bodies=keeps_bodies,
             pinned=pinned,

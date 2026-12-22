@@ -24,7 +24,7 @@ from functools import partial
 from itertools import batched, product
 
 from mirage.commands.builtin.constants import OPERAND_CONCURRENCY
-from mirage.commands.builtin.generic.rg import is_implicit_cwd, walk_filter
+from mirage.commands.builtin.generic.rg import walk_filter
 from mirage.commands.builtin.generic_bind.files import (
     CommandFiles,
     dispatched_call,
@@ -99,7 +99,12 @@ from mirage.workspace.dispatcher.read_batch import (
 from mirage.workspace.dispatcher.search_batch import FileBatch, SearchStop
 from mirage.workspace.files import reader_of
 from mirage.workspace.planner.constants import WALK_ROWS
-from mirage.workspace.planner.walk import defer_subtrees, tree_walk
+from mirage.workspace.planner.walk import (
+    SiblingReads,
+    defer_subtrees,
+    lists_locally,
+    tree_walk,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -414,6 +419,20 @@ async def _holds_line(found: ByteSource) -> bool:
         await close_quietly(found)
 
 
+def _call_width(
+    concurrent_reads: Callable[[str], int] | None,
+) -> Callable[[PathSpec], int] | None:
+    """How many calls ``glob_level`` makes together for a list of operands.
+
+    Args:
+        concurrent_reads (Callable[[str], int] | None): how many calls the
+            mount at a path takes at once, None for one at a time.
+    """
+    if concurrent_reads is None:
+        return None
+    return lambda path: concurrent_reads(path.virtual)
+
+
 async def _directories(
     files: CommandFiles,
     paths: list[PathSpec],
@@ -431,11 +450,6 @@ async def _directories(
             the mount at a path takes at once, None for one at a time.
     """
 
-    def width(path: PathSpec) -> int:
-        return (
-            1 if concurrent_reads is None else concurrent_reads(path.virtual)
-        )
-
     async def kind(
         path: PathSpec,
     ) -> tuple[PathSpec, FileStat | None, OSError | ValueError | None]:
@@ -445,7 +459,9 @@ async def _directories(
             return path, None, exc
 
     found: list[PathSpec] = []
-    async for path, info, exc in glob_level(paths, kind, width):
+    async for path, info, exc in glob_level(
+        paths, kind, _call_width(concurrent_reads)
+    ):
         if info is None:
             if isinstance(exc, OSError) and is_confirmed_missing(exc, path):
                 missing[path.virtual] = exc
@@ -509,21 +525,18 @@ def _index_only_operands(
 
 
 def _independent_scopes(
-    dirs: list[PathSpec], links: LinkView | None, *, rg: bool
+    dirs: list[PathSpec], links: LinkView | None
 ) -> set[str]:
     """Choose explicit, unambiguous roots that do not overlap other operands.
 
     Args:
         dirs (list[PathSpec]): known or possible directory operands.
         links (LinkView | None): the namespace's symlink facts.
-        rg (bool): whether to exclude rg's implicit cwd.
     """
     scopes = {d.virtual for d in dirs}
     eligible = scopes.copy()
     for directory in dirs:
-        if not _search_scope(directory, links) or (
-            rg and is_implicit_cwd(directory)
-        ):
+        if not _search_scope(directory, links):
             eligible.discard(directory.virtual)
 
         # A listing has no originating operand. Keep overlapping roots on
@@ -575,7 +588,7 @@ def _batch_counts(
             and not mounts.descendants(p.virtual)
             for p in paths
         )
-        and len(_independent_scopes(paths, links, rg=True))
+        and len(_independent_scopes(paths, links))
         == len({p.virtual for p in paths})
     )
 
@@ -1027,6 +1040,34 @@ async def _ask_refusal(
         logger.debug("search refusal at %s: %s", scope.virtual, exc)
 
 
+async def _ask_refusals(
+    files: CommandFiles,
+    scopes: list[PathSpec],
+    refusals: dict[str, str],
+    query_for: Callable[[PathSpec], FileSearchQuery],
+    concurrent_reads: Callable[[str], int] | None,
+) -> None:
+    """Ask each distinct folder's mount whether it refuses the search
+    (``_ask_refusal``), as many together as the mount takes.
+
+    Args:
+        files (CommandFiles): the command's files.
+        scopes (list[PathSpec]): the folders searched.
+        refusals (dict[str, str]): collects each refused scope's message.
+        query_for (Callable[[PathSpec], FileSearchQuery]): each scope's
+            query.
+        concurrent_reads (Callable[[str], int] | None): how many calls the
+            mount at a path takes at once, None for one at a time.
+    """
+
+    async def ask(scope: PathSpec) -> None:
+        await _ask_refusal(files, scope, query_for(scope), refusals)
+
+    distinct = list({scope.virtual: scope for scope in scopes}.values())
+    async for _ in glob_level(distinct, ask, _call_width(concurrent_reads)):
+        pass
+
+
 async def _search_batches(
     files: CommandFiles,
     dirs: list[PathSpec],
@@ -1038,40 +1079,48 @@ async def _search_batches(
     redirected: bool,
     query_for: Callable[[PathSpec], FileSearchQuery],
     stop: SearchStop | None,
+    concurrent_reads: Callable[[str], int] | None,
 ) -> dict[str, FileBatch]:
-    """Ask once per distinct scope, sharing one allowance across operands,
-    with what the walk may search below each (``_query_for``); a scope
+    """Ask once per distinct scope, as many together as the mount takes,
+    sharing one allowance across operands, with what the walk may search
+    below each (``_query_for``); a scope
     whose mount refuses goes to ``refusals`` (``_asked``). A dotted
     scope's answer cannot stand in for its walk, so its mount is asked
     only whether it refuses."""
     scopes = {d.virtual: d for d in dirs if _search_scope(d, links)}
-    for scope in {
-        d.virtual: d
-        for d in dirs
-        if d.virtual not in scopes and _refusable(d, links)
-    }.values():
-        await _ask_refusal(files, scope, query_for(scope), refusals)
+    await _ask_refusals(
+        files,
+        [d for d in dirs if d.virtual not in scopes and _refusable(d, links)],
+        refusals,
+        query_for,
+        concurrent_reads,
+    )
     if not scopes:
         return {}
     room = memory_room()
     budget = READ_AHEAD_BYTES if room is None else min(READ_AHEAD_BYTES, room)
     allowance = 0 if redirected else budget // len(scopes)
-    batches = {}
-    for scope in scopes.values():
+
+    async def asked(scope: PathSpec) -> tuple[str, FileBatch | None]:
+        prune = scope.virtual in prune_scopes and not reads_binary
         batch = await _asked(
             files,
             scope,
             query_for(scope),
             refusals,
             inline_bytes=allowance,
-            prune=scope.virtual in prune_scopes and not reads_binary,
-            stop=stop
-            if scope.virtual in prune_scopes and not reads_binary
-            else None,
+            prune=prune,
+            stop=stop if prune else None,
         )
-        if batch is not None:
-            batches[scope.virtual] = batch
-    return batches
+        return scope.virtual, batch
+
+    return {
+        scope: batch
+        async for scope, batch in glob_level(
+            list(scopes.values()), asked, _call_width(concurrent_reads)
+        )
+        if batch is not None
+    }
 
 
 async def _blind_refusals(
@@ -1080,6 +1129,7 @@ async def _blind_refusals(
     links: LinkView | None,
     refusals: dict[str, str],
     query_for: Callable[[PathSpec], FileSearchQuery],
+    concurrent_reads: Callable[[str], int] | None,
 ) -> None:
     """Before a search no index narrows reads every file below each
     directory operand, or meets the walk limit of a folder only its
@@ -1094,9 +1144,16 @@ async def _blind_refusals(
         refusals (dict[str, str]): collects each refused scope's message.
         query_for (Callable[[PathSpec], FileSearchQuery]): the query of
             each scope, with neither texts nor patterns.
+        concurrent_reads (Callable[[str], int] | None): how many calls the
+            mount at a path takes at once, None for one at a time.
     """
-    for scope in {d.virtual: d for d in dirs if _refusable(d, links)}.values():
-        await _ask_refusal(files, scope, query_for(scope), refusals)
+    await _ask_refusals(
+        files,
+        [d for d in dirs if _refusable(d, links)],
+        refusals,
+        query_for,
+        concurrent_reads,
+    )
 
 
 async def ruled_out(
@@ -1251,22 +1308,64 @@ def search_lookup(files: CommandFiles, ctx: Context) -> SearchLookup:
 
 
 class SearchWalk:
-    """Own a search's optional listing stream until its output closes."""
+    """Own a search's optional listing stream, or the listings it reads
+    ahead, until its output closes."""
 
     cursor: TreeCursor | None = None
+    reads: SiblingReads | None = None
     enabled = False
     quiet_prefix = False
     capped: CappedReads | None = None
 
     async def close(self) -> None:
+        if self.reads is not None:
+            await self.reads.aclose()
         if self.cursor is not None:
             await self.cursor.close()
+
+    def siblings(
+        self,
+        paths: list[PathSpec],
+        f: GrepFlags | RgFlags,
+        mounts: MountView | None,
+    ) -> SiblingReads | None:
+        """The listings a search that opens a folder at a time reads
+        ahead; None where the mount lists from its own store, or the walk
+        may stop, follow a link or leave folders out by name.
+
+        Args:
+            paths (list[PathSpec]): the operands.
+            f (GrepFlags | RgFlags): the flags.
+            mounts (MountView | None): the mount boundaries.
+        """
+        if self.reads is not None:
+            return self.reads
+        if mounts is None or any(lists_locally(mounts, p) for p in paths):
+            return None
+        if isinstance(f, GrepFlags):
+            if not f.recursive or f.dereference or f.filters.exclude_dir:
+                return None
+            maxdepth, hidden = None, True
+        else:
+            if f.follow or f.globs or f.iglobs:
+                return None
+            maxdepth, hidden = f.max_depth, f.hidden
+        if maxdepth is not None and len(paths) != 1:
+            return None
+        self.enabled = True
+        self.reads = SiblingReads(
+            mounts.concurrent_reads,
+            paths[0].virtual,
+            maxdepth,
+            None if hidden else lambda name: not name.startswith("."),
+        )
+        return self.reads
 
     def readers(
         self,
         files: CommandFiles,
         root: str,
-        limit: int,
+        limit: int | None,
         readdir: ReaddirFn,
         stat: StatFn,
     ) -> tuple[ReaddirFn, StatFn]:
@@ -1411,12 +1510,9 @@ async def search_inputs(
 
     # A names-only walk can skip entire hidden folders. Keep those and
     # explicit directory exclusions out of the cursor's lookahead.
-    # Whole-file batches also need the listing order across siblings.
     paged = files.answers("walk_tree")
     if isinstance(f, RgFlags) and f.list_files:
         paged = paged and f.hidden
-    elif files.answers("batches_whole_files"):
-        paged = False
     if grep is not None and grep.filters.exclude_dir:
         paged = False
     missing: dict[str, OSError] = {}
@@ -1443,6 +1539,11 @@ async def search_inputs(
             whole,
             subtree_limit=subtree_limit,
             listing_for=listing,
+            reads=(
+                None
+                if whole or early or listing is not None
+                else walk.siblings(paths, f, mounts_of(ctx))
+            ),
         )
 
         if (
@@ -1459,11 +1560,15 @@ async def search_inputs(
             table = links_of(ctx)
             view = mounts_of(ctx)
             limit = view.walk_limit(root) if view and view.walk_limit else -1
-            if limit > WALK_ROWS and (
-                table is None or not table.subtree(root)
-            ):
+            if table is None or not table.subtree(root):
+                # The pages stop with the walk. A small limit counts files,
+                # which more entries than it may stand between.
                 readdir, stat = walk.readers(
-                    files, root, limit + 1, readdir, stat
+                    files,
+                    root,
+                    limit + 1 if limit > WALK_ROWS else None,
+                    readdir,
+                    stat,
                 )
 
         async def stated(path: PathSpec) -> FileStat:
@@ -1480,6 +1585,15 @@ async def search_inputs(
             refused_operands,
             refusals,
             retained_read,
+            None
+            if listing is None
+            else tree_walk(
+                read_tree,
+                files.readdir,
+                files.stat,
+                whole,
+                subtree_limit=subtree_limit,
+            ),
         )
 
     if isinstance(f, RgFlags) and f.list_files:
@@ -1568,6 +1682,7 @@ async def search_inputs(
                 None,
                 None,
             ),
+            mounts.concurrent_reads if mounts else None,
         )
     if blind and not index_only:
         if reads_all:
@@ -1594,7 +1709,7 @@ async def search_inputs(
     # Grouped answers check for redirected output at the dispatcher. A
     # path-only answer can only replace a walk with no redirected output.
     prune_scopes = (
-        _independent_scopes(dirs, links, rg=grep is None)
+        _independent_scopes(dirs, links)
         if grep is None or (grep_tree and not redirected)
         else set()
     )
@@ -1635,6 +1750,7 @@ async def search_inputs(
                 terms,
                 originals,
             ),
+            concurrent_reads=mounts.concurrent_reads if mounts else None,
         )
         if can_group
         else {}
@@ -1740,7 +1856,7 @@ async def search_inputs(
         and (not isinstance(f, RgFlags) or f.max_depth != 0)
     ):
         # A named file can also be visited under a directory operand.
-        independent = _independent_scopes(paths, links, rg=grep is None)
+        independent = _independent_scopes(paths, links)
         refused_operands = frozenset(index_only & independent).difference(
             batches
         )
@@ -1754,7 +1870,7 @@ async def search_inputs(
     cached_scope = None
     cached_tree = None
 
-    def listing(path: PathSpec) -> list[str] | None:
+    def candidates(path: PathSpec) -> dict[str, list[str]] | None:
         nonlocal cached_scope, cached_tree
         scope = path.virtual
         while scope != "/" and scope not in tree_batches:
@@ -1769,9 +1885,11 @@ async def search_inputs(
             cached_tree = None
             cached_scope = scope
             cached_tree = _candidate_tree(scope, batch.paths, links)
-        if cached_tree is None:
-            return None
-        return cached_tree.get(path.virtual, [])
+        return cached_tree
+
+    def listing(path: PathSpec) -> list[str] | None:
+        tree = candidates(path)
+        return None if tree is None else tree.get(path.virtual, [])
 
     # A quiet walk of one covering scope visits each file once. Release
     # its inline bytes as soon as the matcher takes them.
@@ -1826,8 +1944,17 @@ async def search_inputs(
 
     async def retained_stat(path: PathSpec) -> FileStat | None:
         batch = batch_for(path)
-        if batch is None or path.virtual not in batch.paths:
+        if batch is None:
             return None
+        if path.virtual not in batch.paths:
+            # The answer names files, so a folder between its scope and one
+            # of them is a directory. The operands were asked already.
+            tree = None if path.virtual in batches else candidates(path)
+            if tree is None or path.virtual not in tree:
+                return None
+            return FileStat(
+                name=path.virtual.rsplit("/", 1)[-1], type=FileType.DIRECTORY
+            )
         await budget.run()
         row = await batch.stat(path)
         if (

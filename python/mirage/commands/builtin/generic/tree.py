@@ -31,7 +31,7 @@ from mirage.commands.spec.types import FlagValue
 from mirage.errors.constants import FS_ERRORS, MISS_ERRORS, WALK_ERRORS
 from mirage.errors.fs import eisdir, enoent
 from mirage.io.async_line_iterator import char_width
-from mirage.io.stream import async_chain
+from mirage.io.stream import OutputStream, async_chain
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.glob import AnyTailMatcher, any_tail_matcher
@@ -58,7 +58,7 @@ from mirage.view.types import (
     ReaddirPath,
     StatPath,
 )
-from mirage.workspace.planner.walk import WalkBudget
+from mirage.workspace.planner.walk import SiblingReads, WalkBudget
 
 logger = logging.getLogger(__name__)
 
@@ -1270,6 +1270,7 @@ async def _rendered(
     readdir_path: ReaddirPath | None,
     mounts: MountView | None,
     links: LinkView | None,
+    reads: SiblingReads | None,
     io: IOResult,
 ) -> AsyncIterator[bytes]:
     """The operands' drawing, under one summary; see ``tree``.
@@ -1284,6 +1285,7 @@ async def _rendered(
         readdir_path (ReaddirPath | None): dispatcher-backed readdir.
         mounts (MountView | None): where the mount boundaries are.
         links (LinkView | None): the namespace's symlink facts.
+        reads (SiblingReads | None): the listings ``readdir`` reads ahead.
         io (IOResult): the result the status and stderr settle into.
     """
     cross_readdir: ReaddirFn | None = None
@@ -1408,6 +1410,8 @@ async def _rendered(
         )
         if flags.follow and opts.resolve is not None:
             opts.seen.add(opts.resolve(path.virtual))
+        if reads is not None:
+            await reads.begin(path.virtual)
         if live:
             listing = await _open_dir(spec, readdir, stat, opts, ())
             root.children, root.note = listing.nodes, listing.note
@@ -1505,6 +1509,7 @@ async def tree(
     readdir_path: ReaddirPath | None = None,
     mounts: MountView | None = None,
     links: LinkView | None = None,
+    reads: SiblingReads | None = None,
 ) -> tuple[ByteSource, IOResult]:
     """Render each operand's tree, tree's drawing or its ``-J`` JSON, under
     one summary.
@@ -1536,6 +1541,8 @@ async def tree(
         mounts (MountView | None): where the mount boundaries are.
         links (LinkView | None): the namespace's symlink facts, which say
             what a drawn link leads to.
+        reads (SiblingReads | None): the listings ``readdir`` reads ahead,
+            let go when the drawing ends.
     """
     io = IOResult()
     pieces = _rendered(
@@ -1548,12 +1555,21 @@ async def tree(
         readdir_path,
         mounts,
         links,
+        reads,
         io,
     )
     # The first piece is drawn here, so what refuses the walk outright
     # still raises before there is any output.
-    first = await anext(pieces, b"")
-    return async_chain([first, pieces]), io
+    try:
+        first = await anext(pieces, b"")
+    except BaseException:
+        if reads is not None:
+            await reads.aclose()
+        raise
+    drawn = async_chain([first, pieces])
+    if reads is None:
+        return drawn, io
+    return OutputStream(drawn, reads.aclose), io
 
 
 def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
@@ -1572,6 +1588,40 @@ def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
 
 
 __all__ = ["facts", "tree"]
+
+
+def listing_reads(
+    flags: TreeFlags, mounts: MountView | None
+) -> SiblingReads | None:
+    """The listings a walk under ``flags`` reads ahead; None where it does
+    not open every folder its line shows in name order: another sort, a
+    link it follows, or a folder ``--gitignore`` or ``--filelimit`` closes
+    once it is listed.
+
+    Args:
+        flags (TreeFlags): the options.
+        mounts (MountView | None): the mount boundaries.
+    """
+    if (
+        mounts is None
+        or flags.sort != "name"
+        or flags.reverse
+        or flags.follow
+        or flags.gitignore
+        or flags.file_limit is not None
+    ):
+        return None
+    return SiblingReads(
+        mounts.concurrent_reads,
+        maxdepth=flags.max_depth,
+        enters=lambda name: (
+            (flags.show_hidden or not name.startswith("."))
+            and not (
+                flags.ignore_pattern
+                and _hit(flags, flags.ignore_pattern, name)
+            )
+        ),
+    )
 
 
 def parse_flags(flags: Mapping[str, FlagValue]) -> TreeFlags | IOResult:
@@ -1669,6 +1719,7 @@ async def tree_generic(
     stat: StatFn,
     unbounded: tuple[ReaddirFn, StatFn] | None = None,
     read: ReadStreamFn | None = None,
+    reads: SiblingReads | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Run tree over resolved operands.
 
@@ -1684,6 +1735,7 @@ async def tree_generic(
             ``readdir`` and ``stat``.
         read (ReadStreamFn | None): the mount's reader, for
             ``--gitignore``.
+        reads (SiblingReads | None): the listings ``readdir`` reads ahead.
     """
     if (
         unbounded is not None
@@ -1730,6 +1782,7 @@ async def tree_generic(
         readdir_path=vfs_readdir_path(ctx.vfs),
         mounts=mounts_of(ctx),
         links=links_of(ctx),
+        reads=reads,
     )
     if output is None or ctx.vfs is None:
         return body, io

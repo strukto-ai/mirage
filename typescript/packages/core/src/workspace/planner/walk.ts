@@ -12,20 +12,22 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { bindCaller, currentCaller } from '../../context/session_context.ts'
+import { ROW_BYTES } from '../../cache/index/constants.ts'
+import { bindCaller, type Caller, currentCaller } from '../../context/session_context.ts'
 import { abortable, mergeSignals } from '../../utils/abort.ts'
 import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
+import { memoryRoom } from '../../io/memory.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import { isEacces, isEnoent, isEnotdir } from '../../errors/fs.ts'
 import { type WalkDeclinedError, WalkLimitError } from '../../errors/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
-import { compareCodePoints } from '../../utils/sort.ts'
+import { compareCodePoints, compareComponents } from '../../utils/sort.ts'
 import type { MountView } from '../../view/types.ts'
 import { CycleError } from '../../utils/path.ts'
 import { WALK_REMAINING_DEPTH } from '../../view/constants.ts'
-import { WALK_ROWS } from './constants.ts'
+import { LISTINGS_HELD, WALK_ROWS } from './constants.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import { getLogger } from '../../utils/log.ts'
 
@@ -51,7 +53,6 @@ export type WalkCall<R> = (
 ) => Promise<R>
 
 type DirectoryLevel = [Map<string, FileStat>, string[], number | undefined] | null
-type SiblingReads = Map<string, Promise<LevelOutcome>>
 type LevelOutcome = { answer: DirectoryLevel } | { error: unknown }
 
 /** Bind a walk's remaining depth to the directory being listed, alongside its entry limit. */
@@ -70,6 +71,34 @@ function walkLanding(path: PathSpec, landing: ((virtual: string) => string) | nu
     logger.debug?.(`following the links above ${path.virtual} failed: ${String(err)}`)
     return null
   }
+}
+
+/**
+ * Whether the mount serving `path` lists from its own store, where asking for
+ * several folders at once gains nothing. Mirrors Python's `lists_locally`.
+ */
+export function listsLocally(mounts: MountView | undefined, path: PathSpec): boolean {
+  return mounts?.local?.(path.virtual) === true
+}
+
+/**
+ * The `limit` a subtree read of `at` is asked with, undefined for no bound.
+ *
+ * A mount that lists from its own store is read a folder at a time past
+ * `WALK_ROWS`, since each folder costs no request. Elsewhere each one is a
+ * request, so a subtree is read whole up to what the workspace's memory
+ * holds. `limit` is the walk's own bound, -1 for a walk that keeps every
+ * subtree whole whatever its mount. Mirrors Python's `_subtree_rows`.
+ */
+function subtreeRows(mounts: MountView, at: string, limit: number | undefined): number | undefined {
+  if (limit !== undefined && limit < 0) return undefined
+  let most = WALK_ROWS
+  if (mounts.local?.(at) !== true) {
+    const room = memoryRoom()
+    if (room === null) return limit
+    most = Math.max(WALK_ROWS, Math.floor(room / ROW_BYTES))
+  }
+  return limit === undefined ? most : Math.min(limit, most)
 }
 
 /**
@@ -111,7 +140,11 @@ export function dispatchedReadTree(
       return null
     const [result] = await dispatch('read_tree', path, [], {
       nofollow: true,
-      ...listingOptions(path, limit, level ? remainingDepth : undefined),
+      ...listingOptions(
+        path,
+        level ? limit : subtreeRows(mounts, at, limit),
+        level ? remainingDepth : undefined,
+      ),
       ...(level ? { level: true } : {}),
     })
     return result as Map<string, FileStat> | null
@@ -393,6 +426,202 @@ function needsMore(bound: number | undefined, limit: number | undefined): boolea
 }
 
 /**
+ * The listings a walk in name order reads ahead of itself: the directories
+ * it has met and not opened yet, asked in the order it opens them, as many at
+ * a time as their mount reads at once. A listing read ahead names more of
+ * them, so the window runs on into the levels below. A directory the walk
+ * passes over after all (an ignore file named it) costs a listing it does not
+ * use, and the window moves past it: the listing the walk opens next goes out
+ * beside those, so a slow one it does not need never holds it up, and the
+ * mount reads one more at once until it ends. One walk owns every outstanding
+ * read, including on early exit.
+ *
+ * `width` is how many listings the mount serving a path reads at once,
+ * undefined to read none ahead; `root` the walked directory, whose entries
+ * are the first level (`begin` moves on to another operand); `maxDepth` the
+ * last level the walk shows, whose directories it does not open; `enters`
+ * whether the walk opens a directory it meets, by name; `signal` the line's
+ * abort. Mirrors Python's `SiblingReads`.
+ */
+export class SiblingReads {
+  readonly pending = new Map<string, Promise<LevelOutcome>>()
+  // By component, as the walk opens them, a directory after the one holding it
+  // and before that one's next sibling; the one it opens next is last.
+  private readonly met: [virtual: string, remainingDepth: number | undefined][] = []
+  private at = ''
+  private limit: number | undefined
+  private readonly running = new Set<Promise<LevelOutcome>>()
+  private stop = new AbortController()
+  private stopped: AbortSignal | undefined
+  // Whom the reads ahead are made as, null where a runtime cannot tell which
+  // task is calling.
+  private caller: Caller | null = null
+
+  constructor(
+    private readonly width: ((path: string) => number) | undefined,
+    private root = '/',
+    private readonly maxDepth: number | null = null,
+    private readonly enters: ((name: string) => boolean) | null = null,
+    private readonly signal?: AbortSignal,
+  ) {
+    if (width !== undefined) this.stopped = mergeSignals(signal, this.stop.signal)
+  }
+
+  /** Go on to another operand, letting go of what the last walk read ahead and did not open. */
+  async begin(root: string): Promise<void> {
+    await this.close()
+    this.stop = new AbortController()
+    this.stopped = mergeSignals(this.signal, this.stop.signal)
+    this.root = root
+  }
+
+  /** One level of `path`, read ahead or read now, with the directories after it asked for beside it. */
+  async level(
+    readTree: ReadTree,
+    path: PathSpec,
+    limit: number | undefined,
+    remainingDepth: number | undefined,
+  ): Promise<DirectoryLevel> {
+    if (this.width === undefined) return level(readTree, path, limit, remainingDepth)
+    this.stopped?.throwIfAborted()
+    const virtual = rstripSlash(path.virtual) || '/'
+    this.at = virtual
+    this.limit = limit
+    if (asyncContextIsolatesTasks) {
+      const caller = currentCaller()
+      // A shared caller stack would expose the walk signal to unrelated operations.
+      const fileSignal = mergeSignals(caller.fileSignal, this.stopped)
+      this.caller = fileSignal === undefined ? caller : { ...caller, fileSignal }
+    }
+    let ready = this.pending.get(virtual)
+    if (ready === undefined) ready = this.ask(readTree, path, remainingDepth, false)
+    else this.pending.delete(virtual)
+    this.fill(readTree)
+    // On a shared stack, settle the batch before the walk leaves its caller frames.
+    if (!asyncContextIsolatesTasks) await Promise.all(this.running)
+    const outcome = await abortable(ready, this.stopped)
+    if ('error' in outcome) throw outcome.error
+    return outcome.answer
+  }
+
+  private ask(
+    readTree: ReadTree,
+    path: PathSpec,
+    remainingDepth: number | undefined,
+    ahead: boolean,
+  ): Promise<LevelOutcome> {
+    const limit = this.limit
+    const caller = ahead ? this.caller : null
+    const read = (): Promise<DirectoryLevel> => level(readTree, path, limit, remainingDepth)
+    const task = (caller === null ? read() : bindCaller(caller, read)).then(
+      (answer): LevelOutcome => {
+        this.running.delete(task)
+        if (answer !== null) this.meet(path, answer[0], remainingDepth)
+        // Ahead of the walk, which asks for more itself once it has charged a
+        // listing it waits for.
+        if (asyncContextIsolatesTasks && this.pending.has(path.virtual)) this.fill(readTree)
+        return { answer }
+      },
+      (error: unknown): LevelOutcome => {
+        this.running.delete(task)
+        if (asyncContextIsolatesTasks && this.pending.has(path.virtual)) this.fill(readTree)
+        return { error }
+      },
+    )
+    this.running.add(task)
+    return task
+  }
+
+  private meet(
+    path: PathSpec,
+    rows: Map<string, FileStat>,
+    remainingDepth: number | undefined,
+  ): void {
+    const virtual = rstripSlash(path.virtual) || '/'
+    const base = rstripSlash(virtual) + '/'
+    const depth = base.slice(rstripSlash(this.root).length).split('/').length - 1
+    if (this.maxDepth !== null && depth >= this.maxDepth) return
+    const left = remainingDepth === undefined ? undefined : Math.max(1, remainingDepth - 1)
+    const below = [...rows]
+      .filter(
+        ([name, row]) =>
+          row.type === FileType.DIRECTORY && (this.enters === null || this.enters(name)),
+      )
+      .map(([name]) => name)
+      .sort(compareCodePoints)
+      .reverse()
+    // A directory's children lie together, before everything the walk opens
+    // after it.
+    let low = 0
+    let high = this.met.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      const other = this.met[middle]
+      if (other !== undefined && compareComponents(other[0], virtual) > 0) low = middle + 1
+      else high = middle
+    }
+    const after = this.met.splice(low)
+    for (const name of below) this.met.push([base + name, left])
+    for (const item of after) this.met.push(item)
+  }
+
+  /**
+   * Ask for the next directories while the mount reads more at once, holding
+   * no more listings than the walk soon opens, nor than it may still list.
+   */
+  private fill(readTree: ReadTree): void {
+    if (this.width === undefined || this.stopped?.aborted === true) return
+    const passed = [...this.pending.keys()].filter(
+      (virtual) => compareComponents(virtual, this.at) < 0,
+    )
+    let waiting = this.pending.size - passed.length
+    for (;;) {
+      const next = this.met.at(-1)
+      if (next === undefined) return
+      const [virtual, remainingDepth] = next
+      if (compareComponents(virtual, this.at) <= 0) {
+        this.met.pop()
+        continue
+      }
+      const width = Math.floor(this.width(virtual))
+      const held = Math.min(width * LISTINGS_HELD, (this.limit ?? Infinity) - 2)
+      if (passed.length > 0 && waiting + passed.length >= held) this.drop(passed.splice(0))
+      if (this.running.size >= width || waiting >= held) return
+      waiting++
+      this.met.pop()
+      const spec = new PathSpec({
+        virtual,
+        directory: virtual,
+        vfsPath: stripSlash(virtual),
+        resolved: false,
+      })
+      this.pending.set(virtual, this.ask(readTree, spec, remainingDepth, true))
+    }
+  }
+
+  /** Let go of listings the walk went past; `close` waits for those still read. */
+  private drop(passed: readonly string[]): void {
+    for (const virtual of passed) {
+      void this.pending.get(virtual)?.then(logFailure)
+      this.pending.delete(virtual)
+    }
+  }
+
+  /** End the walk's reads: abort those still running and wait for them. */
+  async close(): Promise<void> {
+    this.pending.clear()
+    this.stop.abort()
+    await Promise.all(this.running)
+    this.met.length = 0
+  }
+}
+
+function logFailure(outcome: LevelOutcome): void {
+  if ('error' in outcome)
+    logger.debug?.(`a listing the walk went past failed: ${String(outcome.error)}`)
+}
+
+/**
  * One level of `path`: each child's stat by its name, and the listing, in the
  * order the answer gives it; null where the read gives way to the walk's own
  * listing. A name only an entry below implies (a link's parent the namespace
@@ -446,20 +675,22 @@ async function level(
  * call, so a walk the mount reads no subtree for, or one a depth bounds,
  * stats no child on its own either. A listing a limit cuts is read again
  * under the next one, as `readdir` would be. `whole` false reads levels only,
- * for a walk a depth bounds or a single listing. A subtree is read whole only
- * within `subtreeLimit` entries, and never past WALK_ROWS: a folder holding
- * more is read a level at a time, and a depth-first walk keeps only the
- * subtrees it is in and their ancestors' levels, so what it holds grows with
- * the folders on its path, not with the tree; a folder's own level is read
- * whole, as its listing is one list. A `subtreeLimit` of -1 reads every
- * subtree whole, for a command that reads its files only after its walk
- * (tar, zip), whose read-ahead follows the order of the tree it holds.
+ * for a walk a depth bounds or a single listing. `subtreeLimit` is the most
+ * entries a subtree is read whole with, never more than WALK_ROWS; undefined
+ * leaves it to the mount (`dispatchedReadTree`). A folder whose read declines
+ * is read a level at a time, and a depth-first walk keeps only the subtrees
+ * it is in and their ancestors' levels, so what it holds grows with the
+ * folders on its path, not with the tree; a folder's own level is read whole,
+ * as its listing is one list. An answer that comes past the bound is kept:
+ * its rows are here, and each folder below would be asked for again. A
+ * `subtreeLimit` of -1 reads every subtree whole, for a command that reads
+ * its files only after its walk (tar, zip), whose read-ahead follows the
+ * order of the tree it holds.
  * `listingFor` can supply a listing after completed subtrees are released.
  * A null result requests the ordinary walk. Mirrors Python's `tree_walk`.
  *
- * With `concurrentReads`, the first request for a known directory can also
- * read a bounded group of siblings. The depth-first walk consumes each
- * answer or error when it reaches that sibling.
+ * `reads` holds the listings read ahead, for a walk that opens the
+ * directories it meets in name order and reads no subtree whole.
  *
  * An answer from the tree resolves in a microtask, so the walk spends a
  * yield budget under `signal` (the line's abort and deadline) and stops once
@@ -473,15 +704,16 @@ export function treeWalk<D, S>(
   signal?: AbortSignal,
   subtreeLimit?: number,
   listingFor?: (path: PathSpec) => D | null,
-  concurrentReads?: (path: string) => number,
+  reads?: SiblingReads,
 ): [WalkCall<D>, WalkCall<S>] {
   if (readTree === undefined && listingFor === undefined) return [readdir, stat]
-  const bound = subtreeLimit === -1 ? undefined : Math.min(subtreeLimit ?? WALK_ROWS, WALK_ROWS)
+  const most =
+    subtreeLimit === undefined || subtreeLimit < 0
+      ? subtreeLimit
+      : Math.min(subtreeLimit, WALK_ROWS)
   const budget = new YieldBudget(signal)
   const roots = new Map<string, [Map<string, FileStat>, Map<string, string[]>]>()
   const levels = new Map<string, DirectoryLevel>()
-  const siblings = new Map<string, string[]>()
-  const pending: SiblingReads = new Map()
   const asked = new Set<string>()
   const ancestors: string[] = []
   const covering = (virtual: string): [string, string] | null => {
@@ -501,60 +733,6 @@ export function treeWalk<D, S>(
     }
     return null
   }
-  const siblingLevel = async (
-    path: PathSpec,
-    virtual: string,
-    limit: number | undefined,
-    remainingDepth: number | undefined,
-  ): Promise<LevelOutcome | undefined> => {
-    if (readTree === undefined || concurrentReads === undefined) return
-    signal?.throwIfAborted()
-    const ready = pending.get(virtual)
-    if (ready !== undefined) {
-      pending.delete(virtual)
-      return abortable(ready, signal)
-    }
-    const folder = virtual.slice(0, virtual.lastIndexOf('/')) || '/'
-    const left = siblings.get(folder)
-    if (left?.at(-1) !== virtual) return
-    left.pop()
-    // Deeper levels share the same window with outstanding siblings.
-    const room = Math.floor(concurrentReads(virtual)) - pending.size - 1
-    const count = limit === undefined ? room : Math.min(room, limit - 2)
-    const read = (spec: PathSpec): Promise<LevelOutcome> =>
-      level(readTree, spec, limit, remainingDepth).then(
-        (answer) => ({ answer }),
-        (error: unknown) => ({ error }),
-      )
-    const caller = currentCaller()
-    // A shared caller stack would expose the walk signal to unrelated operations.
-    const fileSignal = asyncContextIsolatesTasks
-      ? mergeSignals(caller.fileSignal, signal)
-      : undefined
-    const current = read(path)
-    for (let i = 0; i < count; i++) {
-      if (signal?.aborted) break
-      const child = left.pop()
-      if (child === undefined) break
-      const spec = new PathSpec({
-        virtual: child,
-        directory: child,
-        vfsPath: stripSlash(child),
-        resolved: false,
-      })
-      pending.set(
-        child,
-        fileSignal === undefined
-          ? read(spec)
-          : bindCaller({ ...caller, fileSignal }, () => read(spec)),
-      )
-    }
-    // On a shared stack, settle the batch before the walk leaves its caller frames.
-    if (!asyncContextIsolatesTasks) {
-      await Promise.all([current, ...pending.values()])
-    }
-    return abortable(current, signal)
-  }
   const treeReaddir: WalkCall<D> = async (path, nofollow, limit, remainingDepth) => {
     await budget.run()
     const virtual = rstripSlash(path.virtual) || '/'
@@ -566,7 +744,6 @@ export function treeWalk<D, S>(
     ) {
       ancestors.pop()
       levels.delete(last)
-      siblings.delete(last)
       roots.delete(last)
       asked.delete(last)
       last = ancestors.at(-1)
@@ -589,13 +766,17 @@ export function treeWalk<D, S>(
       try {
         found = await readTree(
           path,
-          bound === undefined || limit === undefined ? (limit ?? bound) : Math.min(limit, bound),
+          limit === undefined || most === undefined
+            ? (limit ?? most)
+            : most < 0
+              ? limit
+              : Math.min(limit, most),
         )
       } catch (err) {
         if ((err as Partial<WalkDeclinedError>).declined !== true && !isEnotdir(err)) throw err
         found = null
       }
-      if (found !== null && (bound === undefined || found.size <= bound)) {
+      if (found !== null) {
         const copy = new Map(found)
         roots.set(virtual, [copy, listings(copy)])
         hit = [virtual, '']
@@ -610,16 +791,11 @@ export function treeWalk<D, S>(
       }
     } else if (readTree !== undefined && answerable(path) && path.pattern === null) {
       if (limit !== undefined || !levels.has(virtual)) {
-        const prepared =
-          concurrentReads === undefined
-            ? undefined
-            : await siblingLevel(path, virtual, limit, remainingDepth)
-        if (prepared !== undefined && 'error' in prepared) throw prepared.error
         levels.set(
           virtual,
-          prepared === undefined
-            ? await level(readTree, path, limit, remainingDepth)
-            : prepared.answer,
+          await (reads === undefined
+            ? level(readTree, path, limit, remainingDepth)
+            : reads.level(readTree, path, limit, remainingDepth)),
         )
       }
       let answer = levels.get(virtual)
@@ -629,14 +805,6 @@ export function treeWalk<D, S>(
       }
       if (answer != null) {
         const base = rstripSlash(virtual) + '/'
-        if (concurrentReads !== undefined) {
-          const directories = [...answer[0]]
-            .filter(([, row]) => row.type === FileType.DIRECTORY)
-            .map(([name]) => base + name)
-            .sort(compareCodePoints)
-            .reverse()
-          siblings.set(virtual, directories)
-        }
         return answer[1].map((name) => base + name) as D
       }
     }
@@ -763,6 +931,8 @@ export function deferSubtrees(read: ReadTree, streamed?: WalkTree): ReadTree {
       if (rows !== null) remember(path, rows, childBound)
       return rows
     }
+    // A walk that can stop early pages no further than it must.
+    if (streamed !== undefined) limit = Math.min(limit ?? WALK_ROWS, WALK_ROWS)
     if (!answerable(path) || path.pattern !== null) return read(path, limit)
     if (single.has(key)) {
       single.set(key, limit)

@@ -77,6 +77,7 @@ async def awk(
         vfs=ctx.vfs,
         mount_prefix=mount_root(ctx),
         env=ctx.env,
+        read_operands=files.read_operands,
     )
 
 

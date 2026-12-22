@@ -1,0 +1,370 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { expect, it } from 'vitest'
+import type { ByteSource } from '../io/types.ts'
+import {
+  type FileEntry,
+  type FileRead,
+  type FileSearchQuery,
+  FileStat,
+  FileType,
+  MountMode,
+  type PathSpec,
+} from '../types.ts'
+import { mountedPath } from '../utils/key_prefix.ts'
+import { compareCodePoints } from '../utils/sort.ts'
+import { rstripSlash, stripSlash } from '../utils/slash.ts'
+import { BaseVFS } from '../vfs/base.ts'
+import { RAMVFS } from '../vfs/ram/ram.ts'
+import type { FileSearchControls, Handed } from '../vfs/types.ts'
+import { captureLogs } from '../test-utils.ts'
+import { Workspace } from './workspace/workspace.ts'
+
+const ENC = new TextEncoder()
+const DEC = new TextDecoder()
+
+const AGENTS = Array.from({ length: 12 }, (_, i) => `a${String(i).padStart(2, '0')}`)
+const AUTOMATIONS = ['x0', 'x1']
+const FOLDERS = 1 + AGENTS.length * (2 + AUTOMATIONS.length)
+
+type Ran = [exitCode: number, stdout: string, stderr: string]
+type Waited = [rounds: number, calls: number]
+
+function fill(vfs: RAMVFS): void {
+  const { dirs, files } = vfs.store
+  for (const agent of AGENTS) {
+    dirs.add(`/${agent}`)
+    dirs.add(`/${agent}/automations`)
+    files.set(`/${agent}/AGENT.md`, ENC.encode(`agent ${agent}\n`))
+    for (const name of AUTOMATIONS) {
+      const folder = `/${agent}/automations/${name}`
+      dirs.add(folder)
+      files.set(`${folder}/config.json`, ENC.encode('{"on": true}\n'))
+      files.set(`${folder}/prompt.md`, ENC.encode(`needle ${agent} ${name}\n`))
+    }
+  }
+}
+
+/**
+ * A remote mount whose calls all wait for the ones asked beside them: `rounds`
+ * counts how many times the line waited for the mount.
+ */
+class Rounds extends RAMVFS {
+  override readonly local: boolean = false
+  override readonly soleWriter: boolean = false
+  override readonly concurrentReads: number = 8
+  override readonly indexTtl: number = 600
+  readonly calls: string[] = []
+  rounds = 0
+  private waiting: (() => void)[] = []
+  private answering = false
+
+  constructor() {
+    super()
+    fill(this)
+  }
+
+  private async answer(): Promise<void> {
+    // The line has asked for all it can once no call joins for a while.
+    let asked = -1
+    while (this.waiting.length !== asked) {
+      asked = this.waiting.length
+      for (let turn = 0; turn < 60; turn++) {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
+    }
+    this.rounds += 1
+    this.answering = false
+    for (const go of this.waiting.splice(0)) go()
+  }
+
+  protected async trip(name: string, path: PathSpec): Promise<void> {
+    this.calls.push(`${name} ${rstripSlash(path.virtual)}`)
+    const answered = new Promise<void>((resolve) => this.waiting.push(resolve))
+    if (!this.answering) {
+      this.answering = true
+      void this.answer()
+    }
+    await answered
+  }
+
+  override async readdir(path: PathSpec): Promise<FileStat[]> {
+    await this.trip('readdir', path)
+    return super.readdir(path)
+  }
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    await this.trip('stat', path)
+    return super.stat(path)
+  }
+
+  override async read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+  ): Promise<ByteSource> {
+    await this.trip('read', path)
+    return super.read(path, handed, offset, size)
+  }
+}
+
+/** The same mount, answering no whole tree. */
+class Listed extends Rounds {}
+// eslint-disable-next-line @typescript-eslint/unbound-method
+Object.defineProperty(Listed.prototype, 'readTree', { value: BaseVFS.prototype.readTree })
+
+class Trees extends Rounds {
+  override async readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
+    await this.trip('readTree', path)
+    return super.readTree(path, handed)
+  }
+}
+
+/** The same mount with an index that covers it. */
+class Searched extends Trees {
+  override readonly searchCoversTree = true
+
+  override searchFiles(
+    scope: PathSpec,
+    query: FileSearchQuery,
+    _controls: FileSearchControls,
+  ): Promise<AsyncIterable<FileEntry> | null> {
+    return Promise.resolve(query.texts.length === 0 ? null : this.hits(scope, query))
+  }
+
+  private async *hits(scope: PathSpec, query: FileSearchQuery): AsyncIterable<FileEntry> {
+    await this.trip('searchFiles', scope)
+    const base = stripSlash(scope.vfsPath)
+    const files = [...this.store.files].sort(([a], [b]) => compareCodePoints(a, b))
+    for (const [key, content] of files) {
+      if (base !== '' && !stripSlash(key).startsWith(`${base}/`)) continue
+      if (!query.texts.some((text) => DEC.decode(content).includes(text))) continue
+      yield {
+        path: mountedPath(scope, key),
+        stat: new FileStat({
+          name: key.slice(key.lastIndexOf('/') + 1),
+          type: FileType.FILE,
+          size: content.byteLength,
+        }),
+        content,
+      }
+    }
+  }
+}
+
+async function ran(vfs: RAMVFS, line: string, cwd = '/'): Promise<Ran> {
+  const ws = new Workspace({ '/m': [vfs, MountMode.READ] })
+  try {
+    const out = await ws.shell(`cd ${cwd} && ${line}`)
+    return [out.exitCode, DEC.decode(out.stdout), DEC.decode(out.stderr)]
+  } finally {
+    await ws.close()
+  }
+}
+
+/** What the line prints over the same files in memory. */
+function plain(line: string, cwd: string): Promise<Ran> {
+  const ram = new RAMVFS()
+  fill(ram)
+  return ran(ram, line, cwd)
+}
+
+const CASES: [line: string, cwd: string, listed: Waited, trees: Waited, searched: Waited][] = [
+  ['find /m', '/', [9, 50], [2, 2], [2, 2]],
+  ['find /m -maxdepth 2', '/', [4, 14], [4, 14], [4, 14]],
+  ['tree /m', '/', [9, 50], [2, 2], [2, 2]],
+  ['tree -L 2 /m', '/', [4, 14], [4, 14], [4, 14]],
+  ['tree -L 2 -r /m', '/', [14, 14], [14, 14], [14, 14]],
+  ['du -s /m', '/', [9, 50], [2, 2], [2, 2]],
+  ['ls -R /m', '/', [8, 49], [1, 1], [1, 1]],
+  ['ls -Rr /m', '/', [49, 49], [1, 1], [1, 1]],
+  ['ls -R /m/a00 /m/a01', '/', [4, 8], [2, 2], [2, 2]],
+  ['tree /m/a00 /m/a01', '/', [8, 10], [4, 4], [4, 4]],
+  ['cat /m/*/automations/x0/config.json', '/', [6, 25], [6, 25], [6, 25]],
+  ['ls /m/*/automations/x0/config.json', '/', [6, 25], [6, 25], [6, 25]],
+  ['sort /m/*/AGENT.md', '/', [5, 25], [5, 25], [5, 25]],
+  ['nl /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md', '/', [4, 6], [4, 6], [4, 6]],
+  ['cut -c1-3 /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md', '/', [2, 6], [2, 6], [2, 6]],
+  ['sed s/agent/x/ /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md', '/', [1, 3], [1, 3], [1, 3]],
+  ["awk '{print $2}' /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md", '/', [1, 3], [1, 3], [1, 3]],
+  ['paste /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md', '/', [1, 3], [1, 3], [1, 3]],
+  ['diff /m/a00/AGENT.md /m/a01/AGENT.md', '/', [3, 4], [3, 4], [3, 4]],
+  ['comm /m/a00/AGENT.md /m/a01/AGENT.md', '/', [1, 2], [1, 2], [1, 2]],
+  ['grep -r needle /m', '/', [40, 110], [10, 62], [2, 2]],
+  ['rg -l needle /m/a00 /m/a01 /m/a02', '/', [20, 31], [8, 22], [3, 7]],
+  ['rg -l needle /m/*/automations', '/', [53, 109], [29, 85], [7, 37]],
+  ['rg -c needle /m/a00', '/', [8, 11], [4, 8], [3, 3]],
+  ['grep -rl agent /m', '/', [40, 110], [10, 62], [2, 2]],
+  ['nl /m/a00/AGENT.md /m/a01/AGENT.md | head -n 1', '/', [4, 4], [4, 4], [4, 4]],
+  ['ls -R /m | head -n 3', '/', [8, 49], [1, 1], [1, 1]],
+  ['rg -l needle', '/m', [41, 111], [11, 63], [3, 3]],
+  ['rg -l absent', '/m', [41, 111], [11, 63], [4, 4]],
+  ['rg needle', '/m/a03/automations', [7, 11], [5, 9], [4, 5]],
+]
+
+// How many times each line waits for the mount, and how many calls that takes:
+// on a mount that lists a folder at a time, on one that answers a whole tree,
+// and on one whose index covers it too. A walk in another order than its names'
+// (`-r`) asks for each folder as it opens it.
+it.each(CASES)('%s in %s waits for its mount no more than it must', async (...row) => {
+  const [line, cwd, listed, trees, searched] = row
+  const expected = await plain(line, cwd)
+  const waited: Waited[] = []
+  for (const vfs of [new Listed(), new Trees(), new Searched()]) {
+    expect(await ran(vfs, line, cwd)).toEqual(expected)
+    waited.push([vfs.rounds, vfs.calls.length])
+  }
+  expect(waited).toEqual([listed, trees, searched])
+})
+
+it.each(['find /m', 'tree /m', 'du -s /m', 'ls -R /m', 'rg x /m'])(
+  '%s asks for each folder once',
+  async (line) => {
+    const vfs = new Listed()
+    await ran(vfs, line)
+    const listings = vfs.calls.filter((call) => call.startsWith('readdir '))
+    expect(listings).toHaveLength(FOLDERS)
+    expect(new Set(listings).size).toBe(FOLDERS)
+  },
+)
+
+it.each(['grep -rl needle /m', 'rg -l needle /m'])(
+  '%s reads the files of a folder together while it lists ahead',
+  async (line) => {
+    const vfs = new Listed()
+    const { dirs, files } = vfs.store
+    dirs.clear()
+    files.clear()
+    dirs.add('/')
+    for (let i = 0; i < 40; i++) {
+      const folder = `/f${String(i).padStart(2, '0')}`
+      dirs.add(folder)
+      for (let name = 0; name < 20; name++)
+        files.set(`${folder}/${String(name).padStart(2, '0')}.md`, ENC.encode('needle\n'))
+    }
+    const [exitCode, stdout] = await ran(vfs, line)
+    expect([exitCode, stdout.split('\n').length - 1]).toEqual([0, 800])
+    expect([vfs.rounds, vfs.calls.length]).toEqual([123, 842])
+  },
+)
+
+/** The same mount, whose own fault ends the listing of one folder. */
+class Broken extends Listed {
+  open = 0
+
+  override async readdir(path: PathSpec): Promise<FileStat[]> {
+    this.open += 1
+    try {
+      const rows = await super.readdir(path)
+      if (rstripSlash(path.virtual) === '/m/a00') throw new Error('broken')
+      return rows
+    } finally {
+      this.open -= 1
+    }
+  }
+}
+
+it.each([
+  ['ls -R /m', 'ls: broken\n'],
+  ['ls -R /m/a00', 'ls: broken\n'],
+  ['tree /m', 'tree: broken\n'],
+  ['tree /m/a00', 'tree: broken\n'],
+])('%s leaves no listing running on a mount that breaks', async (line, stderr) => {
+  const vfs = new Broken()
+  const ws = new Workspace({ '/m': [vfs, MountMode.READ] })
+  try {
+    const out = await ws.shell(line)
+    expect([out.exitCode, DEC.decode(out.stderr)]).toEqual([1, stderr])
+    expect(vfs.open).toBe(0)
+  } finally {
+    await ws.close()
+  }
+})
+
+/** The same mount, reading the files a line names in one call. */
+class Batched extends Rounds {
+  override readMany(paths: readonly PathSpec[]): AsyncIterable<FileRead> {
+    return this.together(paths)
+  }
+
+  private async *together(paths: readonly PathSpec[]): AsyncIterable<FileRead> {
+    const [first] = paths
+    if (first !== undefined) await this.trip('readMany', first)
+    for (const path of paths) {
+      const data = this.store.files.get(`/${stripSlash(path.vfsPath)}`) ?? new Uint8Array()
+      const name = path.virtual.slice(path.virtual.lastIndexOf('/') + 1)
+      const stat = new FileStat({ name, type: FileType.FILE, size: data.byteLength })
+      yield { path, data, stat }
+    }
+  }
+}
+
+// How many batches and single reads each line makes: none before its options
+// hold, nor of a file it may leave alone. Into a pipe its reader may close, the
+// first file is read on its own and the next ahead of it.
+it.each<[line: string, batches: number, reads: number]>([
+  ['expand -t 0 A B', 0, 0],
+  ['unexpand --tabs=0 A B', 0, 0],
+  ['nl -w abc A B', 0, 0],
+  ['sort --files0-from=/m/list A B', 0, 0],
+  ["sed 'k;;(' A B", 0, 0],
+  ['comm A B C', 0, 0],
+  ["awk '{' A B", 0, 0],
+  ['diff A A', 0, 0],
+  [`awk 'NR==1 {ARGV[2]=""} {print}' A B`, 0, 1],
+  ["awk '{print}' A ARGC=2 B", 0, 1],
+  ['comm A B | head -n 1', 1, 1],
+  ['paste -s A B | head -n 1', 1, 1],
+  ['comm A B', 1, 0],
+  ['diff A B', 1, 0],
+  ['nl A B', 1, 0],
+  ['sort A B', 1, 0],
+])('%s reads its files together once it looks at one', async (typed, batches, reads) => {
+  const line = typed.replace(
+    /\b[ABC]\b/g,
+    (name) => `/m/${AGENTS['ABC'.indexOf(name)] ?? ''}/AGENT.md`,
+  )
+  const vfs = new Batched()
+  expect(await ran(vfs, line)).toEqual(await plain(line, '/'))
+  const kinds = vfs.calls.map((call) => call.split(' ')[0])
+  const made = (kind: string): number => kinds.filter((name) => name === kind).length
+  expect([made('readMany'), made('read')]).toEqual([batches, reads])
+})
+
+// The same mount, whose batches fail.
+class Unanswered extends Batched {
+  protected override async trip(name: string, path: PathSpec): Promise<void> {
+    await super.trip(name, path)
+    if (name === 'readMany') throw new Error('no answer')
+  }
+}
+
+it.each(['comm', 'diff', 'paste', 'sort', "awk '{print}'"])(
+  '%s reads each file on its own where the batch fails',
+  async (command) => {
+    const line = `${command} /m/a00/AGENT.md /m/a01/AGENT.md`
+    const vfs = new Unanswered()
+    const logs = captureLogs()
+    try {
+      expect(await ran(vfs, line)).toEqual(await plain(line, '/'))
+    } finally {
+      logs.restore()
+    }
+    const failed = logs.records.filter((record) => record.message.includes('no answer'))
+    expect(new Set(failed.map((record) => record.level))).toEqual(new Set(['debug']))
+    expect(vfs.calls.filter((call) => call.startsWith('read '))).toHaveLength(2)
+  },
+)

@@ -12,14 +12,18 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { mergeSignals } from '../../../../utils/abort.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { TreeCursor, walkFind } from '../../../../core/generic/find.ts'
 import { argsToTree, treeHas } from '../../../../core/generic/find_eval.ts'
 import { facts, findGeneric, streams } from '../../generic/find.ts'
 import { landingRoot, linksOf, mountsOf } from '../../utils/links.ts'
-import { WalkBudget, treeWalk } from '../../../../workspace/planner/walk.ts'
+import {
+  listsLocally,
+  SiblingReads,
+  treeWalk,
+  WalkBudget,
+} from '../../../../workspace/planner/walk.ts'
 import { WALK_ROWS } from '../../../../workspace/planner/constants.ts'
 import { FileType, type FileStat, type PathSpec } from '../../../../types.ts'
 import type { CommandFn, CommandFnResult, Context } from '../../../config.ts'
@@ -87,12 +91,18 @@ export function findWalk(
       const expression = argsToTree(options)
       const prunes = treeHas(expression, ['prune']) && options.depthFirst !== true
       const whole = files.answers('read_tree') && options.maxDepth == null && !prunes
-      const mayBatch =
-        options.maxDepth != null &&
-        !follow &&
-        !bounded &&
-        !treeHas(expression, ['empty', 'action', 'prune', 'quit'])
-      const concurrentReads = mayBatch ? mounts?.concurrentReads : undefined
+      // A walk that opens every folder it meets can list several at once.
+      const opensAll =
+        !follow && !bounded && !treeHas(expression, ['empty', 'action', 'prune', 'quit'])
+      const mayBatch = opensAll && options.maxDepth != null
+      const ahead = mayBatch || (opensAll && !whole && !listsLocally(mounts, root))
+      const reads = new SiblingReads(
+        ahead ? mounts?.concurrentReads : undefined,
+        root.virtual,
+        options.maxDepth ?? null,
+        null,
+        files.signal,
+      )
       const depthBound = options.maxDepth ?? 0
       const advisesDepth =
         mayBatch &&
@@ -100,7 +110,6 @@ export function findWalk(
         Number.isSafeInteger(depthBound) &&
         depthBound > 1 &&
         resolvePath(root.rawPath || root.virtual, ctx.cwd.virtual) === norm(root.virtual)
-      const stop = concurrentReads === undefined ? undefined : new AbortController()
       const home = bounded && mounts !== undefined ? landingRoot(mounts, links, root.virtual) : null
       const budget = new WalkBudget(root, mounts ?? null)
       const bound = budget.listingLimit(root.virtual)
@@ -129,10 +138,10 @@ export function findWalk(
         files.readdir,
         files.stat,
         whole && !capped,
-        mergeSignals(files.signal, stop?.signal),
+        files.signal,
         undefined,
         undefined,
-        concurrentReads,
+        ahead ? reads : undefined,
       )
       try {
         yield* walkFind(
@@ -160,7 +169,7 @@ export function findWalk(
           options,
         )
       } finally {
-        stop?.abort()
+        await reads.close()
         await cursor?.close()
       }
       for (const item of budget.stopped) stopped.push(item)

@@ -15,7 +15,7 @@
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
-import { asyncChain } from '../../../io/stream.ts'
+import { asyncChain, OutputStream } from '../../../io/stream.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
 import {
   LINK_TARGET_KEY,
@@ -40,7 +40,7 @@ import { formatRecords } from '../utils/output.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { linksOf, mountsOf } from '../utils/links.ts'
 import { absentDestError, entryKind, vfsReaddirPath, vfsStatPath } from '../utils/paths.ts'
-import { WalkBudget } from '../../../workspace/planner/walk.ts'
+import { SiblingReads, WalkBudget } from '../../../workspace/planner/walk.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { AnyTailMatcher } from '../../../rs/glob.ts'
 import { refused, scan } from '../../../rs/scan.ts'
@@ -1157,6 +1157,7 @@ async function* rendered(
   stat: StatFn,
   treeOpts: TreeOpts,
   statPath: ReturnType<typeof vfsStatPath>,
+  reads: SiblingReads | null,
   io: IOResult,
 ): AsyncGenerator<Uint8Array> {
   const flags = treeOpts.flags
@@ -1229,6 +1230,7 @@ async function* rendered(
     const budget = new WalkBudget(p, treeOpts.mounts)
     const opts: TreeOpts = { ...treeOpts, budget, root: p.virtual, seen: new Set() }
     if (opts.flags.follow && opts.resolve !== null) opts.seen.add(opts.resolve(p.virtual))
+    await reads?.begin(p.virtual)
     let counted: [number, number]
     if (live) {
       const listing = await openDir(readdir, stat, spec, opts, [])
@@ -1313,7 +1315,8 @@ async function* rendered(
  * Run tree over resolved operands, tree's drawing or its -J JSON, under one
  * summary. `unbounded` is the walk to take when no `-L` bounds it (one the
  * mount answers whole), else `readdir` and `stat`; `read` is the mount's
- * reader, for --gitignore. Mirrors Python's `tree_generic` and `tree`;
+ * reader, for --gitignore; `reads` holds the listings `readdir` reads ahead,
+ * let go when the drawing ends. Mirrors Python's `tree_generic` and `tree`;
  * `parsed` holds the options, read before the operands were. The drawing is
  * written as the walk goes, unless an option needs a directory's whole subtree
  * before its first line: -J, --prune and --du. The status and any stderr
@@ -1327,6 +1330,7 @@ export async function treeGeneric(
   stat: (p: PathSpec) => Promise<FileStat>,
   unbounded?: [(p: PathSpec) => Promise<string[]>, (p: PathSpec) => Promise<FileStat>],
   read: ReadStreamFn | null = null,
+  reads: SiblingReads | null = null,
 ): Promise<CommandFnResult> {
   if (unbounded !== undefined && parsed.maxDepth === null && !parsed.follow) {
     ;[readdir, stat] = unbounded
@@ -1409,14 +1413,55 @@ export async function treeGeneric(
     seen: new Set(),
   }
   const io = new IOResult()
-  const pieces = rendered(targets, readdir, stat, treeOpts, statPath, io)
+  const pieces = rendered(targets, readdir, stat, treeOpts, statPath, reads, io)
   // The first piece is drawn here, so what refuses the walk outright still
   // rejects before there is any output.
-  const first = await pieces.next()
-  const body = asyncChain([first.done === true ? null : first.value, pieces])
+  let first: IteratorResult<Uint8Array>
+  try {
+    first = await pieces.next()
+  } catch (error) {
+    await reads?.close()
+    throw error
+  }
+  const drawn = asyncChain([first.done === true ? null : first.value, pieces])
+  const body =
+    reads === null ? drawn : new OutputStream(drawn[Symbol.asyncIterator](), () => reads.close())
   if (output === null || ctx.vfs === undefined) return [body, io]
   await ctx.vfs.write(output, body)
   return [null, io]
+}
+
+/**
+ * The listings a walk under `flags` reads ahead; null where it does not open
+ * every folder its line shows in name order: another sort, a link it follows,
+ * or a folder `--gitignore` or `--filelimit` closes once it is listed. Mirrors
+ * Python's `listing_reads`.
+ */
+export function listingReads(
+  flags: TreeFlags,
+  mounts: MountView | undefined,
+  signal?: AbortSignal,
+): SiblingReads | null {
+  if (
+    mounts === undefined ||
+    flags.sort !== 'name' ||
+    flags.reverse ||
+    flags.follow ||
+    flags.gitignore ||
+    flags.fileLimit !== null
+  ) {
+    return null
+  }
+  const { showHidden, ignorePattern } = flags
+  return new SiblingReads(
+    mounts.concurrentReads,
+    '/',
+    flags.maxDepth,
+    (name) =>
+      (showHidden || !name.startsWith('.')) &&
+      !(ignorePattern !== null && hit(flags, ignorePattern, name)),
+    signal,
+  )
 }
 
 /**

@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Callable
+from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from functools import partial
 
@@ -47,7 +48,13 @@ from mirage.utils.key_prefix import under_path
 from mirage.utils.path import CycleError, respell_one
 from mirage.utils.stat_view import BLOCK_UNIT, block_count
 from mirage.view.types import LinkView, MountView
-from mirage.workspace.planner.walk import WalkBudget, WalkCall, tree_walk
+from mirage.workspace.planner.walk import (
+    SiblingReads,
+    WalkBudget,
+    WalkCall,
+    lists_locally,
+    tree_walk,
+)
 
 
 @dataclass(slots=True)
@@ -360,16 +367,23 @@ def _skipped(
     )
 
 
-def _tree_of(files: CommandFiles, listing: ReaddirFn) -> Walk:
+def _tree_of(
+    files: CommandFiles, listing: ReaddirFn, reads: SiblingReads
+) -> Walk:
     """The walk's readdir and stat, answered from the mount's
     ``read_tree`` where it can.
 
     Args:
         files (CommandFiles): the command's files.
         listing (ReaddirFn): the walk's own listing.
+        reads (SiblingReads): the listings read ahead of it.
     """
     readdir, stat = tree_walk(
-        files.read_tree, listing, files.stat, files.answers("read_tree")
+        files.read_tree,
+        listing,
+        files.stat,
+        files.answers("read_tree"),
+        reads=reads,
     )
     return Walk(readdir=readdir, stat=stat)
 
@@ -485,13 +499,32 @@ async def du(
     if follow is None and not fl.as_bool("count_links"):
         tally.counted = set()
 
+    def ahead(path: PathSpec) -> SiblingReads:
+        # A walk that may pass over a folder, or enters one through a
+        # link, asks for each as it opens it.
+        opens_all = not (
+            files.answers("read_tree")
+            or follow is not None
+            or flags.excludes
+            or bound is not None
+            or lists_locally(mounts, path)
+        )
+        return SiblingReads(
+            mounts.concurrent_reads if mounts and opens_all else None,
+            path.virtual,
+        )
+
     async def compute_size(path: PathSpec) -> int:
-        return await walk_size(_tree_of(files, listing), tally, follow, path)
+        async with aclosing(ahead(path)) as reads:
+            return await walk_size(
+                _tree_of(files, listing, reads), tally, follow, path
+            )
 
     async def compute_entries(path: PathSpec) -> DuEntries:
-        return await walk_entries(
-            _tree_of(files, listing), tally, follow, path
-        )
+        async with aclosing(ahead(path)) as reads:
+            return await walk_entries(
+                _tree_of(files, listing, reads), tally, follow, path
+            )
 
     return await du_generic(
         flags,

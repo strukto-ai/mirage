@@ -681,9 +681,13 @@ async function sizesDiffer(
 // Whether two operands name one file, which GNU never reads: it is equal to
 // itself whatever it holds, a directory's listing too. Mirrors Python's
 // `_same_file`.
-function sameFile(walk: Walk, path1: PathSpec, path2: PathSpec): boolean {
+export function sameFile(
+  resolve: ((virtual: string) => string) | null,
+  path1: PathSpec,
+  path2: PathSpec,
+): boolean {
   if (isStdin(path1) || isStdin(path2)) return false
-  const real = walk.real ?? ((virtual: string): string => virtual)
+  const real = resolve ?? ((virtual: string): string => virtual)
   const one = rstripSlash(real(path1.virtual)) || '/'
   const two = rstripSlash(real(path2.virtual)) || '/'
   return one === two
@@ -733,7 +737,7 @@ async function diffPair(
     else headers.push(`${quoteHeaderName(path.rawPath)}\t${await headerTime(walk, path, gone)}`)
   }
   // Two names for one file are one file, which GNU never reads.
-  const same = !absent[0] && !absent[1] && sameFile(walk, path1, path2) && !showsCommon(flags)
+  const same = !absent[0] && !absent[1] && sameFile(walk.real, path1, path2) && !showsCommon(flags)
   const result: PairResult = same
     ? { outcome: 'equal', output: [], status: 0, stderr: [] }
     : flags.brief && (await sizesDiffer(walk, [path1, path2], absent))
@@ -1294,7 +1298,7 @@ async function compare(
       if (
         dirs[dash0 ? 1 : 0] === true &&
         ctx.stdin.path !== null &&
-        sameFile(walk, PathSpec.fromStrPath(ctx.stdin.path), dash0 ? p1 : p0)
+        sameFile(walk.real, PathSpec.fromStrPath(ctx.stdin.path), dash0 ? p1 : p0)
       )
         return [null, new IOResult()]
       // A directory on standard input is one named `-` to GNU, which opens it
@@ -1364,7 +1368,7 @@ async function compare(
       return [mismatch(walk, a, b, [kindName(rowA), kindName(rowB)]), new IOResult({ exitCode: 1 })]
     // One directory under two names holds what it holds: GNU neither lists
     // nor reads it, a merged format's too.
-    if (directories && !absent[0] && !absent[1] && sameFile(walk, a, b) && !showsCommon(flags))
+    if (directories && !absent[0] && !absent[1] && sameFile(walk.real, a, b) && !showsCommon(flags))
       return [null, new IOResult()]
     if (directories && flags.mode === 'merged')
       throw new Fatal(ENC.encode('diff: -D option not supported with directories\n'))

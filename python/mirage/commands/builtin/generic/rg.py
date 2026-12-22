@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import posixpath
@@ -31,8 +32,10 @@ from mirage.commands.builtin.rg_filetypes import (
     type_listing,
 )
 from mirage.commands.builtin.rg_glob import (
+    DirRules,
     IgnoreRules,
     IgnoreSources,
+    IgnoreStack,
     Overrides,
     Verdict,
     ignore_lines,
@@ -45,6 +48,7 @@ from mirage.commands.builtin.rg_scan import (
     on_other_mount,
     open_error_line,
     os_error_text,
+    root_stack,
     walk_error_line,
     walk_haystacks,
 )
@@ -110,6 +114,7 @@ from mirage.types import (
     PolymorphicReadFn,
 )
 from mirage.utils.compress import GzipDataError, decode_stream
+from mirage.utils.glob_walk import glob_level
 from mirage.view.types import MountView
 from mirage.workspace.files import Files
 
@@ -799,6 +804,7 @@ async def rg_generic(
         refused_operands: frozenset[str] = frozenset()
         refusals: Mapping[str, str] | None = None
         retained_read = None
+        unpruned = None
         if binding is not None:
             hints = (
                 compiled_hints(pat.stream)
@@ -824,6 +830,7 @@ async def rg_generic(
             refused_operands = inputs.refused_operands
             refusals = inputs.refusals
             retained_read = inputs.retained_read
+            unpruned = inputs.unpruned
         if not paths:
             # A line that names no path searches a piped stdin as an
             # implicit `-` operand, so -l, -H, -c and context answer as they
@@ -839,7 +846,6 @@ async def rg_generic(
         async def operand_readdir(path: str) -> list[str]:
             return await readdir(to_pathspec(path))
 
-        rd = mount_parent_readdir(operand_readdir, mounts, mount_root(ctx))
         st = mount_parent_stat(lambda path: stat(to_pathspec(path)), mounts)
 
         if (
@@ -871,23 +877,55 @@ async def rg_generic(
         # the fan-out that would search the mount itself is off too.
         boundary = mounts if f.one_file_system else None
         stopped: set[str] = set()
-        found = haystacks(
-            paths,
-            rd,
-            st,
-            cwd,
-            walk,
-            f,
-            warnings,
-            boundary,
-            link_resolver(ctx),
-            stopped,
-            ignore_reader(ctx.vfs, ctx.scope_root, retained_read),
-            notes,
-            operand_readdir=operand_readdir,
-            refused_operands=refused_operands,
-            refusals=refusals,
-        )
+        concurrent_reads = mounts.concurrent_reads if mounts else None
+
+        def files_found(
+            readdir_fn: Callable[[str], Awaitable[list[str]]],
+            stat_fn: Callable[[str], Awaitable[FileStat]],
+            warnings: list[str],
+            notes: list[str],
+        ) -> AsyncIterator[Haystack]:
+            return haystacks(
+                paths,
+                mount_parent_readdir(readdir_fn, mounts, mount_root(ctx)),
+                stat_fn,
+                cwd,
+                walk,
+                f,
+                warnings,
+                boundary,
+                link_resolver(ctx),
+                stopped,
+                ignore_reader(ctx.vfs, ctx.scope_root, retained_read),
+                notes,
+                operand_readdir=readdir_fn,
+                refused_operands=refused_operands,
+                refusals=refusals,
+                width=None
+                if concurrent_reads is None
+                else lambda path: concurrent_reads(path.virtual),
+            )
+
+        async def holds_files() -> bool:
+            """Whether the walk has a file to search, asked where an index
+            answer that named none stood in for the listing."""
+            if unpruned is None:
+                return False
+            list_all, stat_all = unpruned
+            every = files_found(
+                lambda path: list_all(to_pathspec(path)),
+                mount_parent_stat(
+                    lambda path: stat_all(to_pathspec(path)), mounts
+                ),
+                [],
+                [],
+            )
+            try:
+                return await anext(every, None) is not None
+            finally:
+                await close_quietly(every)
+
+        found = files_found(operand_readdir, st, warnings, notes)
         if f.sort not in (None, "none") and not (
             f.sort == "path" and not f.sort_reverse
         ):
@@ -911,6 +949,7 @@ async def rg_generic(
                     stopped,
                     ctx.shell,
                     notes,
+                    holds_files,
                 )
             )
         )
@@ -1279,6 +1318,7 @@ async def haystacks(
     operand_origin: Callable[[PathSpec], PathSpec | None] | None = None,
     refused_operands: frozenset[str] = frozenset(),
     refusals: Mapping[str, str] | None = None,
+    width: Callable[[PathSpec], int] | None = None,
 ) -> AsyncIterator[Haystack]:
     """Every input the line searches, in order: a stdin operand, a named
     file as itself whatever the filters say, and a directory walked.
@@ -1311,6 +1351,8 @@ async def haystacks(
         refusals (Mapping[str, str] | None): directory operands whose
             mount refused the search, each with the mount's message,
             reported as ripgrep reports a directory it cannot read.
+        width (Callable | None): how many operands the mount serving one is
+            asked about together, None for one at a time.
     """
     # ripgrep holds one path that is not a directory to one thread, as it
     # does -j1 and a sort; every other line runs its parallel walker.
@@ -1321,12 +1363,47 @@ async def haystacks(
     # one that is not there is reported even when the output's reader
     # stops early; the one-thread walker reaches each in turn, and stops at
     # a closed pipe before the rest (14.1.1).
-    ahead = (
-        [await _looked_up(p, st, probe, warnings, several) for p in paths]
-        if parallel
-        else None
-    )
+    ahead: list[tuple[FileStat | None, bool] | None] | None = None
+    if parallel:
+
+        async def looked_up(
+            p: PathSpec,
+        ) -> tuple[tuple[FileStat | None, bool] | None, list[str]]:
+            said: list[str] = []
+            return await _looked_up(p, st, probe, said, several), said
+
+        ahead = []
+        async for entry, said in glob_level(paths, looked_up, width):
+            ahead.append(entry)
+            warnings.extend(said)
+
+    def walks(p: PathSpec, entry: tuple[FileStat | None, bool]) -> bool:
+        return (
+            entry[1]
+            and not (refusals and p.virtual in refusals)
+            and p.virtual not in refused_operands
+        )
+
     ignore = None if reader is None else (f.ignore_sources, reader)
+    stacks: AsyncIterator[IgnoreStack] | None = None
+    if ahead is not None and reader is not None and visit is None:
+        held: dict[str, asyncio.Future[DirRules | None]] = {}
+        ignore_files = reader
+
+        async def above(p: PathSpec) -> IgnoreStack:
+            return await root_stack(
+                p.virtual, f.ignore_sources, ignore_files, held
+            )
+
+        stacks = glob_level(
+            [
+                p
+                for p, entry in zip(paths, ahead, strict=True)
+                if entry is not None and walks(p, entry)
+            ],
+            above,
+            None if f.quiet else width,
+        )
     for index, p in enumerate(paths):
         entry = (
             ahead[index]
@@ -1380,6 +1457,7 @@ async def haystacks(
             logical_root=None
             if original is None
             else original.dotted or original.virtual,
+            stack=None if stacks is None else await anext(stacks),
         )
         try:
             async for hit in walked:
@@ -1509,6 +1587,7 @@ async def _search_all(
     stopped: set[str],
     shell: ShellFn | None = None,
     notes: Sequence[str] = (),
+    holds_files: Callable[[], Awaitable[bool]] | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """Search every haystack in order and put the output together.
 
@@ -1536,6 +1615,8 @@ async def _search_all(
         shell (ShellFn | None): runs --pre's command in the session.
         notes (Sequence[str]): the ignore files' word, printed ahead of
             the warnings with the exit status untouched.
+        holds_files (Callable | None): whether the walk has a file to
+            search after all, when ``found`` gave none.
     """
     multi = len(paths) > 1
     lone = not multi
@@ -1693,6 +1774,8 @@ async def _search_all(
             # --stats and --json count every file, -q or not (14.1.1).
             if f.quiet and tally.selected and not (f.stats or f.json):
                 break
+        if implicit and searched == 0 and holds_files is not None:
+            implicit = not await holds_files()
         before = selected
         if records:
             yield format_output(

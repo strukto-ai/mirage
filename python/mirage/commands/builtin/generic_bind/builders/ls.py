@@ -18,16 +18,19 @@ from functools import partial
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.ls import (
     facts,
+    listing_reads,
     ls_generic,
     parse_program_flags,
     stat_needed,
 )
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
+from mirage.commands.builtin.utils.links import mounts_of
 from mirage.commands.config import CommandFn, Context
+from mirage.io.stream import OutputStream
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
-from mirage.workspace.planner.walk import tree_walk
+from mirage.workspace.planner.walk import lists_locally, tree_walk
 
 
 def _listing(program: str) -> CommandFn:
@@ -60,22 +63,41 @@ def _listing(program: str) -> CommandFn:
             prefer_listing and files.answers("individual_stat_requests")
         ):
             await files.read_many(resolved, first_lines=0)
+        whole = flags.recursive and files.answers("read_tree")
+        mounts = mounts_of(ctx)
+        reads = (
+            None
+            if whole or any(lists_locally(mounts, path) for path in resolved)
+            else listing_reads(flags, mounts)
+        )
         readdir, stat = tree_walk(
             files.read_tree if metadata else None,
             files.readdir,
             files.stat,
-            flags.recursive and files.answers("read_tree"),
+            whole,
+            reads=reads,
         )
-        return await ls_generic(
-            resolved,
-            list(texts),
-            ctx,
-            readdir,
-            stat,
-            flags.keyword_args(),
-            program,
-            files.batch_stat,
-        )
+        try:
+            output, io = await ls_generic(
+                resolved,
+                list(texts),
+                ctx,
+                readdir,
+                stat,
+                flags.keyword_args(),
+                program,
+                files.batch_stat,
+            )
+        except BaseException:
+            if reads is not None:
+                await reads.aclose()
+            raise
+        if reads is None:
+            return output, io
+        if output is None or isinstance(output, bytes):
+            await reads.aclose()
+            return output, io
+        return OutputStream(output, reads.aclose), io
 
     return listing
 

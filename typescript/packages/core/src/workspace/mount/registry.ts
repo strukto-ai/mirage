@@ -936,6 +936,7 @@ export class MountRegistry {
         walkLimit: vfs.walkLimit,
         searchLimit: vfs.searchLimit,
         concurrentReads: Math.max(1, vfs.concurrentReads),
+        local: vfs.local,
         soleWriter: vfs.soleWriter,
         renders: (filetype: string | null) => mount.renders(filetype),
         sizesAlwaysKnown: vfs.sizesAlwaysKnown,

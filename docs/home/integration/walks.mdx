@@ -227,7 +227,16 @@ controls traversal and filtering, while the VFS exposes directory listings
 through `readdir`.
 
 For `find /notes -maxdepth 2 -type d`, Mirage lists `/notes` and each immediate
-subdirectory. It can list sibling directories concurrently.
+subdirectory. While it waits for one folder, it already asks for the folders
+it opens next, as many at once as your mount's `concurrent_reads`
+(`concurrentReads` in TypeScript), 8 by default. `find`, `tree`, `du`, `ls -R`,
+`grep -r` and `rg` all do this on a mount without `read_tree`, so `find` over 49
+folders waits for the mount 9 times instead of 50. A search reads files while it
+lists, up to `concurrent_reads` of those at once too.
+
+Mirage lists one folder at a time when it cannot tell which folder comes next,
+as in `ls -Rt` and `tree -r`, or when the command may skip some, as in
+`find -prune` and `du --exclude`.
 
 If your backend can fetch multiple directory listings in one request,
 return them together using `DirListing.seeds`. `find -maxdepth` hands
@@ -240,6 +249,8 @@ its path below the listed folder, and the walk lists none of them again:
 <Accordion title="What if the directory is too large?">
   `limit` (`handed.limit`) is one past the remaining
   [walk limit](/home/integration/search#walk_limit). Decline if the tree
-  is larger. Mark incomplete `readdir` results as `partial` in `DirListing`
-  so Mirage won't cache them as complete.
+  is larger. If your backend can only fetch the whole tree, return it: Mirage
+  keeps the entries it already has instead of listing each folder again. Mark
+  incomplete `readdir` results as `partial` in `DirListing` so Mirage won't
+  cache them as complete.
 </Accordion>

@@ -23,7 +23,7 @@ import {
   isEnoent,
   isFsError,
 } from '../../../errors/fs.ts'
-import { ensureStream } from '../../../io/stream.ts'
+import { closeQuietly, ensureStream } from '../../../io/stream.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
@@ -64,7 +64,7 @@ import {
   mountsOf,
   owedNames,
 } from '../utils/links.ts'
-import { WALK_ROWS } from '../../../workspace/planner/constants.ts'
+import { LISTINGS_HELD, WALK_ROWS } from '../../../workspace/planner/constants.ts'
 import { excludedBy } from '../grep_select.ts'
 import { isStdin, regularSize } from '../utils/stream.ts'
 import {
@@ -154,6 +154,13 @@ export interface CommandFiles {
     paths: readonly PathSpec[],
     options?: { firstLines?: number; lastLines?: number; once?: boolean },
   ) => Promise<void>
+  /**
+   * Say the command reads each of these files whole, in order, so they are
+   * fetched together once it looks at one: a line refused before that reads
+   * nothing. Set `stops` for one that writes as it reads, whose pipe's reader
+   * can close before the later files open.
+   */
+  readonly readOperands: (paths: readonly PathSpec[], options?: { stops?: boolean }) => void
   /**
    * Say the command reads every file its walks list, or every listed file
    * `reads` names, so they are read ahead from the first.
@@ -264,7 +271,8 @@ const READ_AHEAD = 8
 // which stamps it.
 const HELD_OPTIONS: ReadonlySet<string> = new Set(['stream', 'filetype', 'offset', 'size'])
 
-// How many of a command's latest listings its reads are matched against.
+// How many of a command's latest listings its reads are matched against, past
+// the ones its walk holds ahead of them.
 const LISTINGS = 16
 
 // Files a command reads in turn: its operands, or the files of one directory
@@ -272,8 +280,9 @@ const LISTINGS = 16
 // starts, `latest` how many files the batch before it took, `last` where the
 // latest read was, `rows` what a subtree answer holds at each name and `reach`
 // how many of its files a walk of it can read, -1 for all of them, looked up
-// for the directory listed (`folder`) once a batch goes from the run. Mirrors
-// Python's `_Run`.
+// for the directory listed (`folder`) once a batch goes from the run, less the
+// files a streamed walk handed on ahead of them (`before`). Mirrors Python's
+// `_Run`.
 class Run {
   sent = 0
   latest = 0
@@ -288,6 +297,7 @@ class Run {
     readonly names: string[],
     readonly rows: ReadonlyMap<string, FileStat> | null = null,
     public folder: string | null = null,
+    readonly before = 0,
   ) {}
 
   at(virtual: string): number | undefined {
@@ -296,12 +306,15 @@ class Run {
   }
 }
 
-// A subtree answer and, once a read lands below it, its files as one run in
-// the order a walk reads them (`walkOrder`). Mirrors Python's `_Tree`.
+// A subtree answer, or the part of a streamed walk that came in together, and,
+// once a read lands below it, its files as one run in the order a walk reads
+// them (`walkOrder`). `before` counts the files the walk handed on ahead of the
+// part. Mirrors Python's `_Tree`.
 interface Tree {
   root: string
   rows: Map<string, FileStat>
   run: Run | null
+  before: number
 }
 
 /**
@@ -313,8 +326,9 @@ interface Tree {
  * `batch_read`, which keeps the small files among them in the read cache (one
  * request where the store reads a batch), and the batch after goes once half
  * of that one is read. Operands warm READ_AHEAD at a time, or once a batch has
- * answered as many as its mount reads at once (`concurrentReads`). A walk warms
- * as it shows it reads what it lists: one file once it reads two in a row,
+ * answered as many as its mount reads at once (`concurrentReads`), the first
+ * among them when the command says it reads them all (`everyOperand`). A walk
+ * warms as it shows it reads what it lists: one file once it reads two in a row,
  * twice as many each time a read lands on a warmed file, up to that, and none
  * once it passes over files it warmed, so a walk that reads few of the files
  * it lists (a name filter) fetches few it never reads; the pace reads on
@@ -365,6 +379,7 @@ export class ReadAhead {
   private kept = true
   private holding = false
   private every = false
+  everyOperand = false
   private reads: ((path: string) => boolean) | null = null
   private readonly unheld = new WeakSet<Promise<ReadBatch>>()
   private walked: Run | null = null
@@ -377,6 +392,9 @@ export class ReadAhead {
    *   number; null caps nothing.
    * @param excluded whether the mount's `exclude` names a listed file; null
    *   names none.
+   * @param concurrentReads how many listings the mount serving a path reads at
+   *   once, which is how far ahead of its reads a walk lists; null for a walk
+   *   that lists none.
    * @param consumeAll request EOF, subject to the copy reader still draining.
    * @param copyPipe the pipe receiving a direct copy.
    */
@@ -385,6 +403,7 @@ export class ReadAhead {
     paths: readonly PathSpec[],
     private readonly walkLimit: ((folder: string) => number) | null = null,
     private readonly excluded: ((path: string) => boolean) | null = null,
+    private readonly concurrentReads: ((path: string) => number) | null = null,
     private readonly consumeAll = false,
     private readonly copyPipe: BytePipe | null = null,
   ) {
@@ -398,7 +417,7 @@ export class ReadAhead {
     this.readsEvery()
     const run = new Run(walkOrder(names), null, limit === null ? root : null)
     run.reach = limit ?? -1
-    this.trees.push({ root, rows: new Map(), run })
+    this.trees.push({ root, rows: new Map(), run, before: 0 })
     if (this.trees.length > LISTINGS) this.trees.shift()
   }
 
@@ -495,16 +514,49 @@ export class ReadAhead {
       const rows = answer[0] as Map<string, FileStat>
       if (asked.level === true) {
         this.keep(folder, listed(folder, rows))
-      } else if (asked.limit === undefined || asked.limit < 0 || rows.size <= asked.limit) {
-        // A store may answer a bounded subtree read whole (a cached index
-        // does); the walk declines an answer past its bound, so holding one
-        // would keep rows nothing reads.
-        this.trees.push({ root: folder, rows, run: null })
+      } else {
+        this.trees.push({ root: folder, rows, run: null, before: 0 })
         if (this.trees.length > LISTINGS) this.trees.shift()
         this.shed()
       }
+    } else if (name === 'walk_tree' && answer[0] !== null) {
+      const batches = answer[0] as AsyncIterable<[string, FileStat][]>
+      return [this.streamed(folder, batches), answer[1]]
     }
     return answer
+  }
+
+  // A streamed walk handed on, each batch learned as it comes as part of the
+  // subtree's answer, so its files are read ahead across the directories it
+  // names. Batches join one part until a read lands in it or it holds
+  // WALK_ROWS rows. Mirrors Python's `_streamed`.
+  private async *streamed(
+    folder: string,
+    batches: AsyncIterable<[string, FileStat][]>,
+  ): AsyncGenerator<[string, FileStat][]> {
+    let part: Tree = { root: folder, rows: new Map(), run: null, before: 0 }
+    let files = 0
+    try {
+      for await (const batch of batches) {
+        if (
+          part.run !== null ||
+          part.rows.size + batch.length > WALK_ROWS ||
+          this.trees.at(-1) !== part
+        ) {
+          part = { root: folder, rows: new Map(), run: null, before: files }
+          this.trees.push(part)
+          if (this.trees.length > LISTINGS) this.trees.shift()
+        }
+        for (const [key, row] of batch) {
+          part.rows.set(key, row)
+          if (row.type !== FileType.DIRECTORY) files += 1
+        }
+        this.shed()
+        yield batch
+      }
+    } finally {
+      await closeQuietly(batches)
+    }
   }
 
   // Past WALK_ROWS rows, let go of the subtree answers the reads have moved
@@ -546,7 +598,7 @@ export class ReadAhead {
           ? this.heldWidth
           : this.warmWidth
         : this.paced(run, at, pending !== undefined)
-    const held = this.holding || (this.every && run !== this.operands)
+    const held = this.holding || (run === this.operands ? this.everyOperand : this.every)
     // The file being read joins its own batch only when the batch may answer
     // its read; a read with options of its own reads it anyway.
     const start = Math.max(run.sent, held && pending === undefined && served ? at : at + 1)
@@ -602,7 +654,7 @@ export class ReadAhead {
       if (batch.holds) this.heldWidth = Math.min(READ_AHEAD_HELD, batch.concurrentReads)
     }
     // A mount that keeps a read cache warms it instead of holding bytes.
-    if (!batch.holds) this.every = false
+    if (!batch.holds) this.every = this.everyOperand = false
     if (!batch.kept && !batch.holds) {
       this.kept = false
       this.trees.length = 0
@@ -678,13 +730,17 @@ export class ReadAhead {
     if (passed) this.width = 0
   }
 
-  // Keep `run` as the latest of the LISTINGS runs, dropping the oldest one no
-  // batch is reading ahead for: a walk that went down into a directory comes
-  // back to its parent's files, which a batch may hold already.
+  // Keep `run` as the latest of the LISTINGS runs, and of as many more as a walk
+  // lists ahead of its reads, dropping the oldest one no batch is reading ahead
+  // for: a walk that went down into a directory comes back to its parent's
+  // files, which a batch may hold already.
   private keep(folder: string, run: Run): Run {
     this.runs.delete(folder)
     this.runs.set(folder, run)
-    if (this.runs.size > LISTINGS) {
+    if (
+      this.runs.size > LISTINGS &&
+      this.runs.size > LISTINGS + (this.concurrentReads?.(folder) ?? 0) * LISTINGS_HELD
+    ) {
       const older = [...this.runs].slice(0, -1)
       const idle = older.find(([, r]) => r.warming.size === 0) ?? older[0]
       if (idle !== undefined) this.runs.delete(idle[0])
@@ -703,7 +759,11 @@ export class ReadAhead {
     for (const tree of [...this.trees].reverse()) {
       const base = `${rstripSlash(tree.root)}/`
       if (folder !== tree.root && !folder.startsWith(base)) continue
-      if (tree.run === null) {
+      if (tree.run !== null) {
+        if (tree.run.at(virtual) === undefined) continue
+      } else if (!tree.rows.has(virtual.slice(base.length))) {
+        continue
+      } else {
         const files: string[] = []
         for (const [key, row] of tree.rows) {
           if (row.type !== FileType.DIRECTORY) files.push(key)
@@ -718,6 +778,7 @@ export class ReadAhead {
           below.map((key) => base + key),
           rows,
           tree.root,
+          tree.before,
         )
       }
       return tree.run
@@ -732,7 +793,10 @@ export class ReadAhead {
     if (run.folder !== null) {
       const folder = run.folder
       run.folder = null
-      if (this.walkLimit !== null) run.reach = this.walkLimit(folder)
+      if (this.walkLimit !== null) {
+        const limit = this.walkLimit(folder)
+        run.reach = limit < 0 ? limit : Math.max(limit - run.before, 0)
+      }
     }
     return run.reach < 0 ? run.names.length : Math.min(run.names.length, run.reach)
   }
@@ -1165,6 +1229,7 @@ export function commandFiles(
     paths,
     (folder) => mounts?.walkLimit?.(folder) ?? -1,
     excludedBy(mounts),
+    mounts?.concurrentReads ?? null,
     pipe === null ? consumeAll : copyPipe !== null && pipeCopy === 'followReader',
     copyPipe,
   )
@@ -1172,6 +1237,28 @@ export function commandFiles(
   const reading = crossing ? undefined : READINGS.get(ctx)
   let searchAnswered = false
   let offered: FileBatch | null = null
+  let operandsDue: readonly PathSpec[] | null = null
+  let fetching: Promise<void> | null = null
+  // Ask for the operands `readOperands` named, at the first look at one; a
+  // look beside it waits for the same answer. Where the mount fails to answer,
+  // each operand is read on its own, as it would be without the batch.
+  const fetchOperands = async (): Promise<void> => {
+    if (operandsDue === null) {
+      await fetching
+      return
+    }
+    const named = operandsDue
+    operandsDue = null
+    fetching = readMany(named)
+      .catch((err: unknown) => {
+        if (hasAborted(ctx.signal)) throw err
+        logger.debug?.(`read-ahead from ${named[0]?.virtual ?? ''} failed: ${String(err)}`)
+      })
+      .finally(() => {
+        fetching = null
+      })
+    await fetching
+  }
   let takeOnce = false
   let prefix: number | undefined
   let suffix: number | undefined
@@ -1220,7 +1307,10 @@ export function commandFiles(
     )
     rawStream = (path, signal) => callerStream(dispatch, caller, path, signal)
   } else {
-    rawStat = async (path) => (await offered?.stat(path)) ?? dispatchedStat(dispatch, path)
+    rawStat = async (path) => {
+      if (operandsDue !== null || fetching !== null) await fetchOperands()
+      return (await offered?.stat(path)) ?? dispatchedStat(dispatch, path)
+    }
     rawReaddir = async (path, nofollow, limit, remainingDepth) =>
       (await call('readdir', path, [], {
         ...(nofollow === true ? { nofollow } : {}),
@@ -1232,7 +1322,12 @@ export function commandFiles(
       if (data !== null) yield data
       else yield* dispatchedStream(dispatch, path)
     }
-    rawStream = (path) => {
+    const fetchedStream = async function* (path: PathSpec, signal?: AbortSignal) {
+      await fetchOperands()
+      yield* rawStream(path, signal)
+    }
+    rawStream = (path, signal) => {
+      if (operandsDue !== null || fetching !== null) return fetchedStream(path, signal)
       if (offered !== null && prefix === undefined && suffix === undefined)
         return heldStream(path, offered)
       // A miss must not prefetch files the request already answered.
@@ -1257,6 +1352,7 @@ export function commandFiles(
   // size from its stat, warm or not.
   const isWarm = async (path: PathSpec): Promise<boolean> => {
     if (crossing) return false
+    await fetchOperands()
     if (
       offered !== null &&
       prefix === undefined &&
@@ -1267,8 +1363,10 @@ export function commandFiles(
       return true
     return (await call('read', path, [], { filetype: null, warm: true })) === true
   }
-  const batchStat = async (path: PathSpec): Promise<FileStat | null> =>
-    offered === null ? null : offered.stat(path)
+  const batchStat = async (path: PathSpec): Promise<FileStat | null> => {
+    await fetchOperands()
+    return offered === null ? null : offered.stat(path)
+  }
   const answers = (name: string): boolean =>
     (name === 'read_range' || name === 'search_files' || name === 'read_many') &&
     reading?.stream != null
@@ -1319,6 +1417,29 @@ export function commandFiles(
   const expr = ctx.find
   if (expr?.maxDepth === null && !expr.depthFirst && treeHas(expr.tree, ['quit', 'prune']))
     readTree = deferSubtrees(readTree, answers('walk_tree') ? walkTree : undefined)
+  const readMany: CommandFiles['readMany'] = guard(
+    async (
+      resolved: readonly PathSpec[],
+      options?: { firstLines?: number; lastLines?: number; once?: boolean },
+    ) => {
+      if (!answers('read_many')) return
+      const [path, ...paths] = resolved.filter((p) => !isStdin(p))
+      if (path === undefined) return
+      const batch = (await call('read_many', path, [], {
+        paths,
+        first_lines: options?.firstLines,
+        last_lines: options?.lastLines,
+      })) as FileBatch | null
+      if (batch !== null) {
+        offered = batch
+        // A duplicate or an unresolved operand could read a file twice.
+        takeOnce = options?.once === true && batch.paths.size === resolved.length
+        prefix = options?.firstLines
+        suffix = options?.lastLines
+        if (prefix === undefined && suffix === undefined) ahead.answered(batch.paths)
+      }
+    },
+  )
   return {
     ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     stat,
@@ -1364,29 +1485,12 @@ export function commandFiles(
       async (path: PathSpec, fields: SetAttrFields) =>
         (await call('setattr', path, [], { ...fields })) as Record<string, number | string>,
     ),
-    readMany: guard(
-      async (
-        resolved: readonly PathSpec[],
-        options?: { firstLines?: number; lastLines?: number; once?: boolean },
-      ) => {
-        if (!answers('read_many')) return
-        const [path, ...paths] = resolved.filter((p) => !isStdin(p))
-        if (path === undefined) return
-        const batch = (await call('read_many', path, [], {
-          paths,
-          first_lines: options?.firstLines,
-          last_lines: options?.lastLines,
-        })) as FileBatch | null
-        if (batch !== null) {
-          offered = batch
-          // A duplicate or an unresolved operand could read a file twice.
-          takeOnce = options?.once === true && batch.paths.size === resolved.length
-          prefix = options?.firstLines
-          suffix = options?.lastLines
-          if (prefix === undefined && suffix === undefined) ahead.answered(batch.paths)
-        }
-      },
-    ),
+    readMany,
+    readOperands: (resolved, options) => {
+      if (resolved.length < 2 || (options?.stops === true && feedsPipe())) return
+      ahead.everyOperand = true
+      if (!crossing) operandsDue = resolved
+    },
     readsEvery: (reads?: ((path: string) => boolean) | null) => {
       ahead.readsEvery(reads ?? null)
     },

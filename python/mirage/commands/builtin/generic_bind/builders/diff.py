@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Callable
 from dataclasses import replace
 
 from mirage.accessor.base import Accessor
@@ -19,18 +20,40 @@ from mirage.commands.builtin.generic.diff import (
     diff_generic,
     facts,
     read_flags,
+    same_file,
 )
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
     command_files,
     file_size,
 )
+from mirage.commands.builtin.utils.links import links_of
 from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.config import Context
 from mirage.io.stream import ensure_stream
 from mirage.io.types import ByteSource, IOResult
 from mirage.shell.bytes import utf8_locale
 from mirage.types import PathSpec
+from mirage.utils.path import CycleError
+
+
+def _two_files(
+    real: Callable[[str], str] | None, paths: list[PathSpec]
+) -> bool:
+    """Whether the operands name two files to read. A link loop names none,
+    and ``diff_generic`` reports it.
+
+    Args:
+        real (Callable[[str], str] | None): what a link leads to; None
+            where there are none.
+        paths (list[PathSpec]): the operands.
+    """
+    if len(paths) != 2:
+        return False
+    try:
+        return not same_file(real, *paths)
+    except CycleError:
+        return False
 
 
 async def diff(
@@ -51,6 +74,12 @@ async def diff(
     if isinstance(parsed, IOResult):
         return None, parsed
     resolved = await files.resolve_glob(paths)
+    links = links_of(ctx)
+    real = links.resolve if links is not None else None
+    if not (parsed.recursive or parsed.options.brief) and _two_files(
+        real, resolved
+    ):
+        files.read_operands(resolved)
     return await diff_generic(
         parsed,
         resolved,

@@ -33,6 +33,7 @@ async def unexpand(
 ) -> tuple[ByteSource | None, IOResult]:
     files = command_files(ctx, paths)
     resolved = await resolve_or_empty(files, paths)
+    files.read_operands(resolved, stops=True)
     return await unexpand_generic(
         resolved,
         list(texts),

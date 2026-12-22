@@ -39,6 +39,7 @@ async def sed(
         files.resolve_glob,
         files.read,
         files.answers("write"),
+        files.read_operands,
     )
 
 

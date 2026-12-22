@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it, vi } from 'vitest'
-import { treeWalk } from '../workspace/planner/walk.ts'
+import { SiblingReads, treeWalk } from '../workspace/planner/walk.ts'
 import { CLI, CLIHandler } from '../commands/cli/types.ts'
 import { CommandSpec } from '../commands/spec/types.ts'
 import { searchScope } from '../core/slug_tree/search.ts'
@@ -110,7 +110,7 @@ it.each([1, 2])(
       stop.signal,
       undefined,
       undefined,
-      () => width,
+      new SiblingReads(() => width, '/m', null, null, stop.signal),
     )
     try {
       await list(PathSpec.fromStrPath('/m'))

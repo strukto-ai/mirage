@@ -13,11 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import logging
 from contextlib import aclosing
 from dataclasses import replace
 
 import pytest
 
+from mirage.cache.index.constants import ROW_BYTES
 from mirage.errors.fs import eacces, enotdir, enotsup, walk_declined
 from mirage.errors.types import WalkLimitError
 from mirage.io.types import IOResult
@@ -25,18 +27,26 @@ from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import CycleError
 from mirage.view.constants import WALK_REMAINING_DEPTH
 from mirage.view.types import MountView, _DirectoryReadDepth
-from mirage.workspace.planner.constants import WALK_ROWS
+from mirage.workspace.planner import walk
+from mirage.workspace.planner.constants import LISTINGS_HELD, WALK_ROWS
 from mirage.workspace.planner.walk import (
     SiblingReads,
     WalkBudget,
     defer_subtrees,
     dispatched_read_tree,
     dispatched_walk_tree,
+    lists_locally,
     tree_walk,
 )
 
 FILE = FileType.FILE
 DIR = FileType.DIRECTORY
+_VIEW = MountView(
+    descendants=lambda _path: [],
+    visible_descendants=lambda _path: [],
+    is_root=lambda _path: False,
+    root_of=lambda _path: "/",
+)
 
 
 def _found() -> dict[str, FileStat]:
@@ -488,14 +498,18 @@ async def test_a_declined_deferred_batch_is_not_retried_for_each_child():
 async def test_a_bounded_walk_declines_an_oversized_tree_and_batches_a_child():
     calls = []
     row = FileStat(name="leaf", type=FILE, size=2)
+    folder = FileStat(name="sub", type=DIR)
 
     async def read_tree(path, *, limit=None, level=False):
         calls.append((path.virtual, limit, level))
         if level:
-            return {"sub": FileStat(name="sub", type=DIR)}
-        if path.virtual == "/m":
-            return {"sub": FileStat(name="sub", type=DIR), "sub/leaf": row}
-        return {"leaf": row}
+            return {"sub": folder}
+        rows = (
+            {"sub": folder, "sub/leaf": row}
+            if path.virtual == "/m"
+            else {"leaf": row}
+        )
+        return None if limit is not None and len(rows) > limit else rows
 
     mount = _Mount()
     readdir, stat = tree_walk(
@@ -513,26 +527,71 @@ async def test_a_bounded_walk_declines_an_oversized_tree_and_batches_a_child():
 
 
 @pytest.mark.asyncio
-async def test_a_walk_holds_no_subtree_past_walk_rows():
+async def test_an_answer_past_the_bound_is_kept_rather_than_asked_for_again():
     calls = []
-    leaf = FileStat(name="f0", type=FILE, size=1)
-    rows = {f"f{i}": replace(leaf, name=f"f{i}") for i in range(WALK_ROWS + 1)}
+    rows = {f"d{i}/f": FileStat(name="f", type=FILE, size=i) for i in range(3)}
 
     async def read_tree(path, *, limit=None, level=False):
         calls.append((path.virtual, limit, level))
-        return {"f0": leaf} if level else rows
+        return rows
 
     mount = _Mount()
-    readdir, stat = tree_walk(read_tree, mount.readdir, mount.stat)
-    assert await readdir(PathSpec.from_str_path("/m")) == ["/m/f0"]
-    assert (await stat(PathSpec.from_str_path("/m/f0"))).size == 1
-    assert calls == [("/m", WALK_ROWS, False), ("/m", None, True)]
+    readdir, stat = tree_walk(
+        read_tree, mount.readdir, mount.stat, subtree_limit=1
+    )
+    assert await readdir(PathSpec.from_str_path("/m")) == [
+        "/m/d0",
+        "/m/d1",
+        "/m/d2",
+    ]
+    for i in range(3):
+        folder = PathSpec.from_str_path(f"/m/d{i}")
+        assert await readdir(folder) == [f"/m/d{i}/f"]
+        assert (await stat(PathSpec.from_str_path(f"/m/d{i}/f"))).size == i
+    assert calls == [("/m", 1, False)]
     assert not mount.calls
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("local", "room", "limit", "asked"),
+    [
+        (True, None, None, WALK_ROWS),
+        (True, None, 10, 10),
+        (True, 10**12, WALK_ROWS * 2, WALK_ROWS),
+        (False, None, None, None),
+        (False, None, WALK_ROWS * 2, WALK_ROWS * 2),
+        (False, 0, None, WALK_ROWS),
+        (False, ROW_BYTES * WALK_ROWS * 3, None, WALK_ROWS * 3),
+        (False, ROW_BYTES * WALK_ROWS * 3, 10, 10),
+        (True, 0, -1, None),
+        (False, 0, -1, None),
+    ],
+)
+async def test_a_subtree_is_bounded_by_its_store_or_by_memory(
+    monkeypatch, local, room, limit, asked
+):
+    # A folder of a mount's own store costs no request, so a big one is
+    # read level by level; elsewhere each folder is one, so the subtree is
+    # read whole up to what memory holds.
+    monkeypatch.setattr(walk, "memory_room", lambda: room)
+    limits = []
+
+    async def dispatch(name, path, *, nofollow, limit=None):
+        limits.append(limit)
+        return {}, IOResult()
+
+    mounts = replace(
+        _VIEW, answers=lambda _path, _name: True, local=lambda _path: local
+    )
+    read_tree = dispatched_read_tree(dispatch, mounts, None, False)
+    assert await read_tree(PathSpec.from_str_path("/m"), limit=limit) == {}
+    assert limits == [asked]
+
+
+@pytest.mark.asyncio
 async def test_a_folder_wider_than_walk_rows_is_listed_whole_from_its_level():
-    # A listing is one list, so the level of a folder wider than the window
+    # A listing is one list, so the level of a folder wider than the bound
     # is read whole: every name is listed and each stat answered from it.
     calls = []
     rows = {
@@ -550,7 +609,7 @@ async def test_a_folder_wider_than_walk_rows_is_listed_whole_from_its_level():
     assert listed == [f"/m/f{i}" for i in range(WALK_ROWS + 1)]
     last = await stat(PathSpec.from_str_path(f"/m/f{WALK_ROWS}"))
     assert last.size == WALK_ROWS
-    assert calls == [("/m", WALK_ROWS, False), ("/m", None, True)]
+    assert calls == [("/m", None, False), ("/m", None, True)]
     assert not mount.calls
 
 
@@ -571,7 +630,7 @@ async def test_a_walk_that_reads_after_it_walks_keeps_its_subtrees_whole():
         read_tree, mount.readdir, mount.stat, subtree_limit=-1
     )
     assert len(await readdir(PathSpec.from_str_path("/m"))) == WALK_ROWS + 1
-    assert calls == [("/m", None, False)]
+    assert calls == [("/m", -1, False)]
 
 
 # Released with no subtree_limit too: what a walk holds grows with the
@@ -1047,3 +1106,223 @@ async def test_first_directory_does_not_wait_for_a_stalled_sibling():
             listing(PathSpec.from_str_path("/m/a")), 1
         ) == ["/m/a/leaf"]
     assert closed.is_set()
+
+
+class _Levels:
+    """Folders that list slowly, counting the listings open at once."""
+
+    def __init__(self, tree: dict[str, list[str]]) -> None:
+        self.tree = tree
+        self.asked: list[str] = []
+        self.open = 0
+        self.peak = 0
+
+    async def read_tree(
+        self, path: PathSpec, *, limit=None, level=False, remaining_depth=1
+    ):
+        assert level
+        self.asked.append(path.virtual)
+        self.open += 1
+        self.peak = max(self.peak, self.open)
+        try:
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+        finally:
+            self.open -= 1
+        return {
+            name.rstrip("/"): FileStat(
+                name=name.rstrip("/"),
+                type=DIR if name.endswith("/") else FILE,
+            )
+            for name in self.tree[path.virtual]
+        }
+
+    async def walked(
+        self, reads: SiblingReads, root: str, skips: tuple[str, ...] = ()
+    ) -> list[str]:
+        """The folders a walk in name order opens, in the order it does,
+        passing over those named in ``skips``."""
+        mount = _Mount()
+        listing, stat = tree_walk(
+            self.read_tree, mount.readdir, mount.stat, False, reads=reads
+        )
+        opened: list[str] = []
+        waiting = [(root, 1)]
+        while waiting:
+            folder, depth = waiting.pop()
+            opened.append(folder)
+            below = []
+            for child in await listing(PathSpec.from_str_path(folder)):
+                row = await stat(PathSpec.from_str_path(child))
+                name = child.rpartition("/")[2]
+                if (
+                    row.type is DIR
+                    and name not in skips
+                    and (reads.enters is None or reads.enters(name))
+                    and (reads.maxdepth is None or depth < reads.maxdepth)
+                ):
+                    below.append((child, depth + 1))
+            waiting.extend(reversed(below))
+        assert not mount.calls
+        return opened
+
+
+def _folders(root: str, width: int, depth: int) -> dict[str, list[str]]:
+    if not depth:
+        return {root: ["leaf"]}
+    tree = {root: [f"{chr(97 + i)}/" for i in range(width)]}
+    for i in range(width):
+        tree.update(_folders(f"{root}/{chr(97 + i)}", width, depth - 1))
+    return tree
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("width", [1, 3, 8])
+async def test_a_walk_lists_each_folder_once_and_no_wider_than_its_mount(
+    width,
+):
+    levels = _Levels(_folders("/m", 5, 2))
+    async with aclosing(SiblingReads(lambda _: width, "/m")) as reads:
+        opened = await levels.walked(reads, "/m")
+    assert opened == sorted(levels.tree)
+    assert sorted(levels.asked) == opened
+    assert levels.peak == width
+
+
+@pytest.mark.asyncio
+async def test_a_walk_reads_ahead_only_the_folders_it_opens():
+    tree = _folders("/m", 3, 2)
+    tree["/m"].append(".git/")
+    levels = _Levels(tree)
+    reads = SiblingReads(
+        lambda _: 8, "/m", 2, lambda name: name not in (".git", "b")
+    )
+    async with aclosing(reads):
+        opened = await levels.walked(reads, "/m")
+    assert opened == ["/m", "/m/a", "/m/c"]
+    assert sorted(levels.asked) == opened
+
+
+@pytest.mark.asyncio
+async def test_folders_a_walk_passes_over_leave_its_window_open():
+    # An ignore file closes a folder only once its parent is listed, so the
+    # window has listings the walk never takes.
+    tree = _folders("/m", 20, 1)
+    skips = tuple("abdefhijlm")
+    for name in skips:
+        tree.update(_folders(f"/m/{name}", 20, 1))
+    levels = _Levels(tree)
+    async with aclosing(SiblingReads(lambda _: 2, "/m")) as reads:
+        opened = await levels.walked(reads, "/m", skips)
+        assert len(reads.pending) <= 2 * LISTINGS_HELD + 1
+    assert opened == [
+        "/m",
+        *(f"/m/{name}" for name in "cgknopqrst"),
+    ]
+    assert len(set(levels.asked)) == len(levels.asked)
+    # Two read ahead, and the one the walk waits for beside them.
+    assert levels.peak <= 3
+    assert levels.open == 0
+
+
+@pytest.mark.asyncio
+async def test_a_walk_lets_go_of_the_listings_it_went_past(caplog):
+    mount = _Mount()
+    names = [f"f{i:02}" for i in range(40)]
+    ended = asyncio.Event()
+
+    async def read(path, *, level=False):
+        assert level
+        if path.virtual == "/m":
+            return {name: FileStat(name=name, type=DIR) for name in names}
+        if path.virtual == "/m/f01":
+            raise eacces("/m/f01")
+        if path.virtual == "/m/f02":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended.set()
+        return {"leaf": FileStat(name="leaf", type=FILE)}
+
+    async with aclosing(SiblingReads(lambda _: 4, "/m")) as reads:
+        listing, _ = tree_walk(
+            read, mount.readdir, mount.stat, False, reads=reads
+        )
+        await listing(PathSpec.from_str_path("/m"))
+        with caplog.at_level(logging.DEBUG):
+            for name in ("f00", "f20", "f38"):
+                assert await listing(PathSpec.from_str_path(f"/m/{name}")) == [
+                    f"/m/{name}/leaf"
+                ]
+                for _ in range(50):
+                    await asyncio.sleep(0)
+        assert ended.is_set()
+        assert not reads.pending.keys() & {"/m/f01", "/m/f02"}
+    logged = [r for r in caplog.records if "went past" in r.getMessage()]
+    assert [r.levelno for r in logged] == [logging.DEBUG]
+
+
+@pytest.mark.asyncio
+async def test_listings_the_walk_went_past_count_toward_what_it_holds():
+    levels = _Levels(_folders("/m", 20, 1))
+    mount = _Mount()
+    held = 2 * LISTINGS_HELD
+    async with aclosing(SiblingReads(lambda _: 2, "/m")) as reads:
+        listing, _ = tree_walk(
+            levels.read_tree, mount.readdir, mount.stat, False, reads=reads
+        )
+        await listing(PathSpec.from_str_path("/m"))
+        for name in "afk":
+            await listing(PathSpec.from_str_path(f"/m/{name}"))
+            for _ in range(50):
+                await asyncio.sleep(0)
+            assert len(reads.pending) == held
+    assert levels.open == 0
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_walk_holds_a_few_listings_and_ends_them():
+    levels = _Levels(_folders("/m", 26, 2))
+    mount = _Mount()
+    async with aclosing(SiblingReads(lambda _: 2, "/m")) as reads:
+        listing, _ = tree_walk(
+            levels.read_tree, mount.readdir, mount.stat, False, reads=reads
+        )
+        await listing(PathSpec.from_str_path("/m"))
+        await listing(PathSpec.from_str_path("/m/a"))
+        for _ in range(50):
+            await asyncio.sleep(0)
+        # Those two, and what the walk may hold of the folders after them.
+        assert len(levels.asked) == 2 + 2 * LISTINGS_HELD
+        assert len(reads.pending) == 2 * LISTINGS_HELD
+    assert not reads.pending
+    assert levels.open == 0
+
+
+@pytest.mark.asyncio
+async def test_the_next_operand_starts_its_own_window():
+    levels = _Levels(
+        _folders("/m/a", 2, 1) | _folders("/m/b", 2, 2) | {"/m": []}
+    )
+    async with aclosing(SiblingReads(lambda _: 4, maxdepth=2)) as reads:
+        for root in ("/m/a", "/m/b"):
+            await reads.begin(root)
+            assert await levels.walked(reads, root) == [
+                root,
+                f"{root}/a",
+                f"{root}/b",
+            ]
+    assert len(levels.asked) == 6
+
+
+@pytest.mark.parametrize(
+    ("mounts", "local"),
+    [
+        (None, False),
+        (_VIEW, False),
+        (replace(_VIEW, local=lambda path: path.startswith("/disk")), True),
+    ],
+)
+def test_only_a_mount_with_its_own_store_lists_locally(mounts, local):
+    assert lists_locally(mounts, PathSpec.from_str_path("/disk/a")) is local
+    assert not lists_locally(mounts, PathSpec.from_str_path("/s3/a"))

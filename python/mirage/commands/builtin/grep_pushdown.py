@@ -141,6 +141,9 @@ class SearchInputs:
             message.
         retained_read (Callable | None): a whole file held by the search,
             admitted again for a read outside the pattern matcher.
+        unpruned (tuple[ReaddirFn, StatFn] | None): the listing and stat of
+            every file, where ``readdir`` names only the files a search
+            index found; None where it names them all.
     """
 
     read: ReadStreamFn
@@ -149,6 +152,7 @@ class SearchInputs:
     refused_operands: frozenset[str]
     refusals: Mapping[str, str]
     retained_read: Callable[[PathSpec], Awaitable[bytes | None]] | None = None
+    unpruned: tuple[ReaddirFn, StatFn] | None = None
 
 
 @dataclass(frozen=True, slots=True)

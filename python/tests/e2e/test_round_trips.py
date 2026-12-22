@@ -1,0 +1,402 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import asyncio
+import logging
+import re
+from collections.abc import AsyncIterator, Sequence
+
+import pytest
+
+from mirage import MountMode, Workspace
+from mirage.types import (
+    FileEntry,
+    FileRead,
+    FileSearchQuery,
+    FileStat,
+    FileType,
+    PathSpec,
+)
+from mirage.utils.key_prefix import mounted_path
+from mirage.vfs.ram import RAMVFS
+from mirage.vfs.types import FileSearchControls
+
+AGENTS = [f"a{i:02}" for i in range(12)]
+AUTOMATIONS = ("x0", "x1")
+FOLDERS = 1 + len(AGENTS) * (2 + len(AUTOMATIONS))
+
+
+class Rounds(RAMVFS):
+    """A remote mount whose calls all wait for the ones asked beside them:
+    ``rounds`` counts how many times the line waited for the mount."""
+
+    local = False
+    sole_writer = False
+    concurrent_reads = 8
+    index_ttl = 600
+
+    def __init__(self) -> None:
+        super().__init__()
+        store = self._store
+        for agent in AGENTS:
+            store.dirs.update((f"/{agent}", f"/{agent}/automations"))
+            store.files[f"/{agent}/AGENT.md"] = f"agent {agent}\n".encode()
+            for name in AUTOMATIONS:
+                folder = f"/{agent}/automations/{name}"
+                store.dirs.add(folder)
+                store.files[f"{folder}/config.json"] = b'{"on": true}\n'
+                store.files[f"{folder}/prompt.md"] = (
+                    f"needle {agent} {name}\n".encode()
+                )
+        self.calls: list[str] = []
+        self.rounds = 0
+        self._waiting: list[asyncio.Future[None]] = []
+        self._round: asyncio.Task[None] | None = None
+
+    async def _answer(self) -> None:
+        # The line has asked for all it can once no call joins for a while.
+        # A timer waits out the ones a long command gives its turn up with.
+        while True:
+            asked = len(self._waiting)
+            for _ in range(60):
+                await asyncio.sleep(0.00001)
+            if len(self._waiting) == asked:
+                break
+        self.rounds += 1
+        self._round = None
+        waiting, self._waiting = self._waiting, []
+        for call in waiting:
+            if not call.done():
+                call.set_result(None)
+
+    async def _trip(self, name: str, *paths: PathSpec) -> None:
+        self.calls.append(
+            f"{name} {' '.join(path.virtual.rstrip('/') for path in paths)}"
+        )
+        call = asyncio.get_running_loop().create_future()
+        self._waiting.append(call)
+        if self._round is None:
+            self._round = asyncio.create_task(self._answer())
+        await call
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        await self._trip("readdir", path)
+        return await super().readdir(path)
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        await self._trip("stat", path)
+        return await super().stat(path)
+
+    async def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> bytes:
+        await self._trip("read", path)
+        return await super().read(path, offset, size)
+
+
+class Listed(Rounds):
+    """The same mount, answering no whole tree."""
+
+    read_tree = None
+
+
+class Trees(Rounds):
+    async def read_tree(self, path: PathSpec) -> list[FileEntry]:
+        await self._trip("read_tree", path)
+        return await super().read_tree(path)
+
+
+async def ran(vfs: Rounds, line: str, cwd: str = "/") -> tuple[int, str, str]:
+    with Workspace({"/m": (vfs, MountMode.READ)}) as ws:
+        out = await ws.shell(f"cd {cwd} && {line}")
+        return out.exit_code, await out.stdout_str(), await out.stderr_str()
+
+
+async def plain(line: str, cwd: str = "/") -> tuple[int, str, str]:
+    """What the line prints over the same files in memory."""
+    ram = RAMVFS()
+    ram._store.dirs |= Rounds()._store.dirs
+    ram._store.files.update(Rounds()._store.files)
+    with Workspace({"/m": (ram, MountMode.READ)}) as ws:
+        out = await ws.shell(f"cd {cwd} && {line}")
+        return out.exit_code, await out.stdout_str(), await out.stderr_str()
+
+
+class Searched(Trees):
+    """The same mount with an index that covers it."""
+
+    search_covers_tree = True
+
+    def search_files(
+        self,
+        scope: PathSpec,
+        query: FileSearchQuery,
+        *,
+        controls: FileSearchControls,
+    ) -> AsyncIterator[FileEntry] | None:
+        return self._hits(scope, query) if query.texts else None
+
+    async def _hits(
+        self, scope: PathSpec, query: FileSearchQuery
+    ) -> AsyncIterator[FileEntry]:
+        await self._trip("search_files", scope)
+        base = scope.vfs_path.strip("/")
+        for key, data in sorted(self._store.files.items()):
+            if key.strip("/").startswith(f"{base}/" if base else "") and any(
+                text.encode() in data for text in query.texts
+            ):
+                row = FileStat(
+                    name=key.rpartition("/")[2],
+                    type=FileType.FILE,
+                    size=len(data),
+                )
+                yield FileEntry(mounted_path(scope, key), row, data)
+
+
+# How many times each line waits for the mount, and how many calls that
+# takes: on a mount that lists a folder at a time, on one that answers a
+# whole tree, and on one whose index covers it too. A walk in another order
+# than its names' (``-r``) asks for each folder as it opens it.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "cwd", "listed", "trees", "searched"),
+    [
+        ("find /m", "/", (9, 50), (2, 2), (2, 2)),
+        ("find /m -maxdepth 2", "/", (4, 14), (4, 14), (4, 14)),
+        ("tree /m", "/", (9, 50), (2, 2), (2, 2)),
+        ("tree -L 2 /m", "/", (4, 14), (4, 14), (4, 14)),
+        ("tree -L 2 -r /m", "/", (14, 14), (14, 14), (14, 14)),
+        ("du -s /m", "/", (9, 50), (2, 2), (2, 2)),
+        ("ls -R /m", "/", (8, 49), (1, 1), (1, 1)),
+        ("ls -Rr /m", "/", (49, 49), (1, 1), (1, 1)),
+        ("ls -R /m/a00 /m/a01", "/", (4, 8), (2, 2), (2, 2)),
+        ("tree /m/a00 /m/a01", "/", (8, 10), (4, 4), (4, 4)),
+        (
+            "cat /m/*/automations/x0/config.json",
+            "/",
+            (6, 25),
+            (6, 25),
+            (6, 25),
+        ),
+        ("ls /m/*/automations/x0/config.json", "/", (6, 25), (6, 25), (6, 25)),
+        ("sort /m/*/AGENT.md", "/", (5, 25), (5, 25), (5, 25)),
+        (
+            "nl /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md",
+            "/",
+            (4, 6),
+            (4, 6),
+            (4, 6),
+        ),
+        (
+            "cut -c1-3 /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md",
+            "/",
+            (2, 6),
+            (2, 6),
+            (2, 6),
+        ),
+        (
+            "sed s/agent/x/ /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md",
+            "/",
+            (1, 3),
+            (1, 3),
+            (1, 3),
+        ),
+        (
+            "awk '{print $2}' /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md",
+            "/",
+            (1, 3),
+            (1, 3),
+            (1, 3),
+        ),
+        (
+            "paste /m/a00/AGENT.md /m/a01/AGENT.md /m/a02/AGENT.md",
+            "/",
+            (1, 3),
+            (1, 3),
+            (1, 3),
+        ),
+        ("diff /m/a00/AGENT.md /m/a01/AGENT.md", "/", (3, 4), (3, 4), (3, 4)),
+        ("comm /m/a00/AGENT.md /m/a01/AGENT.md", "/", (1, 2), (1, 2), (1, 2)),
+        ("grep -r needle /m", "/", (40, 110), (10, 62), (2, 2)),
+        ("rg -l needle /m/a00 /m/a01 /m/a02", "/", (20, 31), (8, 22), (3, 7)),
+        ("rg -l needle /m/*/automations", "/", (53, 109), (29, 85), (7, 37)),
+        ("rg -c needle /m/a00", "/", (8, 11), (4, 8), (3, 3)),
+        ("grep -rl agent /m", "/", (40, 110), (10, 62), (2, 2)),
+        (
+            "nl /m/a00/AGENT.md /m/a01/AGENT.md | head -n 1",
+            "/",
+            (4, 4),
+            (4, 4),
+            (4, 4),
+        ),
+        ("ls -R /m | head -n 3", "/", (8, 49), (1, 1), (1, 1)),
+        ("rg -l needle", "/m", (41, 111), (11, 63), (3, 3)),
+        ("rg -l absent", "/m", (41, 111), (11, 63), (4, 4)),
+        ("rg needle", "/m/a03/automations", (7, 11), (5, 9), (4, 5)),
+    ],
+)
+async def test_a_line_waits_for_its_mount_no_more_than_it_must(
+    line, cwd, listed, trees, searched
+):
+    expected = await plain(line, cwd)
+    waited = []
+    for kind in (Listed, Trees, Searched):
+        vfs = kind()
+        assert await ran(vfs, line, cwd) == expected
+        waited.append((vfs.rounds, len(vfs.calls)))
+    assert waited == [listed, trees, searched]
+
+
+@pytest.mark.asyncio
+async def test_a_walk_asks_for_each_folder_once():
+    for line in ("find /m", "tree /m", "du -s /m", "ls -R /m", "rg x /m"):
+        vfs = Listed()
+        await ran(vfs, line)
+        listings = [c for c in vfs.calls if c.startswith("readdir ")]
+        assert len(set(listings)) == len(listings) == FOLDERS, line
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line", ["grep -rl needle /m", "rg -l needle /m"])
+async def test_listing_ahead_leaves_a_folders_files_read_together(line):
+    vfs = Listed()
+    vfs._store.dirs.clear()
+    vfs._store.files.clear()
+    vfs._store.dirs.add("/")
+    for folder in (f"/f{i:02}" for i in range(40)):
+        vfs._store.dirs.add(folder)
+        for name in range(20):
+            vfs._store.files[f"{folder}/{name:02}.md"] = b"needle\n"
+    code, stdout, _ = await ran(vfs, line)
+    assert (code, stdout.count("\n")) == (0, 800)
+    assert (vfs.rounds, len(vfs.calls)) == (123, 842)
+
+
+class Broken(Listed):
+    """The same mount, whose own fault ends the listing of one folder."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.open = 0
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        self.open += 1
+        try:
+            rows = await super().readdir(path)
+        finally:
+            self.open -= 1
+        if path.virtual.rstrip("/") == "/m/a00":
+            raise RuntimeError("broken")
+        return rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stderr"),
+    [
+        ("ls -R /m", "ls: broken\n"),
+        ("ls -R /m/a00", "ls: broken\n"),
+        ("tree /m", "tree: broken\n"),
+        ("tree /m/a00", "tree: broken\n"),
+    ],
+)
+async def test_a_mount_that_breaks_leaves_no_listing_running(line, stderr):
+    vfs = Broken()
+    with Workspace({"/m": (vfs, MountMode.READ)}) as ws:
+        out = await ws.shell(line)
+        assert (out.exit_code, await out.stderr_str()) == (1, stderr)
+        assert vfs.open == 0
+
+
+class Batched(Rounds):
+    """The same mount, reading the files a line names in one call."""
+
+    async def read_many(
+        self,
+        paths: Sequence[PathSpec],
+        *,
+        first_lines: int | None = None,
+        last_lines: int | None = None,
+    ) -> AsyncIterator[FileRead]:
+        await self._trip("read_many", *paths)
+        for path in paths:
+            data = self._store.files[f"/{path.vfs_path.strip('/')}"]
+            row = FileStat(
+                name=path.virtual.rpartition("/")[2],
+                type=FileType.FILE,
+                size=len(data),
+            )
+            yield FileRead(path, data, row)
+
+
+# How many batches and single reads each line makes: none before its options
+# hold, nor of a file it may leave alone. Into a pipe its reader may close,
+# the first file is read on its own and the next ahead of it.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "batches", "reads"),
+    [
+        ("expand -t 0 A B", 0, 0),
+        ("unexpand --tabs=0 A B", 0, 0),
+        ("nl -w abc A B", 0, 0),
+        ("sort --files0-from=/m/list A B", 0, 0),
+        ("sed 'k;;(' A B", 0, 0),
+        ("comm A B C", 0, 0),
+        ("awk '{' A B", 0, 0),
+        ("diff A A", 0, 0),
+        ("awk 'NR==1 {ARGV[2]=\"\"} {print}' A B", 0, 1),
+        ("awk '{print}' A ARGC=2 B", 0, 1),
+        ("comm A B | head -n 1", 1, 1),
+        ("paste -s A B | head -n 1", 1, 1),
+        ("comm A B", 1, 0),
+        ("diff A B", 1, 0),
+        ("nl A B", 1, 0),
+        ("sort A B", 1, 0),
+    ],
+)
+async def test_a_line_reads_its_files_together_once_it_looks_at_one(
+    line, batches, reads
+):
+    for name, agent in zip("ABC", AGENTS, strict=False):
+        line = re.sub(rf"\b{name}\b", f"/m/{agent}/AGENT.md", line)
+    vfs = Batched()
+    assert await ran(vfs, line) == await plain(line)
+    kinds = [call.split()[0] for call in vfs.calls]
+    assert (kinds.count("read_many"), kinds.count("read")) == (batches, reads)
+
+
+class Unanswered(Batched):
+    """The same mount, whose batches fail."""
+
+    async def _trip(self, name: str, *paths: PathSpec) -> None:
+        await super()._trip(name, *paths)
+        if name == "read_many":
+            raise RuntimeError("no answer")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command", ["comm", "diff", "paste", "sort", "awk '{print}'"]
+)
+async def test_a_failed_batch_leaves_each_file_to_its_own_read(
+    command, caplog
+):
+    line = f"{command} /m/a00/AGENT.md /m/a01/AGENT.md"
+    vfs = Unanswered()
+    with caplog.at_level(logging.DEBUG, logger="mirage"):
+        assert await ran(vfs, line) == await plain(line)
+    failed = [r for r in caplog.records if "no answer" in r.getMessage()]
+    assert {r.levelno for r in failed} == {logging.DEBUG}
+    kinds = [call.split()[0] for call in vfs.calls]
+    assert kinds.count("read") == 2

@@ -354,6 +354,7 @@ export class NamespaceReader implements NamespaceLinks {
             )
       },
       concurrentReads: (path: string) => owner(path)?.concurrentReads ?? 1,
+      local: (path: string) => owner(path)?.local ?? false,
       keepsListings: (path: string) => owner(path)?.keepsListings ?? false,
       keepsBodies: (path: string) => owner(path)?.keepsBodies ?? false,
       pinned: (path: string) => owner(path)?.pinned?.(path) ?? false,

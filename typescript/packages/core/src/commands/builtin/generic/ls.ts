@@ -75,7 +75,7 @@ import { textWidth } from '../../../utils/width.ts'
 import { zoneFromEnv } from '../../../utils/timezone.ts'
 import { linksOf, mountsOf, owedNames, stdinLink } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
-import { WalkBudget } from '../../../workspace/planner/walk.ts'
+import { SiblingReads, WalkBudget } from '../../../workspace/planner/walk.ts'
 import { openStream } from '../../../rs/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { loopRefused, scan, scanned } from '../../../rs/scan.ts'
@@ -351,6 +351,32 @@ function decoratedNames(
     }
     return name
   })
+}
+
+/** The listings an -R walk reads ahead; null for a listing with no walk, or a
+ * walk that opens its folders in another order than their names', or through
+ * a link. Mirrors Python's listing_reads. */
+export function listingReads(
+  flags: LsFlags,
+  mounts: MountView | undefined,
+  signal?: AbortSignal,
+): SiblingReads | null {
+  if (
+    mounts === undefined ||
+    !flags.recursive ||
+    flags.sortBy !== 'name' ||
+    flags.reverse ||
+    flags.deref
+  ) {
+    return null
+  }
+  return new SiblingReads(
+    mounts.concurrentReads,
+    '/',
+    null,
+    (name) => (flags.all || !name.startsWith('.')) && !ignored(flags.ignore, name),
+    signal,
+  )
 }
 
 /** Whether -I, -B or --hide leaves a listed name out: a pattern matches it

@@ -16,15 +16,17 @@
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.tree import (
     facts,
+    listing_reads,
     parse_flags,
     tree_generic,
 )
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import command_files
+from mirage.commands.builtin.utils.links import mounts_of
 from mirage.commands.config import Context
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
-from mirage.workspace.planner.walk import tree_walk
+from mirage.workspace.planner.walk import lists_locally, tree_walk
 
 
 async def tree(
@@ -38,8 +40,15 @@ async def tree(
         return parsed.stdout, parsed
     files = command_files(ctx, paths)
     resolved = await files.resolve_glob(paths)
+    mounts = mounts_of(ctx)
+    whole = files.answers("read_tree")
+    reads = (
+        None
+        if any(lists_locally(mounts, path) for path in resolved)
+        else listing_reads(parsed, mounts)
+    )
     readdir, stat = tree_walk(
-        files.read_tree, files.readdir, files.stat, False
+        files.read_tree, files.readdir, files.stat, False, reads=reads
     )
     return await tree_generic(
         parsed,
@@ -52,9 +61,11 @@ async def tree(
             files.read_tree,
             files.readdir,
             files.stat,
-            files.answers("read_tree"),
+            whole,
+            reads=None if whole else reads,
         ),
         read=files.read,
+        reads=reads,
     )
 
 

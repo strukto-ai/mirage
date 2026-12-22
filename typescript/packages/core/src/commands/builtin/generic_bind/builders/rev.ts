@@ -20,6 +20,7 @@ import { commandFiles, dirAwareStat, dirAwareStream, resolveOrEmpty } from '../f
 const rev: CommandFn = async (_accessor, paths, _texts, ctx) => {
   const files = commandFiles(ctx, paths)
   const resolved = await resolveOrEmpty(files, paths)
+  files.readOperands(resolved, { stops: true })
   return revGeneric(resolved, ctx, dirAwareStat(files, ctx), dirAwareStream(files, ctx))
 }
 

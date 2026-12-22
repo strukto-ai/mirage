@@ -55,6 +55,7 @@ from mirage.workspace.planner.walk import (
     SiblingReads,
     WalkBudget,
     WalkTree,
+    lists_locally,
     tree_walk,
 )
 
@@ -405,14 +406,15 @@ async def find_generic(
         empty=parsed.empty,
     )
     expression = find_eval.args_to_tree(args)
-    batch = (
-        args.maxdepth is not None
-        and not bounded
+    # A walk that opens every folder it meets can list several at once.
+    opens_all = (
+        not bounded
         and not parsed.follow
         and not find_eval.tree_has_action(expression)
         and not find_eval.tree_has_prune(expression)
         and not find_eval.tree_has_empty(expression)
     )
+    batch = opens_all and args.maxdepth is not None
     # A walk that prunes reads a level at a time, as GNU's lists each
     # folder it enters: a whole or streamed subtree read would list the
     # folders it prunes, which it never opens (a ``-prune`` under
@@ -616,7 +618,12 @@ async def find_generic(
 
             reached: dict[str, tuple[int, ...]] = {}
             reads = SiblingReads(
-                mounts.concurrent_reads if batch and mounts else None
+                mounts.concurrent_reads if mounts else None,
+                search.virtual,
+                args.maxdepth,
+            )
+            ahead = batch or (
+                opens_all and not whole and not lists_locally(mounts, search)
             )
             batches = None
             bound = budget.listing_limit(search.virtual) if streams else None
@@ -656,8 +663,14 @@ async def find_generic(
             capped = cursor is not None and bound is not None
             list_dir, entry_stat = (
                 shared
-                if shared is not None and not capped
-                else tree_walk(read_tree, readdir, stat, False, reads=reads)
+                if shared is not None and not capped and not ahead
+                else tree_walk(
+                    read_tree,
+                    readdir,
+                    stat,
+                    False,
+                    reads=reads if ahead else None,
+                )
             )
             if cursor is not None and capped:
                 list_dir = cursor.levels(list_dir, WALK_ROWS)

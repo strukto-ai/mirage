@@ -12,14 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { facts, lsGeneric, parseProgramFlags, statNeeded } from '../../generic/ls.ts'
+import { facts, listingReads, lsGeneric, parseProgramFlags, statNeeded } from '../../generic/ls.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { treeWalk } from '../../../../workspace/planner/walk.ts'
+import { OutputStream } from '../../../../io/stream.ts'
+import { listsLocally, treeWalk } from '../../../../workspace/planner/walk.ts'
 import type { FileStat } from '../../../../types.ts'
-import type { CommandFn } from '../../../config.ts'
+import type { CommandFn, CommandFnResult } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, resolveOrEmpty } from '../files.ts'
+import { mountsOf } from '../../utils/links.ts'
 
 const listing =
   (program: string): CommandFn =>
@@ -35,14 +37,45 @@ const listing =
     if (resolved.length > 1 && !(preferListing && files.answers('individual_stat_requests'))) {
       await files.readMany(resolved, { firstLines: 0 })
     }
+    const whole = flags.recursive && files.answers('read_tree')
+    const mounts = mountsOf(ctx)
+    const reads =
+      whole || resolved.some((path) => listsLocally(mounts, path))
+        ? null
+        : listingReads(flags, mounts, files.signal)
     const [readdir, stat] = treeWalk<string[], FileStat>(
       metadata ? files.readTree : undefined,
       files.readdir,
       files.stat,
-      flags.recursive && files.answers('read_tree'),
+      whole,
       files.signal,
+      undefined,
+      undefined,
+      reads ?? undefined,
     )
-    return lsGeneric(resolved, ctx, readdir, stat, undefined, flags, program, files.batchStat)
+    let result: CommandFnResult
+    try {
+      result = await lsGeneric(
+        resolved,
+        ctx,
+        readdir,
+        stat,
+        undefined,
+        flags,
+        program,
+        files.batchStat,
+      )
+    } catch (error) {
+      await reads?.close()
+      throw error
+    }
+    if (reads === null || result === null) return result
+    const [output, io] = result
+    if (output === null || output instanceof Uint8Array) {
+      await reads.close()
+      return result
+    }
+    return [new OutputStream(output[Symbol.asyncIterator](), () => reads.close()), io]
   }
 
 export const BUILDER: GenericCommand = {

@@ -124,6 +124,11 @@ export interface SearchInputs {
   readonly refusals: ReadonlyMap<string, string>
   /** Whole bytes for a read outside the pattern matcher, admitted again. */
   readonly retainedRead?: ((path: PathSpec) => Promise<Uint8Array | null>) | undefined
+  /**
+   * The listing and stat of every file, where `readdir` names only the files
+   * a search index found; absent where it names them all.
+   */
+  readonly unpruned?: readonly [ReaddirFn, StatFn] | undefined
 }
 
 /** Select readers and lend the matcher while checking an ordered prefix. */

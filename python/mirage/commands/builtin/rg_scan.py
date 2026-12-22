@@ -370,8 +370,32 @@ async def dir_rules(
     return DirRules(dir_, has_git, custom, dot, git, exclude)
 
 
+async def _parent_rules(
+    dir_: str, sources: IgnoreSources, reader: IgnoreReader
+) -> DirRules | None:
+    """The rules of one directory above a walk's root, None when it holds
+    none or cannot be listed. With parents off only a repository counts.
+
+    Args:
+        dir_ (str): the directory's virtual path.
+        sources (IgnoreSources): which files the walk reads.
+        reader (IgnoreReader): how they are read.
+    """
+    names = await reader.names(dir_)
+    if names is None:
+        return None
+    if sources.parents:
+        return await dir_rules(dir_, names, sources, reader)
+    if _GIT_DIR in names:
+        return DirRules(dir_, True, None, None, None, None)
+    return None
+
+
 async def root_stack(
-    root: str, sources: IgnoreSources, reader: IgnoreReader
+    root: str,
+    sources: IgnoreSources,
+    reader: IgnoreReader,
+    held: dict[str, asyncio.Future[DirRules | None]] | None = None,
 ) -> IgnoreStack:
     """The parent ignore stack for ``root``, up to its mount root. With
     parents off a repository above still counts, so a ``.gitignore`` below
@@ -383,6 +407,9 @@ async def root_stack(
         root (str): the walk's root.
         sources (IgnoreSources): which files the walk reads.
         reader (IgnoreReader): how they are read.
+        held (dict[str, asyncio.Future[DirRules | None]] | None): the
+            directories read for the line's other operands, so one above
+            several of them is read once.
     """
     stack = IgnoreStack(sources)
     repos = sources.vcs and sources.require_git
@@ -395,17 +422,13 @@ async def root_stack(
         dir_ = posixpath.dirname(dir_) or "/"
         above.append(dir_)
     above.reverse()
-    listed = await asyncio.gather(*(reader.names(dir_) for dir_ in above))
-    for dir_, names in zip(above, listed, strict=True):
-        if names is None:
-            continue
-        if not sources.parents:
-            if _GIT_DIR in names:
-                stack = stack.within(
-                    DirRules(dir_, True, None, None, None, None)
-                )
-            continue
-        rules = await dir_rules(dir_, names, sources, reader)
+    held = {} if held is None else held
+    for dir_ in above:
+        if dir_ not in held:
+            held[dir_] = asyncio.ensure_future(
+                _parent_rules(dir_, sources, reader)
+            )
+    for rules in await asyncio.gather(*(held[dir_] for dir_ in above)):
         if rules is not None:
             stack = stack.within(rules)
     if not sources.parents_by_name:
@@ -457,6 +480,7 @@ async def walk_haystacks(
     operand_index: int | None = None,
     visit: Callable[[str], bool] | None = None,
     logical_root: str | None = None,
+    stack: IgnoreStack | None = None,
 ) -> AsyncIterator[Haystack]:
     """The files a walk of one directory operand searches, in walk order.
 
@@ -497,6 +521,8 @@ async def walk_haystacks(
         operand_index (int | None): index of this walk's operand.
         visit (Callable | None): whether to enter an effective path in this walk.
         logical_root (str | None): the root's spelling before link resolution.
+        stack (IgnoreStack | None): the ignore files above the root, when
+            they are read already.
     """
     if visit is not None and not visit(root):
         return
@@ -517,7 +543,8 @@ async def walk_haystacks(
         operand_index,
         visit,
     )
-    stack = None if ignore is None else await root_stack(root, *ignore)
+    if stack is None and ignore is not None:
+        stack = await root_stack(root, *ignore)
     if stack is not None:
         for layer in reversed(stack.layers):
             said = ignore_errors(layer, layer.dir, stack.sources.custom)
