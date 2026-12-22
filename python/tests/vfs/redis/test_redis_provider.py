@@ -12,16 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import errno
 import os
 from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
 
+from mirage.commands.builtin.utils.links import mount_view
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.redis import RedisVFS
 from mirage.workspace import Workspace
+from mirage.workspace.planner.walk import dispatched_read_tree, tree_walk
 
 REDIS_URL = os.environ.get("REDIS_URL", "")
 pytestmark = pytest.mark.skipif(not REDIS_URL, reason="REDIS_URL not set")
@@ -60,7 +61,7 @@ async def test_echo_and_cat(ws):
 
 
 @pytest.mark.asyncio
-async def test_walk_checks_inferred_directories_but_reuses_file_rows(ws):
+async def test_walk_checks_inferred_redis_directories(ws):
     vfs = ws.mount("/data").vfs
     store = vfs.accessor.store
     await store.set_file("/missing/note", b"x")
@@ -76,11 +77,6 @@ async def test_walk_checks_inferred_directories_but_reuses_file_rows(ws):
         scans.assert_called_once_with("/")
     assert result.exit_code == 0
     assert result.stdout == b"/data\n/data/real\n"
-    with patch.object(store, "stat_at", wraps=store.stat_at) as stat:
-        result = await ws.shell("find /data/real -maxdepth 1 -type f")
-        assert result.exit_code == 0
-        assert result.stdout == b"/data/real/note\n"
-        assert all(args[0] != "/real/note" for args, _ in stat.call_args_list)
 
 
 @pytest.mark.asyncio
@@ -132,42 +128,20 @@ async def test_walk_distinguishes_empty_files_from_keys_deleted_after_scan(ws):
 
 
 @pytest.mark.asyncio
-async def test_walk_checks_the_size_of_a_file_replaced_after_listing(ws):
+async def test_walk_observes_external_redis_writes_after_listing(ws):
     store = ws.mount("/data").vfs.accessor.store
     await store.set_file("/a", b"old")
-    stat_many = store.stat_many
+    files = ws.vfs
+    read_tree = dispatched_read_tree(
+        files.dispatch, mount_view(files), None, False
+    )
+    readdir, stat = tree_walk(read_tree, files.readdir, files.stat, False)
+    directory = PathSpec.from_str_path("/data")
+    assert await readdir(directory) == ["/data/a"]
 
-    async def replace_after_listing(paths):
-        previous = await stat_many(paths)
-        await store.set_file("/a", b"newer")
-        return previous
-
-    with patch.object(store, "stat_many", replace_after_listing):
-        result = await ws.shell("find /data -maxdepth 1 -type f -size 5c")
-    assert result.exit_code == 0
-    assert result.stdout == b"/data/a\n"
-
-
-@pytest.mark.asyncio
-async def test_walk_retries_denied_file_checks_as_child_stats(ws):
-    store = ws.mount("/data").vfs.accessor.store
-    await store.set_file("/a", b"x")
-    stat_many_at = store.stat_many_at
-
-    async def checked(paths):
-        if "/a" in paths:
-            raise PermissionError(errno.EACCES, "Permission denied")
-        return await stat_many_at(paths)
-
-    with (
-        patch.object(store, "stat_many_at", checked),
-        patch.object(store, "stat_at", wraps=store.stat_at) as stat,
-    ):
-        result = await ws.shell("rg --max-depth 1 --files /data")
-        stat.assert_any_await("/a")
-    assert result.exit_code == 2
-    assert result.stdout == b""
-    assert b"/data/a: Permission denied" in result.stderr
+    # A writer outside this workspace does not update its change counter.
+    await store.set_file("/a", b"newer")
+    assert (await stat(PathSpec.from_str_path("/data/a"))).size == 5
 
 
 @pytest.mark.asyncio

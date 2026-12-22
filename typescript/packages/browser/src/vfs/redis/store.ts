@@ -21,11 +21,7 @@ import {
   STAGE_TTL,
   TRUNCATE_SCRIPT,
 } from '@struktoai/mirage-core/vfs/redis/constants'
-import type {
-  RedisRestore,
-  RedisStat,
-  RedisStoreLike,
-} from '@struktoai/mirage-core/vfs/redis/store'
+import type { RedisRestore, RedisStoreLike } from '@struktoai/mirage-core/vfs/redis/store'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { decodeBase64 } from '@struktoai/mirage-core/utils/base64'
 import { escapeGlob } from '@struktoai/mirage-core/vfs/redis/store'
@@ -690,41 +686,27 @@ export class UpstashRedisStore implements RedisStoreLike {
     })
   }
 
-  async statManyAt(paths: readonly string[]): Promise<RedisStat[]> {
-    if (paths.length === 0) return []
-    const commands: CommandArg[][] = []
-    for (const path of paths) {
-      commands.push(
-        ['SISMEMBER', this.dk(), path],
-        ['EXISTS', this.fk(path)],
-        ['HGETALL', this.ak(path)],
-        ['STRLEN', this.fk(path)],
-        ['GET', this.mk(path)],
-      )
+  /** Whether a directory and a file are at `path`, and its fields, in one pipeline. */
+  async statAt(
+    path: string,
+  ): Promise<[boolean, boolean, Record<string, string>, number, string | null]> {
+    const [isDir, isFile, raw, size, modified] = await this.pipeline([
+      ['SISMEMBER', this.dk(), path],
+      ['EXISTS', this.fk(path)],
+      ['HGETALL', this.ak(path)],
+      ['STRLEN', this.fk(path)],
+      ['GET', this.mk(path)],
+    ])
+    if (typeof isDir !== 'number' || typeof isFile !== 'number' || typeof size !== 'number') {
+      throw new Error('upstash: SISMEMBER, EXISTS or STRLEN did not answer an integer')
     }
-    const replies = await this.pipeline(commands)
-    if (replies.length !== 5 * paths.length) throw new Error('redis: incomplete stat pipeline')
-    let at = 0
-    return paths.map(() => {
-      const isDir = UpstashRedisStore.expectInteger(replies[at++], 'SISMEMBER')
-      const isFile = UpstashRedisStore.expectInteger(replies[at++], 'EXISTS')
-      const raw = pairsToRecord(expectStrings(replies[at++] ?? null, 'HGETALL'))
-      const size = UpstashRedisStore.expectInteger(replies[at++], 'STRLEN')
-      const modified = replies[at++] ?? null
-      return [
-        isDir === 1,
-        isFile > 0,
-        raw,
-        size,
-        modified === null ? null : expectString(modified, 'GET'),
-      ]
-    })
-  }
-
-  async statAt(path: string): Promise<RedisStat> {
-    const [stat] = await this.statManyAt([path])
-    if (stat === undefined) throw new Error('redis: missing stat reply')
-    return stat
+    return [
+      isDir === 1,
+      isFile > 0,
+      pairsToRecord(expectStrings(raw ?? null, 'HGETALL')),
+      size,
+      modified === null || modified === undefined ? null : expectString(modified, 'GET'),
+    ]
   }
 
   async setAttrs(path: string, fields: Record<string, string>): Promise<void> {

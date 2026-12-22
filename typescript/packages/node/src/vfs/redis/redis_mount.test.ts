@@ -15,7 +15,8 @@
 import { commandScope } from '@struktoai/mirage-core/cache/index/scope'
 import { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
 import { sizeOf } from '@struktoai/mirage-core/core/redis/fs/capacity'
-import { eacces } from '@struktoai/mirage-core/errors/fs'
+import { mountView } from '@struktoai/mirage-core/commands/builtin/utils/links'
+import { dispatchedReadTree, treeWalk } from '@struktoai/mirage-core/workspace/planner/walk'
 import { MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -68,7 +69,7 @@ describe.skipIf(skip)('RedisVFS as mount', () => {
     expect(scans.mock.lastCall).toEqual(['/a/'])
   })
 
-  it('checks inferred directories on a walk but reuses file rows', async () => {
+  it('checks inferred Redis directories on a walk', async () => {
     await vfs.store.setFile('/missing/note', new Uint8Array([1]))
     await vfs.store.addDir('/real')
     await vfs.store.setFile('/real/note', new Uint8Array([1]))
@@ -83,11 +84,6 @@ describe.skipIf(skip)('RedisVFS as mount', () => {
     expect(scans.mock.calls).toEqual([['/']])
     expect(dirs.exitCode).toBe(0)
     expect(DEC.decode(dirs.stdout)).toBe('/data\n/data/real\n')
-    const stat = vi.spyOn(vfs.store, 'statAt')
-    const files = await ws.shell('find /data/real -maxdepth 1 -type f')
-    expect(files.exitCode).toBe(0)
-    expect(DEC.decode(files.stdout)).toBe('/data/real/note\n')
-    expect(stat).not.toHaveBeenCalledWith('/real/note')
   })
 
   it('prefers a stored directory to a file at the same path', async () => {
@@ -131,31 +127,21 @@ describe.skipIf(skip)('RedisVFS as mount', () => {
     expect(DEC.decode(result.stderr)).toContain('/data/gone: No such file or directory')
   })
 
-  it('checks the size of a file replaced after listing', async () => {
+  it('observes external Redis writes after listing', async () => {
     await vfs.store.setFile('/a', new Uint8Array(3))
-    const statMany = vfs.store.statMany.bind(vfs.store)
-    vi.spyOn(vfs.store, 'statMany').mockImplementationOnce(async (paths) => {
-      const previous = await statMany(paths)
-      await vfs.store.setFile('/a', new Uint8Array(5))
-      return previous
-    })
-    const result = await ws.shell('find /data -maxdepth 1 -type f -size 5c')
-    expect(result.exitCode).toBe(0)
-    expect(DEC.decode(result.stdout)).toBe('/data/a\n')
-  })
-
-  it('retries denied file checks as child stats', async () => {
-    await vfs.store.setFile('/a', new Uint8Array([1]))
-    const statManyAt = vfs.store.statManyAt.bind(vfs.store)
-    vi.spyOn(vfs.store, 'statManyAt').mockImplementation((paths) =>
-      paths.includes('/a') ? Promise.reject(eacces('/data/a')) : statManyAt(paths),
+    const files = ws.vfs
+    const readTree = dispatchedReadTree(files.dispatch, mountView(files), null, false)
+    const [readdir, stat] = treeWalk(
+      readTree,
+      (path) => files.readdir(path),
+      (path) => files.stat(path),
+      false,
     )
-    const stat = vi.spyOn(vfs.store, 'statAt')
-    const result = await ws.shell('rg --max-depth 1 --files /data')
-    expect(stat).toHaveBeenCalledWith('/a')
-    expect(result.exitCode).toBe(2)
-    expect(DEC.decode(result.stdout)).toBe('')
-    expect(DEC.decode(result.stderr)).toContain('/data/a: Permission denied')
+    expect(await readdir(PathSpec.fromStrPath('/data'))).toEqual(['/data/a'])
+
+    // A writer outside this workspace does not update its change counter.
+    await vfs.store.setFile('/a', new Uint8Array(5))
+    expect((await stat(PathSpec.fromStrPath('/data/a'))).size).toBe(5)
   })
 
   it('tee writes to Redis then cat reads it back', async () => {

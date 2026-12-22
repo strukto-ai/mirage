@@ -411,20 +411,6 @@ class BaseVFS:
         """
         return False
 
-    async def confirm_listing_stats(
-        self, path: PathSpec, rows: Sequence[FileStat]
-    ) -> bool:
-        """Check one complete listing before a zero-TTL walk uses its stats.
-
-        A backend can batch any remaining checks here. A false answer
-        keeps the names and sends each child through ordinary stat.
-
-        Args:
-            path (PathSpec): directory keyed below the mount.
-            rows (Sequence[FileStat]): direct children returned by readdir.
-        """
-        return all(self.listed_stat(row) is not None for row in rows)
-
     def listed_stat(self, row: FileStat) -> FileStat | None:
         """Return the same row if it answers stat, or None to ask the backend.
 

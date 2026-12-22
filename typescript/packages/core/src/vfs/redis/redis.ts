@@ -33,17 +33,14 @@ import { rename as redisRename } from '../../core/redis/fs/rename.ts'
 import { rmR as redisRmR } from '../../core/redis/fs/rm.ts'
 import { rmdir as redisRmdir } from '../../core/redis/fs/rmdir.ts'
 import { setAttrs as redisSetAttrs } from '../../core/redis/fs/set_attrs.ts'
-import {
-  confirmListingStats as redisConfirmListingStats,
-  stat as redisStat,
-} from '../../core/redis/fs/stat.ts'
+import { stat as redisStat } from '../../core/redis/fs/stat.ts'
 import { readStream as redisStream } from '../../core/redis/fs/stream.ts'
 import { truncate as redisTruncate } from '../../core/redis/fs/truncate.ts'
 import { unlink as redisUnlink } from '../../core/redis/fs/unlink.ts'
 import { batchWrite as redisBatchWrite, write as redisWrite } from '../../core/redis/fs/write.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { CapacityResult, FileRead, FileStat, PathSpec, SetAttrFields } from '../../types.ts'
-import { FileType, VFSName } from '../../types.ts'
+import { VFSName } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { BaseVFS } from '../base.ts'
 import { charge, chargeBatch, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
@@ -134,29 +131,8 @@ export class RedisVFS extends BaseVFS {
     return redisReadTree(this.accessor, path, handed?.limit)
   }
 
-  override reusesListingStats(): boolean {
-    return this.stat === RedisVFS.prototype.stat
-  }
-
   override readdir(path: PathSpec): Promise<FileStat[]> {
     return redisReaddir(this.accessor, path)
-  }
-
-  override async confirmListingStats(path: PathSpec, rows: readonly FileStat[]): Promise<boolean> {
-    if (!(await super.confirmListingStats(path, rows))) return false
-    try {
-      return await redisConfirmListingStats(this.store, path, rows)
-    } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') throw error
-      // Point stats report errors against the affected child.
-      return false
-    }
-  }
-
-  override listedStat(row: FileStat): FileStat | null {
-    // A descendant key alone can imply a directory in readdir.
-    if (row.type === FileType.DIRECTORY) return null
-    return super.listedStat(row)
   }
 
   override read(

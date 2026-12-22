@@ -435,13 +435,6 @@ export class BaseVFS<A extends Accessor = Accessor> {
     return false
   }
 
-  /** Check a complete listing before a zero-TTL walk uses its stats. A
-   * backend may batch any remaining checks here. False keeps the names
-   * and sends each child through ordinary stat. */
-  confirmListingStats(_path: PathSpec, rows: readonly FileStat[]): Promise<boolean> {
-    return Promise.resolve(rows.every((row) => this.listedStat(row) !== null))
-  }
-
   /** Return the same row if it answers stat, or null to ask the backend. Mirrors Python's `listed_stat`. */
   listedStat(row: FileStat): FileStat | null {
     if (row.size === null && row.type === FileType.FILE && this.sizesAlwaysKnown) return null

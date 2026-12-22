@@ -35,9 +35,6 @@ from mirage.core.redis.fs.rename import rename as _rename
 from mirage.core.redis.fs.rm import rm_r as _rm_r
 from mirage.core.redis.fs.rmdir import rmdir as _rmdir
 from mirage.core.redis.fs.set_attrs import set_attrs as _set_attrs
-from mirage.core.redis.fs.stat import (
-    confirm_listing_stats as _confirm_listing_stats,
-)
 from mirage.core.redis.fs.stat import stat as _stat
 from mirage.core.redis.fs.stream import read_stream as _read_stream
 from mirage.core.redis.fs.truncate import truncate as _truncate
@@ -51,7 +48,6 @@ from mirage.types import (
     CapacityResult,
     FileRead,
     FileStat,
-    FileType,
     PathSpec,
     VFSName,
 )
@@ -110,29 +106,8 @@ class RedisVFS(BaseVFS):
             partial(_count, self.accessor),
         )
 
-    @property
-    def reuses_listing_stats(self) -> bool:
-        return getattr(self.stat, "__func__", None) is RedisVFS.stat
-
     async def readdir(self, path: PathSpec) -> list[FileStat]:
         return await _readdir(self.accessor, path)
-
-    async def confirm_listing_stats(
-        self, path: PathSpec, rows: Sequence[FileStat]
-    ) -> bool:
-        if not await super().confirm_listing_stats(path, rows):
-            return False
-        try:
-            return await _confirm_listing_stats(self._store, path, rows)
-        except (sync_redis.exceptions.RedisError, PermissionError):
-            # Point stats report errors against the affected child.
-            return False
-
-    def listed_stat(self, row: FileStat) -> FileStat | None:
-        # A descendant key alone can imply a directory in readdir.
-        if row.type is FileType.DIRECTORY:
-            return None
-        return super().listed_stat(row)
 
     async def read(
         self,

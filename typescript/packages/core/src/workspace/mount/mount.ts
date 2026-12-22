@@ -1720,7 +1720,7 @@ export class MountEntry {
     const reusable =
       !listing.partial &&
       !listing.window &&
-      (await this.vfs.confirmListingStats(scope, listing.entries))
+      listing.entries.every((row) => this.vfs.listedStat(row) !== null)
     const accepted = await publishListing(
       index,
       indexKey(this.prefix, scope),

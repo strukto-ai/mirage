@@ -2702,7 +2702,9 @@ class MountEntry:
         reusable = (
             not listing.partial
             and not listing.window
-            and await self.vfs.confirm_listing_stats(scope, listing.entries)
+            and all(
+                self.vfs.listed_stat(row) is not None for row in found.values()
+            )
         )
         manager = self.cache_manager
         accepted = await publish_listing(

@@ -15,7 +15,6 @@
 import asyncio
 import weakref
 from collections.abc import AsyncIterator, Awaitable
-from itertools import batched
 from typing import cast
 from uuid import uuid4
 
@@ -51,9 +50,6 @@ def escape_glob(literal: str) -> str:
         str: The pattern with every glob metacharacter backslash-escaped.
     """
     return "".join(f"\\{ch}" if ch in "*?[]\\" else ch for ch in literal)
-
-
-RedisStat = tuple[bool, bool, dict[str, str], int, str | None]
 
 
 class RedisStore:
@@ -467,44 +463,9 @@ class RedisStore:
             )
         return out
 
-    async def stat_many_at(self, paths: list[str]) -> list[RedisStat]:
-        """Read each path's type, presence and stat fields in one pipeline.
-
-        Args:
-            paths (list[str]): normalized paths relative to this mount.
-        """
-        if not paths:
-            return []
-        async with self._client.pipeline(transaction=False) as pipe:
-            for path in paths:
-                pipe.sismember(self._dk(), path)
-                pipe.exists(self._fk(path))
-                pipe.hgetall(self._ak(path))
-                pipe.strlen(self._fk(path))
-                pipe.get(self._mk(path))
-            replies = await pipe.execute()
-        out: list[RedisStat] = []
-        for path, fields in zip(paths, batched(replies, 5), strict=True):
-            is_dir, is_file, raw, size, modified = fields
-            out.append(
-                (
-                    path == "/" or bool(is_dir),
-                    bool(is_file),
-                    {
-                        (k.decode() if isinstance(k, bytes) else k): (
-                            v.decode() if isinstance(v, bytes) else v
-                        )
-                        for k, v in raw.items()
-                    },
-                    int(size),
-                    modified.decode()
-                    if isinstance(modified, bytes)
-                    else modified,
-                )
-            )
-        return out
-
-    async def stat_at(self, path: str) -> RedisStat:
+    async def stat_at(
+        self, path: str
+    ) -> tuple[bool, bool, dict[str, str], int, str | None]:
         """Whether a directory and a file are at ``path``, and the
         attributes, length and modified time kept under its name, what
         ``has_dir``, ``has_file`` and ``stat_many`` answer, in one
@@ -513,7 +474,25 @@ class RedisStore:
         Args:
             path (str): the normalized path.
         """
-        return (await self.stat_many_at([path]))[0]
+        async with self._client.pipeline(transaction=False) as pipe:
+            pipe.sismember(self._dk(), path)
+            pipe.exists(self._fk(path))
+            pipe.hgetall(self._ak(path))
+            pipe.strlen(self._fk(path))
+            pipe.get(self._mk(path))
+            is_dir, is_file, raw, size, modified = await pipe.execute()
+        return (
+            path == "/" or bool(is_dir),
+            bool(is_file),
+            {
+                (k.decode() if isinstance(k, bytes) else k): (
+                    v.decode() if isinstance(v, bytes) else v
+                )
+                for k, v in raw.items()
+            },
+            int(size),
+            modified.decode() if isinstance(modified, bytes) else modified,
+        )
 
     async def set_attrs(self, path: str, fields: dict[str, str]) -> None:
         await cast(
