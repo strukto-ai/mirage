@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import moment from 'moment'
-import type { Moment, unitOfTime } from 'moment'
+import moment from 'moment-timezone'
+import type { Moment, unitOfTime } from 'moment-timezone'
 // Moment finds a language by its path, which a bundle has none of.
 import 'moment/min/locales.js'
 import { RE2JS } from 're2js'
@@ -22,7 +22,8 @@ export type FValue = string | number | boolean | null
 
 // A date keeps its type while a formula runs, since one compared with a blank
 // is an error where text is not. It reads as its ISO instant everywhere else.
-export type Value = FValue | Moment
+// A looked-up field is a list of its items.
+export type Value = FValue | Moment | Value[]
 
 // What breaks a formula: LEN(123), {Due} < BLANK(). NaN and Infinity are plain
 // numbers instead, so IF(0/0, 1, 2) answers 2 and IF(LEN(123), 1, 2) nothing.
@@ -78,8 +79,10 @@ type Node =
 // blank for '', `!=` is a loose != that does not, so "" and BLANK() are both
 // equal and unequal. A call takes any number of arguments, and a missing one
 // is blank. A record passes a filter when its value is truthy, which Infinity
-// is and NaN is not. Not covered: functions over a list see its items only in
-// ARRAYJOIN and its kin, and {Tags} in COUNTA is one value.
+// is and NaN is not. A list of one item is that item, except to a function that
+// takes text, which breaks on any list; one of several breaks what wants a single
+// value (live Airtable on 2026-12-23, which answers its + - * / with a TRUE or
+// FALSE of no use).
 const COMPARE = new Set(['=', '!=', '<', '>', '<=', '>='])
 const ADDITIVE = new Set(['&', '+', '-'])
 
@@ -326,14 +329,23 @@ export interface Env {
   record: { id: string; createdTime: string; modifiedTime: string }
   now: string
   value: (fieldId: string) => Value
-  // The items of a field that holds a list, or undefined for any other.
-  items: (fieldId: string) => string[] | undefined
 }
 
 type Arg = Value | undefined
 
+// An invalid date is "null" in a text.
 function plain(v: Arg): FValue {
-  return moment.isMoment(v) ? v.toISOString() : (v ?? null)
+  if (Array.isArray(v)) return v.map(toText).join('')
+  if (moment.isMoment(v)) return v.isValid() ? v.toISOString() : 'null'
+  return v ?? null
+}
+
+function only(v: Arg): Value {
+  return (Array.isArray(v) && v.length === 1 ? v[0] : v) ?? null
+}
+
+function itemsOf(args: Value[]): Value[] {
+  return args.flatMap<Value>((v) => (Array.isArray(v) ? v : [v]))
 }
 
 export function toText(v: Arg): string {
@@ -358,7 +370,8 @@ function textOrDate(v: Arg): string {
 
 // A number, or text that is one: ABS("-5") is 5, and ABS("a"), ABS(BLANK())
 // and ABS(TRUE()) break.
-function num(v: Arg): number {
+function num(arg: Arg): number {
+  const v = only(arg)
   if (typeof v === 'number') return v
   const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : Number.NaN
   if (Number.isNaN(n)) throw new FormulaError('expected a number')
@@ -387,17 +400,30 @@ export function instantOf(s: string): Moment {
   return ZONED.test(s) ? moment.utc(new Date(s)) : moment.utc(s)
 }
 
+function valid(date: Moment): Moment {
+  if (!date.isValid()) throw new FormulaError('no such date')
+  return date
+}
+
 // Text that is no date is an invalid one, which YEAR() answers NaN of and
-// IS_BEFORE() FALSE; a blank, a number or a checkbox breaks the formula.
-export function dateOf(v: Arg): Moment {
-  if (moment.isMoment(v)) return v
+// IS_BEFORE() FALSE; a blank, a number, a checkbox or an invalid date that
+// DATEADD() made breaks the formula.
+export function dateOf(arg: Arg): Moment {
+  const v = only(arg)
+  if (moment.isMoment(v)) return valid(v)
   const s = text(v).trim()
   return instantOf(ISO_DATE.exec(s)?.[0] ?? s)
 }
 
-function valid(date: Moment): Moment {
-  if (!date.isValid()) throw new FormulaError('no such date')
-  return date
+export function zoneOf(name: string | undefined): string {
+  return moment.tz.zone(name ?? '')?.name ?? 'UTC'
+}
+
+// The zone a date was in before SET_TIMEZONE(), which DAY() and IS_SAME() read.
+type Zoned = Moment & { home?: string | undefined }
+
+function atHome(date: Zoned): Moment {
+  return date.clone().tz(date.home ?? date.tz() ?? 'UTC')
 }
 
 function order<T extends string | number>(a: T, b: T): number {
@@ -405,6 +431,8 @@ function order<T extends string | number>(a: T, b: T): number {
 }
 
 function compareValues(a: Value, b: Value): number {
+  if (Array.isArray(a) || Array.isArray(b)) throw new FormulaError('a list has no order')
+  for (const v of [a, b]) if (moment.isMoment(v)) valid(v)
   const [l, r] = [plain(a), plain(b)]
   const undated = (v: FValue): boolean => v === null || typeof v === 'boolean'
   if ((moment.isMoment(a) && undated(r)) || (moment.isMoment(b) && undated(l))) {
@@ -420,7 +448,7 @@ function looselyEqual(l: FValue, r: FValue): boolean {
 
 // `+` and `-` read text as a number, NaN when it is none; `*` and `/` take none.
 function addend(v: Value): number {
-  if (moment.isMoment(v)) throw new FormulaError('expected a number')
+  if (typeof v === 'object' && v !== null) throw new FormulaError('expected a number')
   return Number(v)
 }
 
@@ -429,7 +457,9 @@ function factor(v: Value): number {
   return addend(v)
 }
 
-function binary(op: string, l: Value, r: Value): Value {
+function binary(op: string, a: Value, b: Value): Value {
+  const [l, r] = [only(a), only(b)]
+  const mixed = Array.isArray(l) !== Array.isArray(r)
   switch (op) {
     case '+':
       return addend(l) + addend(r)
@@ -442,8 +472,9 @@ function binary(op: string, l: Value, r: Value): Value {
     case '&':
       return toText(l) + toText(r)
     case '=':
-      return looselyEqual(plain(l) ?? '', plain(r) ?? '')
+      return !mixed && looselyEqual(plain(l) ?? '', plain(r) ?? '')
     case '!=':
+      if (mixed && toText(l) !== '' && toText(r) !== '') throw new FormulaError('expected a list')
       return !looselyEqual(plain(l), plain(r))
     case '<':
       return compareValues(l, r) < 0
@@ -459,7 +490,7 @@ function binary(op: string, l: Value, r: Value): Value {
 }
 
 function numbers(args: Value[]): number[] {
-  return args.filter((v) => typeof v === 'number')
+  return itemsOf(args).filter((v) => typeof v === 'number')
 }
 
 function sum(values: number[]): number {
@@ -537,6 +568,11 @@ function valueOf(v: Arg): number {
 }
 
 function find(needle: Arg, hay: Arg, start: Arg): Value {
+  if (Array.isArray(hay)) {
+    // Whole items, and live Airtable misses the first of several.
+    const at = hay.map(toText).indexOf(toText(needle))
+    return at === 0 && hay.length > 1 ? 0 : at + 1
+  }
   if (hay === null || hay === undefined || hay === '') return null
   return textOrDate(hay).indexOf(toText(needle), start == null ? 0 : num(start) - 1) + 1
 }
@@ -590,12 +626,9 @@ const WHOLE_UNITS: Record<string, readonly ['months' | 'days', number]> = {
 function dateAdd(v: Arg, count: Arg, unit: Arg): Moment {
   const by = unitOf(unit, 'millisecond')
   const whole = WHOLE_UNITS[(moment.normalizeUnits(by) as string | undefined) ?? '']
-  const date = valid(dateOf(v)).clone()
-  return valid(
-    whole === undefined
-      ? date.add(num(count), by)
-      : date.add(Math.trunc(num(count) * whole[1]), whole[0]),
-  )
+  const [date, n] = [dateOf(v).clone(), num(count)]
+  if (!date.isValid()) return date
+  return valid(whole === undefined ? date.add(n, by) : date.add(Math.trunc(n * whole[1]), whole[0]))
 }
 
 // A blank counts from 1970 here, and only here.
@@ -617,34 +650,12 @@ function dateParse(v: Arg, format: Arg, locale: Arg, now: string): Moment {
   }
 }
 
-function zoneName(
-  zone: string,
-  at: Moment,
-  locale: string,
-  timeZoneName: 'short' | 'longOffset',
-): string {
-  return (
-    new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName })
-      .formatToParts(at.toDate())
-      .find((p) => p.type === 'timeZoneName')?.value ?? ''
-  )
-}
-
-// The same instant read in a zone; one that names no zone leaves it in UTC.
-// shortcut: the offset is the date's own, so DATEADD() over a clock change
-// keeps the old one; store the zone when a formula needs it.
-function setTimezone(v: Arg, zone: Arg): Moment {
-  const date = valid(dateOf(v)).clone()
-  const name = text(zone)
-  try {
-    const offset = zoneName(name, date, 'en-US', 'longOffset')
-    const names = ['en-US', 'en-GB', 'en-AU'].map((l) => zoneName(name, date, l, 'short'))
-    const label = names.find((n) => !/^GMT./.test(n)) ?? ''
-    return Object.assign(date.utcOffset(offset), { zoneAbbr: () => label })
-  } catch (err: unknown) {
-    if (err instanceof RangeError) return date
-    throw err
-  }
+// The same instant read in a zone; one that names no zone leaves it as it was.
+function setTimezone(v: Arg, zone: Arg): Zoned {
+  const date = dateOf(v)
+  const name = moment.tz.zone(text(zone))?.name
+  if (name === undefined) return date
+  return Object.assign(date.clone().tz(name), { home: atHome(date).tz() })
 }
 
 function fromMonday(v: Arg): boolean {
@@ -693,6 +704,16 @@ function workdayDiff(from: Arg, to: Arg, off: Arg): number {
   return a > b ? -n : n
 }
 
+// Counted from 1, both ends in, and a negative one from the end.
+function slice(items: Value[], from: Arg, to: Arg): Value[] {
+  const first = from == null ? 0 : num(from)
+  const last = to == null ? items.length : num(to)
+  return items.slice(
+    first < 0 ? first : Math.max(0, first - 1),
+    last < 0 ? items.length + last + 1 : last,
+  )
+}
+
 function encodeUrl(v: Arg): string {
   return encodeURIComponent(typeof v === 'number' ? String(v) : textOrDate(v))
 }
@@ -700,9 +721,9 @@ function encodeUrl(v: Arg): string {
 // Functions Airtable's reference has and live Airtable has not been asked
 // about answer as it says: https://support.airtable.com/docs/formula-field-reference.
 const FUNCS: Record<string, (args: Value[], env: Env) => Value> = {
-  AND: (args) => args.every(truthy),
-  OR: (args) => args.some(truthy),
-  XOR: (args) => args.filter(truthy).length % 2 === 1,
+  AND: (args) => itemsOf(args).every(truthy),
+  OR: (args) => itemsOf(args).some(truthy),
+  XOR: (args) => itemsOf(args).filter(truthy).length % 2 === 1,
   NOT: ([v = null]) => !truthy(v),
   TRUE: () => true,
   FALSE: () => false,
@@ -719,6 +740,7 @@ const FUNCS: Record<string, (args: Value[], env: Env) => Value> = {
   AVERAGE: (args) => sum(numbers(args)) / numbers(args).length,
   CEILING: ([v, step]) => toMultiple(Math.ceil, v, step),
   COUNT: (args) => numbers(args).length,
+  COUNTALL: (args) => itemsOf(args).length,
   EVEN: ([v]) => Math.sign(num(v)) * 2 * Math.ceil(Math.abs(num(v)) / 2),
   EXP: ([v]) => Math.exp(num(v)),
   FLOOR: ([v, step]) => toMultiple(Math.floor, v, step),
@@ -734,7 +756,7 @@ const FUNCS: Record<string, (args: Value[], env: Env) => Value> = {
   ROUNDUP: ([v, precision]) => round((n) => Math.sign(n) * Math.ceil(Math.abs(n)), v, precision),
   SQRT: ([v]) => finite(Math.sqrt(num(v))),
   // Text that is no number is left out, and a NaN is not.
-  SUM: (args) => sum(args.map((v) => (typeof v === 'number' ? v : Number(plain(v)) || 0))),
+  SUM: (args) => sum(itemsOf(args).map((v) => (typeof v === 'number' ? v : Number(plain(v)) || 0))),
   VALUE: ([v]) => valueOf(v),
 
   CONCATENATE: (args) => args.map(toText).join(''),
@@ -761,8 +783,7 @@ const FUNCS: Record<string, (args: Value[], env: Env) => Value> = {
   NOW: (_, env) => dateOf(env.now),
   YEAR: ([v]) => dateOf(v).year(),
   MONTH: ([v]) => dateOf(v).month() + 1,
-  // The one part that SET_TIMEZONE() does not move.
-  DAY: ([v]) => dateOf(v).clone().utc().date(),
+  DAY: ([v]) => atHome(dateOf(v)).date(),
   HOUR: ([v]) => dateOf(v).hour(),
   MINUTE: ([v]) => dateOf(v).minute(),
   SECOND: ([v]) => dateOf(v).second(),
@@ -776,32 +797,29 @@ const FUNCS: Record<string, (args: Value[], env: Env) => Value> = {
   DATETIME_FORMAT: ([v, format]) =>
     valid(dateOf(v)).format(format == null ? 'YYYY-MM-DDTHH:mm:ssZ' : text(format)),
   DATETIME_PARSE: ([v, format, locale], env) => dateParse(v, format, locale, env.now),
-  SET_LOCALE: ([v, locale]) => valid(dateOf(v)).clone().locale(text(locale)),
+  SET_LOCALE: ([v, locale]) => dateOf(v).clone().locale(text(locale)),
   SET_TIMEZONE: ([v, zone]) => setTimezone(v, zone),
   FROMNOW: ([v], env) => dateOf(v).from(dateOf(env.now), true),
   TONOW: ([v], env) => dateOf(v).to(dateOf(env.now), true),
   // A third argument is taken and not read.
   IS_BEFORE: ([a, b]) => dateOf(a).isBefore(dateOf(b)),
   IS_AFTER: ([a, b]) => dateOf(a).isAfter(dateOf(b)),
-  IS_SAME: ([a, b, unit]) => dateOf(a).clone().utc().isSame(dateOf(b), unitOf(unit, 'second')),
+  IS_SAME: ([a, b, unit]) => atHome(dateOf(a)).isSame(dateOf(b), unitOf(unit, 'second')),
   WORKDAY: ([v, count, off]) => workday(v, count, off),
   WORKDAY_DIFF: ([a, b, off]) => workdayDiff(a, b, off),
+
+  // A field of links or of several selects is one text here, not a list.
+  ARRAYJOIN: ([v, by]) =>
+    Array.isArray(v) ? v.map(toText).join(by == null ? ',' : toText(by)) : toText(v),
+  ARRAYFLATTEN: (args) => itemsOf(args),
+  ARRAYCOMPACT: ([v = null]) => itemsOf([v]).filter((x) => x !== null && x !== ''),
+  ARRAYUNIQUE: ([v = null]) => [...new Map(itemsOf([v]).map((x) => [plain(x), x])).values()],
+  ARRAYSLICE: ([v = null, from, to]) => slice(itemsOf([v]), from, to),
 }
 
-// Functions that read an argument unevaluated: one never reached, one that may
-// break without breaking them, or a list whose items they need.
-const LAZY = new Set([
-  'IF',
-  'SWITCH',
-  'ISERROR',
-  'COUNTA',
-  'COUNTALL',
-  'ARRAYJOIN',
-  'ARRAYUNIQUE',
-  'ARRAYCOMPACT',
-  'ARRAYFLATTEN',
-  'ARRAYSLICE',
-])
+// Functions that read an argument unevaluated: one never reached, or one that
+// may break without breaking them.
+const LAZY = new Set(['IF', 'SWITCH', 'ISERROR', 'COUNTA'])
 
 function attempt(node: Node | undefined, env: Env, c: Compiled): Value | FormulaError {
   try {
@@ -812,32 +830,6 @@ function attempt(node: Node | undefined, env: Env, c: Compiled): Value | Formula
   }
 }
 
-function itemsOf(node: Node | undefined, env: Env, c: Compiled): Value[] {
-  if (node === undefined) return []
-  if (node.kind === 'field') {
-    const items = env.items(c.refs.get(node.ref) ?? '')
-    if (items !== undefined) return items
-  }
-  if (node.kind !== 'call' || !node.name.startsWith('ARRAY') || node.name === 'ARRAYJOIN') {
-    return [run(node, env, c)]
-  }
-  const items = itemsOf(node.args[0], env, c)
-  switch (node.name) {
-    case 'ARRAYUNIQUE':
-      return [...new Map(items.map((v) => [plain(v), v])).values()]
-    case 'ARRAYCOMPACT':
-      return items.filter((v) => v !== null && v !== '')
-    case 'ARRAYSLICE': {
-      // Counted from 1, both ends in, and a negative one from the end.
-      const [from, to] = node.args.slice(1).map((arg) => num(run(arg, env, c)))
-      const start = from === undefined || from < 0 ? from : Math.max(0, from - 1)
-      return items.slice(start, to === undefined || to >= 0 ? to : items.length + to + 1)
-    }
-    default:
-      return items
-  }
-}
-
 function runLazy(node: Extract<Node, { kind: 'call' }>, env: Env, c: Compiled): Value {
   const { name, args } = node
   const at = (i: number): Value => {
@@ -845,11 +837,18 @@ function runLazy(node: Extract<Node, { kind: 'call' }>, env: Env, c: Compiled): 
     return arg === undefined ? null : run(arg, env, c)
   }
   switch (name) {
-    case 'IF':
-      return at(truthy(at(0)) ? 1 : 2)
+    case 'IF': {
+      const v = only(at(0))
+      if (moment.isMoment(v) && args[0]?.kind !== 'field') {
+        throw new FormulaError('a computed date is no condition')
+      }
+      return at(truthy(v) ? 1 : 2)
+    }
     case 'SWITCH': {
       // A broken value matches no pattern.
-      const value = attempt(args[0], env, c)
+      const v = attempt(args[0], env, c)
+      const value = v instanceof FormulaError ? v : only(v)
+      if (Array.isArray(value)) throw new FormulaError('a list matches no pattern')
       let i = 1
       for (; i + 1 < args.length; i += 2) if (at(i) === value) return at(i + 1)
       return at(i)
@@ -859,21 +858,11 @@ function runLazy(node: Extract<Node, { kind: 'call' }>, env: Env, c: Compiled): 
       return v instanceof FormulaError || (typeof v === 'number' && !Number.isFinite(v)) ? 1 : 0
     }
     case 'COUNTA':
-      return args.filter((arg) => {
-        const v = attempt(arg, env, c)
-        return v !== null && v !== ''
-      }).length
-    case 'COUNTALL':
-      args.forEach((_, i) => at(i))
-      return args.length
-    case 'ARRAYJOIN': {
-      const by = at(1)
-      return itemsOf(args[0], env, c)
-        .map(toText)
-        .join(by === null ? ', ' : toText(by))
-    }
+      return args
+        .flatMap<Value | FormulaError>((arg) => attempt(arg, env, c))
+        .filter((v) => v !== null && v !== '').length
     default:
-      return itemsOf(node, env, c).map(toText).join(', ')
+      throw new Error(`unimplemented formula function ${name}`)
   }
 }
 

@@ -24,6 +24,7 @@ import {
   evaluate,
   instantOf,
   toText,
+  zoneOf,
 } from './formula.ts'
 import type { Env, FValue, Value } from './formula.ts'
 import { fieldById, fieldByRef, optString, recordIn, tableById } from './store.ts'
@@ -75,37 +76,48 @@ function collaborator(world: World, ref: JsonValue | undefined): JsonValue | und
   return user === undefined ? undefined : { id: user.id, email: user.email, name: user.name }
 }
 
-function lookupValues(
+interface LookedUp {
+  linked: TableRow
+  target: FieldRow
+  records: RecordRow[]
+}
+
+function lookedUp(
   world: World,
   table: TableRow,
   rec: RecordRow,
   field: FieldRow,
-  depth: number,
-): JsonValue[] {
+): LookedUp | undefined {
   const link = fieldById(table, optString(field, 'recordLinkFieldId') ?? '')
-  if (link === undefined) return []
+  if (link === undefined) return undefined
   const linked = tableById(world, optString(link, 'linkedTableId') ?? '')
   const target =
     linked === undefined
       ? undefined
       : fieldById(linked, optString(field, 'fieldIdInLinkedTable') ?? '')
   const ids = rec.cells[link.id]
-  if (linked === undefined || target === undefined || !Array.isArray(ids)) return []
-  const out: JsonValue[] = []
-  for (const id of ids) {
-    const other = typeof id === 'string' ? recordIn(linked, id) : undefined
-    if (other === undefined) continue
-    const v = cellValue(world, linked, other, target, depth + 1)
-    if (Array.isArray(v)) out.push(...v.filter((x) => !isEmpty(x)))
-    else if (v !== undefined && !isEmpty(v)) out.push(v)
-  }
-  return out
+  if (linked === undefined || target === undefined) return undefined
+  const records = (Array.isArray(ids) ? ids : []).flatMap((id) =>
+    typeof id === 'string' ? (recordIn(linked, id) ?? []) : [],
+  )
+  return { linked, target, records }
 }
 
-// The text of a collaborator, an attachment, a barcode, a button, or an AI
-// cell's `value`, which Airtable's docs say a formula reads.
+// An empty cell is left out, except an unchecked box, which is null.
+function lookupValues(world: World, seen: LookedUp, depth: number): JsonValue[] {
+  const { linked, target, records } = seen
+  return records.flatMap<JsonValue>((other) => {
+    const v = cellValue(world, linked, other, target, depth + 1)
+    if (target.type === 'checkbox') return v ?? null
+    return (Array.isArray(v) ? v : [v ?? null]).filter((x) => !isEmpty(x))
+  })
+}
+
+// The text of a collaborator, a barcode, a button, or an AI cell's `value`,
+// which Airtable's docs say a formula reads, and an attachment as `name (url)`.
 function objectText(v: JsonObject): string {
-  for (const key of ['name', 'filename', 'text', 'label', 'value']) {
+  if (typeof v.filename === 'string') return `${v.filename} (${String(v.url)})`
+  for (const key of ['name', 'text', 'label', 'value']) {
     const s = v[key]
     if (typeof s === 'string') return s
   }
@@ -122,8 +134,8 @@ function primaryText(world: World, tableId: string, id: string, depth: number): 
   return toText(scalar(world, primary, cellValue(world, table, rec, primary, depth + 1), depth + 1))
 }
 
-// A cell as a formula sees it: arrays join with ", " (a link by its records'
-// primary values), a collaborator is its name, an attachment its filename.
+// A cell as one value, which is what a sort compares: arrays join with ", " (a
+// link by its records' primary values).
 export function scalar(
   world: World,
   field: FieldRow,
@@ -171,19 +183,35 @@ export function compileIn(table: TableRow, src: string): ReturnType<typeof compi
 
 const DATES = new Set(['date', 'dateTime', 'createdTime', 'lastModifiedTime'])
 
-// The types whose empty cell is BLANK(). An empty text, select, collaborator,
-// attachment or AI cell is "" on live Airtable (2026-12-22), and the other list
-// types are read alike; these are what its reference says of numbers and dates.
-const BLANK_WHEN_EMPTY = new Set([
-  ...DATES,
-  'number',
-  'currency',
-  'percent',
-  'rating',
-  'duration',
-  'checkbox',
-  'rollup',
-])
+// The types whose empty cell is BLANK(). Any other empty cell is "" (live
+// Airtable on 2026-12-23), so an empty date comes before every date.
+const NUMBERS = new Set(['number', 'currency', 'percent', 'duration', 'rollup', 'count'])
+
+// The types whose names a formula reads as one text, and through a lookup too.
+const NAMES = new Set(['singleSelect', 'multipleSelects', 'multipleRecordLinks'])
+
+function resultType(field: FieldRow): string | undefined {
+  const result = field.options?.result
+  return isObject(result) && typeof result.type === 'string' ? result.type : undefined
+}
+
+function csv(names: string[]): string {
+  return names.map((n) => (/[",\n]/.test(n) ? `"${n.replaceAll('"', '""')}"` : n)).join(', ')
+}
+
+function lookupInput(world: World, seen: LookedUp, depth: number): Value {
+  const { linked, target, records } = seen
+  if (NAMES.has(target.type)) {
+    return csv(itemTexts(world, target, lookupValues(world, seen, depth), depth))
+  }
+  const items = records.flatMap<Value>((other) => {
+    const v = formulaInput(world, linked, other, target, depth + 1)
+    if (target.type === 'checkbox') return v === true
+    return v === null || v === '' ? [] : v
+  })
+  if (items.length > 0) return items
+  return NUMBERS.has(resultType(target) ?? target.type) ? null : ''
+}
 
 // A field as a formula reads it. A formula field is evaluated rather than
 // rendered, so one that breaks breaks the formula reading it, unless ISERROR()
@@ -192,19 +220,23 @@ function formulaInput(
   world: World,
   table: TableRow,
   rec: RecordRow,
-  fieldId: string,
+  field: FieldRow,
   depth: number,
 ): Value {
-  const field = fieldById(table, fieldId)
-  if (field === undefined || depth > MAX_DEPTH) return null
+  if (depth > MAX_DEPTH) return null
   const src = field.type === 'formula' ? optString(field, 'formula') : undefined
   if (src !== undefined) return evaluate(compileIn(table, src), envOf(world, table, rec, depth))
+  if (field.type === 'multipleLookupValues') {
+    const seen = lookedUp(world, table, rec, field)
+    return seen === undefined ? '' : lookupInput(world, seen, depth)
+  }
   const cell = cellValue(world, table, rec, field, depth)
-  // A lookup of one number is that number, so {Price} * 2 works through a link.
-  if (Array.isArray(cell) && cell.length === 1 && typeof cell[0] === 'number') return cell[0]
+  if (Array.isArray(cell) && NAMES.has(field.type)) return csv(itemTexts(world, field, cell, depth))
   const v = scalar(world, field, cell, depth)
-  if (v === null) return BLANK_WHEN_EMPTY.has(field.type) ? null : ''
-  return DATES.has(field.type) ? dateOf(v) : v
+  if (v === null) return NUMBERS.has(field.type) ? null : ''
+  if (!DATES.has(field.type)) return v
+  const zone = field.type === 'dateTime' ? optString(field, 'timeZone') : undefined
+  return dateOf(v).tz(zoneOf(zone))
 }
 
 // What a formula reads of a record.
@@ -212,13 +244,21 @@ export function envOf(world: World, table: TableRow, rec: RecordRow, depth = 0):
   return {
     record: rec,
     now: world.now,
-    value: (id) => formulaInput(world, table, rec, id, depth + 1),
-    items: (id) => {
+    value: (id) => {
       const field = fieldById(table, id)
-      const v = field && cellValue(world, table, rec, field, depth + 1)
-      return field && Array.isArray(v) ? itemTexts(world, field, v, depth + 1) : undefined
+      return field === undefined ? null : formulaInput(world, table, rec, field, depth + 1)
     },
   }
+}
+
+// A formula's value as its field shows it. A checkbox value is 1 or 0, or
+// "true" or "false" where the field's result is text.
+function shown(v: Value, textual: boolean): JsonValue {
+  if (Array.isArray(v)) return v.map((x) => (x === null || x === '' ? null : shown(x, textual)))
+  if (typeof v === 'object' && v !== null) return v.isValid() ? toText(v) : { error: '#ERROR' }
+  if (typeof v === 'number' && !Number.isFinite(v)) return { specialValue: String(v) }
+  if (textual) return String(v)
+  return typeof v === 'boolean' ? Number(v) : v
 }
 
 function formulaValue(
@@ -232,9 +272,8 @@ function formulaValue(
   if (src === undefined) return undefined
   try {
     const v = evaluate(compileIn(table, src), envOf(world, table, rec, depth))
-    if (typeof v === 'number' && !Number.isFinite(v)) return { specialValue: String(v) }
-    if (v === null) return undefined
-    return typeof v === 'object' ? toText(v) : v
+    if (v === null || v === '') return undefined
+    return shown(v, resultType(field) === 'singleLineText')
   } catch (err: unknown) {
     if (
       err instanceof FormulaError ||
@@ -270,8 +309,10 @@ export function cellValue(
       const ids = rec.cells[optString(field, 'recordLinkFieldId') ?? '']
       return Array.isArray(ids) ? ids.length : 0
     }
-    case 'multipleLookupValues':
-      return lookupValues(world, table, rec, field, depth)
+    case 'multipleLookupValues': {
+      const seen = lookedUp(world, table, rec, field)
+      return seen === undefined ? undefined : lookupValues(world, seen, depth)
+    }
     case 'formula':
       return formulaValue(world, table, rec, field, depth)
     case 'singleCollaborator':

@@ -325,12 +325,16 @@ async function commentCounts(ctx: Ctx, ids: string[]): Promise<Map<string, numbe
   return out
 }
 
+function byId(a: RecordRow, b: RecordRow): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
 // The order live Airtable leaves a `sort`'s ties in, up or down and through a
-// view or not: the order the records were created in, never the row order a
-// view shows (2026-12-22).
+// view or not: by the second a record was created in, then by its id, never the
+// row order a view shows (2026-12-23).
 function byCreation(rows: readonly RecordRow[]): RecordRow[] {
   return [...rows].sort(
-    (a, b) => Date.parse(a.createdTime) - Date.parse(b.createdTime) || a.seq - b.seq,
+    (a, b) => Date.parse(a.createdTime) - Date.parse(b.createdTime) || byId(a, b),
   )
 }
 
@@ -387,8 +391,9 @@ function keep(ctx: Ctx, table: TableRow, listing: Listing): string {
 // A page holds min(pageSize, 100, the fixture's pageCap) records. A later page
 // goes on with the listing the first request made and reads only its own
 // pageSize, returnFieldsByFieldId and recordMetadata, though every parameter
-// is still checked. Records deleted since the first page are passed over, and
-// ones created since are not in it, which was not measured.
+// is still checked. A record deleted since leaves its page one short, one that
+// no longer passes the filter stays, and one created since is not in it (live
+// Airtable on 2026-12-23).
 async function listPage(ctx: Ctx, world: World, table: TableRow, p: ListParams): Promise<Reply> {
   const asked = p.pageSize ?? MAX_PAGE_SIZE
   if (asked < 0 || asked > MAX_PAGE_SIZE) return refuse(badPageSize())
@@ -416,10 +421,7 @@ async function listPage(ctx: Ctx, world: World, table: TableRow, p: ListParams):
       : compileFilter(table, p.filterByFormula)
   const fresh = (): Listing => {
     const viewFilter = view?.filter ? compileIn(table, view.filter) : null
-    let rows: RecordRow[] =
-      view === undefined
-        ? [...table.records].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-        : table.records
+    let rows: RecordRow[] = view === undefined ? [...table.records].sort(byId) : table.records
     if (viewFilter !== null) rows = rows.filter((r) => passes(world, table, r, viewFilter))
     if (formula !== null) rows = rows.filter((r) => passes(world, table, r, formula))
     if (keys.length > 0) {
@@ -429,8 +431,10 @@ async function listPage(ctx: Ctx, world: World, table: TableRow, p: ListParams):
   }
   const listing = held ?? fresh()
   const byRecordId = new Map(table.records.map((r) => [r.id, r]))
-  const left = listing.ids.slice(held?.start ?? 0).flatMap((id) => byRecordId.get(id) ?? [])
-  const page = left.slice(0, Math.min(asked, world.pageCap))
+  const start = held?.start ?? 0
+  const stop = start + Math.min(asked, world.pageCap)
+  const slice = listing.ids.slice(start, stop)
+  const page = slice.flatMap((id) => byRecordId.get(id) ?? [])
   const counts = p.commentCount
     ? await commentCounts(
         ctx,
@@ -445,9 +449,9 @@ async function listPage(ctx: Ctx, world: World, table: TableRow, p: ListParams):
       : { ...head, commentCount: counts.get(rec.id) ?? 0, fields }
   })
   const body: JsonObject = { records }
-  const last = page.at(-1)
-  if (last !== undefined && page.length < left.length) {
-    body.offset = `${keep(ctx, table, listing)}/${last.id}`
+  const last = slice.at(-1)
+  if (last !== undefined && stop < listing.ids.length) {
+    body.offset = `${keep(ctx, table, listing)}/${last}`
   }
   return ok(body)
 }

@@ -539,3 +539,201 @@ REGEX_REPLACE("abc","","-") => -a-b-c-
 DATETIME_FORMAT(SET_LOCALE("2026-07-10","fr"),"MMMM") => juillet
 DATETIME_FORMAT(SET_TIMEZONE("1900-06-01T12:00:00Z","Europe/Paris"),"HH:mm Z") => 12:09 +00:09
 `
+
+// The records those of LIVE_FIELD_FORMULAS were asked of, in its order: every
+// kind of cell filled, empty, holding a comma or quotes, and looked up.
+export const LIVE_ITEMS = [
+  {
+    Name: 'full',
+    Due: '2026-07-02',
+    When: '2026-07-02T09:30:00.000Z',
+    'When NY': '2026-07-02T09:30:00.000Z',
+    Num: 5,
+    Done: true,
+    Stars: 3,
+    Status: 'Open',
+    Tags: ['red', 'blue'],
+    Release: ['A'],
+    Att: 'w3c_home.png',
+  },
+  { Name: 'zero', Due: '2026-06-01', Num: 0, Tags: ['a, b'], Release: ['A', 'B'] },
+  {
+    Name: 'late',
+    When: '2026-07-02T02:00:00.000Z',
+    'When NY': '2026-07-02T02:00:00.000Z',
+    Num: -2,
+    Status: 'Done',
+    Tags: ['blue'],
+    Release: ['A', 'x "q" y', 'C'],
+  },
+  { Name: 'quoted', Due: '2026-07-03', Release: ['x "q" y'] },
+  { Name: 'other', Num: 7.5, Release: ['C'] },
+  { Name: 'empty' },
+]
+
+export const LIVE_RELEASES = [
+  { Name: 'A', Date: '2026-07-02', Size: 7, Kind: 'big', Labels: ['p', 'q, r'], Ok: true },
+  { Name: 'B', Date: '2026-08-01', Size: 3, Kind: 'big' },
+  { Name: 'x "q" y', Size: 0 },
+  { Name: 'C' },
+]
+
+// The same on 2026-12-23 of formulas that name a field, in a base made for it:
+// the answer for each of LIVE_ITEMS in turn.
+export const LIVE_FIELD_FORMULAS = String.raw`
+{Due}<="2026-07-02" => FALSE | TRUE | TRUE | FALSE | TRUE | TRUE
+{Due}<"2026-07-02" => FALSE | TRUE | TRUE | FALSE | TRUE | TRUE
+{Due}<TODAY() => TRUE | TRUE | TRUE | TRUE | TRUE | TRUE
+{Due}>TODAY() => FALSE | FALSE | FALSE | FALSE | FALSE | FALSE
+{Due}!=BLANK() => TRUE | TRUE | TRUE | TRUE | TRUE | TRUE
+{Due}!="" => TRUE | TRUE | FALSE | TRUE | FALSE | FALSE
+IS_BEFORE({Due},"2026-07-02") => FALSE | TRUE | FALSE | FALSE | FALSE | FALSE
+IS_AFTER({Due},"2026-06-15") => TRUE | FALSE | FALSE | TRUE | FALSE | FALSE
+IS_SAME({Due},"2026-07-02") => TRUE | FALSE | FALSE | FALSE | FALSE | FALSE
+IS_SAME({Due},"2026-07-02","day") => TRUE | FALSE | FALSE | FALSE | FALSE | FALSE
+DATETIME_DIFF({Due},"2026-07-01","days") => 1 | -30 | #ERROR | 2 | #ERROR | #ERROR
+DATEADD({Due},1,"days") => 2026-07-03T00:00:00.000Z | 2026-06-02T00:00:00.000Z | null | 2026-07-04T00:00:00.000Z | null | null
+DATETIME_FORMAT({When NY},"HH:mm") => 05:30 | #ERROR | 22:00 | #ERROR | #ERROR | #ERROR
+{Done}!=BLANK() => TRUE | TRUE | TRUE | TRUE | TRUE | TRUE
+{Release} => A | A, B | A, "x ""q"" y", C | "x ""q"" y" | C | 
+LEN({Release}) => 1 | 4 | 17 | 11 | 1 | 0
+ARRAYJOIN({Release},"/") => A | A, B | A, "x ""q"" y", C | "x ""q"" y" | C | 
+{Release size} => 7 | 73 | 70 | 0 |  | 
+{Release size}>5 => TRUE | #ERROR | #ERROR | FALSE | FALSE | FALSE
+{Release size}<5 => FALSE | #ERROR | #ERROR | TRUE | TRUE | TRUE
+SUM({Release size}) => 7 | 10 | 7 | 0 | 0 | 0
+MAX({Release size}) => 7 | 7 | 7 | 0 | 0 | 0
+AVERAGE({Release size}) => 7 | 5 | 3.5 | 0 | #ERROR | #ERROR
+{Release size}!=BLANK() => TRUE | TRUE | TRUE | TRUE | FALSE | FALSE
+COUNTA({Release size}) => 1 | 2 | 2 | 1 | 0 | 0
+COUNT({Release size}) => 1 | 2 | 2 | 1 | 0 | 0
+COUNTALL({Release size}) => 1 | 2 | 2 | 1 | 1 | 1
+NOT({Release size}) => FALSE | FALSE | FALSE | FALSE | TRUE | TRUE
+LEN({Release size}) => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | #ERROR
+{Release date} => 2026-07-02T00:00:00.000Z | 2026-07-02T00:00:00.000Z2026-08-01T00:00:00.000Z | 2026-07-02T00:00:00.000Z |  |  | 
+{Release date}="2026-07-02" => FALSE | FALSE | FALSE | FALSE | FALSE | FALSE
+{Release date}="2026-07-02T00:00:00.000Z" => TRUE | FALSE | TRUE | FALSE | FALSE | FALSE
+IS_SAME({Release date},"2026-07-02") => TRUE | #ERROR | TRUE | FALSE | FALSE | FALSE
+DATETIME_FORMAT({Release date},"YYYY-MM-DD") => 2026-07-02 | #ERROR | 2026-07-02 | #ERROR | #ERROR | #ERROR
+YEAR({Release date}) => 2026 | #ERROR | 2026 | #ERROR | #ERROR | #ERROR
+{Release date}<TODAY() => TRUE | #ERROR | TRUE | TRUE | TRUE | TRUE
+DATEADD({Release date},1,"days") => 2026-07-03T00:00:00.000Z | #ERROR | 2026-07-03T00:00:00.000Z | null | null | null
+ARRAYJOIN({Release date},"/") => 2026-07-02T00:00:00.000Z | 2026-07-02T00:00:00.000Z/2026-08-01T00:00:00.000Z | 2026-07-02T00:00:00.000Z |  |  | 
+{Tags} => red, blue | "a, b" | blue |  |  | 
+LEN({Tags}) => 9 | 6 | 4 | 0 | 0 | 0
+ARRAYJOIN({Tags},"/") => red, blue | "a, b" | blue |  |  | 
+ARRAYJOIN({Tags}) => red, blue | "a, b" | blue |  |  | 
+ARRAYUNIQUE({Tags}) => red, blue | "a, b" | blue |  |  | 
+ARRAYCOMPACT({Tags}) => red, blue | "a, b" | blue |  |  | 
+ARRAYJOIN(ARRAYSLICE({Tags},1,1),"/") => red, blue | "a, b" | blue |  |  | 
+LEN(ARRAYJOIN({Tags},"")) => 9 | 6 | 4 | 0 | 0 | 0
+{Stars}!=BLANK() => TRUE | TRUE | TRUE | TRUE | TRUE | TRUE
+{When}!=BLANK() => TRUE | TRUE | TRUE | TRUE | TRUE | TRUE
+HOUR({When NY}) => 5 | #ERROR | 22 | #ERROR | #ERROR | #ERROR
+DAY({When NY}) => 2 | #ERROR | 1 | #ERROR | #ERROR | #ERROR
+DATESTR({When NY}) => 2026-07-02 | #ERROR | 2026-07-01 | #ERROR | #ERROR | #ERROR
+WEEKDAY({When NY}) => 4 | #ERROR | 3 | #ERROR | #ERROR | #ERROR
+DATETIME_FORMAT({When NY},"YYYY-MM-DD HH:mm Z z") => 2026-07-02 05:30 -04:00 EDT | #ERROR | 2026-07-01 22:00 -04:00 EDT | #ERROR | #ERROR | #ERROR
+IS_SAME({When NY},"2026-07-01","day") => FALSE | FALSE | FALSE | FALSE | FALSE | FALSE
+IS_SAME({When NY},{When},"day") => TRUE | FALSE | TRUE | FALSE | FALSE | FALSE
+DATEADD({When NY},1,"days") => 2026-07-03T09:30:00.000Z | null | 2026-07-03T02:00:00.000Z | null | null | null
+DATETIME_FORMAT(DATEADD({When NY},1,"days"),"HH:mm") => 05:30 | #ERROR | 22:00 | #ERROR | #ERROR | #ERROR
+DATETIME_DIFF({When NY},"2026-07-02","hours") => 9 | #ERROR | 2 | #ERROR | #ERROR | #ERROR
+TIMESTR({When NY}) => 05:30:00 | #ERROR | 22:00:00 | #ERROR | #ERROR | #ERROR
+DATEADD({Due},1,"days")&"x" => 2026-07-03T00:00:00.000Zx | 2026-06-02T00:00:00.000Zx | nullx | 2026-07-04T00:00:00.000Zx | nullx | nullx
+DATEADD("x",1,"days") => null | null | null | null | null | null
+DATEADD("",1,"days") => null | null | null | null | null | null
+IS_AFTER({Due},{When}) => FALSE | FALSE | FALSE | FALSE | FALSE | FALSE
+IS_SAME({Due},{When}) => FALSE | FALSE | FALSE | FALSE | FALSE | FALSE
+DATETIME_DIFF(TODAY(),{Due},"days")>0 => TRUE | TRUE | FALSE | TRUE | FALSE | FALSE
+IF({Due}<TODAY(),"late","ok") => late | late | late | late | late | late
+IF(AND({Due},{Due}<TODAY()),"late","ok") => late | late | ok | late | ok | ok
+LEN({Due}) => 24 | 24 | 0 | 24 | 0 | 0
+{Release name} => A | AB | Ax "q" yC | x "q" y | C | 
+ARRAYJOIN({Release name}) => A | A,B | A,x "q" y,C | x "q" y | C | 
+FIND("A",{Release name}) => 1 | 0 | 0 | 0 | 0 | 
+LEN({Release name}) => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | 0
+LOWER({Release name}) => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | 
+COUNTA({Release name}) => 1 | 2 | 3 | 1 | 1 | 0
+ARRAYJOIN(ARRAYUNIQUE({Release kind}),"/") => big | big, big | big |  |  | 
+ARRAYUNIQUE({Release kind}) => big | big, big | big |  |  | 
+ARRAYUNIQUE({Release kind})="big" => TRUE | FALSE | TRUE | FALSE | FALSE | FALSE
+LEN(ARRAYUNIQUE({Release kind})) => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | #ERROR
+{Release labels} => p, "q, r" | p, "q, r" | p, "q, r" |  |  | 
+ARRAYJOIN({Release labels},"/") => p, "q, r" | p, "q, r" | p, "q, r" |  |  | 
+{Release ok} => TRUE | TRUEFALSE | TRUEFALSEFALSE | FALSE | FALSE | 
+{Release ok}=1 => TRUE | FALSE | FALSE | FALSE | FALSE | FALSE
+COUNTA({Release ok}) => 1 | 2 | 3 | 1 | 1 | 0
+ARRAYJOIN({Release ok},"/") => TRUE | TRUE/FALSE | TRUE/FALSE/FALSE | FALSE | FALSE | 
+ARRAYCOMPACT({Release size}) => 7 | 73 | 70 | 0 |  | 
+ARRAYFLATTEN({Release size}) => 7 | 73 | 70 | 0 |  | 
+SUM(ARRAYCOMPACT({Release size})) => 7 | 10 | 7 | 0 | 0 | 0
+COUNTALL({Release size},1) => 2 | 3 | 3 | 2 | 2 | 2
+{Release size}="7, 3" => FALSE | FALSE | FALSE | FALSE | FALSE | FALSE
+{Release size}!=7 => FALSE | #ERROR | #ERROR | TRUE | TRUE | TRUE
+{Release size}&"x" => 7x | 73x | 70x | 0x | x | x
+"x"&{Release size} => x7 | x73 | x70 | x0 | x | x
+CONCATENATE({Release size},"x") => 7x | 73x | 70x | 0x | x | x
+MIN({Release size}) => 7 | 3 | 0 | 0 | 0 | 0
+VALUE({Release size}) => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | #ERROR
+-{Release size} => #ERROR | #ERROR | #ERROR | #ERROR | 0 | 0
+AND({Release size},1) => TRUE | TRUE | FALSE | FALSE | FALSE | FALSE
+T({Release size}) =>  |  |  |  |  | 
+SWITCH({Release size},7,"seven","other") => seven | #ERROR | #ERROR | other | other | other
+LEFT({Att},14) => w3c_home.png ( |  |  |  |  | 
+RIGHT({Att},1) => ) |  |  |  |  | 
+IS_BEFORE({Due},{Release date}) => FALSE | #ERROR | FALSE | FALSE | FALSE | FALSE
+{Due}={Release date} => TRUE | FALSE | FALSE | FALSE | TRUE | TRUE
+DATETIME_DIFF({Due},{Release date},"days") => 0 | #ERROR | #ERROR | #ERROR | #ERROR | #ERROR
+SET_TIMEZONE({Due},"America/New_York") => 2026-07-02T00:00:00.000Z | 2026-06-01T00:00:00.000Z | null | 2026-07-03T00:00:00.000Z | null | null
+FROMNOW({Due})="" => FALSE | FALSE | FALSE | FALSE | FALSE | FALSE
+ISERROR(DATEADD({Due},1,"days")) => 0 | 0 | 0 | 0 | 0 | 0
+DATEADD({Due},1,"days")=BLANK() => FALSE | FALSE | FALSE | FALSE | FALSE | FALSE
+SET_TIMEZONE("x","America/New_York") => null | null | null | null | null | null
+SET_LOCALE("x","fr") => null | null | null | null | null | null
+{Tags}&"x" => red, bluex | "a, b"x | bluex | x | x | x
+SUBSTITUTE({Tags},"red","z") => z, blue | "a, b" | blue |  |  | 
+ARRAYJOIN({Tags},{Tags}) => red, blue | "a, b" | blue |  |  | 
+ARRAYFLATTEN({Tags}) => red, blue | "a, b" | blue |  |  | 
+ARRAYSLICE({Tags},1,1) => red, blue | "a, b" | blue |  |  | 
+{Stars}*2 => 6 | #ERROR | #ERROR | #ERROR | #ERROR | #ERROR
+{Done}*2 => 2 | #ERROR | #ERROR | #ERROR | #ERROR | #ERROR
+FIND("q",{Release name}) => 0 | 0 | 0 | 0 | 0 | 
+FIND("B",{Release name}) => 0 | 2 | 0 | 0 | 0 | 
+FIND("C",{Release name}) => 0 | 0 | 3 | 0 | 1 | 
+SEARCH("A",{Release name}) => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | 0
+SEARCH("q",{Release name}) => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | 0
+SEARCH("B",{Release name}&"") => 0 | 2 | 0 | 0 | 0 | 0
+REGEX_MATCH({Release name},"A") => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | FALSE
+SUBSTITUTE({Release name},"A","z") => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | 
+LEFT({Release name},1) => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | 
+TRIM({Release name}) => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | 
+DATETIME_FORMAT(DATEADD({When NY},6,"months"),"HH:mm Z") => 05:30 -05:00 | #ERROR | 22:00 -05:00 | #ERROR | #ERROR | #ERROR
+DATETIME_FORMAT({When NY},"HH:mm Z") => 05:30 -04:00 | #ERROR | 22:00 -04:00 | #ERROR | #ERROR | #ERROR
+LOWER({Release name})="a" => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | FALSE
+SEARCH("2026",{Release date}) => #ERROR | #ERROR | #ERROR | 0 | 0 | 0
+SEARCH("7",{Release size}) => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | #ERROR
+XOR({Release size},1) => FALSE | TRUE | FALSE | TRUE | TRUE | TRUE
+AND({Release ok}) => TRUE | FALSE | FALSE | FALSE | FALSE | FALSE
+NOT({Release ok}) => FALSE | FALSE | FALSE | FALSE | FALSE | TRUE
+ARRAYJOIN({Release kind},"/") => big | big, big | big |  |  | 
+CONCATENATE({Release name}) => A | AB | Ax "q" yC | x "q" y | C | 
+IS_SAME({When NY},"2026-07-02","day") => FALSE | FALSE | TRUE | FALSE | FALSE | FALSE
+SUM({Release ok}) => 1 | 1 | 1 | 0 | 0 | 0
+SUM({Num},{Release size}) => 12 | 10 | 5 | 0 | 7.5 | 0
+MAX({Num},{Release size}) => 7 | 7 | 7 | 0 | 7.5 | 0
+{Due}="2026-07-02" => FALSE | FALSE | FALSE | FALSE | FALSE | FALSE
+{Num}!=BLANK() => TRUE | TRUE | TRUE | FALSE | TRUE | FALSE
+{Num}*2 => 10 | 0 | -4 | 0 | 15 | 0
+IF({Due},1,2) => 1 | 1 | 2 | 1 | 2 | 2
+{Done}&"x" => TRUEx | x | x | x | x | x
+COUNTA({Tags}) => 1 | 1 | 1 | 0 | 0 | 0
+FIND("blue",{Tags}) => 6 | 0 | 1 |  |  | 
+YEAR({Due}) => 2026 | 2026 | #ERROR | 2026 | #ERROR | #ERROR
+{Release kind}="big" => TRUE | FALSE | TRUE | FALSE | FALSE | FALSE
+ROUND({Release size}) => 7 | #ERROR | #ERROR | 0 | #ERROR | #ERROR
+{Release size}={Release size} => TRUE | TRUE | TRUE | TRUE | TRUE | TRUE
+IF(DATEADD({Due},1,"days"),1,2) => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | #ERROR
+IF(TODAY(),1,2) => #ERROR | #ERROR | #ERROR | #ERROR | #ERROR | #ERROR
+IF({When},1,2) => 1 | 2 | 1 | 2 | 2 | 2
+`

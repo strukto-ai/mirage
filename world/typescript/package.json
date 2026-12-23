@@ -59,6 +59,7 @@
     "moment": "2.31.0",
     "nodemailer": "^10.1.4",
     "oxfmt": "^0.71.0",
+    "moment-timezone": "^0.6.6",
     "re2js": "^2.9.0",
     "smtp-server": "^3.19.4",
     "tsx": "^4.20.0",

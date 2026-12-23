@@ -21,7 +21,12 @@ import { ANNOUNCE_RE, loadFixture, start, writeFixture } from '../../engine/inde
 import type { JsonValue } from '../../engine/index.ts'
 import { airtableSim } from './sim.ts'
 import { compile, evaluate, toText } from './formula.ts'
-import { LIVE_FORMULAS } from './selftest_formulas.ts'
+import {
+  LIVE_FIELD_FORMULAS,
+  LIVE_FORMULAS,
+  LIVE_ITEMS,
+  LIVE_RELEASES,
+} from './selftest_formulas.ts'
 import { mintedId as NEW } from './writes.ts'
 import { PACKAGE, TSX, fixtures, serveArgv } from '../../paths.ts'
 
@@ -991,7 +996,8 @@ async function formulas(origin: string): Promise<void> {
     ["{Owner} = 'Ada Park'", [1, 4, 8]],
     ["{Tags} = 'backend, infra'", [1, 4]],
     ["{Release} = 'v1.0'", [1, 3, 7]],
-    ["SEARCH('2026-06', {Release date})", [1, 3, 7]],
+    ["SEARCH('2026-06', {Release date})", []],
+    ["SEARCH('2026-06', {Release date} & '')", [1, 3, 7]],
     ["{Due} = '2026-06-15T00:00:00.000Z'", [1]],
     ["{Due} = '2026-06-15'", []],
     ["FIND('T00:00:00.000Z', {Due} & '')", [1, 2, 3, 4, 7]],
@@ -1033,19 +1039,21 @@ async function formulas(origin: string): Promise<void> {
     ['0 / 0', []],
     ['LEN({Priority})', []],
     ['LEN({Priority} & "")', [1, 2, 3, 4, 5, 6, 7, 8, 10]],
-    // Live, BLANK() < TODAY() is an error; that an empty date is blank is from Airtable's reference.
-    ['{Due} < "2026-07-01"', [1, 3, 7]],
-    ['{Due} < DATETIME_PARSE("2026-07-02")', [1, 2, 3, 7]],
+    // An empty date is "", which comes before every date.
+    ['{Due} < "2026-07-01"', [1, 3, 5, 6, 7, 8, 9, 10]],
+    ['{Due} < DATETIME_PARSE("2026-07-02")', [1, 2, 3, 5, 6, 7, 8, 9, 10]],
+    ['AND({Due}, {Due} < "2026-07-01")', [1, 3, 7]],
     ['IS_BEFORE({Due}, "2026-07-01")', [1, 3, 7]],
     ['{Due} = BLANK()', [5, 6, 8, 9, 10]],
-    ['{Due} != BLANK()', [1, 2, 3, 4, 7]],
+    ['{Due} != BLANK()', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
+    ['{Due} != ""', [1, 2, 3, 4, 7]],
     ['ISERROR({Due} < BLANK())', [1, 2, 3, 4, 7]],
     // An empty select is "", which is equal to BLANK() and unequal to it.
     ['{Status} = BLANK()', [9]],
     ['{Status} != ""', [1, 2, 3, 4, 5, 6, 7, 8, 10]],
     ['{Status} != BLANK()', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]],
     ['LEN({Status}) = 0', [9]],
-    ['ARRAYJOIN({Tags}, "/") = "backend/infra"', [1, 4]],
+    ['ARRAYJOIN({Tags}, "/") = "backend, infra"', [1, 4]],
     ['={Priority} = 5', [1, 8]],
     ['IF({Due}, MONTH({Due}) = 7, FALSE())', [2]],
     ['DATESTR({Due}) = "2026-07-01"', [2]],
@@ -1223,8 +1231,7 @@ function liveFormulas(): void {
   const env = {
     record: { id: F(1), createdTime: now, modifiedTime: '2026-12-23T00:00:00.000Z' },
     now,
-    value: () => 'b, a, b',
-    items: () => ['b', '', 'a', 'b'],
+    value: () => ['b', '', 'a', 'b'],
   }
   // Not asked of live Airtable: what its reference says of a list, the world's
   // clock, and what is too large to answer.
@@ -1254,13 +1261,194 @@ function liveFormulas(): void {
   }
 }
 
+// A base as LIVE_FIELD_FORMULAS was asked of, `formulas` its last fields.
+function liveBase(formulas: Json[]): JsonValue {
+  const id = (kind: string, n: number): string => `${kind}Live${String(n).padStart(10, '0')}`
+  const release = (name: string): number => LIVE_RELEASES.findIndex((r) => r.Name === name)
+  const field = (n: number, name: string, type: string, options?: Json): Json => ({
+    id: id('fld', n),
+    name,
+    type,
+    ...(options && { options }),
+  })
+  const choices = (...names: string[]): Json => ({
+    choices: names.map((name, i) => ({ id: id('sel', i), name })),
+  })
+  const lookup = (n: number, name: string, target: number): Json =>
+    field(n, name, 'multipleLookupValues', {
+      recordLinkFieldId: id('fld', 10),
+      fieldIdInLinkedTable: id('fld', target),
+    })
+  const items: Json[] = LIVE_ITEMS.map(({ Release, Att, ...cells }, i) => ({
+    id: id('rec', i),
+    createdTime: '2026-07-01T00:00:00.000Z',
+    fields: {
+      ...cells,
+      ...(Release && { Release: Release.map((name) => id('rec', 90 + release(name))) }),
+      ...(Att && { Att: [{ id: id('att', 0), url: `https://example.com/${Att}`, filename: Att }] }),
+    },
+  }))
+  const releases: Json[] = LIVE_RELEASES.map((cells, i) => ({
+    id: id('rec', 90 + i),
+    createdTime: '2026-07-01T00:00:00.000Z',
+    fields: {
+      ...cells,
+      Items: LIVE_ITEMS.flatMap((item, n) =>
+        item.Release?.includes(cells.Name) ? [id('rec', n)] : [],
+      ),
+    },
+  }))
+  const tables = [
+    {
+      id: id('tbl', 0),
+      name: 'Items',
+      primaryFieldId: id('fld', 0),
+      fields: [
+        field(0, 'Name', 'singleLineText'),
+        field(1, 'Due', 'date'),
+        field(2, 'When', 'dateTime', { timeZone: 'utc' }),
+        field(3, 'When NY', 'dateTime', { timeZone: 'America/New_York' }),
+        field(4, 'Num', 'number'),
+        field(5, 'Done', 'checkbox'),
+        field(6, 'Stars', 'rating', { max: 5 }),
+        field(7, 'Status', 'singleSelect', choices('Open', 'Done')),
+        field(8, 'Tags', 'multipleSelects', choices('red', 'blue', 'a, b')),
+        field(9, 'Att', 'multipleAttachments'),
+        field(10, 'Release', 'multipleRecordLinks', {
+          linkedTableId: id('tbl', 1),
+          inverseLinkFieldId: id('fld', 26),
+        }),
+        lookup(11, 'Release name', 20),
+        lookup(12, 'Release date', 21),
+        lookup(13, 'Release size', 22),
+        lookup(14, 'Release kind', 23),
+        lookup(15, 'Release labels', 24),
+        lookup(16, 'Release ok', 25),
+        ...formulas.map((options, i) => field(100 + i, `X${String(i)}`, 'formula', options)),
+      ],
+      records: items,
+    },
+    {
+      id: id('tbl', 1),
+      name: 'Releases',
+      primaryFieldId: id('fld', 20),
+      fields: [
+        field(20, 'Name', 'singleLineText'),
+        field(21, 'Date', 'date'),
+        field(22, 'Size', 'number'),
+        field(23, 'Kind', 'singleSelect', choices('big')),
+        field(24, 'Labels', 'multipleSelects', choices('p', 'q, r')),
+        field(25, 'Ok', 'checkbox'),
+        field(26, 'Items', 'multipleRecordLinks', {
+          linkedTableId: id('tbl', 0),
+          inverseLinkFieldId: id('fld', 10),
+        }),
+      ],
+      records: releases,
+    },
+  ]
+  return {
+    users: [{ id: ADA, email: 'ada@example.com', name: 'Ada' }],
+    tokens: [{ token: FULL, userId: ADA }],
+    bases: [{ id: ROADMAP, name: 'Live', permissionLevel: 'create', tables }],
+  }
+}
+
+async function liveFields(): Promise<void> {
+  const asked = LIVE_FIELD_FORMULAS.trim()
+    .split('\n')
+    .map((line) => line.split(/ => ?/))
+  const text = { type: 'singleLineText' }
+  const number = { type: 'number' }
+  const nan = { specialValue: 'NaN' }
+  // How a formula's own field shows its value, for `full` and `empty`.
+  const shows: Array<[string, Json, JsonValue | undefined, JsonValue | undefined]> = [
+    ['{Num} > 1', number, 1, 0],
+    ['{Done}', text, 'true', undefined],
+    ['IF({Num} > 1, TRUE(), "no")', text, 'true', 'no'],
+    ['YEAR({Due})', number, 2026, nan],
+    [
+      'DATEADD({Due}, 1, "days")',
+      { type: 'date' },
+      '2026-07-03T00:00:00.000Z',
+      { error: '#ERROR' },
+    ],
+    ['LEN({Num})', number, { error: '#ERROR!' }, { error: '#ERROR!' }],
+    ['{Release size}', number, [7], undefined],
+    ['ARRAYCOMPACT({Release size})', text, ['7'], undefined],
+    ['{Release ok}', text, ['true'], undefined],
+    ['ARRAYUNIQUE({Release kind})', text, ['big'], [null]],
+  ]
+  const sim = await start(airtableSim, { fixtureRoot: FIXTURES })
+  try {
+    const items = `${sim.endpoint}/v0/${ROADMAP}/Items`
+    const formulas = [
+      ...asked.map(([f = '']) => ({ formula: `IF(ISERROR(${f}), "#ERROR", (${f}) & "")` })),
+      ...shows.map(([formula, result]) => ({ formula, result })),
+    ]
+    const made = await http(`${sim.endpoint}/reset`, {
+      method: 'POST',
+      json: { world: { tables: liveBase(formulas) } },
+      token: null,
+    })
+    eq(
+      'the live base is served',
+      [made.status, made.status === 200 ? null : made.body],
+      [200, null],
+    )
+    const all = await listAll(items)
+    const named = (rows: JsonValue[]): JsonValue[] => rows.map((r) => fieldsOf(r).Name ?? null)
+    for (const [i, [formula = '', want = '']] of asked.entries()) {
+      const got = all.records.map((r) => fieldsOf(r)[`X${String(i)}`] ?? '')
+      eq(`live ${formula}`, got.join(' | ').trim(), want.trim())
+    }
+    for (const [i, [formula, , full, empty]] of shows.entries()) {
+      const at = `X${String(asked.length + i)}`
+      const got = [all.records[0], all.records.at(-1)].map((r) => fieldsOf(r)[at] ?? null)
+      eq(`a field shows ${formula}`, got, [full ?? null, empty ?? null])
+    }
+    eq('an unchecked box looks up as null', fieldsOf(all.records[1])['Release ok'], [true, null])
+    // A list passes a filter whatever it holds.
+    const filters: Array<[string, string[]]> = [
+      ['{Release ok}', ['full', 'zero', 'late', 'quoted', 'other']],
+      ['{Release size}', ['full', 'zero', 'late', 'quoted']],
+      ['ARRAYUNIQUE({Release size})', ['full', 'zero', 'late', 'quoted', 'other', 'empty']],
+      ['{Release name} = "A"', ['full']],
+      ['FIND("A", {Release name})', ['full']],
+      ['AND({Due} < TODAY(), {Status} != "Done")', ['full', 'zero', 'quoted', 'other', 'empty']],
+      ['{Done} = 0', ['zero', 'late', 'quoted', 'other', 'empty']],
+    ]
+    for (const [formula, want] of filters) {
+      eq(
+        `live filter ${formula}`,
+        named((await listAll(items, [['filterByFormula', formula]])).records),
+        want,
+      )
+    }
+    const sorts: Array<[string, string[]]> = [
+      ['Release', ['empty', 'full', 'zero', 'late', 'other', 'quoted']],
+      ['Release size', ['other', 'empty', 'quoted', 'full', 'late', 'zero']],
+      ['Num', ['quoted', 'empty', 'late', 'zero', 'full', 'other']],
+    ]
+    for (const [name, want] of sorts) {
+      eq(
+        `live sort ${name}`,
+        named((await listAll(items, [['sort[0][field]', name]])).records),
+        want,
+      )
+    }
+  } finally {
+    await sim.close()
+  }
+}
+
 async function formulaFields(): Promise<void> {
   const nan = { specialValue: 'NaN' }
   const broken = { error: '#ERROR!' }
   const cases: Array<[string, JsonValue | undefined]> = [
     ['1 + 2 * 3', 7],
     ['"a" & 1', 'a1'],
-    ['1 = 1', true],
+    ['1 = 1', 1],
     ['BLANK()', undefined],
     ['"" & BLANK()', undefined],
     ['DATEADD("2026-01-01", 1, "day")', '2026-01-02T00:00:00.000Z'],
@@ -2020,14 +2208,14 @@ async function writes(origin: string): Promise<void> {
     records: Array.from({ length: 10 }, () => ({ fields: { Name: 'Tied' } })),
   })
   eq(
-    'records of one batch that a sort leaves tied come in the order they were sent',
+    'records of one batch that a sort leaves tied come in id order',
     (
       await listAll(features, [
         ['filterByFormula', "{Name} = 'Tied'"],
         ['sort[0][field]', 'Name'],
       ])
     ).ids,
-    ids(list(obj(batch.body).records)),
+    ids(list(obj(batch.body).records)).sort(),
   )
   await expect(
     'malformed JSON on a write',
@@ -2451,4 +2639,5 @@ try {
 await announce()
 liveFormulas()
 await formulaFields()
+await liveFields()
 process.stdout.write(`airtable selftest: ${String(checks)} checks passed\n`)

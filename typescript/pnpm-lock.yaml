@@ -523,6 +523,9 @@ importers:
       moment:
         specifier: 2.31.0
         version: 2.31.0
+      moment-timezone:
+        specifier: ^0.6.6
+        version: 0.6.6
       nodemailer:
         specifier: ^10.1.4
         version: 10.2.1
@@ -6022,6 +6025,9 @@ packages:
 
   module-details-from-path@1.0.4:
     resolution: {integrity: sha512-EGWKgxALGMgzvxYF1UyGTy0HXX/2vHLkw6+NvDKW2jypWbHpjQuj4UMcqQWXHERJhVGKikolT06G3bcKe4fi7w==}
+
+  moment-timezone@0.6.6:
+    resolution: {integrity: sha512-LF5AAYsMduXFW2ungr/D9JqNq9ykZyhWgYG6wFtdGZW5ZlBDTBgTUFqW8EC7Fa+Dvs3IMZxlWkSR09sW2D/+0w==}
 
   moment@2.31.0:
     resolution: {integrity: sha512-0acOTfMiWOheYS4eoWb80yYMb/JLvVv9SHbs2PehaDzfUG0Bw855SKyk0IKTnPGa5+U2bmi3W68l1+sGLX/pvw==}
@@ -12672,6 +12678,10 @@ snapshots:
       ufo: 1.6.3
 
   module-details-from-path@1.0.4: {}
+
+  moment-timezone@0.6.6:
+    dependencies:
+      moment: 2.31.0
 
   moment@2.31.0: {}
 
