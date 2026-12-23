@@ -13,11 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import errno
 
 import pytest
 
 import mirage.workspace.dispatcher.search_batch as search_batch
 from mirage.errors.fs import eacces
+from mirage.policy.errors import PolicyDenied, PolicyError
 from mirage.types import (
     FileEntry,
     FileStat,
@@ -190,6 +192,7 @@ FAILURES = [
     (DriverError("connection reset"), "connection reset"),
     (TypeError("fetch failed"), "fetch failed"),
     (eacces("/db/a"), "Permission denied"),
+    (PolicyDenied(errno.EACCES, "denied", "/db/a"), "Permission denied"),
 ]
 
 
@@ -233,6 +236,29 @@ async def test_goes_on_to_the_next_folder_when_the_index_of_one_fails(
     out = _lines(["c/9", *found, "b/6", "b/7", "b/8"])
     assert said == (out, f"{command.split()[0]}: /db/a: {words}\n", 2)
     assert db.most_open == 1
+
+
+@pytest.mark.parametrize("at", [0, 1, 5])
+async def test_ends_the_command_on_a_broken_policy(command, at):
+    broken = PolicyError("rule went wrong")
+
+    def prepare(db, ws):
+        def fail_ask(folder):
+            if at == 0 and folder == "/db/a":
+                raise broken
+
+        async def fail_row(row):
+            if row == at and db.asked[-1] == "/db/a":
+                raise broken
+
+        db.on_ask = fail_ask
+        db.on_row = fail_row
+
+    _, (out, err, code) = await _searched(
+        f"{command} needle /db/c /db/a /db/b", prepare
+    )
+    assert "/db/b" not in out
+    assert (err, code) == (f"{command.split()[0]}: rule went wrong\n", 2)
 
 
 @pytest.mark.parametrize(

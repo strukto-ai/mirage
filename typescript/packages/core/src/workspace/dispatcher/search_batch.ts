@@ -20,6 +20,7 @@ import { MemoryExhausted } from '../../io/errors.ts'
 import { checkMemory, memoryBudget, memoryRoom } from '../../io/memory.ts'
 import { closeQuietly } from '../../io/stream.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
+import { PolicyError } from '../../policy/errors.ts'
 import { type FileEntry, type FileRead, FileStat, FileType, type PathSpec } from '../../types.ts'
 import { hasAborted } from '../../utils/abort.ts'
 import { getLogger } from '../../utils/log.ts'
@@ -127,12 +128,14 @@ export class BatchCollector {
 
   /**
    * What a failure of the index becomes. Read in pages, it ends the search of
-   * its folder alone, unless the command was stopped or its memory is full.
+   * its folder alone, unless the command was stopped, its memory is full or a
+   * policy is broken.
    */
   failure(error: unknown): unknown {
     if (
       this.pageFiles === null ||
       error instanceof MemoryExhausted ||
+      error instanceof PolicyError ||
       error instanceof CommandTimeoutError ||
       hasAborted(callerSignal())
     )

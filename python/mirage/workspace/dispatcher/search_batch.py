@@ -34,6 +34,7 @@ from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import check_memory, memory_budget, memory_room
 from mirage.io.stream import close_quietly
 from mirage.io.yield_budget import YieldBudget
+from mirage.policy.errors import PolicyError
 from mirage.types import FileEntry, FileRead, FileStat, FileType, PathSpec
 from mirage.utils.sanitize import byte_length
 from mirage.workspace.planner.constants import WALK_ROWS
@@ -166,15 +167,15 @@ class BatchCollector:
 
     def failure(self, exc: Exception) -> Exception:
         """What a failure of the index becomes. Read in pages, it ends the
-        search of its folder alone, unless the command was stopped or its
-        memory is full.
+        search of its folder alone, unless the command was stopped, its
+        memory is full or a policy is broken.
 
         Args:
             exc (Exception): what the index raised.
         """
         if (
             self.page_files is None
-            or isinstance(exc, MemoryExhausted)
+            or isinstance(exc, (MemoryExhausted, PolicyError))
             or is_aborting(exc)
         ):
             return exc

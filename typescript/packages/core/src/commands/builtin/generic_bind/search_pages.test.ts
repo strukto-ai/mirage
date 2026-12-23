@@ -14,6 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { eacces } from '../../../errors/fs.ts'
+import { PolicyDenied, PolicyError } from '../../../policy/errors.ts'
 import { type FileEntry, FileStat, FileType, Limit, MountMode, PathSpec } from '../../../types.ts'
 import { mountedPath } from '../../../utils/key_prefix.ts'
 import { compareComponents } from '../../../utils/sort.ts'
@@ -172,6 +173,7 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
     ['a type error', new TypeError('fetch failed'), 'fetch failed'],
     ['a filesystem error', eacces('/db/a'), 'Permission denied'],
     ['an abort of its own', new DOMException('client gave up', 'AbortError'), 'client gave up'],
+    ['a policy denial', new PolicyDenied('denied', '/db/a'), 'Permission denied'],
   ])('goes on to the next folder when the index of one fails with %s', async (_, error, words) => {
     // Row 0 fails when asked, before any row.
     for (const [at, found] of [
@@ -194,6 +196,21 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
       expect(said).toEqual([lines(all), `${name}: /db/a: ${words}\n`, 2])
       expect(db.mostOpen).toBe(1)
     }
+  })
+
+  it.each([0, 1, 5])('ends the command on a broken policy at row %i', async (at) => {
+    const broken = new PolicyError('rule went wrong')
+    const { db, said } = await searched(`${command} needle /db/c /db/a /db/b`, (each) => {
+      each.onAsk = (folder) => {
+        if (at === 0 && folder === '/db/a') throw broken
+      }
+      each.onRow = (row) => {
+        if (row === at && each.asked.at(-1) === '/db/a') throw broken
+      }
+    })
+    expect(said[0]).not.toContain('/db/b')
+    expect(said.slice(1)).toEqual([`${name}: rule went wrong\n`, 2])
+    expect(db.open).toBe(0)
   })
 
   it.each([
