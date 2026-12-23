@@ -1115,6 +1115,8 @@ interface SearchAnswer {
   readonly searcher: Caller['session']
   readonly covering: () => boolean
   readonly policyGeneration: number
+  /** Stop counting the rows, once the command has dropped them. */
+  readonly letGo: () => void
 }
 
 /** Runs a write once the workspace admits it. */
@@ -2097,6 +2099,9 @@ export class Dispatcher {
       searcher,
       covering,
       policyGeneration,
+      letGo: () => {
+        if (collector instanceof BatchCollector) collector.letGo()
+      },
     }
     let result = await collect()
     if (result !== null && !Array.isArray(result)) {
@@ -2149,6 +2154,8 @@ export class Dispatcher {
     const { policyGeneration } = answer
     const changes = this.namespace.registry.changes
     const held = new Map<string, FileEntry | MissingPathError | null>()
+    // The host may have hidden more since the search began.
+    const vis = sessionVisibility(this.access)
     let complete = true
     const scopeKey = stripSlash(scope.slice(prefix.length))
     if (after !== undefined && this.namespace.tryMountFor(scope) !== mount)
@@ -2170,7 +2177,7 @@ export class Dispatcher {
       if (
         !underPath(virtual, scope) ||
         this.namespace.tryMountFor(virtual) !== mount ||
-        !sees(call.vis, this.namespace, virtual) ||
+        !sees(vis, this.namespace, virtual) ||
         !this.storedBatchPath(virtual)
       )
         continue
@@ -2423,7 +2430,7 @@ export class Dispatcher {
     for (const [virtual, entry] of held) {
       if (!(entry instanceof MissingPathError)) paths.add(virtual)
     }
-    return new FileBatch(paths, candidatesCurrent, read, stat, retainedRead, canPrune)
+    return new FileBatch(paths, candidatesCurrent, read, stat, retainedRead, canPrune, answer.letGo)
   }
 
   /** Whether a search hit names the backend path its read reaches. */

@@ -84,13 +84,13 @@ export class SearchRowsHeld {
   private whole = 0
   private readonly pages: number[] = []
 
-  /** Count `bytes` more of an answer held to the command's end. */
+  /** Count `bytes` more of an answer held whole, until it is let go. */
   keep(bytes: number): void {
     this.whole += bytes
     this.check()
   }
 
-  /** Take back rows of an answer that failed. */
+  /** Take back `bytes` of an answer held whole. */
   release(bytes: number): void {
     this.whole -= bytes
   }
@@ -121,6 +121,9 @@ export interface SearchPage {
 
 /** Validate and collect file rows within the command’s memory budget. */
 export class BatchCollector {
+  /** The bytes counted for a whole answer. */
+  private kept = 0
+
   /**
    * @param pageFiles the most files one page may name; null collects the whole answer.
    * @param held what the command's other searches hold beside this one's rows.
@@ -170,30 +173,35 @@ export class BatchCollector {
       while (rows.length < WALK_ROWS && files < pageFiles && size < SEARCH_PAGE_BYTES) {
         const pause = budget.run()
         if (pause !== undefined) await pause
-        let next: IteratorResult<FileEntry>
         try {
-          next = await cursor.next()
+          const next = await cursor.next()
+          if (next.done === true) {
+            last = true
+            break
+          }
+          let entry = candidate(next.value, allowance)
+          if (entry.content !== undefined) {
+            allowance -= entry.content.byteLength
+            entry = { ...entry, content: new Uint8Array(entry.content) }
+          }
+          const [row, bytes] = weighed(entry)
+          if (rows.length === 0) this.held.turnPage()
+          this.held.keepOnPage(bytes)
+          size += bytes
+          rows.push(row as FileEntry)
+          if (entry.stat?.type !== FileType.DIRECTORY) files += 1
         } catch (error) {
           throw this.failure(error)
         }
-        if (next.done === true) {
-          last = true
-          break
-        }
-        let entry = candidate(next.value, allowance)
-        if (entry.content !== undefined) {
-          allowance -= entry.content.byteLength
-          entry = { ...entry, content: new Uint8Array(entry.content) }
-        }
-        const [row, bytes] = weighed(entry)
-        if (rows.length === 0) this.held.turnPage()
-        this.held.keepOnPage(bytes)
-        size += bytes
-        rows.push(row as FileEntry)
-        if (entry.stat?.type !== FileType.DIRECTORY) files += 1
       }
       yield { rows, last }
     }
+  }
+
+  /** Stop counting a whole answer the command has dropped. */
+  letGo(): void {
+    this.held.release(this.kept)
+    this.kept = 0
   }
 
   /** Collect every row of a search. */
@@ -289,7 +297,6 @@ export class BatchCollector {
     const entries: (FileEntry | MissingPathError)[] = []
     const budget = new YieldBudget(callerSignal())
     const cursor = stream[Symbol.asyncIterator]()
-    let kept = 0
     try {
       for (;;) {
         await budget.run()
@@ -304,14 +311,14 @@ export class BatchCollector {
         if (memoryBudget() !== null) {
           const [row, bytes] = weighed(entry)
           entry = row
-          kept += bytes
+          this.kept += bytes
           this.held.keep(bytes)
         }
         entries.push(entry)
       }
     } catch (error) {
       // Another folder's answer can be coming in beside this one.
-      this.held.release(kept)
+      this.letGo()
       throw error
     } finally {
       await closeQuietly(cursor)
@@ -339,11 +346,17 @@ export class FileBatch {
     /** Ordinary read from held bytes only, without starting read-ahead. */
     readonly retainedRead: (path: PathSpec) => Promise<Uint8Array | null>,
     private readonly canPrune: () => boolean,
+    private readonly letGo: () => void,
   ) {}
 
   /** Whether the search can still replace listing this scope. */
   get coversTree(): boolean {
     return this.canPrune()
+  }
+
+  /** Stop counting the rows, once the command has dropped them. */
+  close(): void {
+    this.letGo()
   }
 }
 

@@ -53,11 +53,17 @@ class PagedRAM extends RAMVFS {
   override readonly searchInWalkOrder = true
   readonly asked: string[] = []
   readonly listed: string[] = []
+  readonly opened: string[] = []
   open = 0
   mostOpen = 0
   sent = 0
   onAsk: (folder: string) => unknown = () => undefined
   onRow: (row: number, folder: string) => unknown = () => undefined
+  /** Whether rows carry their file's bytes while the allowance lasts. */
+  inlines = false
+  declines = false
+  /** A folder whose answer begins with a row that is none. */
+  broken: string | null = null
   first: FileEntry[] = []
   extra: FileEntry[] = []
 
@@ -66,13 +72,22 @@ class PagedRAM extends RAMVFS {
     return super.readdir(...args)
   }
 
-  override async searchFiles(scope: PathSpec): Promise<AsyncIterable<FileEntry>> {
-    this.asked.push(scope.virtual)
-    await this.onAsk(scope.virtual)
-    return this.hits(scope)
+  override read(...args: Parameters<RAMVFS['read']>): ReturnType<RAMVFS['read']> {
+    this.opened.push(args[0].virtual)
+    return super.read(...args)
   }
 
-  private async *hits(scope: PathSpec): AsyncIterable<FileEntry> {
+  override async searchFiles(
+    scope: PathSpec,
+    _query: Parameters<RAMVFS['searchFiles']>[1],
+    { inlineBytes }: Parameters<RAMVFS['searchFiles']>[2],
+  ): Promise<AsyncIterable<FileEntry> | null> {
+    this.asked.push(scope.virtual)
+    await this.onAsk(scope.virtual)
+    return this.declines ? null : this.hits(scope, this.inlines ? inlineBytes : 0)
+  }
+
+  private async *hits(scope: PathSpec, left: number): AsyncIterable<FileEntry> {
     this.open += 1
     this.mostOpen = Math.max(this.mostOpen, this.open)
     try {
@@ -81,11 +96,15 @@ class PagedRAM extends RAMVFS {
         .filter(([key, bytes]) => key.startsWith(below) && bytes[0] === ENC.encode('n')[0])
         .map(([key]) => key)
       let row = 0
+      if (scope.virtual === this.broken) yield null as unknown as FileEntry
       yield* this.first
       for (const key of files.sort(compareComponents)) {
         await this.onRow((row += 1), scope.virtual)
         this.sent += 1
-        yield entry(mountedPath(scope, key))
+        const content = this.store.files.get(key) ?? new Uint8Array()
+        const found = entry(mountedPath(scope, key), FileType.FILE, content.byteLength)
+        yield content.byteLength > left ? found : { ...found, content }
+        left -= content.byteLength > left ? 0 : content.byteLength
       }
       yield* this.extra
     } finally {
@@ -94,9 +113,9 @@ class PagedRAM extends RAMVFS {
   }
 }
 
-function entry(path: PathSpec, type: FileType = FileType.FILE): FileEntry {
+function entry(path: PathSpec, type: FileType = FileType.FILE, size = 7): FileEntry {
   const name = path.virtual.slice(path.virtual.lastIndexOf('/') + 1)
-  return { path, stat: new FileStat({ name, type, size: type === FileType.FILE ? 7 : null }) }
+  return { path, stat: new FileStat({ name, type, size: type === FileType.FILE ? size : null }) }
 }
 
 function row(key: string, type: FileType = FileType.FILE): FileEntry {
@@ -241,6 +260,75 @@ describe.each(COMMANDS)('%s over several pages of an index', (command) => {
     // The same rows held whole do not fit.
     const { said } = await run(false)
     expect([said[1], said[2]]).toEqual([`${name}: memory exhausted\n`, 2])
+  })
+
+  // With -a the mount answers whole, though its index is in walk order.
+  it.each(['', ' -a'])('lets each folder%s go before it needs its memory', async (flag) => {
+    const folders = Array.from({ length: 12 }, (_, i) => `f${String(i).padStart(2, '0')}`)
+    const line = `${command}${flag} needle ${folders.map((folder) => `/db/${folder}`).join(' ')}`
+    const fill = (db: PagedRAM, files: readonly string[], text: string) => {
+      db.store.files.clear()
+      for (const folder of folders) db.store.dirs.add(`/${folder}`)
+      for (const file of files) db.store.files.set(`/${file}`, ENC.encode(text))
+    }
+    const names = folders.flatMap((folder) =>
+      Array.from({ length: 30 }, (_, i) => `${folder}/${String(i + 10)}${'x'.repeat(200)}`),
+    )
+    const listed = await searched(
+      line,
+      (db) => {
+        fill(db, names, 'needle\n')
+      },
+      { maxMemory: 64 * 1024 },
+    )
+    expect(listed.said).toEqual([lines(names), '', 0])
+    // Two folders' files would not fit beside each other in what is left.
+    const size = 100 * 1024
+    const texts = folders.map((folder) => `${folder}/1`)
+    const inlined = await searched(
+      line,
+      (db) => {
+        db.inlines = true
+        fill(db, texts, `needle\n${'x'.repeat(size)}`)
+      },
+      { maxMemory: 13.5 * size },
+    )
+    expect(inlined.said).toEqual([lines(texts), '', 0])
+  })
+
+  it.each([true, false])('goes on after a row that is none: in order %s', async (inOrder) => {
+    const { said } = await searched(
+      `${command} needle /db/c /db/a /db/b`,
+      (db) => {
+        db.broken = '/db/a'
+      },
+      { searchInWalkOrder: inOrder },
+    )
+    expect([said[0], said[2]]).toEqual([lines(['c/9', 'b/6', 'b/7', 'b/8']), 2])
+    expect(said[1]).toMatch(new RegExp(`^${name}: /db/a: .*\n$`))
+  })
+
+  it('names nothing on a later page that was hidden meanwhile', async () => {
+    const { said } = await searched(`${command} needle /db`, (db, ws) => {
+      db.onRow = (row) => {
+        if (row !== 5) return
+        const session = ws.sessionManager.get(ws.sessionManager.defaultId)
+        session.visibility = { ...session.visibility, paths: { paths: ['/db/b'] } }
+      }
+    })
+    expect(said).toEqual([lines(WALKED.filter((each) => !each.startsWith('b/'))), '', 0])
+  })
+
+  it('reads a folder the index declines before it asks about the next', async () => {
+    let opened: string[] = []
+    const { said } = await searched(`${command} needle /db/a /db/b`, (db) => {
+      db.declines = true
+      db.onAsk = (folder) => {
+        if (folder === '/db/b') opened = [...db.opened]
+      }
+    })
+    expect(said).toEqual([lines(WALKED.filter((each) => /^[ab]\//.test(each))), '', 0])
+    expect(opened).toContain('/db/a/sub/5')
   })
 
   it('searches a page before it asks for the next', async () => {
@@ -457,8 +545,11 @@ describe.each(['grep -rlv', 'rg --files-without-match'])('%s asks an index', (co
     expect(said).toEqual([lines(WALKED.filter((file) => /^[ab]\//.test(file))), '', 0])
   })
 
-  it('and leaves the folder out after any other error', async () => {
-    const { said } = await searchedWith(new DriverError('connection reset'))
+  it.each([
+    ['any other error', new DriverError('connection reset')],
+    ['a lost connection', Object.assign(new Error('connection reset'), { code: 'ECONNRESET' })],
+  ])('and leaves the folder out after %s', async (_, error) => {
+    const { said } = await searchedWith(error)
     expect(said).toEqual([lines(['b/6', 'b/7', 'b/8']), `${name}: /db/a: connection reset\n`, 2])
   })
 })

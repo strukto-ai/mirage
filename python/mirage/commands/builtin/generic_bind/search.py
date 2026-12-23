@@ -983,9 +983,14 @@ async def _asked(
             kept=kept,
             page_files=page_files,
         )
-    except (SearchIndexError, OSError) as exc:
-        refusals[scope.virtual] = fs_strerror(exc) or str(exc)
-        return None
+    except SearchIndexError as exc:
+        refusals[scope.virtual] = str(exc)
+    except OSError as exc:
+        denied = fs_strerror(exc)
+        if denied is None:
+            raise
+        refusals[scope.virtual] = denied
+    return None
 
 
 async def _ask_refusal(
@@ -1009,10 +1014,14 @@ async def _ask_refusal(
             scope, query, inline_bytes=0, prune=False, kept=False
         )
     except (SearchIndexError, OSError) as exc:
-        if isinstance(exc, OSError) or isinstance(exc.__cause__, OSError):
+        refused = isinstance(exc, SearchIndexError)
+        cause = exc.__cause__ if refused else exc
+        if cause is not None and fs_strerror(cause) is not None:
             logger.debug("search refusal at %s: %s", scope.virtual, exc)
-        else:
+        elif refused:
             refusals[scope.virtual] = str(exc)
+        else:
+            raise
 
 
 async def _ask_refusals(
@@ -1054,11 +1063,12 @@ async def _search_batches(
     redirected: bool,
     query_for: Callable[[PathSpec], FileSearchQuery],
     page_files: int | None,
+    sharing: int,
     concurrent_reads: Callable[[str], int] | None,
 ) -> dict[str, FileBatch | SearchCursor]:
     """Ask once per distinct scope, as many together as the mount takes,
-    sharing one allowance across operands, with what the walk may search
-    below each (``_query_for``); a scope
+    sharing one allowance across operands, ``sharing`` of them at least, with
+    what the walk may search below each (``_query_for``); a scope
     whose mount refuses goes to ``refusals`` (``_asked``). A dotted
     scope's answer cannot stand in for its walk, so its mount is asked
     only whether it refuses."""
@@ -1074,7 +1084,7 @@ async def _search_batches(
         return {}
     room = memory_room()
     budget = READ_AHEAD_BYTES if room is None else min(READ_AHEAD_BYTES, room)
-    allowance = 0 if redirected else budget // len(scopes)
+    allowance = 0 if redirected else budget // max(len(scopes), sharing)
 
     async def asked(
         scope: PathSpec,
@@ -1294,48 +1304,53 @@ class SearchWalk:
         self.enabled = False
         self.capped: CappedReads | None = None
         self.charged = ChargedReads()
-        self._pages: dict[str, SearchCursor] = {}
+        self._answers: dict[str, FileBatch | SearchCursor] = {}
         self._asking: asyncio.Task[SearchInputs | None] | None = None
 
-    def follow(self, folder: str, pages: SearchCursor) -> None:
-        """Read a folder's pages until the walk leaves it or the search's
+    def hold(self, folder: str, answer: FileBatch | SearchCursor) -> None:
+        """Hold a folder's answer until the walk leaves it or the search's
         output closes.
 
         Args:
             folder (str): the folder's virtual path.
-            pages (SearchCursor): its answer.
+            answer (FileBatch | SearchCursor): its answer.
         """
-        self.enabled = True
-        self.charged.in_walk_order(folder)
-        self._pages[folder] = pages
+        if isinstance(answer, SearchCursor):
+            self.enabled = True
+            self.charged.in_walk_order(folder)
+        self._answers[folder] = answer
 
     async def leave(self, folder: str) -> None:
-        """Close a folder's pages.
+        """Close a folder's answer.
 
         Args:
             folder (str): the folder's virtual path.
         """
-        pages = self._pages.pop(folder, None)
-        if pages is not None:
-            await pages.aclose()
+        answer = self._answers.pop(folder, None)
+        if answer is not None:
+            await answer.aclose()
 
     def ask_after(
         self, folder: str, ask: Callable[[], Awaitable[SearchInputs | None]]
-    ) -> "asyncio.Task[SearchInputs | None]":
+    ) -> "asyncio.Task[SearchInputs | None] | None":
         """Run ``ask`` for the next folder once the index has sent all it
         has for ``folder``, so no two of its streams are open at once.
-        ``close`` stops it.
+        ``close`` stops it. Left to the walk, with None, after a folder the
+        index did not answer for, whose reads ahead ``ask`` would end
+        (``reads_every``).
 
         Args:
             folder (str): the folder the walk is in.
             ask (Callable): asks for the next folder, or answers None once
                 the walk has left ``folder``.
         """
-        pages = self._pages.get(folder)
+        answer = self._answers.get(folder)
+        if answer is None:
+            return None
 
         async def run() -> SearchInputs | None:
-            if pages is not None:
-                await pages.answered.wait()
+            if isinstance(answer, SearchCursor):
+                await answer.answered.wait()
             try:
                 return await ask()
             except Exception as exc:
@@ -1349,7 +1364,7 @@ class SearchWalk:
         if self._asking is not None:
             self._asking.cancel()
             await asyncio.gather(self._asking, return_exceptions=True)
-        for folder in list(self._pages):
+        for folder in list(self._answers):
             await self.leave(folder)
         if self.reads is not None:
             await self.reads.aclose()
@@ -1704,8 +1719,8 @@ def _folder_by_folder(
         within = operand
         at = next(
             place
-            for place, each in enumerate(folders)
-            if place > at and each.virtual == operand
+            for place in range(at + 1, len(folders))
+            if folders[place].virtual == operand
         )
         following = folders[at + 1] if at + 1 < len(folders) else None
         if following is not None and following.virtual != operand:
@@ -1713,9 +1728,9 @@ def _folder_by_folder(
             async def ask_next() -> SearchInputs | None:
                 return await ask(following) if within == operand else None
 
-            early = _EarlyAsk(
-                following.virtual, walk.ask_after(operand, ask_next)
-            )
+            asking = walk.ask_after(operand, ask_next)
+            if asking is not None:
+                early = _EarlyAsk(following.virtual, asking)
         refused_operands.update(answer.refused_operands)
         return await answer.enter(operand)
 
@@ -2082,6 +2097,9 @@ async def search_inputs(
                     if pages and root is not None
                     else None
                 ),
+                # Folder by folder, the walk's answer and the next are held
+                # at once.
+                sharing=min(len(dirs), 2),
                 query_for=partial(
                     _query_for,
                     f,
@@ -2099,8 +2117,8 @@ async def search_inputs(
 
         batches: dict[str, FileBatch] = {}
         for scope, found in answers.items():
+            walk.hold(scope, found)
             if isinstance(found, SearchCursor):
-                walk.follow(scope, found)
                 return paged_inputs(found)
             batches[scope] = found
 

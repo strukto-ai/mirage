@@ -803,6 +803,8 @@ async function searchBatches(
     concurrentReads: ((path: string) => number) | undefined
     /** The most files a page of the answer may name; absent collects it whole. */
     pageFiles: number | undefined
+    /** The fewest answers the allowance is shared among. */
+    sharing: number
   },
 ): Promise<Map<string, FileBatch | SearchCursor>> {
   const scopes = new Map(dirs.filter((d) => searchScope(d, links)).map((d) => [d.virtual, d]))
@@ -817,7 +819,9 @@ async function searchBatches(
   const batches = new Map<string, FileBatch | SearchCursor>()
   if (scopes.size === 0) return batches
   const budget = Math.min(READ_AHEAD_BYTES, memoryRoom() ?? READ_AHEAD_BYTES)
-  const allowance = options.redirected ? 0 : Math.floor(budget / scopes.size)
+  const allowance = options.redirected
+    ? 0
+    : Math.floor(budget / Math.max(scopes.size, options.sharing))
   const ask = async (scope: PathSpec): Promise<[string, FileBatch | SearchCursor | null]> => {
     const prune = pruneScopes.has(scope.virtual) && !readsBinary
     const batch = await asked(files, scope, queryFor(scope), refusals, {
@@ -949,36 +953,41 @@ function searchLookup(files: CommandFiles, ctx: Context): SearchLookup {
 class SearchWalk {
   private cursor?: TreeCursor
   private reads?: SiblingReads
-  private readonly pages = new Map<string, SearchCursor>()
+  private readonly answers = new Map<string, FileBatch | SearchCursor>()
   private asking: Promise<unknown> = Promise.resolve()
   private readonly stop = new AbortController()
   enabled = false
   capped?: CappedReads
   readonly charged = new ChargedReads()
 
-  /** Read a folder's pages until the walk leaves it or the search's output closes. */
-  follow(folder: string, pages: SearchCursor): void {
-    this.enabled = true
-    this.charged.inWalkOrder(folder)
-    this.pages.set(folder, pages)
+  /** Hold a folder's answer until the walk leaves it or the search's output closes. */
+  hold(folder: string, answer: FileBatch | SearchCursor): void {
+    if (answer instanceof SearchCursor) {
+      this.enabled = true
+      this.charged.inWalkOrder(folder)
+    }
+    this.answers.set(folder, answer)
   }
 
   async leave(folder: string): Promise<void> {
-    const pages = this.pages.get(folder)
-    this.pages.delete(folder)
-    await pages?.close()
+    const answer = this.answers.get(folder)
+    this.answers.delete(folder)
+    await answer?.close()
   }
 
   /**
    * Run `ask` for the next folder once the index has sent all it has for
    * `folder`, so no two of its streams are open at once. `close` stops it.
-   * Left to the walk where a runtime cannot tell which task is calling.
+   * Left to the walk after a folder the index did not answer for, whose reads
+   * ahead `ask` would end (`readsEvery`), and where a runtime cannot tell which
+   * task is calling.
    */
   askAfter(folder: string, ask: () => Promise<unknown>): void {
-    if (!asyncContextIsolatesTasks) return
+    const answer = this.answers.get(folder)
+    if (answer === undefined || !asyncContextIsolatesTasks) return
     const caller = currentCaller()
     const fileSignal = mergeSignals(caller.fileSignal, this.stop.signal) ?? null
-    const answered = this.pages.get(folder)?.answered ?? Promise.resolve()
+    const answered = answer instanceof SearchCursor ? answer.answered : Promise.resolve()
     void answered.then(() => {
       if (this.stop.signal.aborted) return
       this.asking = bindCaller({ ...caller, fileSignal }, ask).catch((error: unknown) => {
@@ -990,7 +999,7 @@ class SearchWalk {
   async close(): Promise<void> {
     this.stop.abort()
     await this.asking
-    for (const folder of [...this.pages.keys()]) await this.leave(folder)
+    for (const folder of [...this.answers.keys()]) await this.leave(folder)
     await this.reads?.close()
     await this.cursor?.close()
   }
@@ -1287,7 +1296,8 @@ function folderByFolder(
       }
       answer = await (ahead?.folder.virtual === operand ? ahead.answer : ask(folder))
       within = operand
-      at = folders.findIndex((each, place) => place > at && each.virtual === operand)
+      do at += 1
+      while (at < folders.length && folders[at]?.virtual !== operand)
       const next = folders[at + 1]
       if (next !== undefined && next.virtual !== operand)
         walk.askAfter(operand, async () => {
@@ -1560,6 +1570,8 @@ async function searchInputs(
             pruneScopes,
             redirected,
             pageFiles,
+            // Folder by folder, the walk's answer and the next are held at once.
+            sharing: Math.min(dirs.length, 2),
             queryFor: (scope) =>
               queryFor(f, paths, ctx.cwd.virtual, excluded, terms, originals, scope),
             concurrentReads: mounts?.concurrentReads,
@@ -1569,11 +1581,11 @@ async function searchInputs(
     const writes = ownOutput(ctx)
     const batches = new Map<string, FileBatch>()
     for (const [scope, answer] of answers) {
+      walk.hold(scope, answer)
       if (!(answer instanceof SearchCursor)) {
         batches.set(scope, answer)
         continue
       }
-      walk.follow(scope, answer)
       const read = async (path: PathSpec): Promise<ByteSource | null> => {
         if (linked(links, path.virtual) || writes(path)) return null
         const page = answer.batchFor(path)

@@ -25,9 +25,11 @@ from mirage.types import (
     FileEntry,
     FileStat,
     FileType,
+    HiddenPaths,
     Limit,
     MountMode,
     PathSpec,
+    Visibility,
 )
 from mirage.utils.abort import MirageAbortError
 from mirage.utils.key_prefix import mounted_path
@@ -78,8 +80,14 @@ class PagedRAM(RAMVFS):
         super().__init__()
         self.asked: list[str] = []
         self.listed: list[str] = []
+        self.opened: list[str] = []
         self.open = self.most_open = self.sent = 0
         self.reading: str | None = None
+        # Whether rows carry their file's bytes while the allowance lasts.
+        self.inlines = False
+        self.declines = False
+        # A folder whose answer begins with a row that is none.
+        self.broken: str | None = None
         self.first: list[FileEntry] = []
         self.extra: list[FileEntry] = []
 
@@ -93,12 +101,18 @@ class PagedRAM(RAMVFS):
         self.listed.append(path.virtual)
         return await super().readdir(path)
 
+    def read(self, path, offset=0, size=None):
+        self.opened.append(path.virtual)
+        return super().read(path, offset, size)
+
     def search_files(self, scope, query, *, controls):
         self.asked.append(scope.virtual)
         self.on_ask(scope.virtual)
-        return self._hits(scope)
+        if self.declines:
+            return None
+        return self._hits(scope, controls.inline_bytes if self.inlines else 0)
 
-    async def _hits(self, scope):
+    async def _hits(self, scope, left):
         self.open += 1
         self.most_open = max(self.most_open, self.open)
         try:
@@ -108,6 +122,8 @@ class PagedRAM(RAMVFS):
                 for key, data in self._store.files.items()
                 if key.startswith(below) and data[:1] == b"n"
             ]
+            if scope.virtual == self.broken:
+                yield None
             for entry in self.first:
                 yield entry
             files.sort(key=lambda key: key.split("/"))
@@ -115,17 +131,26 @@ class PagedRAM(RAMVFS):
                 self.reading = scope.virtual
                 await self.on_row(row)
                 self.sent += 1
-                yield _entry(mounted_path(scope, key))
+                content = self._store.files[key]
+                found = _entry(
+                    mounted_path(scope, key), FileType.FILE, len(content)
+                )
+                if len(content) <= left:
+                    left -= len(content)
+                    found = FileEntry(found.path, found.stat, bytes(content))
+                yield found
             for entry in self.extra:
                 yield entry
         finally:
             self.open -= 1
 
 
-def _entry(path: PathSpec, kind: FileType = FileType.FILE) -> FileEntry:
-    size = 7 if kind is FileType.FILE else None
+def _entry(
+    path: PathSpec, kind: FileType = FileType.FILE, size: int = 7
+) -> FileEntry:
+    known = size if kind is FileType.FILE else None
     name = path.virtual.rsplit("/", 1)[-1]
-    return FileEntry(path, FileStat(name=name, type=kind, size=size))
+    return FileEntry(path, FileStat(name=name, type=kind, size=known))
 
 
 def _row(key: str, kind: FileType = FileType.FILE) -> FileEntry:
@@ -289,6 +314,90 @@ async def test_finds_more_than_fits_in_memory_at_once(command, over):
         line, fill, max_memory=64 * 1024, search_in_walk_order=False
     )
     assert said[1:] == (f"{command.split()[0]}: memory exhausted\n", 2)
+
+
+# With -a the mount answers whole, though its index is in walk order.
+@pytest.mark.parametrize("flag", ["", " -a"])
+async def test_lets_each_folder_go_before_it_needs_its_memory(command, flag):
+    folders = [f"f{i:02}" for i in range(12)]
+    over = " ".join(f"/db/{folder}" for folder in folders)
+    line = f"{command}{flag} needle {over}"
+
+    def fill(db, files, text):
+        db._store.files.clear()
+        db._store.dirs.update(f"/{folder}" for folder in folders)
+        db._store.files.update({f"/{file}": text for file in files})
+
+    names = [
+        f"{folder}/{i + 10}{'x' * 200}"
+        for folder in folders
+        for i in range(30)
+    ]
+    _, said = await _searched(
+        line,
+        lambda db, ws: fill(db, names, b"needle\n"),
+        max_memory=64 * 1024,
+    )
+    assert said == (_lines(names), "", 0)
+
+    # Two folders' files would not fit beside each other in what is left.
+    size = 100 * 1024
+    texts = [f"{folder}/1" for folder in folders]
+
+    def inline(db, ws):
+        db.inlines = True
+        fill(db, texts, b"needle\n" + b"x" * size)
+
+    _, said = await _searched(line, inline, max_memory=size * 27 // 2)
+    assert said == (_lines(texts), "", 0)
+
+
+@pytest.mark.parametrize("in_order", [True, False])
+async def test_goes_on_after_a_row_that_is_none(command, in_order):
+    def prepare(db, ws):
+        db.broken = "/db/a"
+
+    _, (out, err, code) = await _searched(
+        f"{command} needle /db/c /db/a /db/b",
+        prepare,
+        search_in_walk_order=in_order,
+    )
+    assert (out, code) == (_lines(["c/9", "b/6", "b/7", "b/8"]), 2)
+    assert err.startswith(f"{command.split()[0]}: /db/a: ")
+    assert err.count("\n") == 1
+
+
+async def test_names_nothing_on_a_later_page_hidden_meanwhile(command):
+    def prepare(db, ws):
+        async def hide(row):
+            if row == 5:
+                manager = ws._session_mgr
+                manager.get(manager.default_id).visibility = Visibility(
+                    paths=HiddenPaths(paths=("/db/b",))
+                )
+
+        db.on_row = hide
+
+    _, said = await _searched(f"{command} needle /db", prepare)
+    seen = [name for name in WALKED if not name.startswith("b/")]
+    assert said == (_lines(seen), "", 0)
+
+
+async def test_reads_a_folder_the_index_declines_before_the_next(command):
+    opened: list[str] = []
+
+    def prepare(db, ws):
+        def note(folder):
+            if folder == "/db/b":
+                opened.extend(db.opened)
+
+        db.declines = True
+        db.on_ask = note
+
+    _, said = await _searched(f"{command} needle /db/a /db/b", prepare)
+    found = [name for name in WALKED if name.startswith(("a/", "b/"))]
+    assert said == (_lines(found), "", 0)
+    assert "/db/a/sub/5" in opened
 
 
 async def test_searches_a_page_before_it_asks_for_the_next(command):
@@ -550,6 +659,7 @@ WITHOUT_MATCH = {"grep -rl": "grep -rlv", "rg -l": "rg --files-without-match"}
         (eacces("/db/a"), False),
         (PolicyDenied(errno.EACCES, "denied", "/db/a"), False),
         (DriverError("connection reset"), True),
+        (ConnectionResetError("connection reset"), True),
     ],
 )
 async def test_an_index_asked_only_to_refuse_leaves_a_file_error_to_the_walk(

@@ -1206,6 +1206,8 @@ class _SearchAnswer:
         covering (Callable[[], bool]): whether the answer may stand in for
             listing the scope.
         policy_generation (int): the policies it was admitted under.
+        let_go (Callable[[], None]): stop counting the rows, once the command
+            has dropped them.
     """
 
     call: "_Call"
@@ -1218,6 +1220,7 @@ class _SearchAnswer:
     links: Mapping[str, str]
     covering: Callable[[], bool]
     policy_generation: int
+    let_go: Callable[[], None]
 
 
 @dataclass(slots=True)
@@ -2647,6 +2650,11 @@ class Dispatcher:
             result = await collect()
         if result is None:
             return None
+
+        def let_go() -> None:
+            if isinstance(collector, BatchCollector):
+                collector.let_go()
+
         answer = _SearchAnswer(
             call,
             mount,
@@ -2658,6 +2666,7 @@ class Dispatcher:
             links,
             covering,
             policy_generation,
+            let_go,
         )
         if isinstance(collector, BatchCollector) and not isinstance(
             result, list
@@ -2694,6 +2703,8 @@ class Dispatcher:
         changes = self._namespace.registry.changes
         policies = self._namespace.registry.policies
         held: dict[str, FileEntry | MissingPathError | None] = {}
+        # The host may have hidden more since the search began.
+        vis = current_caller().visibility
         complete = True
         scope_key = scope[len(prefix) :].strip("/")
         if (
@@ -2720,7 +2731,7 @@ class Dispatcher:
             if (
                 not under_path(virtual, scope)
                 or self._namespace.try_mount_for(virtual) is not mount
-                or not sees(call.vis, self._namespace, virtual)
+                or not sees(vis, self._namespace, virtual)
                 or not self._stored_batch_path(virtual)
             ):
                 continue
@@ -3016,7 +3027,13 @@ class Dispatcher:
             if not isinstance(entry, MissingPathError)
         ).keys()
         return FileBatch(
-            paths, candidates_current, read, stat, retained_read, can_prune
+            paths,
+            candidates_current,
+            read,
+            stat,
+            retained_read,
+            can_prune,
+            answer.let_go,
         )
 
     def _stored_batch_path(self, virtual: str) -> bool:

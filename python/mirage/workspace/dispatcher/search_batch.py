@@ -109,7 +109,8 @@ class SearchRowsHeld:
         self._pages: deque[int] = deque(maxlen=PAGES_HELD)
 
     def keep(self, size: int) -> None:
-        """Count ``size`` more bytes of an answer held to the command's end.
+        """Count ``size`` more bytes of an answer held whole, until it is
+        let go.
 
         Args:
             size (int): the bytes.
@@ -118,10 +119,10 @@ class SearchRowsHeld:
         self._check()
 
     def release(self, size: int) -> None:
-        """Take back rows of an answer that failed.
+        """Take back ``size`` bytes of an answer held whole.
 
         Args:
-            size (int): their bytes.
+            size (int): the bytes.
         """
         self._whole -= size
 
@@ -172,6 +173,8 @@ class BatchCollector:
     ) -> None:
         self.page_files = page_files
         self._held = SearchRowsHeld() if held is None else held
+        # The bytes counted for a whole answer.
+        self._kept = 0
         # The answer handed over in pages, for the command to close if it is
         # stopped before it gets it.
         self.cursor: SearchCursor | None = None
@@ -223,27 +226,31 @@ class BatchCollector:
             ):
                 await budget.run()
                 try:
-                    found = await anext(cursor)
+                    entry = _candidate(await anext(cursor), allowance)
+                    if entry.content is not None:
+                        allowance -= len(entry.content)
+                    row, weight = _weighed(entry)
+                    if not rows:
+                        self._held.turn_page()
+                    self._held.keep_on_page(weight)
+                    size += weight
+                    rows.append(cast(FileEntry, row))
+                    if (
+                        entry.stat is None
+                        or entry.stat.type is not FileType.DIRECTORY
+                    ):
+                        files += 1
                 except StopAsyncIteration:
                     last = True
                     break
                 except Exception as exc:
                     raise self.failure(exc)
-                entry = _candidate(found, allowance)
-                if entry.content is not None:
-                    allowance -= len(entry.content)
-                row, weight = _weighed(entry)
-                if not rows:
-                    self._held.turn_page()
-                self._held.keep_on_page(weight)
-                size += weight
-                rows.append(cast(FileEntry, row))
-                if (
-                    entry.stat is None
-                    or entry.stat.type is not FileType.DIRECTORY
-                ):
-                    files += 1
             yield SearchPage(rows, last)
+
+    def let_go(self) -> None:
+        """Stop counting a whole answer the command has dropped."""
+        self._held.release(self._kept)
+        self._kept = 0
 
     async def candidates(
         self, stream: AsyncIterator[FileEntry], allowance: int
@@ -361,7 +368,6 @@ class BatchCollector:
         """
         entries: list[FileEntry | MissingPathError] = []
         budget = YieldBudget()
-        kept = 0
         try:
             async for row in stream:
                 await budget.run()
@@ -372,12 +378,12 @@ class BatchCollector:
                     allowance -= len(entry.content)
                 if memory_budget() is not None:
                     entry, size = _weighed(entry)
-                    kept += size
+                    self._kept += size
                     self._held.keep(size)
                 entries.append(entry)
         except BaseException:
             # Another folder's answer can be coming in beside this one.
-            self._held.release(kept)
+            self.let_go()
             raise
         finally:
             await close_quietly(stream)
@@ -404,6 +410,7 @@ class FileBatch:
         retained_read (Callable): answer an ordinary read from retained
             content only, without starting read-ahead.
         _can_prune (Callable[[], bool]): whether traversal may omit all misses.
+        _let_go (Callable[[], None]): stops counting the rows.
     """
 
     paths: Set[str]
@@ -412,11 +419,16 @@ class FileBatch:
     stat: Callable[[PathSpec], Awaitable[FileStat | None]]
     retained_read: Callable[[PathSpec], Awaitable[bytes | None]]
     _can_prune: Callable[[], bool]
+    _let_go: Callable[[], None]
 
     @property
     def covers_tree(self) -> bool:
         """Whether the search can still replace listing this scope."""
         return self._can_prune()
+
+    async def aclose(self) -> None:
+        """Stop counting the rows, once the command has dropped them."""
+        self._let_go()
 
 
 def walk_place(path: str) -> list[str]:
