@@ -20,7 +20,7 @@ from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import command
 from mirage.commands.spec.types import CommandSpec
 from mirage.io.errors import MemoryExhausted
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, IOResult
 from mirage.types import FileStat, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -123,6 +123,10 @@ BARE_HERE = {
 # failure for it at all: `diff dirA dirB` exits 1 with the differences
 # on stdout, and `diff dir dir` exits 0. That is different semantics,
 # not a message bug.
+async def _boom(*args: Any, **kwargs: Any) -> None:
+    raise RuntimeError("boom")
+
+
 async def _ws() -> Workspace:
     ws = Workspace({"/ram/": RAMVFS()}, mode=MountMode.WRITE)
     ws.get_session(ws.default_session_id).cwd = "/"
@@ -459,14 +463,27 @@ async def test_a_mounts_own_command_misses_a_file_under_its_name(name, code):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name,code", [("grep", 2), ("look", 1)])
-async def test_a_mounts_own_command_tree_fails_under_its_name(name, code):
-    async def broken(*args: Any, **kwargs: Any) -> None:
-        raise RuntimeError("boom")
+@pytest.mark.parametrize("name", ["grep", "rgrep", "zegrep"])
+async def test_a_mounts_own_search_reports_a_mount_that_is_not_ready(name):
+    @command(name, vfs="ram", spec=CommandSpec())
+    async def own(*args: Any, **kwargs: Any) -> tuple[None, IOResult]:
+        return None, IOResult()
 
     ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)
+    ws.mount("/m").register_commands([own])
+    await ws.shell("cd /m")
+    ws.mount("/m").before_use = _boom
+    result = await ws.shell(f"{name}; echo after=$?")
+    assert await result.stdout_str() == "after=2\n"
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,code", [("grep", 2), ("look", 1)])
+async def test_a_mounts_own_command_tree_fails_under_its_name(name, code):
+    ws = Workspace({"/m/": RAMVFS()}, mode=MountMode.WRITE)
     ws.mount("/m").register_commands(
-        [CLI(CommandSpec(name=name), handlers={"": CLIHandler(fn=broken)})]
+        [CLI(CommandSpec(name=name), handlers={"": CLIHandler(fn=_boom)})]
     )
     result = await ws.shell(f"cd /m && {name}")
     assert await result.stderr_str() == f"{name}: boom\n"

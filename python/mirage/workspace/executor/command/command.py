@@ -56,6 +56,7 @@ from mirage.commands.spec.builtins import (
 )
 from mirage.commands.spec.constants import (
     BZIP2_FAMILY,
+    FAILURE_EXIT,
     STANDARD_AFTER_SCAN,
 )
 from mirage.commands.spec.flag_view import FlagView, spread_operands
@@ -1220,8 +1221,7 @@ def _search_failure(
         exc (Exception): the failure.
     """
     voice = mount_voice(name, paths)
-    searches = is_search_command(name) or name == "zgrep"
-    if not searches or isinstance(exc, voice.passes):
+    if name not in FAILURE_EXIT or isinstance(exc, voice.passes):
         raise exc
     _, stderr, code = voice.fail(exc)
     return _failed(cmd_str, code, stderr)

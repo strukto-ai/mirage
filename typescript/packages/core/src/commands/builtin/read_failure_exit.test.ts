@@ -18,7 +18,7 @@ import { MemoryExhausted } from '../../io/errors.ts'
 import { CLI, CLIHandler } from '../cli/types.ts'
 import { command } from '../config.ts'
 import { CommandSpec } from '../spec/types.ts'
-import type { ByteSource } from '../../io/types.ts'
+import { IOResult, type ByteSource } from '../../io/types.ts'
 import { MountMode } from '../../types.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
 
@@ -364,6 +364,25 @@ it.each([
   expect(io.exitCode).toBe(code)
   await ws.close()
 })
+
+it.each(['grep', 'rgrep', 'zegrep'])(
+  "a mount's own %s reports a mount that is not ready",
+  async (name) => {
+    const ws = new Workspace({ '/m': new RAMVFS() }, { mode: MountMode.WRITE })
+    const own = command({
+      name,
+      vfs: 'ram',
+      spec: new CommandSpec(),
+      fn: () => Promise.resolve([null, new IOResult()]),
+    })
+    ws.mount('/m').registerCommands(own)
+    await ws.shell('cd /m')
+    ws.mount('/m').beforeUse = () => Promise.reject(new Error('boom'))
+    const io = await ws.shell(`${name}; echo after=$?`)
+    expect(io.stdoutText).toBe('after=2\n')
+    await ws.close()
+  },
+)
 
 it.each([
   ['grep', 2],

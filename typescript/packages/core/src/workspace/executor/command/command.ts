@@ -39,7 +39,11 @@ import {
   isSearchCommand,
   registeredSpec,
 } from '../../../commands/spec/builtins.ts'
-import { BZIP2_FAMILY, STANDARD_AFTER_SCAN } from '../../../commands/spec/constants.ts'
+import {
+  BZIP2_FAMILY,
+  FAILURE_EXIT,
+  STANDARD_AFTER_SCAN,
+} from '../../../commands/spec/constants.ts'
 import { FlagView, spreadOperands } from '../../../commands/spec/flag_view.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
 import { standardRequest } from '../../../commands/spec/standard.ts'
@@ -482,8 +486,7 @@ function searchFailure(
   err: unknown,
 ): RedirectResult {
   const voice = mountVoice(cmdName, paths)
-  const searches = isSearchCommand(cmdName) || cmdName === 'zgrep'
-  if (!searches || voice.passes(err)) throw err
+  if (!Object.hasOwn(FAILURE_EXIT, cmdName) || voice.passes(err)) throw err
   const [, stderr, exitCode] = voice.fail(err)
   return failed(cmdStr, exitCode, stderr)
 }
@@ -523,7 +526,7 @@ async function validateSearchGrammar(
         mountVoice(cmdName, [path]).passes(err)
       )
         throw err
-      logger.debug?.(`${cmdName} target metadata unavailable: ${String(err)}`)
+      logger.debug?.(`${cmdName} target metadata unavailable`, err)
     }
   }
 }
